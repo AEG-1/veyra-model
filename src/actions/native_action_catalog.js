@@ -21,7 +21,8 @@ const TOKEN_BOUNDARY_ERROR = Error;
 const TOKEN_BOUNDARY_OBJECT_ASSIGN = Object.assign;
 const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
-const TOKEN_BOUNDARY_STRUCTURED_CLONE = structuredClone;
+const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
+  ? globalThis.structuredClone : null;
 
 function tokenBoundaryHasOwn(target, key) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_HAS_OWN_PROPERTY, target, [key]);
@@ -188,6 +189,14 @@ function fail(code, message, details = {}) {
   error.code = code;
   TOKEN_BOUNDARY_OBJECT_ASSIGN(error, details);
   throw error;
+}
+
+function tokenBoundaryClone(value) {
+  if (typeof TOKEN_BOUNDARY_STRUCTURED_CLONE !== 'function') {
+    fail('STRATEGY_NATIVE_ROSTER_CLONE_UNAVAILABLE',
+      'native action admission requires a captured structuredClone implementation');
+  }
+  return TOKEN_BOUNDARY_STRUCTURED_CLONE(value);
 }
 
 function sourceNumericStateAllows(unit, field, allowedStates) {
@@ -1206,7 +1215,7 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
     // Once all slots are primitive, this check rejects Proxy arrays without
     // allowing structured cloning to execute getters on object-valued IDs.
     try {
-      TOKEN_BOUNDARY_STRUCTURED_CLONE(value);
+      tokenBoundaryClone(value);
     } catch (_) {
       fail(code, label + ' must be an ordinary cloneable own-data array');
     }
@@ -1468,14 +1477,14 @@ function snapshotTargetProviderResult(value, skillName) {
   // cloneability check additionally rejects Proxy-backed graphs, whose
   // descriptor traps can otherwise fabricate a mixed-version snapshot.
   try {
-    TOKEN_BOUNDARY_STRUCTURED_CLONE(value);
+    tokenBoundaryClone(value);
   } catch (_cloneError) {
     // Locate a failed clone within target metadata so the boundary keeps its
     // typed metadata error contract without rereading any caller property.
     // structuredClone rejects Proxy graphs without invoking their traps.
     for (const metadata of metadataGraphRoots) {
       try {
-        TOKEN_BOUNDARY_STRUCTURED_CLONE(metadata);
+        tokenBoundaryClone(metadata);
       } catch (_metadataCloneError) {
         fail('STRATEGY_TARGET_METADATA_INVALID',
           skillName + ' target metadata must be an ordinary cloneable own-data graph');
@@ -2065,7 +2074,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
         fail('STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED', 'Aegis co-grant must explicitly identify the Paladin as the Sacred Oath shield recipient');
       }
       try {
-        TOKEN_BOUNDARY_STRUCTURED_CLONE(oath);
+        tokenBoundaryClone(oath);
       } catch (_) {
         fail('STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED',
           'Aegis Sacred Oath outcome must be an ordinary cloneable own-data record');
@@ -2074,7 +2083,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     // Exact schema plus primitive-array validation means this cloneability
     // check cannot traverse unvalidated objects or execute their accessors.
     try {
-      TOKEN_BOUNDARY_STRUCTURED_CLONE(outcomesRaw);
+      tokenBoundaryClone(outcomesRaw);
     } catch (_) {
       fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID',
         'Aegis rider outcomes must be an ordinary cloneable own-data graph');
@@ -2172,7 +2181,7 @@ function buildProviderCallbackBinding(decisionBinding, callbackKind, request, ca
   const canonicalRequest = stableDecisionValue({ callbackKind, request });
   const serialized = JSON.stringify(canonicalRequest);
   return {
-    ...TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionBinding),
+    ...tokenBoundaryClone(decisionBinding),
     callbackKind,
     callbackInvocation,
     requestSha256: sha256Hex(serialized)
@@ -2182,7 +2191,7 @@ function buildProviderCallbackBinding(decisionBinding, callbackKind, request, ca
 function cloneDecisionContext(decisionContext) {
   if (!decisionContext || typeof decisionContext !== 'object'
       || !decisionContext.gameClientNormalizedState) {
-    return TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionContext);
+    return tokenBoundaryClone(decisionContext);
   }
   const normalizedState = decisionContext.gameClientNormalizedState;
   const cloneInput = { ...decisionContext };
@@ -2191,7 +2200,7 @@ function cloneDecisionContext(decisionContext) {
   // traverse a page-adapter-mutated response after the callback boundary.
   delete cloneInput.gameClientState;
   delete cloneInput.gameClientNormalizedState;
-  const cloned = TOKEN_BOUNDARY_STRUCTURED_CLONE(cloneInput);
+  const cloned = tokenBoundaryClone(cloneInput);
   cloned.gameClientNormalizedState = normalizedState;
   return cloned;
 }
@@ -2199,7 +2208,7 @@ function cloneDecisionContext(decisionContext) {
 function providerCallbackContext(decisionContext, callbackBinding) {
   return {
     ...cloneDecisionContext(decisionContext),
-    runtimeProviderCallbackBinding: TOKEN_BOUNDARY_STRUCTURED_CLONE(callbackBinding)
+    runtimeProviderCallbackBinding: tokenBoundaryClone(callbackBinding)
   };
 }
 
@@ -2242,7 +2251,7 @@ function assertDecisionBindingEcho(result, expected, providerName, actorId, skil
       {
         providerName, actorId: String(actorId), skillName: skillName || null,
         missingFields: missing, unknownFields: unknown.sort(), mismatchedFields: mismatched,
-        expected: TOKEN_BOUNDARY_STRUCTURED_CLONE(expected), supplied: decisionBindingDiagnosticSummary(supplied)
+        expected: tokenBoundaryClone(expected), supplied: decisionBindingDiagnosticSummary(supplied)
       });
   }
   return true;
@@ -2685,7 +2694,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
       || projection.completeness !== (unresolved.length === 0 ? 'complete' : 'incomplete')) {
     invalid();
   }
-  return TOKEN_BOUNDARY_STRUCTURED_CLONE(projection);
+  return tokenBoundaryClone(projection);
 }
 
 function createReviveRecipientStateCoverageR489(projection) {
@@ -2734,7 +2743,7 @@ function reviveRecipientStateDiagnosticFields(projection) {
   if (!projection) return {};
   const coverage = createReviveRecipientStateCoverageR489(projection);
   return {
-    reviveRecipientStateProjection: TOKEN_BOUNDARY_STRUCTURED_CLONE(projection),
+    reviveRecipientStateProjection: tokenBoundaryClone(projection),
     ...(coverage ? { reviveRecipientStateCoverage: coverage } : {})
   };
 }
@@ -2798,7 +2807,7 @@ function createNativeLegalActionProvider({
   // The legal-action catalog is part of the deterministic ruleset. Snapshot it
   // at provider construction so caller mutation cannot change actions halfway
   // through a search/replay.
-  const catalogSnapshot = TOKEN_BOUNDARY_STRUCTURED_CLONE(catalog);
+  const catalogSnapshot = tokenBoundaryClone(catalog);
   if (typeof rulesetId !== 'string' || !rulesetId.trim()) throw new TypeError('rulesetId must be a nonempty string');
   if (!Number.isInteger(maxActions) || maxActions < 1 || maxActions > 10000) throw new RangeError('maxActions must be in [1,10000]');
   if (typeof requireRuntimeSkillInventory !== 'boolean') throw new TypeError('requireRuntimeSkillInventory must be boolean');
@@ -2851,7 +2860,7 @@ function createNativeLegalActionProvider({
     validateNativeRosterIdentitiesBeforeClone(rosterInput, { requirePlainUnitRecords: false });
     const safeRosterInput = snapshotReviveShieldClockBeforeRosterClone(rosterInput);
     validateNativeRosterIdentitiesBeforeClone(safeRosterInput);
-    const roster = TOKEN_BOUNDARY_STRUCTURED_CLONE(safeRosterInput);
+    const roster = tokenBoundaryClone(safeRosterInput);
     const byId = unitMap(roster);
     const actor = byId.get(actorId);
     if (!actor) throw new RangeError(`actor ${actorId} is not in roster`);
@@ -2884,8 +2893,8 @@ function createNativeLegalActionProvider({
       const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, context);
       const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${String(actorId)}:${decisionStateSha256.slice(0, 24)}`;
       const readerResult = runtimeSkillInventoryProvider({
-        roster: TOKEN_BOUNDARY_STRUCTURED_CLONE(roster),
-        actor: TOKEN_BOUNDARY_STRUCTURED_CLONE(actor),
+        roster: tokenBoundaryClone(roster),
+        actor: tokenBoundaryClone(actor),
         actorId: String(actorId),
         context: cloneDecisionContext(context),
         decisionKey,
@@ -2914,13 +2923,13 @@ function createNativeLegalActionProvider({
       decisionContext = {
         ...cloneDecisionContext(context),
         decisionKey,
-        runtimeDecisionBinding: TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionBinding)
+        runtimeDecisionBinding: tokenBoundaryClone(decisionBinding)
       };
     }
     const runtimeInventory = resolveRuntimeSkillInventory(
       actor, actorId, decisionContext, classKitSkillNames, requireRuntimeSkillInventory, inventoryOverride
     );
-    if (decisionBinding) runtimeInventory.sourceBinding = TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionBinding);
+    if (decisionBinding) runtimeInventory.sourceBinding = tokenBoundaryClone(decisionBinding);
     currentViewerSkillDescriptorMetadataR422.assertCurrentViewerSkillInventoryBinding(
       decisionContext, actorId, runtimeInventory.skillNames
     );
@@ -2942,8 +2951,8 @@ function createNativeLegalActionProvider({
           evidence: {
             source: 'runtime_skill_inventory',
             inventoryMode: runtimeInventory.mode,
-            inventoryEvidence: runtimeInventory.evidence ? TOKEN_BOUNDARY_STRUCTURED_CLONE(runtimeInventory.evidence) : null,
-            decisionBinding: decisionBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionBinding) : null
+            inventoryEvidence: runtimeInventory.evidence ? tokenBoundaryClone(runtimeInventory.evidence) : null,
+            decisionBinding: decisionBinding ? tokenBoundaryClone(decisionBinding) : null
           }
         });
       }
@@ -2979,7 +2988,7 @@ function createNativeLegalActionProvider({
           skillName, kind: skill.kind, status: 'excluded',
           reasonCode: 'token_affordability_blocked',
           reason: `actor has ${tokenReadiness.currentTokens} tokens; ${skillName} requires ${tokenReadiness.requiredTokens}`,
-          evidence: { tokenReadiness: TOKEN_BOUNDARY_STRUCTURED_CLONE(tokenReadiness) },
+          evidence: { tokenReadiness: tokenBoundaryClone(tokenReadiness) },
           ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
             availability: null, target: null, actionEnvelopes: []
           } } : {})
@@ -2991,8 +3000,8 @@ function createNativeLegalActionProvider({
         decisionContext, actorId, skillName
       );
       const availabilityRequest = {
-        roster: TOKEN_BOUNDARY_STRUCTURED_CLONE(roster), actor: TOKEN_BOUNDARY_STRUCTURED_CLONE(actor), skill: TOKEN_BOUNDARY_STRUCTURED_CLONE(skill),
-        currentViewerSkillDescriptor: currentViewerSkillDescriptor ? TOKEN_BOUNDARY_STRUCTURED_CLONE(currentViewerSkillDescriptor) : null
+        roster: tokenBoundaryClone(roster), actor: tokenBoundaryClone(actor), skill: tokenBoundaryClone(skill),
+        currentViewerSkillDescriptor: currentViewerSkillDescriptor ? tokenBoundaryClone(currentViewerSkillDescriptor) : null
       };
       const availabilityCallbackBinding = requireDecisionBindingEcho
         ? buildProviderCallbackBinding(decisionBinding, 'availabilityProvider', availabilityRequest,
@@ -3022,14 +3031,14 @@ function createNativeLegalActionProvider({
           unresolvedGates,
           evidence: {
             availabilityEvidence: availability.evidence,
-            gates: TOKEN_BOUNDARY_STRUCTURED_CLONE(availability.gates),
+            gates: tokenBoundaryClone(availability.gates),
             unresolvedGateDetails: unresolvedGates.map(gateName => ({
               gateName, reason: availability.gates[gateName].reason, evidence: availability.gates[gateName].evidence
             })),
             policy: 'exclude_this_skill_keep_other_independently_validated_actions'
           },
           ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-            availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding), target: null, actionEnvelopes: []
+            availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
           } } : {})
         });
         continue;
@@ -3044,11 +3053,11 @@ function createNativeLegalActionProvider({
           reason: `one or more explicit availability gates block ${skillName}`,
           evidence: {
             availabilityEvidence: availability.evidence,
-            gates: TOKEN_BOUNDARY_STRUCTURED_CLONE(availability.gates),
+            gates: tokenBoundaryClone(availability.gates),
             blockedGates
           },
           ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-            availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding), target: null, actionEnvelopes: []
+            availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
           } } : {})
         });
         continue;
@@ -3067,7 +3076,7 @@ function createNativeLegalActionProvider({
           fail('STRATEGY_TARGET_PROVIDER_MISSING', 'Revive requires an evidence-bearing exhaustive targetProvider');
         }
         const targetRequest = {
-          roster: TOKEN_BOUNDARY_STRUCTURED_CLONE(roster), actor: TOKEN_BOUNDARY_STRUCTURED_CLONE(actor), skill: TOKEN_BOUNDARY_STRUCTURED_CLONE(skill)
+          roster: tokenBoundaryClone(roster), actor: tokenBoundaryClone(actor), skill: tokenBoundaryClone(skill)
         };
         targetCallbackBinding = requireDecisionBindingEcho
           ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
@@ -3122,7 +3131,7 @@ function createNativeLegalActionProvider({
               'current-viewer Sanctified Breach requires an evidence-bearing R423 targetProvider');
           }
           const targetRequest = {
-            roster: TOKEN_BOUNDARY_STRUCTURED_CLONE(roster), actor: TOKEN_BOUNDARY_STRUCTURED_CLONE(actor), skill: TOKEN_BOUNDARY_STRUCTURED_CLONE(skill)
+            roster: tokenBoundaryClone(roster), actor: tokenBoundaryClone(actor), skill: tokenBoundaryClone(skill)
           };
           targetCallbackBinding = requireDecisionBindingEcho
             ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
@@ -3156,8 +3165,8 @@ function createNativeLegalActionProvider({
                 backendLegalityAuthenticated: false
               },
               ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-                availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-                target: targetCallbackBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding) : null,
+                availability: tokenBoundaryClone(availabilityCallbackBinding),
+                target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
                 actionEnvelopes: []
               } } : {})
             });
@@ -3188,7 +3197,7 @@ function createNativeLegalActionProvider({
               reason: 'Sanctified Breach requires one to five living same-side recipients',
               evidence: { recipientIds: recipients.map(unit => String(unit.id)), count: recipients.length },
               ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-                availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding), target: null, actionEnvelopes: []
+                availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
               } } : {})
             });
             continue;
@@ -3200,7 +3209,7 @@ function createNativeLegalActionProvider({
               reason: 'Sanctified Breach recipient refresh/stacking is outside the native catalog contract',
               evidence: { recipientIds: recipients.filter(unit => Number(unit.partyArmorPenTurns) > 0).map(unit => String(unit.id)) },
               ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-                availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding), target: null, actionEnvelopes: []
+                availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
               } } : {})
             });
             continue;
@@ -3248,8 +3257,8 @@ function createNativeLegalActionProvider({
             },
             ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-              target: targetCallbackBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding) : null,
+              availability: tokenBoundaryClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
               actionEnvelopes: []
             } } : {})
           });
@@ -3299,8 +3308,8 @@ function createNativeLegalActionProvider({
             },
             ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-              target: targetCallbackBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding) : null,
+              availability: tokenBoundaryClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
               actionEnvelopes: []
             } } : {})
           });
@@ -3331,8 +3340,8 @@ function createNativeLegalActionProvider({
             },
             ...reviveRecipientStateDiagnosticFields(unresolvedTargetSet.reviveRecipientStateProjection),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-              target: targetCallbackBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding) : null,
+              availability: tokenBoundaryClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
               actionEnvelopes: []
             } } : {})
           });
@@ -3354,7 +3363,7 @@ function createNativeLegalActionProvider({
           fail('STRATEGY_TARGET_PROVIDER_MISSING', `targetProvider is required for ${skillName}`);
         }
         const targetRequest = {
-          roster: TOKEN_BOUNDARY_STRUCTURED_CLONE(roster), actor: TOKEN_BOUNDARY_STRUCTURED_CLONE(actor), skill: TOKEN_BOUNDARY_STRUCTURED_CLONE(skill)
+          roster: tokenBoundaryClone(roster), actor: tokenBoundaryClone(actor), skill: tokenBoundaryClone(skill)
         };
         targetCallbackBinding = requireDecisionBindingEcho
           ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
@@ -3388,8 +3397,8 @@ function createNativeLegalActionProvider({
               backendLegalityAuthenticated: false
             },
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-              target: targetCallbackBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding) : null,
+              availability: tokenBoundaryClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
               actionEnvelopes: []
             } } : {})
           });
@@ -3440,7 +3449,7 @@ function createNativeLegalActionProvider({
             targetCandidateCount: validatedSpecs.length,
             unresolvedTargetIds,
             shieldRejections,
-            targetCoverage: TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCoverage),
+            targetCoverage: tokenBoundaryClone(targetCoverage),
             ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
             evidence: {
               targetSetEvidence: targetSet.evidence,
@@ -3448,8 +3457,8 @@ function createNativeLegalActionProvider({
               unresolvedRule: 'existing aggregate shield, positive Revive shield amount, or active recipient-owner-turn Revive clock is present on an enumerated defeated same-side target; no layer or clock is cleared or refreshed here'
             },
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-              target: targetCallbackBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding) : null,
+              availability: tokenBoundaryClone(availabilityCallbackBinding),
+              target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
               actionEnvelopes: []
             } } : {})
           });
@@ -3472,10 +3481,10 @@ function createNativeLegalActionProvider({
         targetSignatures.add(targetSignature);
         const target = spec.targetId == null ? null : byId.get(spec.targetId);
         const envelopeRequest = {
-          roster: TOKEN_BOUNDARY_STRUCTURED_CLONE(roster), actor: TOKEN_BOUNDARY_STRUCTURED_CLONE(actor), skill: TOKEN_BOUNDARY_STRUCTURED_CLONE(skill),
-          target: target ? TOKEN_BOUNDARY_STRUCTURED_CLONE(target) : null,
-          targetSpec: TOKEN_BOUNDARY_STRUCTURED_CLONE(spec),
-          currentViewerSkillDescriptor: currentViewerSkillDescriptor ? TOKEN_BOUNDARY_STRUCTURED_CLONE(currentViewerSkillDescriptor) : null
+          roster: tokenBoundaryClone(roster), actor: tokenBoundaryClone(actor), skill: tokenBoundaryClone(skill),
+          target: target ? tokenBoundaryClone(target) : null,
+          targetSpec: tokenBoundaryClone(spec),
+          currentViewerSkillDescriptor: currentViewerSkillDescriptor ? tokenBoundaryClone(currentViewerSkillDescriptor) : null
         };
         const envelopeCallbackBinding = requireDecisionBindingEcho
           ? buildProviderCallbackBinding(decisionBinding, 'actionEnvelopeProvider', envelopeRequest,
@@ -3493,7 +3502,7 @@ function createNativeLegalActionProvider({
             targetId: spec.targetId == null ? null : String(spec.targetId),
             targetIds: spec.targetIds.map(String),
             targetCount: spec.targetCount ?? null,
-            binding: TOKEN_BOUNDARY_STRUCTURED_CLONE(envelopeCallbackBinding)
+            binding: tokenBoundaryClone(envelopeCallbackBinding)
           });
         }
         const envelope = requireDecisionBindingEcho ? withoutDecisionBinding(envelopeResult) : envelopeResult;
@@ -3520,7 +3529,7 @@ function createNativeLegalActionProvider({
             reasonCode: 'action_envelope_input_unknown',
             unresolvedInputs: envelope.unresolvedInputs.slice().sort(),
             evidence: envelope.evidence,
-            ...(requireDecisionBindingEcho ? { providerCallbackBinding: TOKEN_BOUNDARY_STRUCTURED_CLONE(envelopeCallbackBinding) } : {})
+            ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
           });
           unresolvedActionEnvelope = true;
           break;
@@ -3548,7 +3557,7 @@ function createNativeLegalActionProvider({
             tokenCost: tokenTransition?.cost ?? null,
             actorTokens: actor.tokens,
             evidence: envelope.evidence?.tokenTransition || 'validated native action envelope affordability',
-            ...(requireDecisionBindingEcho ? { providerCallbackBinding: TOKEN_BOUNDARY_STRUCTURED_CLONE(envelopeCallbackBinding) } : {})
+            ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
           });
           continue;
         }
@@ -3668,7 +3677,7 @@ function createNativeLegalActionProvider({
             reasonCode: contract.reasonCode,
             unresolvedInputs: unresolvedInputs.slice().sort(),
             evidence: envelope.outcomeEvidence,
-            hypotheses: TOKEN_BOUNDARY_STRUCTURED_CLONE(hypotheses)
+            hypotheses: tokenBoundaryClone(hypotheses)
           };
           if (conditionalOutcomeState && JSON.stringify(conditionalOutcomeState) !== JSON.stringify(outcomeRecord)) {
             fail('STRATEGY_ACTION_OUTCOME_SCOPE_INCONSISTENT',
@@ -3690,7 +3699,7 @@ function createNativeLegalActionProvider({
         const extra = {};
         for (const key of Object.keys(envelope)) {
           if (reserved.has(key)) continue;
-          extra[key] = TOKEN_BOUNDARY_STRUCTURED_CLONE(envelope[key]);
+          extra[key] = tokenBoundaryClone(envelope[key]);
         }
         extra.evidence = envelopeEvidenceSnapshot.value;
         const action = {
@@ -3700,44 +3709,44 @@ function createNativeLegalActionProvider({
           targetIds: skillName === 'Sanctified Breach' ? [] : spec.targetIds,
           targetCount: spec.targetCount,
           skill,
-          ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: TOKEN_BOUNDARY_STRUCTURED_CLONE(currentViewerSkillDescriptor) } : {}),
+          ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: tokenBoundaryClone(currentViewerSkillDescriptor) } : {}),
           turnBonus: envelope.turnBonus,
-          resourceTransition: TOKEN_BOUNDARY_STRUCTURED_CLONE(envelope.resourceTransition),
-          tokenTransition: TOKEN_BOUNDARY_STRUCTURED_CLONE(tokenTransition),
-          procConfig: TOKEN_BOUNDARY_STRUCTURED_CLONE(envelope.procConfig || []),
+          resourceTransition: tokenBoundaryClone(envelope.resourceTransition),
+          tokenTransition: tokenBoundaryClone(tokenTransition),
+          procConfig: tokenBoundaryClone(envelope.procConfig || []),
           ...(skill.kind === 'atk' ? { procCatalogComplete: true } : {}),
           legalityEvidence: {
             rulesetId,
             availability: availability.evidence,
-            availabilityGates: TOKEN_BOUNDARY_STRUCTURED_CLONE(availability.gates),
+            availabilityGates: tokenBoundaryClone(availability.gates),
             targets: spec.targetEvidence,
-            targetCoverage: TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCoverage),
+            targetCoverage: tokenBoundaryClone(targetCoverage),
             turnBonus: envelopeEvidenceSnapshot.value.turnBonus,
             resourceTransition: envelopeEvidenceSnapshot.value.resourceTransition,
             tokenTransition: envelopeEvidenceSnapshot.value.tokenTransition,
             catalogSkill: 'data/skill_book.json',
             ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: {
-              source: currentViewerSkillDescriptor.source, identity: TOKEN_BOUNDARY_STRUCTURED_CLONE(currentViewerSkillDescriptor.identity),
+              source: currentViewerSkillDescriptor.source, identity: tokenBoundaryClone(currentViewerSkillDescriptor.identity),
               descriptorSchema: currentViewerSkillDescriptor.descriptor.descriptorMetadata.descriptorSchema,
               sourceFieldsPresent: currentViewerSkillDescriptor.descriptor.descriptorMetadata.sourceFieldsPresent
             } } : {}),
             tokenCost: { source: 'data/skill_book.json', authority: 'canonical_fixed_game_rule',
               historicalCaptureDiagnostics: skill.costEvidence ? { observations: skill.costEvidence.observations ?? null, baseCost: skill.costEvidence.baseCost ?? null, effectiveCost: skill.costEvidence.effectiveCost ?? null } : null,
-              readiness: TOKEN_BOUNDARY_STRUCTURED_CLONE(tokenReadiness) },
+              readiness: tokenBoundaryClone(tokenReadiness) },
             ...(conditionalOutcomeState?.status === 'unresolved'
-              ? { outcome: TOKEN_BOUNDARY_STRUCTURED_CLONE(conditionalOutcomeState) }
-              : healOutcomeState?.status === 'unresolved' ? { outcome: TOKEN_BOUNDARY_STRUCTURED_CLONE(healOutcomeState) } : {}),
-            ...(runtimeInventory.evidence ? { runtimeSkillInventory: TOKEN_BOUNDARY_STRUCTURED_CLONE(runtimeInventory.evidence) } : {}),
+              ? { outcome: tokenBoundaryClone(conditionalOutcomeState) }
+              : healOutcomeState?.status === 'unresolved' ? { outcome: tokenBoundaryClone(healOutcomeState) } : {}),
+            ...(runtimeInventory.evidence ? { runtimeSkillInventory: tokenBoundaryClone(runtimeInventory.evidence) } : {}),
             ...(runtimeInventory.sourceBinding ? {
-              runtimeSkillInventoryDecisionBinding: TOKEN_BOUNDARY_STRUCTURED_CLONE(runtimeInventory.sourceBinding)
+              runtimeSkillInventoryDecisionBinding: tokenBoundaryClone(runtimeInventory.sourceBinding)
             } : {}),
             ...(decisionBinding ? {
-              runtimeDecisionBinding: TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionBinding),
+              runtimeDecisionBinding: tokenBoundaryClone(decisionBinding),
               providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
               ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-                availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-                target: TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding),
-                actionEnvelope: TOKEN_BOUNDARY_STRUCTURED_CLONE(envelopeCallbackBinding)
+                availability: tokenBoundaryClone(availabilityCallbackBinding),
+                target: tokenBoundaryClone(targetCallbackBinding),
+                actionEnvelope: tokenBoundaryClone(envelopeCallbackBinding)
               } } : {})
             } : {})
           }
@@ -3768,13 +3777,13 @@ function createNativeLegalActionProvider({
           legalActionCount: 0,
           targetCandidateCount: validatedSpecs.length,
           targetSetEvidence: targetSet.evidence,
-          targetCoverage: TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCoverage),
+          targetCoverage: tokenBoundaryClone(targetCoverage),
           ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
           envelopeRejections,
           ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-            availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-            target: targetCallbackBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding) : null,
-            actionEnvelopes: TOKEN_BOUNDARY_STRUCTURED_CLONE(envelopeCallbackBindings)
+            availability: tokenBoundaryClone(availabilityCallbackBinding),
+            target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
+            actionEnvelopes: tokenBoundaryClone(envelopeCallbackBindings)
           } } : {})
         });
         continue;
@@ -3817,7 +3826,7 @@ function createNativeLegalActionProvider({
           outcomeUnresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
           outcomeEvidence: unresolvedOutcome.evidence,
           ...(unresolvedConditionalOutcome
-            ? { outcomeHypotheses: TOKEN_BOUNDARY_STRUCTURED_CLONE(unresolvedConditionalOutcome.hypotheses) } : {}),
+            ? { outcomeHypotheses: tokenBoundaryClone(unresolvedConditionalOutcome.hypotheses) } : {}),
           evidence: {
             targetSetEvidence: targetSet.evidence,
             policy: unresolvedConditionalOutcome
@@ -3826,13 +3835,13 @@ function createNativeLegalActionProvider({
           }
         } : {}),
         targetSetEvidence: targetSet.evidence,
-        targetCoverage: TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCoverage),
+        targetCoverage: tokenBoundaryClone(targetCoverage),
         ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
         envelopeRejections,
         ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-          availability: TOKEN_BOUNDARY_STRUCTURED_CLONE(availabilityCallbackBinding),
-          target: targetCallbackBinding ? TOKEN_BOUNDARY_STRUCTURED_CLONE(targetCallbackBinding) : null,
-          actionEnvelopes: TOKEN_BOUNDARY_STRUCTURED_CLONE(envelopeCallbackBindings)
+          availability: tokenBoundaryClone(availabilityCallbackBinding),
+          target: targetCallbackBinding ? tokenBoundaryClone(targetCallbackBinding) : null,
+          actionEnvelopes: tokenBoundaryClone(envelopeCallbackBindings)
         } } : {})
       };
       skillDispositionByName.set(skillName, disposition);
@@ -3844,14 +3853,14 @@ function createNativeLegalActionProvider({
       value: Object.freeze({
         actorId: String(actorId),
         decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
-        decisionBinding: decisionBinding ? Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionBinding)) : null,
+        decisionBinding: decisionBinding ? Object.freeze(tokenBoundaryClone(decisionBinding)) : null,
         providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
         runtimeInventory: Object.freeze({
           skillNames: Object.freeze(runtimeInventory.skillNames.slice()),
           candidateSkillNames: Object.freeze((runtimeInventory.candidateSkillNames || runtimeInventory.skillNames).slice()),
           unrecognizedSkillNames: Object.freeze((runtimeInventory.unrecognizedSkillNames || []).slice()),
-          unrecognizedSkillDispositions: Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(runtimeInventory.unrecognizedSkillDispositions || [])),
-          evidence: runtimeInventory.evidence ? Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(runtimeInventory.evidence)) : null,
+          unrecognizedSkillDispositions: Object.freeze(tokenBoundaryClone(runtimeInventory.unrecognizedSkillDispositions || [])),
+          evidence: runtimeInventory.evidence ? Object.freeze(tokenBoundaryClone(runtimeInventory.evidence)) : null,
           mode: runtimeInventory.mode
         }),
         skillDispositionReport: Object.freeze(classKitSkillNames.map(skillName => {
@@ -3866,7 +3875,7 @@ function createNativeLegalActionProvider({
               evidence: null
             });
           }
-          return Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(entry));
+          return Object.freeze(tokenBoundaryClone(entry));
         }))
       })
     });
@@ -3901,7 +3910,7 @@ function createNativeLegalActionProvider({
       const decisionSkillInventory = decisionMetadata
         ? {
           skillNames: decisionMetadata.runtimeInventory.skillNames.slice(),
-          evidence: decisionMetadata.runtimeInventory.evidence ? TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionMetadata.runtimeInventory.evidence) : null,
+          evidence: decisionMetadata.runtimeInventory.evidence ? tokenBoundaryClone(decisionMetadata.runtimeInventory.evidence) : null,
           mode: decisionMetadata.runtimeInventory.mode
         }
         : resolveRuntimeSkillInventory(actor, actorId, context, catalogSnapshot.kits[actor.class], requireRuntimeSkillInventory);
@@ -3959,17 +3968,17 @@ function createNativeLegalActionProvider({
         enumeratedCatalogSkillNames: Object.freeze(catalogSnapshot.kits[actor.class].slice()),
         enumeratedDecisionSkillNames: Object.freeze(decisionSkillInventory.skillNames.slice()),
         runtimeSkillInventoryMode: decisionSkillInventory.mode,
-        runtimeSkillInventoryEvidence: decisionSkillInventory.evidence ? Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionSkillInventory.evidence)) : null,
+        runtimeSkillInventoryEvidence: decisionSkillInventory.evidence ? Object.freeze(tokenBoundaryClone(decisionSkillInventory.evidence)) : null,
         ...(decisionMetadata?.decisionBinding ? {
-          runtimeSkillInventoryDecisionBinding: Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionMetadata.decisionBinding)),
-          runtimeDecisionBinding: Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionMetadata.decisionBinding)),
+          runtimeSkillInventoryDecisionBinding: Object.freeze(tokenBoundaryClone(decisionMetadata.decisionBinding)),
+          runtimeDecisionBinding: Object.freeze(tokenBoundaryClone(decisionMetadata.decisionBinding)),
           providerCallbackBindingEchoRequired: decisionMetadata.providerCallbackBindingEchoRequired === true
         } : {}),
         ...(decisionMetadata?.skillDispositionReport ? {
           // Preserve rejected/excluded skill candidates alongside legal actions.
           // This is necessary for accepted/rejected parity audits: a validated
           // callback echo must remain traceable even when it produced no action.
-          skillDispositionReport: Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(decisionMetadata.skillDispositionReport))
+          skillDispositionReport: Object.freeze(tokenBoundaryClone(decisionMetadata.skillDispositionReport))
         } : {}),
         // Complete is deliberately false when the provider substituted the
         // canonical class kit for a missing decision-time inventory. That list
@@ -3986,7 +3995,7 @@ function createNativeLegalActionProvider({
           ...(Array.isArray(row.unresolvedTargetIds) ? { unresolvedTargetIds: Object.freeze(row.unresolvedTargetIds.slice()) } : {}),
           ...(Number.isSafeInteger(row.targetCandidateCount) ? { targetCandidateCount: row.targetCandidateCount } : {})
         }))),
-        unrecognizedRuntimeSkillDispositions: Object.freeze(TOKEN_BOUNDARY_STRUCTURED_CLONE(unrecognizedRuntimeSkillDispositions)),
+        unrecognizedRuntimeSkillDispositions: Object.freeze(tokenBoundaryClone(unrecognizedRuntimeSkillDispositions)),
         catalogEnumerationComplete: true,
         skillInventoryBinding: inventoryDecisionBound ? 'decision_bound' : 'class_kit_fallback',
         sourceAuthentication: 'integration_unverified',
@@ -3999,7 +4008,7 @@ function createNativeLegalActionProvider({
         complete: completeActionSet,
         evidence,
         legalActions: Object.freeze(legalActions),
-        actorKnownSkills: TOKEN_BOUNDARY_STRUCTURED_CLONE(actorKnownSkills)
+        actorKnownSkills: tokenBoundaryClone(actorKnownSkills)
       });
     }
   });

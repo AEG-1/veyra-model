@@ -235,8 +235,8 @@
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 215431,
-      "sha256": "29bce0a22159c395ec60d752c15368756d749c833aa1497e0f0f6e1179feaf11"
+      "bytes": 214496,
+      "sha256": "c762bff522384c46c34848371194a72900f501f8c25d21a83621ea7ba75e1705"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
@@ -347,8 +347,8 @@
       "id": "src/core/terminal_state.js",
       "oldId": "src/terminal_state.js",
       "type": "js",
-      "bytes": 13380,
-      "sha256": "22d48e710c9ad93ec30baeef5104cfe99f475617407b8820c391ac0248320bf1"
+      "bytes": 15718,
+      "sha256": "e5bbac6303affcec3b18670bbaca1f9530f965028c4c49acd75ce7c1906a2b7f"
     },
     {
       "id": "src/core/turn_scheduler.js",
