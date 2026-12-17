@@ -249,7 +249,7 @@ function noMutationResolver({ state }) {
       eventKey: `native-token-ledger-descriptor-change-${field}`
     }), error => error?.code === 'STRATEGY_RESOLVER_TOKEN_MUTATION'
       && error.unitId === unitId
-      && error.field === 'tokens'
+      && error.field === field
       && error.reason === 'descriptor_changed',
     `resolver descriptor changes to ${unitId}.${field} must be rejected`);
     assert.equal(Object.getOwnPropertyDescriptor(roster[unitIndex], field).writable, true,

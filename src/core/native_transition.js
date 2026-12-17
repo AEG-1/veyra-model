@@ -522,10 +522,14 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     // merely their enumerable values. In particular, changing a teammate's
     // tokensMax to non-writable/non-configurable can evade Object.keys() and
     // make a later Engine transition unable to restore the original ledger.
-    if (!sameTokenLedgerDescriptorFlags(afterTokens, beforeTokens)
-        || !sameTokenLedgerDescriptor(afterTokensMax, beforeTokensMax)) {
+    const tokenDescriptorChanged =
+      !sameTokenLedgerDescriptorFlags(afterTokens, beforeTokens);
+    const tokenMaxDescriptorChanged =
+      !sameTokenLedgerDescriptor(afterTokensMax, beforeTokensMax);
+    if (tokenDescriptorChanged || tokenMaxDescriptorChanged) {
+      const field = tokenDescriptorChanged ? 'tokens' : 'tokensMax';
       const error = tokenLedgerError(
-        'STRATEGY_RESOLVER_TOKEN_MUTATION', 'tokens', 'descriptor_changed'
+        'STRATEGY_RESOLVER_TOKEN_MUTATION', field, 'descriptor_changed'
       );
       error.unitId = id;
       throw error;
