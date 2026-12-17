@@ -324,7 +324,7 @@ const fixtureCells = [];
 const fixtureSourceRegistry = [];
 const makeFixtureUnit = (id, side, position, seed, className = 'warrior') => ({
   id, side, position, maxHP: 1000,
-  hp: 700 + (seed % 200), shield: 0, resource: 50, resourceMax: 100,
+  hp: 650 + seed * 10 + position, shield: 0, resource: 50, resourceMax: 100,
   armorPenBuff: 0, critChance: 0, critMultiplier: 1,
   retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
   class: className, tokens: 40, tokensMax: 40, advancedResourceName: 'Oath',
@@ -333,12 +333,13 @@ const makeFixtureUnit = (id, side, position, seed, className = 'warrior') => ({
   defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
   alive: true, effects: [], aegisProtections: []
 });
-for (const seedEntry of trainingSeedInventoryForRootTest.seeds) {
+for (let seedIndex = 0; seedIndex < trainingSeedInventoryForRootTest.seeds.length; seedIndex += 1) {
+  const seedEntry = trainingSeedInventoryForRootTest.seeds[seedIndex];
   const sourceInitialState = [];
   for (const side of ['ally', 'enemy']) {
     for (let position = 1; position <= 5; position += 1) {
       sourceInitialState.push(makeFixtureUnit(
-        side + '-' + position, side, position, seedEntry.seed + position
+        side + '-' + position, side, position, seedIndex
       ));
     }
   }
