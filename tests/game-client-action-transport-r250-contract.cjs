@@ -8215,6 +8215,21 @@ async function main() {
         });
         return actions;
       };
+      const originalReflectGetOwn = originalObject.getOwnPropertyDescriptor;
+      const integritySentinel = new Error('R824 caller intrinsic identity changed');
+      integritySentinel.code = 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED';
+      const sentinelProxy = new Proxy(completeActions, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'length') throw integritySentinel;
+          return originalReflectGetOwn(target, key);
+        }
+      });
+      assert.throws(
+        () => actionTransport.assertCompleteNativeDecisionSet(sentinelProxy, partialActorId),
+        error => error === integritySentinel,
+        'an R824 caller-intrinsic integrity sentinel must propagate rather than becoming incomplete coverage'
+      );
+
       const unresolvedActions = makeActions([{
         skillName: 'Slash',
         kind: 'atk',
