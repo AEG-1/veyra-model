@@ -180,7 +180,11 @@ function exerciseInvalidStart({ label, href, code }) {
       throw new Error('page replaced hasOwnProperty after install');
     };
     Array.prototype[Symbol.iterator] = function () {
-      throw new Error('page replaced Array.prototype iterator after install');
+      const first = this.length > 0 ? this[0] : '<empty>';
+      const second = this.length > 1 ? this[1] : '<none>';
+      throw new Error('page replaced Array.prototype iterator after install; receiver length='
+        + this.length + ' first=' + (typeof first === 'string' ? first : typeof first)
+        + ' second=' + (typeof second === 'string' ? second : typeof second));
     };
   `, context);
   removeFromPage.click();
