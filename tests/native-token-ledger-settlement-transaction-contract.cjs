@@ -1764,6 +1764,28 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     rightSet.add(rightSet);
     assert.equal(isDeepStrictEqual(leftSet, rightSet), true,
       'unordered Set comparison must preserve self-cycle equality without Array iteration');
+
+    const leftUnorderedMap = new Map();
+    leftUnorderedMap.set('first', { score: 1 });
+    leftUnorderedMap.set('second', { score: 2 });
+    const rightUnorderedMap = new Map();
+    rightUnorderedMap.set('second', { score: 2 });
+    rightUnorderedMap.set('first', { score: 1 });
+    assert.equal(isDeepStrictEqual(leftUnorderedMap, rightUnorderedMap), true,
+      'Map equality must remain insertion-order independent while the page iterator is poisoned');
+    const unequalUnorderedMap = new Map();
+    unequalUnorderedMap.set('second', { score: 2 });
+    unequalUnorderedMap.set('first', { score: 3 });
+    assert.equal(isDeepStrictEqual(leftUnorderedMap, unequalUnorderedMap), false,
+      'Map equality must still compare matched entry values');
+    const leftUnorderedSet = new Set();
+    leftUnorderedSet.add({ value: 'first' });
+    leftUnorderedSet.add({ value: 'second' });
+    const rightUnorderedSet = new Set();
+    rightUnorderedSet.add({ value: 'second' });
+    rightUnorderedSet.add({ value: 'first' });
+    assert.equal(isDeepStrictEqual(leftUnorderedSet, rightUnorderedSet), true,
+      'Set equality must remain insertion-order independent without Array iteration');
   } catch (error) {
     failure = error;
   } finally {
