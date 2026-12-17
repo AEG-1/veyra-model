@@ -14,6 +14,7 @@ const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules
 const ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const ACTION_ENVELOPE_DEFINE_PROPERTY = Object.defineProperty;
 const ACTION_ENVELOPE_ARRAY_IS_ARRAY = Array.isArray;
+const ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
 const Shared = (() => {
@@ -88,6 +89,11 @@ function unresolved(binding, inputs, evidence) {
   };
 }
 
+function actionEnvelopeHasOwn(value, key) {
+  return value !== null && (typeof value === 'object' || typeof value === 'function')
+    && ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, value, [key]);
+}
+
 function hasOwnTokenLifecycleField(value, key) {
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
   let descriptor;
@@ -132,7 +138,7 @@ function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = nul
 }
 
 function exactNumericTokenLedgerSourceIssues(actor, context = {}) {
-  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) return [];
+  if (!actor || typeof actor !== 'object' || ACTION_ENVELOPE_ARRAY_IS_ARRAY(actor)) return [];
 
   // Offline self-play owns its numeric token ledger inside the simulator; it
   // does not receive a parsed browser JSON row. Permit that distinct source
@@ -149,20 +155,18 @@ function exactNumericTokenLedgerSourceIssues(actor, context = {}) {
     && callbackBinding.decisionStateSha256 === decisionBinding.decisionStateSha256
     && callbackBinding.invocation === decisionBinding.invocation
     && callbackBinding.callbackKind === 'actionEnvelopeProvider'
-    && Number.isSafeInteger(callbackBinding.callbackInvocation)
+    && ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(callbackBinding.callbackInvocation)
     && typeof callbackBinding.requestSha256 === 'string'
     && /^[a-f0-9]{64}$/i.test(callbackBinding.requestSha256);
   if (boundOfflineSelfPlay) return [];
 
-  const sourceFieldStates = Object.prototype.hasOwnProperty.call(actor, 'sourceFieldStates')
+  const sourceFieldStates = actionEnvelopeHasOwn(actor, 'sourceFieldStates')
     && actor.sourceFieldStates && typeof actor.sourceFieldStates === 'object'
-    && !Array.isArray(actor.sourceFieldStates)
+    && !ACTION_ENVELOPE_ARRAY_IS_ARRAY(actor.sourceFieldStates)
     ? actor.sourceFieldStates : null;
-  const tokensState = sourceFieldStates
-    && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'tokens')
+  const tokensState = sourceFieldStates && actionEnvelopeHasOwn(sourceFieldStates, 'tokens')
     ? sourceFieldStates.tokens : null;
-  const tokensMaxState = sourceFieldStates
-    && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'tokens_max')
+  const tokensMaxState = sourceFieldStates && actionEnvelopeHasOwn(sourceFieldStates, 'tokens_max')
     ? sourceFieldStates.tokens_max : null;
   const issues = [];
   if (!['number_zero', 'number_positive'].includes(tokensState)) {
