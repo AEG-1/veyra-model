@@ -206,6 +206,45 @@ async function main() {
       'the same-response R423 party target partition is complete and remains separate from the AP-state blocker');
   }
 
+  // Candidate-envelope construction must remain available on a page whose
+  // Array iterator is poisoned. This exercises the module's static ultimate
+  // lookup, unresolved-input deduplication, recipient roster checks and
+  // Blessed Recovery applied-heal row validation under the same realm poison.
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Blessed Recovery',
+      className: 'Saint',
+      role: 'Cleric',
+      resourceName: 'Grace',
+      resource: 0,
+      skillCost: 8
+    });
+    const originalIterator = Array.prototype[Symbol.iterator];
+    let legalActions = null;
+    let failure = null;
+    try {
+      Array.prototype[Symbol.iterator] = function () {
+        throw new Error('poisoned Array iterator in current-viewer action envelope');
+      };
+      legalActions = fixture.legalProvider(
+        fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext
+      );
+    } catch (error) {
+      failure = error;
+    } finally {
+      Array.prototype[Symbol.iterator] = originalIterator;
+    }
+    assert.equal(failure, null,
+      'conditional outcome candidate generation must survive a poisoned Array iterator: '
+        + (failure?.message || ''));
+    assert.equal(legalActions.length, 5);
+    assert.ok(legalActions.every(action => action.skill.name === 'Blessed Recovery'));
+    assert.ok(legalActions.every(action => action.outcomeStatus === 'unresolved'));
+    assert.ok(legalActions.every(action => action.outcomeUnresolvedInputs.includes(
+      'eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'
+    )));
+  }
+
   const cases = [
     {
       skillName: 'Spellbreaker Cut', className: 'Magic Knight', role: 'Mage',

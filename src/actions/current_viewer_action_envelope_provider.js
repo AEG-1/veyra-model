@@ -1,5 +1,19 @@
 'use strict';
 
+function createActionEnvelopeSetFromArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
+function sortedUniqueActionEnvelopeValues(values) {
+  const seen = createActionEnvelopeSetFromArray(values);
+  const result = [];
+  seen.forEach(value => { result[result.length] = value; });
+  result.sort();
+  return result;
+}
+
 /**
  * Canonical current-viewer action-envelope rules.
  *
@@ -17,7 +31,7 @@ function unresolved(binding, inputs, evidence) {
     decisionBinding: structuredClone(binding),
     status: 'unresolved',
     reasonCode: 'action_envelope_input_unknown',
-    unresolvedInputs: [...new Set(inputs)].sort(),
+    unresolvedInputs: sortedUniqueActionEnvelopeValues(inputs),
     evidence
   };
 }
@@ -334,7 +348,7 @@ const R190 = __require('data/nonultimate_advanced_resource_readiness_rules_resea
 const { readAdvancedResource } = __require('src/core/advanced_resource.js');
 
 const SCHEMA = 'veyra.current_viewer_native_action_envelope_provider.r447.v1';
-const FULL_METER_ULTIMATES = new Set([
+const FULL_METER_ULTIMATES = createActionEnvelopeSetFromArray([
   'Astral Cataclysm', 'Eclipse Sever', 'Final Sentence', 'Final Wish',
   'Piercing Starshot', 'Ragnarok Cleave', 'Sanctified Verdict', 'Heaven Mercy'
 ]);
@@ -544,7 +558,7 @@ function buildHealEnvelope(args, binding, canonical) {
       ...baseEnvelope,
       outcomeStatus: 'unresolved',
       outcomeReasonCode: 'heal_multiplier_incomplete',
-      outcomeUnresolvedInputs: [...new Set(outcomeInputs)].sort(),
+      outcomeUnresolvedInputs: sortedUniqueActionEnvelopeValues(outcomeInputs),
       outcomeEvidence: 'Heal target, availability and cost are independently validated; the event-time state-derived pre_poison multiplier required to simulate the HP outcome is unavailable. No multiplier is inferred or substituted.'
     };
   }
@@ -567,7 +581,8 @@ function conditionalOutcomeRosterScope(roster, actor) {
   let actorRows = 0;
   if (typeof actor.id !== 'string' || !actor.id.trim()
       || typeof actor.side !== 'string' || !actor.side.trim()) return null;
-  for (const unit of roster) {
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
     if (!unit || typeof unit !== 'object' || Array.isArray(unit)
         || typeof unit.id !== 'string' || !unit.id.trim()
         || typeof unit.side !== 'string' || !unit.side.trim()) return null;
@@ -575,7 +590,7 @@ function conditionalOutcomeRosterScope(roster, actor) {
     sideCounts.set(unit.side, (sideCounts.get(unit.side) || 0) + 1);
     if (unit.id === actor.id && unit.side === actor.side) actorRows += 1;
   }
-  if (new Set(ids).size !== ids.length || actorRows !== 1
+  if (createActionEnvelopeSetFromArray(ids).size !== ids.length || actorRows !== 1
       || !ids.includes(String(actor.id)) || !sideCounts.has(String(actor.side))) return null;
   if (roster.length === 2 && sideCounts.size === 2
       && [...sideCounts.values()].every(count => count === 1)) {
@@ -603,7 +618,8 @@ function isLivingSameSideOutcomeRecipient(roster, actor, recipientId) {
 function validAppliedHealRows(roster, actor, rows, scope) {
   if (!Array.isArray(rows) || rows.length > 5) return false;
   const ids = [];
-  for (const row of rows) {
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex];
     if (!row || typeof row !== 'object' || Array.isArray(row)
         || Object.keys(row).sort().join('|') !== 'appliedAmount|recipientId'
         || typeof row.recipientId !== 'string' || !row.recipientId.trim()
@@ -612,7 +628,7 @@ function validAppliedHealRows(roster, actor, rows, scope) {
         || !isLivingSameSideOutcomeRecipient(roster, actor, row.recipientId)) return false;
     ids.push(row.recipientId);
   }
-  if (new Set(ids).size !== ids.length) return false;
+  if (createActionEnvelopeSetFromArray(ids).size !== ids.length) return false;
   return scope.mode !== 'solo'
     || (rows.length <= 1 && (rows.length === 0 || ids[0] === String(actor.id)));
 }
@@ -756,7 +772,7 @@ function buildAttackEnvelope(args, binding, canonical) {
     envelope.outcomeHypotheses = structuredClone(CONDITIONAL_ATTACK_OUTCOME_HYPOTHESES[skill.name]);
     envelope.outcomeStatus = 'unresolved';
     envelope.outcomeReasonCode = outcomeReasonCode;
-    envelope.outcomeUnresolvedInputs = [...new Set(outcomeInputs)].sort();
+    envelope.outcomeUnresolvedInputs = sortedUniqueActionEnvelopeValues(outcomeInputs);
     envelope.outcomeEvidence = outcomeEvidence;
   }
   if (riderOutcomes) envelope.riderOutcomes = riderOutcomes;
@@ -785,8 +801,12 @@ function inspectActionEnvelopeCoverage() {
   let totalMemberships = 0;
   let generatedMemberships = 0;
   const unresolved = [];
-  for (const [className, names] of Object.entries(book.kits || {})) {
-    for (const name of names) {
+  const kitEntries = Object.entries(book.kits || {});
+  for (let kitIndex = 0; kitIndex < kitEntries.length; kitIndex += 1) {
+    const className = kitEntries[kitIndex][0];
+    const names = kitEntries[kitIndex][1];
+    for (let nameIndex = 0; nameIndex < names.length; nameIndex += 1) {
+      const name = names[nameIndex];
       const skill = getSkill(name);
       if (skill.kind !== 'atk') continue;
       totalMemberships += 1;
