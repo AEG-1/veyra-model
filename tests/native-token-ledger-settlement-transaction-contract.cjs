@@ -1184,17 +1184,20 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 }
 
 // snapshotNativeActionData() reflects the caller's top-level action before it
-// allocates the recursive snapshot context. Poison the ambient constructor in
-// that ownKeys trap: the already-captured constructor must still allocate the
-// active set, and the subsequent nested accessor must retain the fixed input
-// error/no-resolver/no-mutation disposition.
+// allocates the recursive snapshot context. Poison both ambient constructors in
+// that ownKeys trap: the captured WeakSet must support recursive bookkeeping,
+// and the captured TypeError must preserve the fixed input error during nested
+// accessor rejection without invoking the page-installed constructor.
 {
   const roster = makeRoster();
   const before = structuredClone(roster);
   const supplied = action();
   let getterCalls = 0;
   let poisonInstalled = false;
+  let poisonedTypeErrorCalls = 0;
   const originalWeakSet = global.WeakSet;
+  const originalTypeError = TypeError;
+  const originalTypeErrorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
   const nestedDamage = {};
   Object.defineProperty(nestedDamage, 'value', {
     configurable: true,
@@ -1210,6 +1213,15 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       global.WeakSet = function PoisonedWeakSetConstructor() {
         throw new Error('poisoned ambient WeakSet constructor');
       };
+      Object.defineProperty(globalThis, 'TypeError', {
+        value: function PoisonedTypeError(message) {
+          poisonedTypeErrorCalls += 1;
+          return new originalTypeError(message);
+        },
+        writable: originalTypeErrorDescriptor.writable,
+        enumerable: originalTypeErrorDescriptor.enumerable,
+        configurable: originalTypeErrorDescriptor.configurable
+      });
       poisonInstalled = true;
       return Reflect.ownKeys(target);
     }
@@ -1229,11 +1241,19 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     failure = error;
   } finally {
     global.WeakSet = originalWeakSet;
+    Object.defineProperty(globalThis, 'TypeError', originalTypeErrorDescriptor);
   }
 
   assert.equal(poisonInstalled, true,
-    'the top-level ownKeys trap must replace the ambient constructor after Native module initialization');
+    'the top-level ownKeys trap must replace ambient constructors after Native module initialization');
   assert.equal(failure?.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.ok(failure instanceof originalTypeError,
+    'Native snapshot rejection remains an instance of the module-captured built-in TypeError');
+  assert.equal(poisonedTypeErrorCalls, 0,
+    'the Native snapshot rejection never invokes the page-installed TypeError constructor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'),
+    originalTypeErrorDescriptor,
+    'the exact original global TypeError descriptor is restored');
   assert.equal(failure?.field, 'action.modifiers.damage.value');
   assert.equal(failure?.reason, 'accessor');
   assert.equal(getterCalls, 0,
