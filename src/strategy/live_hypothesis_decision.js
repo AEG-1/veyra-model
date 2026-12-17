@@ -1294,5 +1294,6 @@ module.exports = {
   scoreLiveCandidatesAcrossHypotheses,
   candidateContractIdentity,
   candidateExecutionIdentity,
-  resolveTrustedHypothesisScenarioAegisOverkillPolicy
+  resolveTrustedHypothesisScenarioAegisOverkillPolicy,
+  resolveTrustedHypothesisScenarioPartyApReapplicationPolicy
 };
