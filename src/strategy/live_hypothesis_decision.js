@@ -362,6 +362,121 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'effects' || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Judgment Seal hypotheses may only set the complete top-level effects array');
+  }
+  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  if (!recipient) throw new TypeError('Judgment Seal patch requires an existing recipient');
+
+  let engineEffects;
+  let sourceEffectsPresent;
+  let sourceEffectsState;
+  try {
+    const effectsDescriptor = Object.getOwnPropertyDescriptor(recipient, 'effects');
+    const presentDescriptor = Object.getOwnPropertyDescriptor(recipient, 'effectsFieldPresent');
+    const stateDescriptor = Object.getOwnPropertyDescriptor(recipient, 'effectsFieldState');
+    if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
+        || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
+        || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')) {
+      fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
+        'Judgment Seal patches require the adapter effects projection provenance');
+    }
+    engineEffects = effectsDescriptor.value;
+    sourceEffectsPresent = presentDescriptor.value;
+    sourceEffectsState = stateDescriptor.value;
+  } catch (error) {
+    if (error?.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN') throw error;
+    throw new TypeError('Judgment Seal effects provenance must be safely inspectable');
+  }
+  if (sourceEffectsPresent !== false || sourceEffectsState !== 'missing') {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Judgment Seal hypothesis may not replace a source-present client effects projection');
+  }
+  let engineEffectDescriptors;
+  try {
+    if (!Array.isArray(engineEffects)) throw new TypeError('Engine effects ledger must be an array');
+    engineEffectDescriptors = Object.getOwnPropertyDescriptors(engineEffects);
+  } catch (_reflectionError) {
+    throw new TypeError('Engine effects ledger must be a safely readable own-data array');
+  }
+  const engineEffectKeys = Reflect.ownKeys(engineEffectDescriptors);
+  const engineEffectLength = engineEffectDescriptors.length;
+  if (!engineEffectLength || !Object.prototype.hasOwnProperty.call(engineEffectLength, 'value')
+      || engineEffectLength.enumerable !== false || engineEffectLength.value !== 0
+      || engineEffectKeys.length !== 1 || !engineEffectKeys.includes('length')) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Judgment Seal hypothesis may only populate an empty Engine effects ledger');
+  }
+
+  let arrayDescriptors;
+  try {
+    if (!Array.isArray(value)) throw new TypeError('effects patch value must be an array');
+    arrayDescriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_reflectionError) {
+    throw new TypeError('Judgment Seal effects patch must be a safely readable own-data array');
+  }
+  const arrayKeys = Reflect.ownKeys(arrayDescriptors);
+  const lengthDescriptor = arrayDescriptors.length;
+  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || lengthDescriptor.enumerable !== false) {
+    throw new TypeError('Judgment Seal effects patch array length is malformed');
+  }
+  const length = lengthDescriptor.value;
+  if (length === 0) {
+    if (arrayKeys.length !== 1 || !arrayKeys.includes('length')) {
+      throw new TypeError('empty Judgment Seal effects alternative must contain no effect rows');
+    }
+    return;
+  }
+  if (length !== 1 || arrayKeys.length !== 2
+      || !arrayKeys.includes('0') || !arrayKeys.includes('length')) {
+    throw new TypeError('Judgment Seal effects alternative must contain at most one dense effect row');
+  }
+  const effectDescriptor = arrayDescriptors[0];
+  if (!effectDescriptor || !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')
+      || !effectDescriptor.enumerable) {
+    throw new TypeError('Judgment Seal effect must be an enumerable own-data record');
+  }
+  const effect = effectDescriptor.value;
+  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+    throw new TypeError('Judgment Seal effect must be an own-data record');
+  }
+  let effectDescriptors;
+  try {
+    effectDescriptors = Object.getOwnPropertyDescriptors(effect);
+  } catch (_reflectionError) {
+    throw new TypeError('Judgment Seal effect descriptors must be safely readable');
+  }
+  const expectedKeys = ['applierId', 'key', 'multiplier', 'source', 'turns'];
+  const effectKeys = Reflect.ownKeys(effectDescriptors);
+  if (effectKeys.length !== expectedKeys.length
+      || effectKeys.some(key => typeof key !== 'string')
+      || effectKeys.slice().sort().join('|') !== expectedKeys.join('|')) {
+    throw new TypeError('Judgment Seal effect requires exactly applierId, key, multiplier, source and turns');
+  }
+  const normalized = {};
+  for (const key of expectedKeys) {
+    const descriptor = effectDescriptors[key];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !descriptor.enumerable) {
+      throw new TypeError('Judgment Seal effect fields must be enumerable own data properties');
+    }
+    normalized[key] = descriptor.value;
+  }
+  const applier = roster.find(unit => String(unit.id) === String(normalized.applierId));
+  if (normalized.key !== 'damage_taken' || normalized.multiplier !== 1.32
+      || normalized.turns !== 1 || normalized.source !== 'Judgment Seal'
+      || typeof normalized.applierId !== 'string' || !normalized.applierId.trim()
+      || !applier || String(applier.id) === String(recipient.id)
+      || applier.side === recipient.side || applier.alive !== true
+      || !Number.isFinite(applier.hp) || applier.hp <= 0
+      || recipient.alive !== true || !Number.isFinite(recipient.hp) || recipient.hp <= 0) {
+    throw new TypeError('Judgment Seal effect must bind a live opposing applier and the maintained 1.32 one-action damage_taken record');
+  }
+}
+
 function validateHypothesisPatch(patch) {
   if (Array.isArray(patch.path) && patch.path.length === 3
       && patch.path[0] === 'burnTurns'
@@ -382,8 +497,9 @@ function validateHypothesisPatch(patch) {
   if (patch.path[0] === 'aegisProtections') return validateAegisPatch(patch);
   if (patch.path[0] === 'poisonTurns') return validatePoisonTurnsPatch(patch);
   if (patch.path[0] === 'frostfireEffects') return validateFrostfireEffectsPatch(patch);
+  if (patch.path[0] === 'effects') return validateJudgmentSealEffectsPatch(patch);
   fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-    'live hypothesis patches permit only aegisProtections, missing poisonTurns, a paired missing Bleed state, or a missing atomic Frostfire effect');
+    'live hypothesis patches permit only aegisProtections, missing status state, a missing atomic Frostfire effect, or a source-absent Judgment Seal effects array');
 }
 
 function buildLiveHypothesisSet({
