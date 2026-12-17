@@ -263,8 +263,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 286195,
-      "sha256": "326dcbfccae721366ecab6f3869edda83b401fd4394af4dd663b00c6849b1de7"
+      "bytes": 299860,
+      "sha256": "fed1dd17143cc93ca9af3d051dd7f56c05e722764721ee0f146819882b9f449b"
     },
     {
       "id": "src/core/engine.js",

@@ -86,6 +86,208 @@ export function mountVeyraStatusPanel({
     return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
   }
 
+  function displayEnum(record, key, allowed) {
+    const value = ownDataValue(record, key);
+    return typeof value === 'string' && allowed.includes(value) ? value : null;
+  }
+
+  function displayBoolean(record, key) {
+    const value = ownDataValue(record, key);
+    return typeof value === 'boolean' ? value : null;
+  }
+
+  function displayArrayRows(value, maximum) {
+    try {
+      if (!Array.isArray(value)) return [];
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      const length = lengthDescriptor
+        && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        ? lengthDescriptor.value : -1;
+      if (!Number.isSafeInteger(length) || length < 0) return [];
+      const rows = [];
+      for (let index = 0; index < Math.min(length, maximum); index += 1) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          rows.push(descriptor.value);
+        }
+      }
+      return rows;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function projectDiagnosticCandidate(row) {
+    if (!isDisplayRecord(row)) return null;
+    const statusValue = displayEnum(row, 'status', [
+      'ranked', 'conditionally_available_or_unscored', 'outcome_unresolved'
+    ]);
+    const availability = ownDataValue(row, 'availability');
+    const presentWorldCount = boundedDisplayInteger(
+      ownDataValue(availability, 'presentWorldCount'), 0, 512);
+    const totalWorldCount = boundedDisplayInteger(
+      ownDataValue(availability, 'totalWorldCount'), 0, 512);
+    const result = {
+      status: statusValue,
+      availability: presentWorldCount !== null && totalWorldCount !== null
+        && presentWorldCount <= totalWorldCount
+        ? { presentWorldCount, totalWorldCount } : null
+    };
+    if (statusValue === 'outcome_unresolved') {
+      result.rankRange = null;
+      result.scoreRange = null;
+      return result;
+    }
+    const rankRange = ownDataValue(row, 'rankRange');
+    const best = boundedDisplayInteger(ownDataValue(rankRange, 'best'), 1, 512);
+    const worst = boundedDisplayInteger(ownDataValue(rankRange, 'worst'), 1, 512);
+    result.rankRange = best !== null && worst !== null && best <= worst
+      ? { best, worst } : null;
+    const scoreRange = ownDataValue(row, 'scoreRange');
+    const minimum = ownDataValue(scoreRange, 'min');
+    const maximum = ownDataValue(scoreRange, 'max');
+    result.scoreRange = Number.isFinite(minimum) && Number.isFinite(maximum)
+      && Math.abs(minimum) <= 1000000000 && Math.abs(maximum) <= 1000000000
+      && minimum <= maximum
+      ? { min: minimum, max: maximum } : null;
+    return result;
+  }
+
+  function projectDiagnosticLastResult(value) {
+    if (!isDisplayRecord(value)) return null;
+    const result = {};
+    const statusValue = displayEnum(value, 'status', [
+      'shadow_only', 'selected', 'withheld', 'not_selected', 'unresolved'
+    ]);
+    if (statusValue !== null) result.status = statusValue;
+    const actorTurnStatus = displayEnum(value, 'actorTurnStatus', [
+      'current_viewer_actor_verified', 'not_eligible', 'unverified', 'unresolved'
+    ]);
+    if (actorTurnStatus !== null) result.actorTurnStatus = actorTurnStatus;
+    const eligibilityReasons = displayArrayRows(
+      ownDataValue(value, 'eligibilityReasons'), 16
+    ).filter(item => typeof item === 'string' && /^[a-z0-9_]{1,64}$/.test(item));
+    if (eligibilityReasons.length > 0) result.eligibilityReasons = eligibilityReasons;
+    const partyLeadershipStatus = displayEnum(value, 'partyLeadershipStatus', [
+      'not_required', 'verified', 'not_verified', 'unresolved'
+    ]);
+    if (partyLeadershipStatus !== null) result.partyLeadershipStatus = partyLeadershipStatus;
+    for (const [key, min, max] of [
+      ['turnNo', 0, 1000000000],
+      ['stateReadTurnNo', 0, 1000000000],
+      ['localStateReadAgeMs', 0, 86400000],
+      ['legalActionCount', 0, 100000]
+    ]) {
+      const number = boundedDisplayInteger(ownDataValue(value, key), min, max);
+      if (number !== null) result[key] = number;
+    }
+    for (const [key, allowed] of [
+      ['candidateAvailability', ['available', 'unavailable', 'unresolved']],
+      ['candidateSetStatus', [
+        'complete_for_current_viewer_inventory', 'completeness_unverified',
+        'incomplete', 'unresolved'
+      ]]
+    ]) {
+      const item = displayEnum(value, key, allowed);
+      if (item !== null) result[key] = item;
+    }
+
+    const selectedAction = ownDataValue(value, 'selectedAction');
+    if (isDisplayRecord(selectedAction)) {
+      result.selectedAction = {
+        status: displayEnum(selectedAction, 'status', [
+          'selected', 'withheld_unresolved_outcome', 'not_selected'
+        ]),
+        actionType: displayEnum(selectedAction, 'actionType', ['skill', 'other', 'not_observed']),
+        selectionBasis: displayEnum(selectedAction, 'selectionBasis', [
+          'configured_policy',
+          'live_hypothesis_robust_min_score',
+          'live_hypothesis_conditional_modeled_world_min_score',
+          'live_hypothesis_world_union_robust_min_score',
+          'live_hypothesis_conditional_world_union_min_score',
+          'not_observed'
+        ]),
+        targetCount: boundedDisplayInteger(ownDataValue(selectedAction, 'targetCount'), 0, 512)
+      };
+    }
+
+    const requestOutcome = ownDataValue(value, 'requestOutcome');
+    if (isDisplayRecord(requestOutcome)) {
+      result.requestOutcome = {
+        status: displayEnum(requestOutcome, 'status', [
+          'disabled', 'not_sent', 'pending', 'accepted', 'rejected', 'ambiguous'
+        ]),
+        requestSent: displayBoolean(requestOutcome, 'requestSent')
+      };
+    }
+    const reconciliation = ownDataValue(value, 'reconciliation');
+    if (isDisplayRecord(reconciliation)) {
+      const reconciliationStatus = displayEnum(reconciliation, 'status', [
+        'no_pending_submission', 'reconciled', 'pending', 'ambiguous', 'not_required'
+      ]);
+      if (reconciliationStatus !== null) result.reconciliation = { status: reconciliationStatus };
+    }
+
+    const hypothesis = ownDataValue(value, 'hypothesisAnalysis');
+    if (isDisplayRecord(hypothesis)) {
+      const projectedHypothesis = {
+        status: displayEnum(hypothesis, 'status', [
+          'conditional_live_analysis', 'complete_live_analysis', 'unresolved', 'not_available'
+        ]),
+        worldCount: boundedDisplayInteger(ownDataValue(hypothesis, 'worldCount'), 0, 256),
+        hypothesisSetComplete: displayBoolean(hypothesis, 'hypothesisSetComplete'),
+        probabilitiesAssigned: displayBoolean(hypothesis, 'probabilitiesAssigned')
+      };
+      const recommendation = ownDataValue(hypothesis, 'recommendation');
+      if (isDisplayRecord(recommendation)) {
+        projectedHypothesis.recommendation = {
+          status: displayEnum(recommendation, 'status', [
+            'conditional_live_candidate_in_incomplete_hypothesis_set',
+            'withheld_unresolved_action_outcomes',
+            'no_recommendation',
+            'selected'
+          ]),
+          liveSubmissionAuthorized: displayBoolean(recommendation, 'liveSubmissionAuthorized')
+        };
+      }
+      const rankedCandidates = displayArrayRows(
+        ownDataValue(hypothesis, 'rankedCandidates'), 5
+      );
+      projectedHypothesis.rankedCandidates = rankedCandidates
+        .map(projectDiagnosticCandidate)
+        .filter(Boolean);
+      result.hypothesisAnalysis = projectedHypothesis;
+    }
+
+    const multiWorld = ownDataValue(value, 'multiWorldAnalysis');
+    if (isDisplayRecord(multiWorld)) {
+      const projectedMultiWorld = {
+        schema: displayEnum(multiWorld, 'schema', ['r558_v2', 'r558_v3']),
+        aggregation: displayEnum(multiWorld, 'aggregation', ['maximin_over_enumerated_cells']),
+        probabilitiesAssigned: displayBoolean(multiWorld, 'probabilitiesAssigned'),
+        worldInventoryComplete: displayBoolean(multiWorld, 'worldInventoryComplete'),
+        stateWorldCount: boundedDisplayInteger(ownDataValue(multiWorld, 'stateWorldCount'), 0, 256),
+        knownnessDigestWorldCount: boundedDisplayInteger(
+          ownDataValue(multiWorld, 'knownnessDigestWorldCount'), 0, 256),
+        opponentPolicyCount: boundedDisplayInteger(ownDataValue(multiWorld, 'opponentPolicyCount'), 0, 256),
+        completedCellCount: boundedDisplayInteger(ownDataValue(multiWorld, 'completedCellCount'), 0, 65536),
+        expectedCellCount: boundedDisplayInteger(ownDataValue(multiWorld, 'expectedCellCount'), 0, 65536),
+        candidateOutcomeCount: boundedDisplayInteger(ownDataValue(multiWorld, 'candidateOutcomeCount'), 0, 131072),
+        gridComplete: displayBoolean(multiWorld, 'gridComplete'),
+        missingCellCount: boundedDisplayInteger(ownDataValue(multiWorld, 'missingCellCount'), 0, 65536),
+        horizonPlies: boundedDisplayInteger(ownDataValue(multiWorld, 'horizonPlies'), 0, 160),
+        recommendationStatus: displayEnum(multiWorld, 'recommendationStatus', [
+          'conditional_robust_candidate', 'robust_tie', 'withheld_unresolved_outcomes',
+          'withheld_incomplete_grid', 'not_available'
+        ]),
+        qualification: displayEnum(multiWorld, 'qualification', ['research_only_unqualified']),
+        liveSubmissionAuthorized: displayBoolean(multiWorld, 'liveSubmissionAuthorized')
+      };
+      result.multiWorldAnalysis = projectedMultiWorld;
+    }
+    return result;
+  }
+
   function isDisplayRecord(value) {
     if (!value || typeof value !== 'object') return false;
     try {
@@ -181,17 +383,78 @@ export function mountVeyraStatusPanel({
       }
 
       const rankedCandidates = ownDataValue(hypothesis, 'rankedCandidates');
-      let firstRankedCandidate;
+      const candidateLines = [];
       try {
-        if (Array.isArray(rankedCandidates)) firstRankedCandidate = ownDataValue(rankedCandidates, '0');
+        if (Array.isArray(rankedCandidates)) {
+          const lengthDescriptor = Object.getOwnPropertyDescriptor(rankedCandidates, 'length');
+          const length = lengthDescriptor
+            && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+            ? lengthDescriptor.value : -1;
+          // The ranked list is a union across worlds, not one world's
+          // provider list. Its total length can exceed the per-world cap;
+          // this preview reads only the first five own-data rows.
+          if (Number.isSafeInteger(length) && length >= 0) {
+            for (let index = 0; index < Math.min(length, 5); index += 1) {
+              const rowDescriptor = Object.getOwnPropertyDescriptor(rankedCandidates, String(index));
+              if (!rowDescriptor || !Object.prototype.hasOwnProperty.call(rowDescriptor, 'value')) continue;
+              const row = rowDescriptor.value;
+              if (!isDisplayRecord(row)) continue;
+              const candidateHandle = ownDataValue(row, 'candidateHandle');
+              if (typeof candidateHandle !== 'string' || !/^candidate:[0-9]+$/.test(candidateHandle)) continue;
+
+              const isPreviewSelection = selectedStatus === 'selected'
+                && ownDataValue(selectedAction, 'candidateHandle') === candidateHandle;
+              const label = 'Candidate ' + String(index + 1)
+                + (isPreviewSelection ? ' (preview selection)' : '');
+              const availability = ownDataValue(row, 'availability');
+              const presentWorldCount = boundedDisplayInteger(
+                ownDataValue(availability, 'presentWorldCount'), 0, 512);
+              const totalWorldCount = boundedDisplayInteger(
+                ownDataValue(availability, 'totalWorldCount'), 0, 512);
+              const availabilityIsValid = presentWorldCount !== null
+                && totalWorldCount !== null && presentWorldCount <= totalWorldCount;
+              const availabilityLabel = availabilityIsValid
+                ? 'availability ' + String(presentWorldCount) + '/' + String(totalWorldCount)
+                  + ' modeled worlds'
+                  + (presentWorldCount < totalWorldCount
+                    ? '; ranges cover present worlds only' : '')
+                : 'availability unavailable';
+              if (ownDataValue(row, 'status') === 'outcome_unresolved') {
+                candidateLines.push(label + ': ' + availabilityLabel
+                  + '; outcome unresolved; score and rank withheld.');
+                continue;
+              }
+
+              const rankRange = ownDataValue(row, 'rankRange');
+              const bestRank = boundedDisplayInteger(ownDataValue(rankRange, 'best'), 1, 512);
+              const worstRank = boundedDisplayInteger(ownDataValue(rankRange, 'worst'), 1, 512);
+              const rankLabel = bestRank !== null && worstRank !== null && bestRank <= worstRank
+                ? 'rank ' + String(bestRank) + '–' + String(worstRank)
+                : 'rank range unavailable';
+              const scoreRange = ownDataValue(row, 'scoreRange');
+              const minScore = ownDataValue(scoreRange, 'min');
+              const maxScore = ownDataValue(scoreRange, 'max');
+              const scoresValid = Number.isFinite(minScore) && Number.isFinite(maxScore)
+                && Math.abs(minScore) <= 1000000000 && Math.abs(maxScore) <= 1000000000
+                && minScore <= maxScore;
+              const formatScore = value => {
+                const rounded = Math.round(value * 1000) / 1000;
+                return String(Object.is(rounded, -0) ? 0 : rounded);
+              };
+              const scoreLabel = scoresValid
+                ? 'score ' + formatScore(minScore) + ' to ' + formatScore(maxScore)
+                : 'score range unavailable';
+              candidateLines.push(label + ': ' + rankLabel + '; ' + scoreLabel
+                + '; ' + availabilityLabel + '.');
+            }
+          }
+        }
       } catch (_) {
-        firstRankedCandidate = undefined;
+        // The panel is diagnostic-only: malformed or accessor-backed rows are omitted.
       }
-      const rankRange = ownDataValue(firstRankedCandidate, 'rankRange');
-      const bestRank = boundedDisplayInteger(ownDataValue(rankRange, 'best'), 1, 512);
-      const worstRank = boundedDisplayInteger(ownDataValue(rankRange, 'worst'), 1, 512);
-      if (bestRank !== null && worstRank !== null && bestRank <= worstRank) {
-        lines.push('Top modeled rank range: ' + String(bestRank) + '–' + String(worstRank) + '.');
+      if (candidateLines.length > 0) {
+        lines.push('Modeled candidate summaries (rank and score ranges across the analyzed set):');
+        lines.push(...candidateLines);
       }
     }
 
@@ -439,7 +702,7 @@ export function mountVeyraStatusPanel({
       turnCycleObservation: current.turnCycleObservation ?? null,
       turnCycleObservationError: current.turnCycleObservationError ?? null,
       matchmaking,
-      lastResult: current.lastResult ?? null,
+      lastResult: projectDiagnosticLastResult(current.lastResult),
       lastError: current.lastError?.code ?? current.lastError ?? null,
       policy: policy?.id || null
     }, null, 2);
