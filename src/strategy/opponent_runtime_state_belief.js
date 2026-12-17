@@ -4464,8 +4464,17 @@ function projectOpponentRuntimeStateFeatures(belief) {
             || inventory.temporalScope !== 'current_same_response_actor_inventory'
             || inventory.decisionEligible !== false
             || inventory.descriptorProjectionSchema !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
-            || typeof inventory.evidenceRef !== 'string')) {
-        throw new TypeError('controlled actor skill inventory must remain a same-response non-decision descriptor observation');
+            || inventory.source !== SOURCE
+            || inventory.sourcePath !== 'me.skills'
+            || inventory.matchId !== String(belief.matchId)
+            || inventory.turnNo !== belief.decisionCursor.turnNo
+            || inventory.observedAtLogId !== responseLastLogId
+            || inventory.actorRef !== actor.ref
+            || inventory.evidenceRef !== 'live-response:' + String(belief.matchId)
+              + ':me.skills@last_log_id:' + responseLastLogId
+            || typeof inventory.inventoryRevision !== 'string'
+            || !/^[0-9a-f]{64}$/i.test(inventory.inventoryRevision))) {
+        throw new TypeError('controlled actor skill inventory must remain bound to the exact same-response actor descriptor observation');
       }
       if (!inventoryObserved && skillRows.length !== 0) {
         throw new TypeError('unbound controlled actor skill inventory may not expose skill rows');
@@ -4509,6 +4518,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
             sourcePath: inventory.sourcePath,
             inventoryRevision: inventory.inventoryRevision || null,
             evidenceRef: inventory.evidenceRef,
+            matchId: inventory.matchId,
+            turnNo: inventory.turnNo,
+            observedAtLogId: inventory.observedAtLogId,
             decisionEligible: false
           });
         }
@@ -4525,6 +4537,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
           sourcePath: descriptorMetadata.sourcePath,
           evidenceRef: inventory.evidenceRef,
           inventoryRevision: inventory.inventoryRevision,
+          matchId: inventory.matchId,
+          turnNo: inventory.turnNo,
+          observedAtLogId: inventory.observedAtLogId,
           decisionEligible: false,
           serverActionAcceptance: descriptorMetadata.serverActionAcceptance
         });
@@ -4533,13 +4548,17 @@ function projectOpponentRuntimeStateFeatures(belief) {
           descriptorFieldIndex < descriptorFields.length; descriptorFieldIndex += 1) {
           const field = descriptorFields[descriptorFieldIndex];
           const item = descriptorMetadata.fields[field];
+          const expectedEvidenceClass = typeof item?.knownness === 'string'
+            && item.knownness.startsWith('observed_') ? 'observed_context' : 'unknown';
           if (!isRecord(item)
               || typeof item.knownness !== 'string'
               || typeof item.sourcePath !== 'string'
+              || item.sourcePath !== 'me.skills[' + skillIndex + '].'
+                + (typeof item.sourceField === 'string' ? item.sourceField : SKILL_DESCRIPTOR_FIELD_SPECS[descriptorFieldIndex]?.sourceFields[0])
               || item.temporalScope !== inventory.temporalScope
               || item.decisionEligible !== false
               || item.evidenceRef !== inventory.evidenceRef
-              || !arrayIncludes(['observed_context', 'unknown'], item.evidenceClass)) {
+              || item.evidenceClass !== expectedEvidenceClass) {
             throw new TypeError('controlled actor descriptor feature is not bound to the exact current skill inventory');
           }
           arrayPush(features, {
@@ -4575,6 +4594,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
           sourcePath: descriptorMetadata.sourcePath,
           evidenceRef: inventory.evidenceRef,
           inventoryRevision: inventory.inventoryRevision,
+          matchId: inventory.matchId,
+          turnNo: inventory.turnNo,
+          observedAtLogId: inventory.observedAtLogId,
           decisionEligible: false,
           serverActionAcceptance: descriptorMetadata.serverActionAcceptance
         });
