@@ -5904,6 +5904,17 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   if (typeof skipNextOwnerEnd.value !== 'boolean') {
     throw partyArmorPenStateError(unitId, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
   }
+  // The one-owner-end skip is a caster-only latch. A recipient cannot
+  // extend a Party AP grant by supplying a true latch whose captured applier
+  // identity is missing or belongs to another combatant.
+  if (turns.value > 0 && skipNextOwnerEnd.value === true) {
+    const normalizedApplierId = applierId.value == null ? null : String(applierId.value);
+    if (normalizedApplierId === null || normalizedApplierId !== unitId) {
+      throw partyArmorPenStateError(
+        unitId, 'partyArmorPenSkipNextOwnerEnd', 'applier_mismatch'
+      );
+    }
+  }
   if (typeof armorPenBuff.value !== 'number' || !Number.isFinite(armorPenBuff.value)) {
     throw partyArmorPenStateError(unitId, 'armorPenBuff', 'invalid_value');
   }

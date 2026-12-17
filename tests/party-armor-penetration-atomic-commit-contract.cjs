@@ -640,6 +640,36 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(recipient.partyArmorPenTurns, 0);
 }
 
+// The one-owner-end skip latch is caster-owned, not recipient-controlled.
+// An active grant with a missing or mismatched applier must fail before any
+// Party AP or unrelated owner-turn state is mutated.
+{
+  for (const [label, applierId] of [
+    ['mismatched-applier', 'applier'],
+    ['missing-applier', null]
+  ]) {
+    const applier = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    applyPartyGrant([applier, recipient]);
+    recipient.partyArmorPenApplierId = applierId;
+    recipient.partyArmorPenSkipNextOwnerEnd = true;
+    const before = descriptors(recipient);
+
+    assert.throws(() => effects.advanceOwnerTurn(recipient), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && error.unitId === 'recipient'
+        && error.field === 'partyArmorPenSkipNextOwnerEnd'
+        && error.reason === 'applier_mismatch',
+    label + ': a non-caster must not consume the caster-only owner-end skip');
+
+    assert.deepEqual(descriptors(recipient), before,
+      label + ': invalid skip ownership must reject before all owner-turn mutations');
+    assert.equal(recipient.partyArmorPenTurns, 1);
+    assert.equal(recipient.partyArmorPenBuff, 0.10);
+    assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, true);
+  }
+}
+
 // The first owner-end after application belongs to the caster and consumes
 // only its skip latch; it must not decrement or clear the timed grant.
 {
