@@ -381,6 +381,10 @@ function normalizeRolloutOptions(value) {
     if (typeof descriptor.createPolicy !== 'function') {
       throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.actorObservableContinuationPolicy.createPolicy must be a function');
     }
+    descriptor.createPolicy = guardedPolicyFactory(
+      descriptor.createPolicy,
+      'rolloutOptions.actorObservableContinuationPolicy'
+    );
     output.actorObservableContinuationPolicy = descriptor;
   }
   if (supplied.enableCellResultCache != null) {
@@ -443,13 +447,10 @@ function normalizeContext(value, label) {
       if (typeof descriptor.createPolicy !== 'function') {
         throw new R824_CAPTURED_TYPE_ERROR(label + '.opponentPolicies[' + index + '].createPolicy must be a function');
       }
-      const suppliedCreatePolicy = descriptor.createPolicy;
-      descriptor.createPolicy = function (...args) {
-        assertR824CallerIntrinsicsIntact();
-        const created = R824_CAPTURED_REFLECT_APPLY(suppliedCreatePolicy, this, args);
-        assertR824CallerIntrinsicsIntact();
-        return created;
-      };
+      descriptor.createPolicy = guardedPolicyFactory(
+        descriptor.createPolicy,
+        label + '.opponentPolicies[' + index + ']'
+      );
       return descriptor;
     });
   if (typeof context.legalActionsProvider !== 'function') {
@@ -474,7 +475,12 @@ function normalizeContext(value, label) {
     assertR824CallerIntrinsicsIntact();
     const result = R824_CAPTURED_REFLECT_APPLY(suppliedLegalActionsProvider, undefined, args);
     assertR824CallerIntrinsicsIntact();
-    return result;
+    // Detach provider output before R173 performs any reads or validation.
+    // A lazy Proxy may defer its ownKeys/descriptor traps until downstream;
+    // materializing here ensures those traps run inside this guarded boundary.
+    const detached = snapshotPlainDataTree(result, label + '.legalActionsProvider result');
+    assertR824CallerIntrinsicsIntact();
+    return detached;
   };
   return {
     worlds,
@@ -572,6 +578,60 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
     });
   }
   return output;
+}
+
+function snapshotPolicyInstance(value, label) {
+  const policy = ownDataRecord(value, label, new Set([
+    'id', 'version', 'configSha256', 'selectAction',
+    'snapshotState', 'restoreState', 'describe'
+  ]), ['id', 'version', 'configSha256', 'selectAction']);
+  const output = R824_CAPTURED_OBJECT_CREATE(null);
+  const keys = R824_CAPTURED_REFLECT_OWN_KEYS(policy);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const supplied = policy[key];
+    let detached = supplied;
+    if (key === 'selectAction' || key === 'snapshotState'
+        || key === 'restoreState' || key === 'describe') {
+      if (supplied != null && typeof supplied !== 'function') {
+        throw new TypeError(label + '.' + key + ' must be a function when present');
+      }
+      if (typeof supplied === 'function') {
+        detached = function (...args) {
+          assertR824CallerIntrinsicsIntact();
+          const result = R824_CAPTURED_REFLECT_APPLY(supplied, value, args);
+          assertR824CallerIntrinsicsIntact();
+          return key === 'snapshotState' || key === 'describe'
+            ? snapshotPlainDataTree(result, label + '.' + key + ' result')
+            : result;
+        };
+      }
+    } else {
+      detached = snapshotPlainDataTree(supplied, label + '.' + key);
+    }
+    R824_CAPTURED_OBJECT_DEFINE_PROPERTY(output, key, {
+      value: detached,
+      enumerable: true,
+      configurable: false,
+      writable: false
+    });
+  }
+  assertR824CallerIntrinsicsIntact();
+  return output;
+}
+
+function guardedPolicyFactory(factory, label) {
+  if (typeof factory !== 'function') {
+    throw new TypeError(label + '.createPolicy must be a function');
+  }
+  return function (...args) {
+    assertR824CallerIntrinsicsIntact();
+    const instance = R824_CAPTURED_REFLECT_APPLY(factory, this, args);
+    assertR824CallerIntrinsicsIntact();
+    // Snapshot the factory result too: a lazy Proxy must not escape into
+    // Ensemble's policy identity reads or later policy method dispatch.
+    return snapshotPolicyInstance(instance, label + '.createPolicy result');
+  };
 }
 
 function ownSideDigest(roster, side) {

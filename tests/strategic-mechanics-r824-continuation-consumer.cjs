@@ -1496,4 +1496,205 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     'the malformed Proxy path must restore the inherited numeric Array descriptor exactly');
 }
 
+
+
+// The public callback guards must also detach callback results. These tests
+// return lazy Proxies whose ownKeys trap poisons a shared intrinsic only when
+// downstream code inspects the returned object. The consumer must materialize
+// each result itself and reject before R173/Ensemble can consume it.
+function makeR824IntrinsicGuardContext(overrides = {}) {
+  return {
+    worlds: [0, 1].map(stateIndex => ({
+      worldId: 'r824-return-guard-world-' + stateIndex,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/return-guard/' + stateIndex,
+      evidenceSha256: DIGEST(stateIndex === 0 ? 'a' : 'b'),
+      scenario: {
+        scenarioId: 'r824-return-guard-scenario-' + stateIndex,
+        sourceMatchId: 'r824-return-guard-match-' + stateIndex,
+        sourceMatchStartedAtMs: 100,
+        sourceMatchFinalAtMs: 3000,
+        scenarioStartedAtMs: 110,
+        randomSeed: 82491 + stateIndex,
+        initialActorId: actorId,
+        initiativeOrder: baseScenario.initiativeOrder.slice(),
+        initialStateCluster: 'r824-return-guard-cluster',
+        syntheticOnly: true,
+        initialState: structuredClone(baseScenario.initialState)
+      }
+    })),
+    opponentPolicies: overrides.opponentPolicies ?? [lowTargetPolicy, highTargetPolicy],
+    legalActionsProvider: overrides.legalActionsProvider ?? standardProvider,
+    legalActionProviderIdentity: {
+      id: 'r824-return-guard-provider', version: '1', configSha256: DIGEST('e')
+    },
+    beliefProviderIdentity: {
+      id: 'r824-return-guard-beliefs', version: '1',
+      configSha256: DIGEST('f'), sourceSha256: DIGEST('9')
+    },
+    worldInventory: { complete: false },
+    decisionCursor: { turnNo: 7, actionIndex: 0, eventOrder: 0 },
+    rolloutOptions: {
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 1024,
+      ...(overrides.rolloutOptions ?? {})
+    }
+  };
+}
+
+function runR824LazyProxyPoisonCase(buildContext, label) {
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalReflectOwnKeys = Reflect.ownKeys;
+  const originalError = Error;
+  const originalIncludes = originalGetOwnPropertyDescriptor(Array.prototype, 'includes');
+  let poisonInstalled = false;
+  let poisonCalls = 0;
+  let failure = null;
+  const makeLazyPoisonProxy = value => new Proxy(value, {
+    ownKeys(target) {
+      if (!poisonInstalled) {
+        originalDefineProperty(Array.prototype, 'includes', {
+          configurable: originalIncludes.configurable,
+          enumerable: originalIncludes.enumerable,
+          writable: true,
+          value() {
+            poisonCalls += 1;
+            throw new originalError('lazy R824 result Proxy escaped its guarded snapshot boundary');
+          }
+        });
+        poisonInstalled = true;
+      }
+      return originalReflectOwnKeys(target);
+    }
+  });
+  try {
+    const context = buildContext(makeLazyPoisonProxy);
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { return context; }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) {
+      originalDefineProperty(Array.prototype, 'includes', originalIncludes);
+    }
+  }
+  assert.equal(poisonInstalled, true, label + ' must exercise a lazy returned-object ownKeys trap');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    label + ' must fail closed at the R824 callback boundary');
+  assert.equal(poisonCalls, 0, label + ' must not invoke the poisoned Array intrinsic');
+  assert.deepEqual(
+    originalGetOwnPropertyDescriptor(Array.prototype, 'includes'),
+    originalIncludes,
+    label + ' must leave the caller intrinsic descriptor exactly restored'
+  );
+}
+
+{
+  let providerCalls = 0;
+  let policyFactoryCalls = 0;
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy => {
+    const guardedPolicies = [
+      {
+        id: lowTargetPolicy.id,
+        version: lowTargetPolicy.version,
+        configSha256: lowTargetPolicy.configSha256,
+        createPolicy() {
+          policyFactoryCalls += 1;
+          return lowTargetPolicy.createPolicy();
+        }
+      },
+      highTargetPolicy
+    ];
+    return makeR824IntrinsicGuardContext({
+      opponentPolicies: guardedPolicies,
+      legalActionsProvider(roster, currentActorId) {
+        providerCalls += 1;
+        return makeLazyPoisonProxy(standardProvider(roster, currentActorId));
+      }
+    });
+  }, 'R824 legalActionsProvider result');
+  assert.equal(providerCalls, 1);
+  assert.equal(policyFactoryCalls, 0,
+    'policy factories must not run after a poisoned provider result snapshot');
+}
+
+{
+  let factoryCalls = 0;
+  let selectionCalls = 0;
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy => {
+    const guardedPolicy = {
+      id: lowTargetPolicy.id,
+      version: lowTargetPolicy.version,
+      configSha256: lowTargetPolicy.configSha256,
+      createPolicy() {
+        factoryCalls += 1;
+        const base = lowTargetPolicy.createPolicy();
+        return makeLazyPoisonProxy({
+          id: base.id,
+          version: base.version,
+          configSha256: base.configSha256,
+          selectAction(input) {
+            selectionCalls += 1;
+            return base.selectAction(input);
+          },
+          snapshotState: base.snapshotState,
+          restoreState: base.restoreState,
+          describe: base.describe
+        });
+      }
+    };
+    return makeR824IntrinsicGuardContext({
+      opponentPolicies: [guardedPolicy, highTargetPolicy]
+    });
+  }, 'R824 opponent policy instance');
+  assert.equal(factoryCalls, 1);
+  assert.equal(selectionCalls, 0,
+    'an untrusted lazy policy instance must be detached before policy selection');
+}
+
+{
+  let continuationFactoryCalls = 0;
+  let continuationSelectionCalls = 0;
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy => {
+    const guardedContinuationPolicy = {
+      id: lowTargetPolicy.id,
+      version: lowTargetPolicy.version,
+      configSha256: lowTargetPolicy.configSha256,
+      createPolicy() {
+        continuationFactoryCalls += 1;
+        const base = lowTargetPolicy.createPolicy();
+        return makeLazyPoisonProxy({
+          id: base.id,
+          version: base.version,
+          configSha256: base.configSha256,
+          selectAction(input) {
+            continuationSelectionCalls += 1;
+            return base.selectAction(input);
+          },
+          snapshotState: base.snapshotState,
+          restoreState: base.restoreState,
+          describe: base.describe
+        });
+      }
+    };
+    return makeR824IntrinsicGuardContext({
+      rolloutOptions: {
+        continuationPolicy: 'actor_observable_policy',
+        actorObservableContinuationPolicy: guardedContinuationPolicy
+      }
+    });
+  }, 'R824 actor-observable continuation policy instance');
+  assert.equal(continuationFactoryCalls, 1);
+  assert.equal(continuationSelectionCalls, 0,
+    'an untrusted lazy continuation-policy instance must be detached before selection');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
