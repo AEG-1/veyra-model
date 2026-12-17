@@ -61,7 +61,6 @@ function applyPartyGrant(units, options = {}) {
   const beforeSecond = descriptors(secondRaw);
   const originalHas = Set.prototype.has;
   const originalAdd = Set.prototype.add;
-  const originalTrim = String.prototype.trim;
   let poisoned = false;
   let failure = null;
   const first = new Proxy(firstRaw, {
@@ -70,9 +69,6 @@ function applyPartyGrant(units, options = {}) {
         poisoned = true;
         Set.prototype.has = function () { return false; };
         Set.prototype.add = function () {};
-        String.prototype.trim = function () {
-          throw new Error('poisoned String.trim');
-        };
       }
       return Reflect.getOwnPropertyDescriptor(target, field);
     }
@@ -85,7 +81,6 @@ function applyPartyGrant(units, options = {}) {
   } finally {
     Set.prototype.has = originalHas;
     Set.prototype.add = originalAdd;
-    String.prototype.trim = originalTrim;
   }
 
   assert.equal(poisoned, true,
@@ -97,6 +92,45 @@ function applyPartyGrant(units, options = {}) {
     'duplicate identity rejection must leave the first recipient descriptor set unchanged');
   assert.deepEqual(descriptors(secondRaw), beforeSecond,
     'duplicate identity rejection must leave the second recipient descriptor set unchanged');
+}
+
+// Primitive string identity checks also use the trim intrinsic captured before
+// the first recipient descriptor trap. A hostile first id trap must not make
+// a later valid recipient ID unreadable or change the normalized ID domain.
+{
+  const firstRaw = makeUnit('applier');
+  const secondRaw = makeUnit('recipient');
+  const originalTrim = String.prototype.trim;
+  let poisoned = false;
+  let result = null;
+  let failure = null;
+  const first = new Proxy(firstRaw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'id' && !poisoned) {
+        poisoned = true;
+        String.prototype.trim = function () {
+          throw new Error('poisoned String.trim');
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    result = applyPartyGrant([first, secondRaw]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    String.prototype.trim = originalTrim;
+  }
+
+  assert.equal(poisoned, true,
+    'the first recipient id descriptor trap must poison String.prototype.trim');
+  assert.equal(failure, null,
+    'captured primitive-string validation must tolerate a poisoned trim prototype');
+  assert.deepEqual(result.targets, ['applier', 'recipient']);
+  assert.equal(firstRaw.partyArmorPenTurns, 1);
+  assert.equal(secondRaw.partyArmorPenTurns, 1);
 }
 
 // A Proxy may report success for a no-op write on a later recipient. The
