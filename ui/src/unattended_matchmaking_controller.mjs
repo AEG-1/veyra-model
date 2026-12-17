@@ -9,27 +9,82 @@ const MATCHMAKING_ARRAY_IS_ARRAY = Array.isArray;
 const MATCHMAKING_OBJECT_FREEZE = Object.freeze;
 const MATCHMAKING_OBJECT_CREATE = Object.create;
 const MATCHMAKING_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
-const MATCHMAKING_REGEXP_TEST = RegExp.prototype.test;
+const MATCHMAKING_STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 const MATCHMAKING_REFLECT_APPLY = Reflect.apply;
+const MATCHMAKING_ERROR_CONSTRUCTOR = Error;
 const MATCHMAKING_PROMISE = Promise;
 const MATCHMAKING_PROMISE_RESOLVE = MATCHMAKING_PROMISE.resolve;
 const MATCHMAKING_PROMISE_THEN = MATCHMAKING_PROMISE.prototype.then;
-
-function matchmakingPromiseResolve(value) {
-  return MATCHMAKING_REFLECT_APPLY(MATCHMAKING_PROMISE_RESOLVE, MATCHMAKING_PROMISE, [value]);
-}
-
-function matchmakingPromiseThen(promise, onFulfilled, onRejected) {
-  return MATCHMAKING_REFLECT_APPLY(
-    MATCHMAKING_PROMISE_THEN, promise, [onFulfilled, onRejected]);
-}
+const MATCHMAKING_PROMISE_SPECIES = Symbol.species;
+const MATCHMAKING_PROMISE_CONSTRUCTOR_DESCRIPTOR =
+  MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(MATCHMAKING_PROMISE.prototype, 'constructor');
+const MATCHMAKING_PROMISE_SPECIES_DESCRIPTOR =
+  MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(MATCHMAKING_PROMISE, MATCHMAKING_PROMISE_SPECIES);
 
 function matchmakingHasOwn(value, key) {
   return MATCHMAKING_REFLECT_APPLY(MATCHMAKING_HAS_OWN_PROPERTY, value, [key]);
 }
 
-function matchmakingPatternMatches(pattern, value) {
-  return MATCHMAKING_REFLECT_APPLY(MATCHMAKING_REGEXP_TEST, pattern, [value]);
+function matchmakingSameOwnDescriptor(target, key, expected) {
+  const actual = MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(target, key);
+  if (!actual || !expected
+      || actual.configurable !== expected.configurable
+      || actual.enumerable !== expected.enumerable) return false;
+  const actualIsData = matchmakingHasOwn(actual, 'value');
+  const expectedIsData = matchmakingHasOwn(expected, 'value');
+  if (actualIsData !== expectedIsData) return false;
+  if (actualIsData) {
+    return actual.value === expected.value && actual.writable === expected.writable;
+  }
+  return actual.get === expected.get && actual.set === expected.set;
+}
+
+function matchmakingPromiseIntrinsicsIntact() {
+  return matchmakingSameOwnDescriptor(
+    MATCHMAKING_PROMISE.prototype, 'constructor', MATCHMAKING_PROMISE_CONSTRUCTOR_DESCRIPTOR
+  ) && matchmakingSameOwnDescriptor(
+    MATCHMAKING_PROMISE, MATCHMAKING_PROMISE_SPECIES, MATCHMAKING_PROMISE_SPECIES_DESCRIPTOR
+  );
+}
+
+function assertMatchmakingPromiseIntrinsicsIntact() {
+  if (!matchmakingPromiseIntrinsicsIntact()) {
+    const error = new MATCHMAKING_ERROR_CONSTRUCTOR(
+      'The page changed Promise species/constructor intrinsics used by the matchmaking coordinator'
+    );
+    error.code = 'MATCHMAKING_PROMISE_INTRINSICS_CHANGED';
+    throw error;
+  }
+}
+
+function matchmakingPromiseResolve(value) {
+  assertMatchmakingPromiseIntrinsicsIntact();
+  return MATCHMAKING_REFLECT_APPLY(MATCHMAKING_PROMISE_RESOLVE, MATCHMAKING_PROMISE, [value]);
+}
+
+function matchmakingPromiseThen(promise, onFulfilled, onRejected) {
+  assertMatchmakingPromiseIntrinsicsIntact();
+  return MATCHMAKING_REFLECT_APPLY(
+    MATCHMAKING_PROMISE_THEN, promise, [onFulfilled, onRejected]);
+}
+
+// Request and match IDs use a fixed ASCII alphabet. Validate code units
+// directly instead of RegExp.prototype.test, whose internal RegExpExec step
+// performs a mutable lookup of RegExp.prototype.exec after caller callbacks.
+function matchmakingIdIsValid(value) {
+  if (typeof value !== 'string') return false;
+  const length = value.length;
+  if (length < 1 || length > 128) return false;
+  for (let index = 0; index < length; index += 1) {
+    const code = MATCHMAKING_REFLECT_APPLY(
+      MATCHMAKING_STRING_CHAR_CODE_AT, value, [index]
+    );
+    const alphaNumeric = (code >= 48 && code <= 57)
+      || (code >= 65 && code <= 90)
+      || (code >= 97 && code <= 122);
+    if (!alphaNumeric && code !== 45 && code !== 95) return false;
+  }
+  return true;
 }
 
 function isAdapterStatus(value) {
@@ -83,8 +138,6 @@ export function createUnattendedMatchmakingController({
   const MAX_POLL_INTERVAL_MS = 30000;
   const MIN_REQUEST_TIMEOUT_MS = 1000;
   const MAX_REQUEST_TIMEOUT_MS = 60000;
-  const MATCH_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-  const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
   function ownData(record, key) {
     if (!record || typeof record !== 'object' || MATCHMAKING_ARRAY_IS_ARRAY(record)) return undefined;
     try {
@@ -117,6 +170,7 @@ export function createUnattendedMatchmakingController({
     && typeof clearTimeoutImpl === 'function'
     && typeof reflectApplyImpl === 'function'
     && typeof createRequestId === 'function'
+    && matchmakingPromiseIntrinsicsIntact()
     && MATCHMAKING_NUMBER_IS_SAFE_INTEGER(pollIntervalMs)
     && pollIntervalMs >= MIN_POLL_INTERVAL_MS
     && pollIntervalMs <= MAX_POLL_INTERVAL_MS
@@ -247,7 +301,7 @@ export function createUnattendedMatchmakingController({
     let value;
     try { value = createRequestId(); } catch (_) { value = null; }
     if (typeof value !== 'string'
-        || !matchmakingPatternMatches(REQUEST_ID_PATTERN, value)
+        || !matchmakingIdIsValid(value)
         || hasUsedRequestId(value)) {
       return null;
     }
@@ -259,7 +313,7 @@ export function createUnattendedMatchmakingController({
     const resultStatus = ownData(value, 'status');
     if (typeof resultStatus !== 'string' || !isAdapterStatus(resultStatus)) return null;
     const rawMatchId = ownData(value, 'matchId');
-    const matchId = typeof rawMatchId === 'string' && matchmakingPatternMatches(MATCH_ID_PATTERN, rawMatchId)
+    const matchId = matchmakingIdIsValid(rawMatchId)
       ? rawMatchId : null;
     if (requireMatchId && resultStatus === 'matched' && matchId === null) return null;
     return MATCHMAKING_OBJECT_FREEZE({ status: resultStatus, matchId });
