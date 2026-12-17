@@ -21,8 +21,9 @@ const actor = api.effects.makeCombatant({
   attackCore: 17, attackEquipment: 0, petAttackContribution: 0,
   defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
 });
-// The Engine-owned constructor preserves the source's explicit boolean-only
-// Poison state without inventing a remaining owner-turn duration.
+// The Engine-owned constructor normally initializes a numeric duration;
+// remove it so this canary explicitly exercises legacy boolean-only state.
+delete actor.poisonTurns;
 actor.position = 1;
 actor.role = 'tank';
 actor.damageDealt = 0;
