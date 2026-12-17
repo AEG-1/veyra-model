@@ -94,7 +94,10 @@ function noMutationResolver({ state }) {
   roster[0] = hostileCombatant;
   const resolver = ({ state }) => {
     resolverCalls += 1;
-    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    // The resolver returns its unchanged working roster. Avoid an ambient
+    // Array#slice here so the inherited numeric-setter assertion isolates
+    // the Engine's post-snapshot scratch arrays rather than test code.
+    return { afterState: state, mutations: [], uncertainty: [] };
   };
   let failure = null;
   try {
