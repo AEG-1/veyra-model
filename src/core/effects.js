@@ -126,7 +126,8 @@ function cloneAegisEngineOwnedCombatants(value) {
     !participant || typeof participant !== 'object' || Array.isArray(participant))) {
     throw new TypeError('Aegis Engine snapshot must contain combatant records');
   }
-  for (const participant of participants) {
+  for (let participantIndex = 0; participantIndex < participants.length; participantIndex += 1) {
+    const participant = participants[participantIndex];
     // Detached Engine snapshots normalize an omitted ledger to an explicit
     // empty one before branding. This is safe because structuredClone above
     // created every participant record in this private graph.
@@ -477,7 +478,10 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     ? sourceDescriptor.value : 'Aegis Intervention';
   const ignoreRecipientShield = recipientShieldFlag ? recipientShieldFlag.value : false;
 
-  for (const [label, unit] of [['recipient', recipient], ['protector', protector]]) {
+  const participants = [['recipient', recipient], ['protector', protector]];
+  for (let participantIndex = 0; participantIndex < participants.length; participantIndex += 1) {
+    const label = participants[participantIndex][0];
+    const unit = participants[participantIndex][1];
     assertRealCombatantTarget(unit, `Aegis Intervention ${label}`);
     if (!unit || typeof unit !== 'object' || unit.id == null || unit.side == null) {
       reject('STRATEGY_AEGIS_REDIRECT_PARTICIPANT_INVALID',
