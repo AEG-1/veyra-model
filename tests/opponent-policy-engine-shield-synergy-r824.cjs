@@ -206,9 +206,13 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
   }) {
     const unit = api.effects.makeCombatant({
       id, side, class: className, position, hp, maxHP, shield,
-      tokens: 100, tokensMax: 100,
+      tokens: 40, tokensMax: 40,
       advancedResourceName: className === 'Grand Mage' ? 'Mana' : 'Oath',
       resource: 100, resourceMax: 100,
+      // This deterministic fixture explicitly models the recovery input that
+      // the Engine requires if repeated Mana Collapse casts cross the
+      // pending-Chaos-Eruption threshold.
+      chaosRecoveryRate: 1,
       armorPenBuff: 0, attackCore, attackEquipment,
       petAttackContribution: 0, defenseCore: 5, defenseEquipment: 0,
       petDefenseContribution: 0, petDefenseRaw: 0,
@@ -268,10 +272,11 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
         && unit.hp > 0)
       .map(unit => String(unit.id))
       .sort();
+    const manaCollapseCost = SkillRules.getSkill('Mana Collapse').cost;
     const activeSkills = String(currentActorId) === ROOT_ID
       ? ['Slash']
       : String(currentActorId) === ENEMY_ID
-        ? ['Mana Collapse']
+        ? [actor.tokens >= manaCollapseCost ? 'Mana Collapse' : 'Slash']
         : ['Slash'];
     const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
     const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
