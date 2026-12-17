@@ -41,6 +41,48 @@ function ownDataValue(record, key, label) {
   return descriptor.value;
 }
 
+function readPartyApSourceLedger(unit, unitId) {
+  const ledgerDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+  if (!ledgerDescriptor || !Object.prototype.hasOwnProperty.call(ledgerDescriptor, 'value')) {
+    throw new TypeError('Party AP source-field ledger is missing or accessor-backed for ' + unitId);
+  }
+  const ledger = ledgerDescriptor.value;
+  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)) {
+    throw new TypeError('Party AP source-field ledger is malformed for ' + unitId);
+  }
+  const expected = {
+    armorPenBuff: ['number_zero', 'number_positive'],
+    partyArmorPenBuff: ['number_zero', 'number_positive'],
+    partyArmorPenTurns: ['number_zero', 'number_positive'],
+    partyArmorPenApplierId: ['null', 'nonempty_string'],
+    partyArmorPenSkipNextOwnerEnd: ['boolean_true', 'boolean_false']
+  };
+  const result = Object.create(null);
+  for (const [field, states] of Object.entries(expected)) {
+    const valueDescriptor = Object.getOwnPropertyDescriptor(unit, field);
+    const stateDescriptor = Object.getOwnPropertyDescriptor(ledger, field);
+    if (!valueDescriptor || !Object.prototype.hasOwnProperty.call(valueDescriptor, 'value')
+        || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+        || !states.includes(stateDescriptor.value)) {
+      throw new TypeError('Party AP ' + field + ' requires a source-bound own-data value and classification for ' + unitId);
+    }
+    const value = valueDescriptor.value;
+    const state = stateDescriptor.value;
+    const consistent = field === 'partyArmorPenApplierId'
+      ? (state === 'null' ? value === null : typeof value === 'string' && value.trim() !== '')
+      : field === 'partyArmorPenSkipNextOwnerEnd'
+        ? (state === 'boolean_true' ? value === true : value === false)
+        : state === 'number_zero'
+          ? typeof value === 'number' && value === 0
+          : typeof value === 'number' && Number.isFinite(value) && value > 0;
+    if (!consistent) {
+      throw new TypeError('Party AP ' + field + ' source classification conflicts with its value for ' + unitId);
+    }
+    result[field] = value;
+  }
+  return result;
+}
+
 function validateReapplicationBaseline(baselineState, actorId) {
   if (!Array.isArray(baselineState)) {
     throw new TypeError('Party AP reapplication requires a nonempty baseline roster');
@@ -90,11 +132,12 @@ function validateReapplicationBaseline(baselineState, actorId) {
   }
   let activeRecipients = 0;
   for (const row of recipients) {
-    const armorPenBuff = ownDataValue(row.unit, 'armorPenBuff', 'recipient ' + row.id);
-    const partyBuff = ownDataValue(row.unit, 'partyArmorPenBuff', 'recipient ' + row.id);
-    const turns = ownDataValue(row.unit, 'partyArmorPenTurns', 'recipient ' + row.id);
-    const applierId = ownDataValue(row.unit, 'partyArmorPenApplierId', 'recipient ' + row.id);
-    const skip = ownDataValue(row.unit, 'partyArmorPenSkipNextOwnerEnd', 'recipient ' + row.id);
+    const partyState = readPartyApSourceLedger(row.unit, row.id);
+    const armorPenBuff = partyState.armorPenBuff;
+    const partyBuff = partyState.partyArmorPenBuff;
+    const turns = partyState.partyArmorPenTurns;
+    const applierId = partyState.partyArmorPenApplierId;
+    const skip = partyState.partyArmorPenSkipNextOwnerEnd;
     if (!Number.isFinite(armorPenBuff) || armorPenBuff < 0
         || !Number.isFinite(partyBuff) || partyBuff < 0 || partyBuff > armorPenBuff
         || !Number.isSafeInteger(turns) || turns < 0
