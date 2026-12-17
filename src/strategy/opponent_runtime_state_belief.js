@@ -2732,6 +2732,8 @@ function normalizeCurrentActorSkillInventory(observation, {
     turnNo,
     observedAtLogId: lastLogId,
     actorRef: actorSide + ':' + actorUnitKey,
+    actorUnitKey,
+    actorSide,
     decisionEligible: false,
     serverActionAcceptance: 'not_established_by_skill_descriptor',
     inventoryRevision: sha256(safeEnvelope),
@@ -4469,7 +4471,10 @@ function projectOpponentRuntimeStateFeatures(belief) {
             || inventory.matchId !== String(belief.matchId)
             || inventory.turnNo !== belief.decisionCursor.turnNo
             || inventory.observedAtLogId !== responseLastLogId
-            || inventory.actorRef !== actor.ref
+            || inventory.actorSide !== actor.side
+            || typeof inventory.actorUnitKey !== 'string'
+            || !inventory.actorUnitKey.trim()
+            || inventory.actorRef !== inventory.actorSide + ':' + inventory.actorUnitKey
             || inventory.evidenceRef !== 'live-response:' + String(belief.matchId)
               + ':me.skills@last_log_id:' + responseLastLogId
             || typeof inventory.inventoryRevision !== 'string'
@@ -4518,6 +4523,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
             sourcePath: inventory.sourcePath,
             inventoryRevision: inventory.inventoryRevision || null,
             evidenceRef: inventory.evidenceRef,
+            sourceActorRef: inventory.actorRef,
+            sourceActorUnitKey: inventory.actorUnitKey,
+            sourceActorSide: inventory.actorSide,
             matchId: inventory.matchId,
             turnNo: inventory.turnNo,
             observedAtLogId: inventory.observedAtLogId,
@@ -4537,6 +4545,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
           sourcePath: descriptorMetadata.sourcePath,
           evidenceRef: inventory.evidenceRef,
           inventoryRevision: inventory.inventoryRevision,
+          sourceActorRef: inventory.actorRef,
+          sourceActorUnitKey: inventory.actorUnitKey,
+          sourceActorSide: inventory.actorSide,
           matchId: inventory.matchId,
           turnNo: inventory.turnNo,
           observedAtLogId: inventory.observedAtLogId,
@@ -4576,6 +4587,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
             observedAtLogId: responseLastLogId,
             evidenceRef: item.evidenceRef,
             inventoryRevision: inventory.inventoryRevision,
+            sourceActorRef: inventory.actorRef,
+            sourceActorUnitKey: inventory.actorUnitKey,
+            sourceActorSide: inventory.actorSide,
             decisionEligible: false,
             serverActionAcceptance: descriptorMetadata.serverActionAcceptance
           });
@@ -4593,6 +4607,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
           sourcePath: descriptorMetadata.sourcePath,
           evidenceRef: inventory.evidenceRef,
           inventoryRevision: inventory.inventoryRevision,
+          sourceActorRef: inventory.actorRef,
+          sourceActorUnitKey: inventory.actorUnitKey,
+          sourceActorSide: inventory.actorSide,
           matchId: inventory.matchId,
           turnNo: inventory.turnNo,
           observedAtLogId: inventory.observedAtLogId,
