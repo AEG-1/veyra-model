@@ -1750,7 +1750,8 @@ function hasTerminalSideOutcome(roster) {
 
 function validateScheduledState(beforeRoster, afterRoster, action) {
   const checked = validateResolverState(beforeRoster, afterRoster, action);
-  for (const unit of checked) {
+  for (let index = 0; index < checked.length; index += 1) {
+    const unit = checked[index];
     if (unit.shield != null && (!MATERIAL_STATE_INTRINSICS.isFinite(unit.shield) || unit.shield < 0)) {
       throw new TypeError(`scheduler returned invalid shield for ${unit.id}`);
     }
@@ -2563,34 +2564,51 @@ function searchScheduledContinuation({
       schedulerState: schedulerState == null ? null : structuredClone(schedulerState)
     });
     if (!turn || typeof turn !== 'object') throw new TypeError('turnProvider must return { actorId, legalActions }, optionally preparedState, or { done: true }');
+    const done = readMaterialOwnValue(turn, 'done') === true;
+    const turnActorId = readMaterialOwnValue(turn, 'actorId');
+    const suppliedSchedulerState = readMaterialOwnValue(turn, 'schedulerState');
+    const suppliedPreparedState = readMaterialOwnValue(turn, 'preparedState');
+    const suppliedLegalActions = readMaterialOwnValue(turn, 'legalActions');
+    const turnActions = suppliedLegalActions == null ? null
+      : snapshotMaterialArray(suppliedLegalActions, 'turnProvider.legalActions', {
+        maximumLength: 10000
+      });
     let workingRoster = currentRoster;
-    const workingSchedulerState = turn.schedulerState == null
-      ? schedulerState : structuredClone(turn.schedulerState);
-    if (turn.preparedState != null) {
-      if (!MATERIAL_STATE_INTRINSICS.isArray(turn.preparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
-      workingRoster = validateScheduledState(currentRoster, turn.preparedState, { skill: { name: 'turn preparation' } });
+    const workingSchedulerState = suppliedSchedulerState == null
+      ? schedulerState : structuredClone(suppliedSchedulerState);
+    if (suppliedPreparedState != null) {
+      if (!MATERIAL_STATE_INTRINSICS.isArray(suppliedPreparedState)) throw new TypeError('turnProvider.preparedState must be a roster array');
+      workingRoster = validateScheduledState(currentRoster, suppliedPreparedState, { skill: { name: 'turn preparation' } });
     }
     const currentEval = scoreRoster(workingRoster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator,
-      branchValueContext(workingRoster, { stage: 'scheduled_decision', ply, remainingPlies, lastAction, schedulerState: workingSchedulerState, activeActorId: turn.actorId ?? null, legalActionCount: MATERIAL_STATE_INTRINSICS.isArray(turn.legalActions) ? turn.legalActions.length : null, legalActions: MATERIAL_STATE_INTRINSICS.isArray(turn.legalActions) ? turn.legalActions : null, perspectiveSide }, branchHistoryState));
-    if (turn.done === true) return { score: currentEval.score, line, leaves: 1, cutoffs: 0 };
+      branchValueContext(workingRoster, {
+        stage: 'scheduled_decision', ply, remainingPlies, lastAction,
+        schedulerState: workingSchedulerState,
+        activeActorId: turnActorId ?? null,
+        legalActionCount: turnActions == null ? null : turnActions.length,
+        legalActions: turnActions,
+        perspectiveSide
+      }, branchHistoryState));
+    if (done) return { score: currentEval.score, line, leaves: 1, cutoffs: 0 };
 
-    const actorId = idKey(turn.actorId);
+    const actorId = idKey(turnActorId);
     const actor = findUnit(workingRoster, actorId, 'scheduled actor');
     assertMaterialActorAlive(actor, actorId, 'turnProvider selected nonliving actor');
-    if (!MATERIAL_STATE_INTRINSICS.isArray(turn.legalActions) || turn.legalActions.length === 0) {
+    if (turnActions == null || turnActions.length === 0) {
       const error = new Error(`turnProvider supplied no legal actions for ${actorId}; forced-pass/skip handling belongs in the scheduler`);
       error.code = 'SCHEDULED_TURN_HAS_NO_ACTIONS';
       throw error;
     }
 
-    const actions = turn.legalActions.map(action => normalizeAction(action, actorId));
+    const actions = materialArrayMap(turnActions, action => normalizeAction(action, actorId));
     const maximize = String(actor.side) === String(perspectiveSide);
     let bestScore = maximize ? -Infinity : Infinity;
     let bestLine = line;
     let leaves = 0;
     let cutoffs = 0;
 
-    for (const action of actions) {
+    for (let actionIndex = 0; actionIndex < actions.length; actionIndex += 1) {
+      const action = actions[actionIndex];
       budget.nodes += 1;
       if (budget.nodes > budget.limit) {
         const error = new Error(`scheduled strategic search exceeded node budget ${budget.limit}`);
@@ -2605,7 +2623,8 @@ function searchScheduledContinuation({
           stage: 'scheduled_branch_transition', beforeState: workingRoster,
           afterState: advanced.afterState, action, resolved, schedulerEvents: advanced.events, ply
         }));
-      const nextLine = [...line, actionLineItem(action)];
+      const nextLine = copyMaterialArray(line);
+      appendMaterialArrayValue(nextLine, actionLineItem(action));
       const child = recurse(advanced.afterState, remainingPlies - 1, ply + 1, alpha, beta,
         nextLine, actionLineItem(action), workingSchedulerState, nextHistoryState);
       leaves += child.leaves;
@@ -2668,13 +2687,16 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
     const actor = findUnit(currentRoster, actorId, 'reply actor');
     if (!isMaterialUnitAlive(actor)) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
     const rawActions = legalActionsProvider(structuredClone(currentRoster), actorId, ply);
-    if (!MATERIAL_STATE_INTRINSICS.isArray(rawActions)) throw new TypeError('legalActionsProvider must return an array');
-    const actions = rawActions.map(action => normalizeAction(action, actorId));
+    const actionSnapshot = snapshotMaterialArray(rawActions, 'legalActionsProvider result', {
+      maximumLength: 10000
+    });
+    const actions = materialArrayMap(actionSnapshot, action => normalizeAction(action, actorId));
     if (!actions.length) return recurse(currentRoster, ply + 1, alpha, beta, line, branchHistoryState);
     const maximize = String(actor.side) === String(perspectiveSide);
     let bestScore = maximize ? -Infinity : Infinity;
     let bestLine = line;
-    for (const reply of actions) {
+    for (let replyIndex = 0; replyIndex < actions.length; replyIndex += 1) {
+      const reply = actions[replyIndex];
       nodes += 1;
       if (nodes > nodeBudget) {
         const error = new Error(`strategic search exceeded node budget ${nodeBudget}`);
@@ -2688,12 +2710,13 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
           stage: 'reply_branch_transition', beforeState: currentRoster,
           afterState: resolved.afterState, action: reply, resolved, schedulerEvents: [], ply
         }));
-      const nextLine = [...line, {
+      const nextLine = copyMaterialArray(line);
+      appendMaterialArrayValue(nextLine, {
         actorId: reply.actorId,
         targetId: reply.targetId,
         skill: reply.skill.name,
         kind: reply.skill.kind
-      }];
+      });
       const child = recurse(resolved.afterState, ply + 1, alpha, beta, nextLine, nextHistoryState);
       if ((maximize && child.score > bestScore) || (!maximize && child.score < bestScore)) {
         bestScore = child.score;
