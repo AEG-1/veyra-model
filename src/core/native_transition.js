@@ -85,6 +85,14 @@ function nativeSnapshotSetAdd(set, value) {
   return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_SET_ADD, set, [value]);
 }
 
+function nativeSnapshotWeakSetHas(set, value) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_HAS, set, [value]);
+}
+
+function nativeSnapshotWeakSetAdd(set, value) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_ADD, set, [value]);
+}
+
 function nativeSnapshotHasOwn(value, key) {
   return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY, value, [key]);
 }
@@ -2642,7 +2650,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             throw error;
           }
           for (let matchIndex = 0; matchIndex < matches.length; matchIndex += 1) {
-            nativeSnapshotSetAdd(eligibleEffectRows, matches[matchIndex]);
+            nativeSnapshotWeakSetAdd(eligibleEffectRows, matches[matchIndex]);
           }
         }
       }
