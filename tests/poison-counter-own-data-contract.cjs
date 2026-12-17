@@ -422,4 +422,86 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     'a throwing vacancy descriptor trap must not mutate either Poison field');
 }
 
+// A caller descriptor trap may replace the ambient descriptor reader. The
+// Poison query must use the module-captured own-descriptor primitive, not the
+// trap's forged post-boundary global, so an active clock cannot be hidden.
+{
+  const target = makeTarget('poison-post-trap-descriptor-reader', {
+    poisonTurns: 3, poisoned: true
+  });
+  const originalDescriptor = Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  const capturedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let poisonedCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'poisonTurns') {
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          ...originalDescriptor,
+          value() {
+            poisonedCalls += 1;
+            return {
+              configurable: true, enumerable: true, writable: true, value: 0
+            };
+          }
+        });
+      }
+      return capturedGetOwnPropertyDescriptor(inner, key);
+    }
+  });
+  try {
+    assert.equal(api.effects.isPoisonActive(proxy), true,
+      'active Poison must be read from the captured own descriptor after a caller trap');
+    assert.equal(poisonedCalls, 0,
+      'the status reader must not dispatch through the poisoned ambient descriptor function');
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalDescriptor);
+  }
+  assert.deepEqual(
+    capturedGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
+    originalDescriptor,
+    'the exact ambient descriptor-reader property is restored'
+  );
+}
+
+// The vacant-slot preflight is part of the same Poison trust boundary. A trap
+// that replaces the ambient descriptor reader and claims slotVacant=true must
+// not turn a real combatant into a vacant initiative row.
+{
+  const target = makeTarget('poison-post-trap-vacancy-reader');
+  const before = descriptorPair(target);
+  const originalDescriptor = Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  const capturedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let poisonedCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'slotVacant') {
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          ...originalDescriptor,
+          value() {
+            poisonedCalls += 1;
+            return {
+              configurable: true, enumerable: true, writable: true, value: true
+            };
+          }
+        });
+      }
+      return capturedGetOwnPropertyDescriptor(inner, key);
+    }
+  });
+  try {
+    assert.equal(api.effects.addPoison(proxy, 2), 2,
+      'a real combatant remains eligible when ambient descriptor lookup is poisoned');
+    assert.equal(target.poisonTurns, 2);
+    assert.equal(target.poisoned, true);
+    assert.equal(poisonedCalls, 0,
+      'vacancy preflight and paired status transaction use captured descriptor operations');
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalDescriptor);
+  }
+  assert.deepEqual(
+    capturedGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
+    originalDescriptor
+  );
+}
+
 console.log('Poison paired-counter transaction contract passed: additive refresh, owner-end clock consumption, exact descriptor rollback, no-op/cross-field Proxy writes, rollback reentrancy, vacant-slot own-data preflight and accessor knownness.');
