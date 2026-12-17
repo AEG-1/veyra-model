@@ -1643,4 +1643,80 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'duplicate identity must be detected using the own-data roster snapshot, not a mutable Set');
 }
 
+// Root candidate ranking follows combatant own-data validation. A roster
+// descriptor trap can poison Array methods before chooseStrategicMove reaches
+// legal-action normalization, scoreable-candidate partitioning, report sort,
+// and selection blockers. Those operations must use the module-captured
+// intrinsics so the caller cannot suppress or reorder candidate outcomes.
+{
+  const names = ['map', 'filter', 'sort', 'some', 'find'];
+  const originals = {};
+  for (let index = 0; index < names.length; index += 1) {
+    originals[names[index]] = Object.getOwnPropertyDescriptor(Array.prototype, names[index]);
+    assert.ok(originals[names[index]]);
+  }
+  let poisonInstalled = false;
+  let decision;
+  const actor = new Proxy(materialUnit('policy-poison-actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        for (let index = 0; index < names.length; index += 1) {
+          const name = names[index];
+          Object.defineProperty(Array.prototype, name, {
+            value() { throw new Error('root candidate ranking must not use caller-poisoned Array.prototype.' + name); },
+            writable: originals[name].writable,
+            enumerable: originals[name].enumerable,
+            configurable: originals[name].configurable
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    decision = StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          actor,
+          materialUnit('policy-poison-enemy', 'enemy')
+        ]
+      },
+      actorId: 'policy-poison-actor',
+      legalActions: [{
+        actorId: 'policy-poison-actor',
+        skill: 'Slash',
+        targetId: 'policy-poison-enemy',
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: 'TEST_ROOT_MECHANICS_OUTCOME_UNRESOLVED',
+        outcomeUnresolvedInputs: ['enemy.attackCore'],
+        outcomeEvidence: 'The attack is intentionally unscorable in this root-ranking integrity regression.'
+      }],
+      luckSamples: 0
+    });
+  } finally {
+    for (let index = 0; index < names.length; index += 1) {
+      const name = names[index];
+      Object.defineProperty(Array.prototype, name, originals[name]);
+    }
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the combatant descriptor trap must poison the root-ranking Array methods');
+  for (let index = 0; index < names.length; index += 1) {
+    const name = names[index];
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(Array.prototype, name),
+      originals[name],
+      'restore the exact original Array.prototype.' + name + ' descriptor'
+    );
+  }
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.selectionBlockers.length, 1);
+  assert.equal(decision.selectionBlockers[0].reasonCode, 'TEST_ROOT_MECHANICS_OUTCOME_UNRESOLVED',
+    'poisoned candidate ranking must not erase the required mechanics abstention');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
