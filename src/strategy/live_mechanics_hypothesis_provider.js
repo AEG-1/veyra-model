@@ -2,12 +2,28 @@
 
 const Effects = __require('src/core/effects.js');
 
+// Page-realm Array iterators are not trusted by the browser runtime. Keep
+// Array-backed Set/Map creation and traversal on indexed own array positions.
+function setFromIndexedValues(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+function mapFromIndexedValues(values, keyForValue) {
+  const result = new Map();
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    result.set(keyForValue(value, index), value);
+  }
+  return result;
+}
+
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
 
 
-const PROJECTED_SOURCE_FIELD_STATES = new Set([
+const PROJECTED_SOURCE_FIELD_STATES = setFromIndexedValues([
   'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
   'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
   'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
@@ -109,7 +125,9 @@ function readObservationUnitKey(participant) {
   try {
     const primary = Object.getOwnPropertyDescriptor(participant, 'unitKey');
     const legacy = Object.getOwnPropertyDescriptor(participant, 'key');
-    for (const descriptor of [primary, legacy]) {
+    const descriptors = [primary, legacy];
+    for (let index = 0; index < descriptors.length; index += 1) {
+      const descriptor = descriptors[index];
       if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
       if (descriptor && descriptor.value != null
           && (typeof descriptor.value !== 'string' || !descriptor.value.trim())) return null;
@@ -145,7 +163,8 @@ function readOwnNonemptyText(value, field) {
 
 function indexSourceLogRows(logRows) {
   const byLogId = new Map();
-  for (const row of logRows) {
+  for (let rowIndex = 0; rowIndex < logRows.length; rowIndex += 1) {
+    const row = logRows[rowIndex];
     const logIdField = readOwnDataValue(row, 'logId');
     if (!logIdField.valid || !Number.isSafeInteger(logIdField.value) || logIdField.value < 1) continue;
     const logId = logIdField.value;
@@ -181,7 +200,8 @@ function reconcileAegisSessionActionRows({
   const relevantToAnyRelation = logId => intervalStarts.some(afterLogId => logId > afterLogId);
 
   const actionLogsById = new Map();
-  for (const sourceRow of logRows) {
+  for (let rowIndex = 0; rowIndex < logRows.length; rowIndex += 1) {
+    const sourceRow = logRows[rowIndex];
     // Read identity first. Rows before every active relation/event boundary
     // cannot consume a protector clock and must not poison a later relation.
     const logIdField = readOwnDataValue(sourceRow, 'logId');
@@ -207,10 +227,13 @@ function reconcileAegisSessionActionRows({
     actionLogsById.set(logId, observationKind);
   }
 
-  const recognizedAegisLogIds = new Set(recognizedAegisRows.map(row => row.logId));
+  const recognizedAegisLogIds = setFromIndexedValues(
+    recognizedAegisRows.map(row => row.logId)
+  );
   const observationsByLogId = new Map();
   const collect = (rows, observationKind) => {
-    for (const row of rows) {
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const row = rows[rowIndex];
       const logIdField = readOwnDataValue(row, 'logId');
       const logId = logIdField.value;
       if (!logIdField.valid || !Number.isSafeInteger(logId)
@@ -233,7 +256,9 @@ function reconcileAegisSessionActionRows({
       || !collect(supportObservations, 'support')) return null;
 
   const actionRows = [];
-  for (const [logId, sourceKind] of actionLogsById) {
+  for (const actionEntry of actionLogsById) {
+    const logId = actionEntry[0];
+    const sourceKind = actionEntry[1];
     const observations = observationsByLogId.get(logId) || [];
     if (observations.length !== 1) return null;
     const observation = observations[0];
@@ -340,7 +365,9 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
 
 function readProjectedCombatClass(unit) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return null;
-  for (const field of ['advanced_class_name', 'advancedClassName', 'class', 'role']) {
+  const fields = ['advanced_class_name', 'advancedClassName', 'class', 'role'];
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(unit, field);
@@ -387,7 +414,10 @@ function buildLiveMechanicsHypothesisSet({
         && !Array.isArray(eventEvidence.attackObservations))) return null;
 
   const nativeByBattleKey = new Map();
-  for (const [nativeId, battleKeyValue] of Object.entries(nativeIdToBattleKey)) {
+  const nativeMappingEntries = Object.entries(nativeIdToBattleKey);
+  for (let entryIndex = 0; entryIndex < nativeMappingEntries.length; entryIndex += 1) {
+    const nativeId = nativeMappingEntries[entryIndex][0];
+    const battleKeyValue = nativeMappingEntries[entryIndex][1];
     const battleKey = String(battleKeyValue ?? '');
     if (!nativeId || !battleKey || nativeByBattleKey.has(battleKey)
         || [...nativeByBattleKey.values()].includes(String(nativeId))) {
@@ -395,7 +425,9 @@ function buildLiveMechanicsHypothesisSet({
     }
     nativeByBattleKey.set(battleKey, String(nativeId));
   }
-  const unitsById = new Map(currentRoster.map(unit => [String(unit?.id ?? ''), unit]));
+  const unitsById = mapFromIndexedValues(
+    currentRoster, unit => String(unit?.id ?? '')
+  );
   const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = new Set();
@@ -404,7 +436,8 @@ function buildLiveMechanicsHypothesisSet({
   let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new Map();
   let judgmentSealAttackCandidateCount = 0;
-  const judgmentSealStatusObservationPairs = (eventEvidence.effectObservations || []).flatMap(row => {
+  const effectObservationRows = eventEvidence.effectObservations || [];
+  const judgmentSealStatusObservationPairs = effectObservationRows.flatMap(row => {
     const source = readOwnDataValue(row, 'source');
     const kind = readOwnDataValue(row, 'kind');
     const rowMatchId = readOwnDataValue(row, 'matchId');
@@ -485,7 +518,8 @@ function buildLiveMechanicsHypothesisSet({
   // Use only the maintained Aegis mechanic with an explicit Engine state
   // contract; do not invent arbitrary effect objects from untyped page fields.
 const seenAegisLogIds = new Set();
-  for (const row of eventEvidence.supportObservations) {
+  for (let rowIndex = 0; rowIndex < eventEvidence.supportObservations.length; rowIndex += 1) {
+    const row = eventEvidence.supportObservations[rowIndex];
     const resolved = resolveAegisInterventionRow(
       row, eventEvidence.cursor, sourceLogById, nativeByBattleKey, unitsById);
     if (!resolved.recognized) continue;
@@ -550,11 +584,13 @@ const seenAegisLogIds = new Set();
         sacredOathExtended: isExtendedDuration(actionsRemaining),
         source: row.skillName
       }];
-      const remaining = [...new Set([
+      const remainingSet = setFromIndexedValues([
         0,
         Math.max(0, 1 - observedActions),
         Math.max(0, 2 - observedActions)
-      ])];
+      ]);
+      const remaining = [];
+      remainingSet.forEach(value => { remaining.push(value); });
       const options = remaining.map(actionsRemaining => ({
         id: actionsRemaining === 0 ? 'no-active-protection-at-current-cursor'
           : 'protector-action-duration-' + actionsRemaining,
@@ -591,10 +627,14 @@ const seenAegisLogIds = new Set();
   // Redirect/overkill allocation has no source-backed rule. Keep the two
   // explicit allocation alternatives in the same live Engine hypothesis path
   // as the observed recipient relation; they are simulator assumptions only.
-  const aegisOverkillEvidenceRefs = [...new Set([
-    ...aegisHypothesisGroups.flatMap(group => group.evidenceRefs),
-    ...sourcePresentActiveAegisEvidenceRefs
-  ])].sort();
+  const aegisOverkillEvidenceRefValues = aegisHypothesisGroups.flatMap(group => group.evidenceRefs);
+  sourcePresentActiveAegisEvidenceRefs.forEach(value => {
+    aegisOverkillEvidenceRefValues.push(value);
+  });
+  const uniqueAegisOverkillEvidenceRefs = setFromIndexedValues(aegisOverkillEvidenceRefValues);
+  const aegisOverkillEvidenceRefs = [];
+  uniqueAegisOverkillEvidenceRefs.forEach(value => { aegisOverkillEvidenceRefs.push(value); });
+  aegisOverkillEvidenceRefs.sort();
   const aegisOverkillPolicyGroups = aegisOverkillEvidenceRefs.length === 0 ? [] : [{
     id: 'aegis-redirect-overkill-allocation',
     rationale: 'The maintained Engine preserves the incoming 50/50 floor/remainder split and rejects when either participant share exceeds available HP. No source evidence selects cap versus overflow redistribution; both are explicit simulator-only alternatives and carry no probability.',
@@ -678,7 +718,8 @@ const seenAegisLogIds = new Set();
     return true;
   }
 
-  for (const row of eventEvidence.effectObservations || []) {
+  for (let rowIndex = 0; rowIndex < effectObservationRows.length; rowIndex += 1) {
+    const row = effectObservationRows[rowIndex];
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
     const sourceLog = row && Number.isSafeInteger(row.logId)
@@ -1102,7 +1143,9 @@ const seenAegisLogIds = new Set();
   // skill rider. An attack row identifies only a candidate event: it does
   // not prove a connected outcome, full Runic Energy consumption, shield
   // grant, or the unresolved recipient-owner-turn residual clock.
-  for (const row of eventEvidence.attackObservations || []) {
+  const attackObservationRows = eventEvidence.attackObservations || [];
+  for (let rowIndex = 0; rowIndex < attackObservationRows.length; rowIndex += 1) {
+    const row = attackObservationRows[rowIndex];
     const skillName = row?.skill?.name;
     const actorKey = readObservationUnitKey(row?.actor);
     const actorId = actorKey ? nativeByBattleKey.get(actorKey) : null;
@@ -1157,7 +1200,8 @@ const seenAegisLogIds = new Set();
   // a status-effect row. An attack row is only a candidate application event:
   // it does not prove the modifier landed, expose its recipient clock, or
   // establish what happens if the applier is defeated before expiry.
-  for (const row of eventEvidence.attackObservations || []) {
+  for (let rowIndex = 0; rowIndex < attackObservationRows.length; rowIndex += 1) {
+    const row = attackObservationRows[rowIndex];
     if (row?.skill?.name !== 'Judgment Seal') continue;
     const sourceLog = Number.isSafeInteger(row.logId)
       ? sourceLogById.get(row.logId) : null;
@@ -1319,8 +1363,11 @@ const seenAegisLogIds = new Set();
       || String(a.recipientId ?? '').localeCompare(String(b.recipientId ?? ''))
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
-  const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups,
-    ...statusHypothesisGroups, ...judgmentSealHypothesisGroups];
+  const hypothesisGroups = aegisHypothesisGroups.concat(
+    aegisOverkillPolicyGroups,
+    statusHypothesisGroups,
+    judgmentSealHypothesisGroups
+  );
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
@@ -1446,7 +1493,10 @@ function createLiveMechanicsHypothesisSession({
     const roster = Array.isArray(input.currentRoster) ? input.currentRoster : [];
     const nativeByBattleKey = new Map();
     const battleKeyByNativeId = new Map();
-    for (const [nativeId, battleKeyValue] of Object.entries(input.nativeIdToBattleKey || {})) {
+    const nativeMappingEntries = Object.entries(input.nativeIdToBattleKey || {});
+    for (let entryIndex = 0; entryIndex < nativeMappingEntries.length; entryIndex += 1) {
+      const nativeId = nativeMappingEntries[entryIndex][0];
+      const battleKeyValue = nativeMappingEntries[entryIndex][1];
       const battleKey = String(battleKeyValue ?? '');
       if (!nativeId || !battleKey || nativeByBattleKey.has(battleKey)
           || battleKeyByNativeId.has(String(nativeId))) {
@@ -1455,12 +1505,13 @@ function createLiveMechanicsHypothesisSession({
       nativeByBattleKey.set(battleKey, String(nativeId));
       battleKeyByNativeId.set(String(nativeId), battleKey);
     }
-    const units = new Map(roster.map(unit => [String(unit?.id ?? ''), unit]));
+    const units = mapFromIndexedValues(roster, unit => String(unit?.id ?? ''));
     const sourceLogById = indexSourceLogRows(evidence.logRows);
     const recognizedAegisRows = [];
     const recognizedAegisSourceRows = new WeakSet();
     const seenAegisLogIds = new Set();
-    for (const row of evidence.supportObservations) {
+    for (let rowIndex = 0; rowIndex < evidence.supportObservations.length; rowIndex += 1) {
+      const row = evidence.supportObservations[rowIndex];
       const resolved = resolveAegisInterventionRow(
         row, cursor, sourceLogById, nativeByBattleKey, units);
       if (!resolved.recognized) continue;
@@ -1473,7 +1524,9 @@ function createLiveMechanicsHypothesisSession({
       recognizedAegisRows.push(resolved);
     }
     const actionIntervals = [];
-    for (const [recipientId, relation] of relations) {
+    for (const relationEntry of relations) {
+      const recipientId = relationEntry[0];
+      const relation = relationEntry[1];
       const recipient = units.get(recipientId);
       if (!recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
         actionIntervals.push({
@@ -1509,7 +1562,9 @@ function createLiveMechanicsHypothesisSession({
 
     // Advance existing relation clocks using only subsequent, uniquely keyed
     // protector-owned action rows from the contiguous response batch.
-    for (const [recipientId, relation] of relations) {
+    for (const relationEntry of relations) {
+      const recipientId = relationEntry[0];
+      const relation = relationEntry[1];
       const recipient = units.get(recipientId);
       if (!recipient) {
         markCoverageIncomplete('aegis_relation_recipient_missing');
@@ -1530,7 +1585,8 @@ function createLiveMechanicsHypothesisSession({
         continue;
       }
       let consumed = 0;
-      for (const action of actionRows) {
+      for (let actionIndex = 0; actionIndex < actionRows.length; actionIndex += 1) {
+        const action = actionRows[actionIndex];
         if (action.logId > relation.lastProcessedLogId
             && action.logId > relation.eventLogId
             && action.actorKey === relation.protectorKey
@@ -1546,7 +1602,8 @@ function createLiveMechanicsHypothesisSession({
     // A later observed Aegis cast supersedes the previous live relation for
     // that recipient. If further protector actions appear later in this same
     // response batch, count them against the newly observed relation below.
-    for (const row of newAegisRows) {
+    for (let rowIndex = 0; rowIndex < newAegisRows.length; rowIndex += 1) {
+      const row = newAegisRows[rowIndex];
       // The resolver returned a detached scalar snapshot. Never reread the
       // caller-owned observation after its descriptor validation boundary.
       const { protectorId, recipientId, actorKey, targetKey, logId, skillName } = row;
@@ -1586,9 +1643,12 @@ function createLiveMechanicsHypothesisSession({
 
     // Count subsequent protector actions after any newly observed casts. The
     // previous cursor ensures the same row is never consumed twice.
-    for (const [recipientId, relation] of relations) {
+    for (const relationEntry of relations) {
+      const recipientId = relationEntry[0];
+      const relation = relationEntry[1];
       if (relation.lastProcessedLogId < cursor.lastLogId) {
-        for (const action of actionRows) {
+        for (let actionIndex = 0; actionIndex < actionRows.length; actionIndex += 1) {
+          const action = actionRows[actionIndex];
           if (action.logId > relation.lastProcessedLogId
               && action.logId > relation.eventLogId
               && action.actorKey === relation.protectorKey
@@ -1614,7 +1674,8 @@ function createLiveMechanicsHypothesisSession({
       ? evidence.effectObservations : [];
     if (relations.size === 0 && effectObservations.length === 0) return null;
 
-    const rememberedAegis = [...relations.entries()].map(([recipientId, row]) => {
+    const rememberedAegis = [];
+    relations.forEach((row, recipientId) => {
       const protector = units.get(row.protectorId);
       const recipient = units.get(recipientId);
       if (!protector || !recipient) {
@@ -1635,15 +1696,17 @@ function createLiveMechanicsHypothesisSession({
         observedProtectorActions: row.observedProtectorActions
       };
       SESSION_RETAINED_AEGIS_ROWS.add(retained);
-      return retained;
+      rememberedAegis.push(retained);
     });
+    const remainingSupportObservations = evidence.supportObservations.filter(row =>
+      !(row && typeof row === 'object' && recognizedAegisSourceRows.has(row)));
+    const augmentedSupportObservations = remainingSupportObservations.slice();
+    for (let index = 0; index < rememberedAegis.length; index += 1) {
+      augmentedSupportObservations.push(rememberedAegis[index]);
+    }
     const augmentedEvidence = {
       ...evidence,
-      supportObservations: [
-        ...evidence.supportObservations.filter(row =>
-          !(row && typeof row === 'object' && recognizedAegisSourceRows.has(row))),
-        ...rememberedAegis
-      ]
+      supportObservations: augmentedSupportObservations
     };
     return buildLiveMechanicsHypothesisSet({
       ...input,
