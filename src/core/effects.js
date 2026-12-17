@@ -604,13 +604,13 @@ function tauntStatusFailure(field, reason, message) {
     message || 'Taunt state requires an own writable data tuple and a consistent owner-turn clock'
   );
   EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
-    value: 'STRATEGY_TAUNT_STATE_INVALID', writable: true, configurable: true
+    value: 'STRATEGY_TAUNT_STATE_INVALID', writable: true, enumerable: true, configurable: true
   });
   EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
-    value: field, writable: true, configurable: true
+    value: field, writable: true, enumerable: true, configurable: true
   });
   EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
-    value: reason, writable: true, configurable: true
+    value: reason, writable: true, enumerable: true, configurable: true
   });
   throw error;
 }

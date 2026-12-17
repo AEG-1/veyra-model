@@ -239,6 +239,10 @@ function assertTauntTransitionFailure(run, field, reason) {
   assert.equal(error.code, 'STRATEGY_TAUNT_STATE_INVALID');
   assert.equal(error.field, field);
   assert.equal(error.reason, reason);
+  for (const key of ['code', 'field', 'reason']) {
+    assert.equal(Object.getOwnPropertyDescriptor(error, key).enumerable, true,
+      'Taunt diagnostics retain their established enumerable error shape');
+  }
 }
 
 // A Proxy that acknowledges a dropped source write cannot make the aura
