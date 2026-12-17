@@ -142,6 +142,10 @@ function makeProjectionInputs({ sourceDescriptorTrapControl = null } = {}) {
                   return Reflect.apply(descriptor.value, this, args);
                 }
                 sourceDescriptorTrapControl.providerMethodCalls += 1;
+                if (!sourceDescriptorTrapControl.providerMethodCallDetail) {
+                  sourceDescriptorTrapControl.providerMethodCallDetail =
+                    method + '\\n' + new Error('Array method invoked after R246 snapshot').stack;
+                }
                 if (method === 'includes' || method === 'some') return true;
                 if (method === 'every') return false;
                 if (method === 'find' || method === 'pop') return undefined;
@@ -330,6 +334,7 @@ const sourceDescriptorTrapControl = {
   installed: false,
   r246MethodCalls: 0,
   providerMethodCalls: 0,
+  providerMethodCallDetail: null,
   originalArrayZeroDescriptor: null,
   r246NumericSetterCalls: 0,
   providerNumericSetterCalls: 0
@@ -362,7 +367,8 @@ assert.equal(sourceDescriptorTrapControl.installed, true,
 assert.equal(methodPoisonFailure, null,
   'the real belief build and feature projection must tolerate page-poisoned Array methods');
 assert.equal(sourceDescriptorTrapControl.providerMethodCalls, 0,
-  'the R246-to-R173-to-feature path must not invoke page-owned Array methods after the snapshot boundary');
+  'the R246-to-R173-to-feature path must not invoke page-owned Array methods after the snapshot boundary: '
+    + sourceDescriptorTrapControl.providerMethodCallDetail);
 assert.equal(sourceDescriptorTrapControl.providerNumericSetterCalls, 0,
   'the R246-to-R173-to-feature path must not invoke inherited numeric setters while building result arrays');
 const methodPoisonedEnemy = methodPoisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
