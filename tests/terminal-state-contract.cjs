@@ -121,6 +121,33 @@ assert.throws(() => evaluateTerminalState({ combatants: [
     'terminal identity validation must never execute a caller-owned ID getter');
 }
 
+// A later row's descriptor trap can re-enter after an earlier row's first
+// identity verification and mutate that earlier actor ID. The second complete
+// sweep must catch the stale uniqueness snapshot before terminal attribution.
+{
+  const first = { id: 'ally-unique', side: 'ally', alive: true, hp: 75 };
+  const secondTarget = { id: 'enemy-unique', side: 'enemy', alive: false, hp: 0 };
+  let identitySweepStarted = false;
+  let mutationApplied = false;
+  const second = new Proxy(secondTarget, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'side') identitySweepStarted = true;
+      if (field === 'id' && identitySweepStarted && !mutationApplied) {
+        mutationApplied = true;
+        const descriptor = Object.getOwnPropertyDescriptor(first, 'id');
+        Object.defineProperty(first, 'id', { ...descriptor, value: 'enemy-unique' });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [first, second] }),
+    error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+      && error.field === 'id',
+    'a cross-row identity mutation after an earlier identity read must fail closed');
+  assert.equal(mutationApplied, true,
+    'the regression must exercise the later-row descriptor trap');
+}
+
 const enemyElimination = evaluateTerminalState({
   combatants: [
     { side: 'ally', alive: true, hp: 10 },
