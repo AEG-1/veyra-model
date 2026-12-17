@@ -747,7 +747,8 @@ function materialScore(units, weights = {}) {
   assert.equal(ordinary.selectionStatus, 'ranked');
   assert.ok(ordinaryReport.statMatchup.armorPenetration > 0,
     'the baseline forecast consumes the nonzero armor/backstab penetration inputs');
-  assert.ok(ordinaryReport.targetDamage > 0);
+  assert.ok(ordinaryReport.targetDamage.dealt > 0,
+    'the deterministic preview reports positive target HP damage in its structured damage record');
   assert.equal(ordinaryReport.stateDelta.riderEvents.some(row =>
     row.effect === 'runic_momentum_shield'), true,
     'the baseline consumes the full Runic Energy meter and emits its Runic Momentum rider');
@@ -845,7 +846,7 @@ function materialScore(units, weights = {}) {
     nestedStates: defaultSourceStateMap()
   }));
   const controlReport = control.rankedActions[0].deterministic;
-  assert.notEqual(controlReport.targetDamage, ordinaryReport.targetDamage,
+  assert.notEqual(controlReport.targetDamage.dealt, ordinaryReport.targetDamage.dealt,
     'the attacker formula fields affect the deterministic attack output');
   assert.equal(controlReport.stateDelta.riderEvents.some(row =>
     row.effect === 'runic_momentum_shield'), false,
