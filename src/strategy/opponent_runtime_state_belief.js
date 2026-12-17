@@ -269,7 +269,9 @@ function deepFreezeBeliefSnapshot(value, seen = new WeakSet()) {
   } catch (_reflectionError) {
     throw new TypeError('builder belief snapshot could not be inspected for immutable issuance');
   }
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const keys = Reflect.ownKeys(descriptors);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
     const descriptor = descriptors[key];
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       throw new TypeError('builder belief snapshot must contain data properties only');
