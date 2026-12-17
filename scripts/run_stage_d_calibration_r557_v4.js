@@ -449,6 +449,14 @@ function validateCalibrationSeedInventory(seedInventory,lock,training,selectionP
     fail('R557.4 training seed inventory differs from the exact training lock',
       'R495_V4_TRAINING_SEED_MISMATCH');
   }
+  const trainingInventory = Stack.RootSource.getTrainingSeedInventory(ROOT_GENERATOR_VERSION);
+  const trainingIds = new Set(trainingInventory.seeds.map(row => row.seedId));
+  const trainingValues = new Set(trainingInventory.seeds.map(row => row.seed));
+  if (trainingInventory.seeds.length !== TRAINING_ROOT_COUNT
+      || !same([...trainingIds].sort(), lock.r557.trainingSeedIds.slice().sort(), Stack)) {
+    fail('R557.4 training-only inventory differs from the exact training lock',
+      'R495_V4_TRAINING_SEED_MISMATCH');
+  }
   const selected = Array.isArray(selectionPlan?.modelSelectionSeeds)
     ? selectionPlan.modelSelectionSeeds : [];
   if (selected.length !== MODEL_SELECTION_ROOT_COUNT
@@ -459,14 +467,15 @@ function validateCalibrationSeedInventory(seedInventory,lock,training,selectionP
     fail('R494 plan does not bind exactly twelve distinct model-selection seeds',
       'R495_V4_SELECTION_SEED_MISMATCH');
   }
-  const trainingIds = new Set(lock.r557.trainingSeedIds);
-  const trainingValues = new Set();
   const selectionIds = new Set(selected.map(row => row.seedId));
   const selectionValues = new Set(selected.map(row => row.seed));
   const calibrationIds = new Set(rows.map(row => row.seedId));
   const calibrationValues = new Set(rows.map(row => row.seed));
   if (calibrationIds.size !== expectedCount || calibrationValues.size !== expectedCount
-      || rows.some(row => trainingIds.has(row.seedId) || selectionIds.has(row.seedId))) {
+      || [...selectionIds].some(id => trainingIds.has(id))
+      || [...selectionValues].some(value => trainingValues.has(value))
+      || rows.some(row => trainingIds.has(row.seedId) || selectionIds.has(row.seedId)
+        || trainingValues.has(row.seed) || selectionValues.has(row.seed))) {
     fail('R557.4 training, selection and calibration seed inventories overlap or contain duplicates',
       'R495_V4_SEED_PARTITION_OVERLAP');
   }
@@ -1658,7 +1667,7 @@ module.exports = Object.freeze({
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
   selectedGroupRecords, validateTrainingRows, validateTrainingModelClusterCoverage,
   validateSelectedTrainingCoverage, validateFrozenSelectionPlan,
-  validateCalibrationSeedInventory, loadCalibrationSeedInventory,
+  loadCalibrationSeedInventory,
   buildCalibrationPlan, validateCalibrationPlan,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
