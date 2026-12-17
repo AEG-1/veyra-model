@@ -18,14 +18,20 @@ const roster = [
   {
     id: actorId, side: 'ally', position: 1, class: 'Paladin', role: 'tank',
     alive: true, hp: 100, maxHP: 100, shield: 10, tokens: 100, tokensMax: 100,
-    resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0, attackCore: 17,
+    resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0,
+    chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+    attackCore: 17, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
     username: secretValues[0], futureModelInput: secretValues[1],
     staticEquipmentBuild: secretValues[5], accountProfile: { secret: secretValues[0] }
   },
   {
     id: opponentId, side: 'enemy', position: 1, class: 'Paladin', role: 'tank',
     alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
-    resource: 100, resourceMax: 100, damageDealt: 0, stunTurns: 0, attackCore: 9999,
+    resource: 100, resourceMax: 100, damageDealt: 0, stunTurns: 0,
+    chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+    attackCore: 9999, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
     username: secretValues[0], futureModelInput: secretValues[1],
     hiddenSkillInventory: [secretValues[5]], privateProfile: { secret: secretValues[0] }
   }
@@ -105,6 +111,8 @@ assert.equal(Object.hasOwn(valueObservation.units[0], 'attackCore'), false);
 assert.equal(Object.hasOwn(valueObservation.units[1], 'attackCore'), false);
 
 const valueFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(valueObservation);
+assert.equal(api.strategicValueFeatures.FEATURE_SCHEMA, 'veyra_strategic_value_features_v4',
+  'the expanded actor-known skill feature vector must advertise its new schema version');
 const valueFeatureJson = JSON.stringify(valueFeatures);
 for (const secret of secretValues) assert.equal(valueFeatureJson.includes(secret), false);
 assert.equal(valueFeatures['context.phase.other'], 1);
@@ -114,6 +122,221 @@ assert.equal(valueFeatures['self.poison_turns_sum'], 0,
   'boolean-only status must not invent a remaining-duration counter');
 assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), false);
 
+// Runtime-known skill fields preserve explicit zero separately from absence.
+// Each finite fallback zero has an accompanying knownness channel, allowing
+// the future value model to distinguish zero cooldown/charges/cost from unknown.
+{
+  const decisionObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster,
+    'ally',
+    null,
+    {
+      complete: true,
+      actorId,
+      evidence: 'same-response runtime-known skill inventory',
+      legalActions: [{
+        actorId,
+        skill: { name: 'Slash', kind: 'atk' },
+        kind: 'attack',
+        targetId: opponentId
+      }],
+      actorKnownSkills: [
+        {
+          skillName: 'Slash', available: true,
+          cooldownRemaining: 0, chargesRemaining: 0, tokenCost: 0, resourceCost: 0
+        },
+        {
+          skillName: 'Power Slash', available: false,
+          cooldownRemaining: 2, tokenCost: 9
+        },
+        {
+          skillName: 'Fireball', available: true, resourceCost: 6
+        }
+      ]
+    }
+  );
+  assert.equal(decisionObservation.decision.actorKnownSkillsObserved, true,
+    'an explicit same-response skill inventory must carry inventory-level knownness');
+  const knownSkillFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(decisionObservation);
+  assert.equal(knownSkillFeatures['decision.actor_known_ability_inventory_observed'], 1);
+  assert.equal(knownSkillFeatures['decision.actor_known_cooldown_sum'], 2);
+  assert.equal(knownSkillFeatures['decision.actor_known_cooldown_observed_count'], 2);
+  assert.equal(knownSkillFeatures['decision.actor_known_charges_sum'], 0);
+  assert.equal(knownSkillFeatures['decision.actor_known_charges_observed_count'], 1);
+  assert.equal(knownSkillFeatures['decision.actor_known_token_cost_sum'], 9);
+  assert.equal(knownSkillFeatures['decision.actor_known_token_cost_observed_count'], 2);
+  assert.equal(knownSkillFeatures['decision.actor_known_resource_cost_sum'], 6);
+  assert.equal(knownSkillFeatures['decision.actor_known_resource_cost_observed_count'], 2);
+
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.cooldown'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.cooldown_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.charges_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.token_cost_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.slash.resource_cost_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.cooldown'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.cooldown_known'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.charges_known'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.token_cost_known'], 0);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.resource_cost'], 6);
+  assert.equal(knownSkillFeatures['decision.known_ability.fireball.resource_cost_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.power_slash.cooldown'], 2);
+  assert.equal(knownSkillFeatures['decision.known_ability.power_slash.cooldown_known'], 1);
+  assert.equal(knownSkillFeatures['decision.known_ability.power_slash.resource_cost_known'], 0);
+}
+
+// Missing/null runtime inventory and an explicitly observed empty inventory
+// must not collapse into the same value-feature state. A complete decision
+// action set does not itself establish that the optional skill inventory was
+// observed in the same response.
+{
+  const baseDecisionContext = {
+    complete: true,
+    actorId,
+    evidence: 'same-response complete legal action set',
+    legalActions
+  };
+  const missingContext = { ...baseDecisionContext };
+  const nullContext = { ...baseDecisionContext, actorKnownSkills: null };
+  const emptyContext = { ...baseDecisionContext, actorKnownSkills: [] };
+  const missingObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, missingContext
+  );
+  const nullObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, nullContext
+  );
+  const emptyObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, emptyContext
+  );
+  const missingFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(missingObservation);
+  const nullFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(nullObservation);
+  const emptyFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(emptyObservation);
+  for (const observation of [missingObservation, nullObservation]) {
+    assert.equal(observation.decision.available, true);
+    assert.equal(observation.decision.actorKnownSkillsObserved, false);
+    assert.deepEqual(observation.decision.actorKnownSkills, []);
+  }
+  assert.equal(emptyObservation.decision.available, true);
+  assert.equal(emptyObservation.decision.actorKnownSkillsObserved, true);
+  assert.deepEqual(emptyObservation.decision.actorKnownSkills, []);
+  for (const features of [missingFeatures, nullFeatures]) {
+    assert.equal(features['decision.actor_known_ability_inventory_observed'], 0);
+    assert.equal(features['decision.actor_known_ability_count'], 0);
+    assert.equal(features['decision.actor_known_available_ability_count'], 0);
+    assert.equal(features['decision.actor_known_unavailable_ability_count'], 0);
+  }
+  assert.equal(emptyFeatures['decision.actor_known_ability_inventory_observed'], 1);
+  assert.equal(emptyFeatures['decision.actor_known_ability_count'], 0);
+  assert.equal(emptyFeatures['decision.actor_known_available_ability_count'], 0);
+  assert.equal(emptyFeatures['decision.actor_known_unavailable_ability_count'], 0);
+
+  let topLevelGetterCalls = 0;
+  const accessorContext = { ...baseDecisionContext };
+  Object.defineProperty(accessorContext, 'actorKnownSkills', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      topLevelGetterCalls += 1;
+      return [];
+    }
+  });
+  assert.throws(
+    () => api.strategicValueObservation.buildPublicStateValueObservation(
+      roster, 'ally', null, accessorContext
+    ),
+    /actorKnownSkills must be an own data property/,
+    'an accessor-backed top-level inventory must fail closed without execution'
+  );
+  assert.equal(topLevelGetterCalls, 0,
+    'the top-level actorKnownSkills accessor is never invoked');
+
+  const inheritedContext = Object.assign(
+    Object.create({ actorKnownSkills: [] }),
+    baseDecisionContext
+  );
+  const inheritedObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, inheritedContext
+  );
+  const inheritedFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(inheritedObservation);
+  assert.equal(inheritedObservation.decision.actorKnownSkillsObserved, false,
+    'an inherited empty array is not current-response inventory evidence');
+  assert.equal(inheritedFeatures['decision.actor_known_ability_inventory_observed'], 0);
+  assert.equal(inheritedFeatures['decision.actor_known_ability_count'], 0);
+
+  let descriptorTrapCalls = 0;
+  const reflectionContext = new Proxy({ ...baseDecisionContext, actorKnownSkills: [] }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'actorKnownSkills') {
+        descriptorTrapCalls += 1;
+        throw new Error('private descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => api.strategicValueObservation.buildPublicStateValueObservation(
+      roster, 'ally', null, reflectionContext
+    ),
+    /actorKnownSkills descriptor could not be inspected/,
+    'reflection failure on the containing inventory field must fail closed'
+  );
+  assert.equal(descriptorTrapCalls, 1,
+    'the top-level inventory descriptor is inspected exactly once');
+}
+
+// The versioned vector is consumed through the public Strategic Policy
+// outcomeEvaluator contract, not only by direct feature-builder callers.
+{
+  const evaluatorContexts = [];
+  const decisionContext = {
+    complete: true,
+    actorId,
+    evidence: 'same-response runtime-known skill inventory supplied to public outcome evaluator',
+    legalActions,
+    actorKnownSkills: [
+      {
+        skillName: 'Slash', available: true,
+        cooldownRemaining: 0, chargesRemaining: 0, tokenCost: 0, resourceCost: 0
+      },
+      {
+        skillName: 'Power Slash', available: false,
+        cooldownRemaining: 2, tokenCost: 9
+      },
+      {
+        skillName: 'Fireball', available: true, resourceCost: 6
+      }
+    ]
+  };
+  const result = api.strategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId,
+    legalActions,
+    valueContextProvider: () => ({ decisionContext }),
+    outcomeEvaluator: {
+      type: 'observable_win_probability',
+      id: 'r513-known-skill-feature-contract',
+      version: 'test-v1',
+      evaluate(observation, context) {
+        evaluatorContexts.push({ observation, context });
+        return 0.5;
+      }
+    },
+    luckSamples: 0
+  });
+  assert.ok(result && result.selectionStatus,
+    'the public Strategic Policy consumer completes its candidate evaluation path');
+  assert.ok(evaluatorContexts.length > 0,
+    'the public outcome evaluator is invoked for the nonterminal root state');
+  const evaluatorContext = evaluatorContexts[0].context;
+  assert.equal(evaluatorContext.featureSchema, 'veyra_strategic_value_features_v4');
+  assert.equal(evaluatorContext.features['decision.actor_known_cooldown_observed_count'], 2);
+  assert.equal(evaluatorContext.features['decision.actor_known_charges_observed_count'], 1);
+  assert.equal(evaluatorContext.features['decision.actor_known_token_cost_observed_count'], 2);
+  assert.equal(evaluatorContext.features['decision.actor_known_resource_cost_observed_count'], 2);
+  assert.equal(evaluatorContext.features['decision.known_ability.slash.cooldown_known'], 1);
+  assert.equal(evaluatorContext.features['decision.known_ability.fireball.cooldown_known'], 0);
+  assert.equal(evaluatorContext.features['decision.known_ability.power_slash.token_cost_known'], 1);
+  assert.equal(evaluatorContext.features['decision.known_ability.fireball.token_cost_known'], 0);
+}
 const conflictingPoisonRoster = structuredClone(roster);
 conflictingPoisonRoster[0].poisonTurns = 2;
 conflictingPoisonRoster[0].poisoned = false;
