@@ -3,10 +3,138 @@
 
 const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } = __require("src/strategy/opponent_runtime_state_belief.js");
 
-const ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const ACTOR_OBSERVATION_OBJECT = Object;
+const ACTOR_OBSERVATION_REFLECT = Reflect;
+const ACTOR_OBSERVATION_ARRAY = Array;
+const ACTOR_OBSERVATION_NUMBER = Number;
+const ACTOR_OBSERVATION_STRING = String;
+const ACTOR_OBSERVATION_WEAK_MAP = WeakMap;
+const ACTOR_OBSERVATION_GLOBAL = globalThis;
+const ACTOR_OBSERVATION_OBJECT_PROTOTYPE = Object.prototype;
+const ACTOR_OBSERVATION_FUNCTION_PROTOTYPE = Function.prototype;
+
+const ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY = ACTOR_OBSERVATION_OBJECT.defineProperty;
+const ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = ACTOR_OBSERVATION_OBJECT.getOwnPropertyDescriptor;
+const ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF = ACTOR_OBSERVATION_OBJECT.getPrototypeOf;
+const ACTOR_OBSERVATION_OBJECT_CREATE = ACTOR_OBSERVATION_OBJECT.create;
+const ACTOR_OBSERVATION_OBJECT_KEYS = ACTOR_OBSERVATION_OBJECT.keys;
+const ACTOR_OBSERVATION_OBJECT_ENTRIES = ACTOR_OBSERVATION_OBJECT.entries;
+const ACTOR_OBSERVATION_OBJECT_HAS_OWN_PROPERTY = ACTOR_OBSERVATION_OBJECT_PROTOTYPE.hasOwnProperty;
+const ACTOR_OBSERVATION_REFLECT_OWN_KEYS = ACTOR_OBSERVATION_REFLECT.ownKeys;
+const ACTOR_OBSERVATION_REFLECT_APPLY = ACTOR_OBSERVATION_REFLECT.apply;
+const ACTOR_OBSERVATION_ARRAY_IS_ARRAY = ACTOR_OBSERVATION_ARRAY.isArray;
+const ACTOR_OBSERVATION_NUMBER_IS_FINITE = ACTOR_OBSERVATION_NUMBER.isFinite;
+const ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER = ACTOR_OBSERVATION_NUMBER.isSafeInteger;
+const ACTOR_OBSERVATION_WEAK_MAP_HAS = ACTOR_OBSERVATION_WEAK_MAP.prototype.has;
+const ACTOR_OBSERVATION_WEAK_MAP_GET = ACTOR_OBSERVATION_WEAK_MAP.prototype.get;
+const ACTOR_OBSERVATION_WEAK_MAP_SET = ACTOR_OBSERVATION_WEAK_MAP.prototype.set;
+
+const ACTOR_OBSERVATION_MAX_ROSTER_ROWS = 100;
+const ACTOR_OBSERVATION_MAX_ROW_KEYS = 128;
+const ACTOR_OBSERVATION_MAX_NESTED_KEYS = 128;
+const ACTOR_OBSERVATION_MAX_SOURCE_STATE_KEYS = 32;
+const ACTOR_OBSERVATION_MAX_GRAPH_DEPTH = 64;
+const ACTOR_OBSERVATION_MAX_ARRAY_LENGTH = 100000;
+
+function actorObservationHasOwn(object, key) {
+  return ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, object, [key]
+  );
+}
+
+function actorObservationDescriptorsEqual(current, expected) {
+  if (!current || !expected) return current === expected;
+  return current.value === expected.value
+    && current.get === expected.get
+    && current.set === expected.set
+    && current.enumerable === expected.enumerable
+    && current.configurable === expected.configurable
+    && current.writable === expected.writable;
+}
+
+const ACTOR_OBSERVATION_GUARDED_INTRINSIC_SLOTS = [
+  [ACTOR_OBSERVATION_OBJECT, 'defineProperty'],
+  [ACTOR_OBSERVATION_OBJECT, 'getOwnPropertyDescriptor'],
+  [ACTOR_OBSERVATION_OBJECT, 'getPrototypeOf'],
+  [ACTOR_OBSERVATION_OBJECT, 'create'],
+  [ACTOR_OBSERVATION_OBJECT, 'keys'],
+  [ACTOR_OBSERVATION_OBJECT, 'entries'],
+  [ACTOR_OBSERVATION_OBJECT_PROTOTYPE, 'hasOwnProperty'],
+  [ACTOR_OBSERVATION_REFLECT, 'ownKeys'],
+  [ACTOR_OBSERVATION_REFLECT, 'apply'],
+  [ACTOR_OBSERVATION_ARRAY, 'isArray'],
+  [ACTOR_OBSERVATION_NUMBER, 'isFinite'],
+  [ACTOR_OBSERVATION_NUMBER, 'isSafeInteger'],
+  [ACTOR_OBSERVATION_FUNCTION_PROTOTYPE, 'call'],
+  [ACTOR_OBSERVATION_WEAK_MAP.prototype, 'has'],
+  [ACTOR_OBSERVATION_WEAK_MAP.prototype, 'get'],
+  [ACTOR_OBSERVATION_WEAK_MAP.prototype, 'set']
+];
+const ACTOR_OBSERVATION_GUARDED_INTRINSIC_DESCRIPTORS = [];
+for (let index = 0; index < ACTOR_OBSERVATION_GUARDED_INTRINSIC_SLOTS.length; index += 1) {
+  const slot = ACTOR_OBSERVATION_GUARDED_INTRINSIC_SLOTS[index];
+  ACTOR_OBSERVATION_GUARDED_INTRINSIC_DESCRIPTORS[index] =
+    ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(slot[0], slot[1]);
+}
+const ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS = [
+  ['Object', ACTOR_OBSERVATION_OBJECT],
+  ['Reflect', ACTOR_OBSERVATION_REFLECT],
+  ['Array', ACTOR_OBSERVATION_ARRAY],
+  ['Number', ACTOR_OBSERVATION_NUMBER],
+  ['String', ACTOR_OBSERVATION_STRING],
+  ['WeakMap', ACTOR_OBSERVATION_WEAK_MAP]
+];
+const ACTOR_OBSERVATION_GUARDED_GLOBAL_DESCRIPTORS = [];
+for (let index = 0; index < ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
+  const binding = ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS[index];
+  ACTOR_OBSERVATION_GUARDED_GLOBAL_DESCRIPTORS[index] =
+    ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ACTOR_OBSERVATION_GLOBAL, binding[0]);
+}
+
+function actorObservationAssertIntrinsicsIntact() {
+  for (let index = 0; index < ACTOR_OBSERVATION_GUARDED_INTRINSIC_SLOTS.length; index += 1) {
+    const slot = ACTOR_OBSERVATION_GUARDED_INTRINSIC_SLOTS[index];
+    const current = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(slot[0], slot[1]);
+    if (!actorObservationDescriptorsEqual(
+      current, ACTOR_OBSERVATION_GUARDED_INTRINSIC_DESCRIPTORS[index]
+    )) {
+      throw new TypeError('actor-observable snapshot intrinsic changed during caller reflection');
+    }
+  }
+  for (let index = 0; index < ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
+    const binding = ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS[index];
+    const current = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+      ACTOR_OBSERVATION_GLOBAL, binding[0]
+    );
+    if (!actorObservationDescriptorsEqual(
+      current, ACTOR_OBSERVATION_GUARDED_GLOBAL_DESCRIPTORS[index]
+    ) || !current || current.value !== binding[1]) {
+      throw new TypeError('actor-observable snapshot global binding changed during caller reflection');
+    }
+  }
+}
+
+function actorObservationSnapshotOwnDescriptors(value, maximumKeys) {
+  const keys = ACTOR_OBSERVATION_REFLECT_OWN_KEYS(value);
+  actorObservationAssertIntrinsicsIntact();
+  if (!ACTOR_OBSERVATION_ARRAY_IS_ARRAY(keys) || keys.length > maximumKeys) {
+    throw new TypeError('actor-observable snapshot own-key limit exceeded');
+  }
+  const descriptors = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    actorObservationAssertIntrinsicsIntact();
+    if (!descriptor) continue;
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(descriptors, key, {
+      configurable: true, enumerable: true, writable: true, value: descriptor
+    });
+  }
+  return { keys, descriptors };
+}
 
 function appendActorObservationArrayValue(array, value) {
-  ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(array, String(array.length), {
+  ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(array, ACTOR_OBSERVATION_STRING(array.length), {
     value, writable: true, enumerable: true, configurable: true
   });
   return array;
@@ -132,52 +260,58 @@ const ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES = Object.freeze({
 });
 const OMIT_ACTOR_OBSERVABLE_VALUE = Symbol('omit_actor_observable_value');
 
-function cloneActorObservableDataGraph(value, seen = new WeakMap(), depth = 0) {
+function cloneActorObservableDataGraph(value, seen = new ACTOR_OBSERVATION_WEAK_MAP(), depth = 0) {
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
     return typeof value === 'symbol' || typeof value === 'function'
       ? OMIT_ACTOR_OBSERVABLE_VALUE : value;
   }
-  if (depth > 64) return OMIT_ACTOR_OBSERVABLE_VALUE;
-  if (seen.has(value)) return seen.get(value);
+  if (depth > ACTOR_OBSERVATION_MAX_GRAPH_DEPTH) return OMIT_ACTOR_OBSERVABLE_VALUE;
+  if (ACTOR_OBSERVATION_REFLECT_APPLY(ACTOR_OBSERVATION_WEAK_MAP_HAS, seen, [value])) {
+    return ACTOR_OBSERVATION_REFLECT_APPLY(ACTOR_OBSERVATION_WEAK_MAP_GET, seen, [value]);
+  }
 
   let array;
   let prototype;
-  let descriptors;
+  let snapshot;
   try {
-    array = Array.isArray(value);
-    prototype = Object.getPrototypeOf(value);
-    descriptors = Object.getOwnPropertyDescriptors(value);
+    array = ACTOR_OBSERVATION_ARRAY_IS_ARRAY(value);
+    prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(value);
+    actorObservationAssertIntrinsicsIntact();
+    snapshot = actorObservationSnapshotOwnDescriptors(value, ACTOR_OBSERVATION_MAX_NESTED_KEYS);
   } catch (_reflectionError) {
     return OMIT_ACTOR_OBSERVABLE_VALUE;
   }
-  if (!array && prototype !== Object.prototype && prototype !== null) {
+  if (!array && prototype !== ACTOR_OBSERVATION_OBJECT_PROTOTYPE && prototype !== null) {
     return OMIT_ACTOR_OBSERVABLE_VALUE;
   }
 
+  const descriptors = snapshot.descriptors;
   let output;
   if (array) {
     const lengthDescriptor = descriptors.length;
-    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
-        || lengthDescriptor.value > 100000) return OMIT_ACTOR_OBSERVABLE_VALUE;
-    output = new Array(lengthDescriptor.value);
+    if (!lengthDescriptor || !actorObservationHasOwn(lengthDescriptor, 'value')
+        || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0
+        || lengthDescriptor.value > ACTOR_OBSERVATION_MAX_ARRAY_LENGTH) {
+      return OMIT_ACTOR_OBSERVABLE_VALUE;
+    }
+    output = new ACTOR_OBSERVATION_ARRAY(lengthDescriptor.value);
   } else {
     output = {};
   }
-  seen.set(value, output);
+  ACTOR_OBSERVATION_REFLECT_APPLY(ACTOR_OBSERVATION_WEAK_MAP_SET, seen, [value, output]);
 
-  for (const key of Object.keys(descriptors)) {
-    if (array && key === 'length') continue;
+  for (let index = 0; index < snapshot.keys.length; index += 1) {
+    const key = snapshot.keys[index];
+    if (typeof key !== 'string' || (array && key === 'length')) continue;
     const descriptor = descriptors[key];
-    if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      // Accessors are deliberately omitted; cloning the descriptor's value
-      // through structuredClone would execute an enumerable getter.
+    if (!descriptor || !descriptor.enumerable || !actorObservationHasOwn(descriptor, 'value')) {
       continue;
     }
     const cloned = cloneActorObservableDataGraph(descriptor.value, seen, depth + 1);
     if (cloned === OMIT_ACTOR_OBSERVABLE_VALUE) continue;
     try {
-      Object.defineProperty(output, key, {
+      ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(output, key, {
         configurable: true, enumerable: true, writable: true, value: cloned
       });
     } catch (_defineError) {
@@ -185,113 +319,121 @@ function cloneActorObservableDataGraph(value, seen = new WeakMap(), depth = 0) {
     }
   }
   return output;
-}
-
-function actorObservableInheritedFieldState(unit, field) {
+}function actorObservableInheritedFieldState(unit, field) {
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(unit);
+    prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(unit);
+    actorObservationAssertIntrinsicsIntact();
   } catch (_reflectionError) {
     return 'reflection_error';
   }
-  const seen = new Set([unit]);
+  const seen = [];
+  seen[0] = unit;
   for (let depth = 0; prototype !== null; depth += 1) {
-    if (depth >= 64 || seen.has(prototype)) return 'reflection_error';
-    seen.add(prototype);
+    if (depth >= ACTOR_OBSERVATION_MAX_GRAPH_DEPTH) return 'reflection_error';
+    for (let seenIndex = 0; seenIndex < seen.length; seenIndex += 1) {
+      if (seen[seenIndex] === prototype) return 'reflection_error';
+    }
+    seen[seen.length] = prototype;
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
+      actorObservationAssertIntrinsicsIntact();
     } catch (_reflectionError) {
       return 'reflection_error';
     }
     if (descriptor) return 'inherited';
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(prototype);
+      actorObservationAssertIntrinsicsIntact();
     } catch (_reflectionError) {
       return 'reflection_error';
     }
   }
   return 'absent';
-}
-
-function actorObservableMechanicKnownness(field, value) {
-  const valueType = ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES[field];
-  if (valueType === 'nonnegative_finite_number') {
+}function actorObservableMechanicKnownness(field, value) {
+  const valueType = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+    ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES, field
+  );
+  const fieldType = valueType && valueType.value;
+  if (fieldType === 'nonnegative_finite_number') {
     if (typeof value !== 'number') return 'malformed_type';
-    if (!Number.isFinite(value)) return 'non_finite_number';
+    if (!ACTOR_OBSERVATION_NUMBER_IS_FINITE(value)) return 'non_finite_number';
     if (value < 0) return 'number_negative';
     return value === 0 ? 'number_zero' : 'number_positive';
   }
-  if (valueType === 'nullable_taunt_source') {
+  if (fieldType === 'nullable_taunt_source') {
     if (value === null) return 'null';
-    if (typeof value === 'string' && Object.hasOwn(ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES, value)) {
+    if (typeof value === 'string' && actorObservationHasOwn(ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES, value)) {
       return 'nonempty_string';
     }
     return 'malformed_type';
   }
-  if (valueType === 'boolean') {
+  if (fieldType === 'boolean') {
     if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
   } else if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return 'non_finite_number';
-    if (!Number.isSafeInteger(value)) return value < 0 ? 'number_negative' : 'malformed_type';
+    if (!ACTOR_OBSERVATION_NUMBER_IS_FINITE(value)) return 'non_finite_number';
+    if (!ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(value)) return value < 0 ? 'number_negative' : 'malformed_type';
     if (value < 0) return 'number_negative';
-    if (valueType === 'taunt_turns' && value > 2) return 'number_out_of_range';
+    if (fieldType === 'taunt_turns' && value > 2) return 'number_out_of_range';
     return value === 0 ? 'number_zero' : 'number_positive';
   }
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
   if (typeof value === 'string') return value.length === 0 ? 'empty_string' : 'nonempty_string';
-  if (Array.isArray(value)) return value.length === 0 ? 'empty_array' : 'nonempty_array';
-  if (typeof value === 'object') return value && Object.keys(value).length === 0
-    ? 'empty_object' : 'nonempty_object';
+  if (ACTOR_OBSERVATION_ARRAY_IS_ARRAY(value)) return 'nonempty_array';
+  if (typeof value === 'object') return 'nonempty_object';
   return 'malformed_type';
-}
-
-// Retain source-ledger origin separately from synthesized mechanic annotations.
-// This identity metadata is private to the projection and never enters the model input.
-const ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS = new WeakMap();
-
-function actorObservableSourceStateDescriptors(unitDescriptors) {
+}function actorObservableSourceStateDescriptors(unitDescriptors) {
   const descriptor = unitDescriptors.sourceFieldStates;
-  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    return { status: descriptor ? 'accessor' : 'absent', fields: Object.create(null) };
+  if (!descriptor || !actorObservationHasOwn(descriptor, 'value')) {
+    return { status: descriptor ? 'accessor' : 'absent', fields: ACTOR_OBSERVATION_OBJECT_CREATE(null) };
   }
   let array;
   let prototype;
-  let descriptors;
+  let snapshot;
   try {
-    array = Array.isArray(descriptor.value);
-    prototype = Object.getPrototypeOf(descriptor.value);
-    descriptors = Object.getOwnPropertyDescriptors(descriptor.value);
+    array = ACTOR_OBSERVATION_ARRAY_IS_ARRAY(descriptor.value);
+    prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(descriptor.value);
+    actorObservationAssertIntrinsicsIntact();
+    snapshot = actorObservationSnapshotOwnDescriptors(
+      descriptor.value, ACTOR_OBSERVATION_MAX_SOURCE_STATE_KEYS
+    );
   } catch (_reflectionError) {
-    return { status: 'reflection_error', fields: Object.create(null) };
+    return { status: 'reflection_error', fields: ACTOR_OBSERVATION_OBJECT_CREATE(null) };
   }
-  if (!descriptor.value || array || (prototype !== Object.prototype && prototype !== null)) {
-    return { status: 'malformed', fields: Object.create(null) };
+  if (!descriptor.value || array
+      || (prototype !== ACTOR_OBSERVATION_OBJECT_PROTOTYPE && prototype !== null)) {
+    return { status: 'malformed', fields: ACTOR_OBSERVATION_OBJECT_CREATE(null) };
   }
-  const fields = Object.create(null);
-  for (const field of Object.keys(descriptors)) {
-    const fieldDescriptor = descriptors[field];
-    if (!Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')) {
-      fields[field] = 'source_state_accessor';
+  const fields = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  for (let index = 0; index < snapshot.keys.length; index += 1) {
+    const field = snapshot.keys[index];
+    if (typeof field !== 'string') continue;
+    const fieldDescriptor = snapshot.descriptors[field];
+    if (!fieldDescriptor) continue;
+    let state;
+    if (!actorObservationHasOwn(fieldDescriptor, 'value')) {
+      state = 'source_state_accessor';
     } else if (typeof fieldDescriptor.value !== 'string') {
-      fields[field] = 'source_state_malformed';
+      state = 'source_state_malformed';
     } else {
-      fields[field] = fieldDescriptor.value;
+      state = fieldDescriptor.value;
     }
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fields, field, {
+      configurable: true, enumerable: true, writable: true, value: state
+    });
   }
   return { status: 'present', fields };
-}
-
-function snapshotActorObservableRosterUnit(unit, index) {
+}function snapshotActorObservableRosterUnit(unit, index) {
   if (unit == null || typeof unit !== 'object') {
     throw new TypeError('actor-observable roster row ' + index + ' must be an object');
   }
   let array;
-  let descriptors;
+  let snapshot;
   try {
-    array = Array.isArray(unit);
-    descriptors = Object.getOwnPropertyDescriptors(unit);
+    array = ACTOR_OBSERVATION_ARRAY_IS_ARRAY(unit);
+    snapshot = actorObservationSnapshotOwnDescriptors(unit, ACTOR_OBSERVATION_MAX_ROW_KEYS);
   } catch (_reflectionError) {
     throw new TypeError('actor-observable roster row ' + index + ' could not be descriptor-snapshotted');
   }
@@ -299,35 +441,51 @@ function snapshotActorObservableRosterUnit(unit, index) {
     throw new TypeError('actor-observable roster row ' + index + ' must not be an array');
   }
 
+  const descriptors = snapshot.descriptors;
   const safeUnit = {};
-  const runtimeStateFields = new Set(Object.keys(ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES));
+  const runtimeStateFields = ACTOR_OBSERVATION_OBJECT_KEYS(ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES);
   const sourceStates = actorObservableSourceStateDescriptors(descriptors);
   ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(safeUnit, sourceStates.status);
-  for (const field of Object.keys(descriptors)) {
-    if (runtimeStateFields.has(field) || field === 'sourceFieldStates') continue;
+  for (let index = 0; index < snapshot.keys.length; index += 1) {
+    const field = snapshot.keys[index];
+    if (typeof field !== 'string' || field === 'sourceFieldStates') continue;
+    let runtimeField = false;
+    for (let fieldIndex = 0; fieldIndex < runtimeStateFields.length; fieldIndex += 1) {
+      if (runtimeStateFields[fieldIndex] === field) {
+        runtimeField = true;
+        break;
+      }
+    }
+    if (runtimeField) continue;
     const descriptor = descriptors[field];
-    if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+    if (!descriptor || !descriptor.enumerable || !actorObservationHasOwn(descriptor, 'value')) continue;
     const value = cloneActorObservableDataGraph(descriptor.value);
     if (value === OMIT_ACTOR_OBSERVABLE_VALUE) continue;
-    Object.defineProperty(safeUnit, field, {
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, field, {
       configurable: true, enumerable: true, writable: true, value
     });
   }
 
-  const safeSourceFieldStates = {};
-  for (const [field, state] of Object.entries(sourceStates.fields)) {
-    Object.defineProperty(safeSourceFieldStates, field, {
-      configurable: true, enumerable: true, writable: true, value: state
+  const safeSourceFieldStates = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  const sourceStateKeys = ACTOR_OBSERVATION_REFLECT_OWN_KEYS(sourceStates.fields);
+  for (let index = 0; index < sourceStateKeys.length; index += 1) {
+    const field = sourceStateKeys[index];
+    const stateDescriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceStates.fields, field);
+    if (!stateDescriptor || !actorObservationHasOwn(stateDescriptor, 'value')) continue;
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeSourceFieldStates, field, {
+      configurable: true, enumerable: true, writable: true, value: stateDescriptor.value
     });
   }
-  for (const field of Object.keys(ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES)) {
+
+  for (let fieldIndex = 0; fieldIndex < runtimeStateFields.length; fieldIndex += 1) {
+    const field = runtimeStateFields[fieldIndex];
     const descriptor = descriptors[field];
     let observedState;
     let value;
     let present = false;
     if (!descriptor) {
       observedState = actorObservableInheritedFieldState(unit, field);
-    } else if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    } else if (!actorObservationHasOwn(descriptor, 'value')) {
       observedState = 'accessor';
     } else {
       present = true;
@@ -335,7 +493,10 @@ function snapshotActorObservableRosterUnit(unit, index) {
       observedState = actorObservableMechanicKnownness(field, value);
     }
 
-    const suppliedState = sourceStates.fields[field];
+    const suppliedStateDescriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+      sourceStates.fields, field
+    );
+    const suppliedState = suppliedStateDescriptor && suppliedStateDescriptor.value;
     if (sourceStates.status === 'accessor' || sourceStates.status === 'reflection_error'
         || sourceStates.status === 'malformed') {
       observedState = 'source_state_' + sourceStates.status;
@@ -350,103 +511,107 @@ function snapshotActorObservableRosterUnit(unit, index) {
       || (field === 'tauntSource'
         && (observedState === 'null' || observedState === 'nonempty_string'));
     if (present && validRuntimeState) {
-      Object.defineProperty(safeUnit, field, {
+      ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, field, {
         configurable: true, enumerable: true, writable: true, value
       });
     }
-    Object.defineProperty(safeSourceFieldStates, field, {
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeSourceFieldStates, field, {
       configurable: true, enumerable: true, writable: true, value: observedState
     });
   }
-  // Keep normalized mechanic/source tags available to downstream consumers.
-  // Original ledger provenance is stored separately in the private WeakMap.
-  Object.defineProperty(safeUnit, 'sourceFieldStates', {
+  ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, 'sourceFieldStates', {
     configurable: true, enumerable: true, writable: true, value: safeSourceFieldStates
   });
   return safeUnit;
-}
-
-function snapshotActorObservablePublicRosterUnit(unit, index) {
+}function snapshotActorObservablePublicRosterUnit(unit, index) {
   if (unit == null || typeof unit !== 'object') {
     throw new TypeError('public-value roster row ' + index + ' must be an object');
   }
   let array;
   let prototype;
-  let descriptors;
+  let snapshot;
   try {
-    array = Array.isArray(unit);
-    prototype = Object.getPrototypeOf(unit);
-    descriptors = Object.getOwnPropertyDescriptors(unit);
+    array = ACTOR_OBSERVATION_ARRAY_IS_ARRAY(unit);
+    prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(unit);
+    actorObservationAssertIntrinsicsIntact();
+    snapshot = actorObservationSnapshotOwnDescriptors(unit, ACTOR_OBSERVATION_MAX_ROW_KEYS);
   } catch (_reflectionError) {
     throw new TypeError('public-value roster row ' + index + ' could not be descriptor-snapshotted');
   }
   if (array) throw new TypeError('public-value roster row ' + index + ' must not be an array');
 
-  // Restrict the intermediate snapshot to structural and explicitly public
-  // fields. Preserve original property descriptors (including accessors) so
-  // the shared actor-observable validator can classify them without invocation.
-  const allowedFields = Object.create(null);
+  const allowedFields = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   for (let fieldIndex = 0; fieldIndex < PUBLIC_UNIT_FIELDS.length; fieldIndex += 1) {
-    allowedFields[PUBLIC_UNIT_FIELDS[fieldIndex]] = true;
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(allowedFields, PUBLIC_UNIT_FIELDS[fieldIndex], {
+      configurable: false, enumerable: true, writable: false, value: true
+    });
   }
   const structuralFields = ['id', 'side', 'position', 'slot', 'sourceFieldStates'];
   for (let fieldIndex = 0; fieldIndex < structuralFields.length; fieldIndex += 1) {
-    allowedFields[structuralFields[fieldIndex]] = true;
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(allowedFields, structuralFields[fieldIndex], {
+      configurable: false, enumerable: true, writable: false, value: true
+    });
   }
-  const safeSource = Object.create(prototype);
-  const keys = Reflect.ownKeys(descriptors);
-  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
-    const key = keys[keyIndex];
-    if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(allowedFields, key)) continue;
-    const entry = Object.getOwnPropertyDescriptor(descriptors, key);
+
+  const safeSource = ACTOR_OBSERVATION_OBJECT_CREATE(prototype);
+  for (let keyIndex = 0; keyIndex < snapshot.keys.length; keyIndex += 1) {
+    const key = snapshot.keys[keyIndex];
+    if (typeof key !== 'string' || !actorObservationHasOwn(allowedFields, key)) continue;
+    const entry = snapshot.descriptors[key];
     if (!entry) continue;
-    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeSource, key, entry.value);
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeSource, key, {
+      configurable: true, enumerable: true, writable: true,
+      value: actorObservationHasOwn(entry, 'value') ? entry.value : undefined
+    });
   }
   const safeUnit = snapshotActorObservableRosterUnit(safeSource, index);
-  if (safeUnit.id == null || safeUnit.side == null) {
+  const idDescriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(safeUnit, 'id');
+  const sideDescriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(safeUnit, 'side');
+  if (!idDescriptor || !actorObservationHasOwn(idDescriptor, 'value') || idDescriptor.value == null
+      || !sideDescriptor || !actorObservationHasOwn(sideDescriptor, 'value') || sideDescriptor.value == null) {
     throw new TypeError('public-value roster row ' + index + ' requires own data id and side');
   }
   return safeUnit;
-}
-
-function snapshotActorObservablePublicRoster(roster) {
+}function snapshotActorObservablePublicRoster(roster) {
   let array;
   let prototype;
-  let descriptors;
+  let snapshot;
   try {
-    array = Array.isArray(roster);
-    prototype = Object.getPrototypeOf(roster);
-    descriptors = array ? Object.getOwnPropertyDescriptors(roster) : null;
+    array = ACTOR_OBSERVATION_ARRAY_IS_ARRAY(roster);
+    prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(roster);
+    actorObservationAssertIntrinsicsIntact();
+    snapshot = array
+      ? actorObservationSnapshotOwnDescriptors(roster, ACTOR_OBSERVATION_MAX_ROSTER_ROWS + 1)
+      : null;
   } catch (_reflectionError) {
     throw new TypeError('public-value roster could not be descriptor-snapshotted');
   }
-  if (!array || prototype !== Array.prototype || !descriptors) {
+  if (!array || prototype !== ACTOR_OBSERVATION_ARRAY.prototype || !snapshot) {
     throw new TypeError('public-value roster must be an ordinary dense array');
   }
-  const lengthEntry = Object.getOwnPropertyDescriptor(descriptors, 'length');
-  const lengthDescriptor = lengthEntry && lengthEntry.value;
-  const lengthValue = lengthDescriptor && Object.getOwnPropertyDescriptor(lengthDescriptor, 'value');
-  const length = lengthValue && lengthValue.value;
-  const keys = Reflect.ownKeys(descriptors);
-  if (!lengthEntry || !lengthValue || !Number.isSafeInteger(length)
-      || length < 2 || length > 100 || keys.length !== length + 1) {
+  const descriptors = snapshot.descriptors;
+  const lengthDescriptor = descriptors.length;
+  const length = lengthDescriptor && actorObservationHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : undefined;
+  if (!lengthDescriptor || !actorObservationHasOwn(lengthDescriptor, 'value')
+      || !ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(length)
+      || length < 2 || length > ACTOR_OBSERVATION_MAX_ROSTER_ROWS
+      || snapshot.keys.length !== length + 1) {
     throw new TypeError('public-value roster must be a bounded dense array with at least two combatants');
   }
   const output = [];
   for (let index = 0; index < length; index += 1) {
-    const slotEntry = Object.getOwnPropertyDescriptor(descriptors, String(index));
-    const slotDescriptor = slotEntry && slotEntry.value;
-    const enumerable = slotDescriptor && Object.getOwnPropertyDescriptor(slotDescriptor, 'enumerable');
-    const value = slotDescriptor && Object.getOwnPropertyDescriptor(slotDescriptor, 'value');
-    if (!slotEntry || !enumerable || enumerable.value !== true || !value) {
+    const slotDescriptor = descriptors[ACTOR_OBSERVATION_STRING(index)];
+    if (!slotDescriptor || !slotDescriptor.enumerable
+        || !actorObservationHasOwn(slotDescriptor, 'value')) {
       throw new TypeError('public-value roster[' + index + '] must be a dense own-data entry');
     }
-    appendActorObservationArrayValue(output, snapshotActorObservablePublicRosterUnit(value.value, index));
+    appendActorObservationArrayValue(
+      output, snapshotActorObservablePublicRosterUnit(slotDescriptor.value, index)
+    );
   }
   return output;
-}
-
-function unitSlot(unit, index, roster = null) {
+}function unitSlot(unit, index, roster = null) {
   const explicit = Number.isInteger(unit.position) ? unit.position
     : Number.isInteger(unit.slot) ? unit.slot : null;
   // Structural positions are side-local. A global array index made an
