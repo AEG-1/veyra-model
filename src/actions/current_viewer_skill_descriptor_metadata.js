@@ -16,7 +16,8 @@
   }
   
   function firstOwn(value, keys, index = 0) {
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor) continue;
       if (!own(descriptor, 'value')) {
@@ -98,7 +99,8 @@
           field, path: field, present: false, valueType: 'reflection_error'
         });
     }
-    const seen = new Set([value]);
+    const seen = new Set();
+    seen.add(value);
     let depth = 0;
     while (prototype !== null) {
       if (seen.has(prototype)) {
@@ -207,7 +209,9 @@
       }
     } else {
       result = {};
-      for (const key of Object.keys(value)) {
+      const keys = Object.keys(value);
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
         const itemField = `${field}.${key}`;
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
         if (!descriptor) continue;
@@ -290,7 +294,15 @@
       if (!Array.isArray(observedModes) || observedModes.some(v => typeof v !== 'string' || !v.trim())) {
         throw error('R420_SKILL_DESCRIPTOR_MODES_INVALID', `me.skills[${index}].${allowedModes.key} must be an array of nonempty strings`);
       }
-      normalizedModes = [...new Set(observedModes.map(v => v.trim()))].sort();
+      const seenModes = new Set();
+      const distinctModes = [];
+      for (let modeIndex = 0; modeIndex < observedModes.length; modeIndex += 1) {
+        const mode = observedModes[modeIndex].trim();
+        if (seenModes.has(mode)) continue;
+        seenModes.add(mode);
+        distinctModes.push(mode);
+      }
+      normalizedModes = distinctModes.sort();
     }
     const advancedEffectJson = firstOwn(raw, ['advanced_effect_json'], index);
     const icon = text('icon', ['icon']);
@@ -372,7 +384,8 @@
     } catch {
       throw skillIdentityReflectionError(field, 'prototype chain');
     }
-    const seenPrototypes = new Set([skill]);
+    const seenPrototypes = new Set();
+    seenPrototypes.add(skill);
     let prototypeDepth = 0;
     while (prototype !== null) {
       if (seenPrototypes.has(prototype)) {
@@ -517,7 +530,13 @@
       ['pageUserId', String(context.gameClientPageUserId ?? ''), identity.pageUserId],
       ['pageUserIdType', typeof context.gameClientPageUserId, identity.pageUserIdType]
     ];
-    for (const [field, actual, expected] of checks) if (actual !== expected) mismatch(field, expected, actual);
+    for (let checkIndex = 0; checkIndex < checks.length; checkIndex += 1) {
+      const check = checks[checkIndex];
+      const field = check[0];
+      const actual = check[1];
+      const expected = check[2];
+      if (actual !== expected) mismatch(field, expected, actual);
+    }
 
     let inventoryRows;
     if (normalizedState) {
@@ -552,7 +571,11 @@
         ['inventory.actorSide', inventoryObservation.actorSide, identity.viewerSide],
         ['inventory.pageUserId', String(inventoryObservation.pageUserId), identity.viewerUserId]
       ];
-      for (const [field, actual, expected] of snapshotChecks) {
+      for (let checkIndex = 0; checkIndex < snapshotChecks.length; checkIndex += 1) {
+        const check = snapshotChecks[checkIndex];
+        const field = check[0];
+        const actual = check[1];
+        const expected = check[2];
         if (actual !== expected) mismatch(field, expected, actual);
       }
       if (normalizedState.decision?.canSubmitServerRequest !== true
@@ -659,13 +682,19 @@
       }
       return row.name;
     });
-    const expectedSet = new Set(expectedNames);
+    const expectedSet = new Set();
+    for (let nameIndex = 0; nameIndex < expectedNames.length; nameIndex += 1) {
+      expectedSet.add(expectedNames[nameIndex]);
+    }
     if (expectedSet.size !== expectedNames.length
         || inventorySkillNames.some(name => typeof name !== 'string' || !name.trim())) {
       throw error('R420_DESCRIPTOR_BINDING_SCHEMA_INVALID',
         'current-viewer descriptor and runtime inventory names must be unique nonempty strings');
     }
-    const actualSet = new Set(inventorySkillNames);
+    const actualSet = new Set();
+    for (let nameIndex = 0; nameIndex < inventorySkillNames.length; nameIndex += 1) {
+      actualSet.add(inventorySkillNames[nameIndex]);
+    }
     // Keep the established per-skill error for a callback that substitutes a
     // different skill. The new inventory-level error below is reserved for a
     // previously-bound skill silently disappearing from the later inventory.
@@ -682,8 +711,8 @@
     // Validate every captured row, including entries outside the canonical
     // class kit. This catches changed IDs/metadata that an action-loop-only
     // descriptor check would never visit.
-    for (const skillName of expectedNames) {
-      resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName);
+    for (let nameIndex = 0; nameIndex < expectedNames.length; nameIndex += 1) {
+      resolveCurrentViewerSkillDescriptorBinding(context, actorId, expectedNames[nameIndex]);
     }
     return true;
   }
