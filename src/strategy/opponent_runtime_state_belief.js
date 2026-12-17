@@ -1341,6 +1341,27 @@ function makeR173EngineRosterProjection(actor) {
   const profile = actor.currentPrivateProfile.profileValues || {};
   const publicState = actor.publicState || {};
   const statusByField = new Map((actor.statusObservations || []).map(row => [row.field, row]));
+  const mechanicStateByField = new Map((actor.mechanicStateObservations || [])
+    .map(row => [row.field, row]));
+  const mechanicStateKnown = field => {
+    const row = mechanicStateByField.get(field);
+    if (!row) return false;
+    if (field === 'tauntSource') {
+      return (row.knownness === 'observed_enum_value'
+        && typeof row.value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(row.value))
+        || (row.knownness === 'observed_explicit_null' && row.value === null);
+    }
+    const valueType = CURRENT_MECHANIC_STATE_VALUE_TYPES[field];
+    if (valueType === 'boolean') {
+      return ['observed_boolean_true', 'observed_boolean_false'].includes(row.knownness)
+        && typeof row.value === 'boolean';
+    }
+    return ['observed_numeric_zero', 'observed_numeric_positive'].includes(row.knownness)
+      && Number.isSafeInteger(row.value) && row.value >= 0
+      && (valueType !== 'taunt_turns' || row.value <= 2);
+  };
+  const mechanicStateValue = field =>
+    mechanicStateKnown(field) ? mechanicStateByField.get(field).value : undefined;
   const reviveShieldAmountRow = statusByField.get('reviveShieldAmount');
   const reviveShieldTurnsRow = statusByField.get('reviveShieldTurns');
   const reviveShieldAmountKnown = Boolean(reviveShieldAmountRow
@@ -1383,7 +1404,14 @@ function makeR173EngineRosterProjection(actor) {
     side: actor.side,
     position: /^[1-5]$/.test(String(actor.slot)) ? Number(actor.slot) : null,
     class: publicState.class?.value,
-    chaosMarks: null,
+    chaosMarks: mechanicStateValue('chaosMarks'),
+    stunTurns: mechanicStateValue('stunTurns'),
+    burnTurns: mechanicStateValue('burnTurns'),
+    burnDamagePenaltyActive: mechanicStateValue('burnDamagePenaltyActive'),
+    burnActionPending: mechanicStateValue('burnActionPending'),
+    tauntTurnsRemaining: mechanicStateValue('tauntTurnsRemaining'),
+    tauntSkipNextOwnerEnd: mechanicStateValue('tauntSkipNextOwnerEnd'),
+    tauntSource: mechanicStateValue('tauntSource'),
     attackCore: profile.attackCore,
     attackEquipment: profile.attackEquipment,
     petAttackContribution: profile.petAttackContribution,
@@ -1415,7 +1443,18 @@ function makeR173EngineRosterProjection(actor) {
       return typeof value !== 'string' || value.trim() === '';
     }
     if (field === 'position') return !Number.isSafeInteger(value) || value < 1 || value > 5;
-    if (field === 'chaosMarks' || field === 'reviveShieldTurns' || field === 'tokens') {
+    if (field === 'burnDamagePenaltyActive' || field === 'burnActionPending'
+        || field === 'tauntSkipNextOwnerEnd') return typeof value !== 'boolean';
+    if (field === 'tauntSource') {
+      return !(value === null && observed.tauntTurnsRemaining === 0
+          && observed.tauntSkipNextOwnerEnd === false)
+        && !(typeof value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(value));
+    }
+    if (field === 'tauntTurnsRemaining') {
+      return !Number.isSafeInteger(value) || value < 0 || value > 2;
+    }
+    if (field === 'chaosMarks' || field === 'stunTurns' || field === 'burnTurns'
+        || field === 'reviveShieldTurns' || field === 'tokens') {
       return !Number.isSafeInteger(value) || value < 0;
     }
     if (field === 'tokensMax') return !Number.isSafeInteger(value) || value <= 0;
@@ -1468,6 +1507,22 @@ function makeR173EngineRosterProjection(actor) {
   }
   if (reviveShieldAmountKnown) engineStatusFields.reviveShieldAmount = reviveShieldAmountRow.value;
   if (reviveShieldTurnsKnown) engineStatusFields.reviveShieldTurns = reviveShieldTurnsRow.value;
+  const engineMechanicFields = Object.fromEntries(CURRENT_MECHANIC_STATE_FIELDS
+    .filter(field => mechanicStateKnown(field))
+    .map(field => [field, mechanicStateByField.get(field).value]));
+  const missingMechanicFields = CURRENT_MECHANIC_STATE_FIELDS
+    .filter(field => !mechanicStateKnown(field));
+  const mechanicStateCoverage = {
+    schema: 'veyra.r246_mechanic_state_projection.v1',
+    observedFieldCount: CURRENT_MECHANIC_STATE_FIELDS.length - missingMechanicFields.length,
+    requiredFieldCount: CURRENT_MECHANIC_STATE_FIELDS.length,
+    complete: missingMechanicFields.length === 0,
+    missingFields: missingMechanicFields,
+    fields: (actor.mechanicStateObservations || []).map(row => ({
+      field: row.field, value: row.value, knownness: row.knownness,
+      sourceFieldState: row.sourceFieldState, sourcePath: row.sourcePath
+    }))
+  };
   const missingStatusGroups = [
     ...(poisonStatusMissing ? ['poisonStatus'] : []),
     ...(bleedStatusMissing ? ['bleedStatus'] : []),
@@ -1532,13 +1587,16 @@ function makeR173EngineRosterProjection(actor) {
       missingFields: profileMissing
     },
     statusCoverage,
+    mechanicStateCoverage,
     engineStatusFields,
+    engineMechanicFields,
     nativeCombatant: {
       schema: 'veyra.native_transition.combatant_contract.v2',
       requiredFields: R173_NATIVE_REQUIRED_FIELDS.slice(),
       missingFields: missingNativeFields,
       observedValues: Object.fromEntries(Object.entries(observed)
-        .filter(([, value]) => value !== undefined && value !== null)),
+        .filter(([field, value]) => value !== undefined
+          && (value !== null || (field === 'tauntSource' && mechanicStateKnown('tauntSource'))))),
       fieldEvidence: currentFieldEvidence,
       sourceFieldStates: {
         advanced_resource: resourcePairWithinMaximum
@@ -1562,7 +1620,22 @@ function makeR173EngineRosterProjection(actor) {
         tokens_max: tokenPairWithinMaximum
           ? 'number_positive'
           : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
-            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair'
+            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair',
+        ...Object.fromEntries(CURRENT_STATUS_FIELDS.map(field => {
+          const row = statusByField.get(field);
+          const known = row && (
+            ['observed_numeric_zero', 'observed_numeric_positive',
+              'observed_boolean_true', 'observed_boolean_false'].includes(row.knownness)
+            && row.value !== null);
+          return [field, known ? row.sourceFieldState
+            : row ? row.knownness : 'status_observation_not_available'];
+        })),
+        ...Object.fromEntries(CURRENT_MECHANIC_STATE_FIELDS.map(field => {
+          const row = mechanicStateByField.get(field);
+          return [field, mechanicStateKnown(field)
+            ? (row.sourceFieldState || (row.knownness === 'observed_explicit_null' ? 'null' : 'unverified'))
+            : row ? row.knownness : 'mechanic_state_observation_not_available'];
+        }))
       },
       resourceStateCoverage: {
         resource: {
