@@ -1346,13 +1346,10 @@ export function createVeyraBrowserShadowHost({
     const thrownName = safeThrownErrorName(error);
     if (!running && (thrownCode === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
         || thrownName === 'AbortError')) return;
-    const rawName = safeThrownErrorName(error);
-    const safeName = rawName === 'AbortError' || rawName === 'TypeError' || rawName === 'Error'
-      || rawName === 'RangeError' || rawName === 'ReferenceError' || rawName === 'SyntaxError'
-      ? rawName : 'unknown';
-    const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(thrownCode), name: safeName });
+    const safeName = safeThrownErrorName(error);
+    const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(thrownCode) });
     lastError = summary;
-    try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
+    try { onError(summary, safeName); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
 
   function startShadow(startOptions = null) {
