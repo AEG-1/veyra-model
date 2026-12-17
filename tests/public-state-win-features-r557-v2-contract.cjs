@@ -249,8 +249,9 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
 }
 
 // R246 public-value projection must preserve newly added WPR mechanic fields
-// before the v2 provider sees them. Explicit zero/false is known; an opponent
-// row with no mechanic data stays unknown throughout the projector and fit input.
+// before the v2 provider sees them. This provider accepts balanced 1v1/5v5;
+// use 5v5 so two own-data rows can prove observed zero/false and positive values
+// while every other actor row remains unknown.
 {
   const ownerZero = {
     id: 'owner-zero', side: 'ally', position: 1, hp: 10, maxHP: 10, alive: true,
@@ -284,19 +285,19 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
       tauntTurnsRemaining: 'number_positive', tauntSkipNextOwnerEnd: 'boolean_true'
     }
   };
-  const opponentMissingOne = {
-    id: 'opponent-missing-1', side: 'enemy', position: 1,
+  const allyMissing = [3, 4, 5].map(position => ({
+    id: 'ally-missing-' + position, side: 'ally', position,
     hp: 10, maxHP: 10, alive: true
-  };
-  const opponentMissingTwo = {
-    id: 'opponent-missing-2', side: 'enemy', position: 2,
+  }));
+  const opponentMissing = [1, 2, 3, 4, 5].map(position => ({
+    id: 'opponent-missing-' + position, side: 'enemy', position,
     hp: 10, maxHP: 10, alive: true
-  };
+  }));
 
   const projected = ValueObservation.buildPublicStateValueObservation(
-    [ownerZero, ownerPositive, opponentMissingOne, opponentMissingTwo], 'ally'
+    [ownerZero, ownerPositive, ...allyMissing, ...opponentMissing], 'ally'
   );
-  assert.equal(projected.units.length, 4);
+  assert.equal(projected.units.length, 10);
   assert.equal(projected.units[0].chaosMarks, 0,
     'the public roster allowlist preserves an observed zero Chaos counter');
   assert.equal(projected.units[0].poisoned, false,
@@ -313,43 +314,44 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
     'reviveShieldTurns', 'burnTurns', 'burnDamagePenaltyActive',
     'burnActionPending', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd'
   ];
-  for (let fieldIndex = 0; fieldIndex < projectedMechanicFields.length; fieldIndex += 1) {
-    const field = projectedMechanicFields[fieldIndex];
-    assert.equal(Object.prototype.hasOwnProperty.call(projected.units[2], field), false,
-      'missing opponent field remains absent after public projection: ' + field);
-    assert.equal(Object.prototype.hasOwnProperty.call(projected.units[3], field), false,
-      'missing opponent field remains absent for every opponent row: ' + field);
+  for (let rowIndex = 2; rowIndex < projected.units.length; rowIndex += 1) {
+    for (let fieldIndex = 0; fieldIndex < projectedMechanicFields.length; fieldIndex += 1) {
+      const field = projectedMechanicFields[fieldIndex];
+      assert.equal(Object.prototype.hasOwnProperty.call(projected.units[rowIndex], field), false,
+        'absent actor field remains absent after public projection: ' + rowIndex + '.' + field);
+    }
   }
 
   const features = FeatureV2.buildPublicStateWinFeaturesV2(projected);
   assert.equal(features.self_chaos_marks_mean, 2);
-  assert.equal(features.self_chaos_marks_mean_known_fraction, 1);
+  assert.equal(features.self_chaos_marks_mean_known_fraction, 0.4,
+    'only the two observed ally values contribute to Chaos knownness');
   assert.equal(features.opponent_chaos_marks_mean_known_fraction, 0);
   assert.equal(features.chaos_marks_mean_diff_known, 0);
 
   assert.equal(features.self_poisoned_fraction, 0.5);
-  assert.equal(features.self_poisoned_fraction_known_fraction, 1);
+  assert.equal(features.self_poisoned_fraction_known_fraction, 0.4);
   assert.equal(features.opponent_poisoned_fraction_known_fraction, 0);
   assert.equal(features.poisoned_fraction_diff_known, 0);
 
   assert.equal(features.self_revive_shield_amount_fraction_of_max_hp, 0.125);
-  assert.equal(features.self_revive_shield_amount_fraction_of_max_hp_known_fraction, 1);
+  assert.equal(features.self_revive_shield_amount_fraction_of_max_hp_known_fraction, 0.4);
   assert.equal(features.self_revive_shield_turns_mean, 1);
-  assert.equal(features.self_revive_shield_turns_mean_known_fraction, 1);
+  assert.equal(features.self_revive_shield_turns_mean_known_fraction, 0.4);
   assert.equal(features.opponent_revive_shield_amount_fraction_of_max_hp_known_fraction, 0);
 
   assert.equal(features.self_burn_damage_penalty_active_fraction, 0.5);
-  assert.equal(features.self_burn_damage_penalty_active_fraction_known_fraction, 1);
+  assert.equal(features.self_burn_damage_penalty_active_fraction_known_fraction, 0.4);
   assert.equal(features.self_burn_action_pending_fraction, 0);
-  assert.equal(features.self_burn_action_pending_fraction_known_fraction, 1);
+  assert.equal(features.self_burn_action_pending_fraction_known_fraction, 0.4);
   assert.equal(features.opponent_burn_action_pending_fraction_known_fraction, 0);
 
   assert.equal(features.self_taunt_turns_remaining_mean, 1);
-  assert.equal(features.self_taunt_turns_remaining_mean_known_fraction, 1);
+  assert.equal(features.self_taunt_turns_remaining_mean_known_fraction, 0.4);
   assert.equal(features.opponent_taunt_turns_remaining_mean_known_fraction, 0);
   assert.equal(features.taunt_turns_remaining_mean_diff_known, 0);
   assert.equal(features.self_taunt_skip_next_owner_end_fraction, 0.5);
-  assert.equal(features.self_taunt_skip_next_owner_end_fraction_known_fraction, 1);
+  assert.equal(features.self_taunt_skip_next_owner_end_fraction_known_fraction, 0.4);
   assert.equal(features.opponent_taunt_skip_next_owner_end_fraction_known_fraction, 0);
 }
 
