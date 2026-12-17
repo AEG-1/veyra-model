@@ -597,12 +597,17 @@ function snapshotMaterialRoster(roster, weights) {
 
 function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
   const weights = validateMaterialWeights(weightOverrides);
-  const snapshots = snapshotMaterialRoster(roster, weights);
-  const rows = new MATERIAL_STATE_INTRINSICS.arrayConstructor(snapshots.length);
-  let materialValue = 0;
-  let firstLivingSide = null;
-  let multipleLivingSides = false;
 
+  // A combatant Proxy may replace same-realm Array methods/iterators while
+  // its own descriptors are being captured. From the first snapshot onward,
+  // traverse every local collection by numeric index and never pass an Array
+  // to an iterator-consuming constructor.
+  const snapshots = [];
+  for (let index = 0; index < roster.length; index += 1) {
+    snapshots[index] = snapshotMaterialUnit(roster[index], weights);
+  }
+
+  const rows = [];
   for (let index = 0; index < snapshots.length; index += 1) {
     const snapshot = snapshots[index];
     const shieldFraction = snapshot.shield == null ? null : snapshot.shield / snapshot.maxHP;
@@ -630,10 +635,9 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
         + (weights.dotDamageFraction > 0
           ? (status.dotDamagePotential / snapshot.maxHP) * weights.dotDamageFraction : 0)
     };
-    const value = components.hp + components.shield + components.alive
-      + components.resource - components.statusPenalty;
+    const value = components.hp + components.shield + components.alive + components.resource - components.statusPenalty;
     const sign = String(snapshot.side) === String(perspectiveSide) ? 1 : -1;
-    const row = {
+    rows[index] = {
       id: snapshot.id,
       side: snapshot.side,
       class: snapshot.className,
@@ -645,30 +649,41 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
       components,
       signedValue: sign * value
     };
-    MATERIAL_STATE_INTRINSICS.defineProperty(rows, String(index), {
-      configurable: true, enumerable: true, writable: true, value: row
-    });
-    materialValue += row.signedValue;
+  }
 
-    if (snapshot.alive && snapshot.hp > 0) {
-      const side = String(snapshot.side);
-      if (firstLivingSide === null) firstLivingSide = side;
-      else if (firstLivingSide !== side) multipleLivingSides = true;
+  // Preserve Set's string-identity de-duplication without consulting the
+  // mutable Array iterator or built-in methods after caller reflection traps.
+  const livingSides = [];
+  for (let snapshotIndex = 0; snapshotIndex < snapshots.length; snapshotIndex += 1) {
+    const snapshot = snapshots[snapshotIndex];
+    if (!snapshot.alive || snapshot.hp <= 0) continue;
+    const side = String(snapshot.side);
+    let alreadyPresent = false;
+    for (let sideIndex = 0; sideIndex < livingSides.length; sideIndex += 1) {
+      if (livingSides[sideIndex] === side) {
+        alreadyPresent = true;
+        break;
+      }
     }
+    if (!alreadyPresent) livingSides[livingSides.length] = side;
   }
 
   let terminal = null;
   let terminalValue = 0;
-  if (firstLivingSide !== null && !multipleLivingSides) {
-    terminal = { status: 'side_eliminated', winningSide: firstLivingSide };
-    terminalValue = firstLivingSide === String(perspectiveSide)
-      ? weights.terminalWinBonus : -weights.terminalWinBonus;
-  } else if (firstLivingSide === null) {
+  if (livingSides.length === 1) {
+    const winningSide = livingSides[0];
+    terminal = { status: 'side_eliminated', winningSide };
+    terminalValue = winningSide === String(perspectiveSide) ? weights.terminalWinBonus : -weights.terminalWinBonus;
+  } else if (livingSides.length === 0) {
     terminal = { status: 'simultaneous_elimination', winner: null };
+  }
+
+  let materialValue = 0;
+  for (let index = 0; index < rows.length; index += 1) {
+    materialValue += rows[index].signedValue;
   }
   return { score: materialValue + terminalValue, materialValue, terminalValue, terminal, weights, units: rows };
 }
-
 function scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, publicTurnContext = null) {
   if (outcomeEvaluator != null) {
     const evaluator = validateObservableOutcomeEvaluator(outcomeEvaluator);
