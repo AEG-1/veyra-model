@@ -5415,7 +5415,7 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
 function partyArmorPenStateError(unitId, field, reason) {
   const error = new TypeError(`Party armor penetration recipient ${unitId} has an unsafe ${field} destination: ${reason}`);
   error.code = 'STRATEGY_PARTY_AP_STATE_INVALID';
-  error.unitId = String(unitId);
+  error.unitId = PARTY_AP_STRING(unitId);
   error.field = field;
   error.reason = reason;
   return error;
@@ -6028,7 +6028,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
         || typeof idValue === 'bigint')) {
     throw partyArmorPenStateError('unknown', 'id', 'invalid_identity');
   }
-  const unitId = idValue == null ? 'unknown' : String(idValue);
+  const unitId = idValue == null ? 'unknown' : PARTY_AP_STRING(idValue);
   const turns = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenTurns', 0);
   const partyBuff = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenBuff', 0);
   const applierId = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenApplierId', null);
@@ -6086,7 +6086,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   // extend a Party AP grant by supplying a true latch whose captured applier
   // identity is missing or belongs to another combatant.
   if (turns.value > 0 && skipNextOwnerEnd.value === true) {
-    const normalizedApplierId = applierId.value == null ? null : String(applierId.value);
+    const normalizedApplierId = applierId.value == null ? null : PARTY_AP_STRING(applierId.value);
     if (idValue === null || normalizedApplierId === null
         || normalizedApplierId !== unitId) {
       throw partyArmorPenStateError(

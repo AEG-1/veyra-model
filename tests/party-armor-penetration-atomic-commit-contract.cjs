@@ -1011,6 +1011,7 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(recipient.partyArmorPenTurns, 1);
 
   const originalMax = Math.max;
+  const originalString = String;
   let poisoned = false;
   let result = null;
   let failure = null;
@@ -1020,6 +1021,9 @@ function applyPartyGrant(units, options = {}) {
         poisoned = true;
         Math.max = function () {
           throw new Error('poisoned Math.max during Party AP owner-turn expiry');
+        };
+        globalThis.String = function () {
+          throw new Error('poisoned String during Party AP owner-turn expiry');
         };
       }
       return Reflect.getOwnPropertyDescriptor(target, field);
@@ -1032,6 +1036,7 @@ function applyPartyGrant(units, options = {}) {
     failure = error;
   } finally {
     Math.max = originalMax;
+    globalThis.String = originalString;
   }
 
   assert.equal(poisoned, true,
