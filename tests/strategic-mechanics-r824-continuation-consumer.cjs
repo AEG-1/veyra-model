@@ -2326,14 +2326,15 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     baselineLegalActions,
     rolloutContextProvider() { return context; }
   });
-  assert.ok(result && Array.isArray(result.worldCells),
-    'an invalid synchronous restore result should be recorded in the matrix diagnostics');
+  assert.ok(result && Array.isArray(result.worldPolicyEvaluations),
+    'the public result must retain per-world matrix diagnostics');
   assert.ok(restoreCalls > 0,
     'the Engine must exercise the custom stateful policy restore callback');
   assert.equal(selectionCalls, 0,
     'the policy must not proceed to selection after an asynchronous restore result');
-  assert.ok(result.worldCells.some(cell => cell.status === 'omitted'),
-    'the asynchronous restore result must fail its policy cell closed');
+  assert.ok(result.worldPolicyEvaluations.some(row =>
+    row.status === 'incomplete' || row.matrix?.gridComplete === false),
+  'the asynchronous restore result must fail the affected policy matrix closed');
 }
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
