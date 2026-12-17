@@ -1755,6 +1755,39 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     'an invalid top-level tokenTransition descriptor must not mutate the source roster');
 }
 
+// An inherited tokenTransition accessor is not a substitute for the
+// required own-data slot. Candidate admission must reject the missing own
+// descriptor without traversing the prototype getter.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let getterCalls = 0;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      const ledger = envelope.tokenTransition;
+      delete envelope.tokenTransition;
+      const inherited = Object.create(Object.getPrototypeOf(envelope));
+      Object.defineProperty(inherited, 'tokenTransition', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return ledger;
+        }
+      });
+      Object.setPrototypeOf(envelope, inherited);
+      return envelope;
+    }
+  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
+  'an inherited tokenTransition getter must not satisfy the own-data contract');
+  assert.equal(getterCalls, 0, 'inherited tokenTransition getters must never execute');
+  assert.deepEqual(fixture.roster, before,
+    'an inherited accessor must not mutate the source roster or admit a candidate');
+}
+
 // Nested ledger fields are copied from descriptors, not ordinary property
 // reads. A nested accessor is rejected without invoking its getter.
 {
