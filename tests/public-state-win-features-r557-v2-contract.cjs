@@ -212,6 +212,31 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
   assert.equal(features.opponent_burn_turns_mean_known_fraction, 0);
 }
 
+// The roster array container is also descriptor-snapshotted before reading
+// length or indexed values; a Proxy get trap must not run during projection.
+{
+  let lengthGets = 0;
+  const owner = {
+    id: 'owner-1', side: 'ally', hp: 10, maxHP: 10, alive: true,
+    burnTurns: 0,
+    sourceFieldStates: { burnTurns: 'number_zero' }
+  };
+  const opponent = {
+    id: 'opponent-1', side: 'enemy', hp: 10, maxHP: 10, alive: true
+  };
+  const roster = new Proxy([owner, opponent], {
+    get(target, property, receiver) {
+      if (property === 'length') lengthGets += 1;
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const projected = ValueObservation.buildPublicStateValueObservation(roster, 'ally');
+  assert.equal(projected.units.length, 2);
+  assert.equal(projected.units[0].burnTurns, 0);
+  assert.equal(lengthGets, 0,
+    'public-value projection must read roster length only from the descriptor snapshot');
+}
+
 // Inherited status fields are unknown in the WPR public-value path too.
 {
   const owner = {
