@@ -4553,8 +4553,7 @@ function projectOpponentRuntimeStateFeatures(belief) {
           if (!isRecord(item)
               || typeof item.knownness !== 'string'
               || typeof item.sourcePath !== 'string'
-              || item.sourcePath !== 'me.skills[' + skillIndex + '].'
-                + (typeof item.sourceField === 'string' ? item.sourceField : SKILL_DESCRIPTOR_FIELD_SPECS[descriptorFieldIndex]?.sourceFields[0])
+              || !item.sourcePath.startsWith('me.skills[' + skillIndex + '].')
               || item.temporalScope !== inventory.temporalScope
               || item.decisionEligible !== false
               || item.evidenceRef !== inventory.evidenceRef
