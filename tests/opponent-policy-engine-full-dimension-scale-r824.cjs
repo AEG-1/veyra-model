@@ -980,6 +980,7 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(persistentRetryPageA.diagnostics.performance.schedule.newCellCount, 0);
   assert.equal(persistentRetryPageA.diagnostics.cells[0].status, 'omitted');
   assert.equal(firstWorldFailureCount, 3);
+  resumedPageCount += 1;
   nextCursor = persistentRetryPageA.diagnostics.performance.schedule.nextCursor;
   assert.deepEqual(nextCursor.pendingCellKeys, [secondFailedCellKey, failedCellKey],
     'the failed head entry must rotate behind other pending cells');
@@ -989,6 +990,7 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(persistentRetryPageB.diagnostics.performance.schedule.newCellCount, 0);
   assert.equal(persistentRetryPageB.diagnostics.cells[0].status, 'omitted');
   assert.equal(firstWorldFailureCount, 4);
+  resumedPageCount += 1;
   nextCursor = persistentRetryPageB.diagnostics.performance.schedule.nextCursor;
   assert.deepEqual(nextCursor.pendingCellKeys, [failedCellKey, secondFailedCellKey],
     'the retry queue must continue rotating after every failed attempt');
