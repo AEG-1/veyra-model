@@ -37,10 +37,6 @@ const POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS = Object.freeze([
   'poisonedTargetMaxHpDamage'
 ]);
 const POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD = 'poisonedCritDamageBonus';
-// Final Sentence has a target-specific Engine lifesteal special case (20%
-// versus 10% of damage dealt against a poisoned selected defender), rather
-// than a dedicated skill_riders.json field.
-const POISONED_TARGET_ENGINE_SPECIAL_CASE_SKILLS = Object.freeze(['Final Sentence']);
 const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
@@ -594,41 +590,7 @@ function actorHasNoActiveTimedEffects(input) {
   return false;
 }
 
-function actorHasKnownLifestealHeadroom(input) {
-  const observation = input?.observation;
-  const actorRef = observation?.perspective?.actorRef;
-  const units = observation?.units;
-  if (typeof actorRef !== 'string' || !Array.isArray(units)) return false;
-  for (let index = 0; index < units.length; index += 1) {
-    const unit = units[index];
-    if (!unit || unit.ref !== actorRef) continue;
-    const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
-    if (!publicDescriptor || publicDescriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(publicDescriptor, 'value')
-        || !isRecord(publicDescriptor.value)) return false;
-    const hpDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'hp');
-    const maxHpDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'maxHP');
-    if (!hpDescriptor || hpDescriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(hpDescriptor, 'value')
-        || !maxHpDescriptor || maxHpDescriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(maxHpDescriptor, 'value')) return false;
-    const hp = hpDescriptor.value;
-    const maxHP = maxHpDescriptor.value;
-    if (typeof hp !== 'number' || !Number.isFinite(hp) || hp < 0
-        || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0
-        || hp > maxHP) return false;
-    return hp < maxHP;
-  }
-  return false;
-}
-
 function skillHasPoisonedTargetValue(skillName, input) {
-  // Final Sentence's Engine Poison bonus is additional lifesteal, so it has
-  // marginal value only when the actor has a source-known HP gap to fill.
-  // Unknown/full health retains the existing target preference.
-  if (POISONED_TARGET_ENGINE_SPECIAL_CASE_SKILLS.includes(skillName)) {
-    return actorHasKnownLifestealHeadroom(input);
-  }
   const riders = getSkill(skillName)?.riders;
   if (!isRecord(riders)) return false;
   for (let index = 0; index < POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS.length; index += 1) {
@@ -1543,7 +1505,7 @@ function createGameAiBehaviorPolicy(options = {}) {
           ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
           : 'disabled',
         poisonedTargetSynergyPreference: configuration.poisonedTargetSynergyPreference === true
-          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_target_specific_poison_damage_or_lifesteal_rule_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects'
+          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_target_specific_poison_damage_rule_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects'
           : 'disabled',
         poisonedTargetSynergyQualification: configuration.poisonedTargetSynergyPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality'
