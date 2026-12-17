@@ -51,8 +51,11 @@ jobs:
     if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
     permissions:
       actions: read
+      attestations: read
       contents: write
     steps:
       - uses: actions/checkout@v4
@@ -106,6 +109,14 @@ jobs:
           echo "SELECTION_PLAN_FILE=$PLAN_FILE" >> "$GITHUB_ENV"
           echo "SELECTION_RECEIPT_FILE=$RECEIPT_FILE" >> "$GITHUB_ENV"
           echo "TRAINING_SHA=$TRAINING_SHA" >> "$GITHUB_ENV"
+          SELECTION_WORKFLOW_COMMIT="$(jq -r '.selectionWorkflowCommit' "$RECEIPT_FILE")"
+          [[ "$SELECTION_WORKFLOW_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          echo "SELECTION_WORKFLOW_COMMIT=$SELECTION_WORKFLOW_COMMIT" >> "$GITHUB_ENV"
+          gh attestation verify "$RECEIPT_FILE" \\
+            --repo "$GITHUB_REPOSITORY" \\
+            --signer-workflow AEG-1/veyra-model/.github/workflows/plan07-stage-d-model-selection.yml \\
+            --source-ref refs/heads/main \\
+            --source-digest "$SELECTION_WORKFLOW_COMMIT"
       - name: Resolve the exact successful protected-main training run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,6 +145,11 @@ jobs:
           echo "TRAINING_FILE=$TRAINING_FILE" >> "$GITHUB_ENV"
           echo "PREREG_FILE=$PREREG_FILE" >> "$GITHUB_ENV"
           echo "TRAINING_RUN_ID=$TRAINING_RUN_ID" >> "$GITHUB_ENV"
+          gh attestation verify "$TRAINING_FILE" \\
+            --repo "$GITHUB_REPOSITORY" \\
+            --signer-workflow AEG-1/veyra-model/.github/workflows/plan07-stage-d-training.yml \\
+            --source-ref refs/heads/main \\
+            --source-digest "$TRAINING_SHA"
       - name: Build the exact training source tree without changing its identity
         run: |
           set -euo pipefail
