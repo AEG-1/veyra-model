@@ -268,6 +268,15 @@ function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
         if (!isIndex && descriptor.enumerable) {
           aegisEngineSnapshotFailure(field + '.' + key, 'array_extra_member');
         }
+        if (isIndex) {
+          if (key.length > EFFECTS_NATIVE_SNAPSHOT_MAX_KEY_LENGTH) {
+            aegisEngineSnapshotFailure(field, 'member_key_too_long');
+          }
+          state.stringUnits += key.length;
+          if (state.stringUnits > EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_UNITS) {
+            aegisEngineSnapshotFailure(field, 'string_budget_exceeded');
+          }
+        }
       }
       EFFECTS_OBJECT_DEFINE_PROPERTY(output, 'length', {
         value: arrayLength, writable: true, enumerable: false, configurable: false
@@ -1109,8 +1118,8 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
     throw error;
   }
   // Admit only identities produced by makeCombatant() or the Engine's
-  // private structuredClone preview helper. Reject Proxy wrappers before any
-  // caller-controlled property or descriptor reflection can execute.
+  // private own-data preview clone. A Proxy wrapper is never branded and is
+  // rejected before downstream property or descriptor reflection can execute.
   assertEngineOwnedAegisParticipant(protector, 'Aegis protector');
   assertRealCombatantTarget(protector, 'Aegis protector');
   if (!protector || protector.id == null || protector.side == null) {
