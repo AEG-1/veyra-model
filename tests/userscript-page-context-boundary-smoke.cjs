@@ -153,6 +153,9 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   let poisonedLiveHypothesisSet = null;
   let poisonedLiveHypothesisRanking = null;
   let poisonedCurrentViewerProvider = null;
+  let disallowedCurrentViewerProviderError = null;
+  let accessorCurrentViewerProviderError = null;
+  let currentViewerProviderGetterCalls = 0;
   let scoredHypothesisWorlds = 0;
   let pageArrayIteratorCalls = 0;
 
@@ -315,6 +318,41 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
         rulesetId: 'same-realm-iterator-smoke',
         maxActions: 8
       });
+
+    // Exercise both strict rejection paths while the page iterator is still
+    // poisoned. Unsupported fields must be rejected by name before invoking
+    // their getter; supported fields must still reject accessor descriptors.
+    const unsupportedProviderOptions = {};
+    Object.defineProperty(unsupportedProviderOptions, 'targetProvider', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        currentViewerProviderGetterCalls += 1;
+        return () => ({ complete: false });
+      }
+    });
+    try {
+      currentViewerProviderModule.createCurrentViewerNativeLegalActionProvider(
+        unsupportedProviderOptions);
+    } catch (error) {
+      disallowedCurrentViewerProviderError = error;
+    }
+
+    const accessorProviderOptions = {};
+    Object.defineProperty(accessorProviderOptions, 'maxActions', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        currentViewerProviderGetterCalls += 1;
+        return 8;
+      }
+    });
+    try {
+      currentViewerProviderModule.createCurrentViewerNativeLegalActionProvider(
+        accessorProviderOptions);
+    } catch (error) {
+      accessorCurrentViewerProviderError = error;
+    }
     assert.equal(effects.activeOutgoingDamageModifier(attacker), 0.85,
       'outgoing modifiers retain strongest-penalty precedence without Array iteration');
     assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
@@ -442,6 +480,16 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
     { resourceMax: 100, advanced_resource_max: 99 });
   assert.equal(typeof poisonedCurrentViewerProvider, 'function',
     'the current-viewer provider factory completes with the page Array iterator poisoned');
+  assert.equal(disallowedCurrentViewerProviderError?.code,
+    'VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED',
+    'unsupported provider fields retain the fixed ownership error under a poisoned iterator');
+  assert.deepEqual(disallowedCurrentViewerProviderError?.suppliedFields, ['targetProvider']);
+  assert.equal(accessorCurrentViewerProviderError?.code,
+    'VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_ACCESSOR',
+    'supported accessor-backed configuration retains the fixed accessor error under a poisoned iterator');
+  assert.equal(accessorCurrentViewerProviderError?.field, 'maxActions');
+  assert.equal(currentViewerProviderGetterCalls, 0,
+    'unsupported and supported configuration getters are never invoked under a poisoned iterator');
   assert.equal(pageArrayIteratorCalls, 0,
     'strategic feature and live-hypothesis policy paths must not use the poisoned page Array iterator');
   assert.equal(poisonedLiveHypothesisSet?.coverage?.generatedScenarioCount, 3,
