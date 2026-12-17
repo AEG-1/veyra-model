@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.24.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.24.0';
+const PROVIDER_VERSION = '1.25.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.25.0';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
@@ -44,7 +44,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.9.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.10.0';
 const ISSUED_BELIEFS = new WeakSet();
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -69,10 +69,28 @@ const CURRENT_STATUS_VALUE_TYPES = Object.freeze({
   reviveShieldAmount: 'nonnegative_finite_number',
   reviveShieldTurns: 'nonnegative_safe_integer'
 });
+const CURRENT_MECHANIC_STATE_FIELDS = Object.freeze([
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive',
+  'burnActionPending', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
+]);
+const CURRENT_MECHANIC_STATE_VALUE_TYPES = Object.freeze({
+  chaosMarks: 'nonnegative_safe_integer',
+  stunTurns: 'nonnegative_safe_integer',
+  burnTurns: 'nonnegative_safe_integer',
+  burnDamagePenaltyActive: 'boolean',
+  burnActionPending: 'boolean',
+  tauntTurnsRemaining: 'taunt_turns',
+  tauntSkipNextOwnerEnd: 'boolean',
+  tauntSource: 'nullable_taunt_source'
+});
+const CURRENT_TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
-const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v3';
+const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v4';
 const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
-  'id', 'side', 'position', 'class', 'chaosMarks', ...ENGINE_PROFILE_FIELDS,
+  'id', 'side', 'position', 'class',
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive',
+  'burnActionPending', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+  ...ENGINE_PROFILE_FIELDS,
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'advancedResourceName',
   'tokens', 'tokensMax', 'reviveShieldAmount', 'reviveShieldTurns',
   'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
@@ -180,12 +198,13 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   auxiliaryProfileFields: AUXILIARY_PROFILE_FIELDS,
   directCombatStatFields: DIRECT_COMBAT_STAT_FIELDS,
   currentStatusFields: CURRENT_STATUS_FIELDS,
+  currentMechanicStateFields: CURRENT_MECHANIC_STATE_FIELDS,
   engineRosterProjectionSchema: R173_ENGINE_ROSTER_SCHEMA,
   nativeRequiredFields: R173_NATIVE_REQUIRED_FIELDS,
   scenarioDecisionBlockers: R173_SCENARIO_BLOCKERS,
   nativeRosterComposition: 'controlled_actor_plus_all_same_side_teammates_plus_all_opponents',
   supportedNativeRosterShapes: Object.freeze(['1v1', '5v5']),
-  rosterReadiness: 'all_observed_roster_actors_must_satisfy_native_required_fields_without_defaults',
+  rosterReadiness: 'all_observed_roster_actors_must_satisfy_native_required_status_and_mechanic_fields_without_defaults',
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
