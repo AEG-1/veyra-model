@@ -178,9 +178,23 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
 
 function byId(roster, id, label) {
   const key = String(id);
-  const unit = roster.find(row => String(row.id) === key);
-  if (!unit) throw new RangeError(`${label} ${key} is not in the supplied roster`);
-  return unit;
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
+    if (unit && String(unit.id) === key) return unit;
+  }
+  throw new RangeError(`${label} ${key} is not in the supplied roster`);
+}
+
+function nativeSnapshotWriteArrayIndex(array, index, value) {
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(array, String(index), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+  return value;
+}
+
+function nativeSnapshotAppendArrayValue(array, value) {
+  nativeSnapshotWriteArrayIndex(array, array.length, value);
+  return array;
 }
 
 function capturedHealResolver({ state, action, actor, target }) {
@@ -2285,7 +2299,15 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     }
     let roster = detachedRoster;
     if (aegisParticipantIds.size > 0) {
-      const participants = detachedRoster.filter(unit => aegisParticipantIds.has(String(unit.id)));
+      // Do not dispatch through Array.prototype after a caller-owned roster
+      // ownKeys trap. It can replace find/filter/map before actor/target lookup.
+      const participants = [];
+      for (let participantIndex = 0; participantIndex < detachedRoster.length; participantIndex += 1) {
+        const unit = detachedRoster[participantIndex];
+        if (aegisParticipantIds.has(String(unit.id))) {
+          nativeSnapshotAppendArrayValue(participants, unit);
+        }
+      }
       const brandedParticipants = cloneAegisEngineOwnedCombatants(participants);
       // Populate the lookup directly: Map(arrayOfPairs) consumes the page's
       // potentially poisoned Array iterator in this same-realm transition.
@@ -2294,7 +2316,14 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         const participant = brandedParticipants[participantIndex];
         brandedById.set(String(participant.id), participant);
       }
-      roster = detachedRoster.map(unit => brandedById.get(String(unit.id)) || unit);
+      const substitutedRoster = new NATIVE_SNAPSHOT_ARRAY(detachedRoster.length);
+      for (let unitIndex = 0; unitIndex < detachedRoster.length; unitIndex += 1) {
+        const unit = detachedRoster[unitIndex];
+        nativeSnapshotWriteArrayIndex(
+          substitutedRoster, unitIndex, brandedById.get(String(unit.id)) || unit
+        );
+      }
+      roster = substitutedRoster;
     }
     const actor = byId(roster, action.actorId, 'actor');
     if (actor.alive !== true || !(actor.hp > 0)) throw new RangeError(`actor ${actor.id} is not alive`);
