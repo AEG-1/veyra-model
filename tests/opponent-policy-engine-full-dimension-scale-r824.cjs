@@ -307,12 +307,65 @@ function percentile(values, fraction) {
   return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)];
 }
 
+// Horizon settings are part of the receipt/configuration identity, but a cap
+// above a branch's natural terminal ply count must not change its simulated
+// result. Exclude only the configured horizon and top-level rollout digest;
+// retain the exact world, candidate, trajectory, terminal and continuation data.
+function terminalSemanticsSha256(cells) {
+  return Runner.hashJson(cells.map(cell => ({
+    worldId: cell.worldId,
+    worldStateSha256: cell.worldStateSha256,
+    knownnessSha256: cell.knownnessSha256,
+    evidenceClass: cell.evidenceClass,
+    evidenceRef: cell.evidenceRef,
+    evidenceSha256: cell.evidenceSha256,
+    decisionCursor: cell.decisionCursor,
+    opponentPolicyIdentity: cell.opponentPolicyIdentity,
+    simulatorIdentity: cell.simulatorIdentity,
+    utilityEvaluatorIdentity: cell.utilityEvaluatorIdentity,
+    rootCandidateSetBindingSha256: cell.rootCandidateSetBindingSha256 ?? null,
+    rootCandidateSetSha256: cell.rootCandidateSetSha256 ?? null,
+    rootCandidateCount: cell.rootCandidateCount ?? null,
+    candidateOutcomes: cell.candidateOutcomes.map(row => ({
+      candidateHandle: row.candidateHandle,
+      utility: row.utility,
+      complete: row.complete,
+      completedPlies: row.completedPlies,
+      terminal: row.terminal,
+      finalStateSha256: row.finalStateSha256,
+      trajectorySha256: row.trajectorySha256,
+      terminalOutcome: row.terminalOutcome,
+      candidateExecutionKey: row.candidateExecutionKey ?? null,
+      candidateContractIdentity: row.candidateContractIdentity ?? null,
+      candidateOrigin: row.candidateOrigin ?? null,
+      candidateDerivedFromHypothesis: row.candidateDerivedFromHypothesis ?? null,
+      candidateSetBindingSha256: row.candidateSetBindingSha256 ?? null,
+      hypothesisEvidenceClasses: row.hypothesisEvidenceClasses ?? null,
+      continuationReceiptStatus: row.continuationReceiptStatus,
+      continuationReceipt: row.continuationReceipt ? {
+        rootDecisionPointIdentity: row.continuationReceipt.rootDecisionPointIdentity,
+        rootCandidateSetIdentity: row.continuationReceipt.rootCandidateSetIdentity,
+        rootCandidate: row.continuationReceipt.rootCandidate,
+        sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
+        opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
+        simulatorIdentity: row.continuationReceipt.simulatorIdentity,
+        trajectorySha256: row.continuationReceipt.trajectorySha256,
+        terminalStateSha256: row.continuationReceipt.terminalStateSha256,
+        terminalOutcome: row.continuationReceipt.terminalOutcome,
+        continuation: row.continuationReceipt.continuation
+      } : null
+    }))
+  })));
+}
+
 function runWorkload({
   label,
   selectedWorlds,
   selectedCandidateSets,
   selectedPolicies,
-  maxCells
+  maxCells,
+  horizonPlies,
+  reusePrevalidatedRootActionSet = false
 }) {
   const selectedWorldIds = selectedWorlds.map(world => world.worldId);
   const selectedWorldIdSet = new Set(selectedWorldIds);
@@ -328,10 +381,18 @@ function runWorkload({
   )].sort((left, right) => left - right);
   assert.deepEqual(distinctCandidateCounts, [3, 6],
     'the measured workload must contain distinct, complete candidate counts for both mechanics worlds');
+  const providerCalls = { rootPreflight: 0, forcedRootSimulation: 0, otherSimulation: 0 };
+  const workloadLegalActionsProvider = (roster, currentActorId, context = {}) => {
+    if (context.phase === 'counterfactual_root_preflight') providerCalls.rootPreflight += 1;
+    else if (context.phase === 'simulation' && context.ply === 0
+        && String(currentActorId) === ACTOR_ID) providerCalls.forcedRootSimulation += 1;
+    else if (context.phase === 'simulation') providerCalls.otherSimulation += 1;
+    return legalActionsProvider(roster, currentActorId, context);
+  };
   const settings = {
     worlds: selectedWorlds,
     opponentPolicies: selectedPolicies,
-    legalActionsProvider,
+    legalActionsProvider: workloadLegalActionsProvider,
     verifiedRootLegalActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     verifiedRootCandidateSetsByWorld: selectedCandidateSets,
@@ -341,11 +402,12 @@ function runWorkload({
     decisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
-    horizonPlies: 32,
+    horizonPlies,
     maxCandidates: 32,
     maxCells,
     maxTotalBranches: 800,
-    enableCellResultCache: false
+    enableCellResultCache: false,
+    reusePrevalidatedRootActionSet
   };
 
   const startedAt = Date.now();
@@ -403,6 +465,13 @@ function runWorkload({
   const candidateOutcomeCount = allCells.reduce(
     (total, cell) => total + cell.candidateOutcomes.length, 0
   );
+  const completedPlies = allCells.flatMap(cell =>
+    cell.candidateOutcomes.map(outcome => outcome.completedPlies)
+  );
+  assert.equal(completedPlies.length, candidateOutcomeCount);
+  assert.ok(completedPlies.every(value =>
+    Number.isSafeInteger(value) && value > 0 && value <= horizonPlies
+  ), 'every completed candidate branch must expose a valid action-ply count bounded by the configured horizon');
   const issuedReceipts = allCells.flatMap(cell => cell.candidateOutcomes)
     .filter(row => row.continuationReceiptStatus === 'issued'
       && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
@@ -412,6 +481,12 @@ function runWorkload({
   assert.equal(issuedReceipts.length, expectedCandidateOutcomes,
     'every candidate × state × mechanics × policy branch must issue its terminal continuation receipt');
   assert.equal(unavailableReceipts.length, 0);
+  assert.equal(providerCalls.rootPreflight, expectedCellCount,
+    'each world-policy cell must still independently preflight its exact root candidate set');
+  assert.equal(providerCalls.forcedRootSimulation,
+    reusePrevalidatedRootActionSet ? 0 : candidateOutcomeCount,
+    'prepared-root reuse must skip only repeated forced-root candidate enumeration');
+
 
   const rootSetByWorld = new Map(selectedCandidateSets.map(row => [row.worldId, row]));
   assert.ok(allCells.every(cell => {
@@ -469,6 +544,7 @@ function runWorkload({
   const totalCpuSystemMs = pageStats.reduce((total, row) => total + row.cpuSystemMs, 0);
   const maxPerPageRssDeltaBytes = Math.max(...pageStats.map(row => row.rssDeltaBytes));
   const totalBranchBudgetUsed = pageStats.reduce((total, row) => total + row.branchBudgetUsed, 0);
+  const semanticOutcomeSha256 = terminalSemanticsSha256(allCells);
   assert.ok(cellDurations.every(value => Number.isFinite(value) && value >= 0));
   assert.ok(Number.isFinite(elapsedMs) && elapsedMs > 0);
   assert.equal(totalBranchBudgetUsed, expectedCandidateOutcomes,
@@ -490,10 +566,23 @@ function runWorkload({
       powerSlashHypothesis: 6
     },
     candidateOutcomeCount,
+    reusePrevalidatedRootActionSet,
+    rootPreflightCalls: providerCalls.rootPreflight,
+    forcedRootSimulationEnumerationCalls: providerCalls.forcedRootSimulation,
+    otherSimulationEnumerationCalls: providerCalls.otherSimulation,
+    terminalSemanticsSha256: semanticOutcomeSha256,
+    completedPlies: {
+      min: Math.min(...completedPlies),
+      p50: percentile(completedPlies, 0.50),
+      p95: percentile(completedPlies, 0.95),
+      p99: percentile(completedPlies, 0.99),
+      max: Math.max(...completedPlies),
+      maxHorizonUtilization: Math.max(...completedPlies) / horizonPlies
+    },
     expectedContinuationReceiptCount: expectedCandidateOutcomes,
     issuedContinuationReceiptCount: issuedReceipts.length,
     unavailableContinuationReceiptCount: unavailableReceipts.length,
-    rolloutHorizonPlies: 32,
+    rolloutHorizonPlies: horizonPlies,
     pageCount,
     maxCellsPerPage: maxCells,
     maxBranchesPerPage: settings.maxTotalBranches,
@@ -522,29 +611,163 @@ function runWorkload({
   return metrics;
 }
 
+// The supported two-ply cap cannot terminalize this fixture after only two
+// actions. The producer must omit that incomplete cell, preserve its exact error code,
+// and issue no partial/fabricated continuation receipt.
+function runHorizonBoundaryProbe() {
+  const result = Ensemble.runOpponentPolicyEnsemble({
+    worlds: worlds.slice(0, 2),
+    opponentPolicies: policies.slice(0, 2),
+    legalActionsProvider,
+    verifiedRootLegalActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: verifiedRootCandidateSetsByWorld.slice(0, 2),
+    baselineWorldId: worlds[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 2,
+    maxCandidates: 32,
+    maxCells: 1,
+    maxTotalBranches: 800,
+    enableCellResultCache: false
+  });
+  assert.equal(result.diagnostics.cells.length, 1);
+  assert.equal(result.diagnostics.cells[0].status, 'omitted');
+  assert.equal(result.diagnostics.cells[0].errorCode, 'COUNTERFACTUAL_BRANCH_INCOMPLETE');
+  assert.equal(result.evaluation.worldCells.length, 0);
+  assert.deepEqual({
+    expectedReceiptCount: result.evaluation.continuationReceiptCoverage.expectedReceiptCount,
+    scheduledReceiptCount: result.evaluation.continuationReceiptCoverage.scheduledReceiptCount,
+    completedCellReceiptCount: result.evaluation.continuationReceiptCoverage.completedCellReceiptCount,
+    issuedReceiptCount: result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    unavailableReceiptCount: result.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+    omittedCellReceiptCount: result.evaluation.continuationReceiptCoverage.omittedCellReceiptCount,
+    notScheduledReceiptCount: result.evaluation.continuationReceiptCoverage.notScheduledReceiptCount,
+    missingReceiptKeys: result.evaluation.continuationReceiptCoverage.missingReceiptKeys,
+    complete: result.evaluation.continuationReceiptCoverage.complete
+  }, {
+    expectedReceiptCount: 18,
+    scheduledReceiptCount: 3,
+    completedCellReceiptCount: 0,
+    issuedReceiptCount: 0,
+    unavailableReceiptCount: 0,
+    omittedCellReceiptCount: 3,
+    notScheduledReceiptCount: 15,
+    missingReceiptKeys: [],
+    complete: false
+  }, 'a horizon-truncated cell must be omitted, not classified as receipt-unavailable or partially published');
+  assert.equal(result.diagnostics.performance.schedule.nextCursor.nextIndex, 1);
+  assert.deepEqual(result.diagnostics.performance.schedule.nextCursor.pendingCellKeys,
+    [result.diagnostics.cells[0].cellKey],
+    'only the exact horizon-truncated cell must remain pending for retry');
+
+  const metrics = {
+    label: 'two-ply-incomplete-boundary',
+    configuredHorizonPlies: 2,
+    omittedCellCount: 1,
+    errorCode: result.diagnostics.cells[0].errorCode,
+    expectedReceiptCount: result.evaluation.continuationReceiptCoverage.expectedReceiptCount,
+    issuedReceiptCount: result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    omittedCellReceiptCount: result.evaluation.continuationReceiptCoverage.omittedCellReceiptCount,
+    resumeCursorPreserved: true
+  };
+  process.stdout.write('R824 horizon-boundary probe: ' + JSON.stringify(metrics) + '\n');
+  return metrics;
+}
+
+// Measure the maintained prepared-root reuse optimization over paired
+// mechanics worlds and actor states. Each cell still performs its own exact
+// root preflight; only duplicate forced-root enumeration is reused. The
+// semantic fingerprint excludes horizon/config identity but retains every
+// branch, terminal result and continuation observation.
+const reuseProbeWorlds = worlds.slice(0, 8);
+const reuseProbeCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 8);
+const reuseProbePolicies = policies.slice(0, 2);
+const preparedRootReuseOff = runWorkload({
+  label: 'prepared-root-reuse-off',
+  selectedWorlds: reuseProbeWorlds,
+  selectedCandidateSets: reuseProbeCandidateSets,
+  selectedPolicies: reuseProbePolicies,
+  maxCells: 16,
+  horizonPlies: 32,
+  reusePrevalidatedRootActionSet: false
+});
+const preparedRootReuseOn = runWorkload({
+  label: 'prepared-root-reuse-on',
+  selectedWorlds: reuseProbeWorlds,
+  selectedCandidateSets: reuseProbeCandidateSets,
+  selectedPolicies: reuseProbePolicies,
+  maxCells: 16,
+  horizonPlies: 32,
+  reusePrevalidatedRootActionSet: true
+});
+assert.equal(preparedRootReuseOff.expectedCellCount, 16);
+assert.equal(preparedRootReuseOff.candidateOutcomeCount, 72);
+assert.equal(preparedRootReuseOn.expectedCellCount, preparedRootReuseOff.expectedCellCount);
+assert.equal(preparedRootReuseOn.candidateOutcomeCount, preparedRootReuseOff.candidateOutcomeCount);
+assert.equal(preparedRootReuseOff.rootPreflightCalls, 16);
+assert.equal(preparedRootReuseOn.rootPreflightCalls, 16);
+assert.equal(preparedRootReuseOff.forcedRootSimulationEnumerationCalls, 72);
+assert.equal(preparedRootReuseOn.forcedRootSimulationEnumerationCalls, 0);
+assert.equal(preparedRootReuseOn.otherSimulationEnumerationCalls,
+  preparedRootReuseOff.otherSimulationEnumerationCalls,
+  'prepared-root reuse must not skip opponent or subsequent simulation action enumeration');
+assert.ok(preparedRootReuseOff.otherSimulationEnumerationCalls > 0,
+  'the paired workload must exercise non-root simulation action enumeration');
+assert.equal(preparedRootReuseOn.terminalSemanticsSha256,
+  preparedRootReuseOff.terminalSemanticsSha256,
+  'prepared-root reuse must preserve exact world, candidate, trajectory, terminal and continuation semantics');
+
 const typicalWorlds = worlds.slice(0, 16);
 const typicalCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 16);
+const horizonBoundaryProbe = runHorizonBoundaryProbe();
 const typical = runWorkload({
   label: 'typical',
   selectedWorlds: typicalWorlds,
   selectedCandidateSets: typicalCandidateSets,
   selectedPolicies: policies.slice(0, 4),
-  maxCells: 64
+  maxCells: 64,
+  horizonPlies: 16
 });
 assert.equal(typical.mechanicsWorldCount, 2);
+assert.equal(typical.rolloutHorizonPlies, 16);
 assert.equal(typical.actorStateWorldCountPerMechanics, 8);
 assert.equal(typical.opponentPolicyCount, 4);
 assert.equal(typical.expectedCellCount, 64);
 assert.equal(typical.candidateOutcomeCount, 288);
+
+// Compare the same typical workload at the full 32-ply horizon. Keeping the
+// worlds, candidate sets, policy identities and paging limit fixed isolates
+// the rollout-horizon dimension without changing scenario semantics.
+const typicalFullHorizon = runWorkload({
+  label: 'typical-full-horizon',
+  selectedWorlds: typicalWorlds,
+  selectedCandidateSets: typicalCandidateSets,
+  selectedPolicies: policies.slice(0, 4),
+  maxCells: 64,
+  horizonPlies: 32
+});
+assert.equal(typicalFullHorizon.rolloutHorizonPlies, 32);
+assert.equal(typicalFullHorizon.expectedCellCount, typical.expectedCellCount);
+assert.equal(typicalFullHorizon.completedCellCount, typical.completedCellCount);
+assert.equal(typicalFullHorizon.candidateOutcomeCount, typical.candidateOutcomeCount);
+assert.equal(typicalFullHorizon.terminalSemanticsSha256, typical.terminalSemanticsSha256,
+  'raising the cap from 16 to 32 plies must not alter completed branches that terminalize by ply 8');
+assert.equal(typicalFullHorizon.issuedContinuationReceiptCount, typical.issuedContinuationReceiptCount);
 
 const stress = runWorkload({
   label: 'stress',
   selectedWorlds: worlds,
   selectedCandidateSets: verifiedRootCandidateSetsByWorld,
   selectedPolicies: policies,
-  maxCells: 128
+  maxCells: 128,
+  horizonPlies: 32
 });
 assert.equal(stress.mechanicsWorldCount, 2);
+assert.equal(stress.rolloutHorizonPlies, 32);
 assert.equal(stress.actorStateWorldCountPerMechanics, 32);
 assert.equal(stress.opponentPolicyCount, 8);
 assert.equal(stress.expectedCellCount, 512);
@@ -634,6 +857,13 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
     resumeCursor: duplicatePending
   }), error => error?.code === 'R824_SCHEDULE_CURSOR_INVALID',
   'a recomputed checkpoint must still reject duplicate pending cell identities');
+
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    ...settings,
+    horizonPlies: 31,
+    resumeCursor: failedCursor
+  }), error => error?.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a cursor from a 32-ply schedule must not resume under a different rollout horizon');
 
   const alteredPolicy = Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-resume-cursor-altered-policy',
@@ -845,6 +1075,33 @@ assert.equal(enabledReplay.diagnostics.performance.cellResultCache.misses, 0);
 assert.equal(enabledReplay.diagnostics.performance.workload.cachedCellCount, 8);
 assert.equal(enabledReplayAudit.calls.rootPreflight, 0);
 assert.equal(enabledReplayAudit.calls.forcedRootSimulation, 0);
+
+// The same cell key under a different horizon is a different computation.
+// Reusing a prepared-root mode must not let the 32-ply cache answer a 31-ply
+// request merely because the world, policy and candidate identities match.
+const changedHorizonAudit = createReuseAuditProvider();
+const changedHorizonSettings = {
+  ...makeReuseSettings(changedHorizonAudit.provider, true),
+  horizonPlies: 31
+};
+const changedHorizonResult = Ensemble.runOpponentPolicyEnsemble(changedHorizonSettings);
+assert.equal(changedHorizonResult.diagnostics.rolloutConfiguration.horizonPlies, 31);
+assert.equal(changedHorizonResult.diagnostics.performance.cellResultCache.hits, 0,
+  'a 31-ply schedule must not reuse 32-ply world-policy cells');
+assert.equal(changedHorizonResult.diagnostics.performance.cellResultCache.misses, 8);
+assert.equal(changedHorizonResult.evaluation.worldCells.length, 8);
+assert.ok(changedHorizonResult.evaluation.worldCells.every(cell =>
+  cell.horizonPlies === 31
+    && cell.candidateOutcomes.every(row =>
+      Number.isSafeInteger(row.completedPlies) && row.completedPlies <= 31)
+));
+assert.equal(changedHorizonResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+  expectedReuseCandidateOutcomes);
+assert.equal(changedHorizonAudit.calls.rootPreflight, 8,
+  'different-horizon cache misses must rerun exact root preflight');
+assert.equal(changedHorizonAudit.calls.forcedRootSimulation, 0,
+  'prepared-root reuse remains independent of full-cell cache identity');
+
 const invalidReuseAudit = createReuseAuditProvider();
 assert.throws(() => Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(invalidReuseAudit.provider, 'true')),
   error => error instanceof TypeError && error.message.includes('reusePrevalidatedRootActionSet must be a boolean'));
