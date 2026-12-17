@@ -415,6 +415,48 @@ const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPol
   rolloutContextProvider
 });
 
+function mechanicsWorldSemanticFingerprint(worlds) {
+  return worlds.map(world => ({
+    scenarioId: world.scenarioId,
+    status: world.status,
+    matrix: world.matrix ? {
+      gridComplete: world.matrix.gridComplete,
+      receiptGridComplete: world.matrix.receiptGridComplete,
+      expectedCellCount: world.matrix.expectedCellCount,
+      completedCellCount: world.matrix.completedCellCount,
+      continuationReceiptCoverage: world.matrix.continuationReceiptCoverage,
+      candidates: world.matrix.candidates,
+      cells: world.matrix.cells.map(cell => ({
+        worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
+        knownnessSha256: cell.knownnessSha256,
+        opponentPolicyIdentity: cell.opponentPolicyIdentity,
+        status: cell.status,
+        candidateOutcomes: cell.candidateOutcomes.map(row => ({
+          candidateIndex: row.candidateIndex,
+          candidateHandle: row.candidateHandle,
+          utility: row.utility,
+          completedPlies: row.completedPlies,
+          continuationReceiptStatus: row.continuationReceiptStatus,
+          receiptAvailable: row.receiptAvailable,
+          continuationReceipt: row.continuationReceipt ? {
+            rootDecisionPointIdentity: row.continuationReceipt.rootDecisionPointIdentity,
+            rootCandidateSetIdentity: row.continuationReceipt.rootCandidateSetIdentity,
+            rootCandidate: row.continuationReceipt.rootCandidate,
+            sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
+            opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
+            simulatorIdentity: row.continuationReceipt.simulatorIdentity,
+            trajectorySha256: row.continuationReceipt.trajectorySha256,
+            terminalStateSha256: row.continuationReceipt.terminalStateSha256,
+            terminalOutcome: row.continuationReceipt.terminalOutcome,
+            continuation: row.continuationReceipt.continuation
+          } : null
+        }))
+      }))
+    } : null
+  }));
+}
+
 assert.ok(result.worldPolicyEvaluations.every(world =>
   world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false),
 'prepared-root reuse remains opt-in at the public mechanics consumer boundary');
@@ -434,10 +476,14 @@ assert.ok(reusedRootResult.worldPolicyEvaluations.every(world =>
   world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === true),
 'prepared-root reuse opt-in must reach every mechanics-world R824 producer cell');
 assert.deepEqual(
-  reusedRootResult.worldPolicyEvaluations.map(world => world.matrix),
-  result.worldPolicyEvaluations.map(world => world.matrix),
-  'prepared-root reuse must preserve complete per-world candidate rows, outcomes and continuation receipts'
+  mechanicsWorldSemanticFingerprint(reusedRootResult.worldPolicyEvaluations),
+  mechanicsWorldSemanticFingerprint(result.worldPolicyEvaluations),
+  'prepared-root reuse must preserve candidate bindings, utilities, trajectories, terminal outcomes and continuation observations'
 );
+assert.ok(reusedRootResult.worldPolicyEvaluations.every((world, index) =>
+  world.producerDiagnostics.rolloutConfigurationSha256
+    !== result.worldPolicyEvaluations[index].producerDiagnostics.rolloutConfigurationSha256),
+'rollout receipts/configuration must remain bound to the selected reuse mode');
 assert.deepEqual(
   reusedRootResult.ranking,
   result.ranking,
