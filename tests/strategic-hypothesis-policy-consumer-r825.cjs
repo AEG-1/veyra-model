@@ -786,15 +786,41 @@ function materialScore(units, weights = {}) {
   assert.ok(sourceStateCounters.descriptors.includes('advanced_resource_max'),
     'both Engine-consumed nested source-state fields are copied before revocation');
   for (const field of [
+    'armorPenBuff', 'backStabPenetration', 'advancedResourceName',
+    'sourceFieldStates', 'outgoingMultiplier', 'exploitTrait'
+  ]) {
     assert.ok(descriptorReads.includes(field),
       'bounded fallback must inspect Engine-consumed field ' + field);
   }
-  assert.ok(sourceStateReads.includes('advanced_resource'));
-  assert.ok(sourceStateReads.includes('advanced_resource_max'));
 
-  // Prove the inputs materially affect the forecast rather than merely being
-  // copied into an unused row: without the four formula operands and Runic
-  // identity, the same action must have a different damage/rider result.
+  // A malformed nested source-state descriptor must not disappear into the
+  // Engine's ordinary "no provenance supplied" path. It remains an explicit
+  // unavailable candidate, and the nested accessor is never executed.
+  let sourceStateGetterCalls = 0;
+  const malformedSourceStates = {};
+  Object.defineProperty(malformedSourceStates, 'advanced_resource', {
+    enumerable: true,
+    get() {
+      sourceStateGetterCalls += 1;
+      throw new Error('resource source-state getter must not execute');
+    }
+  });
+  Object.defineProperty(malformedSourceStates, 'advanced_resource_max', {
+    enumerable: true,
+    value: 'number_positive'
+  });
+  const malformedDecision = forecast(makeAttackActor({
+    nestedStates: malformedSourceStates
+  }));
+  assert.equal(sourceStateGetterCalls, 0);
+  assert.equal(malformedDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(malformedDecision.chosenAction, null);
+  assert.equal(malformedDecision.rankedActions.length, 1);
+  assert.equal(malformedDecision.rankedActions[0].outcomeStatus, 'unresolved');
+  assert.equal(malformedDecision.rankedActions[0].outcomeReasonCode, 'resource_source_state_unknown',
+    'an accessor-backed consumed source state is a typed unavailable outcome, not a default');
+
+  // Prove the formula operands and Runic identity materially affect the attack.
   const control = forecast(makeAttackActor({
     includeFormulaInputs: false,
     nestedStates: { advanced_resource: 'number_positive', advanced_resource_max: 'number_positive' }
