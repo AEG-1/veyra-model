@@ -188,11 +188,11 @@ assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
 
 // The production issuer must continue to use the live, pinned JWKS path and
 // must not call or accept the test-only fixture verifier.
-const currentRunIssuerStart = source.indexOf('function requireR557V4CurrentRunAuthorization(scope) {');
-const currentRunIssuerEnd = source.indexOf('\nfunction r557V4PolicyKey(', currentRunIssuerStart);
-const currentRunIssuerSource = source.slice(currentRunIssuerStart, currentRunIssuerEnd);
+const currentRunIssuerStart = rootSourceCode.indexOf('function requireR557V4CurrentRunAuthorization(scope) {');
+const currentRunIssuerEnd = rootSourceCode.indexOf('\nfunction r557V4PolicyKey(', currentRunIssuerStart);
+const currentRunIssuerSource = rootSourceCode.slice(currentRunIssuerStart, currentRunIssuerEnd);
 assert.match(currentRunIssuerSource,
-  /verifyR557V4GitHubOidcToken\\(token, policy\\.audience\\)/);
+  /verifyR557V4GitHubOidcToken\(token, policy\.audience\)/);
 assert.doesNotMatch(currentRunIssuerSource, /verifyR557V4CurrentRunTokenForTest/);
 
 
