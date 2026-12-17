@@ -5604,7 +5604,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   const fieldEntries = Object.entries(fields);
   const fieldNames = Object.keys(fields);
   for (let index = 0; index < units.length; index += 1) {
-    const slot = Object.getOwnPropertyDescriptor(units, String(index));
+    const slot = Object.getOwnPropertyDescriptor(units, normalizePartyArmorPenId(index));
     if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
       throw new TypeError('Party armor penetration recipients must be a dense array of own data slots');
     }
@@ -5642,7 +5642,9 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
 
     const prepared = {};
     for (let fieldIndex = 0; fieldIndex < fieldEntries.length; fieldIndex += 1) {
-      const [field, fallback] = fieldEntries[fieldIndex];
+      const fieldEntry = fieldEntries[fieldIndex];
+      const field = fieldEntry[0];
+      const fallback = fieldEntry[1];
       prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
     }
     // Validate the captured own-data values before arithmetic. Do not coerce
@@ -5874,7 +5876,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     );
   }
 
-  const targetIds = new Array(stagedCount);
+  const targetIds = new PartyArmorPenArray(stagedCount);
   for (let targetIndex = 0; targetIndex < stagedCount; targetIndex += 1) {
     targetIds[targetIndex] = staged[targetIndex].id;
   }
