@@ -2792,7 +2792,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         fullRunicEnergyConsumed: resourcePreview?.consumedBeforeGain === true,
         connectedHit: targetEvent.dealt > 0 || targetEvent.blocked > 0
       });
-      const [runicComponent, skillComponent] = coGrant.bundle.components;
+      const runicComponent = coGrant.bundle.components[0];
+      const skillComponent = coGrant.bundle.components[1];
       riderEvents.push({ effect: 'runic_momentum_shield', targetId: attacker.id,
         shieldAdded: runicComponent.granted, componentRate: runicComponent.rate,
         bundleTotal: coGrant.shieldAdded, sourceBundle: coGrant.bundle.kind });
