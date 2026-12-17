@@ -1830,24 +1830,8 @@ for (const logRows of [
     currentRoster: sameRecipientPoisonRoster,
     eventEvidence: unjoinedUnknownTargetEvidence
   });
-  assert.ok(unjoinedUnknownTarget,
-    'an unjoined status with no usable target remains explicit global diagnostic evidence');
-  assert.equal(unjoinedUnknownTarget.coverage.hypothesisGroupCount, 0);
-  assert.equal(unjoinedUnknownTarget.coverage.generatedScenarioCount, 1);
-  assert.equal(unjoinedUnknownTarget.coverage.mechanicCoverageComplete, false);
-  const globalStatusBlocker = unjoinedUnknownTarget.coverage.unmodeledMechanics.find(row =>
-    row.eventLogIds.includes(43));
-  assert.ok(globalStatusBlocker);
-  assert.equal(globalStatusBlocker.mechanic, 'Unclassified status');
-  assert.equal(globalStatusBlocker.targetScope, 'global');
-  assert.equal(globalStatusBlocker.recipientId, null);
-  assert.equal(globalStatusBlocker.disposition, 'source_status_join_unresolved');
-  assert.deepEqual(globalStatusBlocker.eventLogIds, [43]);
-  assert.ok(globalStatusBlocker.evidenceRefs.includes('live-response:7001:log:43'));
-  assert.deepEqual(unjoinedUnknownTarget.scenarios[0].hypothesisTrace, [],
-    'global uncertainty cannot produce a typed mechanic/state patch');
-  assert.deepEqual(unjoinedUnknownTarget.scenarios[0].initialState, sameRecipientPoisonRoster,
-    'the single baseline diagnostic world preserves the observed roster unchanged');
+  assert.equal(unjoinedUnknownTarget, null,
+    'an unjoined status with no usable target must fail the full candidate set closed');
 }
 
 const judgmentSealUnknownSameRecipientStatusEvidence = {
