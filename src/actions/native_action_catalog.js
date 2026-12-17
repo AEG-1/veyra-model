@@ -306,6 +306,70 @@ function inspectOptionalReviveShieldTurns(unit) {
  * skill-local without executing the source getter or mistaking omission for
  * zero. Other roster fields retain their existing clone semantics.
  */
+// Tokens and their optional maximum are consumed after the roster clone by the
+// native candidate and transition ledgers. structuredClone reads enumerable
+// own accessors, so reject accessor-backed balances/caps here rather than
+// allowing a caller getter to manufacture a valid-looking cloned balance.
+function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(rosterInput, 'length');
+  } catch (_reflectionError) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      'roster length descriptor could not be inspected before token-ledger validation',
+      { field: 'roster', reason: 'reflection_failure' });
+  }
+  const length = lengthDescriptor?.value;
+  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(length) || length < 0 || length > 10000) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      'roster requires a bounded own-data length before token-ledger validation',
+      { field: 'roster', reason: 'invalid_length' });
+  }
+  for (let unitIndex = 0; unitIndex < length; unitIndex += 1) {
+    let unitDescriptor;
+    try {
+      unitDescriptor = Object.getOwnPropertyDescriptor(rosterInput, String(unitIndex));
+    } catch (_reflectionError) {
+      fail('STRATEGY_TOKEN_STATE_INVALID',
+        'roster token-ledger unit descriptor could not be inspected before cloning',
+        { unitIndex, field: 'roster', reason: 'reflection_failure' });
+    }
+    if (!unitDescriptor || !Object.prototype.hasOwnProperty.call(unitDescriptor, 'value')) {
+      fail('STRATEGY_TOKEN_STATE_INVALID',
+        'roster token-ledger unit must remain an own data element before cloning',
+        { unitIndex, field: 'roster', reason: 'missing_own_data' });
+    }
+    const unit = unitDescriptor.value;
+    for (const field of ['tokens', 'tokensMax']) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        fail('STRATEGY_TOKEN_STATE_INVALID',
+          'roster token-ledger field could not be inspected before cloning',
+          { unitIndex, field, reason: 'reflection_failure' });
+      }
+      if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        fail('STRATEGY_TOKEN_STATE_INVALID',
+          'roster token-ledger fields must be own data properties before cloning',
+          { unitIndex, field, reason: 'accessor' });
+      }
+      if (!descriptor) {
+        const inherited = inspectInheritedDataDescriptor(unit, field);
+        if (inherited.status !== 'absent') {
+          fail('STRATEGY_TOKEN_STATE_INVALID',
+            'roster token-ledger fields must not be inherited before cloning',
+            {
+              unitIndex, field,
+              reason: inherited.status === 'present' ? 'inherited' : 'reflection_failure'
+            });
+        }
+      }
+    }
+  }
+}
+
 function snapshotReviveShieldClockBeforeRosterClone(rosterInput) {
   return rosterInput.map((unit, unitIndex) => {
     if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;
@@ -2630,6 +2694,7 @@ function createNativeLegalActionProvider({
     // or hostile Proxy record into a detached plain snapshot; validate the
     // resulting records strictly before structuredClone.
     validateNativeRosterIdentitiesBeforeClone(rosterInput, { requirePlainUnitRecords: false });
+    validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput);
     const safeRosterInput = snapshotReviveShieldClockBeforeRosterClone(rosterInput);
     validateNativeRosterIdentitiesBeforeClone(safeRosterInput);
     const roster = structuredClone(safeRosterInput);
