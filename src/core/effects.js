@@ -494,6 +494,7 @@ function cloneCombatantsPreservingExistingOwnership(value) {
   })();
   if (cloneInput === null) return null;
   const ownership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
+  const ledgerOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   let hasOwnedParticipant = false;
   for (let index = 0; index < sourceParticipants.length; index += 1) {
     const sourceSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceParticipants, String(index));
@@ -508,6 +509,25 @@ function cloneCombatantsPreservingExistingOwnership(value) {
     if (!participant || typeof participant !== 'object' || participantIsArray) return null;
     const owned = effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
     effectsWriteArrayIndex(ownership, index, owned);
+    let ownedLedger = false;
+    if (owned) {
+      // Combatant identity and Aegis-ledger identity are separate capabilities.
+      // Carry the ledger marker only when the exact source ledger is already
+      // Engine-owned; cloning must not launder a caller replacement into trust.
+      let ledgerDescriptor;
+      try {
+        ledgerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          participant, 'aegisProtections'
+        );
+      } catch (_reflectionError) {
+        return null;
+      }
+      ownedLedger = !!(ledgerDescriptor
+        && aegisEngineSnapshotHasOwn(ledgerDescriptor, 'value')
+        && ledgerDescriptor.value != null
+        && effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledgerDescriptor.value));
+    }
+    effectsWriteArrayIndex(ledgerOwnership, index, ownedLedger);
     if (owned) hasOwnedParticipant = true;
   }
   if (!hasOwnedParticipant) return null;
@@ -530,7 +550,31 @@ function cloneCombatantsPreservingExistingOwnership(value) {
       throw new TypeError('Engine preview snapshot must contain combatant records');
     }
     const ownershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ownership, String(index));
-    if (ownershipSlot?.value === true) effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+    if (ownershipSlot?.value === true) {
+      effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
+      const ledgerOwnershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        ledgerOwnership, String(index)
+      );
+      if (ledgerOwnershipSlot?.value === true) {
+        const clonedLedgerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          participant, 'aegisProtections'
+        );
+        if (!clonedLedgerDescriptor || !aegisEngineSnapshotHasOwn(
+          clonedLedgerDescriptor, 'value'
+        ) || !EFFECTS_ARRAY_IS_ARRAY(clonedLedgerDescriptor.value)) {
+          aegisEngineSnapshotFailure(
+            'enginePreviewCombatants[' + String(index) + '].aegisProtections',
+            'owned_ledger_snapshot_invalid'
+          );
+        }
+        EFFECTS_OBJECT_DEFINE_PROPERTY(participant, 'aegisProtections', {
+          value: createEngineOwnedAegisProtectionLedger(clonedLedgerDescriptor.value),
+          writable: clonedLedgerDescriptor.writable,
+          enumerable: clonedLedgerDescriptor.enumerable,
+          configurable: clonedLedgerDescriptor.configurable
+        });
+      }
+    }
   }
   return cloned;
 }
