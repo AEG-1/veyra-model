@@ -25,7 +25,7 @@ const R824_CAPTURED_REFLECT_APPLY = Reflect.apply;
 const R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const R824_INTRINSIC_GLOBAL = globalThis;
 
-function r824CaptureOwnDescriptorSet(target) {
+function r824CaptureOwnDescriptorSet(target, label) {
   const keys = R824_CAPTURED_REFLECT_OWN_KEYS(target);
   const descriptors = new R824_CAPTURED_ARRAY(keys.length);
   for (let index = 0; index < keys.length; index += 1) {
@@ -34,7 +34,7 @@ function r824CaptureOwnDescriptorSet(target) {
       enumerable: true, configurable: true, writable: true
     });
   }
-  return { target, keys, descriptors };
+  return { target, keys, descriptors, label };
 }
 
 const R824_GUARDED_PROTOTYPES = [
@@ -51,14 +51,14 @@ const R824_GUARDED_GLOBAL_BINDING_NAMES = [
 const R824_GUARDED_PROTOTYPE_SNAPSHOTS = new R824_CAPTURED_ARRAY(R824_GUARDED_PROTOTYPES.length);
 for (let index = 0; index < R824_GUARDED_PROTOTYPES.length; index += 1) {
   R824_CAPTURED_OBJECT_DEFINE_PROPERTY(R824_GUARDED_PROTOTYPE_SNAPSHOTS, `${index}`, {
-    value: r824CaptureOwnDescriptorSet(R824_GUARDED_PROTOTYPES[index]),
+    value: r824CaptureOwnDescriptorSet(R824_GUARDED_PROTOTYPES[index], 'prototype[' + index + ']'),
     enumerable: true, configurable: true, writable: true
   });
 }
 const R824_GUARDED_CONSTRUCTOR_SNAPSHOTS = new R824_CAPTURED_ARRAY(R824_GUARDED_CONSTRUCTORS.length);
 for (let index = 0; index < R824_GUARDED_CONSTRUCTORS.length; index += 1) {
   R824_CAPTURED_OBJECT_DEFINE_PROPERTY(R824_GUARDED_CONSTRUCTOR_SNAPSHOTS, `${index}`, {
-    value: r824CaptureOwnDescriptorSet(R824_GUARDED_CONSTRUCTORS[index]),
+    value: r824CaptureOwnDescriptorSet(R824_GUARDED_CONSTRUCTORS[index], 'constructor[' + R824_GUARDED_GLOBAL_BINDING_NAMES[index] + ']'),
     enumerable: true, configurable: true, writable: true
   });
 }
@@ -107,13 +107,13 @@ function assertR824CallerIntrinsicsIntact() {
   for (let index = 0; index < R824_GUARDED_PROTOTYPE_SNAPSHOTS.length; index += 1) {
     if (!r824AssertDescriptorSetUnchanged(R824_GUARDED_PROTOTYPE_SNAPSHOTS[index])) {
       fail('STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
-        'a caller Proxy trap changed a shared built-in prototype during R824 input snapshotting');
+        'a caller Proxy trap changed ' + R824_GUARDED_PROTOTYPE_SNAPSHOTS[index].label + ' during R824 input snapshotting');
     }
   }
   for (let index = 0; index < R824_GUARDED_CONSTRUCTOR_SNAPSHOTS.length; index += 1) {
     if (!r824AssertDescriptorSetUnchanged(R824_GUARDED_CONSTRUCTOR_SNAPSHOTS[index])) {
       fail('STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
-        'a caller Proxy trap changed a built-in constructor during R824 input snapshotting');
+        'a caller Proxy trap changed ' + R824_GUARDED_CONSTRUCTOR_SNAPSHOTS[index].label + ' during R824 input snapshotting');
     }
   }
   for (let index = 0; index < R824_GUARDED_GLOBAL_BINDING_NAMES.length; index += 1) {
