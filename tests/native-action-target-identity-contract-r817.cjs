@@ -1662,4 +1662,49 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.deepEqual(fixture.roster, before, 'untrusted Aegis metadata must fail before roster mutation');
 }
 
+// Native action admission shares the simulator's safe-integer token ledger
+// contract. Keep a positive-cost control, and reject fractional/unsafe gains
+// and caps before a candidate reaches a consumer that cannot reconcile them.
+{
+  const fixture = baseRoster();
+  const skillName = 'Power Slash';
+  const cost = skillBook().skills[skillName].cost;
+  const valid = makeProvider({
+    ...fixture,
+    skillName,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  });
+  assert.equal(valid.length, 1, 'a canonical safe-integer token ledger remains admissible');
+  assert.equal(valid[0].tokenTransition.cost, cost);
+  assert.equal(valid[0].tokenTransition.gain, 0);
+  assert.equal(valid[0].tokenTransition.max, 100);
+
+  function assertUnsafeTokenField(field, value, actorMax = null) {
+    const candidateFixture = baseRoster();
+    const max = actorMax === null ? candidateFixture.roster[0].tokensMax : actorMax;
+    candidateFixture.roster[0].tokensMax = max;
+    const tokenTransition = {
+      cost, gain: 0, max, costPhase: 'before_action',
+      gainPhase: 'after_action', gainOnlyIfActorAlive: true
+    };
+    tokenTransition[field] = value;
+    assert.throws(() => makeProvider({
+      ...candidateFixture,
+      skillName,
+      targetSpec: { targetId: candidateFixture.enemyId },
+      coverage: coverageFor(candidateFixture.roster, [candidateFixture.enemyId]),
+      envelopeOverrides: { tokenTransition }
+    }), error => error instanceof TypeError
+      && error.message === `Power Slash tokenTransition.${field} must be a nonnegative safe integer`,
+    `${field}=${String(value)} must be rejected before Native candidate admission`);
+  }
+
+  assertUnsafeTokenField('gain', 0.5);
+  assertUnsafeTokenField('gain', Number.MAX_SAFE_INTEGER + 1);
+  // A missing actor max is still separately represented by the action ledger;
+  // its cap must nevertheless lie in the same safe-integer domain.
+  assertUnsafeTokenField('max', 100.5, null);
+  assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1, null);
+}
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');

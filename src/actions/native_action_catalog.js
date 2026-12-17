@@ -1724,9 +1724,12 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   }
   const missing = REQUIRED_TOKEN_FIELDS.filter(key => !Object.prototype.hasOwnProperty.call(ledger, key));
   if (missing.length) throw new TypeError(`${skill.name} tokenTransition missing ${missing.join(', ')}`);
+  // Keep Native candidate admission on the same integer domain as the
+  // counterfactual runner. Fractional or unsafe values would admit actions
+  // that the Engine simulation consumer cannot execute or reconcile.
   for (const key of ['cost', 'gain', 'max']) {
-    if (typeof ledger[key] !== 'number' || !Number.isFinite(ledger[key]) || ledger[key] < 0) {
-      throw new TypeError(`${skill.name} tokenTransition.${key} must be finite and nonnegative`);
+    if (!Number.isSafeInteger(ledger[key]) || ledger[key] < 0) {
+      throw new TypeError(`${skill.name} tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
   if (ledger.max <= 0 || !['before_action', 'after_action'].includes(ledger.costPhase)
