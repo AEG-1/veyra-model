@@ -1,9 +1,42 @@
 'use strict';
 
 function stableValue(x) {
-  if (Array.isArray(x)) return x.map(stableValue);
+  if (Array.isArray(x)) {
+    const normalized = [];
+    normalized.length = x.length;
+    for (let index = 0; index < x.length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(x, String(index));
+      if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        Object.defineProperty(normalized, String(index), {
+          value: stableValue(descriptor.value),
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
+      }
+    }
+    return normalized;
+  }
   if (x && typeof x === 'object') {
-    const keys = Object.keys(x).sort();
+    const keys = Object.keys(x);
+    // Insertion-sort the dense own-key array without consulting page-owned
+    // Array.prototype methods or invoking inherited numeric setters.
+    for (let index = 1; index < keys.length; index += 1) {
+      const currentDescriptor = Object.getOwnPropertyDescriptor(keys, String(index));
+      const current = currentDescriptor.value;
+      let insertionIndex = index;
+      while (insertionIndex > 0) {
+        const previousDescriptor = Object.getOwnPropertyDescriptor(keys, String(insertionIndex - 1));
+        if (!(previousDescriptor.value > current)) break;
+        Object.defineProperty(keys, String(insertionIndex), {
+          value: previousDescriptor.value, enumerable: true, writable: true, configurable: true
+        });
+        insertionIndex -= 1;
+      }
+      Object.defineProperty(keys, String(insertionIndex), {
+        value: current, enumerable: true, writable: true, configurable: true
+      });
+    }
     const normalized = Object.create(null);
     // Do not hand an Array to Object.fromEntries here: browser pages can
     // replace Array.prototype[Symbol.iterator] before lazy Engine loading.
@@ -33,7 +66,11 @@ function digest(value) {
   for(let off=0;off<total;off+=64){for(let i=0;i<16;i++)w[i]=view.getUint32(off+i*4);for(let i=16;i<64;i++){const a=w[i-15],b=w[i-2],s0=rotr(a,7)^rotr(a,18)^(a>>>3),s1=rotr(b,17)^rotr(b,19)^(b>>>10);w[i]=(w[i-16]+s0+w[i-7]+s1)>>>0;}
     let a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];for(let i=0;i<64;i++){const S1=rotr(e,6)^rotr(e,11)^rotr(e,25),ch=(e&f)^(~e&g),t1=(h+S1+ch+K[i]+w[i])>>>0,S0=rotr(a,2)^rotr(a,13)^rotr(a,22),maj=(a&b)^(a&c)^(b&c),t2=(S0+maj)>>>0;h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}H[0]=(H[0]+a)>>>0;H[1]=(H[1]+b)>>>0;H[2]=(H[2]+c)>>>0;H[3]=(H[3]+d)>>>0;H[4]=(H[4]+e)>>>0;H[5]=(H[5]+f)>>>0;H[6]=(H[6]+g)>>>0;H[7]=(H[7]+h)>>>0;
   }
-  return H.map(x=>x.toString(16).padStart(8,'0')).join('');
+  let output = '';
+  for (let index = 0; index < H.length; index += 1) {
+    output += H[index].toString(16).padStart(8, '0');
+  }
+  return output;
 }
 
 function sha256Hex(value) { return digest(value); }
