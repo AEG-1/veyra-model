@@ -3698,6 +3698,80 @@ function projectOpponentRuntimeStateFeatures(belief) {
         decisionEligible: false
       });
     }
+    const currentStateContracts = [
+      {
+        prefix: 'current_status.',
+        fields: CURRENT_STATUS_FIELDS,
+        rows: actor.statusObservations,
+        types: CURRENT_STATUS_VALUE_TYPES
+      },
+      {
+        prefix: 'mechanic_state.',
+        fields: CURRENT_MECHANIC_STATE_FIELDS,
+        rows: actor.mechanicStateObservations,
+        types: CURRENT_MECHANIC_STATE_VALUE_TYPES
+      }
+    ];
+    for (const contract of currentStateContracts) {
+      if (!Array.isArray(contract.rows) || contract.rows.length !== contract.fields.length) {
+        throw new TypeError('actor runtime features require the complete current-state observation contract');
+      }
+      const rowsByField = new Map();
+      for (const row of contract.rows) {
+        if (!isRecord(row) || typeof row.field !== 'string'
+            || !contract.fields.includes(row.field) || rowsByField.has(row.field)) {
+          throw new TypeError('current-state feature observations must contain unique declared fields');
+        }
+        const expectedPath = 'teams.' + actorSide + '.players_by_num.' + actorSlot + '.' + row.field;
+        const valueType = contract.types[row.field];
+        const observedNull = row.field === 'tauntSource'
+          && row.knownness === 'observed_explicit_null' && row.value === null;
+        const validValue = row.value === null
+          ? observedNull || row.evidenceClass === 'unknown'
+          : valueType === 'boolean' ? typeof row.value === 'boolean'
+            : valueType === 'nonnegative_finite_number'
+              ? typeof row.value === 'number' && Number.isFinite(row.value) && row.value >= 0
+              : valueType === 'nullable_taunt_source'
+                ? typeof row.value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(row.value)
+                : Number.isSafeInteger(row.value) && row.value >= 0
+                  && (valueType !== 'taunt_turns' || row.value <= 2);
+        if (row.matchId !== String(belief.matchId)
+            || row.turnNo !== belief.decisionCursor.turnNo
+            || row.observedAtLogId !== responseLastLogId
+            || row.temporalScope !== 'current_same_response_roster'
+            || row.sourcePath !== expectedPath
+            || typeof row.knownness !== 'string'
+            || typeof row.sourceFieldState !== 'string'
+            || !['observed_context', 'unknown'].includes(row.evidenceClass)
+            || !validValue
+            || (row.value !== null && row.evidenceClass !== 'observed_context')
+            || (observedNull && row.evidenceClass !== 'observed_context')) {
+          throw new TypeError('current-state feature observation is not bound to the exact actor, match, response, turn and field');
+        }
+        rowsByField.set(row.field, row);
+      }
+      if (rowsByField.size !== contract.fields.length) {
+        throw new TypeError('current-state feature observation set is incomplete');
+      }
+      for (const field of contract.fields) {
+        const row = rowsByField.get(field);
+        features.push({
+          actorRef: actor.ref,
+          actorRole,
+          field: contract.prefix + field,
+          value: row.value,
+          knownness: row.knownness,
+          sourceFieldState: row.sourceFieldState,
+          evidenceClass: row.evidenceClass,
+          temporalScope: row.temporalScope,
+          sourcePath: row.sourcePath,
+          matchId: row.matchId,
+          turnNo: row.turnNo,
+          observedAtLogId: row.observedAtLogId,
+          decisionEligible: false
+        });
+      }
+    }
     if (actorRole === 'controlled_actor') {
       const inventory = actor.actorSkillInventory || {
         status: 'not_supplied_to_belief_provider',
