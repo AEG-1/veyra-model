@@ -1054,12 +1054,12 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
 }
 
 // Fresh cells that cannot fit after an earlier whole-cell reservation remain
-// ahead of older failures. Their first complete attempt must not be delayed by
-// retry work simply because the page's aggregate candidate budget was consumed.
+// ahead of older failures. A complete schedule requires at least two distinct
+// response policies; the fixture covers the diagonal and remainder cell order.
 {
   const fairWorlds = worlds.slice(0, 3);
   const fairCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 3);
-  const fairPolicies = policies.slice(0, 1);
+  const fairPolicies = policies.slice(0, 2);
   let holdFairFailure = true;
   let fairFirstWorldFailureCount = 0;
   const fairProvider = (roster, currentActorId, context = {}) => {
@@ -1095,75 +1095,137 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(firstPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
   assert.equal(firstPage.diagnostics.cells.length, 1);
   assert.equal(firstPage.diagnostics.cells[0].status, 'omitted');
-  assert.equal(JSON.parse(firstPage.diagnostics.cells[0].cellKey)[0],
-    fairWorlds[0].worldId);
+  assert.equal(JSON.parse(firstPage.diagnostics.cells[0].cellKey)[0], fairWorlds[0].worldId);
   assert.equal(fairFirstWorldFailureCount, 1);
   const firstCursor = firstPage.diagnostics.performance.schedule.nextCursor;
   assert.ok(firstCursor);
   const failedKey = firstPage.diagnostics.cells[0].cellKey;
-  const deferredKey = firstCursor.pendingCellKeys.find(key =>
-    JSON.parse(key)[0] === fairWorlds[1].worldId);
-  assert.ok(deferredKey, 'the unattempted six-candidate cell must remain pending');
-  assert.deepEqual(firstCursor.pendingCellKeys, [deferredKey, failedKey],
-    'a fresh branch-budget deferral takes priority over the older failed cell');
+  const firstDeferredKey = firstCursor.pendingCellKeys[0];
+  assert.equal(JSON.parse(firstDeferredKey)[0], fairWorlds[1].worldId);
+  assert.deepEqual(firstCursor.pendingCellKeys, [firstDeferredKey, failedKey],
+    'the first unattempted branch-budget deferral takes priority over the older failure');
 
+  // The diagonal schedule's third world gets both policy first attempts before
+  // either the unattempted six-candidate cell or the old failed cell is retried.
   const secondPage = Ensemble.runOpponentPolicyEnsemble({
     ...fairSettings,
     resumeCursor: firstCursor
   });
-  assert.equal(secondPage.diagnostics.performance.schedule.newCellCount, 1);
-  assert.equal(secondPage.diagnostics.performance.schedule.retryCellCount, 1);
-  assert.equal(secondPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
-  assert.equal(secondPage.evaluation.worldCells.length, 1);
-  assert.equal(secondPage.evaluation.worldCells[0].worldId, fairWorlds[2].worldId);
+  assert.equal(secondPage.diagnostics.performance.schedule.newCellCount, 2);
+  assert.equal(secondPage.diagnostics.performance.schedule.retryCellCount, 0);
+  assert.equal(secondPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 0);
+  assert.equal(secondPage.evaluation.worldCells.length, 2);
+  assert.ok(secondPage.evaluation.worldCells.every(cell => cell.worldId === fairWorlds[2].worldId));
+  assert.equal(new Set(secondPage.evaluation.worldCells.map(cell =>
+    cell.opponentPolicyIdentity.id)).size, 2);
   const secondCursor = secondPage.diagnostics.performance.schedule.nextCursor;
   assert.ok(secondCursor);
-  assert.deepEqual(secondCursor.pendingCellKeys, [deferredKey, failedKey],
-    'a selected retry that remains budget-deferred stays ahead of older failures');
+  assert.deepEqual(secondCursor.pendingCellKeys, [firstDeferredKey, failedKey]);
 
+  // The remainder introduces another fresh six-candidate deferral and a
+  // second failed policy cell. The never-executed deferral is again put first.
   const thirdPage = Ensemble.runOpponentPolicyEnsemble({
     ...fairSettings,
     resumeCursor: secondCursor
   });
-  assert.equal(thirdPage.diagnostics.performance.schedule.newCellCount, 0);
-  assert.equal(thirdPage.diagnostics.performance.schedule.retryCellCount, 2);
+  assert.equal(thirdPage.diagnostics.performance.schedule.newCellCount, 2);
+  assert.equal(thirdPage.diagnostics.performance.schedule.retryCellCount, 0);
   assert.equal(thirdPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
-  assert.equal(thirdPage.evaluation.worldCells.length, 1);
-  assert.equal(thirdPage.evaluation.worldCells[0].worldId, fairWorlds[1].worldId,
-    'the full six-candidate cell receives its first execution before the old failure');
+  assert.equal(thirdPage.diagnostics.cells.length, 1);
+  assert.equal(thirdPage.diagnostics.cells[0].status, 'omitted');
+  assert.equal(JSON.parse(thirdPage.diagnostics.cells[0].cellKey)[0], fairWorlds[0].worldId);
+  assert.equal(fairFirstWorldFailureCount, 2);
+  const secondFailedKey = thirdPage.diagnostics.cells[0].cellKey;
+  const secondDeferredKey = thirdPage.diagnostics.performance.schedule.nextCursor.pendingCellKeys[0];
+  assert.equal(JSON.parse(secondDeferredKey)[0], fairWorlds[1].worldId);
   const thirdCursor = thirdPage.diagnostics.performance.schedule.nextCursor;
   assert.ok(thirdCursor);
-  assert.deepEqual(thirdCursor.pendingCellKeys, [failedKey]);
+  assert.deepEqual(thirdCursor.pendingCellKeys,
+    [secondDeferredKey, firstDeferredKey, failedKey, secondFailedKey],
+    'new budget deferrals stay ahead of earlier deferrals and attempted failures');
 
-  holdFairFailure = false;
-  const recoveredPage = Ensemble.runOpponentPolicyEnsemble({
+  // After the first sweep, pending deferrals are retried before failed cells.
+  // A whole six-candidate cell owns the page budget, so the next deferral stays
+  // at the queue head rather than being partially evaluated or silently dropped.
+  const fourthPage = Ensemble.runOpponentPolicyEnsemble({
     ...fairSettings,
     resumeCursor: thirdCursor
   });
-  assert.equal(recoveredPage.diagnostics.performance.schedule.retryCellCount, 1);
-  assert.equal(recoveredPage.diagnostics.cells[0].status, 'complete');
-  assert.equal(recoveredPage.evaluation.worldCells.length, 1);
-  assert.equal(recoveredPage.evaluation.worldCells[0].worldId, fairWorlds[0].worldId);
+  assert.equal(fourthPage.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(fourthPage.diagnostics.performance.schedule.retryCellCount, 2);
+  assert.equal(fourthPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
+  assert.equal(fourthPage.evaluation.worldCells.length, 1);
+  assert.equal(fourthPage.evaluation.worldCells[0].worldId, fairWorlds[1].worldId);
+  const fourthCursor = fourthPage.diagnostics.performance.schedule.nextCursor;
+  assert.ok(fourthCursor);
+  assert.deepEqual(fourthCursor.pendingCellKeys, [firstDeferredKey, failedKey, secondFailedKey]);
+
+  const fifthPage = Ensemble.runOpponentPolicyEnsemble({
+    ...fairSettings,
+    resumeCursor: fourthCursor
+  });
+  assert.equal(fifthPage.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(fifthPage.diagnostics.performance.schedule.retryCellCount, 2);
+  assert.equal(fifthPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
+  assert.equal(fifthPage.evaluation.worldCells.length, 1);
+  assert.equal(fifthPage.evaluation.worldCells[0].worldId, fairWorlds[1].worldId);
+  const fifthCursor = fifthPage.diagnostics.performance.schedule.nextCursor;
+  assert.ok(fifthCursor);
+  assert.deepEqual(fifthCursor.pendingCellKeys, [failedKey, secondFailedKey],
+    'the older attempted failures remain pending after both unattempted deferrals complete');
+
+  // Recovery clears both original failures without restarting the grid.
+  holdFairFailure = false;
+  const recoveredPage = Ensemble.runOpponentPolicyEnsemble({
+    ...fairSettings,
+    resumeCursor: fifthCursor
+  });
+  assert.equal(recoveredPage.diagnostics.performance.schedule.retryCellCount, 2);
+  assert.equal(recoveredPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 0);
+  assert.equal(recoveredPage.evaluation.worldCells.length, 2);
+  assert.ok(recoveredPage.evaluation.worldCells.every(cell => cell.worldId === fairWorlds[0].worldId));
   assert.equal(recoveredPage.diagnostics.performance.schedule.nextCursor, null);
-  assert.equal(fairFirstWorldFailureCount, 1,
-    'the persistent first-world failure receives one attempt before its recovery');
+  assert.equal(fairFirstWorldFailureCount, 2,
+    'both policy cells in the failing world receive one attempt before their recovery');
+
   const fairCells = [
     ...secondPage.evaluation.worldCells,
-    ...thirdPage.evaluation.worldCells,
+    ...thirdPage.diagnostics.cells.filter(row => row.status === 'complete').map(row => row.cell),
+    ...fourthPage.evaluation.worldCells,
+    ...fifthPage.evaluation.worldCells,
     ...recoveredPage.evaluation.worldCells
   ];
-  assert.equal(fairCells.length, 3);
-  assert.equal(new Set(fairCells.map(cell => cell.worldId)).size, 3,
-    'all three per-world candidate sets complete exactly once');
-  assert.equal(fairCells.reduce((total, cell) => total + cell.candidateOutcomes.length, 0), 12);
+  // The two fresh cells on page three are completed or deferred independently;
+  // gather the complete cell results from the scheduler's returned coverage.
+  const completedFairCells = [
+    ...secondPage.evaluation.worldCells,
+    ...fourthPage.evaluation.worldCells,
+    ...fifthPage.evaluation.worldCells,
+    ...recoveredPage.evaluation.worldCells
+  ];
+  assert.equal(completedFairCells.length, 6);
+  const fairCellIdentities = completedFairCells.map(cell =>
+    cell.worldId + '|' + cell.opponentPolicyIdentity.id);
+  assert.equal(new Set(fairCellIdentities).size, 6,
+    'all six world-policy cells complete exactly once');
+  const expectedFairCandidateOutcomes = fairCandidateSets.reduce(
+    (total, row) => total + row.legalActions.length * fairPolicies.length, 0
+  );
+  assert.equal(completedFairCells.reduce(
+    (total, cell) => total + cell.candidateOutcomes.length, 0
+  ), expectedFairCandidateOutcomes);
   for (let worldIndex = 0; worldIndex < fairCandidateSets.length; worldIndex += 1) {
     const expected = fairCandidateSets[worldIndex];
-    const cell = fairCells.find(row => row.worldId === expected.worldId);
-    assert.ok(cell);
-    assert.equal(cell.candidateOutcomes.length, expected.legalActions.length);
-    assert.ok(cell.candidateOutcomes.every(row => row.complete && row.terminal
-      && row.continuationReceiptStatus === 'issued'
-      && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)));
+    for (let policyIndex = 0; policyIndex < fairPolicies.length; policyIndex += 1) {
+      const policy = fairPolicies[policyIndex];
+      const cell = completedFairCells.find(row => row.worldId === expected.worldId
+        && row.opponentPolicyIdentity.id === policy.id);
+      assert.ok(cell, 'each exact world-policy pair must complete');
+      assert.equal(cell.candidateOutcomes.length, expected.legalActions.length);
+      assert.ok(cell.candidateOutcomes.every(row => row.complete && row.terminal
+        && row.continuationReceiptStatus === 'issued'
+        && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)));
+    }
   }
 }
 
