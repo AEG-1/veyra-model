@@ -7,6 +7,7 @@ const MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const MATCHMAKING_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const MATCHMAKING_ARRAY_IS_ARRAY = Array.isArray;
 const MATCHMAKING_OBJECT_FREEZE = Object.freeze;
+const MATCHMAKING_OBJECT_CREATE = Object.create;
 const MATCHMAKING_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const MATCHMAKING_REGEXP_TEST = RegExp.prototype.test;
 const MATCHMAKING_REFLECT_APPLY = Reflect.apply;
@@ -118,43 +119,48 @@ export function createUnattendedMatchmakingController({
   let abortController = null;
   // Indexed registries avoid ambient Set methods and iterator dispatch. These
   // arrays are private, dense and touched only by bounded numeric loops.
-  const activeInvocationTimeouts = [];
+  const activeInvocationTimeouts = MATCHMAKING_OBJECT_CREATE(null);
+  let activeInvocationTimeoutCount = 0;
   let pending = null;
-  const usedRequestIds = [];
+  const usedRequestIds = MATCHMAKING_OBJECT_CREATE(null);
+  let usedRequestIdCount = 0;
 
   function hasUsedRequestId(value) {
-    for (let index = 0; index < usedRequestIds.length; index += 1) {
+    for (let index = 0; index < usedRequestIdCount; index += 1) {
       if (usedRequestIds[index] === value) return true;
     }
     return false;
   }
 
   function rememberRequestId(value) {
-    usedRequestIds[usedRequestIds.length] = value;
+    usedRequestIds[usedRequestIdCount] = value;
+    usedRequestIdCount += 1;
   }
 
   function addActiveInvocationTimeout(record) {
-    activeInvocationTimeouts[activeInvocationTimeouts.length] = record;
+    activeInvocationTimeouts[activeInvocationTimeoutCount] = record;
+    activeInvocationTimeoutCount += 1;
   }
 
   function removeActiveInvocationTimeout(record) {
     let foundIndex = -1;
-    for (let index = 0; index < activeInvocationTimeouts.length; index += 1) {
+    for (let index = 0; index < activeInvocationTimeoutCount; index += 1) {
       if (activeInvocationTimeouts[index] === record) {
         foundIndex = index;
         break;
       }
     }
     if (foundIndex < 0) return false;
-    for (let index = foundIndex; index < activeInvocationTimeouts.length - 1; index += 1) {
+    for (let index = foundIndex; index < activeInvocationTimeoutCount - 1; index += 1) {
       activeInvocationTimeouts[index] = activeInvocationTimeouts[index + 1];
     }
-    activeInvocationTimeouts.length -= 1;
+    delete activeInvocationTimeouts[activeInvocationTimeoutCount - 1];
+    activeInvocationTimeoutCount -= 1;
     return true;
   }
 
   function cancelActiveInvocationTimeouts() {
-    for (let index = 0; index < activeInvocationTimeouts.length; index += 1) {
+    for (let index = 0; index < activeInvocationTimeoutCount; index += 1) {
       const invocation = activeInvocationTimeouts[index];
       try { invocation.controller?.abort(); } catch (_) { /* generation invalidation remains authoritative */ }
       try { invocation.resolve(MATCHMAKING_OBJECT_FREEZE({ kind: 'cancelled' })); } catch (_) {}
