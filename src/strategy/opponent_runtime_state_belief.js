@@ -454,7 +454,8 @@ function projectPublicEffectsFromR244Observation(observation) {
   }
   const rows = [];
   let malformedMemberCount = 0;
-  for (const effect of effectsRead.value) {
+  for (let effectIndex = 0; effectIndex < effectsRead.value.length; effectIndex += 1) {
+    const effect = effectsRead.value[effectIndex];
     if (!isRecord(effect)) {
       rows.push({});
       malformedMemberCount += 1;
@@ -471,7 +472,8 @@ function projectPublicEffectsFromR244Observation(observation) {
     }
     const projected = {};
     let malformedMember = unmodeledRead.value > 0;
-    for (const field of EFFECT_SOURCE_FIELDS) {
+    for (let fieldIndex = 0; fieldIndex < EFFECT_SOURCE_FIELDS.length; fieldIndex += 1) {
+      const field = EFFECT_SOURCE_FIELDS[fieldIndex];
       const fieldRead = ownField(fieldsRead.value, field);
       if (!fieldRead.present || fieldRead.status !== 'present' || !isRecord(fieldRead.value)) {
         malformedMember = true;
@@ -558,7 +560,8 @@ function projectCurrentPublicState(unit, effectMemberObservations) {
   const source = fields.present && fields.status === 'present' && isRecord(fields.value)
     ? fields.value : {};
   const projected = {};
-  for (const spec of PUBLIC_FIELDS) {
+  for (let publicFieldIndex = 0; publicFieldIndex < PUBLIC_FIELDS.length; publicFieldIndex += 1) {
+    const spec = PUBLIC_FIELDS[publicFieldIndex];
     let sourceField = spec.wire;
     let sourcePathField = spec.sourceField;
     let read = ownField(source, sourceField);
