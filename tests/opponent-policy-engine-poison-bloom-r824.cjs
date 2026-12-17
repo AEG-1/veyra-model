@@ -72,6 +72,58 @@ function makeCombatant({
   return unit;
 }
 
+// The public mutation entrypoint must reach the descriptor-safe Poison
+// reader without first evaluating slotVacant through ordinary property Get.
+{
+  const target = makeCombatant({
+    id: 'poison-revoked-add-proxy', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  const revocable = Proxy.revocable(target, {});
+  revocable.revoke();
+  const error = expectPoisonReflectionFailure(revocable.proxy, 'slotVacant');
+  assert.equal(target.poisonTurns, 0,
+    'addPoison must reject a revoked target before changing its duration');
+}
+
+{
+  const target = makeCombatant({
+    id: 'poison-slot-vacant-accessor', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'slotVacant', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return false; }
+  });
+  let error;
+  try { api.effects.addPoison(target, 2); } catch (caught) { error = caught; }
+  assert.ok(error, 'an accessor-backed slotVacant field must fail closed');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'slotVacant');
+  assert.equal(error.reason, 'accessor');
+  assert.equal(getterCalls, 0, 'the slotVacant accessor must never execute');
+  assert.equal(target.poisonTurns, 0);
+}
+
+{
+  const target = makeCombatant({
+    id: 'poison-slot-vacant-proxy', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  let getCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, key, receiver) {
+      if (key === 'slotVacant') getCalls += 1;
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  api.effects.addPoison(proxy, 2);
+  assert.equal(getCalls, 0, 'slotVacant must be read by own descriptor, never through [[Get]]');
+  assert.equal(target.poisonTurns, 2);
+}
+
 function expectPoisonReflectionFailure(target, field) {
   let error;
   try {
