@@ -2511,7 +2511,7 @@ function assertActorKnownSkillsMatchInventory(actorKnownSkills, inventory, actor
 }
 
 function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillNames, required, inventoryOverride = null) {
-  const inventory = inventoryOverride ?? (context && typeof context === 'object' && !Array.isArray(context)
+  const inventory = inventoryOverride ?? (context && typeof context === 'object' && !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(context)
     ? context.actorSkillInventory : null);
   if (inventory == null) {
     if (required) {
@@ -2528,7 +2528,7 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
       mode: 'legacy_class_kit_fallback'
     };
   }
-  if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) {
+  if (!inventory || typeof inventory !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(inventory)) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_INVALID', 'actorSkillInventory must be an object');
   }
   const allowedFields = ['complete', 'evidence', 'actorId', 'decisionKey', 'skillNames'];
@@ -2557,7 +2557,7 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
       'actorSkillInventory decisionKey must exactly match the current provider decisionKey',
       { contextDecisionKey: context?.decisionKey ?? null, inventoryDecisionKey: inventory.decisionKey ?? null });
   }
-  if (!Array.isArray(inventory.skillNames)) {
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(inventory.skillNames)) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SKILLS_INVALID', 'actorSkillInventory.skillNames must be an array');
   }
   const skillNames = inventory.skillNames.map((name, index) => {
