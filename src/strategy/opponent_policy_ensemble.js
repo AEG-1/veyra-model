@@ -337,19 +337,51 @@ function validateWorldCellCandidateRows(cell, candidateCount) {
 }
 
 function normalizeWorldInventoryContract(value, label = 'worldInventory') {
-  const inventory = ownDataRecord(value, label);
-  if (typeof inventory.complete !== 'boolean') {
+  let isArray;
+  let prototype;
+  let descriptors;
+  try {
+    isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_error) {
+    throw new TypeError(label + ' descriptors must be safely readable');
+  }
+  if (!value || typeof value !== 'object' || isArray
+      || (prototype !== Object.prototype && prototype !== null)) {
+    throw new TypeError(label + ' must be a plain own-data record');
+  }
+  const completeDescriptor = descriptors.complete;
+  if (!completeDescriptor || completeDescriptor.enumerable !== true
+      || !Object.prototype.hasOwnProperty.call(completeDescriptor, 'value')) {
+    throw new TypeError(label + '.complete must be an enumerable own-data property');
+  }
+  const complete = completeDescriptor.value;
+  if (typeof complete !== 'boolean') {
     throw new TypeError(label + '.complete must be explicit');
   }
-  exactKeys(inventory, inventory.complete
+  const expectedKeys = complete
     ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256']
-    : ['complete'], label);
-  if (!inventory.complete) return { complete: false };
+    : ['complete'];
+  const ownKeys = Reflect.ownKeys(descriptors);
+  if (ownKeys.length !== expectedKeys.length
+      || ownKeys.some(key => typeof key !== 'string' || !expectedKeys.includes(key))) {
+    throw new TypeError(label + ' must contain exactly: ' + expectedKeys.join(', '));
+  }
+  const readOwnData = key => {
+    const descriptor = descriptors[key];
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    return descriptor.value;
+  };
+  if (!complete) return { complete: false };
   return {
     complete: true,
-    completenessEvidenceRef: requiredText(inventory.completenessEvidenceRef,
+    completenessEvidenceRef: requiredText(readOwnData('completenessEvidenceRef'),
       label + '.completenessEvidenceRef'),
-    completenessEvidenceSha256: requiredDigest(inventory.completenessEvidenceSha256,
+    completenessEvidenceSha256: requiredDigest(readOwnData('completenessEvidenceSha256'),
       label + '.completenessEvidenceSha256')
   };
 }
