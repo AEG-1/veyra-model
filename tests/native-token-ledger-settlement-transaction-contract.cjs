@@ -1721,12 +1721,20 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   let result = null;
   let failure = null;
   const originalIterator = Array.prototype[Symbol.iterator];
+  const originalMapHasInstance = Object.getOwnPropertyDescriptor(Map, Symbol.hasInstance);
+  const originalSetHasInstance = Object.getOwnPropertyDescriptor(Set, Symbol.hasInstance);
   roster[1] = new Proxy(originalTarget, {
     ownKeys(target) {
       ownKeysCalls += 1;
       Array.prototype[Symbol.iterator] = function () {
         throw new Error('poisoned page Array iterator must not escape snapshot');
       };
+      Object.defineProperty(Map, Symbol.hasInstance, {
+        value: () => false, configurable: true
+      });
+      Object.defineProperty(Set, Symbol.hasInstance, {
+        value: () => false, configurable: true
+      });
       return Reflect.ownKeys(target);
     }
   });
@@ -1790,6 +1798,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     failure = error;
   } finally {
     Array.prototype[Symbol.iterator] = originalIterator;
+    if (originalMapHasInstance) Object.defineProperty(Map, Symbol.hasInstance, originalMapHasInstance);
+    else delete Map[Symbol.hasInstance];
+    if (originalSetHasInstance) Object.defineProperty(Set, Symbol.hasInstance, originalSetHasInstance);
+    else delete Set[Symbol.hasInstance];
     roster[1] = originalTarget;
   }
   assert.ok(ownKeysCalls > 0,
