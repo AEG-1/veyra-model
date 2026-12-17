@@ -5451,12 +5451,75 @@ function partyApIsNonBlankString(value) {
     && PARTY_AP_REFLECT_APPLY(PARTY_AP_STRING_TRIM, value, []) !== '';
 }
 
+// Capture every descriptor primitive used by the Party AP transaction before
+// caller-owned option/recipient Proxy traps can replace shared Object/Reflect
+// methods. The transaction passes this private operation table into all staged
+// read/write/compare/rollback helpers; no post-trap global lookup can forge a
+// successful postcondition or suppress a rollback.
+function createPartyArmorPenDescriptorOps() {
+  const ObjectConstructor = Object;
+  const ReflectObject = Reflect;
+  const NumberConstructor = Number;
+  const ArrayConstructor = Array;
+  const apply = ReflectObject.apply;
+  const getOwnPropertyDescriptor = ObjectConstructor.getOwnPropertyDescriptor;
+  const defineProperty = ObjectConstructor.defineProperty;
+  const hasOwnProperty = ObjectConstructor.prototype.hasOwnProperty;
+  const isExtensible = ObjectConstructor.isExtensible;
+  const is = ObjectConstructor.is;
+  const entries = ObjectConstructor.entries;
+  const keys = ObjectConstructor.keys;
+  const arrayIsArray = ArrayConstructor.isArray;
+  const numberIsFinite = NumberConstructor.isFinite;
+  const numberIsSafeInteger = NumberConstructor.isSafeInteger;
+  const reflectDefineProperty = ReflectObject.defineProperty;
+  const reflectDeleteProperty = ReflectObject.deleteProperty;
+  return {
+    getOwnPropertyDescriptor(target, key) {
+      return apply(getOwnPropertyDescriptor, ObjectConstructor, [target, key]);
+    },
+    defineProperty(target, key, descriptor) {
+      return apply(defineProperty, ObjectConstructor, [target, key, descriptor]);
+    },
+    reflectDefineProperty(target, key, descriptor) {
+      return apply(reflectDefineProperty, ReflectObject, [target, key, descriptor]);
+    },
+    reflectDeleteProperty(target, key) {
+      return apply(reflectDeleteProperty, ReflectObject, [target, key]);
+    },
+    hasOwn(target, key) {
+      return apply(hasOwnProperty, target, [key]);
+    },
+    isExtensible(target) {
+      return apply(isExtensible, ObjectConstructor, [target]);
+    },
+    is(left, right) {
+      return apply(is, ObjectConstructor, [left, right]);
+    },
+    entries(target) {
+      return apply(entries, ObjectConstructor, [target]);
+    },
+    keys(target) {
+      return apply(keys, ObjectConstructor, [target]);
+    },
+    arrayIsArray(value) {
+      return apply(arrayIsArray, ArrayConstructor, [value]);
+    },
+    numberIsFinite(value) {
+      return apply(numberIsFinite, NumberConstructor, [value]);
+    },
+    numberIsSafeInteger(value) {
+      return apply(numberIsSafeInteger, NumberConstructor, [value]);
+    }
+  };
+}
+
 /**
  * Snapshot one party-AP destination without invoking getters or inherited
  * setters. Configurable fields can be normalized to writable own data fields;
  * non-configurable fields must already be writable.
  */
-function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
+function preparePartyArmorPenField(unit, unitId, field, defaultValue, descriptorOps) {
   let descriptor;
   try {
     descriptor = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
@@ -5539,7 +5602,7 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
   };
 }
 
-function samePartyArmorPenDescriptor(actual, expected) {
+function samePartyArmorPenDescriptor(actual, expected, descriptorOps) {
   // PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR() reports an absent property as
   // undefined, while transaction snapshots normalize absence to null.
   // Both represent the same missing descriptor; present data descriptors
@@ -5599,7 +5662,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   // ordinary property access would execute a caller-owned getter / Proxy trap
   // before the recipient batch has even been snapshotted.
   const appliedByIdSnapshot = readPartyArmorPenOwnerTurnField(
-    options, 'options', 'appliedById', null
+    options, 'options', 'appliedById', null, descriptorOps
   );
   const appliedById = appliedByIdSnapshot.value;
   if (typeof buffRate !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(buffRate) || buffRate < 0) {
@@ -5674,7 +5737,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
       const fieldEntry = fieldEntries[fieldIndex];
       const field = fieldEntry[0];
       const fallback = fieldEntry[1];
-      prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
+      prepared[field] = preparePartyArmorPenField(unit, id, field, fallback, descriptorOps);
     }
     // Validate the captured own-data values before arithmetic. Do not coerce
     // malformed client state or invoke valueOf/Symbol.toPrimitive hooks.
@@ -5804,7 +5867,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
         writeFailure = { write, reason: 'post_write_reflection_failed', cause: error };
         break;
       }
-      if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor)) {
+      if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor, descriptorOps)) {
         writeFailure = { write, reason: 'postcondition_mismatch' };
         break;
       }
@@ -5824,7 +5887,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
         writeFailure = { write, reason: 'final_post_write_reflection_failed', cause: error };
         break;
       }
-      if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor)) {
+      if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor, descriptorOps)) {
         writeFailure = { write, reason: 'final_batch_postcondition_mismatch' };
         break;
       }
@@ -5882,7 +5945,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
           }
           continue;
         }
-        if (!samePartyArmorPenDescriptor(actual, write.beforeDescriptor)
+        if (!samePartyArmorPenDescriptor(actual, write.beforeDescriptor, descriptorOps)
             && rollbackFailure === null) {
           rollbackFailure = { write, reason: 'final_restore_postcondition_mismatch' };
         }
@@ -5912,7 +5975,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   return { targets: targetIds, buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
-function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
+function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback, descriptorOps = null) {
   let descriptor;
   try {
     descriptor = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
