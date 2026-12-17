@@ -77,7 +77,8 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_FOR_EACH, right, [
       (value, key) => { rightEntries[rightEntries.length] = { key, value }; }
     ]);
-    const matched = new Array(rightEntries.length).fill(false);
+    const matched = new Array(rightEntries.length);
+    for (let index = 0; index < rightEntries.length; index += 1) matched[index] = false;
     for (let leftIndex = 0; leftIndex < leftEntries.length; leftIndex += 1) {
       const leftEntry = leftEntries[leftIndex];
       let found = false;
@@ -107,7 +108,8 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_FOR_EACH, right, [
       value => { rightValues[rightValues.length] = value; }
     ]);
-    const matched = new Array(rightValues.length).fill(false);
+    const matched = new Array(rightValues.length);
+    for (let index = 0; index < rightValues.length; index += 1) matched[index] = false;
     for (let leftIndex = 0; leftIndex < leftValues.length; leftIndex += 1) {
       let found = false;
       for (let rightIndex = 0; rightIndex < rightValues.length; rightIndex += 1) {
