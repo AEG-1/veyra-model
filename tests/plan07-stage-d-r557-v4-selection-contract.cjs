@@ -196,6 +196,7 @@ assert.equal(verifiedFinalTestProof.workflowSha, oidcRuntime.GITHUB_WORKFLOW_SHA
 assert.equal(verifiedFinalTestProof.runId, oidcRuntime.GITHUB_RUN_ID);
 assert.equal(verifiedFinalTestProof.runAttempt, oidcRuntime.GITHUB_RUN_ATTEMPT);
 const invalidFinalTestClaims = [
+  ['wrong issuer', { iss: 'https://attacker.invalid' }],
   ['wrong repository', { repository: 'attacker/veyra-model' }],
   ['wrong repository ID', { repository_id: '1' }],
   ['wrong protected ref', { ref: 'refs/heads/attacker' }],
@@ -219,6 +220,15 @@ assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
   signFixtureOidcToken(selectionClaims), 'final_test', fixtureJwks, oidcRuntime
 ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_AUDIENCE_INVALID',
 'model-selection token cannot authorize the final-test split');
+
+const tamperedFinalTestSignatureParts = signFixtureOidcToken(finalTestClaims).split('.');
+tamperedFinalTestSignatureParts[2] =
+  (tamperedFinalTestSignatureParts[2][0] === 'A' ? 'B' : 'A')
+  + tamperedFinalTestSignatureParts[2].slice(1);
+assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
+  tamperedFinalTestSignatureParts.join('.'), 'final_test', fixtureJwks, oidcRuntime
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_SIGNATURE_INVALID',
+'a final-test audience token with a tampered RS256 signature cannot authorize the holdout split');
 
 
 const tamperedSignatureParts = verifiedSelectionToken.split('.');
