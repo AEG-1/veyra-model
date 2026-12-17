@@ -248,14 +248,16 @@ function inspectStatusProcPrototype(proc, index, fields) {
     reject('prototype', 'must be inspectable');
   }
   const firstPrototype = prototype;
-  const visited = new Set([proc]);
+  const visited = new Set();
+  visited.add(proc);
   const inheritedFields = new Set();
   for (let depth = 0; prototype !== null; depth += 1) {
     if (depth >= STATUS_PROC_MAX_PROTOTYPE_DEPTH || visited.has(prototype)) {
       reject('prototype', 'chain must be finite and acyclic');
     }
     visited.add(prototype);
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(prototype, field);
@@ -332,7 +334,7 @@ function snapshotStatusProcConfig(procConfig) {
     // Engine resolution. Reuse the immutable record so private validation
     // metadata (including malformed Stun/Oathshield field markers) survives.
     if (STATUS_PROC_RECORD_SNAPSHOTS.has(proc)) {
-      snapshots.push(proc);
+      snapshots[snapshots.length] = proc;
       continue;
     }
     // Capture each relevant own descriptor once. Reflection exceptions are
@@ -354,7 +356,9 @@ function snapshotStatusProcConfig(procConfig) {
       ownDescriptors.set(field, descriptor);
       return descriptor;
     };
-    for (const field of STATUS_PROC_HEADER_FIELDS) readOwnDescriptor(field);
+    for (let headerIndex = 0; headerIndex < STATUS_PROC_HEADER_FIELDS.length; headerIndex += 1) {
+      readOwnDescriptor(STATUS_PROC_HEADER_FIELDS[headerIndex]);
+    }
     const effectDescriptor = ownDescriptors.get('effect');
     if (effectDescriptor && !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')) {
       const error = new TypeError('procConfig[' + index + '].effect must be an own data property');
@@ -378,10 +382,20 @@ function snapshotStatusProcConfig(procConfig) {
     const payloadFields = typeof effect === 'string'
       && Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, effect)
       ? STATUS_PROC_PAYLOAD_FIELDS[effect] : [];
-    for (const field of payloadFields) {
+    for (let payloadIndex = 0; payloadIndex < payloadFields.length; payloadIndex += 1) {
+      const field = payloadFields[payloadIndex];
       if (!ownDescriptors.has(field)) readOwnDescriptor(field);
     }
-    const fields = [...STATUS_PROC_HEADER_FIELDS, ...payloadFields];
+    const fields = new Array(STATUS_PROC_HEADER_FIELDS.length + payloadFields.length);
+    let fieldsCount = 0;
+    for (let headerIndex = 0; headerIndex < STATUS_PROC_HEADER_FIELDS.length; headerIndex += 1) {
+      fields[fieldsCount] = STATUS_PROC_HEADER_FIELDS[headerIndex];
+      fieldsCount += 1;
+    }
+    for (let payloadIndex = 0; payloadIndex < payloadFields.length; payloadIndex += 1) {
+      fields[fieldsCount] = payloadFields[payloadIndex];
+      fieldsCount += 1;
+    }
     // Inspect one bounded prototype snapshot for all relevant fields. Reusing
     // this result prevents repeated Proxy getPrototypeOf/descriptor traps from
     // presenting inconsistent inheritance between the discriminator/payload.
@@ -408,7 +422,8 @@ function snapshotStatusProcConfig(procConfig) {
 
     const snapshot = Object.create(null);
     const invalidStunFields = [];
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fieldsCount; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       const descriptor = ownDescriptors.get(field) ?? null;
       const manaShieldOperand = effect === 'mana_shield'
         && STATUS_PROC_PAYLOAD_FIELDS.mana_shield.includes(field);
@@ -419,7 +434,7 @@ function snapshotStatusProcConfig(procConfig) {
           if (stunOperand) {
             // Preserve the dedicated Stun/Oathshield validation code and
             // field ordering without retaining or reading inherited values.
-            invalidStunFields.push(field);
+            invalidStunFields[invalidStunFields.length] = field;
             continue;
           }
           if (manaShieldOperand) {
@@ -442,7 +457,7 @@ function snapshotStatusProcConfig(procConfig) {
       }
       if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
         if (stunOperand) {
-          invalidStunFields.push(field);
+          invalidStunFields[invalidStunFields.length] = field;
           continue;
         }
         if (manaShieldOperand) {
