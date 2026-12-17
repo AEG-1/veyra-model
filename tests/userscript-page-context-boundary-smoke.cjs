@@ -289,7 +289,6 @@ const invalidContexts = [
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
   let getterCalls = 0;
-  let getterStack = null;
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
@@ -374,6 +373,7 @@ function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
   let getterCalls = 0;
+  let getterStack = null;
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
