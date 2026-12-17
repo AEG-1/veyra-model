@@ -1647,7 +1647,8 @@ function inspectPoisonStatus(unit) {
   const poisoned = poisonedDescriptor ? poisonedDescriptor.value : undefined;
   if (turnsDescriptor && (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0)) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-      'Poison turns must be an own nonnegative integer counter');
+      'Poison turns must be an own nonnegative integer counter',
+      { field: 'poisonTurns', reason: 'invalid_value' });
   }
   if (poisonedDescriptor && typeof poisoned !== 'boolean') {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
