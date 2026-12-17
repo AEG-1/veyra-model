@@ -123,6 +123,8 @@ const poisonSynergyRiders = [
   ['Venom Rend', 'Assassin', 'poisonedTargetMaxHpDamage'],
   ['Black Sky Volley', 'Archer', 'poisonedTargetRainMultiplier'],
   ['Final Wish', 'Assassin', 'poisonedCritDamageBonus'],
+  ['Piercing Starshot', 'Archer', 'poisonedCritDamageBonus'],
+  ['Death Mark', 'Assassin', 'poisonedCritDamageBonus'],
   ['Killer Instinct', 'Assassin', 'poisonedCritDamageBonus']
 ];
 
@@ -170,20 +172,29 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
     skillName + ' must use the canonical poisoned-target rider to prefer the poisoned legal target');
 }
 
-// A crit-only Poison rider must not activate without a known positive
-// current actor crit chance. Direct poisoned-target riders remain active even
-// when crit chance is explicitly zero.
+// Crit-only Poison riders require a known effective crit path. A skill's
+// canonical critChanceBonus is part of the Engine formula, so Final Wish and
+// Piercing Starshot can exploit their Poison crit rider when base actor crit
+// chance is known zero. A missing base chance is still unresolved.
 {
   const zeroCritInput = makeInput('Killer Instinct', targetRows, 'Assassin', 0);
+  const finalWishSkillCritInput = makeInput('Final Wish', targetRows, 'Assassin', 0);
+  const piercingStarshotSkillCritInput = makeInput('Piercing Starshot', targetRows, 'Archer', 0);
   const unknownCritInput = makeInput('Final Wish', targetRows, 'Assassin', null);
   const directRiderZeroCritInput = makeInput('Venom Rend', targetRows, 'Assassin', 0);
 
   assertSelectedLegalTarget(makeR384Policy('Killer Instinct').policy, zeroCritInput,
     'candidate:0',
-    'a crit-only poisoned-target rider must not activate when current actor crit chance is zero');
+    'Killer Instinct must retain baseline when actor base crit chance is known zero and the skill adds no chance');
+  assertSelectedLegalTarget(makeR384Policy('Final Wish').policy, finalWishSkillCritInput,
+    'candidate:1',
+    'Final Wish must count its canonical +0.25 skill crit chance when actor base crit chance is zero');
+  assertSelectedLegalTarget(makeR384Policy('Piercing Starshot').policy, piercingStarshotSkillCritInput,
+    'candidate:1',
+    'Piercing Starshot must count its canonical +0.35 skill crit chance when actor base crit chance is zero');
   assertSelectedLegalTarget(makeR384Policy('Final Wish').policy, unknownCritInput,
     'candidate:0',
-    'a crit-only poisoned-target rider must not activate when current actor crit chance is unknown');
+    'a crit-only poisoned-target rider must not activate when actor base crit chance is unknown');
   assertSelectedLegalTarget(makeR384Policy('Venom Rend').policy, directRiderZeroCritInput,
     'candidate:1',
     'a direct canonical poisoned-target damage rider does not depend on critical chance');
