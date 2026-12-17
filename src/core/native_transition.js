@@ -279,7 +279,8 @@ function capturedReviveResolver({ state, action, actor, target }) {
 }
 
 function capturedSanctifiedBreachResolver({
-  state, action, actor, hypothesisScenario = null
+  state, action, actor, hypothesisScenario = null,
+  applyResourceTransitionToResolverState = false
 }) {
   const skill = getSkill('Sanctified Breach');
   if (action.skill?.kind !== 'support') {
@@ -319,9 +320,25 @@ function capturedSanctifiedBreachResolver({
     error.code = 'STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH';
     throw error;
   }
-  const recipients = state.filter(unit => String(unit.side) === String(actor.side)
+  if (typeof applyResourceTransitionToResolverState !== 'boolean') {
+    throw new TypeError('applyResourceTransitionToResolverState must be a boolean');
+  }
+  // Stage the full transition on a detached roster. Resource gain and Party
+  // AP reapplication are committed together only when every preflight passes.
+  const afterState = structuredClone(state);
+  const afterActor = byId(afterState, actor.id, 'Sanctified Breach actor');
+  let resourceEvent = null;
+  if (applyResourceTransitionToResolverState) {
+    if (!action.resourceTransition || typeof action.resourceTransition !== 'object') {
+      const error = new TypeError('Sanctified Breach requires its explicit advanced-resource transition');
+      error.code = 'STRATEGY_SANCTIFIED_BREACH_RESOURCE_TRANSITION_UNDECLARED';
+      throw error;
+    }
+    resourceEvent = applyResourceTransition(afterActor, action.resourceTransition);
+  }
+  const recipients = afterState.filter(unit => String(unit.side) === String(afterActor.side)
     && unit.alive === true && Number(unit.hp) > 0);
-  if (!recipients.some(unit => String(unit.id) === String(actor.id))) {
+  if (!recipients.some(unit => String(unit.id) === String(afterActor.id))) {
     const error = new Error('Sanctified Breach caster must be among the living party recipients');
     error.code = 'STRATEGY_SANCTIFIED_BREACH_CASTER_NOT_LIVING';
     throw error;
@@ -342,7 +359,7 @@ function capturedSanctifiedBreachResolver({
   let reapplicationRejected = false;
   try {
     applied = partyArmorPenetration(recipients, 0.10, 1, {
-      appliedById: actor.id,
+      appliedById: afterActor.id,
       hypothesisScenario
     });
   } catch (error) {
@@ -358,24 +375,38 @@ function capturedSanctifiedBreachResolver({
     }
   }
   const recipientIds = recipients.map(unit => String(unit.id));
+  const mutations = reapplicationRejected ? [] : applied.targets.map(unitId => ({
+    unitId,
+    fields: [
+      'armorPenBuff', 'partyArmorPenBuff', 'partyArmorPenTurns',
+      'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd'
+    ]
+  }));
+  if (applyResourceTransitionToResolverState) {
+    const actorMutation = mutations.find(row => row.unitId === String(afterActor.id));
+    const resourceFields = [
+      'resource', 'advancedResource', 'advanced_resource',
+      'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
+    ];
+    if (actorMutation) actorMutation.fields.push(...resourceFields);
+    else mutations.push({ unitId: String(afterActor.id), fields: resourceFields });
+  }
   return {
-    afterState: state,
+    afterState,
     uncertainty: reapplicationRejected ? [{
       code: 'STRATEGY_PARTY_AP_REAPPLICATION_REJECTED',
       policy: 'reject_reapplication',
       recipientIds
     }] : [],
-    mutations: reapplicationRejected ? [] : applied.targets.map(unitId => ({ unitId, fields: [
-      'armorPenBuff', 'partyArmorPenBuff', 'partyArmorPenTurns',
-      'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd'
-    ] })),
+    mutations,
+    resourceEvent,
     supportEffect: {
       effect: 'party_armor_penetration',
       skill: 'Sanctified Breach',
       buffRate: 0.10,
       durationFullTurns: 1,
       recipientIds,
-      appliedById: String(actor.id),
+      appliedById: String(afterActor.id),
       reapplicationPolicy: reapplicationRejected ? 'reject_reapplication' : applied.reapplicationPolicy,
       applied: !reapplicationRejected,
       expiryClock: 'recipient_owner_turn'
