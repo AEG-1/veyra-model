@@ -30,7 +30,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: veyra-r557-v4-model-selection-once
+  # Read-only checks for stacked PRs must not replace each other's pending run.
+  # Trusted main-only execution retains one global one-shot concurrency key.
+  group: ${{ github.event_name == 'pull_request' && format('veyra-r557-v4-model-selection-pr-{0}', github.event.pull_request.number) || 'veyra-r557-v4-model-selection-once' }}
   cancel-in-progress: false
 
 jobs:
