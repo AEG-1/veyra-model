@@ -216,7 +216,7 @@ function createLegalActionsProvider({
     };
     if (isRootActor && emptyRootCandidateSet === true && omitNativeEmptyMetadata !== true) {
       const decisionStateSha256 = typeof decisionContext.decisionStateSha256 === 'string'
-        ? decisionContext.decisionStateSha256 : DIGEST('r824-native-empty-state');
+        ? decisionContext.decisionStateSha256 : DIGEST('8');
       const decisionKey = 'r824-test-native-empty:' + String(currentActorId) + ':' + decisionStateSha256;
       const skillDispositionReport = declaredSkillNames.map(skillName => ({
         skillName,
@@ -276,7 +276,7 @@ const directNativeEmptyProvider = createLegalActionsProvider({
 const directNativeEmptyProvided = directNativeEmptyProvider(
   baseScenario.initialState,
   actorId,
-  { decisionStateSha256: DIGEST('r824-native-empty-state') }
+  { decisionStateSha256: DIGEST('8') }
 );
 const directNativeEmptySummary = LiveHypothesis.summarizeExplicitNativeEmptyCandidateSetForTest(
   directNativeEmptyProvided.actions._nativeDecisionMetadata,
