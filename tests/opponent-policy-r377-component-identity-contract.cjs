@@ -555,9 +555,10 @@ function compose(enginePolicy, gameManagedPolicy) {
           id: ROOT_ID,
           side: 'ally',
           position: 1,
-          // Both first-cycle responses are at most 42k base attack each.
-          // 200k preserves the complete first response cycle while allowing
-          // the slower all-game-managed control to terminalize inside 32 plies.
+          // The Engine component selects Power Slash, whose maintained multiplier is 12×;
+          // keep the largest synthetic response at 7.35k so Power Slash plus the
+          // managed Slash remain below 96k and the 200k owner survives the full
+          // first response cycle while every control still terminalizes in 32 plies.
           // One mark below threshold: the first controlled attack reaches nine,
           // and the next natural owner-start exercises the forwarded providers.
           hp: 200000,
@@ -593,13 +594,13 @@ function compose(enginePolicy, gameManagedPolicy) {
   const worlds = [
     {
       worldId: 'r824-r377-hybrid-standard',
-      scenario: scenario('r824-r377-hybrid-standard', 40000),
+      scenario: scenario('r824-r377-hybrid-standard', 7000),
       evidenceRef: 'fixture://r824/r377-hybrid/standard-response-state',
       evidenceSha256: 'a'.repeat(64)
     },
     {
       worldId: 'r824-r377-hybrid-higher-opponent-attack',
-      scenario: scenario('r824-r377-hybrid-higher-opponent-attack', 42000),
+      scenario: scenario('r824-r377-hybrid-higher-opponent-attack', 7350),
       evidenceRef: 'fixture://r824/r377-hybrid/higher-opponent-attack-state',
       evidenceSha256: 'b'.repeat(64)
     }
