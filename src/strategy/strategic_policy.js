@@ -907,20 +907,51 @@ function normalizeAction(action, expectedActorId = null) {
 }
 
 function validateResolverState(beforeRoster, afterRoster, action) {
-  normalizeRoster(afterRoster);
-  if (afterRoster.length !== beforeRoster.length) throw new TypeError(`resolver for ${action.skill.name} changed roster size`);
-  const beforeById = new Map(beforeRoster.map(unit => [String(unit.id), unit]));
-  for (const after of afterRoster) {
-    const before = beforeById.get(String(after.id));
-    if (!before) throw new TypeError(`resolver for ${action.skill.name} introduced combatant ${after.id}`);
-    if (String(before.side) !== String(after.side)) throw new TypeError(`resolver for ${action.skill.name} changed side ownership for ${after.id}`);
-    if (!MATERIAL_STATE_INTRINSICS.isFinite(after.hp) || !MATERIAL_STATE_INTRINSICS.isFinite(after.maxHP) || after.maxHP <= 0
-        || after.hp < 0 || after.hp > after.maxHP || after.alive !== (after.hp > 0)) {
-      throw new TypeError(`resolver for ${action.skill.name} returned invalid HP/alive state for ${after.id}`);
+  const safeBeforeRoster = snapshotRosterReferences(beforeRoster);
+  const safeAfterRoster = normalizeRoster(afterRoster);
+  if (safeAfterRoster.length !== safeBeforeRoster.length) {
+    throw new TypeError(`resolver for ${action.skill.name} changed roster size`);
+  }
+
+  const beforeById = new Map();
+  for (let index = 0; index < safeBeforeRoster.length; index += 1) {
+    const before = safeBeforeRoster[index];
+    const beforeId = idKey(readMaterialOwnIdentity(before, 'id'));
+    beforeById.set(beforeId, before);
+  }
+
+  for (let index = 0; index < safeAfterRoster.length; index += 1) {
+    const after = safeAfterRoster[index];
+    const afterId = idKey(readMaterialOwnIdentity(after, 'id'));
+    const before = beforeById.get(afterId);
+    if (!before) throw new TypeError(`resolver for ${action.skill.name} introduced combatant ${afterId}`);
+    const beforeSide = readMaterialOwnIdentity(before, 'side');
+    const afterSide = readMaterialOwnIdentity(after, 'side');
+    if (String(beforeSide) !== String(afterSide)) {
+      throw new TypeError(`resolver for ${action.skill.name} changed side ownership for ${afterId}`);
+    }
+
+    const hp = readMaterialOwnNumber(after, 'hp', {
+      required: true,
+      code: 'STRATEGY_MATERIAL_HP_STATE_INVALID'
+    });
+    const maxHP = readMaterialOwnNumber(after, 'maxHP', {
+      required: true,
+      positive: true,
+      code: 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+    });
+    const alive = readMaterialOwnBoolean(after, 'alive', {
+      required: true,
+      code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+    });
+    if (hp > maxHP || alive !== (hp > 0)) {
+      throw new TypeError(`resolver for ${action.skill.name} returned invalid HP/alive state for ${afterId}`);
     }
   }
-  if (beforeById.size !== afterRoster.length) throw new TypeError(`resolver for ${action.skill.name} omitted a combatant`);
-  return afterRoster;
+  if (beforeById.size !== safeAfterRoster.length) {
+    throw new TypeError(`resolver for ${action.skill.name} omitted a combatant`);
+  }
+  return safeAfterRoster;
 }
 
 function prepareDeterministicTokenTransition(roster, action) {
