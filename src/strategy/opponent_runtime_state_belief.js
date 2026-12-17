@@ -4457,9 +4457,6 @@ function projectOpponentRuntimeStateFeatures(belief) {
       if (!Array.isArray(skillRows)) {
         throw new TypeError('controlled actor skill inventory must contain an array of skills');
       }
-      if (!Array.isArray(skillRows)) {
-        throw new TypeError('controlled actor skill inventory must contain an array of skills');
-      }
       const inventoryObserved = inventory.status === 'observed_empty'
         || inventory.status === 'observed_nonempty';
       if (inventoryObserved
