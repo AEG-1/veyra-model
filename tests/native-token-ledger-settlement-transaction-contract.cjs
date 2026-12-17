@@ -259,4 +259,73 @@ function noMutationResolver({ state }) {
   }
 }
 
+// Native transition is also an exported direct bridge, so callers that
+// bypass the current-viewer catalog must receive the same integer domain as
+// the simulator and candidate provider.
+{
+  const invalidValues = [0.5, Number.MAX_SAFE_INTEGER + 1];
+  for (const field of ['cost', 'gain', 'max']) {
+    for (const value of invalidValues) {
+      const roster = makeRoster();
+      const invalidAction = action();
+      invalidAction.tokenTransition[field] = value;
+      assert.throws(() => transitionWith(noMutationResolver)(roster, invalidAction, {
+        rng: new RandomStream(740),
+        eventKey: `native-token-direct-integer-${field}-${String(value)}`
+      }), error => error instanceof TypeError
+        && error.message === `tokenTransition.${field} must be a nonnegative safe integer`,
+      `direct Native transition must reject ${field}=${String(value)}`);
+      assert.equal(roster[0].tokens, 10);
+    }
+  }
+
+  for (const value of invalidValues) {
+    const roster = makeRoster();
+    roster[0].tokens = value;
+    assert.throws(() => transitionWith(noMutationResolver)(roster, action(), {
+      rng: new RandomStream(741),
+      eventKey: `native-token-direct-actor-balance-${String(value)}`
+    }), error => error instanceof TypeError
+      && /nonnegative safe-integer tokens value/.test(error.message),
+    `direct Native transition must reject actor.tokens=${String(value)}`);
+    assert.equal(roster[0].tokens, value);
+  }
+}
+
+// Even when tokensMax already equals the action cap and receives no direct
+// write, a Proxy tokens setter may mutate it as a side effect. The bridge must
+// restore the complete original descriptor pair before reporting the failed
+// forward postcondition.
+{
+  let rawActor;
+  let setterCalls = 0;
+  const roster = makeRoster({ tokensMax: 40 });
+  const beforeTokens = Object.getOwnPropertyDescriptor(roster[0], 'tokens');
+  const beforeMax = Object.getOwnPropertyDescriptor(roster[0], 'tokensMax');
+  assert.throws(() => transitionWith(({ state }) => {
+    rawActor = state[0];
+    const proxyActor = new Proxy(rawActor, {
+      set(target, field, value) {
+        if (field === 'tokens') {
+          setterCalls += 1;
+          Reflect.set(target, 'tokens', value, target);
+          Reflect.set(target, 'tokensMax', 39, target);
+          return true;
+        }
+        return Reflect.set(target, field, value, target);
+      }
+    });
+    return { afterState: [proxyActor, state[1]], mutations: [], uncertainty: [] };
+  })(roster, action(), {
+    rng: new RandomStream(742), eventKey: 'native-token-ledger-side-effect-unchanged-max'
+  }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+    && error.field === 'tokensMax'
+    && error.reason === 'final_pair_postcondition_mismatch');
+  assert.equal(setterCalls, 1);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokens'), beforeTokens);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokensMax'), beforeMax);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokens'), beforeTokens);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokensMax'), beforeMax);
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
