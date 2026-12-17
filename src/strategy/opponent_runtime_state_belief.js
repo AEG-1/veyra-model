@@ -1696,7 +1696,7 @@ function makeUnknownAlternative(unitRef, currentProfile, engineRosterProjection)
 
 function makeConditionalLatestExchangeProfileAlternative({
   unitRef, side, slot, matchId, batchCursor, publicState,
-  currentPrivateProfile, statusObservations, exchangeObservations
+  currentPrivateProfile, statusObservations, mechanicStateObservations, exchangeObservations
 }) {
   // A cross-event "latest" profile selected by maximum log ID is not a
   // defensible carry-forward alternative when this response has cursor gaps:
@@ -1802,7 +1802,7 @@ function makeConditionalLatestExchangeProfileAlternative({
   };
   const engineRosterProjection = makeR173EngineRosterProjection({
     ref: unitRef, side, slot, publicState,
-    currentPrivateProfile: conditionalProfile, statusObservations
+    currentPrivateProfile: conditionalProfile, statusObservations, mechanicStateObservations
   });
   const selectedLogIds = [...new Set(conditionalFields.map(field =>
     exchangeFieldEvidence[field].logId))].sort((a, b) => a - b);
@@ -1835,7 +1835,7 @@ function makeConditionalLatestExchangeProfileAlternative({
 
 function makeExchangeScopedProfileAlternatives({
   unitRef, side, slot, matchId, batchCursor, publicState,
-  currentPrivateProfile, statusObservations, exchangeObservations
+  currentPrivateProfile, statusObservations, mechanicStateObservations, exchangeObservations
 }) {
   if (!isRecord(currentPrivateProfile) || !isRecord(currentPrivateProfile.channels)
       || !Array.isArray(currentPrivateProfile.missingEngineFields)
@@ -1956,7 +1956,7 @@ function makeExchangeScopedProfileAlternatives({
     };
     const projectedProfile = makeR173EngineRosterProjection({
       ref: unitRef, side, slot, publicState,
-      currentPrivateProfile: conditionalProfile, statusObservations
+      currentPrivateProfile: conditionalProfile, statusObservations, mechanicStateObservations
     });
     // A formula snapshot is not proof of the actor's current build or decision-
     // time state. Keep its profile values available for labelled scenario
@@ -2540,6 +2540,8 @@ function buildActorRuntimeState({
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
   const statusObservations = normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch);
+  const mechanicStateObservations = normalizeCurrentMechanicStateObservations(
+    unit, identity, matchId, observationBatch);
   const resourceTransitionObservations = normalizeActorResourceTransitionObservations({
     identity, matchId, observationBatch, batchCursor, rosterByKey
   });
@@ -2579,6 +2581,7 @@ function buildActorRuntimeState({
   }
   observations.sort((a, b) => a.logId - b.logId || a.role.localeCompare(b.role));
   const statusEvidenceRevision = sha256(statusObservations);
+  const mechanicStateEvidenceRevision = sha256(mechanicStateObservations);
   const exchangeStatBreakdownObservations = observations
     .filter(row => isRecord(row.combatStatBreakdown))
     .map(row => ({
@@ -2591,7 +2594,7 @@ function buildActorRuntimeState({
   const eligible = [];
   const engineRosterProjection = makeR173EngineRosterProjection({
     ref: identity.ref, side: identity.side, slot: identity.slot,
-    publicState, currentPrivateProfile, statusObservations
+    publicState, currentPrivateProfile, statusObservations, mechanicStateObservations
   });
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const evidenceRefs = observations.map(row => row.evidenceRef);
@@ -2600,7 +2603,8 @@ function buildActorRuntimeState({
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
       unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
-      publicState, currentPrivateProfile, statusObservations, exchangeObservations: observations
+      publicState, currentPrivateProfile, statusObservations, mechanicStateObservations,
+      exchangeObservations: observations
     });
     if (conditionalAlternative) {
       latentAlternatives.push(conditionalAlternative);
@@ -2608,7 +2612,8 @@ function buildActorRuntimeState({
     }
     const exchangeScopedAlternatives = makeExchangeScopedProfileAlternatives({
       unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
-      publicState, currentPrivateProfile, statusObservations, exchangeObservations: observations
+      publicState, currentPrivateProfile, statusObservations, mechanicStateObservations,
+      exchangeObservations: observations
     });
     latentAlternatives.push(...exchangeScopedAlternatives);
     for (const alternative of exchangeScopedAlternatives) {
@@ -2622,6 +2627,8 @@ function buildActorRuntimeState({
     currentPrivateProfile: currentPrivateProfile.channels,
     statusObservations,
     statusEvidenceRevision,
+    mechanicStateObservations,
+    mechanicStateEvidenceRevision,
     engineRosterProjection,
     exchangeObservations: observations.map(row => ({
       logId: row.logId,
@@ -2658,10 +2665,12 @@ function buildActorRuntimeState({
         },
     publicState,
     statusObservations,
+    mechanicStateObservations,
     effectMemberObservations,
     resourceTransitionObservations,
     resourceTransitionEvidenceRevision,
     statusEvidenceRevision,
+    mechanicStateEvidenceRevision,
     engineRosterProjection,
     currentPrivateProfile: {
       ...currentPrivateProfile,
