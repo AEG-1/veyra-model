@@ -336,7 +336,7 @@ assert.equal(features['opponent.units_with_stun'], 0);
   const malformed = {
     ...observation,
     units: observation.units.map((row, index) => index === 0
-      ? { ...row, burnDamagePenaltyActive: true, burnTurns: 0 }
+      ? { ...row, burnDamagePenaltyActive: true, burnTurns: 2, burnActionPending: true }
       : row)
   };
   assert.throws(() => buildStrategicValueFeatures(malformed),
