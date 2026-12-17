@@ -179,6 +179,60 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].resource, 0);
 }
 
+// Nested own-data snapshots must not depend on shared collection
+// iterators after a caller Proxy trap runs. A modifiers ownKeys trap can
+// replace either iterator before the detached action is rebuilt; every
+// descriptor-backed member must still reach the resolver unchanged.
+{
+  for (const poisonedKind of ['array', 'map']) {
+    const roster = makeRoster();
+    const supplied = action();
+    let resolverCalls = 0;
+    let observedDamageModifier = null;
+    const rawModifiers = { damage: { value: 2 } };
+    const originalArrayIterator = Array.prototype[Symbol.iterator];
+    const originalMapIterator = Map.prototype[Symbol.iterator];
+    supplied.modifiers = new Proxy(rawModifiers, {
+      ownKeys(target) {
+        if (poisonedKind === 'array') {
+          Array.prototype[Symbol.iterator] = function* () { return; };
+        } else {
+          Map.prototype[Symbol.iterator] = function* () { return; };
+        }
+        return Reflect.ownKeys(target);
+      }
+    });
+    const resolver = ({ state, action: detachedAction }) => {
+      resolverCalls += 1;
+      observedDamageModifier = detachedAction.modifiers.damage.value;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    let result = null;
+    let failure = null;
+    try {
+      result = transitionWith(resolver)(roster, supplied, {
+        rng: new RandomStream(poisonedKind === 'array' ? 754 : 755),
+        eventKey: 'native-nested-own-data-iterator-' + poisonedKind
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      Array.prototype[Symbol.iterator] = originalArrayIterator;
+      Map.prototype[Symbol.iterator] = originalMapIterator;
+    }
+
+    assert.equal(failure, null,
+      poisonedKind + ': a nested ownKeys trap must not interrupt descriptor-only action snapshotting');
+    assert.equal(resolverCalls, 1,
+      poisonedKind + ': the valid action must still reach its registered resolver');
+    assert.equal(observedDamageModifier, 2,
+      poisonedKind + ': nested modifiers must not be silently dropped during snapshotting');
+    assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+    assert.equal(roster[0].tokens, 10,
+      poisonedKind + ': the caller-owned roster remains unchanged');
+  }
+}
+
 // A custom resolver may not replace the bridge-owned token balance with an
 // accessor which claims to be unchanged. The validator must reject by
 // descriptor before invoking either getter or setter.

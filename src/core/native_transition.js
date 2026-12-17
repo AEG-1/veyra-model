@@ -1273,7 +1273,8 @@ function snapshotNativeTokenTransition(transition, state) {
   }
   if (isArray) return snapshotNativeActionValue(transition, 'tokenTransition', state);
   const snapshot = {};
-  for (const field of NATIVE_TOKEN_TRANSITION_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < NATIVE_TOKEN_TRANSITION_FIELDS.length; fieldIndex += 1) {
+    const field = NATIVE_TOKEN_TRANSITION_FIELDS[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(transition, field);
@@ -1392,7 +1393,8 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
 
   state.active.add(value);
   try {
-    for (const key of ownKeys) {
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
       if (array && key === 'length') continue;
       let descriptor;
       try {
@@ -1463,8 +1465,14 @@ function snapshotNativeActionData(action) {
   }
   if (ownKeys.length > 64) nativeActionInputFailure('action', 'too_many_members');
 
-  const descriptors = new Map();
-  for (const key of ownKeys) {
+  // Retain the caller's key order in an indexed descriptor table. Do not
+  // iterate a Map or a caller-produced key array after any nested Proxy trap
+  // has had an opportunity to replace shared collection iterators.
+  const descriptorRecords = new Array(ownKeys.length);
+  let tokenDescriptor = null;
+  let resourceDescriptor = null;
+  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+    const key = ownKeys[keyIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(action, key);
@@ -1472,7 +1480,9 @@ function snapshotNativeActionData(action) {
       nativeActionInputFailure('action', 'descriptor_reflection_failed', error);
     }
     if (!descriptor) nativeActionInputFailure('action', 'descriptor_missing');
-    descriptors.set(key, descriptor);
+    descriptorRecords[keyIndex] = { key, descriptor };
+    if (key === 'tokenTransition') tokenDescriptor = descriptor;
+    if (key === 'resourceTransition') resourceDescriptor = descriptor;
   }
 
   const nestedSnapshotState = {
@@ -1480,7 +1490,6 @@ function snapshotNativeActionData(action) {
     nodes: 1,
     stringUnits: 0
   };
-  const tokenDescriptor = descriptors.get('tokenTransition');
   let tokenTransition = undefined;
   if (tokenDescriptor?.enumerable) {
     if (!Object.prototype.hasOwnProperty.call(tokenDescriptor, 'value')) {
@@ -1492,7 +1501,6 @@ function snapshotNativeActionData(action) {
   // resourceTransition is another nested caller-owned record. Capture only
   // the operands consumed by the canonical Engine reducer before
   // structuredClone(), which would otherwise invoke nested getters.
-  const resourceDescriptor = descriptors.get('resourceTransition');
   let resourceTransition = undefined;
   if (resourceDescriptor?.enumerable) {
     if (!Object.prototype.hasOwnProperty.call(resourceDescriptor, 'value')) {
@@ -1508,7 +1516,8 @@ function snapshotNativeActionData(action) {
   // caller's [[Get]] trap. The validated action becomes a private ordinary
   // record before structuredClone and resolver execution.
   const snapshot = {};
-  for (const [key, descriptor] of descriptors) {
+  for (let descriptorIndex = 0; descriptorIndex < descriptorRecords.length; descriptorIndex += 1) {
+    const { key, descriptor } = descriptorRecords[descriptorIndex];
     if (key === 'tokenTransition' || key === 'riderOutcomes' || !descriptor.enumerable) continue;
     if (typeof key !== 'string') nativeActionInputFailure('action', 'symbol_member');
     if (key.length > NATIVE_ACTION_SNAPSHOT_MAX_KEY_LENGTH) {
