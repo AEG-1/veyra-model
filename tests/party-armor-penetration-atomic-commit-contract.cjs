@@ -55,8 +55,11 @@ function applyPartyGrant(units, options = {}) {
 // the first caller-controlled descriptor trap. The list is bounded by the
 // party roster, so an indexed scan preserves normalized identity semantics.
 {
-  const firstRaw = makeUnit('duplicate-recipient');
-  const secondRaw = makeUnit('duplicate-recipient');
+  const firstRaw = makeUnit('first-recipient');
+  const secondRaw = makeUnit('second-recipient');
+  // Distinct primitive types intentionally normalize to the same ID string.
+  firstRaw.id = 17;
+  secondRaw.id = '17';
   const beforeFirst = descriptors(firstRaw);
   const beforeSecond = descriptors(secondRaw);
   const originalHas = Set.prototype.has;
@@ -87,7 +90,7 @@ function applyPartyGrant(units, options = {}) {
     'the first recipient id descriptor trap must poison both Set identity methods');
   assert.ok(failure instanceof TypeError,
     'normalized duplicate recipient identity must be rejected before grant application');
-  assert.equal(failure.message, 'Duplicate party armor penetration recipient duplicate-recipient');
+  assert.equal(failure.message, 'Duplicate party armor penetration recipient 17');
   assert.deepEqual(descriptors(firstRaw), beforeFirst,
     'duplicate identity rejection must leave the first recipient descriptor set unchanged');
   assert.deepEqual(descriptors(secondRaw), beforeSecond,
