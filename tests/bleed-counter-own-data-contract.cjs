@@ -43,6 +43,126 @@ function assertBleedRejected(target, field, reason) {
   assert.equal(target.bleedTurns, 5);
 }
 
+// A true-returning no-op Proxy set trap cannot acknowledge an unapplied
+// Bleed counter write; both original descriptors must be restored.
+{
+  const target = makeTarget('bleed-noop-proxy-write', { bleedStacks: 0, bleedTurns: 0 });
+  const beforeStacks = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'bleedTurns') return true;
+      return Reflect.set(inner, key, value, inner);
+    }
+  });
+  let error;
+  try { api.effects.addBleed(proxy, 1, 2); } catch (caught) { error = caught; }
+  assert.ok(error, 'a no-op Bleed setter must fail closed');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'bleedTurns');
+  assert.equal(error.reason, 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedStacks'), beforeStacks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), beforeTurns);
+}
+
+// A later Proxy setter can mutate a counter that passed its local check.
+// The complete write set must be revalidated before addBleed() returns.
+{
+  const target = makeTarget('bleed-cross-field-proxy-side-effect', { bleedStacks: 0, bleedTurns: 0 });
+  const beforeStacks = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      const committed = Reflect.set(inner, key, value, inner);
+      if (committed && key === 'bleedTurns') Reflect.set(inner, 'bleedStacks', 0, inner);
+      return committed;
+    }
+  });
+  let error;
+  try { api.effects.addBleed(proxy, 1, 2); } catch (caught) { error = caught; }
+  assert.ok(error, 'cross-field Bleed mutation must fail the paired transition');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'bleedStacks');
+  assert.equal(error.reason, 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedStacks'), beforeStacks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), beforeTurns);
+}
+
+
+// If a later counter write fails and an earlier descriptor cannot be restored,
+// the writer must expose rollback_failure instead of masking the partial state.
+{
+  const target = makeTarget('bleed-rollback-failure', { bleedStacks: 0, bleedTurns: 0 });
+  const beforeStacks = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'bleedTurns') return false;
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      if (key === 'bleedStacks') return true;
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+  let error;
+  try { api.effects.addBleed(proxy, 1, 2); } catch (caught) { error = caught; }
+  assert.ok(error, 'an unverifiable rollback must be reported');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'bleedStacks');
+  assert.equal(error.reason, 'rollback_failure');
+  assert.equal(error.message,
+    'Bleed bleedTurns write failed and rollback of bleedStacks failed');
+  assert.equal(target.bleedStacks, 1,
+    'the deliberately failed rollback leaves a detectable changed stack value');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), beforeTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedStacks'), {
+    ...beforeStacks,
+    value: 1
+  });
+}
+
+
+// A later defineProperty rollback trap can mutate a field already restored
+// and verified. Recheck the entire original pair after all rollback traps.
+{
+  const target = makeTarget('bleed-cross-field-rollback-side-effect', {
+    bleedStacks: 0, bleedTurns: 0
+  });
+  const beforeStacks = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'bleedTurns') return false;
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      const restored = Reflect.defineProperty(inner, key, descriptor);
+      if (restored && key === 'bleedStacks') Reflect.set(inner, 'bleedTurns', 1, inner);
+      return restored;
+    }
+  });
+  let error;
+  try { api.effects.addBleed(proxy, 1, 2); } catch (caught) { error = caught; }
+  assert.ok(error, 'a rollback trap cannot corrupt a previously restored Bleed counter');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'bleedTurns');
+  assert.equal(error.reason, 'rollback_failure');
+  assert.equal(error.message,
+    'Bleed bleedTurns write failed and rollback of bleedTurns failed');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedStacks'), beforeStacks);
+  assert.equal(target.bleedTurns, 1,
+    'the cross-field rollback side effect must remain visible as a failed rollback');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), {
+    ...beforeTurns,
+    value: 1
+  });
+}
+
 {
   const target = makeTarget('bleed-own-accessor', { bleedTurns: 2 });
   let getterCalls = 0;
