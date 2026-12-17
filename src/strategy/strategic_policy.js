@@ -1064,14 +1064,22 @@ function prepareDeterministicTokenTransition(roster, action) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
   const required = ['cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'];
-  const missing = required.filter(key => !MATERIAL_STATE_INTRINSICS.objectHasOwn(transition, key));
-  if (missing.length) throw new TypeError(`action ${action.skill.name} tokenTransition missing ${missing.join(', ')}`);
+  const missing = materialArrayFilter(required,
+    key => !MATERIAL_STATE_INTRINSICS.objectHasOwn(transition, key));
+  if (missing.length) {
+    let missingFields = '';
+    for (let index = 0; index < missing.length; index += 1) {
+      missingFields += (index === 0 ? '' : ', ') + missing[index];
+    }
+    throw new TypeError(`action ${action.skill.name} tokenTransition missing ${missingFields}`);
+  }
   for (const key of ['cost', 'gain', 'max']) {
     if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(transition[key]) || transition[key] < 0) {
       throw new TypeError(`action ${action.skill.name} tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
-  if (transition.max <= 0 || !['before_action', 'after_action'].includes(transition.costPhase)
+  if (transition.max <= 0
+      || (transition.costPhase !== 'before_action' && transition.costPhase !== 'after_action')
       || transition.gainPhase !== 'after_action' || typeof transition.gainOnlyIfActorAlive !== 'boolean') {
     throw new TypeError(`action ${action.skill.name} tokenTransition phases, cap or survival policy are invalid`);
   }
@@ -1225,7 +1233,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     action: structuredClone(action),
     actor: findUnit(inputState, action.actorId, 'resolver actor'),
     target: action.targetId == null ? null : findUnit(inputState, action.targetId, 'resolver target'),
-    targetIds: action.targetIds == null ? [] : action.targetIds.map(id => idKey(id)),
+    targetIds: action.targetIds == null ? [] : materialArrayMap(action.targetIds, id => idKey(id)),
     ply
   });
   if (!output || typeof output !== 'object' || !MATERIAL_STATE_INTRINSICS.isArray(output.afterState)) {
