@@ -2560,15 +2560,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       });
     }
   }
-  for (const proc of effectiveStunOathshieldProcs) {
+  effectiveStunOathshieldProcs.forEach(proc => {
     const input = stunProcInputs.get(proc);
     const recipient = previewById.get(input.recipientId);
-    if (!recipient || recipient.side !== attackerRead.side) continue;
+    if (!recipient || recipient.side !== attackerRead.side) return;
     oathshieldOnStun(previewAttackerAfterExchange, recipient, input.oathshieldRate, 3, {
       balanceProfile: input.balanceProfile,
       maxLevel: input.maxLevel
     });
-  }
+  });
 
   if (riders.hpCostRate && attackerRead.maxHP > 0) {
     const before = Number(attackerRead.hp || 0); const after = Math.max(1, before - attackerRead.maxHP * riders.hpCostRate);
