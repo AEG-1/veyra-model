@@ -1649,11 +1649,10 @@ function makeR173EngineRosterProjection(actor) {
       sourceFieldState: row.sourceFieldState, sourcePath: row.sourcePath
     }))
   };
-  const missingStatusGroups = [
-    ...(poisonStatusMissing ? ['poisonStatus'] : []),
-    ...(bleedStatusMissing ? ['bleedStatus'] : []),
-    ...(reviveShieldMissing ? ['reviveShield'] : [])
-  ];
+  const missingStatusGroups = [];
+  if (poisonStatusMissing) missingStatusGroups.push('poisonStatus');
+  if (bleedStatusMissing) missingStatusGroups.push('bleedStatus');
+  if (reviveShieldMissing) missingStatusGroups.push('reviveShield');
   const rawMissingStatusFields = CURRENT_STATUS_FIELDS.filter(field => {
     const row = statusByField.get(field);
     return !row || row.value === null;
