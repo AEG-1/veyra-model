@@ -17,7 +17,7 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
   advanceAegisProtectionAction, advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
-const { getSkill, skillBook, classesForSkill } = __require("src/core/skill_rules.js");
+const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
 // Capture the WeakSet constructor, operations and Reflect.apply before
@@ -65,6 +65,34 @@ function nativeSnapshotIsArrayIndex(value) {
   );
 }
 
+function nativeSnapshotArrayIncludes(values, expected) {
+  if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(values)) return false;
+  for (let index = 0; index < values.length; index += 1) {
+    if (values[index] === expected) return true;
+  }
+  return false;
+}
+
+function nativeSnapshotClassesForSkill(skillName) {
+  const kits = skillBook().kits || {};
+  const classNames = Object.keys(kits);
+  const allowed = [];
+  for (let classIndex = 0; classIndex < classNames.length; classIndex += 1) {
+    const className = classNames[classIndex];
+    const skills = kits[className];
+    if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(skills)) continue;
+    let supported = false;
+    for (let skillIndex = 0; skillIndex < skills.length; skillIndex += 1) {
+      if (skills[skillIndex] === skillName) {
+        supported = true;
+        break;
+      }
+    }
+    if (supported) nativeSnapshotAppendArrayValue(allowed, className);
+  }
+  return allowed;
+}
+
 
 
 const REQUIRED_NATIVE_STAT_FIELDS = Object.freeze([
@@ -88,7 +116,7 @@ const REQUIRED_NATIVE_DEFENDER_STAT_FIELDS = Object.freeze([
  * The default `both` role preserves the older strict public contract.
  */
 function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
-  if (!['attacker', 'defender', 'both'].includes(role)) {
+  if (!nativeSnapshotArrayIncludes(['attacker', 'defender', 'both'], role)) {
     throw new TypeError(`unsupported native combatant validation role: ${role}`);
   }
   if (!unit || typeof unit !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit)) throw new TypeError(`${label} must be a combatant object`);
@@ -218,8 +246,8 @@ function capturedHealResolver({ state, action, actor, target }) {
     error.code = 'STRATEGY_HEAL_SKILL_DEFINITION_MISMATCH';
     throw error;
   }
-  const allowedClasses = classesForSkill('Heal');
-  if (!allowedClasses.includes(actor.class)) {
+  const allowedClasses = nativeSnapshotClassesForSkill('Heal');
+  if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
     const error = new Error(`Heal is not in the canonical ${actor.class} class kit`);
     error.code = 'STRATEGY_HEAL_CLASS_NOT_VALIDATED';
     error.allowedClasses = allowedClasses;
@@ -296,8 +324,8 @@ function capturedReviveResolver({ state, action, actor, target }) {
     error.code = 'STRATEGY_REVIVE_TARGET_NOT_DEAD';
     throw error;
   }
-  const allowedClasses = classesForSkill('Revive');
-  if (!allowedClasses.includes(actor.class)) {
+  const allowedClasses = nativeSnapshotClassesForSkill('Revive');
+  if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
     const error = new Error(`Revive is not in the canonical ${actor.class} class kit`);
     error.code = 'STRATEGY_REVIVE_CLASS_NOT_VALIDATED';
     error.allowedClasses = allowedClasses;
@@ -365,11 +393,11 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
   for (let kitIndex = 0; kitIndex < kitNames.length; kitIndex += 1) {
     const className = kitNames[kitIndex];
     const skills = kits[className];
-    if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(skills) && skills.includes('Sanctified Breach')) {
+    if (nativeSnapshotArrayIncludes(skills, 'Sanctified Breach')) {
       nativeSnapshotAppendArrayValue(allowedClasses, className);
     }
   }
-  if (!allowedClasses.includes(actor.class)) {
+  if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
     const error = new Error(`Sanctified Breach is not in the ${actor.class} class kit`);
     error.code = 'STRATEGY_SKILL_NOT_IN_CLASS_KIT';
     error.allowedClasses = allowedClasses;
@@ -1403,8 +1431,10 @@ function validateNativeMechanicState(roster) {
       }
       // Reject symbols before any per-key descriptor trap. The R244 producer
       // emits string-keyed JSON field states only.
-      if (sourceKeys.some(key => typeof key !== 'string')) {
-        nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+      for (let sourceKeyIndex = 0; sourceKeyIndex < sourceKeys.length; sourceKeyIndex += 1) {
+        if (typeof sourceKeys[sourceKeyIndex] !== 'string') {
+          nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+        }
       }
       // Snapshot each bounded own descriptor exactly once. Do not use
       // Object.getOwnPropertyDescriptors here: it fetches every descriptor
@@ -1439,7 +1469,10 @@ function validateNativeMechanicState(roster) {
         } else {
           // A source tag that claims a concrete zero/positive/boolean value
           // cannot be paired with an absent projected property.
-          if (['number_zero', 'number_positive', 'boolean_true', 'boolean_false'].includes(stateDescriptor.value)) {
+          if (nativeSnapshotArrayIncludes(
+            ['number_zero', 'number_positive', 'boolean_true', 'boolean_false'],
+            stateDescriptor.value
+          )) {
             nativeMechanicStateFailure(field, 'source_state_mismatch');
           }
           nativeSnapshotAppendArrayValue(uncertainty, 'native_mechanic_state_unknown:' + field);
@@ -1451,8 +1484,14 @@ function validateNativeMechanicState(roster) {
       nativeSnapshotAppendArrayValue(uncertainty, 'native_mechanic_state_unknown:' + missing[missingIndex]);
     }
 
-    const burnTupleKnown = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
-      .every(field => nativeSnapshotHasOwn(values, field));
+    const burnTupleFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+    let burnTupleKnown = true;
+    for (let burnIndex = 0; burnIndex < burnTupleFields.length; burnIndex += 1) {
+      if (!nativeSnapshotHasOwn(values, burnTupleFields[burnIndex])) {
+        burnTupleKnown = false;
+        break;
+      }
+    }
     if (burnTupleKnown) {
       const turns = values.burnTurns;
       const penaltyActive = values.burnDamagePenaltyActive;
@@ -2714,7 +2753,7 @@ function createNativeStochasticSearchRuntime({
     throw new TypeError('provide turnLifecycle or prepareActorTurn, not both');
   }
   const resolvedPrepareActorTurn = turnLifecycle ? turnLifecycle.prepareActorTurn : prepareActorTurn;
-  if (!['dynamic', 'cycle_frozen'].includes(cycleEligibility)) {
+  if (!nativeSnapshotArrayIncludes(['dynamic', 'cycle_frozen'], cycleEligibility)) {
     throw new TypeError("native interleaved runtime requires explicit cycleEligibility: 'cycle_frozen' (capture-audited 5v5) or 'dynamic' (uncertified fallback)");
   }
   const order = buildInterleavedTurnOrder(combatants, { sideOrder, positionField });
