@@ -331,4 +331,75 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   assert.equal(getterReads, 0, 'owner-turn resource-name accessor is not invoked');
 }
 
+
+// A source descriptor trap can mutate the shared page realm before the
+// resource reader finishes. Alias normalization must not dispatch through
+// Array methods or inherited numeric setters after that boundary.
+{
+  const methods = ['map', 'filter', 'some', 'find', 'push', 'includes'];
+  const originalMethods = {};
+  const calls = { map: 0, filter: 0, some: 0, find: 0, push: 0, includes: 0 };
+  for (let index = 0; index < methods.length; index += 1) {
+    const method = methods[index];
+    originalMethods[method] = Object.getOwnPropertyDescriptor(Array.prototype, method);
+  }
+  const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let setterCalls = 0;
+  let trapCalls = 0;
+  let result;
+  let failure = null;
+  const backing = { resource: 25, resourceMax: 100 };
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'sourceFieldStates') {
+        trapCalls += 1;
+        for (let index = 0; index < methods.length; index += 1) {
+          const method = methods[index];
+          Object.defineProperty(Array.prototype, method, {
+            configurable: true,
+            enumerable: false,
+            writable: true,
+            value() {
+              calls[method] += 1;
+              return Reflect.apply(originalMethods[method].value, this, arguments);
+            }
+          });
+        }
+        Object.defineProperty(Array.prototype, '0', {
+          configurable: true,
+          enumerable: false,
+          get() { return undefined; },
+          set() { setterCalls += 1; }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    result = readAdvancedResource(unit);
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < methods.length; index += 1) {
+      const method = methods[index];
+      Object.defineProperty(Array.prototype, method, originalMethods[method]);
+    }
+    if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
+    else delete Array.prototype[0];
+  }
+  assert.equal(failure, null, 'resource alias read survives a same-realm descriptor trap');
+  assert.deepEqual(result, { value: 25, max: 100, sourceKey: 'resource' });
+  assert.equal(trapCalls, 1, 'source provenance descriptor is captured once');
+  assert.deepEqual(calls, { map: 0, filter: 0, some: 0, find: 0, push: 0, includes: 0 },
+    'resource alias read must not invoke page-owned Array methods after source snapshot');
+  assert.equal(setterCalls, 0, 'resource alias scratch arrays use own numeric data properties');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
+    'exact original Array.prototype[0] descriptor is restored');
+  for (let index = 0; index < methods.length; index += 1) {
+    const method = methods[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, method), originalMethods[method],
+      method + ' descriptor is restored exactly');
+  }
+}
+
 console.log('advanced-resource alias and source-wire-type consistency guard passed');
