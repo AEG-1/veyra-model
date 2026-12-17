@@ -28,6 +28,63 @@ function makeRoster({ tokensMax = 40 } = {}) {
   ];
 }
 
+// The Native→Effects branding clone must not reconstruct either the outer
+// participants array or a nested Aegis ledger through an inherited page setter.
+// Both source arrays and records are ordinary own-data values before poisoning.
+{
+  const link = {
+    protectorId: 'clone-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  };
+  const sourceLedger = [link];
+  const participant = {
+    id: 'clone-recipient',
+    side: 'ally',
+    hp: 900,
+    maxHP: 1000,
+    alive: true,
+    aegisProtections: sourceLedger
+  };
+  const participants = [participant];
+  const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let setterCalls = 0;
+  let cloned = null;
+  let failure = null;
+  try {
+    Object.defineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      set() { setterCalls += 1; }
+    });
+    cloned = effects.cloneAegisEngineOwnedCombatants(participants);
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalArrayZeroDescriptor) {
+      Object.defineProperty(Array.prototype, '0', originalArrayZeroDescriptor);
+    } else {
+      delete Array.prototype[0];
+    }
+  }
+
+  assert.equal(failure, null,
+    'Aegis Engine snapshot cloning must survive a poisoned inherited numeric setter');
+  assert.equal(setterCalls, 0,
+    'outer participant and nested Aegis ledger slots must be created as own data properties');
+  assert.notStrictEqual(cloned, participants);
+  assert.notStrictEqual(cloned[0], participant);
+  assert.notStrictEqual(cloned[0].aegisProtections, sourceLedger);
+  assert.notStrictEqual(cloned[0].aegisProtections[0], link);
+  assert.deepEqual(cloned[0].aegisProtections, [link],
+    'nested Aegis link fields and source provenance remain unchanged');
+  assert.strictEqual(effects.validateAegisProtectionState(cloned[0]), cloned[0].aegisProtections,
+    'the cloned ledger is valid and branded for the detached Engine preview');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
+    'restore the exact original inherited numeric-index descriptor');
+}
+
 function action() {
   return {
     actorId: 'token-ledger-owner',
@@ -94,10 +151,7 @@ function noMutationResolver({ state }) {
   roster[0] = hostileCombatant;
   const resolver = ({ state }) => {
     resolverCalls += 1;
-    // The resolver returns its unchanged working roster. Avoid an ambient
-    // Array#slice here so the inherited numeric-setter assertion isolates
-    // the Engine's post-snapshot scratch arrays rather than test code.
-    return { afterState: state, mutations: [], uncertainty: [] };
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
   };
   let failure = null;
   try {
