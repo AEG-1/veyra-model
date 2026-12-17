@@ -296,6 +296,16 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
   }
   assert.equal(poisonCalls, 0,
     'host page/match validation and diagnostics do not dispatch any page-mutated intrinsic after module initialization');
+  assert.equal(response?.ok, true);
+  assert.equal(fetchCalls, 1,
+    'captured URL and query operations preserve one valid same-origin GET');
+  assert.equal(fetchUrl, requestUrl.href);
+  assert.equal(fetchMethod, 'GET');
+  assert.equal(hostStartResult, false,
+    'captured descriptor/prototype operations reject inherited match identity without throwing');
+  assert.equal(hostStatus?.lastError?.code, 'VEYRA_BROWSER_MATCH_ID_INVALID');
+  assert.equal(hostStatus?.requestSent, false,
+    'inherited match identity rejection does not dispatch an action or state read');
 }
 
 async function main() {
