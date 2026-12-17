@@ -2686,7 +2686,7 @@ async function main() {
       setTimeoutImpl: timerFn,
       clearTimeoutImpl: clearTimer,
       onResult: result => terminalResults.push(result),
-      onError: (error, phase, name, message) => terminalErrors.push({ error, phase, name, message })
+      onError: error => terminalErrors.push(error)
     });
 
     assert.equal(terminalHost.startUnattendedMatchmaking(), true,
@@ -2707,12 +2707,9 @@ async function main() {
     assert.equal(engineInputCalls, 0,
       'the terminal payload is not sent through Engine input construction');
     assert.equal(terminalErrors.length, 0,
-      'terminal stop must not report expected cancellation errors: ' + JSON.stringify(terminalErrors));
+      'terminal stop must not report expected cancellation errors');
     assert.equal(terminalResults.length, 1,
-      'terminal result callback must publish exactly once; lastResult='
-        + JSON.stringify(terminalHost.getStatus().lastResult)
-        + '; stateReadCalls=' + stateReadCalls
-        + '; terminalErrors=' + JSON.stringify(terminalErrors));
+      'terminal result callback must publish exactly once');
     assert.equal(terminalResults[0].status, 'not_ready');
     assert.deepEqual(terminalResults[0].eligibilityReasons, ['match_ended']);
     assert.deepEqual(terminalResults[0].terminalOutcome, {
