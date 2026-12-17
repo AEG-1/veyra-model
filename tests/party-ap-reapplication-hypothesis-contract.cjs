@@ -22,10 +22,21 @@ const sourceCursor = {
 
 function makeUnit(id, side, options = {}) {
   const party = options.partyArmorPenBuff ?? 0;
+  const turns = options.partyArmorPenTurns ?? 0;
+  const applierId = options.partyArmorPenApplierId ?? null;
+  const skip = options.partyArmorPenSkipNextOwnerEnd ?? false;
+  const armorPen = options.armorPenBuff ?? party;
   return {
     id,
     side,
-    class: side === 'ally' ? 'Cleric' : 'Warrior',
+    class: side === 'ally' ? 'Paladin' : 'Warrior',
+    sourceFieldStates: {
+      armorPenBuff: armorPen === 0 ? 'number_zero' : 'number_positive',
+      partyArmorPenBuff: party === 0 ? 'number_zero' : 'number_positive',
+      partyArmorPenTurns: turns === 0 ? 'number_zero' : 'number_positive',
+      partyArmorPenApplierId: applierId === null ? 'null' : 'nonempty_string',
+      partyArmorPenSkipNextOwnerEnd: skip ? 'boolean_true' : 'boolean_false'
+    },
     position: Number(id.slice(-1)),
     alive: true,
     hp: 100,
@@ -35,11 +46,11 @@ function makeUnit(id, side, options = {}) {
     resourceMax: 100,
     tokens: options.tokens ?? 0,
     tokensMax: options.tokensMax ?? 100,
-    armorPenBuff: options.armorPenBuff ?? party,
+    armorPenBuff: armorPen,
     partyArmorPenBuff: party,
-    partyArmorPenTurns: options.partyArmorPenTurns ?? 0,
-    partyArmorPenApplierId: options.partyArmorPenApplierId ?? null,
-    partyArmorPenSkipNextOwnerEnd: options.partyArmorPenSkipNextOwnerEnd ?? false,
+    partyArmorPenTurns: turns,
+    partyArmorPenApplierId: applierId,
+    partyArmorPenSkipNextOwnerEnd: skip,
     poisonTurns: 0,
     bleedStacks: 0,
     bleedTurns: 0,
