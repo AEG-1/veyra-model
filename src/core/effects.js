@@ -1100,21 +1100,7 @@ function applyAegisProtection(recipient, protector, options = {}) {
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
-  const sourceUnits = units || [];
-  const unitList = [];
-  if (Array.isArray(sourceUnits)) {
-    // Native may call this after a caller Proxy has replaced the page's
-    // Array.prototype[Symbol.iterator]. Arrays are internalized by index so
-    // action-clock advancement does not consume that page-owned iterator.
-    for (let unitIndex = 0; unitIndex < sourceUnits.length; unitIndex += 1) {
-      unitList[unitIndex] = sourceUnits[unitIndex];
-    }
-  } else {
-    const materializedUnits = Array.from(sourceUnits);
-    for (let unitIndex = 0; unitIndex < materializedUnits.length; unitIndex += 1) {
-      unitList[unitIndex] = materializedUnits[unitIndex];
-    }
-  }
+  const unitList = Array.from(units || []);
   const protectorKey = (typeof protectorId === 'string'
       || (typeof protectorId === 'number' && Number.isFinite(protectorId))
       || typeof protectorId === 'bigint')
@@ -6795,7 +6781,23 @@ function advanceApplierAction(units, applierId, {
   if (typeof advanceAegis !== 'boolean') {
     throw new TypeError('advanceAegis must be boolean');
   }
-  const unitList = Array.from(units || []);
+  const sourceUnits = units || [];
+  const unitList = [];
+  if (Array.isArray(sourceUnits)) {
+    // Native may call this after a caller Proxy has replaced the page's
+    // Array.prototype[Symbol.iterator]. Copy array inputs by index so action
+    // clock advancement does not consume that page-owned iterator.
+    for (let unitIndex = 0; unitIndex < sourceUnits.length; unitIndex += 1) {
+      unitList[unitIndex] = sourceUnits[unitIndex];
+    }
+  } else {
+    // Preserve the helper's existing iterable/array-like fallback for callers
+    // outside the Native array-backed transition path.
+    const materializedUnits = Array.from(sourceUnits);
+    for (let unitIndex = 0; unitIndex < materializedUnits.length; unitIndex += 1) {
+      unitList[unitIndex] = materializedUnits[unitIndex];
+    }
+  }
   const expired = [];
   const plans = [];
   const applierKey = String(applierId);
