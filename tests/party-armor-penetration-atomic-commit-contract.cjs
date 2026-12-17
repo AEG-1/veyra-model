@@ -191,4 +191,108 @@ function applyPartyGrant(units) {
   });
 }
 
-console.log('Party armor penetration atomic commit contract passed: positive control, no-op write rollback, cross-recipient rollback, and rollback-trap integrity verified.');
+// Pre-grant state is validated as primitive data before any arithmetic.
+// Own data descriptors may still hold hostile objects or malformed strings;
+// neither is a valid inactive zero/default ledger entry.
+{
+  function makeCoercionProbe() {
+    let calls = 0;
+    const value = {
+      [Symbol.toPrimitive](hint) {
+        calls += 1;
+        return hint === 'string' ? 'applier' : 0;
+      },
+      valueOf() {
+        calls += 1;
+        return 0;
+      },
+      toString() {
+        calls += 1;
+        return 'applier';
+      }
+    };
+    return { value, get calls() { return calls; } };
+  }
+
+  const invalidFields = [
+    ['partyArmorPenTurns', 'not-a-number'],
+    ['partyArmorPenTurns', '0'],
+    ['partyArmorPenTurns', Number.MAX_SAFE_INTEGER + 1],
+    ['partyArmorPenTurns', -1],
+    ['partyArmorPenBuff', 'not-a-number'],
+    ['partyArmorPenBuff', '0'],
+    ['partyArmorPenBuff', -0.01],
+    ['armorPenBuff', 'not-a-number'],
+    ['armorPenBuff', '0'],
+    ['partyArmorPenApplierId', ''],
+    ['partyArmorPenSkipNextOwnerEnd', 'false']
+  ];
+
+  for (const [field, invalidValue] of invalidFields) {
+    const first = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    recipient[field] = invalidValue;
+    const beforeFirst = descriptors(first);
+    const beforeRecipient = descriptors(recipient);
+
+    assert.throws(() => applyPartyGrant([first, recipient]), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && error.field === field
+        && error.reason === 'invalid_value',
+    field + ' malformed primitive values must be rejected before any recipient write');
+    assert.deepEqual(descriptors(first), beforeFirst,
+      field + ': an earlier valid recipient must remain byte-for-byte descriptor-identical');
+    assert.deepEqual(descriptors(recipient), beforeRecipient,
+      field + ': the invalid recipient descriptor set must remain unchanged');
+  }
+
+  // Objects with a valueOf/Symbol.toPrimitive hook are not numeric ledger
+  // values. The grant must reject them without running any coercion hook.
+  for (const field of [
+    'partyArmorPenTurns',
+    'partyArmorPenBuff',
+    'armorPenBuff',
+    'partyArmorPenApplierId',
+    'partyArmorPenSkipNextOwnerEnd'
+  ]) {
+    const first = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    const probe = makeCoercionProbe();
+    recipient[field] = probe.value;
+    const beforeFirst = descriptors(first);
+    const beforeRecipient = descriptors(recipient);
+
+    assert.throws(() => applyPartyGrant([first, recipient]), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && error.field === field
+        && error.reason === 'invalid_value',
+    field + ' object value must be rejected by primitive type checks');
+    assert.equal(probe.calls, 0,
+      field + ': validation must not invoke Symbol.toPrimitive/valueOf/toString');
+    assert.deepEqual(descriptors(first), beforeFirst,
+      field + ': invalid later recipient must not mutate the earlier recipient');
+    assert.deepEqual(descriptors(recipient), beforeRecipient,
+      field + ': rejected object state must preserve the complete original descriptor set');
+  }
+
+  // Applied-by identity is also validated before String() is allowed to run.
+  {
+    const first = makeUnit('applier');
+    const second = makeUnit('recipient');
+    const probe = makeCoercionProbe();
+    const beforeFirst = descriptors(first);
+    const beforeSecond = descriptors(second);
+    assert.throws(() => effects.partyArmorPenetration(
+      [first, second], 0.10, 1, { appliedById: probe.value }
+    ), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && error.field === 'appliedById'
+        && error.reason === 'invalid_value');
+    assert.equal(probe.calls, 0,
+      'invalid appliedById must be rejected without invoking user coercion hooks');
+    assert.deepEqual(descriptors(first), beforeFirst);
+    assert.deepEqual(descriptors(second), beforeSecond);
+  }
+}
+
+console.log('Party armor penetration atomic commit contract passed: positive control, hostile/malformed input rejection, no-op write rollback, cross-recipient rollback, and rollback-trap integrity verified.');
