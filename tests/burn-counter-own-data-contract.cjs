@@ -1047,4 +1047,41 @@ console.log('Burn own-data contract passed: safe durations, application, owner-t
   assert.deepEqual(snapshotBurnDescriptors(raw), before);
 }
 
+// An extensible Engine-owned target may not be wrapped in a Proxy that
+// lies about its prototype to hide an inherited active vacancy marker. The
+// exact Engine-owned identity does not transfer through the wrapper.
+{
+  const raw = makeTarget('burn-proxy-reported-null-prototype');
+  delete raw.slotVacant;
+  const originalPrototype = Object.getPrototypeOf(raw);
+  const inheritedPrototype = Object.create(originalPrototype);
+  Object.defineProperty(inheritedPrototype, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(raw, inheritedPrototype);
+  const before = snapshotBurnDescriptors(raw);
+  let getPrototypeOfCalls = 0;
+  const proxy = new Proxy(raw, {
+    getPrototypeOf() {
+      getPrototypeOfCalls += 1;
+      return null;
+    }
+  });
+  let failure;
+  try {
+    effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'STRATEGY_BURN_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'slotVacant');
+  assert.equal(failure?.reason, 'untrusted_missing_own_data');
+  assert.equal(getPrototypeOfCalls, 0,
+    'an unbranded Proxy cannot supply prototype evidence for missing slotVacant');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'a rejected prototype-hiding Proxy leaves the Burn tuple unchanged');
+  assert.equal(Object.getPrototypeOf(raw), inheritedPrototype,
+    'the fixture retains its exact inherited vacancy source');
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
