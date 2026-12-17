@@ -1898,6 +1898,7 @@ exerciseUserscriptUpgradeAfterNavigationUsesFreshRealm();
 function evaluateAdapterWithPoisonedPageIterator(sourcePath, dependencyMap, label) {
   const context = vm.createContext({
     module: { exports: {} },
+    structuredClone,
     __require(moduleId) {
       return dependencyMap[moduleId] || {};
     }
