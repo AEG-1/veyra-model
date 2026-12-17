@@ -1715,6 +1715,11 @@ function buildGameClientNativeEngineInput({
         id: nativeId,
         side,
         alive: unit.alive,
+        // Each R244 row comes from an explicit own entry in players_by_num:
+        // this bridge emits real combatants, not empty initiative positions.
+        // Keep the vacancy disposition explicit for Native consumers without
+        // pretending the page supplied a separate slotVacant source field.
+        slotVacant: false,
         // The Engine's effects array is its simulator-owned modifier/clock ledger.
         // Client roster effects remain in the normalized observation projection;
         // their ownership and expiry semantics are not mapped into this contract.
