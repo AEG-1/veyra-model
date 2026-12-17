@@ -1540,6 +1540,61 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), arrayIsArrayDescriptor);
 }
 
+// A valid roster Proxy may replace the page Array.isArray during descriptor
+// preflight and then return the original descriptor. The provider must carry
+// the captured Native intrinsic through the post-clone class-kit check and
+// still admit the same synthetic candidate set.
+{
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const arrayIsArrayDescriptor = nativeGetOwn(Array, 'isArray');
+  let descriptorTrapCalls = 0;
+  let hostileCalls = 0;
+  let poisoned = false;
+  const proxiedActor = new Proxy(fixture.roster[0], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tokens') {
+        descriptorTrapCalls += 1;
+        if (!poisoned) {
+          poisoned = true;
+          nativeDefine(Array, 'isArray', {
+            ...arrayIsArrayDescriptor,
+            value() {
+              hostileCalls += 1;
+              throw new Error('page-replaced Array.isArray must not run after a roster descriptor trap');
+            }
+          });
+        }
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  fixture.roster[0] = proxiedActor;
+  let actions;
+  try {
+    actions = makeProvider({
+      ...fixture,
+      roster: fixture.roster,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    });
+  } finally {
+    nativeDefine(Array, 'isArray', arrayIsArrayDescriptor);
+  }
+  assert.equal(poisoned, true,
+    'the valid roster descriptor Proxy must replace Array.isArray during preflight');
+  assert.ok(descriptorTrapCalls > 0,
+    'the Native token-ledger descriptor preflight must inspect the proxied actor');
+  assert.equal(hostileCalls, 0,
+    'post-clone class-kit admission must use the Array.isArray captured by Native');
+  assert.equal(actions.length, 1,
+    'a valid roster retains its original single Slash candidate after the hostile descriptor trap');
+  assert.deepEqual(nativeGetOwn(Array, 'isArray'), arrayIsArrayDescriptor,
+    'the page intrinsic descriptor is restored after the regression');
+}
+
 // Token balance/cap descriptors must be validated before structuredClone,
 // which otherwise invokes enumerable own getters and turns their return values
 // into ordinary data properties. Missing values remain missing; no defaults
