@@ -19,6 +19,20 @@ function createGameClientSet(values) {
   return result;
 }
 
+function createGameClientObjectFromEntries(entries) {
+  // Object.fromEntries consumes its input through the iterable protocol. These
+  // entries are adapter-owned arrays, but the browser may have poisoned the
+  // page Array iterator before this lazy module is first required.
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    Object.defineProperty(result, entry[0], {
+      value: entry[1], enumerable: true, writable: true, configurable: true
+    });
+  }
+  return result;
+}
+
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
  * Solo PvP Match client. This maps client-visible state, not server-authenticated
@@ -307,7 +321,7 @@ function sourceAliveFlagState(source, field) {
 }
 
 function observeEffectMemberFields(effect, sourceValues = effect) {
-  const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
+  const sourceFieldStates = createGameClientObjectFromEntries(EFFECT_SOURCE_FIELDS.map(field => [
     field, classifySourceFieldState(sourceValues, field)
   ]));
   const known = createGameClientSet(EFFECT_SOURCE_FIELDS);
@@ -918,7 +932,7 @@ function normalizeClientUnitMap(rawMap, side) {
     // projection, but every Native status input is captured exactly once here.
     // The WeakMap sidecar below preserves each descriptor-derived value and
     // knownness for the Native consumer without a second raw-row read.
-    const nativeStatusSourceFields = Object.fromEntries(
+    const nativeStatusSourceFields = createGameClientObjectFromEntries(
       NATIVE_STATUS_SOURCE_FIELDS.map(field => [
         field, inspectOwnStatusSourceField(raw, field, rowPath)
       ]));
@@ -1049,7 +1063,7 @@ function normalizeClientUnitMap(rawMap, side) {
     R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
     R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
     R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
-      Object.fromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+      createGameClientObjectFromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
         field, Object.freeze({ ...nativeStatusSourceFields[field] })
       ]))));
     units.push(normalizedUnit);
@@ -1717,10 +1731,10 @@ function buildGameClientNativeEngineInput({
       // source-state proof from the value copied into the Native roster.
       const reviveShieldAmountSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldAmount');
       const reviveShieldTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldTurns');
-      const mechanicStateSources = Object.fromEntries(
+      const mechanicStateSources = createGameClientObjectFromEntries(
         ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
           .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
-      const tauntStateSources = Object.fromEntries(
+      const tauntStateSources = createGameClientObjectFromEntries(
         ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
           .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
       // role is outside this row's consumed source set when the
@@ -1728,18 +1742,20 @@ function buildGameClientNativeEngineInput({
       // its descriptor or value as diagnostic metadata either.
       const unitObservedFields = unit.advancedClassName != null
           && String(unit.advancedClassName).trim() !== ''
-        ? observedFields.filter(([rawField]) => rawField !== 'role')
+        ? observedFields.filter(observedField => observedField[0] !== 'role')
         : observedFields;
-      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => {
-        const state = readNormalizedR244NativeEngineSourceFieldState(unit, rawField);
-        if (state === 'uninspectable' || state === 'not_consumed') {
-          fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
-            'native source field has no matching R244 descriptor snapshot', {
-              field: rawField, slot, side
-            });
-        }
-        return [rawField, state];
-      }));
+      const sourceFieldStates = createGameClientObjectFromEntries(
+        unitObservedFields.map(observedField => {
+          const rawField = observedField[0];
+          const state = readNormalizedR244NativeEngineSourceFieldState(unit, rawField);
+          if (state === 'uninspectable' || state === 'not_consumed') {
+            fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
+              'native source field has no matching R244 descriptor snapshot', {
+                field: rawField, slot, side
+              });
+          }
+          return [rawField, state];
+        }));
       sourceFieldStates.poisonTurns = poisonTurnsSource.state;
       sourceFieldStates.poisoned = poisonedSource.state;
       sourceFieldStates.bleedStacks = bleedStacksSource.state;
