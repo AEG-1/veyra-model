@@ -2471,6 +2471,55 @@ try {
     'normalizing the world-inventory envelope must not invoke caller-owned getters');
   assert.equal(invocation, providerInvocationsBeforeInvalidInventory,
     'invalid inventory descriptors must fail before any rollout work starts');
+
+  let inheritedCompleteGetterCalls = 0;
+  const originalCompletePrototypeDescriptor =
+    Object.getOwnPropertyDescriptor(Object.prototype, 'complete');
+  const proxyWorldInventory = new Proxy({}, {
+    ownKeys() {
+      Object.defineProperty(Object.prototype, 'complete', {
+        configurable: true,
+        get() {
+          inheritedCompleteGetterCalls += 1;
+          return false;
+        }
+      });
+      return ['unexpected'];
+    },
+    getOwnPropertyDescriptor(_target, key) {
+      return key === 'unexpected'
+        ? { configurable: true, enumerable: true, writable: true, value: 'ignored' }
+        : undefined;
+    }
+  });
+  const providerInvocationsBeforeProxyInventory = invocation;
+  try {
+    assert.throws(() => Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+      worlds,
+      opponentPolicies: policies,
+      legalActionsProvider: testLegalActionsProvider,
+      verifiedRootLegalActions: rootActions,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: proxyWorldInventory,
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 8,
+      maxCandidates: 2,
+      maxCells: 4
+    }), /worldInventory.complete must be an enumerable own-data property/);
+  } finally {
+    if (originalCompletePrototypeDescriptor) {
+      Object.defineProperty(Object.prototype, 'complete', originalCompletePrototypeDescriptor);
+    } else {
+      delete Object.prototype.complete;
+    }
+  }
+  assert.equal(inheritedCompleteGetterCalls, 0,
+    'a Proxy trap that poisons Object.prototype must not turn descriptor lookup into an inherited getter read');
+  assert.equal(invocation, providerInvocationsBeforeProxyInventory,
+    'Proxy-poisoned inventory input must fail before any rollout work starts');
   assert.equal(bindingEnvelope.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
   assert.equal(bindingEnvelope.receipt.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
   assert.equal(bindingEnvelope.receipt.worldInventorySha256,
