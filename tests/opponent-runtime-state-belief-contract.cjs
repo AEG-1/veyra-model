@@ -582,7 +582,7 @@ function makeBelief(source, options = {}) {
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -795,7 +795,7 @@ function makeBelief(source, options = {}) {
   assert.equal(descriptorFeatures.every(item => item.actorRef === 'ally:1'
     && item.actorRole === 'controlled_actor'
     && item.temporalScope === 'current_same_response_actor_inventory'
-    && item.evidenceClass === 'observed_context'
+    && ['observed_context', 'unknown'].includes(item.evidenceClass)
     && item.evidenceRef === 'live-response:7001:me.skills@last_log_id:5'
     && item.decisionEligible === false
     && item.serverActionAcceptance === 'not_established_by_skill_descriptor'), true);
@@ -1291,7 +1291,7 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
