@@ -230,4 +230,33 @@ function noMutationResolver({ state }) {
     'the failed detached transition never mutates the original caller roster');
 }
 
+// Resolver-owned token ledgers are immutable by descriptor as well as value.
+// These changes keep the same enumerable key and numeric value, so an
+// Object.keys()/value-only mutation audit would silently accept them.
+{
+  for (const [unitIndex, field, patch] of [
+    [0, 'tokens', { configurable: false }],
+    [1, 'tokensMax', { writable: false }]
+  ]) {
+    const roster = makeRoster();
+    const unitId = roster[unitIndex].id;
+    assert.throws(() => transitionWith(({ state }) => {
+      const before = Object.getOwnPropertyDescriptor(state[unitIndex], field);
+      Object.defineProperty(state[unitIndex], field, { ...before, ...patch });
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    })(roster, action(), {
+      rng: new RandomStream(736 + unitIndex),
+      eventKey: `native-token-ledger-descriptor-change-${field}`
+    }), error => error?.code === 'STRATEGY_RESOLVER_TOKEN_MUTATION'
+      && error.unitId === unitId
+      && error.field === 'tokens'
+      && error.reason === 'descriptor_changed',
+    `resolver descriptor changes to ${unitId}.${field} must be rejected`);
+    assert.equal(Object.getOwnPropertyDescriptor(roster[unitIndex], field).writable, true,
+      'the detached resolver state must not alter the caller roster descriptor');
+    assert.equal(Object.getOwnPropertyDescriptor(roster[unitIndex], field).configurable, true,
+      'the detached resolver state must not alter the caller roster configurability');
+  }
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');

@@ -402,6 +402,16 @@ function sameTokenLedgerDescriptor(actual, expected) {
   return true;
 }
 
+function sameTokenLedgerDescriptorFlags(actual, expected) {
+  if (actual == null || expected == null) return actual === expected;
+  for (const key of ['writable', 'enumerable', 'configurable']) {
+    if (!Object.prototype.hasOwnProperty.call(actual, key)
+        || !Object.prototype.hasOwnProperty.call(expected, key)
+        || !Object.is(actual[key], expected[key])) return false;
+  }
+  return true;
+}
+
 function resourceSignature(unit, label) {
   const state = readAdvancedResource(unit);
   return { value: state.value, max: state.max };
@@ -508,6 +518,18 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     tokenLedgerSnapshotsById.set(id, {
       beforeTokens, afterTokens, beforeTokensMax, afterTokensMax
     });
+    // A resolver must preserve the complete token-ledger descriptors, not
+    // merely their enumerable values. In particular, changing a teammate's
+    // tokensMax to non-writable/non-configurable can evade Object.keys() and
+    // make a later Engine transition unable to restore the original ledger.
+    if (!sameTokenLedgerDescriptorFlags(afterTokens, beforeTokens)
+        || !sameTokenLedgerDescriptor(afterTokensMax, beforeTokensMax)) {
+      const error = tokenLedgerError(
+        'STRATEGY_RESOLVER_TOKEN_MUTATION', 'tokens', 'descriptor_changed'
+      );
+      error.unitId = id;
+      throw error;
+    }
     if (typeof afterTokens.value !== 'number' || !Number.isFinite(afterTokens.value)
         || afterTokens.value < 0 || !Object.is(afterTokens.value, beforeTokens.value)) {
       const error = new Error(`resolver for ${action.skill.name} changed or invalidated token balance for ${id}`);
