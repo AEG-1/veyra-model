@@ -360,6 +360,27 @@ function assertFinalTestUnlockRejects(manifest, label) {
     'a resealed source-root registry cannot substitute a cluster outside the calibration split');
 }
 
+// Duplicate source-root cluster IDs and identities are rejected even when
+// the source registry digest and both outer receipt digests are recomputed.
+for (const duplicateField of ['clusterId', 'sourceRootIdentitySha256']) {
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.sourceRootRegistry[1][duplicateField] = tampered.sourceRootRegistry[0][duplicateField];
+  tampered.sourceRootRegistrySha256 = Stack.Learning.digest(tampered.sourceRootRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'a resealed source-root registry cannot repeat ' + duplicateField);
+}
+
+// Re-sealing the whole calibration receipt cannot authorize duplicate cell keys.
+{
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.cells[1].cellKey = tampered.cells[0].cellKey;
+  tampered.populationRootReceiptRegistry = flattenFixturePopulationRegistry(tampered.cells);
+  tampered.populationRootReceiptRegistrySha256 =
+    Stack.Learning.digest(tampered.populationRootReceiptRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'a resealed calibration manifest cannot repeat a population cell key');
+}
+
 // Recompute the flattened population registry and its digest after changing a
 // cell root. The cell must still contain exactly the source-root registry set.
 {
