@@ -374,7 +374,9 @@ function snapshotStatusProcConfig(procConfig) {
       ownDescriptors.set(field, descriptor);
       return descriptor;
     };
-    for (const field of STATUS_PROC_HEADER_FIELDS) readOwnDescriptor(field);
+    for (let fieldIndex = 0; fieldIndex < STATUS_PROC_HEADER_FIELDS.length; fieldIndex += 1) {
+      readOwnDescriptor(STATUS_PROC_HEADER_FIELDS[fieldIndex]);
+    }
     const effectDescriptor = ownDescriptors.get('effect');
     if (effectDescriptor && !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')) {
       const error = new TypeError('procConfig[' + index + '].effect must be an own data property');
@@ -398,15 +400,22 @@ function snapshotStatusProcConfig(procConfig) {
     const payloadFields = typeof effect === 'string'
       && Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, effect)
       ? STATUS_PROC_PAYLOAD_FIELDS[effect] : [];
-    for (const field of payloadFields) {
+    for (let fieldIndex = 0; fieldIndex < payloadFields.length; fieldIndex += 1) {
+      const field = payloadFields[fieldIndex];
       if (!ownDescriptors.has(field)) readOwnDescriptor(field);
     }
-    const fields = [...STATUS_PROC_HEADER_FIELDS, ...payloadFields];
+    const fields = [];
+    for (let fieldIndex = 0; fieldIndex < STATUS_PROC_HEADER_FIELDS.length; fieldIndex += 1) {
+      fields[fields.length] = STATUS_PROC_HEADER_FIELDS[fieldIndex];
+    }
+    for (let fieldIndex = 0; fieldIndex < payloadFields.length; fieldIndex += 1) {
+      fields[fields.length] = payloadFields[fieldIndex];
+    }
     // Inspect one bounded prototype snapshot for all relevant fields. Reusing
     // this result prevents repeated Proxy getPrototypeOf/descriptor traps from
     // presenting inconsistent inheritance between the discriminator/payload.
     const prototypeInfo = inspectStatusProcPrototype(proc, index, fields);
-    if (!effectDescriptor && prototypeInfo.inheritedFields.has('effect')) {
+    if (!effectDescriptor && engineSetHas(prototypeInfo.inheritedFields, 'effect')) {
       const error = new TypeError('procConfig[' + index + '].effect must not be inherited');
       error.code = 'STRATEGY_PROC_CONFIG_INVALID';
       error.index = index;
@@ -428,14 +437,15 @@ function snapshotStatusProcConfig(procConfig) {
 
     const snapshot = Object.create(null);
     const invalidStunFields = [];
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       const descriptor = ownDescriptors.get(field) ?? null;
       const manaShieldOperand = effect === 'mana_shield'
         && STATUS_PROC_PAYLOAD_FIELDS.mana_shield.includes(field);
       const stunOperand = effect === 'stun'
         && STATUS_PROC_PAYLOAD_FIELDS.stun.includes(field);
       if (!descriptor) {
-        if (prototypeInfo.inheritedFields.has(field)) {
+        if (engineSetHas(prototypeInfo.inheritedFields, field)) {
           if (stunOperand) {
             // Preserve the dedicated Stun/Oathshield validation code and
             // field ordering without retaining or reading inherited values.
