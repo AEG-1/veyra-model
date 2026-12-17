@@ -1524,7 +1524,19 @@ function buildTrainingOnlyRootBundle(populationContracts, trainingSeedRows = nul
       sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
       populationRootReceiptSha256: scenario.populationRootReceiptSha256,
       sourceRootReceipt: scenario.sourceRootReceipt,
-      populationRootReceipt: scenario.populationRootReceipt
+      populationRootReceipt: scenario.populationRootReceipt,
+      // Preserve the exact training-time projection needed for receipt-only
+      // selection validation. The selection workflow must not regenerate roots
+      // to reconstruct a blocked pair's initial state or scenario identity.
+      scenarioId: scenario.scenarioId,
+      initialActorId: scenario.initialActorId,
+      initiativeOrder: scenario.initiativeOrder,
+      initiativeOrderSha256: LearningDigest(Stack, scenario.initiativeOrder),
+      randomSeed: scenario.randomSeed,
+      initialStateSnapshot: scenario.initialState,
+      syntheticOnly: scenario.syntheticOnly === true,
+      sourceEvidenceSha256: scenario.syntheticOnly === true
+        ? null : String(scenario.sourceEvidenceSha256 || '').toLowerCase()
     })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
     cells.push({
       populationId: descriptor.contract.populationId,
