@@ -35,6 +35,10 @@ assert.equal(report.wprSelectionSupportsR557V4DistinctSplit, true,
   'the v4 selector must bind its distinct 20/12/12/12 root allocation and keep selection/calibration/final-test partitions exact');
 assert.equal(report.wprModelSelectionRunnerImplemented, true,
   'finite policy-matched WPR lambda selection is implemented without cross-policy ranking');
+assert.equal(report.wprSelectionTrainingAttestationBound, true,
+  'the pre-read plan must request the selection inventory only after verifying the exact protected-main training receipt attestation');
+assert.equal(report.wprSelectionExecutionRevalidatesTrainingAttestation, true,
+  'one-shot execution must revalidate the attested training receipt path before selection inventory issuance');
 assert.equal(report.wprSelectionRootBundleUsesScopedInventory, true,
   'the R557.4 one-shot selector must pass the source-issued split capability into root generation while preserving the R557.3 row-array path');
 assert.equal(report.wprSelectionPlanFrozenBeforeRootGeneration, true);
