@@ -499,6 +499,61 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   }, 'rollback failure identifies the exact residual descriptor state');
 }
 
+// A Proxy may return false from a restore trap after applying the exact
+// original descriptor. The verified descriptor set, not the trap's return
+// value, determines whether rollback actually failed.
+{
+  const raw = makeTarget('burn-restore-false-after-success', {
+    burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  const before = snapshotBurnDescriptors(raw);
+  const proxy = new Proxy(raw, {
+    set(target, field, value) {
+      if (field === 'burnDamagePenaltyActive' && value === true) return true;
+      return Reflect.set(target, field, value);
+    },
+    defineProperty(target, field, descriptor) {
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (field === 'burnDamagePenaltyActive'
+          && descriptor.value === before.burnDamagePenaltyActive.value
+          && accepted) return false;
+      return accepted;
+    }
+  });
+  assert.throws(() => effects.addBurn(proxy, 3), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnDamagePenaltyActive'
+      && error.reason === 'write_failure');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'a false restore result is not a rollback failure when all original descriptors are restored');
+}
+
+// A descriptor trap can alter the unchanged clock during cleanse. The
+// transaction must roll back the tuple and preserve the cleanse-specific
+// invalid-clock error contract rather than leaking the generic Burn error.
+{
+  const raw = makeTarget('burn-cleanse-clock-mutated-during-transaction', {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true
+  });
+  const before = snapshotBurnDescriptors(raw);
+  const proxy = new Proxy(raw, {
+    set(target, field, value) {
+      if (field === 'burnActionPending' && value === false) {
+        Reflect.defineProperty(target, 'burnTurns', {
+          ...before.burnTurns, value: Number.MAX_SAFE_INTEGER + 1
+        });
+      }
+      return Reflect.set(target, field, value);
+    }
+  });
+  assert.throws(() => effects.cleanseBurnDamagePenalty(proxy, { source: 'proxy-contract' }), error =>
+    error?.code === 'STRATEGY_BURN_CLEANSE_STATE_INVALID'
+      && error.field === 'burnTurns'
+      && error.reason === 'write_failure');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'a rejected re-entrant clock mutation restores the original Burn tuple');
+}
+
 // Cleansing is covered by the same transaction protocol; a swallowed second
 // latch write cannot leave the first latch cleared on its own.
 {

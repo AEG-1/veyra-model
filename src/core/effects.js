@@ -1986,9 +1986,9 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
       } catch (_rollbackError) {
         restored = false;
       }
-      if (!restored && rollbackFailureField === null) {
-        rollbackFailureField = field;
-      }
+      // A Proxy may report false after applying the exact original
+      // descriptor. The descriptor postcondition, not the trap's boolean
+      // result, decides whether this field was actually restored.
       let actual;
       try {
         actual = Object.getOwnPropertyDescriptor(target, field);
@@ -2119,7 +2119,7 @@ function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   writeBurnStatusFields(target, {
     burnDamagePenaltyActive: false,
     burnActionPending: false
-  }, current, burnStatusFailure);
+  }, current, current.failure);
   return {
     type: 'cleanse', source, effect: 'burn_outgoing_damage_penalty',
     recipientId: target.id == null ? null : String(target.id),
