@@ -499,7 +499,15 @@ for (const lockCell of lock.cells) {
       sourceRootReceiptSha256: sourceRoot.sourceRootReceipt.sha256,
       populationRootReceiptSha256,
       sourceRootReceipt: sourceRoot.sourceRootReceipt,
-      populationRootReceipt
+      populationRootReceipt,
+      scenarioId,
+      initialActorId,
+      initiativeOrder,
+      initiativeOrderSha256: fixtureDigest(initiativeOrder),
+      randomSeed: seedEntry.seed,
+      initialStateSnapshot: initialState,
+      syntheticOnly: true,
+      sourceEvidenceSha256: null
     });
     fixturePopulationReceiptRegistry.push({
       cellKey: lockCell.cellKey,
@@ -589,6 +597,26 @@ const validatedTrainingRootInventory = rootSource.validateR557V4TrainingRootRece
 );
 assert.equal(validatedTrainingRootInventory.trainingClusters.length, 20);
 assert.equal(validatedTrainingRootInventory.rootsByCell.size, 6);
+// Production selection receives no test resolver: all pair-ledger inputs,
+// including blocked-root snapshots and scenario identity, must be present in
+// the attested training receipt itself.
+const receiptOnlyTrainingRootInventory = rootSource.validateR557V4TrainingRootReceiptsForTest(
+  trainingRootReceiptFixture,
+  lock,
+  trainingSeedInventoryForRootTest,
+  new Map(lock.cells.map(cell => [cell.cellKey, cell]))
+);
+assert.equal(receiptOnlyTrainingRootInventory.trainingClusters.length, 20);
+for (const [cellKey, rootsByCluster] of receiptOnlyTrainingRootInventory.rootsByCell) {
+  assert.equal(rootsByCluster.size, 20, cellKey + ' receipt-only inventory must cover all twenty clusters');
+  for (const root of rootsByCluster.values()) {
+    assert.ok(Array.isArray(root.initialStateSnapshot));
+    assert.equal(fixtureDigest(root.initialStateSnapshot), root.initialStateSha256);
+    assert.ok(root.scenarioId.startsWith('r557:'));
+    assert.ok(Array.isArray(root.initiativeOrder));
+    assert.equal(root.syntheticOnly, true);
+  }
+}
 
 // Two source receipts with the same initial-state hash cannot be counted as
 // independent training clusters merely because their seed/actor/initiative
@@ -1567,7 +1595,7 @@ try {
     readinessTraining, lock, readinessShortlist, trainingOnlyRuntime
   );
   const readinessPolicyContext = rootSourceModule.validateR557V4TrainingPolicyRowsForTest(
-    readinessTraining, lock, validatedTrainingRootInventory, providerIdentity
+    readinessTraining, lock, receiptOnlyTrainingRootInventory, providerIdentity
   );
   const firstReadyEvidence = readinessPolicyContext.policyEvidence
     .get(firstLockCell.cellKey).get(firstPolicyKey);
@@ -1603,7 +1631,7 @@ try {
     assert.deepEqual(model.trainerOptions, descriptor.trainerOptions);
   }
   const readinessValidation = rootSource.validateR557V4PreselectionForTest(
-    readinessTraining, lock, readinessGate, readinessShortlist, rootFixtureResolver
+    readinessTraining, lock, readinessGate, readinessShortlist
   );
   assert.equal(sourceRootGeneratorCalls.count, sourceGeneratorCallsBeforeSelection,
     'production shortlist validation must not invoke the source-root generator');
