@@ -580,8 +580,8 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
 
 function snapshotPolicyInstance(value, label) {
   const policy = ownDataRecord(value, label, new Set([
-    'id', 'version', 'configSha256', 'selectAction',
-    'snapshotState', 'restoreState', 'describe'
+    'id', 'version', 'configSha256', 'engineActorRef', 'rosterSize',
+    'selectAction', 'snapshotState', 'restoreState', 'describe'
   ]), ['id', 'version', 'configSha256', 'selectAction']);
   const output = R824_CAPTURED_OBJECT_CREATE(null);
   const keys = R824_CAPTURED_REFLECT_OWN_KEYS(policy);

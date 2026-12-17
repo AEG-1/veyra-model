@@ -1713,10 +1713,16 @@ function runR824LazyProxyPoisonCase(buildContext, label) {
     id: base.id,
     version: base.version,
     configSha256: base.configSha256,
+    engineActorRef: 'r824-test-hybrid-engine-ref',
+    rosterSize: 4,
     selectAction(input) {
       selectionCalls += 1;
       assert.equal(this.id, base.id,
         'the detached policy wrapper must preserve its own identity as method receiver');
+      assert.equal(this.engineActorRef, 'r824-test-hybrid-engine-ref',
+        'the detached policy wrapper must preserve R377 hybrid actor identity');
+      assert.equal(this.rosterSize, 4,
+        'the detached policy wrapper must preserve R377 hybrid roster size');
       return base.selectAction(input);
     },
     snapshotState: base.snapshotState,
