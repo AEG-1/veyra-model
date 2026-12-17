@@ -440,6 +440,27 @@ function materialScore(units, weights = {}) {
   assert.equal(hpGetterCalls, 0,
     'weighted HP is never read through Proxy [[Get]] after descriptor inspection');
 
+  const rosterRows = [
+    materialUnit('roster-ally', 'ally'),
+    materialUnit('roster-enemy', 'enemy')
+  ];
+  const ordinaryRosterScore = materialScore(rosterRows);
+  let rosterGetCalls = 0;
+  const rosterProxy = new Proxy(rosterRows, {
+    get(target, field, receiver) {
+      if (field === 'length' || field === '0' || field === '1') {
+        rosterGetCalls += 1;
+        throw new Error('material roster must be snapshotted from own descriptors');
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const descriptorRosterScore = materialScore(rosterProxy);
+  assert.equal(rosterGetCalls, 0,
+    'material scoring never reads Proxy-backed roster length or indexed members');
+  assert.equal(descriptorRosterScore.score, ordinaryRosterScore.score,
+    'the descriptor-snapshotted roster preserves ordinary material scoring');
+
   const missingHpDecision = PolicyRuntime.chooseMechanicsMove({
     state: { combatants: [
       (() => { const row = materialUnit('material-actor', 'ally'); delete row.hp; return row; })(),
