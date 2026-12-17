@@ -351,7 +351,7 @@ function cloneActorObservableDataGraph(value, seen = new ACTOR_OBSERVATION_WEAK_
     for (let seenIndex = 0; seenIndex < seen.length; seenIndex += 1) {
       if (seen[seenIndex] === prototype) return 'reflection_error';
     }
-    seen[seen.length] = prototype;
+    appendActorObservationArrayValue(seen, prototype);
     let descriptor;
     try {
       descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
