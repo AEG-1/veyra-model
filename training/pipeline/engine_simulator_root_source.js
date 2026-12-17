@@ -489,6 +489,61 @@ function validateR557V4SelectionReceipt(receipt) {
   for (const field of ['planSha256', 'trainingReceiptSha256', 'trainingLockSha256', 'trainingLockIdentitySha256']) {
     sha(receipt[field], 'R494 selection.' + field);
   }
+
+  // The R494 receipt is the upstream source of truth for which population/mode
+  // cells actually selected a development model. R495 final-test unlock must
+  // never be allowed to reclassify one of those cells as NOT_RUN.
+  const expectedCellKeys = POPULATIONS.flatMap(populationId =>
+    MATCH_MODES.map(matchMode => populationId + '::' + matchMode)).sort();
+  if (!Array.isArray(receipt.cells) || receipt.cells.length !== expectedCellKeys.length) {
+    fail('R494 receipt must preserve all six population/mode cell dispositions',
+      'R557_SELECTION_RECEIPT_INVALID');
+  }
+  const seenCells = new Set();
+  for (const cell of receipt.cells) {
+    if (!isR557V4Record(cell)
+        || !POPULATIONS.includes(cell.populationId)
+        || !MATCH_MODES.includes(cell.matchMode)
+        || cell.cellKey !== cell.populationId + '::' + cell.matchMode
+        || seenCells.has(cell.cellKey)
+        || !Array.isArray(cell.policyGroups)) {
+      fail('R494 receipt contains a malformed or duplicate population/mode cell',
+        'R557_SELECTION_RECEIPT_INVALID');
+    }
+    seenCells.add(cell.cellKey);
+    const seenPolicies = new Set();
+    for (const group of cell.policyGroups) {
+      if (!isR557V4Record(group)
+          || typeof group.policyKey !== 'string' || !group.policyKey.trim()
+          || seenPolicies.has(group.policyKey)
+          || !isR557V4Record(group.policyIdentity)
+          || typeof group.policyIdentity.id !== 'string' || !group.policyIdentity.id.trim()
+          || typeof group.policyIdentity.version !== 'string' || !group.policyIdentity.version.trim()
+          || !/^[a-f0-9]{64}$/.test(group.policyIdentity.configSha256 || '')
+          || !['SELECTED_DEVELOPMENT_CANDIDATE', 'NOT_QUALIFIED_NO_WINNER'].includes(group.disposition)) {
+        fail('R494 receipt contains a malformed, duplicate or unsupported policy-group disposition',
+          'R557_SELECTION_RECEIPT_INVALID');
+      }
+      seenPolicies.add(group.policyKey);
+      if (group.disposition === 'SELECTED_DEVELOPMENT_CANDIDATE') {
+        if (!isR557V4Record(group.selectedCandidate)
+            || typeof group.selectedCandidate.candidateId !== 'string'
+            || !group.selectedCandidate.candidateId.trim()
+            || !/^[a-f0-9]{64}$/.test(group.selectedCandidate.candidateSha256 || '')
+            || !/^[a-f0-9]{64}$/.test(group.selectedCandidate.modelSha256 || '')) {
+          fail('R494 selected development policy group is missing its immutable candidate identity',
+            'R557_SELECTION_RECEIPT_INVALID');
+        }
+      } else if (group.selectedCandidate != null) {
+        fail('R494 unselected policy group cannot retain a selected candidate',
+          'R557_SELECTION_RECEIPT_INVALID');
+      }
+    }
+  }
+  if (!same([...seenCells].sort(), expectedCellKeys)) {
+    fail('R494 receipt does not preserve the exact six-cell population/mode matrix',
+      'R557_SELECTION_RECEIPT_INVALID');
+  }
   return receipt;
 }
 function validateR557V4CalibrationRootManifest(manifest) {
@@ -613,10 +668,21 @@ function validateR557V4CalibrationRootManifest(manifest) {
   }
   return manifest;
 }
-function validateR557V4CalibrationReceipt(receipt) {
+function validateR557V4CalibrationReceipt(receipt, selectionReceipt) {
   verifyR557V4Receipt(receipt, R557_V4_CALIBRATION_RECEIPT_SCHEMA,
     'R495 calibration', 'R557_CALIBRATION_RECEIPT_INVALID');
+  validateR557V4SelectionReceipt(selectionReceipt);
   const rootManifest = validateR557V4CalibrationRootManifest(receipt.calibrationRootManifest);
+  const selectedGroupsByCell = new Map();
+  for (const selectionCell of selectionReceipt.cells) {
+    const selectedGroups = selectionCell.policyGroups.filter(group =>
+      group.disposition === 'SELECTED_DEVELOPMENT_CANDIDATE');
+    selectedGroupsByCell.set(selectionCell.cellKey, selectedGroups);
+  }
+  if (receipt.selectionReceiptSha256 !== selectionReceipt.receiptSha256) {
+    fail('R495 receipt must bind the exact upstream R494 selection receipt',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
   if (receipt.trainingPartitionAccessed !== true
       || receipt.modelSelectionPartitionConsumedUpstream !== true
       || receipt.calibrationPartitionAccessed !== true
@@ -675,10 +741,12 @@ function validateR557V4CalibrationReceipt(receipt) {
       isR557V4Record(group)
         && group.disposition === 'CROSS_FITTED_CALIBRATION_COMPLETED_DEVELOPMENT_ONLY');
 
+    const selectedGroups = selectedGroupsByCell.get(cell.cellKey) || [];
     if (cell.disposition === notRunDisposition) {
       const hasRootClusters = cell.calibrationRootClusters != null
         && (!Array.isArray(cell.calibrationRootClusters) || cell.calibrationRootClusters.length !== 0);
-      if (cell.calibrationRootCount !== 0 || hasManifestCell || hasRootClusters
+      if (selectedGroups.length !== 0
+          || cell.calibrationRootCount !== 0 || hasManifestCell || hasRootClusters
           || manifestCell || hasCompletedPolicyGroup) {
         fail('R495 NOT_RUN cell must not claim or hide generated calibration roots',
           'R557_CALIBRATION_RECEIPT_INVALID');
@@ -688,6 +756,30 @@ function validateR557V4CalibrationReceipt(receipt) {
 
     if (cell.disposition !== completedDisposition && cell.disposition !== unqualifiedDisposition) {
       fail('R495 receipt cell has an unsupported calibration disposition',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    const calibrationGroupsByKey = new Map();
+    if (!Array.isArray(cell.policyGroups)) {
+      fail('R495 root-bearing cell must preserve its selected policy groups',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    for (const group of cell.policyGroups) {
+      if (!isR557V4Record(group)
+          || typeof group.policyKey !== 'string' || !group.policyKey.trim()
+          || calibrationGroupsByKey.has(group.policyKey)) {
+        fail('R495 root-bearing cell contains a malformed or duplicate calibration policy group',
+          'R557_CALIBRATION_RECEIPT_INVALID');
+      }
+      calibrationGroupsByKey.set(group.policyKey, group);
+    }
+    const selectedPolicyKeys = selectedGroups.map(group => group.policyKey).sort();
+    if (!selectedGroups.length
+        || !same([...calibrationGroupsByKey.keys()].sort(), selectedPolicyKeys)
+        || selectedGroups.some(group => {
+          const calibrated = calibrationGroupsByKey.get(group.policyKey);
+          return !calibrated || !same(calibrated.policyIdentity, group.policyIdentity);
+        })) {
+      fail('R495 root-bearing policy groups must exactly match the upstream R494 selected development groups',
         'R557_CALIBRATION_RECEIPT_INVALID');
     }
     if (!manifestCell || !hasManifestCell || cell.calibrationRootCount !== 12
@@ -765,7 +857,7 @@ function getFinalTestSeedInventory(
     fail('completed R557.4 calibration and selection receipts are required before final-test inventory access',
       'R557_CALIBRATION_RECEIPT_REQUIRED');
   }
-  validateR557V4CalibrationReceipt(calibrationReceipt);
+  validateR557V4CalibrationReceipt(calibrationReceipt, selectionReceipt);
   validateR557V4SelectionReceipt(selectionReceipt);
   if (calibrationReceipt.selectionReceiptSha256 !== selectionReceipt.receiptSha256
       || calibrationReceipt.selectionPlanSha256 !== selectionReceipt.planSha256

@@ -117,6 +117,35 @@ const selectionReceiptCore = {
   qualificationEligible: false,
   actionSelectionQualified: false,
   actionSubmissionEnabled: false,
+  cells: [
+    ['engine_vs_defense_ai', '1v1'],
+    ['engine_vs_defense_ai', '5v5'],
+    ['engine_plus_game_ai_teammates_vs_defense_ai', '1v1'],
+    ['engine_plus_game_ai_teammates_vs_defense_ai', '5v5'],
+    ['engine_vs_engine', '1v1'],
+    ['engine_vs_engine', '5v5']
+  ].map(([populationId, matchMode], index) => {
+    const id = 'fixture-policy-' + index;
+    return {
+      cellKey: populationId + '::' + matchMode,
+      populationId,
+      matchMode,
+      disposition: 'SELECTION_COMPLETED_WITH_DEVELOPMENT_CANDIDATES',
+      policyGroups: [{
+        policyKey: id,
+        policyIdentity: {
+          id, version: 'fixture-v1',
+          configSha256: Stack.Learning.digest({ fixturePolicy: index })
+        },
+        disposition: 'SELECTED_DEVELOPMENT_CANDIDATE',
+        selectedCandidate: {
+          candidateId: 'fixture-candidate-' + index,
+          candidateSha256: Stack.Learning.digest({ fixtureCandidate: index }),
+          modelSha256: Stack.Learning.digest({ fixtureModel: index })
+        }
+      }]
+    };
+  }),
   rootClusterManifest: sealRootManifest('model_selection', splitSelection)
 };
 const selectionReceipt = Object.assign({}, selectionReceiptCore, {
@@ -315,7 +344,18 @@ const fixtureReceiptCells = fixtureCells.map(cell => ({
   calibrationRootCount: 12,
   calibrationRootClusters: cell.roots.map(row => row.clusterId).slice().sort(),
   calibrationRootManifestCell: cell,
-  policyGroups: [{ disposition: 'NOT_QUALIFIED_INCOMPLETE_CALIBRATION_TOURNAMENT' }]
+  policyGroups: [{
+    policyKey: 'fixture-policy-' + fixtureCellSpecs.findIndex(([populationId, matchMode]) =>
+      populationId === cell.populationId && matchMode === cell.matchMode),
+    policyIdentity: {
+      id: 'fixture-policy-' + fixtureCellSpecs.findIndex(([populationId, matchMode]) =>
+        populationId === cell.populationId && matchMode === cell.matchMode),
+      version: 'fixture-v1',
+      configSha256: Stack.Learning.digest({ fixturePolicy: fixtureCellSpecs.findIndex(([populationId, matchMode]) =>
+        populationId === cell.populationId && matchMode === cell.matchMode) })
+    },
+    disposition: 'NOT_QUALIFIED_INCOMPLETE_CALIBRATION_TOURNAMENT'
+  }]
 }));
 const fixtureCalibrationReceiptCore = {
   schema: 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1',
@@ -353,9 +393,14 @@ function resealFixtureCalibrationReceipt(manifest, cells = fixtureReceiptCells) 
   };
   return { ...core, receiptSha256: Stack.Learning.digest(core) };
 }
-function assertFinalTestUnlockRejects(manifest, label, cells = fixtureReceiptCells) {
+function resealFixtureSelectionReceipt(cells) {
+  const core = { ...selectionReceiptCore, cells };
+  return { ...core, receiptSha256: Stack.Learning.digest(core) };
+}
+function assertFinalTestUnlockRejects(manifest, label, cells = fixtureReceiptCells,
+  upstreamSelectionReceipt = selectionReceipt) {
   const receipt = resealFixtureCalibrationReceipt(resealFixtureRootManifest(manifest), cells);
-  assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', receipt, selectionReceipt),
+  assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', receipt, upstreamSelectionReceipt),
     error => error.code === 'R557_CALIBRATION_RECEIPT_INVALID', label);
   assert.equal(generationCalls, 0, label + ': final-test validation must not generate roots');
 }
@@ -443,6 +488,32 @@ for (const duplicateField of ['clusterId', 'sourceRootIdentitySha256']) {
   cells[0] = skipped;
   assertFinalTestUnlockRejects(fixtureCalibrationRootManifest,
     'a NOT_RUN receipt cell cannot invent or retain a calibration root manifest cell', cells);
+}
+
+// A resealed R495 receipt cannot relabel an upstream R494 selected cell as NOT_RUN.
+{
+  const cells = fixtureReceiptCells.slice().map(cell => ({ ...cell }));
+  const skipped = { ...cells[0], disposition: 'NOT_RUN_NO_SELECTED_DEVELOPMENT_CANDIDATE',
+    calibrationRootCount: 0, policyGroups: [] };
+  delete skipped.calibrationRootClusters;
+  delete skipped.calibrationRootManifestCell;
+  cells[0] = skipped;
+  assertFinalTestUnlockRejects(fixtureCalibrationRootManifest,
+    'a selected R494 policy cell cannot be reclassified as NOT_RUN by a resealed R495 receipt', cells);
+}
+
+// Conversely, a root-bearing R495 cell is invalid if the upstream R494 receipt
+// has no selected development group for that cell.
+{
+  const upstreamCells = selectionReceipt.cells.map(cell => {
+    if (cell.cellKey !== fixtureReceiptCells[0].cellKey) return cell;
+    return { ...cell, policyGroups: cell.policyGroups.map(group => ({
+      ...group, disposition: 'NOT_QUALIFIED_NO_WINNER', selectedCandidate: null
+    })) };
+  });
+  const upstream = resealFixtureSelectionReceipt(upstreamCells);
+  assertFinalTestUnlockRejects(fixtureCalibrationRootManifest,
+    'R495 cannot generate roots for a cell with no selected R494 development policy', fixtureReceiptCells, upstream);
 }
 
 // A correctly rehashed registry is still invalid if its rows are not the exact
