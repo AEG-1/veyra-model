@@ -1305,6 +1305,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     [Number, 'isSafeInteger'],
     [Number, 'isFinite'],
     [globalThis, 'Error'],
+    [globalThis, 'String'],
     [globalThis, 'TypeError'],
     [globalThis, 'RangeError']
   ];
@@ -1334,7 +1335,8 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
           || row.key === 'getOwnPropertyDescriptors' || row.key === 'create'
           || row.key === 'defineProperty' || row.key === 'hasOwnProperty'
           || row.key === 'ownKeys' || row.key === 'isSafeInteger' || row.key === 'isFinite'
-          || row.key === 'Error' || row.key === 'TypeError' || row.key === 'RangeError') {
+          || row.key === 'Error' || row.key === 'TypeError' || row.key === 'RangeError'
+          || row.key === 'String') {
         originalDefineProperty(row.target, row.key, {
           configurable: true,
           enumerable: row.descriptor?.enumerable ?? false,
