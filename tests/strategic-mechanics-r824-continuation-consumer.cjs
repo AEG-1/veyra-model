@@ -583,7 +583,7 @@ function mechanicsWorldSemanticFingerprint(worlds) {
     [Math, 'max'],
     [Math, 'round'],
     [JSON, 'stringify']
-  ];;
+  ];
   const originalDescriptors = [];
   for (let index = 0; index < guardedSlots.length; index += 1) {
     originalDescriptors[index] = originalGetOwnPropertyDescriptor(
@@ -598,7 +598,7 @@ function mechanicsWorldSemanticFingerprint(worlds) {
     for (let index = 0; index < guardedSlots.length; index += 1) {
       const slot = guardedSlots[index];
       const descriptor = originalDescriptors[index];
-      if (!descriptor || typeof descriptor.value !== 'function') continue;
+      if (!descriptor) continue;
       const replacement = { ...descriptor };
       if (typeof descriptor.value === 'function') {
         replacement.value = function(...args) {
