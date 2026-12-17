@@ -422,4 +422,85 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     'a throwing vacancy descriptor trap must not mutate either Poison field');
 }
 
+// A prior caller Proxy may replace ambient reflection after the source
+// observation. The Poison reader and vacancy preflight must still use the
+// descriptor/knownness predicates captured when Effects was initialized.
+{
+  const active = makeTarget('poison-post-trap-active', {
+    poisonTurns: 3, poisoned: true
+  });
+  const vacant = makeTarget('poison-post-trap-vacant', {
+    poisonTurns: 0, poisoned: false, slotVacant: true
+  });
+  const readDescriptor = Object.getOwnPropertyDescriptor;
+  const owners = [
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object.prototype, 'hasOwnProperty'],
+    [Array, 'isArray'],
+    [Number, 'isSafeInteger']
+  ];
+  const originalDescriptors = owners.map(([owner, key]) => readDescriptor(owner, key));
+  const calls = { descriptor: 0, hasOwn: 0, arrayIsArray: 0, safeInteger: 0 };
+  const trigger = new Proxy({}, {
+    ownKeys() {
+      Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+        configurable: true, enumerable: false, writable: true,
+        value(subject, field) {
+          calls.descriptor += 1;
+          const actual = readDescriptor(subject, field);
+          if (subject === active && field === 'poisonTurns' && actual) {
+            return { ...actual, value: 0 };
+          }
+          if (subject === active && field === 'poisoned' && actual) {
+            return { ...actual, value: false };
+          }
+          if (subject === vacant && field === 'slotVacant' && actual) {
+            return { ...actual, value: false };
+          }
+          return actual;
+        }
+      });
+      Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+        configurable: true, enumerable: false, writable: true,
+        value() { calls.hasOwn += 1; return true; }
+      });
+      Object.defineProperty(Array, 'isArray', {
+        configurable: true, enumerable: false, writable: true,
+        value() { calls.arrayIsArray += 1; return false; }
+      });
+      Object.defineProperty(Number, 'isSafeInteger', {
+        configurable: true, enumerable: false, writable: true,
+        value() { calls.safeInteger += 1; return true; }
+      });
+      return [];
+    }
+  });
+  let activeResult;
+  let vacantError = null;
+  try {
+    Reflect.ownKeys(trigger);
+    activeResult = api.effects.isPoisonActive(active);
+    try {
+      api.effects.addPoison(vacant, 3);
+    } catch (error) {
+      vacantError = error;
+    }
+  } finally {
+    for (let index = 0; index < owners.length; index += 1) {
+      Object.defineProperty(owners[index][0], owners[index][1], originalDescriptors[index]);
+    }
+  }
+  assert.equal(activeResult, true,
+    'a poisoned descriptor reader must not hide the real positive Poison clock');
+  assert.equal(vacantError?.code, 'STRATEGY_VACANT_SLOT_NOT_COMBATANT',
+    'the captured Poison vacancy descriptor must reject a real vacant slot');
+  assert.deepEqual(calls, {
+    descriptor: 0, hasOwn: 0, arrayIsArray: 0, safeInteger: 0
+  }, 'the post-trap Poison read/vacancy check must not call poisoned ambient predicates');
+  for (let index = 0; index < owners.length; index += 1) {
+    assert.deepEqual(readDescriptor(owners[index][0], owners[index][1]), originalDescriptors[index],
+      'restore the exact original Poison intrinsic descriptor');
+  }
+}
+
 console.log('Poison paired-counter transaction contract passed: additive refresh, owner-end clock consumption, exact descriptor rollback, no-op/cross-field Proxy writes, rollback reentrancy, vacant-slot own-data preflight and accessor knownness.');
