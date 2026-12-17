@@ -522,7 +522,9 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'tests/strategic-observable-hypothesis-scenario-r267.cjs',
   'tests/timed-modifier-safe-integer-consumption.cjs',
   'tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs',
-  'tests/aegis-recipient-sets-iterator-independent-contract.cjs'
+  'tests/aegis-recipient-sets-iterator-independent-contract.cjs',
+  'src/core/sha256.js',
+  'tests/sha256-stable-iterator-contract.cjs'
 ]);
 function lockedSourcePathsForProtocol() {
   return IS_R557_V4 ? LOCKED_SOURCE_PATHS_V4 : LOCKED_SOURCE_PATHS;
