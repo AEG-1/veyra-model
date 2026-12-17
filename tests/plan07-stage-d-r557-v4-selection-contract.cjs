@@ -579,4 +579,72 @@ assert.equal(malformedSelection.error, undefined);
 assert.equal(malformedSelection.status, 1);
 assert.match(malformedSelection.stderr, /R494_MODEL_SELECTION_ARGUMENT_INVALID/);
 
+
+// The GitHub workflow is part of the R494 one-shot boundary. Keep its global
+// reservation, trusted execution trigger and reserve-before-execute ordering
+// under the same registered contract as the runner and split gate.
+const fs = require('node:fs');
+const selectionWorkflow = fs.readFileSync(
+  path.join(ROOT, '.github/workflows/plan07-stage-d-model-selection.yml'),
+  'utf8'
+);
+const pullRequestJobStart = selectionWorkflow.indexOf('  pull-request-validation:');
+const executeJobStart = selectionWorkflow.indexOf('  execute-model-selection:');
+assert.notEqual(pullRequestJobStart, -1, 'read-only pull-request validation job must exist');
+assert.notEqual(executeJobStart, -1, 'trusted execution job must exist');
+assert.ok(pullRequestJobStart < executeJobStart,
+  'the read-only PR job must remain separate from the trusted execution job');
+const pullRequestJob = selectionWorkflow.slice(pullRequestJobStart, executeJobStart);
+const executeJob = selectionWorkflow.slice(executeJobStart);
+
+assert.match(selectionWorkflow,
+  /concurrency:\s*\n\s+group:\s*veyra-r557-v4-model-selection-once\s*\n\s+cancel-in-progress:\s*false/,
+  'only one global selection attempt may execute at a time');
+assert.match(selectionWorkflow,
+  /workflow_run:\s*\n\s+workflows:\s*\[\s*"VEYRA preregistered model training and evaluation"\s*\]\s*\n\s+types:\s*\[completed\]\s*\n\s+branches:\s*\[main\]/,
+  'automatic execution must be driven only by a completed main training workflow');
+assert.match(pullRequestJob,
+  /if:\s*\$\{\{\s*github\.event_name\s*==\s*'pull_request'\s*\}\}/,
+  'pull-request validation must remain a separate read-only job');
+assert.match(pullRequestJob, /permissions:\s*\n\s+actions:\s*read\s*\n\s+contents:\s*read/,
+  'PR validation must not receive write permissions');
+assert.doesNotMatch(pullRequestJob, /--reserve|--execute(?:\s|\\)/,
+  'PR validation must never reserve or execute model-selection roots');
+assert.match(executeJob,
+  /if:\s*\$\{\{\s*github\.ref\s*==\s*'refs\/heads\/main'[\s\S]*github\.event_name\s*!=\s*'pull_request'[\s\S]*workflow_run\.conclusion\s*==\s*'success'/,
+  'root execution must be restricted to protected main and successful training completion');
+
+const guardIndex = executeJob.indexOf('name: Reject an already-reserved selection tag or artifact');
+const planIndex = executeJob.indexOf('--prepare-plan');
+const reserveIndex = executeJob.indexOf('name: Reserve the one-shot attempt before generating any selection root');
+const markerIndex = executeJob.indexOf('name: Publish the global no-repeat attempt marker');
+const tagIndex = executeJob.indexOf('name: Create permanent one-shot reservation tag');
+const executeIndex = executeJob.indexOf('name: Execute only the frozen model-selection partition');
+assert.ok(guardIndex >= 0 && guardIndex < planIndex,
+  'the global tag/artifact absence check must run before model-selection preflight');
+assert.ok(planIndex >= 0 && planIndex < reserveIndex,
+  'the non-root plan must be frozen before reserving the one-shot attempt');
+assert.ok(reserveIndex >= 0 && reserveIndex < markerIndex
+    && markerIndex < tagIndex && tagIndex < executeIndex,
+  'the immutable marker and permanent tag must be published before selection roots execute');
+
+const guardBlock = executeJob.slice(guardIndex, executeJob.indexOf('      - name:', guardIndex + 1));
+assert.match(guardBlock, /TAG_HTTP_STATUS/);
+assert.match(guardBlock, /404[\s\S]*R494 selection tag is confirmed absent/);
+assert.match(guardBlock, /200[\s\S]*already exists[\s\S]*refusing a second/);
+assert.match(guardBlock, /EXISTING=[\s\S]*veyra-plan07-r557-v4-selection-attempt-r494/);
+assert.match(guardBlock, /if\s+\[\[\s+-n\s+"\$EXISTING"\s+\]\]/,
+  'an existing non-expired reservation artifact must fail closed');
+const markerBlock = executeJob.slice(markerIndex, tagIndex);
+assert.match(markerBlock,
+  /name:\s*veyra-plan07-r557-v4-selection-attempt-r494[\s\S]*retention-days:\s*90/,
+  'the global attempt marker must be retained immutably');
+const tagBlock = executeJob.slice(tagIndex, executeIndex);
+assert.match(tagBlock,
+  /refs\/tags\/veyra-plan07-r557-v4-model-selection-r494-once/,
+  'the permanent global one-shot tag must be created before execution');
+assert.match(executeJob.slice(executeIndex),
+  /run_stage_d_model_selection_r557_v4\.js[\s\S]*--execute/,
+  'the only production selection-root command must occur after reservation');
+
 process.stdout.write('R557 v4 model-selection prerequisite contract passed\n');

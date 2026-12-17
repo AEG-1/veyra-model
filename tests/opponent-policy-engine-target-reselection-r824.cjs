@@ -401,3 +401,276 @@ assert.ok(receipts.every(receipt =>
 console.log(
   'R824 opponent target-reselection passed: the same root candidate runs across 2 worlds × 2 R376 policies; after the selected front ally is defeated, st_front and st_low each reselect a different currently legal living target; synthetic-only.'
 );
+
+
+{
+  // R378's target-rule hypotheses are derived only from complete, bounded
+  // decision-time target sets. The fixture remains a simulator assumption,
+  // and the posterior ranking is not exposed as policy probabilities.
+  const syntheticTargetTrace = [
+    { skillName: 'Slash', tokensBefore: 100, rootHpBefore: 100000, timeoutLogId: 100, logId: 101, timestamp: 1000 },
+    { skillName: 'Judgment Bash', tokensBefore: 100, rootHpBefore: 97000, timeoutLogId: 102, logId: 103, timestamp: 1100 },
+    { skillName: 'Slash', tokensBefore: 95, rootHpBefore: 94000, timeoutLogId: 104, logId: 105, timestamp: 1200 },
+    { skillName: 'Judgment Bash', tokensBefore: 95, rootHpBefore: 91000, timeoutLogId: 106, logId: 107, timestamp: 1300 }
+  ].map(row => {
+    const targetEvidenceCandidates = [
+      { key: ROOT_ID, hp: row.rootHpBefore, slot: 2, role: 'Warrior' },
+      { key: FRONT_ID, hp: 1, slot: 1, role: 'Warrior' },
+      { key: LOW_HP_ID, hp: 10000, slot: 3, role: 'Warrior' }
+    ];
+    return {
+      explicitTimeoutMessage: true,
+      controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
+      matchId: 'r824-r378-synthetic-target-match',
+      actorId: 'r824-r378-synthetic-target-actor',
+      timeoutActorId: 'r824-r378-synthetic-target-actor',
+      turnNo: 1,
+      timeoutTurnNo: 1,
+      skillName: row.skillName,
+      tokensBefore: row.tokensBefore,
+      timeoutLogId: row.timeoutLogId,
+      logId: row.logId,
+      timestamp: row.timestamp,
+      actorClass: 'Paladin',
+      mode: 'team',
+      resourceBefore: 100,
+      resourceMax: 100,
+      kind: 'atk',
+      targetId: ROOT_ID,
+      targetObservation: {
+        schema: 'veyra.r378.observed_target_decision.v1',
+        candidateSetSha256: runner.hashJson(targetEvidenceCandidates),
+        candidates: targetEvidenceCandidates,
+        targetKey: ROOT_ID
+      }
+    };
+  });
+  const createTargetPolicySet = (traceRows, suffix) =>
+    Ensemble.createR378ObservedGameAiPolicyDescriptors({
+      idPrefix: 'r824-r378-synthetic-target-' + suffix,
+      actorRef: 'self:1',
+      traceRows,
+      sourceEvidenceRef: 'fixture://r824/r378/target-' + suffix,
+      sourceEvidenceSha256: runner.hashJson(traceRows),
+      sourceEvidenceClass: 'simulator_assumption',
+      sourceTraceCutoff: { exclusiveLogId: 108, timestamp: 1400, turnNo: 1 },
+      side: 'foe',
+      defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+    });
+  const inferredTargetPolicySet = createTargetPolicySet(syntheticTargetTrace, 'alternatives');
+
+  // Target selection evidence is admitted only when the observed target is
+  // bound to the exact decision-time candidate set and that set's digest.
+  const forgedTargetDigestTrace = structuredClone(syntheticTargetTrace);
+  forgedTargetDigestTrace[0].targetObservation.candidateSetSha256 = DIGEST('0');
+  assert.throws(() => createTargetPolicySet(forgedTargetDigestTrace, 'forged-digest'),
+    error => error.code === 'R378_OBSERVED_TARGET_CANDIDATE_SET_DIGEST_MISMATCH',
+    'R378 must reject a decision-time candidate list whose digest does not match its normalized content');
+
+  const defeatedTargetTrace = structuredClone(syntheticTargetTrace);
+  defeatedTargetTrace[0].targetObservation.candidates[1].hp = 0;
+  defeatedTargetTrace[0].targetObservation.candidateSetSha256 =
+    runner.hashJson(defeatedTargetTrace[0].targetObservation.candidates);
+  assert.throws(() => createTargetPolicySet(defeatedTargetTrace, 'defeated-target'),
+    error => error.code === 'R378_OBSERVED_TARGET_CANDIDATES_INVALID',
+    'R378 target evidence must not include a defeated zero-HP target in the decision-time legal candidate set');
+
+  const wrongTargetBindingTrace = structuredClone(syntheticTargetTrace);
+  wrongTargetBindingTrace[0].targetObservation.targetKey = FRONT_ID;
+  assert.throws(() => createTargetPolicySet(wrongTargetBindingTrace, 'wrong-target'),
+    error => error.code === 'R378_OBSERVED_TARGET_ACTION_BINDING_MISMATCH',
+    'R378 must reject target evidence that does not name the target of the same observed action');
+
+  // Never compress a missing target decision out of a multi-turn attack trace:
+  // doing so would turn nonadjacent observations into a false sticky sequence.
+  const incompleteTargetTrace = structuredClone(syntheticTargetTrace);
+  delete incompleteTargetTrace[1].targetObservation;
+  const incompleteTargetPolicySet =
+    createTargetPolicySet(incompleteTargetTrace, 'incomplete-target-trace');
+  assert.equal(incompleteTargetPolicySet.targetBehavior.status,
+    'incomplete_decision_observations');
+  assert.equal(incompleteTargetPolicySet.traceIdentity.targetDecisionCoverageComplete, false);
+  assert.equal(incompleteTargetPolicySet.targetBehavior.worldProbabilitiesAssigned, false);
+  assert.deepEqual(incompleteTargetPolicySet.targetBehavior.alternatives, []);
+  assert.equal(incompleteTargetPolicySet.hypotheses.length, 1);
+  assert.equal(incompleteTargetPolicySet.hypotheses[0].targetType, null,
+    'incomplete target observations must not produce an evidence-informed target alternative');
+  assert.equal(inferredTargetPolicySet.qualification,
+    'hypothesis_only_observed_behavior_proxy');
+  assert.equal(inferredTargetPolicySet.sourceEvidence.evidenceClass,
+    'simulator_assumption');
+  assert.equal(inferredTargetPolicySet.traceIdentity.targetDecisionCount, 4);
+  assert.equal(inferredTargetPolicySet.traceIdentity.targetDecisionCoverageComplete, true);
+  assert.equal(inferredTargetPolicySet.targetBehavior.status,
+    'observed_target_rule_alternatives');
+  assert.equal(inferredTargetPolicySet.targetBehavior.informativeDecisionCount, 4);
+  assert.equal(inferredTargetPolicySet.targetBehavior.posteriorWeightsExposed, false);
+  assert.equal(inferredTargetPolicySet.targetBehavior.worldProbabilitiesAssigned, false);
+
+  const expectedTargetTypes = [
+    'dyn_low', 'st_cleric', 'st_front', 'st_high', 'st_low', 'st_mage', 'st_rand'
+  ];
+  assert.deepEqual(
+    inferredTargetPolicySet.targetBehavior.alternatives.map(row => row.targetType).sort(),
+    expectedTargetTypes.slice().sort(),
+    'R378 must preserve all seven ranked target-rule alternatives without exposing their posterior weights'
+  );
+  assert.equal(inferredTargetPolicySet.hypotheses.length, 7);
+  assert.equal(inferredTargetPolicySet.policies.length, 7);
+  const hypothesisByType = new Map(inferredTargetPolicySet.hypotheses.map(row =>
+    [row.targetType, row]
+  ));
+  const targetTypeByPolicyId = new Map(inferredTargetPolicySet.hypotheses.map(row =>
+    [row.policyId, row.targetType]
+  ));
+  assert.equal(hypothesisByType.size, 7);
+  assert.equal(targetTypeByPolicyId.size, 7);
+  const targetRankByType = new Map(inferredTargetPolicySet.hypotheses.map(row =>
+    [row.targetType, row.targetTypeRank]
+  ));
+  assert.equal(targetRankByType.get('st_rand'), 1,
+    'the repeated observation of the high-HP target must rank the random-target rule first under the pinned R376 prior');
+  assert.equal(targetRankByType.get('dyn_low'), 7,
+    'the repeated high-HP choices must rank the dynamic-lowest-HP rule last');
+  assert.equal(inferredTargetPolicySet.targetBehavior.worldProbabilitiesAssigned, false);
+  assert.equal(inferredTargetPolicySet.targetBehavior.posteriorWeightsExposed, false);
+  for (const targetType of expectedTargetTypes) {
+    const hypothesis = hypothesisByType.get(targetType);
+    assert.ok(hypothesis && typeof hypothesis.policyId === 'string',
+      'R378 must emit a separately identified simulator policy for ' + targetType);
+    assert.ok(Number.isSafeInteger(hypothesis.targetTypeRank)
+      && hypothesis.targetTypeRank >= 1 && hypothesis.targetTypeRank <= 7);
+    assert.ok(inferredTargetPolicySet.policies.some(policy =>
+      policy.id === hypothesis.policyId && policy.configSha256 === hypothesis.configSha256),
+    "R378's public policy inventory must preserve each hypothesis identity");
+  }
+
+  const r378Policies = inferredTargetPolicySet.policies;
+  const policies = [frontTargetPolicy, lowHpTargetPolicy, ...r378Policies];
+  const comparisons = [];
+  const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
+  let targetPolicyEvaluation;
+  try {
+    runner.runCounterfactualActionComparison = function captureR378TargetComparison(args) {
+      const comparison = originalRunCounterfactualActionComparison(args);
+      comparisons.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    targetPolicyEvaluation = Ensemble.runOpponentPolicyEnsemble({
+      worlds: scenarios.map((scenario, index) => ({
+        worldId: index === 0
+          ? 'r824-r378-target-world-standard'
+          : 'r824-r378-target-world-higher-attack',
+        scenario,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r824/r378/target-world-' + String(index + 1),
+        evidenceSha256: DIGEST(index === 0 ? 'e' : 'f')
+      })),
+      opponentPolicies: policies,
+      legalActionsProvider,
+      verifiedRootLegalActions: rootCandidates,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 1,
+      maxCells: 18,
+      maxTotalBranches: 18
+    });
+  } finally {
+    runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
+  }
+
+  assert.deepEqual(targetPolicyEvaluation.evaluation.coverage, {
+    expectedCellCount: 18,
+    completedCellCount: 18,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R378 target alternatives must complete the full 2-world × 9-policy grid: '
+    + JSON.stringify(targetPolicyEvaluation.diagnostics.cells));
+  assert.equal(targetPolicyEvaluation.evaluation.worldCells.length, 18);
+  assert.equal(comparisons.length, 18);
+  assert.equal(targetPolicyEvaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 18);
+  assert.equal(targetPolicyEvaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 18);
+  assert.equal(targetPolicyEvaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+  assert.equal(targetPolicyEvaluation.evaluation.continuationReceiptCoverage.complete, true);
+
+  const comparisonByCell = new Map(comparisons.map(row =>
+    [row.scenarioId + '|' + row.policyId, row.comparison]
+  ));
+  const expectedTargetByType = {
+    dyn_low: FRONT_ID,
+    st_cleric: FRONT_ID,
+    st_front: FRONT_ID,
+    st_high: ROOT_ID,
+    st_low: FRONT_ID,
+    st_mage: FRONT_ID
+  };
+  for (const cell of targetPolicyEvaluation.evaluation.worldCells) {
+    const scenario = scenarios.find(row => row.scenarioId === cell.worldId
+      || (cell.worldId.includes('standard') && row === scenarios[0])
+      || (cell.worldId.includes('higher-attack') && row === scenarios[1]));
+    assert.ok(scenario, 'each world-policy cell must retain its paired starting scenario');
+    const comparison = comparisonByCell.get(
+      scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id
+    );
+    assert.ok(comparison, 'every R378 target policy cell must retain its exact Engine comparison');
+    assert.equal(comparison.metadata.syntheticOnly, true);
+    assert.equal(comparison.traces.length, 1);
+    const firstResponse = comparison.traces[0].events.find(event =>
+      event.type === 'attack_action' && event.actorId === ENEMY_ID && event.targetId != null
+    );
+    assert.ok(firstResponse, 'every target policy must execute a legal natural enemy response');
+    assert.ok([ROOT_ID, FRONT_ID, LOW_HP_ID].includes(String(firstResponse.targetId)),
+      'each inferred target choice must stay in the current Engine-legal ally set');
+
+    assert.equal(cell.candidateOutcomes.length, 1);
+    assert.equal(cell.candidateOutcomes[0].complete, true);
+    assert.equal(cell.candidateOutcomes[0].terminal, true);
+    if (cell.opponentPolicyIdentity.id === frontTargetPolicy.id) {
+      assert.equal(firstResponse.targetId, FRONT_ID,
+        'the R376 front-slot control must select the current front ally');
+    } else if (cell.opponentPolicyIdentity.id === lowHpTargetPolicy.id) {
+      assert.equal(firstResponse.targetId, FRONT_ID,
+        'the R376 low-HP control must select the current lowest-HP ally');
+    } else {
+      const targetType = targetTypeByPolicyId.get(cell.opponentPolicyIdentity.id);
+      assert.ok(targetType, 'the rollout must retain its exact R378 target-type hypothesis');
+      if (targetType === 'st_rand') {
+        assert.ok([ROOT_ID, FRONT_ID, LOW_HP_ID].includes(String(firstResponse.targetId)),
+          'R378 random targeting must still remain within the current legal target set');
+      } else {
+        assert.equal(firstResponse.targetId, expectedTargetByType[targetType],
+          'the R378 ' + targetType + ' target alternative must produce its predicted Engine choice');
+      }
+    }
+
+    const receipt = cell.candidateOutcomes[0].continuationReceipt;
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(receipt));
+    assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
+      rootDecisionPointSha256: runner.hashJson(receipt.rootDecisionPointIdentity),
+      sourceWorldIdentity: receipt.sourceWorldIdentity,
+      opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+      simulatorIdentity: receipt.simulatorIdentity,
+      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+      trajectorySha256: receipt.trajectorySha256,
+      terminalStateSha256: receipt.terminalStateSha256,
+      continuationStateSha256: receipt.continuation.stateSha256,
+      continuationObservationSha256: receipt.continuation.observationSha256,
+      continuationCursor: receipt.continuation.cursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    }), receipt);
+  }
+  console.log(
+    'R824 R378 target-evidence Engine integration passed: 2 paired state worlds × 7 evidence-informed target alternatives plus R376 controls; all 18 cells and 18 branded receipts validated; synthetic-only.'
+  );
+}
+
