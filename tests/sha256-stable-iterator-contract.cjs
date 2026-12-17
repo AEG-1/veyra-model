@@ -243,6 +243,139 @@ function poisonArrayIntrinsics() {
   });
 }
 
+// A descriptor trap may replace the global String binding and every
+// byte-encoding primitive after stable() has begun. Canonical JSON and the
+// resulting digest must continue using the module-initialized native surface.
+{
+  const input = { z: [{ beta: 2, alpha: 1 }, 3], a: 'stable' };
+  const expectedStable = stable(input);
+  const expectedDigest = sha256Hex(input);
+
+  const globalNames = ['String', 'TextEncoder', 'Uint8Array', 'Uint32Array', 'DataView'];
+  const globalDescriptors = Object.create(null);
+  for (const name of globalNames) {
+    globalDescriptors[name] = Object.getOwnPropertyDescriptor(globalThis, name);
+  }
+  const nativeTextEncoder = globalThis.TextEncoder;
+  const nativeUint8Array = globalThis.Uint8Array;
+  const nativeDataView = globalThis.DataView;
+  const typedArrayPrototype = Object.getPrototypeOf(nativeUint8Array.prototype);
+  const prototypeDescriptors = [
+    [nativeTextEncoder.prototype, 'encode'],
+    [nativeUint8Array.prototype, 'set'],
+    [typedArrayPrototype, 'length'],
+    [typedArrayPrototype, 'buffer'],
+    [nativeDataView.prototype, 'setUint32'],
+    [nativeDataView.prototype, 'getUint32'],
+    [Math, 'ceil'],
+    [Math, 'floor'],
+    [Reflect, 'apply']
+  ].map(([target, key]) => ({
+    target,
+    key,
+    descriptor: Object.getOwnPropertyDescriptor(target, key)
+  }));
+
+  let hostileCalls = 0;
+  let poisoned = false;
+  let actualDigest;
+  function hostile(name) {
+    return function hostileIntrinsic() {
+      hostileCalls += 1;
+      throw new Error('hostile ' + name + ' intrinsic must not execute');
+    };
+  }
+  function poisonIntrinsics() {
+    if (poisoned) return;
+    poisoned = true;
+
+    for (const name of globalNames) {
+      Object.defineProperty(globalThis, name, {
+        ...globalDescriptors[name],
+        value: hostile('globalThis.' + name)
+      });
+    }
+    Object.defineProperty(nativeTextEncoder.prototype, 'encode', {
+      ...prototypeDescriptors[0].descriptor,
+      value: hostile('TextEncoder.prototype.encode')
+    });
+    Object.defineProperty(nativeUint8Array.prototype, 'set', {
+      ...prototypeDescriptors[1].descriptor,
+      value: hostile('Uint8Array.prototype.set')
+    });
+    Object.defineProperty(typedArrayPrototype, 'length', {
+      ...prototypeDescriptors[2].descriptor,
+      get: hostile('TypedArray.prototype.length')
+    });
+    Object.defineProperty(typedArrayPrototype, 'buffer', {
+      ...prototypeDescriptors[3].descriptor,
+      get: hostile('TypedArray.prototype.buffer')
+    });
+    Object.defineProperty(nativeDataView.prototype, 'setUint32', {
+      ...prototypeDescriptors[4].descriptor,
+      value: hostile('DataView.prototype.setUint32')
+    });
+    Object.defineProperty(nativeDataView.prototype, 'getUint32', {
+      ...prototypeDescriptors[5].descriptor,
+      value: hostile('DataView.prototype.getUint32')
+    });
+    Object.defineProperty(Math, 'ceil', {
+      ...prototypeDescriptors[6].descriptor,
+      value: hostile('Math.ceil')
+    });
+    Object.defineProperty(Math, 'floor', {
+      ...prototypeDescriptors[7].descriptor,
+      value: hostile('Math.floor')
+    });
+    Object.defineProperty(Reflect, 'apply', {
+      ...prototypeDescriptors[8].descriptor,
+      value: hostile('Reflect.apply')
+    });
+  }
+
+  const arrayProxy = new Proxy(input.z, {
+    getOwnPropertyDescriptor(target, key) {
+      poisonIntrinsics();
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const objectProxy = new Proxy({ z: arrayProxy, a: input.a }, {
+    getOwnPropertyDescriptor(target, key) {
+      poisonIntrinsics();
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+
+  try {
+    actualDigest = sha256Hex(objectProxy);
+  } finally {
+    for (let index = prototypeDescriptors.length - 1; index >= 0; index -= 1) {
+      const item = prototypeDescriptors[index];
+      Object.defineProperty(item.target, item.key, item.descriptor);
+    }
+    for (const name of globalNames) {
+      Object.defineProperty(globalThis, name, globalDescriptors[name]);
+    }
+  }
+
+  assert.equal(actualDigest, expectedDigest,
+    'Proxy-triggered global and prototype poisoning must not change canonical JSON or SHA-256');
+  assert.equal(hostileCalls, 0,
+    'captured String, encoder, typed-array, DataView, Math and Reflect operations must not dispatch to poisoned globals');
+  assert.equal(stable(input), expectedStable,
+    'canonical JSON must remain byte-identical after all intrinsic descriptors are restored');
+  assert.equal(sha256Hex(input), expectedDigest,
+    'SHA-256 must remain byte-identical after all intrinsic descriptors are restored');
+  for (const name of globalNames) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, name), globalDescriptors[name],
+      'globalThis.' + name + ' descriptor must be restored exactly');
+  }
+  for (const item of prototypeDescriptors) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(item.target, item.key), item.descriptor,
+      item.key + ' intrinsic descriptor must be restored exactly');
+  }
+}
+
 // A caller-owned Proxy descriptor trap poisons the live page intrinsics during
 // Object.keys, before key sorting or recursive value canonicalization begins.
 const trappedInput = new Proxy(input, {
