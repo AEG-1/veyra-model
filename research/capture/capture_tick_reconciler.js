@@ -262,13 +262,19 @@ function getOrCreateProfile(profiles, manifestMembers, unitKey, side) {
   return profiles.get(unitKey);
 }
 
-const TOKEN_ACTION_KINDS = new Set([
+function setFromIndexedValues(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
+const TOKEN_ACTION_KINDS = setFromIndexedValues([
   'attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage'
 ]);
-const TOKEN_VALID_OBSERVATION_STATUSES = new Set([
+const TOKEN_VALID_OBSERVATION_STATUSES = setFromIndexedValues([
   'numeric_zero', 'numeric_positive', 'numeric_string_zero', 'numeric_string_positive'
 ]);
-const TOKEN_NONVALUE_OBSERVATION_STATUSES = new Set([
+const TOKEN_NONVALUE_OBSERVATION_STATUSES = setFromIndexedValues([
   'absent', 'accessor', 'reflection_failure', 'explicit_null', 'malformed'
 ]);
 const TOKEN_NONVALUE_RAW_TYPES = Object.freeze({
@@ -277,7 +283,7 @@ const TOKEN_NONVALUE_RAW_TYPES = Object.freeze({
   reflection_failure: 'unreadable',
   explicit_null: 'null'
 });
-const TOKEN_MALFORMED_RAW_TYPES = new Set([
+const TOKEN_MALFORMED_RAW_TYPES = setFromIndexedValues([
   'number', 'string', 'boolean', 'array', 'object', 'function', 'symbol', 'bigint', 'undefined'
 ]);
 
