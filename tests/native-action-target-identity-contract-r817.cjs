@@ -1834,6 +1834,35 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), globalDescriptors.getPrototype);
 }
 
+// The detached Revive snapshot must be data-only. Copying an enumerable
+// accessor descriptor verbatim would let structuredClone invoke the source
+// getter after snapshot validation had apparently completed.
+{
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  let getterCalls = 0;
+  Object.defineProperty(fixture.roster[0], 'hp', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 100;
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage,
+    callbackCounts
+  }), 'STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+  'enumerable roster accessors must be rejected before structuredClone');
+  assert.equal(getterCalls, 0,
+    'snapshotting and structuredClone must never execute an enumerable roster getter');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'accessor-backed roster fields must fail before provider callbacks');
+}
+
 // Legacy offline Native fixtures retain safe-integer identity compatibility,
 // but the resulting actor and target keys are canonical strings.
 {
