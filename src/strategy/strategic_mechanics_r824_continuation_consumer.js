@@ -87,33 +87,38 @@ function r824SameOwnDescriptor(left, right) {
   return left.get === right.get && left.set === right.set;
 }
 
-function r824AssertDescriptorSetUnchanged(snapshot) {
+function r824DescriptorSetMismatch(snapshot) {
   const currentKeys = R824_CAPTURED_REFLECT_OWN_KEYS(snapshot.target);
-  if (currentKeys.length !== snapshot.keys.length) return false;
+  if (currentKeys.length !== snapshot.keys.length) return 'own-key-count';
   for (let index = 0; index < snapshot.keys.length; index += 1) {
     const key = snapshot.keys[index];
     let present = false;
     for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
       if (currentKeys[currentIndex] === key) { present = true; break; }
     }
-    if (!present) return false;
+    if (!present) return String(key) + ':missing';
     const current = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
-    if (!r824SameOwnDescriptor(current, snapshot.descriptors[index])) return false;
+    if (!r824SameOwnDescriptor(current, snapshot.descriptors[index])) return String(key);
   }
-  return true;
+  return null;
 }
+
 
 function assertR824CallerIntrinsicsIntact() {
   for (let index = 0; index < R824_GUARDED_PROTOTYPE_SNAPSHOTS.length; index += 1) {
-    if (!r824AssertDescriptorSetUnchanged(R824_GUARDED_PROTOTYPE_SNAPSHOTS[index])) {
+    const mismatch = r824DescriptorSetMismatch(R824_GUARDED_PROTOTYPE_SNAPSHOTS[index]);
+    if (mismatch !== null) {
       fail('STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
-        'a caller Proxy trap changed ' + R824_GUARDED_PROTOTYPE_SNAPSHOTS[index].label + ' during R824 input snapshotting');
+        'a caller Proxy trap changed ' + R824_GUARDED_PROTOTYPE_SNAPSHOTS[index].label
+          + '.' + mismatch + ' during R824 input snapshotting');
     }
   }
   for (let index = 0; index < R824_GUARDED_CONSTRUCTOR_SNAPSHOTS.length; index += 1) {
-    if (!r824AssertDescriptorSetUnchanged(R824_GUARDED_CONSTRUCTOR_SNAPSHOTS[index])) {
+    const mismatch = r824DescriptorSetMismatch(R824_GUARDED_CONSTRUCTOR_SNAPSHOTS[index]);
+    if (mismatch !== null) {
       fail('STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
-        'a caller Proxy trap changed ' + R824_GUARDED_CONSTRUCTOR_SNAPSHOTS[index].label + ' during R824 input snapshotting');
+        'a caller Proxy trap changed ' + R824_GUARDED_CONSTRUCTOR_SNAPSHOTS[index].label
+          + '.' + mismatch + ' during R824 input snapshotting');
     }
   }
   for (let index = 0; index < R824_GUARDED_GLOBAL_BINDING_NAMES.length; index += 1) {
