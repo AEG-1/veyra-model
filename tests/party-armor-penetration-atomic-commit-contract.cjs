@@ -197,7 +197,11 @@ function applyPartyGrant(units, options = {}) {
 {
   const invalidCases = [
     ['partyArmorPenTurns', '1'],
+    ['partyArmorPenTurns', -1],
+    ['partyArmorPenTurns', 1.5],
+    ['partyArmorPenTurns', Number.MAX_SAFE_INTEGER + 1],
     ['partyArmorPenBuff', true],
+    ['partyArmorPenBuff', -0.01],
     ['armorPenBuff', '0.03'],
     ['partyArmorPenSkipNextOwnerEnd', 'false']
   ];
@@ -207,11 +211,17 @@ function applyPartyGrant(units, options = {}) {
     Object.defineProperty(recipient, field, {
       value, writable: true, enumerable: true, configurable: true
     });
+    const beforeApplier = descriptors(applier);
+    const beforeRecipient = descriptors(recipient);
     assert.throws(() => applyPartyGrant([applier, recipient]), error =>
       error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
         && (error.recipientId ?? error.unitId) === 'recipient'
         && error.field === field
         && error.reason === 'invalid_value');
+    assert.deepEqual(descriptors(applier), beforeApplier,
+      field + ': a later invalid recipient must not alter an earlier valid recipient');
+    assert.deepEqual(descriptors(recipient), beforeRecipient,
+      field + ': invalid preflight must retain the recipient\'s exact descriptor set');
   }
 }
 
@@ -233,28 +243,64 @@ function applyPartyGrant(units, options = {}) {
     'partyArmorPenTurns',
     'partyArmorPenBuff',
     'armorPenBuff',
-    'partyArmorPenApplierId'
+    'partyArmorPenApplierId',
+    'partyArmorPenSkipNextOwnerEnd'
   ]) {
     const applier = makeUnit('applier');
     const recipient = makeUnit('recipient');
     Object.defineProperty(recipient, field, {
       value: hostile, writable: true, enumerable: true, configurable: true
     });
+    const beforeApplier = descriptors(applier);
+    const beforeRecipient = descriptors(recipient);
     assert.throws(() => applyPartyGrant([applier, recipient]), error =>
       error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
         && (error.recipientId ?? error.unitId) === 'recipient'
         && error.field === field
         && error.reason === 'invalid_value');
     assert.equal(coercionCalls, 0);
+    assert.deepEqual(descriptors(applier), beforeApplier,
+      field + ': an invalid later ledger must leave the earlier recipient untouched');
+    assert.deepEqual(descriptors(recipient), beforeRecipient,
+      field + ': the rejected hostile value must retain its full descriptor set');
   }
 
   const cleanApplier = makeUnit('applier');
   const cleanRecipient = makeUnit('recipient');
+  const beforeCleanApplier = descriptors(cleanApplier);
+  const beforeCleanRecipient = descriptors(cleanRecipient);
   assert.throws(() => applyPartyGrant([cleanApplier, cleanRecipient], {
     appliedById: hostile
   }), error => error instanceof TypeError
     && /primitive recipient id/.test(error.message));
   assert.equal(coercionCalls, 0);
+  assert.deepEqual(descriptors(cleanApplier), beforeCleanApplier,
+    'invalid appliedById must not mutate the recipient designated as its owner');
+  assert.deepEqual(descriptors(cleanRecipient), beforeCleanRecipient,
+    'invalid appliedById must not mutate any other recipient');
+
+  // The argument contract is strict too: neither a string nor an object is a
+  // numeric buff rate, and no coercion hook may run before rejection.
+  const rateFirst = makeUnit('applier');
+  const rateSecond = makeUnit('recipient');
+  const beforeRateFirst = descriptors(rateFirst);
+  const beforeRateSecond = descriptors(rateSecond);
+  for (const invalidRate of ['0.10', hostile]) {
+    assert.throws(() => effects.partyArmorPenetration(
+      [rateFirst, rateSecond], invalidRate, 1, { appliedById: 'applier' }
+    ), TypeError);
+    assert.equal(coercionCalls, 0);
+    assert.deepEqual(descriptors(rateFirst), beforeRateFirst);
+    assert.deepEqual(descriptors(rateSecond), beforeRateSecond);
+  }
+
+  for (const invalidDuration of ['1', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => effects.partyArmorPenetration(
+      [rateFirst, rateSecond], 0.10, invalidDuration, { appliedById: 'applier' }
+    ), TypeError);
+    assert.deepEqual(descriptors(rateFirst), beforeRateFirst);
+    assert.deepEqual(descriptors(rateSecond), beforeRateSecond);
+  }
 }
 
-console.log('Party armor penetration atomic commit contract passed: positive control, no-op write rollback, cross-recipient rollback, and rollback-trap integrity verified.');
+console.log('Party armor penetration atomic commit contract passed: positive control, strict argument and ledger preflight, zero-coercion behavior, unchanged recipient descriptors, and complete transaction/rollback guarantees verified.');
