@@ -37,6 +37,10 @@ const POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS = Object.freeze([
   'poisonedTargetMaxHpDamage'
 ]);
 const POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD = 'poisonedCritDamageBonus';
+// Final Sentence has a target-specific Engine lifesteal special case (20%
+// versus 10% of damage dealt against a poisoned selected defender), rather
+// than a dedicated skill_riders.json field.
+const POISONED_TARGET_ENGINE_SPECIAL_CASE_SKILLS = Object.freeze(['Final Sentence']);
 const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
@@ -590,7 +594,8 @@ function actorHasNoActiveTimedEffects(input) {
   return false;
 }
 
-function skillHasPoisonedTargetDamageBonus(skillName, input) {
+function skillHasPoisonedTargetValue(skillName, input) {
+  if (POISONED_TARGET_ENGINE_SPECIAL_CASE_SKILLS.includes(skillName)) return true;
   const riders = getSkill(skillName)?.riders;
   if (!isRecord(riders)) return false;
   for (let index = 0; index < POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS.length; index += 1) {
@@ -712,7 +717,7 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   // untouched; unknown is never coerced to unpoisoned.
   if (configuration.poisonedTargetSynergyPreference === true
       && allLegalPoisonStatesKnown
-      && skillHasPoisonedTargetDamageBonus(chosenSkill, input)) {
+      && skillHasPoisonedTargetValue(chosenSkill, input)) {
     const poisonedCandidates = [];
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index];
@@ -1504,7 +1509,7 @@ function createGameAiBehaviorPolicy(options = {}) {
           ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
           : 'disabled',
         poisonedTargetSynergyPreference: configuration.poisonedTargetSynergyPreference === true
-          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_target_specific_poison_damage_rider_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects'
+          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_target_specific_poison_damage_or_lifesteal_rule_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects'
           : 'disabled',
         poisonedTargetSynergyQualification: configuration.poisonedTargetSynergyPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality'
