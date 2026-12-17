@@ -54,6 +54,112 @@ const ACTION_TRANSPORT_MAX_NATIVE_ARRAY_LENGTH = 10000;
 const ACTION_TRANSPORT_MAX_NATIVE_RECORD_KEYS = 512;
 const ACTION_TRANSPORT_MAX_NATIVE_GRAPH_NODES = 50000;
 
+const ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE = [];
+function captureActionTransportIntrinsicDescriptor(target, key) {
+  const descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(target, key);
+  ACTION_TRANSPORT_DEFINE_PROPERTY(
+    ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE,
+    ACTION_TRANSPORT_STRING(ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE.length),
+    {
+      value: { target, key, descriptor },
+      enumerable: true, configurable: true, writable: true
+    }
+  );
+}
+const ACTION_TRANSPORT_INTRINSIC_GLOBAL_NAMES = [
+  'Array', 'Object', 'Reflect', 'Number', 'String', 'Set', 'Map',
+  'RegExp', 'Error', 'TypeError', 'Symbol', 'JSON', 'Math'
+];
+for (let index = 0; index < ACTION_TRANSPORT_INTRINSIC_GLOBAL_NAMES.length; index += 1) {
+  captureActionTransportIntrinsicDescriptor(
+    globalThis, ACTION_TRANSPORT_INTRINSIC_GLOBAL_NAMES[index]
+  );
+}
+const ACTION_TRANSPORT_INTRINSIC_TARGETS = [
+  [Array, 'isArray'],
+  [Array.prototype, 'map'], [Array.prototype, 'filter'], [Array.prototype, 'some'],
+  [Array.prototype, 'every'], [Array.prototype, 'includes'], [Array.prototype, 'entries'],
+  [Array.prototype, 'values'], [Array.prototype, 'keys'], [Array.prototype, 'forEach'],
+  [Array.prototype, 'find'], [Array.prototype, 'findIndex'], [Array.prototype, 'reduce'],
+  [Array.prototype, 'push'], [Array.prototype, 'slice'], [Array.prototype, 'sort'],
+  [Array.prototype, 'reverse'], [Array.prototype, 'join'], [Array.prototype, Symbol.iterator],
+  [Object, 'create'], [Object, 'keys'], [Object, 'values'], [Object, 'entries'],
+  [Object, 'getOwnPropertyDescriptor'], [Object, 'getPrototypeOf'],
+  [Object, 'defineProperty'], [Object, 'freeze'],
+  [Object.prototype, 'hasOwnProperty'],
+  [Reflect, 'apply'], [Reflect, 'ownKeys'], [Reflect, 'get'], [Reflect, 'has'],
+  [Number, 'isSafeInteger'], [Number, 'isFinite'], [Number, 'isInteger'],
+  [String.prototype, 'trim'], [String.prototype, 'charCodeAt'],
+  [String.prototype, 'includes'], [String.prototype, 'startsWith'],
+  [String.prototype, 'endsWith'], [String.prototype, 'slice'],
+  [String.prototype, 'split'], [String.prototype, 'toLowerCase'],
+  [String.prototype, 'toUpperCase'],
+  [Set.prototype, 'add'], [Set.prototype, 'has'], [Set.prototype, 'delete'],
+  [Set.prototype, 'clear'], [Set.prototype, 'values'], [Set.prototype, 'keys'],
+  [Set.prototype, 'entries'], [Set.prototype, Symbol.iterator],
+  [Map.prototype, 'set'], [Map.prototype, 'get'], [Map.prototype, 'has'],
+  [Map.prototype, 'delete'], [Map.prototype, 'clear'], [Map.prototype, 'values'],
+  [Map.prototype, 'keys'], [Map.prototype, 'entries'], [Map.prototype, Symbol.iterator],
+  [RegExp.prototype, 'test'], [RegExp.prototype, 'exec'],
+  [JSON, 'stringify'], [JSON, 'parse'],
+  [Math, 'min'], [Math, 'max'], [Math, 'abs'], [Math, 'floor'], [Math, 'ceil'],
+  [Math, 'round'], [Math, 'trunc'], [Math, 'sqrt'], [Math, 'pow']
+];
+for (let index = 0; index < ACTION_TRANSPORT_INTRINSIC_TARGETS.length; index += 1) {
+  const targetKey = ACTION_TRANSPORT_INTRINSIC_TARGETS[index];
+  captureActionTransportIntrinsicDescriptor(targetKey[0], targetKey[1]);
+}
+
+function nativeActionTransportDescriptorHasValue(descriptor) {
+  return Boolean(descriptor && ACTION_TRANSPORT_REFLECT_APPLY(
+    ACTION_TRANSPORT_HAS_OWN_PROPERTY, descriptor, ['value']));
+}
+
+function throwNativeActionIntrinsicMutation() {
+  const error = new ACTION_TRANSPORT_ERROR_CONSTRUCTOR(
+    'a Native provider changed a same-realm intrinsic before model scoring'
+  );
+  ACTION_TRANSPORT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    enumerable: true, configurable: true, writable: true
+  });
+  throw error;
+}
+
+function assertNativeActionTransportIntrinsicsUnchanged() {
+  for (let index = 0; index < ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE.length; index += 1) {
+    const baseline = ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE[index];
+    let actual;
+    try {
+      actual = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(
+        baseline.target, baseline.key
+      );
+    } catch (_) {
+      throwNativeActionIntrinsicMutation();
+    }
+    const expected = baseline.descriptor;
+    if (actual === undefined || expected === undefined) {
+      if (actual !== expected) throwNativeActionIntrinsicMutation();
+      continue;
+    }
+    if (!actual || !expected
+        || actual.configurable !== expected.configurable
+        || actual.enumerable !== expected.enumerable) {
+      throwNativeActionIntrinsicMutation();
+    }
+    const actualData = nativeActionTransportDescriptorHasValue(actual);
+    const expectedData = nativeActionTransportDescriptorHasValue(expected);
+    if (actualData !== expectedData) throwNativeActionIntrinsicMutation();
+    if (actualData) {
+      if (actual.value !== expected.value || actual.writable !== expected.writable) {
+        throwNativeActionIntrinsicMutation();
+      }
+    } else if (actual.get !== expected.get || actual.set !== expected.set) {
+      throwNativeActionIntrinsicMutation();
+    }
+  }
+}
+
 const DEFAULT_ENDPOINTS = Object.freeze({
   state: 'pvp_battle_state.php',
   page: 'pvp_battle.php',
@@ -2550,6 +2656,10 @@ async function runGameClientEngineTurn({
     allowEmpty: hypothesisAnalysisProvider != null,
     allowIncomplete: hypothesisAnalysisProvider != null
   });
+  // A descriptor trap can leave page-realm prototypes poisoned even though the
+  // detached proof was validated with captured methods. Stop before the scorer,
+  // which intentionally remains a separate consumer of ordinary collections.
+  assertNativeActionTransportIntrinsicsUnchanged();
   const legalActions = nativeDecisionMetadata[ACTION_TRANSPORT_NATIVE_ACTIONS];
   const candidateSetCoverage = summarizeCompleteCandidateSetCoverage(legalActions, nativeDecisionMetadata);
   const baselineCandidateSetComplete = candidateSetCoverage !== null;
@@ -2761,6 +2871,7 @@ async function runGameClientEngineTurn({
               requireDecisionBindingEcho,
               allowEmpty: true
             });
+            assertNativeActionTransportIntrinsicsUnchanged();
             const worldActions = worldMetadata[ACTION_TRANSPORT_NATIVE_ACTIONS];
             hypothesisAnalysisStage = 'per_world_inventory_identity_validation';
             const worldInventory = worldMetadata.runtimeInventory;
@@ -2795,6 +2906,10 @@ async function runGameClientEngineTurn({
             }
             return { legalActions: worldActions, complete: true, metadata: worldMetadata };
           } catch (error) {
+            // A provider can mutate a global and then throw while its Proxy
+            // descriptors are being read. Detect that mutation before treating
+            // the error as an ordinary unavailable mechanics world.
+            assertNativeActionTransportIntrinsicsUnchanged();
             let errorCode = null;
             if (error && (typeof error === 'object' || typeof error === 'function')) {
               try {

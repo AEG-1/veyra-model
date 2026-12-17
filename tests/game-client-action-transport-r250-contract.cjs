@@ -8287,6 +8287,83 @@ async function main() {
       assert.deepEqual(getOwn(globalThis, 'String'), originalStringBinding,
         'the exact original global String descriptor is restored');
     }
+
+    // The detached validator alone can survive a poisoned page realm, but the
+    // complete transport/scorer path must not continue using those poisoned
+    // globals. A provider trap poisons the realm after returning the exact
+    // candidate set; the R250 boundary must abort before policy selection.
+    {
+      const poisonObject = Object;
+      const poisonGetOwn = poisonObject.getOwnPropertyDescriptor;
+      const poisonDefine = poisonObject.defineProperty;
+      const poisonTargets = [
+        [Array.prototype, 'every'],
+        [Array.prototype, 'filter'],
+        [Array.prototype, Symbol.iterator],
+        [Set.prototype, 'has']
+      ];
+      const originalPoisonDescriptors = poisonTargets.map(([target, key]) =>
+        [target, key, poisonGetOwn(target, key)]);
+      const poisonEvery = () => true;
+      let chooserCount = 0;
+      let submitCount = 0;
+      let poisoned = false;
+      const poisonedLegalActions = new Proxy(completeActions, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'length' && !poisoned) {
+            poisoned = true;
+            for (let index = 0; index < poisonTargets.length; index += 1) {
+              const targetKey = poisonTargets[index];
+              poisonDefine(targetKey[0], targetKey[1], {
+                ...originalPoisonDescriptors[index][2],
+                value: poisonEvery
+              });
+            }
+          }
+          return poisonGetOwn(target, key);
+        }
+      });
+      try {
+        await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+          payload: structuredClone(completePayload),
+          pageUserId: 'u-1',
+          myBattleSide: 'ally',
+          matchId: 7001,
+          lastLogId: 12,
+          sinceLogId: 12,
+          expectedTurnNo: 4,
+          engineInputProvider: ({ payload, pageUserId, myBattleSide, normalizedState }) =>
+            gameClientState.buildGameClientNativeEngineInput({
+              payload, pageUserId, myBattleSide, normalizedState
+            }),
+          legalActionsProvider: () => poisonedLegalActions,
+          chooseMove() {
+            chooserCount += 1;
+            return { chosenAction: completeAction };
+          },
+          transport: {
+            async submit() {
+              submitCount += 1;
+              throw new Error('poisoned Native provider must not reach submit');
+            }
+          }
+        }), error => error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+        'R250 must fail closed when a Native provider Proxy leaves page-realm intrinsics mutated');
+      } finally {
+        for (let index = 0; index < originalPoisonDescriptors.length; index += 1) {
+          const entry = originalPoisonDescriptors[index];
+          poisonDefine(entry[0], entry[1], entry[2]);
+        }
+      }
+      assert.equal(poisoned, true, 'the Native provider Proxy must actually poison same-realm intrinsics');
+      assert.equal(chooserCount, 0, 'policy scoring must not run after a provider leaves poisoned intrinsics');
+      assert.equal(submitCount, 0, 'a poisoned provider realm must never reach the transport write seam');
+      for (let index = 0; index < originalPoisonDescriptors.length; index += 1) {
+        const entry = originalPoisonDescriptors[index];
+        assert.deepEqual(poisonGetOwn(entry[0], entry[1]), entry[2],
+          'the exact page intrinsic descriptor is restored for ' + String(entry[1]));
+      }
+    }
     // This is a second synthetic GET poll. Model Response.json() with a
     // distinct parsed object rather than reusing the first poll's registered
     // pre-callback snapshot.
