@@ -49,60 +49,158 @@ for (let index = 0; index < OPTIONAL_MECHANIC_METRICS.length; index += 1) {
 
 const INTRINSICS = Object.freeze({
   arrayIsArray: Array.isArray,
-  getPrototypeOf: Object.getPrototypeOf,
-  getOwnPropertyDescriptors: Object.getOwnPropertyDescriptors,
-  getOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor,
-  ownKeys: Reflect.ownKeys,
+  arrayPrototype: Array.prototype,
+  arrayPush: Array.prototype.push,
+  arrayIndexOf: Array.prototype.indexOf,
+  functionPrototype: Function.prototype,
   objectPrototype: Object.prototype,
-  arrayPrototype: Array.prototype
+  objectCreate: Object.create,
+  objectDefineProperty: Object.defineProperty,
+  objectFreeze: Object.freeze,
+  objectIsFrozen: Object.isFrozen,
+  getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  getPrototypeOf: Object.getPrototypeOf,
+  hasOwnProperty: Object.prototype.hasOwnProperty,
+  keys: Object.keys,
+  reflectOwnKeys: Reflect.ownKeys,
+  reflectApply: Reflect.apply,
+  numberIsSafeInteger: Number.isSafeInteger,
+  numberIsFinite: Number.isFinite,
+  string: String
 });
+
+const MAX_RECORD_KEYS = 128;
+const MAX_ARRAY_LENGTH = 10000;
+const GUARDED_INTRINSIC_SLOTS = [
+  [Object, 'create'],
+  [Object, 'defineProperty'],
+  [Object, 'getOwnPropertyDescriptor'],
+  [Object, 'getPrototypeOf'],
+  [Object, 'keys'],
+  [Object, 'freeze'],
+  [Object, 'isFrozen'],
+  [Object.prototype, 'hasOwnProperty'],
+  [Function.prototype, 'call'],
+  [Reflect, 'ownKeys'],
+  [Reflect, 'apply'],
+  [Array, 'isArray'],
+  [Array.prototype, 'push'],
+  [Array.prototype, 'indexOf'],
+  [Number, 'isSafeInteger'],
+  [Number, 'isFinite']
+];
+const GUARDED_INTRINSIC_DESCRIPTORS = [];
+for (let index = 0; index < GUARDED_INTRINSIC_SLOTS.length; index += 1) {
+  const slot = GUARDED_INTRINSIC_SLOTS[index];
+  GUARDED_INTRINSIC_DESCRIPTORS[index] = INTRINSICS.getOwnPropertyDescriptor(slot[0], slot[1]);
+}
+const GUARDED_GLOBAL_BINDINGS = [
+  ['Object', Object],
+  ['Reflect', Reflect],
+  ['Array', Array],
+  ['Number', Number],
+  ['String', String]
+];
+const GUARDED_GLOBAL_DESCRIPTORS = [];
+for (let index = 0; index < GUARDED_GLOBAL_BINDINGS.length; index += 1) {
+  GUARDED_GLOBAL_DESCRIPTORS[index] =
+    INTRINSICS.getOwnPropertyDescriptor(globalThis, GUARDED_GLOBAL_BINDINGS[index][0]);
+}
+
+function samePropertyDescriptor(current, expected) {
+  if (!current || !expected) return current === expected;
+  return current.value === expected.value
+    && current.get === expected.get
+    && current.set === expected.set
+    && current.enumerable === expected.enumerable
+    && current.configurable === expected.configurable
+    && current.writable === expected.writable;
+}
+
+function assertIntrinsicsIntact() {
+  for (let index = 0; index < GUARDED_INTRINSIC_SLOTS.length; index += 1) {
+    const slot = GUARDED_INTRINSIC_SLOTS[index];
+    const current = INTRINSICS.getOwnPropertyDescriptor(slot[0], slot[1]);
+    if (!samePropertyDescriptor(current, GUARDED_INTRINSIC_DESCRIPTORS[index])) {
+      throw new TypeError('public state WPR v2 snapshot intrinsic changed during caller reflection');
+    }
+  }
+  for (let index = 0; index < GUARDED_GLOBAL_BINDINGS.length; index += 1) {
+    const binding = GUARDED_GLOBAL_BINDINGS[index];
+    const current = INTRINSICS.getOwnPropertyDescriptor(globalThis, binding[0]);
+    if (!samePropertyDescriptor(current, GUARDED_GLOBAL_DESCRIPTORS[index])
+        || !current || current.value !== binding[1]) {
+      throw new TypeError('public state WPR v2 snapshot global binding changed during caller reflection');
+    }
+  }
+}
+
+function hasOwn(value, key) {
+  return INTRINSICS.reflectApply(INTRINSICS.hasOwnProperty, value, [key]);
+}
+
+function appendArrayValue(array, value) {
+  INTRINSICS.objectDefineProperty(array, INTRINSICS.string(array.length), {
+    configurable: true, enumerable: true, writable: true, value
+  });
+  return array;
+}
+
+function snapshotOwnDescriptors(value, maximumKeys, label) {
+  const keys = INTRINSICS.reflectOwnKeys(value);
+  assertIntrinsicsIntact();
+  if (!INTRINSICS.arrayIsArray(keys) || keys.length > maximumKeys) {
+    fail(label, 'exceeds its bounded own-property limit');
+  }
+  const descriptors = INTRINSICS.objectCreate(null);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const descriptor = INTRINSICS.getOwnPropertyDescriptor(value, key);
+    assertIntrinsicsIntact();
+    if (!descriptor) continue;
+    INTRINSICS.objectDefineProperty(descriptors, key, {
+      configurable: true, enumerable: true, writable: true, value: descriptor
+    });
+  }
+  return { keys, descriptors };
+}
+
+function arrayContains(values, expected) {
+  for (let index = 0; index < values.length; index += 1) {
+    if (values[index] === expected) return true;
+  }
+  return false;
+}
 
 function fail(label, reason) {
   throw new TypeError(label + ' ' + reason);
 }
 
 function descriptorEntry(descriptors, key, label) {
-  let entry;
-  try {
-    entry = INTRINSICS.getOwnPropertyDescriptor(descriptors, key);
-  } catch (_error) {
-    fail(label, 'could not be descriptor-snapshotted');
-  }
-  if (!entry) return { present: false };
-  const propertyDescriptor = entry.value;
-  let enumerableDescriptor;
-  let valueDescriptor;
-  try {
-    enumerableDescriptor = INTRINSICS.getOwnPropertyDescriptor(propertyDescriptor, 'enumerable');
-    valueDescriptor = INTRINSICS.getOwnPropertyDescriptor(propertyDescriptor, 'value');
-  } catch (_error) {
-    fail(label, 'could not be descriptor-snapshotted');
-  }
-  if (!enumerableDescriptor || enumerableDescriptor.value !== true || !valueDescriptor) {
+  const propertyDescriptor = descriptors[key];
+  if (!propertyDescriptor) return { present: false };
+  if (propertyDescriptor.enumerable !== true || !hasOwn(propertyDescriptor, 'value')) {
     fail(label, 'must be an enumerable own-data property');
   }
-  return { present: true, value: valueDescriptor.value };
-}
-
-function recordDescriptors(value, label) {
+  return { present: true, value: propertyDescriptor.value };
+}function recordDescriptors(value, label) {
   if (value === null || typeof value !== 'object') fail(label, 'must be a plain own-data record');
   let array;
   let prototype;
-  let descriptors;
+  let snapshot;
   try {
     array = INTRINSICS.arrayIsArray(value);
     prototype = INTRINSICS.getPrototypeOf(value);
-    descriptors = INTRINSICS.getOwnPropertyDescriptors(value);
+    assertIntrinsicsIntact();
+    snapshot = snapshotOwnDescriptors(value, MAX_RECORD_KEYS, label);
   } catch (_error) {
     fail(label, 'could not be descriptor-snapshotted');
   }
   if (array || (prototype !== INTRINSICS.objectPrototype && prototype !== null)) {
     fail(label, 'must be a plain own-data record');
   }
-  return descriptors;
-}
-
-function isOptionalMechanicField(field) {
+  return snapshot;
+}function isOptionalMechanicField(field) {
   for (let index = 0; index < OPTIONAL_MECHANIC_METRICS.length; index += 1) {
     if (OPTIONAL_MECHANIC_METRICS[index].field === field) return true;
   }
@@ -110,12 +208,12 @@ function isOptionalMechanicField(field) {
 }
 
 function validateOptionalValue(field, value, label) {
-  if (BOOLEAN_FIELDS.indexOf(field) !== -1) {
+  if (arrayContains(BOOLEAN_FIELDS, field)) {
     if (typeof value !== 'boolean') fail(label, 'must be an explicit Boolean');
     return;
   }
-  if (INTEGER_FIELDS.indexOf(field) !== -1) {
-    if (!Number.isSafeInteger(value) || value < 0
+  if (arrayContains(INTEGER_FIELDS, field)) {
+    if (!INTRINSICS.numberIsSafeInteger(value) || value < 0
         || (field === 'tauntTurnsRemaining' && value > TAUNT_TURNS_REMAINING_MAX)) {
       fail(label, field === 'tauntTurnsRemaining'
         ? 'must be an explicit safe integer between zero and ' + TAUNT_TURNS_REMAINING_MAX
@@ -123,93 +221,79 @@ function validateOptionalValue(field, value, label) {
     }
     return;
   }
-  if (NUMERIC_FIELDS.indexOf(field) !== -1) {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+  if (arrayContains(NUMERIC_FIELDS, field)) {
+    if (typeof value !== 'number' || !INTRINSICS.numberIsFinite(value) || value < 0) {
       fail(label, 'must be an explicit finite nonnegative number');
     }
   }
-}
-
-function snapshotUnit(value, index) {
+}function snapshotUnit(value, index) {
   const label = 'public state units[' + index + ']';
-  const descriptors = recordDescriptors(value, label);
+  const snapshot = recordDescriptors(value, label);
+  const descriptors = snapshot.descriptors;
   const forbiddenFields = ['id', 'actorPrivate', 'playerId', 'userId'];
   for (let fieldIndex = 0; fieldIndex < forbiddenFields.length; fieldIndex += 1) {
-    let forbidden;
-    try {
-      forbidden = INTRINSICS.getOwnPropertyDescriptor(descriptors, forbiddenFields[fieldIndex]);
-    } catch (_error) {
-      fail(label, 'could not inspect structural privacy fields');
+    if (hasOwn(descriptors, forbiddenFields[fieldIndex])) {
+      fail(label, 'crossed the structural public projection boundary');
     }
-    if (forbidden) fail(label, 'crossed the structural public projection boundary');
   }
 
-  const output = Object.create(null);
-  const ownKeys = INTRINSICS.ownKeys(descriptors);
-  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
-    const key = ownKeys[keyIndex];
-    if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(KNOWN_UNIT_FIELDS, key)) continue;
+  const output = INTRINSICS.objectCreate(null);
+  for (let keyIndex = 0; keyIndex < snapshot.keys.length; keyIndex += 1) {
+    const key = snapshot.keys[keyIndex];
+    if (typeof key !== 'string' || !hasOwn(KNOWN_UNIT_FIELDS, key)) continue;
     const field = descriptorEntry(descriptors, key, label + '.' + key);
     if (!field.present) continue;
-    if (isOptionalMechanicField(key) || INTEGER_FIELDS.indexOf(key) !== -1) {
+    if (isOptionalMechanicField(key) || arrayContains(INTEGER_FIELDS, key)) {
       validateOptionalValue(key, field.value, label + '.' + key);
     }
-    Object.defineProperty(output, key, {
+    INTRINSICS.objectDefineProperty(output, key, {
       configurable: true,
       enumerable: true,
       writable: true,
       value: field.value
     });
   }
-  const hasPoisonTurns = Object.prototype.hasOwnProperty.call(output, 'poisonTurns');
-  const hasPoisoned = Object.prototype.hasOwnProperty.call(output, 'poisoned');
+  const hasPoisonTurns = hasOwn(output, 'poisonTurns');
+  const hasPoisoned = hasOwn(output, 'poisoned');
   if (hasPoisonTurns && hasPoisoned
       && ((output.poisonTurns > 0) !== output.poisoned)) {
     fail(label, 'Poison counter and boolean state disagree');
   }
   return output;
-}
-
-function denseArrayValues(value, label) {
+}function denseArrayValues(value, label) {
   let isArray;
   let prototype;
-  let descriptors;
+  let snapshot;
   try {
     isArray = INTRINSICS.arrayIsArray(value);
     prototype = INTRINSICS.getPrototypeOf(value);
-    descriptors = isArray ? INTRINSICS.getOwnPropertyDescriptors(value) : null;
+    assertIntrinsicsIntact();
+    snapshot = isArray ? snapshotOwnDescriptors(value, MAX_ARRAY_LENGTH + 1, label) : null;
   } catch (_error) {
     fail(label, 'could not be descriptor-snapshotted');
   }
-  if (!isArray || prototype !== INTRINSICS.arrayPrototype || !descriptors) {
+  if (!isArray || prototype !== INTRINSICS.arrayPrototype || !snapshot) {
     fail(label, 'must be an ordinary dense array');
   }
-  let lengthEntry;
-  try {
-    lengthEntry = INTRINSICS.getOwnPropertyDescriptor(descriptors, 'length');
-  } catch (_error) {
-    fail(label, 'length could not be descriptor-snapshotted');
-  }
-  const lengthDescriptor = lengthEntry && lengthEntry.value;
-  const lengthValue = lengthDescriptor
-    && INTRINSICS.getOwnPropertyDescriptor(lengthDescriptor, 'value');
-  const length = lengthValue && lengthValue.value;
-  const keys = INTRINSICS.ownKeys(descriptors);
-  if (!lengthEntry || !lengthValue || !Number.isSafeInteger(length) || length < 0
-      || length > 10000 || keys.length !== length + 1) {
+  const descriptors = snapshot.descriptors;
+  const lengthDescriptor = descriptors.length;
+  const length = lengthDescriptor && hasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : undefined;
+  if (!lengthDescriptor || !hasOwn(lengthDescriptor, 'value')
+      || !INTRINSICS.numberIsSafeInteger(length) || length < 0
+      || length > MAX_ARRAY_LENGTH || snapshot.keys.length !== length + 1) {
     fail(label, 'must be a bounded ordinary dense array');
   }
   const output = [];
   for (let index = 0; index < length; index += 1) {
-    const item = descriptorEntry(descriptors, String(index), label + '[' + index + ']');
+    const item = descriptorEntry(descriptors, INTRINSICS.string(index), label + '[' + index + ']');
     if (!item.present) fail(label + '[' + index + ']', 'must be a dense own-data entry');
-    output.push(item.value);
+    appendArrayValue(output, item.value);
   }
   return output;
-}
-
-function snapshotObservation(value) {
-  const descriptors = recordDescriptors(value, 'observation');
+}function snapshotObservation(value) {
+  const snapshot = recordDescriptors(value, 'observation');
+  const descriptors = snapshot.descriptors;
   const schema = descriptorEntry(descriptors, 'schema', 'observation.schema');
   const perspectiveSide = descriptorEntry(descriptors, 'perspectiveSide', 'observation.perspectiveSide');
   const units = descriptorEntry(descriptors, 'units', 'observation.units');
@@ -221,66 +305,49 @@ function snapshotObservation(value) {
   const rows = denseArrayValues(units.value, 'observation.units');
   const safeUnits = [];
   for (let index = 0; index < rows.length; index += 1) {
-    safeUnits.push(snapshotUnit(rows[index], index));
+    appendArrayValue(safeUnits, snapshotUnit(rows[index], index));
   }
   return {
     schema: PUBLIC_STATE_WIN_OBSERVATION_SCHEMA,
     perspectiveSide: 'self',
     units: safeUnits
   };
-}
-
-function nonnegativeMean(units, field) {
+}function nonnegativeMean(units, field) {
   let sum = 0;
   let count = 0;
   for (let index = 0; index < units.length; index += 1) {
     const unit = units[index];
-    if (!Object.prototype.hasOwnProperty.call(unit, field)) continue;
+    if (!hasOwn(unit, field)) continue;
     sum += unit[field];
     count += 1;
   }
-  return {
-    value: count ? sum / count : 0,
-    knownFraction: count / units.length
-  };
-}
-
-function booleanFraction(units, field) {
+  return { value: count ? sum / count : 0, knownFraction: count / units.length };
+}function booleanFraction(units, field) {
   let trueCount = 0;
   let count = 0;
   for (let index = 0; index < units.length; index += 1) {
     const unit = units[index];
-    if (!Object.prototype.hasOwnProperty.call(unit, field)) continue;
+    if (!hasOwn(unit, field)) continue;
     if (unit[field] === true) trueCount += 1;
     count += 1;
   }
-  return {
-    value: count ? trueCount / count : 0,
-    knownFraction: count / units.length
-  };
-}
-
-function amountPerMaxHP(units, field) {
+  return { value: count ? trueCount / count : 0, knownFraction: count / units.length };
+}function amountPerMaxHP(units, field) {
   let amount = 0;
   let maxHP = 0;
   let count = 0;
   for (let index = 0; index < units.length; index += 1) {
     const unit = units[index];
-    if (!Object.prototype.hasOwnProperty.call(unit, field)) continue;
+    if (!hasOwn(unit, field)) continue;
     amount += unit[field];
     maxHP += unit.maxHP;
     count += 1;
   }
-  return {
-    value: maxHP > 0 ? amount / maxHP : 0,
-    knownFraction: count / units.length
-  };
-}
-
-function validateBurnLifecycleTuple(unit, index) {
-  const hasBurnTurns = Object.prototype.hasOwnProperty.call(unit, 'burnTurns');
-  const hasBurnPenalty = Object.prototype.hasOwnProperty.call(unit, 'burnDamagePenaltyActive');
-  const hasBurnPending = Object.prototype.hasOwnProperty.call(unit, 'burnActionPending');
+  return { value: maxHP > 0 ? amount / maxHP : 0, knownFraction: count / units.length };
+}function validateBurnLifecycleTuple(unit, index) {
+  const hasBurnTurns = hasOwn(unit, 'burnTurns');
+  const hasBurnPenalty = hasOwn(unit, 'burnDamagePenaltyActive');
+  const hasBurnPending = hasOwn(unit, 'burnActionPending');
   if (!hasBurnTurns || !hasBurnPenalty) return;
   const burnTurns = unit.burnTurns;
   const burnPenalty = unit.burnDamagePenaltyActive;
@@ -296,9 +363,7 @@ function validateBurnLifecycleTuple(unit, index) {
         'has an inconsistent Burn lifecycle tuple');
     }
   }
-}
-
-function summarizeMechanic(units, metric) {
+}function summarizeMechanic(units, metric) {
   if (metric.kind === 'boolean_fraction') return booleanFraction(units, metric.field);
   if (metric.kind === 'per_max_hp') return amountPerMaxHP(units, metric.field);
   return nonnegativeMean(units, metric.field);
@@ -371,21 +436,42 @@ function buildPublicStateWinFeaturesV2(observation) {
     validateBurnLifecycleTuple(safeObservation.units[index], index);
   }
   const baseFeatures = Legacy.buildPublicStateWinFeatures(safeObservation);
-  const unitsBySide = { self: [], opponent: [] };
+  const unitsBySide = INTRINSICS.objectCreate(null);
+  INTRINSICS.objectDefineProperty(unitsBySide, 'self', {
+    configurable: true, enumerable: true, writable: true, value: []
+  });
+  INTRINSICS.objectDefineProperty(unitsBySide, 'opponent', {
+    configurable: true, enumerable: true, writable: true, value: []
+  });
   for (let index = 0; index < safeObservation.units.length; index += 1) {
     const unit = safeObservation.units[index];
-    unitsBySide[unit.side].push(unit);
+    if (unit.side !== 'self' && unit.side !== 'opponent') {
+      fail('public state units[' + index + '].side', 'must be self or opponent');
+    }
+    appendArrayValue(unitsBySide[unit.side], unit);
   }
-  const summaries = { self: {}, opponent: {} };
-  const additions = {};
+  const summaries = INTRINSICS.objectCreate(null);
+  const additions = INTRINSICS.objectCreate(null);
+  INTRINSICS.objectDefineProperty(summaries, 'self', {
+    configurable: true, enumerable: true, writable: true, value: INTRINSICS.objectCreate(null)
+  });
+  INTRINSICS.objectDefineProperty(summaries, 'opponent', {
+    configurable: true, enumerable: true, writable: true, value: INTRINSICS.objectCreate(null)
+  });
   for (let sideIndex = 0; sideIndex < SIDE_IDS.length; sideIndex += 1) {
     const side = SIDE_IDS[sideIndex];
     for (let metricIndex = 0; metricIndex < OPTIONAL_MECHANIC_METRICS.length; metricIndex += 1) {
       const metric = OPTIONAL_MECHANIC_METRICS[metricIndex];
       const summary = summarizeMechanic(unitsBySide[side], metric);
-      summaries[side][metric.name] = summary;
-      additions[side + '_' + metric.name] = summary.value;
-      additions[side + '_' + metric.name + '_known_fraction'] = summary.knownFraction;
+      INTRINSICS.objectDefineProperty(summaries[side], metric.name, {
+        configurable: true, enumerable: true, writable: true, value: summary
+      });
+      INTRINSICS.objectDefineProperty(additions, side + '_' + metric.name, {
+        configurable: true, enumerable: true, writable: true, value: summary.value
+      });
+      INTRINSICS.objectDefineProperty(additions, side + '_' + metric.name + '_known_fraction', {
+        configurable: true, enumerable: true, writable: true, value: summary.knownFraction
+      });
     }
   }
   for (let metricIndex = 0; metricIndex < OPTIONAL_MECHANIC_METRICS.length; metricIndex += 1) {
@@ -393,35 +479,44 @@ function buildPublicStateWinFeaturesV2(observation) {
     const own = summaries.self[name];
     const enemy = summaries.opponent[name];
     const bothKnown = own.knownFraction > 0 && enemy.knownFraction > 0;
-    additions[name + '_diff'] = bothKnown ? own.value - enemy.value : 0;
-    additions[name + '_diff_known'] = bothKnown ? 1 : 0;
+    INTRINSICS.objectDefineProperty(additions, name + '_diff', {
+      configurable: true, enumerable: true, writable: true,
+      value: bothKnown ? own.value - enemy.value : 0
+    });
+    INTRINSICS.objectDefineProperty(additions, name + '_diff_known', {
+      configurable: true, enumerable: true, writable: true, value: bothKnown ? 1 : 0
+    });
   }
 
-  const features = {};
+  const features = INTRINSICS.objectCreate(null);
   for (let index = 0; index < Legacy.PUBLIC_STATE_WIN_FEATURE_NAMES.length; index += 1) {
     const name = Legacy.PUBLIC_STATE_WIN_FEATURE_NAMES[index];
-    features[name] = baseFeatures[name];
+    INTRINSICS.objectDefineProperty(features, name, {
+      configurable: true, enumerable: true, writable: true, value: baseFeatures[name]
+    });
   }
   for (let index = 0; index < ADDITIONAL_FEATURE_NAMES.length; index += 1) {
     const name = ADDITIONAL_FEATURE_NAMES[index];
-    features[name] = additions[name];
+    INTRINSICS.objectDefineProperty(features, name, {
+      configurable: true, enumerable: true, writable: true, value: additions[name]
+    });
   }
 
-  const ordered = {};
+  const ordered = INTRINSICS.objectCreate(null);
   for (let index = 0; index < PUBLIC_STATE_WIN_FEATURE_NAMES.length; index += 1) {
     const name = PUBLIC_STATE_WIN_FEATURE_NAMES[index];
-    if (!Object.prototype.hasOwnProperty.call(features, name) || !Number.isFinite(features[name])) {
+    if (!hasOwn(features, name) || !INTRINSICS.numberIsFinite(features[name])) {
       throw new TypeError('public state WPR v2 feature ' + name + ' is missing or non-finite');
     }
-    ordered[name] = features[name];
+    INTRINSICS.objectDefineProperty(ordered, name, {
+      configurable: true, enumerable: true, writable: true, value: features[name]
+    });
   }
-  if (Object.keys(features).length !== PUBLIC_STATE_WIN_FEATURE_NAMES.length) {
+  if (INTRINSICS.keys(features).length !== PUBLIC_STATE_WIN_FEATURE_NAMES.length) {
     throw new TypeError('public state WPR v2 feature output differs from its frozen schema');
   }
-  return Object.freeze(ordered);
-}
-
-function createPublicStateWinFeatureProviderIdentity({ sourceSha256 } = {}) {
+  return INTRINSICS.objectFreeze(ordered);
+}function createPublicStateWinFeatureProviderIdentity({ sourceSha256 } = {}) {
   if (typeof sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(sourceSha256)) {
     throw new TypeError('sourceSha256 must come from the registered public-state WPR v2 module entry');
   }
