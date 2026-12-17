@@ -1,0 +1,47 @@
+name: One-shot Party AP primitive guard provenance refresh
+
+on:
+  push:
+    branches:
+      - fix/party-ap-primitive-ledger-guards-20261217
+    paths:
+      - ".github/workflows/party-ap-primitive-refresh-once.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-child:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Merge current main and Party AP parent, then regenerate source provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git fetch origin fix/party-armor-penetration-atomic-apply-20261217
+          git merge --no-edit origin/main
+          git merge --no-edit origin/fix/party-armor-penetration-atomic-apply-20261217
+          base_sha="$(git merge-base HEAD origin/main)"
+          head_sha="$(git rev-parse HEAD)"
+          BASE_SHA="$base_sha" HEAD_SHA="$head_sha" node scripts/refresh-source-manifests.js
+      - name: Commit generated manifests and remove the one-shot workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -- build/module-registry.json SHA256SUMS_SOURCE.txt
+          git rm -- .github/workflows/party-ap-primitive-refresh-once.yml
+          if git diff --cached --quiet; then
+            echo "No generated source provenance changes were produced."
+            exit 1
+          fi
+          git commit -m "build: refresh source provenance for Party AP input guards"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
