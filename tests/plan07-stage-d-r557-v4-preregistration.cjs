@@ -9,83 +9,88 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 require('../training/wpr/engine_selfplay_wpr_population.js');
-const RootSource = require('../training/pipeline/engine_simulator_root_source.js');
+const RootSourceModule = require('../training/pipeline/engine_simulator_root_source.js');
 const v3Manifest = require('../data/plan07_simulator_root_seed_manifest_r557_v3.json');
-const v4Manifest = require('../data/plan07_simulator_root_seed_manifest_r557_v4.json');
 
+// This registered PR contract is deliberately metadata-only. It must not read
+// the full R557.4 manifest (which contains model-selection/calibration/final-test
+// identities) or generate any protected root. Only the scoped 20-row training
+// inventory may be returned to this validation path.
+const rootGenerationCalls = { source: 0, population: 0 };
+const RootSource = new Proxy(RootSourceModule, {
+  get(target, property, receiver) {
+    if (property === 'generateSourceRoot') return (...args) => {
+      rootGenerationCalls.source += 1;
+      return Reflect.apply(Reflect.get(target, property, receiver), target, args);
+    };
+    if (property === 'generatePopulationRoot') return (...args) => {
+      rootGenerationCalls.population += 1;
+      return Reflect.apply(Reflect.get(target, property, receiver), target, args);
+    };
+    return Reflect.get(target, property, receiver);
+  }
+});
+
+// R557.3 is a retired compatibility identity. Preserve its frozen manifest
+// and digest contract, but do not run its legacy development roots in PR CI.
 assert.deepEqual(RootSource.getSeedManifest('r557.3'), v3Manifest,
-  'introducing v4 must not mutate the frozen v3 manifest');
-assert.deepEqual(RootSource.getSeedManifest('r557.4'), v4Manifest,
-  'v4 root source must return only its separately pinned manifest');
+  'introducing v4 must not mutate the frozen retired v3 manifest');
 assert.equal(RootSource.getSeedManifestSha256('r557.3'), Learning.digest(v3Manifest));
-assert.equal(RootSource.getSeedManifestSha256('r557.4'), Learning.digest(v4Manifest));
-assert.equal(RootSource.getRootGeneratorConfig('r557.4').splitProtocol,
-  'frozen_root_cluster_partition_v4');
-assert.deepEqual(RootSource.getRootGeneratorConfig('r557.4').splitAllocation, {
+
+const config = RootSource.getRootGeneratorConfig('r557.4');
+assert.equal(config.splitProtocol, 'frozen_root_cluster_partition_v4');
+assert.deepEqual(config.splitAllocation, {
   training: 20,
   model_selection: 12,
   calibration: 12,
   final_test: 12
 });
-assert.equal(RootSource.getRootGeneratorConfig('r557.4').tokenInitialization.initialBalance, 40);
-assert.equal(RootSource.getRootGeneratorConfig('r557.4').tokenInitialization.maximum, 40);
+assert.equal(config.tokenInitialization.initialBalance, 40);
+assert.equal(config.tokenInitialization.maximum, 40);
 
-const expectedCounts = { training: 20, model_selection: 12, calibration: 12, final_test: 12 };
-const observedCounts = Object.fromEntries(Object.keys(expectedCounts).map(split => [
-  split, v4Manifest.seeds.filter(row => row.splitPartition === split).length
-]));
-assert.deepEqual(observedCounts, expectedCounts);
-assert.equal(v4Manifest.seeds.length, 56);
-assert.equal(new Set(v4Manifest.seeds.map(row => row.seedId)).size, 56);
-assert.equal(new Set(v4Manifest.seeds.map(row => row.seed)).size, 56);
-assert.ok(v4Manifest.seeds.every(row => row.seedId.startsWith('plan07-r557-v4-root-')));
-assert.ok(v4Manifest.seeds.every(row => row.seed >= 5574001 && row.seed <= 5574056));
+// The v4 full-manifest getter and validator remain fail-closed. The PR test
+// uses the source-issued training scope only; the other 36 identities are not
+// read or exposed here.
+assert.throws(() => RootSource.getSeedManifest('r557.4'),
+  error => error.code === 'R557_V4_FULL_MANIFEST_ACCESS_DISABLED',
+  'the full R557.4 manifest must remain unavailable through the public API');
+assert.throws(() => RootSource.validatePinnedSeedManifest({}, 'r557.4'),
+  error => error.code === 'R557_V4_FULL_MANIFEST_ACCESS_DISABLED',
+  'full v4 manifest validation must remain private to the scoped producer');
 
-const v3Ids = new Set(v3Manifest.seeds.map(row => row.seedId));
-const v3Seeds = new Set(v3Manifest.seeds.map(row => row.seed));
-assert.ok(v4Manifest.seeds.every(row => !v3Ids.has(row.seedId)));
-assert.ok(v4Manifest.seeds.every(row => !v3Seeds.has(row.seed)),
-  'v4 one-shot roots must not reuse v3 seed identities');
+const trainingInventory = RootSource.getTrainingSeedInventory('r557.4');
+assert.equal(trainingInventory.schema,
+  'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1');
+assert.equal(trainingInventory.splitPartitionScope, 'training');
+assert.equal(trainingInventory.rootGeneratorVersion, 'r557.4');
+assert.equal(trainingInventory.seeds.length, 20);
+assert.equal(new Set(trainingInventory.seeds.map(row => row.seedId)).size, 20);
+assert.equal(new Set(trainingInventory.seeds.map(row => row.seed)).size, 20);
+assert.ok(trainingInventory.seeds.every(row => row.splitPartition === 'training'));
+assert.ok(trainingInventory.seeds.every(row => row.seedId.startsWith('plan07-r557-v4-root-')));
+assert.ok(trainingInventory.seeds.every(row => row.seed >= 5574001 && row.seed <= 5574020));
+assert.equal(trainingInventory.seedManifestSha256,
+  RootSource.getSeedManifestSha256('r557.4'),
+  'the scoped training inventory carries the opaque digest of the pinned full manifest');
+assert.notEqual(trainingInventory.seedManifestSha256, RootSource.getSeedManifestSha256('r557.3'),
+  'v4 must retain an independently pinned manifest identity');
 
-const trainingSeeds = v4Manifest.seeds.filter(row => row.splitPartition === 'training');
-const generatedTrainingRoots = trainingSeeds.map(row =>
-  RootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: 'r557.4' }));
-assert.equal(generatedTrainingRoots.length, 20);
-assert.equal(new Set(generatedTrainingRoots.map(root => root.clusterId)).size, 20);
-assert.ok(generatedTrainingRoots.every(root =>
-  root.seedEntry.splitPartition === 'training'
-  && root.sourceRootReceipt.identity.rootGeneratorVersion === 'r557.4'));
-assert.ok(generatedTrainingRoots.every(root =>
-  root.initialState.every(unit => unit.tokens === 40 && unit.tokensMax === 40)),
-'v4 preserves the exact 40/40 v3 match-start token baseline');
-assert.ok(generatedTrainingRoots.every(root =>
-  root.sourceRootReceipt.schema === RootSource.getReceiptSchemas('r557.4').sourceReceipt),
-'v4 source roots use their own receipt schema');
+const schemas = RootSource.getReceiptSchemas('r557.4');
+assert.ok(schemas.sourceReceipt, 'v4 has a dedicated source-root receipt schema');
+assert.ok(schemas.populationReceipt, 'v4 has a dedicated population-root receipt schema');
 
-const generatedV3Training = v3Manifest.seeds.filter(row => row.splitPartition === 'training')
-  .map(row => RootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: 'r557.3' }));
-assert.equal(generatedV3Training.length, 12);
-assert.ok(generatedV3Training.every(root => root.seedEntry.splitPartition === 'training'));
-assert.ok(generatedTrainingRoots.every(root =>
-  !generatedV3Training.some(previous => previous.clusterId === root.clusterId)),
-  'v4 generated source-root clusters must not collide with v3');
-
-assert.throws(() => RootSource.validatePinnedSeedManifest({
-  ...v4Manifest,
-  seeds: v4Manifest.seeds.slice(1)
-}, 'r557.4'), /R557.*seed-count|R557.*cardinality|seed-count/i,
-'v4 split manifest cannot be shortened or replaced');
-assert.throws(() => RootSource.validatePinnedSeedManifest(v4Manifest, 'r557.3'),
-  /schema|manifest/i,
-'v4 manifest cannot be supplied under the v3 generator identity');
-
+// No source or population roots are generated by this preregistration/PR
+// contract. Real training-root production belongs only to the protected-main
+// R557.4 training workflow; selection/calibration/final-test remain unopened.
+assert.deepEqual(rootGenerationCalls, { source: 0, population: 0 });
 process.stdout.write(JSON.stringify({
   protocol: 'r557.4',
-  splitAllocation: observedCounts,
-  totalDistinctSeedIds: new Set(v4Manifest.seeds.map(row => row.seedId)).size,
-  trainingRootsGenerated: generatedTrainingRoots.length,
-  trainingClustersDistinct: new Set(generatedTrainingRoots.map(root => root.clusterId)).size,
-  v3TrainingManifestPreserved: true,
+  splitAllocation: config.splitAllocation,
+  trainingInventoryRows: trainingInventory.seeds.length,
+  trainingManifestDigestChecked: true,
+  protectedPartitionsRead: 0,
+  sourceRootsGenerated: rootGenerationCalls.source,
+  populationRootsGenerated: rootGenerationCalls.population,
   finalTest: 'inventory_only_not_generated',
   execution: 'not_run'
 }, null, 2) + '\n');
