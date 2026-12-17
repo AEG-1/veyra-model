@@ -361,6 +361,51 @@ function expectPoisonReflectionFailure(target, field) {
   assert.equal(error.message, 'Poison turn counter extensibility inspection failed');
 }
 
+// When rollback itself is rejected, surface that partial mutation distinctly
+// rather than reporting the original write failure as if state were restored.
+{
+  const target = makeCombatant({
+    id: 'poison-legacy-mirror-rollback-failure', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  Object.defineProperties(target, {
+    poisonTurns: {
+      configurable: true, enumerable: true, writable: true, value: 0
+    },
+    poisoned: {
+      configurable: true, enumerable: true, writable: true, value: false
+    }
+  });
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisoned') return false;
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      if (key === 'poisonTurns') throw new Error('opaque Poison rollback trap detail');
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+  let error;
+  try {
+    api.effects.addPoison(proxy, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'a failed rollback must not be reported as a successful Poison transition');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'poisonTurns');
+  assert.equal(error.reason, 'rollback_failure');
+  assert.equal(error.message, 'Poison poisoned write failed and rollback of poisonTurns failed');
+  assert.equal(error.message.includes('opaque Poison rollback trap detail'), false,
+    'rollback trap text must not escape through the Engine error');
+  assert.equal(target.poisonTurns, 2,
+    'the fixture deliberately retains the partial write when the Proxy rejects rollback');
+  assert.equal(target.poisoned, false,
+    'the mirror remains unchanged when its write and the counter rollback both fail');
+}
+
 function makeScenario(scenarioId, enemyAttackEquipment) {
   const initialState = [];
   for (let position = 1; position <= 5; position += 1) {
