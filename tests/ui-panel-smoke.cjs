@@ -357,6 +357,41 @@ let largeUnionStatusProjection;
   status = { ...status, lastResult: largeUnionStatusProjection };
 }
 
+// Per-world ranks may exceed 512: the native current-viewer provider permits
+// up to 10,000 actions in one world. Preserve that rank domain in both the
+// readable preview and bounded diagnostic JSON without widening row reads.
+{
+  const rankBaseResult = status.lastResult;
+  const rankedRows = rankBaseResult.hypothesisAnalysis.rankedCandidates;
+  const highRankRows = rankedRows.map((row, index) => index === 0 ? {
+    ...row,
+    status: 'ranked',
+    rankRange: { best: 513, worst: 10000 },
+    scoreRange: { min: -0.25, max: 0.75 },
+    availability: { presentWorldCount: 3, totalWorldCount: 3 }
+  } : row);
+  status = {
+    ...status,
+    lastResult: {
+      ...rankBaseResult,
+      hypothesisAnalysis: {
+        ...rankBaseResult.hypothesisAnalysis,
+        rankedCandidates: highRankRows
+      }
+    }
+  };
+  panel.refresh();
+  assert.ok(decisionPreviewText.textContent.includes(
+    'Candidate 1 (preview selection): rank 513–10000; score -0.25 to 0.75; availability 3/3 modeled worlds.'),
+    'the preview preserves per-world ranks above 512 up to the provider cap');
+  const highRankDiagnostic = JSON.parse(host.children[3].textContent).lastResult;
+  assert.deepEqual(highRankDiagnostic.hypothesisAnalysis.rankedCandidates[0].rankRange,
+    { best: 513, worst: 10000 },
+    'bounded JSON diagnostics preserve the full per-world rank range');
+  status = { ...status, lastResult: rankBaseResult };
+  panel.refresh();
+}
+
 // Revoked proxies are host-controlled malformed arrays too. Both the ordinary
 // preview and the diagnostic JSON projection must fail closed without allowing
 // Array.isArray() itself to escape the serializer's catch boundary.
