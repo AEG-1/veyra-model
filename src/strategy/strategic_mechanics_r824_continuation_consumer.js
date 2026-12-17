@@ -569,7 +569,44 @@ function buildDecisionPointIdentity(preflight, decisionCursor, sourceIdentity = 
   return sourceIdentity;
 }
 
+function normalizeWorldInventoryCoverage(value) {
+  const inventory = ownDataRecord(value, 'evaluation.worldInventory');
+  if (typeof inventory.complete !== 'boolean') {
+    fail('STRATEGIC_R824_WORLD_INVENTORY_INVALID',
+      'evaluation.worldInventory.complete must be an explicit Boolean');
+  }
+  const expectedKeys = inventory.complete
+    ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256']
+    : ['complete'];
+  if (Object.keys(inventory).sort().join('|') !== expectedKeys.sort().join('|')) {
+    fail('STRATEGIC_R824_WORLD_INVENTORY_INVALID',
+      'evaluation.worldInventory must retain exactly the fields for its declared completeness state');
+  }
+  if (!inventory.complete) {
+    return Object.freeze({
+      complete: false,
+      scope: 'declared_subset_only',
+      completenessEvidenceRef: null,
+      completenessEvidenceSha256: null
+    });
+  }
+  if (typeof inventory.completenessEvidenceRef !== 'string'
+      || !inventory.completenessEvidenceRef.trim()
+      || typeof inventory.completenessEvidenceSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(inventory.completenessEvidenceSha256)) {
+    fail('STRATEGIC_R824_WORLD_INVENTORY_INVALID',
+      'a declared-complete world inventory requires its evidence reference and SHA-256 digest');
+  }
+  return Object.freeze({
+    complete: true,
+    scope: 'declared_complete_inventory',
+    completenessEvidenceRef: inventory.completenessEvidenceRef.trim(),
+    completenessEvidenceSha256: inventory.completenessEvidenceSha256.toLowerCase()
+  });
+}
+
 function candidateRowsForMatrix(evaluation, candidateCount) {
+  const worldInventoryCoverage = normalizeWorldInventoryCoverage(evaluation?.worldInventory);
   const cells = Array.isArray(evaluation?.worldCells) ? evaluation.worldCells : [];
   const expectedCellCount = evaluation?.coverage?.expectedCellCount;
   const gridComplete = evaluation?.coverage?.gridComplete === true
@@ -719,6 +756,13 @@ function candidateRowsForMatrix(evaluation, candidateCount) {
   return {
     gridComplete,
     receiptGridComplete,
+    worldInventoryCoverage,
+    coverageScope: Object.freeze({
+      actorStateWorldInventory: worldInventoryCoverage.scope,
+      worldPolicyCellGrid: gridComplete ? 'complete_declared_grid' : 'incomplete_declared_grid',
+      continuationReceipts: receiptGridComplete
+        ? 'complete_for_declared_grid' : 'incomplete_for_declared_grid'
+    }),
     expectedCellCount: Number.isSafeInteger(expectedCellCount) ? expectedCellCount : null,
     completedCellCount: cells.length,
     continuationReceiptCoverage: receiptCoverage ?? null,
@@ -830,6 +874,8 @@ function evaluateMechanicsWorldWithR824({
             : 'complete',
       decisionPointIdentity,
       matrix: candidateMatrix,
+      worldInventoryCoverage: candidateMatrix.worldInventoryCoverage,
+      coverageScope: candidateMatrix.coverageScope,
       producerDiagnostics: rolloutResult.output.diagnostics,
       candidateSetBindingReceipt: rolloutResult.receipt,
       candidateSetBindingEnvelopeSha256: rolloutResult.receipt?.envelopeSha256 ?? null
