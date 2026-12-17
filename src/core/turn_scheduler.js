@@ -11,6 +11,8 @@ const TURN_SCHEDULER_REFLECT_APPLY = Reflect.apply;
 const TURN_SCHEDULER_STRING = String;
 const TURN_SCHEDULER_NUMBER_IS_FINITE = Number.isFinite;
 const TURN_SCHEDULER_STRING_TRIM = String.prototype.trim;
+const TURN_SCHEDULER_TYPE_ERROR = TypeError;
+const TURN_SCHEDULER_ERROR = Error;
 
 /**
  * Construct the per-side roster-position interleave used by the historical 2.9.21 5v5
@@ -84,7 +86,7 @@ function buildInterleavedTurnOrder(combatants, { sideOrder = null, positionField
  * the first interleaved roster position owns the current turn.
  */
 function currentActorSnapshotInputError(field) {
-  const error = new TypeError('snapshot state.turn.key must be supplied through own-data records');
+  const error = new TURN_SCHEDULER_TYPE_ERROR('snapshot state.turn.key must be supplied through own-data records');
   error.code = 'TURN_SCHEDULER_SNAPSHOT_INVALID';
   if (field) error.field = field;
   throw error;
@@ -117,7 +119,7 @@ function currentActorSnapshotReadOwnData(record, field, path) {
 }
 
 function currentActorSnapshotMissingKey() {
-  const error = new Error('snapshot is missing state.turn.key; current actor cannot be inferred from roster order');
+  const error = new TURN_SCHEDULER_ERROR('snapshot is missing state.turn.key; current actor cannot be inferred from roster order');
   error.code = 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING';
   throw error;
 }

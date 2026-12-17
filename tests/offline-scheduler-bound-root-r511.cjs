@@ -104,6 +104,54 @@ for (const key of [null, undefined, '', '   ']) {
     error => error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID');
 }
 
+// Caller-controlled descriptor traps must not replace the error constructors
+// used by the validator after the trap returns or throws.
+{
+  const NativeTypeError = globalThis.TypeError;
+  const NativeError = globalThis.Error;
+  let hostileTypeErrorCalls = 0;
+  let hostileErrorCalls = 0;
+  const hostileTypeError = function HostileTypeError() {
+    hostileTypeErrorCalls += 1;
+    throw new NativeError('hostile TypeError constructor invoked');
+  };
+  const hostileError = function HostileError() {
+    hostileErrorCalls += 1;
+    throw new NativeError('hostile Error constructor invoked');
+  };
+  try {
+    const descriptorFailure = new Proxy({ d: { state: { turn: { key: 'actor' } } }, state: null }, {
+      getOwnPropertyDescriptor(target, key) {
+        globalThis.TypeError = hostileTypeError;
+        globalThis.Error = hostileError;
+        if (key === 'd') throw new NativeError('hostile descriptor trap');
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assert.throws(() => currentActorIdFromSnapshot(descriptorFailure),
+      error => error instanceof NativeTypeError
+        && error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID',
+    'reflection failures use the captured native TypeError after a hostile descriptor trap');
+
+    const missingKey = new Proxy({ state: { turn: {} } }, {
+      getOwnPropertyDescriptor(target, key) {
+        globalThis.TypeError = hostileTypeError;
+        globalThis.Error = hostileError;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assert.throws(() => currentActorIdFromSnapshot(missingKey),
+      error => error instanceof NativeError
+        && error.code === 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING',
+    'missing-key errors use the captured native Error after a hostile descriptor trap');
+    assert.equal(hostileTypeErrorCalls, 0);
+    assert.equal(hostileErrorCalls, 0);
+  } finally {
+    globalThis.TypeError = NativeTypeError;
+    globalThis.Error = NativeError;
+  }
+}
+
 
 const provider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const receiptFactory = provider.decisionRootReceiptFactory;
