@@ -853,6 +853,10 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
   });
   return provider;
 }
+Object.defineProperties(createVeyraOfflineSelfPlayNativeLegalActionProviderR501, {
+  providerId: { value: OFFLINE_SELFPLAY_PROVIDER_ID_R500, enumerable: true },
+  providerConfigSha256: { value: OFFLINE_SELFPLAY_CONFIG_SHA256_R500, enumerable: true }
+});
 
 /**
  * Construct a scheduler-bound Phase 1 synthetic decision-root receipt.
