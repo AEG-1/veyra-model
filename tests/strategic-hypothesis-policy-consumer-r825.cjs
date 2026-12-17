@@ -1459,6 +1459,10 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
                     throw new Error('resolver validation must not map the pre-action roster after a source descriptor trap');
                   }
                   resolvedRosterMapSeen = true;
+                  // Restore the ambient method as soon as the first legitimate
+                  // post-validation resolved-roster traversal is reached; the
+                  // rest of the policy pipeline uses the original runtime.
+                  Object.defineProperty(Array.prototype, 'map', originalMapDescriptor);
                 }
                 return originalMapDescriptor.value.call(this, callback, thisArg);
               },
