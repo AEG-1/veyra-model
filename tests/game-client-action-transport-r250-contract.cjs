@@ -157,6 +157,89 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   });
 }
 
+// R250 independently revalidates the Native empty-world receipt rather
+// than trusting the scorer's aggregate availability flags.
+{
+  const providerId = 'r250-empty-set-provider';
+  const providerConfigSha256 = 'a'.repeat(64);
+  const emptySet = {
+    status: 'explicit_complete_native_empty_set',
+    actorId: 'actor',
+    providerId,
+    providerConfigSha256,
+    runtimeSkillCount: 2,
+    excludedSkillNames: ['Slash', 'Power Slash'],
+    unresolvedSkillCount: 0
+  };
+  const absentWorld = {
+    worldIndex: 0,
+    status: 'not_available',
+    unresolvedInputs: [],
+    candidateDisposition: {
+      status: 'not_available',
+      providerDispositionStatus: 'current_viewer_provider_excluded_or_unavailable'
+    },
+    nativeEmptySetDisposition: emptySet
+  };
+  const availableWorld = {
+    worldIndex: 1,
+    status: 'available',
+    unresolvedInputs: [],
+    candidateDisposition: { status: 'available' },
+    nativeEmptySetDisposition: null
+  };
+  const candidateRow = {
+    availabilityByWorld: [absentWorld, availableWorld],
+    availability: { absentWorldIndexes: [0] }
+  };
+  const selectedAction = {
+    skill: { name: 'Slash' },
+    legalityEvidence: {
+      runtimeDecisionBinding: { providerId, providerConfigSha256 }
+    }
+  };
+  const validate = row => actionTransport.hasExplicitNativeEmptyWorldDispositions({
+    candidateRow: row,
+    actorId: 'actor',
+    selectedAction,
+    worldCount: 2
+  });
+  assert.equal(validate(candidateRow), true,
+    'a source/provider-bound fully excluded absent world passes R250 revalidation');
+  assert.equal(validate({
+    ...candidateRow,
+    availabilityByWorld: [{
+      ...absentWorld,
+      nativeEmptySetDisposition: null
+    }, availableWorld]
+  }), false,
+  'a missing absent-world receipt is rejected even when aggregate candidate indexes look valid');
+  assert.equal(validate({
+    ...candidateRow,
+    availabilityByWorld: [{
+      ...absentWorld,
+      nativeEmptySetDisposition: {
+        ...emptySet,
+        status: 'incomplete_native_empty_set'
+      }
+    }, availableWorld]
+  }), false,
+  'an unresolved/incomplete absent-world receipt is rejected at the transport boundary');
+  assert.equal(validate({
+    ...candidateRow,
+    availabilityByWorld: [{
+      ...absentWorld,
+      unresolvedInputs: ['unknown_native_gate']
+    }, availableWorld]
+  }), false,
+  'an absent world with unresolved inputs cannot satisfy the conditional own-action boundary');
+  assert.equal(validate({
+    ...candidateRow,
+    availability: { absentWorldIndexes: [0, 0] }
+  }), false,
+  'duplicate absent-world indexes are rejected instead of being treated as complete evidence');
+}
+
 async function main() {
   const resolve = actionTransport.resolveGameClientResponseMatchIdentity;
 
