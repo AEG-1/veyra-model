@@ -351,6 +351,42 @@ function copyMaterialArray(array) {
   return copy;
 }
 
+function snapshotMaterialCombatant(unit, index) {
+  if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
+    throw new TypeError('state.combatants[' + index + '] must be a combatant record');
+  }
+  let keys;
+  try {
+    keys = MATERIAL_STATE_INTRINSICS.ownKeys(unit);
+  } catch (_reflectionError) {
+    throw new TypeError('state.combatants[' + index + '] own keys could not be read');
+  }
+
+  // Engine resolvers and structuredClone must never receive a caller Proxy.
+  // Copy every own data field to a plain record using captured reflection;
+  // reject accessors rather than silently losing hidden runtime inputs.
+  const snapshot = {};
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(unit, key);
+    } catch (_reflectionError) {
+      throw new TypeError('state.combatants[' + index + '] field descriptor could not be read');
+    }
+    if (!descriptor || !materialHasOwn(descriptor, 'value')) {
+      throw new TypeError('state.combatants[' + index + '] fields must be own data values');
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, key, {
+      configurable: true,
+      enumerable: descriptor.enumerable,
+      writable: true,
+      value: descriptor.value
+    });
+  }
+  return snapshot;
+}
+
 function snapshotRosterReferences(roster) {
   let isArray;
   let lengthDescriptor;
@@ -368,9 +404,9 @@ function snapshotRosterReferences(roster) {
     throw new TypeError('state.combatants must contain between 2 and 100 combatants');
   }
 
-  // Copy only the roster container, preserving the original combatant
-  // identities for downstream Engine work. Own descriptors avoid Proxy get
-  // traps, inherited array slots and a page-controlled Array iterator.
+  // Copy the roster container and each combatant into plain own-data
+  // records. This prevents later Engine structuredClone/resolver paths from
+  // receiving a Proxy after the source descriptor trap has already run.
   const snapshot = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
   for (let index = 0; index < length; index += 1) {
     let descriptor;
@@ -387,7 +423,7 @@ function snapshotRosterReferences(roster) {
       configurable: true,
       enumerable: true,
       writable: true,
-      value: descriptor.value
+      value: snapshotMaterialCombatant(descriptor.value, index)
     });
   }
   return snapshot;
