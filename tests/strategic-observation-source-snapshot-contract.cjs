@@ -796,7 +796,15 @@ function observeProviderSkills(skills) {
   }
 
   const baseline = makeRoster();
-  baseline[1].chaosMarks = 0;
+  for (let index = 0; index < baseline.length; index += 1) {
+    baseline[index].sourceFieldStates = {
+      chaosMarks: 'number_zero',
+      stunTurns: 'number_zero',
+      burnTurns: 'number_zero',
+      burnDamagePenaltyActive: 'boolean_false',
+      burnActionPending: 'boolean_false'
+    };
+  }
   assert.equal(snapshotActorObservablePublicRoster(baseline)[1].chaosMarks, 0);
   const baselineValue = ValueObservation.buildPublicStateValueObservation(baseline, 'ally');
   const baselineFeatures = FeatureV2.buildPublicStateWinFeaturesV2(baselineValue);
