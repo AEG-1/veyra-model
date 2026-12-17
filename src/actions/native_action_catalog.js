@@ -339,9 +339,18 @@ function inspectInheritedTokenLedgerField(record, field) {
   } catch (_reflectionError) {
     return { status: 'invalid', reason: 'reflection_failure' };
   }
+  const visited = new TOKEN_BOUNDARY_ARRAY_CONSTRUCTOR();
   let depth = 0;
   while (prototype !== null) {
     if (depth >= 32) return { status: 'invalid', reason: 'reflection_failure' };
+    for (let index = 0; index < visited.length; index += 1) {
+      if (visited[index] === prototype) {
+        return { status: 'invalid', reason: 'prototype_cycle' };
+      }
+    }
+    TOKEN_BOUNDARY_DEFINE_PROPERTY(visited, TOKEN_BOUNDARY_STRING(depth), {
+      value: prototype, enumerable: true, configurable: true, writable: true
+    });
     let descriptor;
     try {
       descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
