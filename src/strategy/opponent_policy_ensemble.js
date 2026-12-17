@@ -2289,24 +2289,24 @@ function validateScheduleCursor(value, scheduleSha256, schedulePairs, worlds, po
   }
   const orderedKeys = schedulePairs.map(pair => schedulePairKey(pair, worlds, policies));
   const processedKeys = new Set(orderedKeys.slice(0, value.nextIndex));
-  const pending = new Set();
+  const pendingSet = new Set();
+  const pendingQueue = [];
   for (const key of value.pendingCellKeys) {
-    if (typeof key !== 'string' || !processedKeys.has(key) || pending.has(key)) {
+    if (typeof key !== 'string' || !processedKeys.has(key) || pendingSet.has(key)) {
       invalid('resumeCursor contains a duplicate, unknown, or not-yet-scheduled pending cell');
     }
-    pending.add(key);
+    pendingSet.add(key);
+    pendingQueue.push(key);
   }
-  const canonicalPending = orderedKeys.slice(0, value.nextIndex).filter(key => pending.has(key));
-  if (JSON.stringify(canonicalPending) !== JSON.stringify(value.pendingCellKeys)) {
-    invalid('resumeCursor pending cells are not in canonical schedule order');
-  }
-  const payload = scheduleCursorPayload(scheduleSha256, value.nextIndex, canonicalPending);
+  // Pending order is part of the checkpoint: failed attempts rotate to the
+  // queue tail so one repeatedly failing cell cannot starve other retries.
+  const payload = scheduleCursorPayload(scheduleSha256, value.nextIndex, pendingQueue);
   if (value.checkpointSha256 !== R173.hashJson(payload)) {
     invalid('resumeCursor checkpoint digest is invalid');
   }
   return {
     nextIndex: value.nextIndex,
-    pendingCellKeys: canonicalPending
+    pendingCellKeys: pendingQueue
   };
 }
 function percentile(sorted, p) {
@@ -3209,24 +3209,24 @@ function runOpponentPolicyEnsemble({
   const cursorState = validateScheduleCursor(
     resumeCursor, scheduleSha256, schedulePairs, normalizedWorlds, normalizedPolicies
   );
-  const pendingSet = new Set(cursorState.pendingCellKeys);
   // Give unvisited world/policy cells first claim on each page. A persistently
   // failing retry must not monopolize a small maxCells page and starve cells
-  // that have never been attempted. The branch-budget preflight guarantees
-  // that the first fresh cell can fit before retries consume the page budget.
+  // that have never been attempted.
   const newCellCapacity = Math.min(maxCells, schedulePairs.length - cursorState.nextIndex);
   const nextIndex = cursorState.nextIndex + newCellCapacity;
   const newPairs = schedulePairs.slice(cursorState.nextIndex, nextIndex);
   const retryCapacity = maxCells - newPairs.length;
-  const retryPairs = schedulePairs.filter(pair =>
-    pendingSet.has(schedulePairKey(pair, normalizedWorlds, normalizedPolicies))
-  ).slice(0, retryCapacity);
-  const selectedRetryKeys = new Set(retryPairs.map(pair =>
-    schedulePairKey(pair, normalizedWorlds, normalizedPolicies)
-  ));
-  const remainingPendingKeys = cursorState.pendingCellKeys.filter(key =>
-    !selectedRetryKeys.has(key)
-  );
+  const schedulePairByKey = new Map();
+  for (let index = 0; index < schedulePairs.length; index += 1) {
+    const pair = schedulePairs[index];
+    schedulePairByKey.set(schedulePairKey(pair, normalizedWorlds, normalizedPolicies), pair);
+  }
+  // pendingCellKeys is a hash-bound retry queue. Consume its head and rotate
+  // any still-pending work to the tail after the attempt below.
+  const retryKeys = cursorState.pendingCellKeys.slice(0, retryCapacity);
+  const retryPairs = retryKeys.map(key => schedulePairByKey.get(key));
+  const selectedRetryKeys = new Set(retryKeys);
+  const remainingPendingKeys = cursorState.pendingCellKeys.slice(retryPairs.length);
   // Execute fresh cells before retries so aggregate branch capacity cannot
   // be consumed entirely by a repeatedly failing pending cell.
   const selectedPairs = newPairs.concat(retryPairs);
@@ -3614,16 +3614,26 @@ function runOpponentPolicyEnsemble({
   const budgetDeferredCellKeys = branchBudgetDeferredPairs.map(pair =>
     schedulePairKey(pair, normalizedWorlds, normalizedPolicies)
   );
-  const pendingKeys = new Set([
-    ...remainingPendingKeys,
-    ...failedCellKeys,
-    ...budgetDeferredCellKeys
-  ]);
-  const canonicalPendingKeys = schedulePairs
-    .map(pair => schedulePairKey(pair, normalizedWorlds, normalizedPolicies))
-    .filter(key => pendingKeys.has(key));
-  const nextCursor = nextIndex < schedulePairs.length || canonicalPendingKeys.length > 0
-    ? createScheduleCursor(scheduleSha256, nextIndex, canonicalPendingKeys)
+  // Keep this queue ordered: unattempted/deferred work stays ahead of
+  // attempted failures, which rotate to the tail and cannot monopolize retries.
+  const pendingQueueKeys = remainingPendingKeys.slice();
+  const queuedPendingKeys = new Set(pendingQueueKeys);
+  for (let index = 0; index < budgetDeferredCellKeys.length; index += 1) {
+    const key = budgetDeferredCellKeys[index];
+    if (!queuedPendingKeys.has(key)) {
+      queuedPendingKeys.add(key);
+      pendingQueueKeys.push(key);
+    }
+  }
+  for (let index = 0; index < failedCellKeys.length; index += 1) {
+    const key = failedCellKeys[index];
+    if (!queuedPendingKeys.has(key)) {
+      queuedPendingKeys.add(key);
+      pendingQueueKeys.push(key);
+    }
+  }
+  const nextCursor = nextIndex < schedulePairs.length || pendingQueueKeys.length > 0
+    ? createScheduleCursor(scheduleSha256, nextIndex, pendingQueueKeys)
     : null;
   const completedKeys = new Set(worldCells.map(cell => cellKey(cell.worldId,
   cell.opponentPolicyIdentity)));
@@ -3685,7 +3695,7 @@ function runOpponentPolicyEnsemble({
     branchBudgetLimit: maxTotalBranches,
     branchBudgetUsed: usedTotalBranches,
     branchBudgetDeferredCellCount: branchBudgetDeferredPairs.length,
-    pendingCellKeys: canonicalPendingKeys,
+    pendingCellKeys: pendingQueueKeys,
     nextCursor,
     exhausted: nextCursor === null
   };
