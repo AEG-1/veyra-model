@@ -685,4 +685,71 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), beforeTurns);
 }
 
+// Owner-start Bleed eligibility and damage use one descriptor-backed snapshot.
+// A Proxy get trap that lies about both counters cannot suppress a real tick.
+{
+  const target = makeTarget('bleed-owner-start-descriptor-snapshot', {
+    hp: 1000, maxHP: 1000, bleedStacks: 2, bleedTurns: 2
+  });
+  let bleedGetCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, field, receiver) {
+      if (field === 'bleedStacks' || field === 'bleedTurns') {
+        bleedGetCalls += 1;
+        return 0;
+      }
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+  const events = api.effects.tickStartOfOwnerTurn(proxy);
+  const bleedTick = events.find(event => event && event.tag === 'bleed_tick');
+  assert.ok(bleedTick, 'the descriptor-backed active Bleed state still ticks at owner start');
+  assert.equal(bleedTick.dealt, 20,
+    'owner-start damage uses the captured two-stack value, not a forged Proxy get result');
+  assert.equal(bleedGetCalls, 0,
+    'owner-start Bleed eligibility and damage must not read the Proxy counters directly');
+  assert.equal(target.hp, 980);
+  assert.equal(target.bleedStacks, 2,
+    'Bleed remains active through the recipient action');
+  assert.equal(target.bleedTurns, 2,
+    'owner-start does not consume the owner-end clock');
+}
+
+// Owner-end expiry writes the paired Bleed state through the verified writer
+// before unrelated owner-turn mutations. A true-returning no-op on the second
+// counter must roll back the first counter and leave the phase prepared.
+{
+  const target = makeTarget('bleed-owner-end-paired-noop-rollback', {
+    bleedStacks: 2, bleedTurns: 1, dotOwnerStartTicksApplied: true,
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true,
+    miracleThreadHealCut: 2, oathShieldCooldown: 2
+  });
+  const before = {
+    bleedStacks: Object.getOwnPropertyDescriptor(target, 'bleedStacks'),
+    bleedTurns: Object.getOwnPropertyDescriptor(target, 'bleedTurns'),
+    dotOwnerStartTicksApplied: Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied'),
+    burnTurns: Object.getOwnPropertyDescriptor(target, 'burnTurns'),
+    burnDamagePenaltyActive: Object.getOwnPropertyDescriptor(target, 'burnDamagePenaltyActive'),
+    burnActionPending: Object.getOwnPropertyDescriptor(target, 'burnActionPending'),
+    miracleThreadHealCut: Object.getOwnPropertyDescriptor(target, 'miracleThreadHealCut'),
+    oathShieldCooldown: Object.getOwnPropertyDescriptor(target, 'oathShieldCooldown')
+  };
+  const proxy = new Proxy(target, {
+    set(inner, field, value, receiver) {
+      if (field === 'bleedStacks') return true;
+      return Reflect.set(inner, field, value, receiver);
+    }
+  });
+  let failure;
+  try { api.effects.advanceOwnerTurn(proxy); } catch (error) { failure = error; }
+
+  assert.equal(failure?.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'bleedStacks');
+  assert.equal(failure?.reason, 'write_failure');
+  for (const field of Object.keys(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), before[field],
+      'failed paired expiry leaves ' + field + ' unchanged');
+  }
+}
+
 console.log('Bleed paired-counter own-data contract passed: application/refresh and owner-turn ticking preserve pair semantics; own/inherited accessors, malformed pairs, unsafe clocks, Proxy reflection failures and non-writable ledgers reject before partial mutation.');
