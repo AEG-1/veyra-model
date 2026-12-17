@@ -175,7 +175,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.24.0');
+  assert.equal(belief.provider.version, '1.25.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -314,6 +314,197 @@ function makeBelief(source, options = {}) {
   assert.equal(world.knownnessMap.controlledActorLoadoutRevision,
     'not_exposed_in_current_source_contract');
 
+  // R246 current mechanic state is carried across the belief, Native roster,
+  // immutable world identity and non-decision-eligible feature projection.
+  // Explicit Taunt null remains observed for the expired (0, false, null) tuple.
+  {
+    const source = payload();
+    Object.assign(source.teams.ally.players_by_num['1'], {
+      chaosMarks: 0,
+      stunTurns: 1,
+      burnTurns: 1,
+      burnDamagePenaltyActive: true,
+      burnActionPending: true,
+      tauntTurnsRemaining: 2,
+      tauntSkipNextOwnerEnd: true,
+      tauntSource: 'Rampage Howl'
+    });
+    Object.assign(source.teams.enemy.players_by_num['1'], {
+      chaosMarks: 2,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false,
+      tauntTurnsRemaining: 0,
+      tauntSkipNextOwnerEnd: false,
+      tauntSource: null
+    });
+    Object.assign(source.teams.enemy.players_by_num['2'], {
+      chaosMarks: 3,
+      stunTurns: 2,
+      burnTurns: 2,
+      burnDamagePenaltyActive: true,
+      burnActionPending: false,
+      tauntTurnsRemaining: 1,
+      tauntSkipNextOwnerEnd: false,
+      tauntSource: 'Observed'
+    });
+
+    const belief = makeBelief(source);
+    const allyState = belief.controlledActor.mechanicStateObservations;
+    const enemyOne = belief.opponents.find(row => row.ref === 'enemy:1');
+    const enemyTwo = belief.opponents.find(row => row.ref === 'enemy:2');
+    assert.equal(allyState.length, 8);
+    assert.deepEqual(allyState.map(row => row.value), [
+      0, 1, 1, true, true, 2, true, 'Rampage Howl'
+    ]);
+    assert.equal(allyState.every(row => row.matchId === '7001'
+      && row.turnNo === 7 && row.observedAtLogId === 5
+      && row.temporalScope === 'current_same_response_roster'
+      && row.sourcePath.startsWith('teams.ally.players_by_num.1.')
+      && row.evidenceClass === 'observed_context'), true);
+    assert.deepEqual(enemyOne.mechanicStateObservations.map(row => row.value), [
+      2, 0, 0, false, false, 0, false, null
+    ]);
+    assert.equal(enemyOne.mechanicStateObservations[7].knownness, 'observed_explicit_null');
+    assert.equal(enemyOne.engineRosterProjection.mechanicStateCoverage.complete, true);
+    assert.deepEqual(enemyOne.engineRosterProjection.engineMechanicFields, {
+      chaosMarks: 2,
+      stunTurns: 0,
+      burnTurns: 0,
+      burnDamagePenaltyActive: false,
+      burnActionPending: false,
+      tauntTurnsRemaining: 0,
+      tauntSkipNextOwnerEnd: false,
+      tauntSource: null
+    });
+    const nativeValues = enemyOne.engineRosterProjection.nativeCombatant.observedValues;
+    assert.equal(nativeValues.chaosMarks, 2);
+    assert.equal(nativeValues.stunTurns, 0);
+    assert.equal(nativeValues.tauntTurnsRemaining, 0);
+    assert.equal(Object.hasOwn(nativeValues, 'tauntSource'), true);
+    assert.equal(nativeValues.tauntSource, null);
+    assert.equal(enemyOne.engineRosterProjection.nativeCombatant.sourceFieldStates.tauntSource, 'null');
+    assert.equal(enemyOne.engineRosterProjection.missingRequiredFields.some(field =>
+      ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive',
+        'burnActionPending', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
+        .includes(field)), false);
+    assert.deepEqual(enemyTwo.engineRosterProjection.engineMechanicFields, {
+      chaosMarks: 3,
+      stunTurns: 2,
+      burnTurns: 2,
+      burnDamagePenaltyActive: true,
+      burnActionPending: false,
+      tauntTurnsRemaining: 1,
+      tauntSkipNextOwnerEnd: false,
+      tauntSource: 'Observed'
+    });
+
+    const worldEnemy = belief.worlds[0].worldState.opponents
+      .find(row => row.unitRef === 'enemy:1');
+    assert.equal(worldEnemy.mechanicStateObservations.length, 8);
+    const knownness = belief.worlds[0].knownnessMap.opponents
+      .find(row => row.unitRef === 'enemy:1').mechanics;
+    assert.equal(knownness.tauntSource, 'observed_explicit_null');
+
+    const features = projectOpponentRuntimeStateFeatures(belief);
+    const mechanicFeatures = features.features.filter(row => row.field.startsWith('mechanic_state.'));
+    const statusFeatures = features.features.filter(row => row.field.startsWith('current_status.'));
+    assert.equal(mechanicFeatures.length, 3 * 8);
+    assert.equal(statusFeatures.length, 3 * 6);
+    const expiredTauntFeature = mechanicFeatures.find(row =>
+      row.actorRef === 'enemy:1' && row.field === 'mechanic_state.tauntSource');
+    assert.equal(expiredTauntFeature.value, null);
+    assert.equal(expiredTauntFeature.knownness, 'observed_explicit_null');
+    assert.equal(expiredTauntFeature.evidenceClass, 'observed_context');
+    assert.equal(expiredTauntFeature.sourceFieldState, 'null');
+    assert.equal(expiredTauntFeature.decisionEligible, false);
+    assert.equal(mechanicFeatures.every(row => row.decisionEligible === false
+      && row.matchId === '7001' && row.turnNo === 7 && row.observedAtLogId === 5), true);
+    assert.equal(features.decisionPointReady, false);
+    assert.equal(features.wprReady, false,
+      'current roster mechanic observations do not synthesize an exclusive owner-action cursor');
+  }
+
+  // Individually typed fields do not authorize an impossible lifecycle tuple.
+  // Inconsistent Burn and Taunt groups are withdrawn atomically from Native.
+  {
+    const source = payload();
+    Object.assign(source.teams.ally.players_by_num['1'], {
+      chaosMarks: 0, stunTurns: 0,
+      burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+      tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
+    });
+    Object.assign(source.teams.enemy.players_by_num['1'], {
+      chaosMarks: 1, stunTurns: 0,
+      burnTurns: 0, burnDamagePenaltyActive: true, burnActionPending: false,
+      tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
+    });
+    Object.assign(source.teams.enemy.players_by_num['2'], {
+      chaosMarks: 2, stunTurns: 0,
+      burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+      tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
+    });
+    const belief = makeBelief(source);
+    const enemy = belief.opponents.find(row => row.ref === 'enemy:1');
+    const byField = new Map(enemy.mechanicStateObservations.map(row => [row.field, row]));
+    for (const field of ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']) {
+      assert.equal(byField.get(field).knownness, 'inconsistent_burn_lifecycle_tuple');
+      assert.equal(byField.get(field).value, null);
+    }
+    for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+      assert.equal(byField.get(field).knownness, 'inconsistent_taunt_lifecycle_tuple');
+      assert.equal(byField.get(field).value, null);
+    }
+    assert.equal(enemy.engineRosterProjection.engineMechanicFields.burnTurns, undefined);
+    assert.equal(enemy.engineRosterProjection.engineMechanicFields.tauntTurnsRemaining, undefined);
+    assert.ok(enemy.engineRosterProjection.missingRequiredFields.includes('burnTurns'));
+    assert.ok(enemy.engineRosterProjection.missingRequiredFields.includes('tauntTurnsRemaining'));
+    const features = projectOpponentRuntimeStateFeatures(belief);
+    assert.equal(features.features.find(row =>
+      row.actorRef === 'enemy:1' && row.field === 'mechanic_state.tauntSource').knownness,
+    'inconsistent_taunt_lifecycle_tuple');
+  }
+
+  // Malformed clocks and accessor-backed source values fail closed at R246;
+  // the belief builder does not execute getters or recover Engine defaults.
+  {
+    const source = payload();
+    Object.assign(source.teams.ally.players_by_num['1'], {
+      chaosMarks: 0, stunTurns: 0,
+      burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+      tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
+    });
+    Object.assign(source.teams.enemy.players_by_num['1'], {
+      chaosMarks: 1, stunTurns: 1.5,
+      burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+      tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false
+    });
+    let getterCalls = 0;
+    Object.defineProperty(source.teams.enemy.players_by_num['1'], 'tauntSource', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 'Taunt'; }
+    });
+    Object.assign(source.teams.enemy.players_by_num['2'], {
+      chaosMarks: 2, stunTurns: 0,
+      burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+      tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
+    });
+    const belief = makeBelief(source);
+    const enemy = belief.opponents.find(row => row.ref === 'enemy:1');
+    const byField = new Map(enemy.mechanicStateObservations.map(row => [row.field, row]));
+    assert.equal(getterCalls, 0);
+    assert.equal(byField.get('stunTurns').knownness, 'malformed_nonnegative_safe_integer');
+    assert.equal(byField.get('stunTurns').value, null);
+    assert.equal(byField.get('tauntSource').knownness, 'accessor');
+    assert.equal(byField.get('tauntSource').value, null);
+    assert.equal(enemy.engineRosterProjection.nativeCombatant.observedValues.stunTurns, undefined);
+    assert.equal(enemy.engineRosterProjection.nativeCombatant.observedValues.tauntSource, undefined);
+    assert.ok(enemy.engineRosterProjection.missingRequiredFields.includes('stunTurns'));
+    assert.ok(enemy.engineRosterProjection.missingRequiredFields.includes('tauntSource'));
+  }
+
   const directStatSource = payload();
   Object.assign(directStatSource.teams.enemy.players_by_num['1'], {
     attack_core: 140, attack_core_base: 130, attack_core_effective: 135,
@@ -351,7 +542,7 @@ function makeBelief(source, options = {}) {
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -447,7 +638,7 @@ function makeBelief(source, options = {}) {
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -954,7 +1145,7 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
