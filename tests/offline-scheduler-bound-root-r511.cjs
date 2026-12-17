@@ -153,6 +153,61 @@ for (const key of [null, undefined, '', '   ']) {
 }
 
 
+// Stable scheduler error metadata is written as own data, never through
+// Error.prototype setters installed by a descriptor trap.
+{
+  const nativeDefineProperty = Object.defineProperty;
+  const originalCode = Object.getOwnPropertyDescriptor(Error.prototype, 'code');
+  const originalField = Object.getOwnPropertyDescriptor(Error.prototype, 'field');
+  const originalTypeError = globalThis.TypeError;
+  const originalError = globalThis.Error;
+  const setterCalls = { code: 0, field: 0 };
+  const poisonSetter = key => function poisonedSchedulerErrorMetadataSetter() {
+    setterCalls[key] += 1;
+    throw new originalError('Error.prototype.' + key + ' setter must not run');
+  };
+  try {
+    nativeDefineProperty(Error.prototype, 'code', {
+      configurable: true,
+      set: poisonSetter('code')
+    });
+    nativeDefineProperty(Error.prototype, 'field', {
+      configurable: true,
+      set: poisonSetter('field')
+    });
+    const descriptorFailure = new Proxy({ d: { state: { turn: { key: 'actor' } } } }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'd') throw new originalError('hostile descriptor trap');
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assert.throws(() => currentActorIdFromSnapshot(descriptorFailure),
+      error => error instanceof originalTypeError
+        && error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID'
+        && error.field === 'd',
+      'descriptor failures must write stable own error metadata without prototype setters');
+
+    const missingKey = new Proxy({ state: { turn: {} } }, {
+      getOwnPropertyDescriptor(target, key) {
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assert.throws(() => currentActorIdFromSnapshot(missingKey),
+      error => error instanceof originalError
+        && error.code === 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING'
+        && !Object.prototype.hasOwnProperty.call(error, 'field'),
+      'missing-key failures must write a stable own code without prototype setters');
+    assert.deepEqual(setterCalls, { code: 0, field: 0 });
+  } finally {
+    globalThis.TypeError = originalTypeError;
+    globalThis.Error = originalError;
+    if (originalCode) nativeDefineProperty(Error.prototype, 'code', originalCode);
+    else delete Error.prototype.code;
+    if (originalField) nativeDefineProperty(Error.prototype, 'field', originalField);
+    else delete Error.prototype.field;
+  }
+}
+
 const provider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const receiptFactory = provider.decisionRootReceiptFactory;
 assert.equal(typeof receiptFactory, 'function');
