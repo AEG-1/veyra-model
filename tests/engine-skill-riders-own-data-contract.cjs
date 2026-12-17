@@ -305,6 +305,40 @@ function descriptorSnapshot(unit) {
     'the failed formula preflight must leave both combatants and all descriptors unchanged');
 }
 
+// The detached Back Stab base and Party AP aggregate must combine
+// through the real ordinary attack formula, not only the scalar helper.
+{
+  const attacker = fighter({
+    id: 'party-ap-backstab-formula-attacker',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'party-ap-backstab-formula-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  attacker.backStabPenetration = 0.20;
+  attacker.armorPenBuff = 0.13;
+  defender.poisoned = false;
+  defender.poisonTurns = 0;
+
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Back Stab' },
+    eventKey: 'party-ap-backstab-formula-consumer',
+    rng: new api.triggers.RandomStream(55835),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  });
+
+  assert.ok(Math.abs(result.armor.penetration - 0.33) < 1e-12,
+    'the own-data Back Stab base must add to the Party AP aggregate');
+}
+
 // Back Stab's source-owned base is a separate input to the same
 // penetration scalar and must cross the same own-data boundary.
 {
