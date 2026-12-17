@@ -496,7 +496,7 @@ function makeCombatant(options = {}) {
   }
   const unit = { id, side, maxHP, hp: clamp(hp, 0, maxHP), shield: Math.max(0, shield), resource: initialResource, resourceMax: initialResourceMax, alive: hp > 0,
     slotVacant: false,
-    poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 0, dotOwnerStartTicksApplied: false, burnDamagePenaltyActive: Number(rest.burnTurns || 0) > 0, burnActionPending: false, stunTurns: 0, frostfireEffects: [],
+    poisonTurns: 0, poisoned: false, bleedStacks: 0, bleedTurns: 0, burnTurns: 0, dotOwnerStartTicksApplied: false, burnDamagePenaltyActive: Number(rest.burnTurns || 0) > 0, burnActionPending: false, stunTurns: 0, frostfireEffects: [],
     // Taunt is a caster-owned aura. It remains active through the full opposing
     // turn and expires at the end of the caster's next own action. The fresh
     // flag prevents the casting action's own finalizer consuming its duration.
@@ -515,12 +515,16 @@ function makeCombatant(options = {}) {
     radiantGuardSacredOathBundle: radiantGuardSacredOathBundle == null ? null : { ...radiantGuardSacredOathBundle, components: radiantGuardSacredOathBundle.components?.map(component => ({ ...component })) },
     aegisProtections: clonedAegisProtections,
     partyArmorPenSkipNextOwnerEnd: false, partyArmorPenApplierId: null, effects: [], ...rest };
-  // Preserve a caller's legacy boolean-only Poison representation. The
-  // constructor's default zero turn counter is useful when no Poison field
-  // was supplied, but must not make a boolean-only input appear contradictory.
-  if (Object.prototype.hasOwnProperty.call(rest, 'poisoned')
-      && !Object.prototype.hasOwnProperty.call(rest, 'poisonTurns')) {
+  // Keep the compatibility boolean as an own projection whenever this
+  // constructor owns a Poison clock. A caller-supplied boolean-only record
+  // remains boolean-only; a caller-supplied pair is preserved for the reader
+  // to validate for consistency.
+  const suppliedPoisoned = effectsHasOwnProperty(rest, 'poisoned');
+  const suppliedPoisonTurns = effectsHasOwnProperty(rest, 'poisonTurns');
+  if (suppliedPoisoned && !suppliedPoisonTurns) {
     delete unit.poisonTurns;
+  } else if (suppliedPoisonTurns && !suppliedPoisoned) {
+    unit.poisoned = unit.poisonTurns > 0;
   }
   unit.alive = unit.hp > 0;
   validateTauntState(unit, `combatant ${unit.id}`);
