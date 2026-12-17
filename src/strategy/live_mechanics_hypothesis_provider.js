@@ -375,6 +375,8 @@ function buildLiveMechanicsHypothesisSet({
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = new Set();
   const statusSensitivityByMechanicRecipient = new Map();
+  const incompleteStatusRecipients = new Set();
+  let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new Map();
   let judgmentSealAttackCandidateCount = 0;
   const judgmentSealStatusObservationPairs = (eventEvidence.effectObservations || []).flatMap(row => {
@@ -619,10 +621,12 @@ const seenAegisLogIds = new Set();
     return true;
   }
 
-  function recordIncompleteStatusObservation(row, disposition, rationale) {
+  function recordIncompleteStatusObservation(row, disposition, rationale, forceUnclassified = false) {
     const pair = judgmentSealStatusObservationPairs.find(candidate => candidate.logId === row.logId);
     if (!pair) return false;
-    const knownMechanic = [
+    if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
+    else incompleteStatusRecipients.add(pair.targetId);
+    const knownMechanic = !forceUnclassified && [
       'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire'
     ].includes(pair.effectName)
       && pair.effectSourceStatus === 'single_field'
@@ -660,11 +664,11 @@ const seenAegisLogIds = new Set();
       && (!sourceLog || sourceLog.kind !== 'status'
         || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true);
     if (unjoinedStatusObservation) {
-      recordIncompleteStatusObservation(
+      if (!recordIncompleteStatusObservation(
         row,
         'source_status_join_unresolved',
         'A same-response status observation has no qualifying source status/detail/formula join. It remains unclassified coverage and a target-scoped/global blocker; no typed state patch is emitted.'
-      );
+      )) return null;
       continue;
     }
 
@@ -681,11 +685,11 @@ const seenAegisLogIds = new Set();
       const sourceActor = statusPair.actorId ? unitsById.get(statusPair.actorId) : null;
       const actorBound = !!sourceActor && actorSide.valid && actorSide.value === sourceActor.side;
       if (!actorBound || statusPair.targetId == null) {
-        recordIncompleteStatusObservation(
+        if (!recordIncompleteStatusObservation(
           row,
           'participant_identity_incomplete',
           'A source-qualified status event cannot bind both its source actor and recipient to the same-response roster. Preserve its known target or global blocker and do not synthesize typed state.'
-        );
+        )) return null;
         continue;
       }
     }
@@ -729,13 +733,29 @@ const seenAegisLogIds = new Set();
         || typeof row.target?.key !== 'string' || !row.target.key.trim()
         || !['ally', 'enemy'].includes(row.target.side)) continue;
 
-    // The source projection intentionally omits ambiguous raw aliases. If a
-    // row could be either Poison or Bleed, fail closed rather than classifying
-    // it as an unrelated status and scoring a partial response.
-    // A fully joined ambiguous typed event still makes the candidate set
-    // incomplete. Only the earlier participant-identity guard may downgrade
-    // an incomplete status row to target-scoped/global coverage.
-    if (effectSource?.status === 'ambiguous_multiple_fields') return null;
+    // An ambiguous classification alias cannot be promoted into any typed
+    // mechanic. Preserve it as an unclassified blocker for its known recipient;
+    // an unmappable recipient invalidates the whole candidate set.
+    if (effectSource?.status === 'ambiguous_multiple_fields') {
+      if (!recordIncompleteStatusObservation(
+        row,
+        'source_status_classification_ambiguous',
+        'The same-response status row has multiple populated effect/curse/status aliases. Retain it as unclassified recipient-scoped evidence and suppress status sensitivities for that recipient; do not choose an alias or duration.',
+        true
+      )) return null;
+      continue;
+    }
+    // Duration aliases are equally unsafe: even a classified Poison/Bleed/Burn
+    // event cannot supply a partial one-row clock sensitivity for this recipient.
+    if (durationSource?.status === 'ambiguous_multiple_fields') {
+      if (!recordIncompleteStatusObservation(
+        row,
+        'source_status_duration_ambiguous',
+        'The same-response status row has multiple populated duration aliases. Retain it as unclassified recipient-scoped evidence and suppress status sensitivities for that recipient; do not choose a duration.',
+        true
+      )) return null;
+      continue;
+    }
     if (row.effect === 'Judgment Seal') {
       if (effectSource?.status !== 'single_field'
           || !['effect', 'curse', 'status'].includes(effectSource.field)
@@ -891,9 +911,14 @@ const seenAegisLogIds = new Set();
   // state. Keep them in unmodeled coverage rather than choosing an arbitrary
   // max/min row. These are unweighted simulator sensitivities, never observed
   // counters or claims of accepted candidate legality.
+  // Any incomplete same-response status for a recipient blocks all one-row
+  // Poison/Bleed/Burn sensitivities on that recipient. Other recipients remain
+  // independently eligible; an unscoped status blocker fails the full set.
+  if (hasUnscopedIncompleteStatusObservation) return null;
   const statusHypothesisGroups = [];
   for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
-    if (!sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
+    if (incompleteStatusRecipients.has(sensitivity.recipientId)
+        || !sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
     const event = sensitivity.events[0];
     const evidenceRefs = [event.evidenceRef];
     let options;
