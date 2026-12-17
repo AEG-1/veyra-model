@@ -273,7 +273,8 @@ function createRolloutContextProvider({
   opponentPolicies = [lowTargetPolicy, highTargetPolicy],
   horizonPlies = 32,
   maxTotalBranches = 1024,
-  scaleFixture = false
+  scaleFixture = false,
+  reusePrevalidatedRootActionSet = false
 } = {}) {
   return function rolloutContextProvider({ initialState, scenario, worldIndex }) {
     const hypothesisOptions = Array.isArray(scenario.hypothesisTrace)
@@ -363,7 +364,8 @@ function createRolloutContextProvider({
         maxCells: stateWorldCount * opponentPolicies.length,
         // The largest 16×8 policy/state grid with 10 root candidates reserves
         // 1,280 branches, below the maintained 2,048 branch-page ceiling.
-        maxTotalBranches
+        maxTotalBranches,
+        reusePrevalidatedRootActionSet
       }
     };
   };
@@ -412,6 +414,128 @@ const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPol
   baselineLegalActions,
   rolloutContextProvider
 });
+
+function semanticContinuationReceipt(receipt) {
+  if (receipt == null) return null;
+  return {
+    schema: receipt.schema,
+    transferability: receipt.transferability,
+    syntheticOnly: receipt.syntheticOnly,
+    rootDecisionPointIdentity: receipt.rootDecisionPointIdentity,
+    rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
+    rootCandidate: receipt.rootCandidate,
+    sourceWorldIdentity: receipt.sourceWorldIdentity,
+    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+    simulatorIdentity: receipt.simulatorIdentity,
+    utilityEvaluatorIdentity: receipt.utilityEvaluatorIdentity,
+    trajectorySha256: receipt.trajectorySha256,
+    trajectoryEventCount: receipt.trajectoryEventCount,
+    terminalStateSha256: receipt.terminalStateSha256,
+    terminalOutcome: receipt.terminalOutcome,
+    continuation: receipt.continuation
+  };
+}
+
+function semanticCandidateBindingReceipt(receipt) {
+  if (receipt == null) return null;
+  return {
+    schema: receipt.schema,
+    evaluationSchema: receipt.evaluationSchema,
+    decisionPointSha256: receipt.decisionPointSha256,
+    candidateSetBinding: receipt.candidateSetBinding,
+    cells: receipt.cells.map(cell => ({
+      worldId: cell.worldId,
+      opponentPolicyIdentity: cell.opponentPolicyIdentity,
+      candidateRows: cell.candidateRows.map(row => ({
+        candidateIndex: row.candidateIndex,
+        candidateHandle: row.candidateHandle,
+        candidateExecutionIdentitySha256: row.candidateExecutionIdentitySha256
+      }))
+    }))
+  };
+}
+
+function mechanicsWorldSemanticFingerprint(worlds) {
+  return worlds.map(world => ({
+    worldIndex: world.worldIndex,
+    scenarioId: world.scenarioId,
+    status: world.status,
+    expectedCandidateCount: world.expectedCandidateCount,
+    scoreableCandidateCount: world.scoreableCandidateCount,
+    unresolvedRootCandidateCount: world.unresolvedRootCandidateCount,
+    decisionPointIdentity: world.decisionPointIdentity,
+    matrix: world.matrix ? {
+      gridComplete: world.matrix.gridComplete,
+      receiptGridComplete: world.matrix.receiptGridComplete,
+      expectedCellCount: world.matrix.expectedCellCount,
+      completedCellCount: world.matrix.completedCellCount,
+      continuationReceiptCoverage: world.matrix.continuationReceiptCoverage,
+      worldPolicyDiversity: world.matrix.worldPolicyDiversity,
+      recommendationWithheldReasonCode: world.matrix.recommendationWithheldReasonCode,
+      candidates: world.matrix.candidates,
+      cells: world.matrix.cells.map(cell => ({
+        worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
+        knownnessSha256: cell.knownnessSha256,
+        opponentPolicyIdentity: cell.opponentPolicyIdentity,
+        status: cell.status,
+        candidateOutcomes: cell.candidateOutcomes.map(row => ({
+          candidateIndex: row.candidateIndex,
+          candidateHandle: row.candidateHandle,
+          utility: row.utility,
+          completedPlies: row.completedPlies,
+          continuationReceiptStatus: row.continuationReceiptStatus,
+          receiptAvailable: row.receiptAvailable,
+          continuationReceipt: semanticContinuationReceipt(row.continuationReceipt)
+        }))
+      }))
+    } : null,
+    candidateSetBindingReceipt: semanticCandidateBindingReceipt(world.candidateSetBindingReceipt)
+  }));
+}
+
+assert.ok(result.worldPolicyEvaluations.every(world =>
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === false),
+'prepared-root reuse remains opt-in at the public mechanics consumer boundary');
+
+// Opting in reaches the maintained R824 producer. The same synthetic mechanics,
+// actor-state and response-policy grid must produce byte-equivalent matrix and
+// ranking results; only the lower-level repeated root enumeration mode changes.
+const reusedRootResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    reusePrevalidatedRootActionSet: true
+  })
+});
+assert.ok(reusedRootResult.worldPolicyEvaluations.every(world =>
+  world.producerDiagnostics?.rolloutConfiguration?.reusePrevalidatedRootActionSet === true),
+'prepared-root reuse opt-in must reach every mechanics-world R824 producer cell');
+assert.deepEqual(
+  mechanicsWorldSemanticFingerprint(reusedRootResult.worldPolicyEvaluations),
+  mechanicsWorldSemanticFingerprint(result.worldPolicyEvaluations),
+  'prepared-root reuse must preserve candidate bindings, utilities, trajectories, terminal outcomes and continuation observations'
+);
+assert.ok(reusedRootResult.worldPolicyEvaluations.every((world, index) =>
+  world.producerDiagnostics.rolloutConfigurationSha256
+    !== result.worldPolicyEvaluations[index].producerDiagnostics.rolloutConfigurationSha256),
+'rollout receipts/configuration must remain bound to the selected reuse mode');
+assert.deepEqual(
+  reusedRootResult.ranking,
+  result.ranking,
+  'prepared-root reuse must preserve the integrated conditional candidate ranking'
+);
+assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    reusePrevalidatedRootActionSet: 'true'
+  })
+}), error => error instanceof TypeError
+  && error.message === 'rolloutOptions.reusePrevalidatedRootActionSet must be Boolean',
+'prepared-root reuse must reject non-Boolean caller configuration before simulation');
 
 assert.equal(result.schema, MechanicsR824.RESULT_SCHEMA);
 assert.equal(result.probabilitiesAssigned, false);

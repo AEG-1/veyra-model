@@ -64,10 +64,150 @@ assert.deepEqual(active, {
   aliveBySide: { ally: 1, enemy: 1 }
 });
 
+// Every terminal roster is identity-complete. Distinct actor identities are
+// required so one actor cannot be counted on both sides or inflate a survivor count.
+const identifiedActiveRoster = [
+  { id: 'ally-unique', side: 'ally', alive: true, hp: 75 },
+  { id: 'enemy-unique', side: 'enemy', alive: true, hp: 1 }
+];
+assert.deepEqual(evaluateTerminalState({ combatants: identifiedActiveRoster }), active,
+  'a fully identified roster preserves the ordinary terminal result');
+for (const duplicateRoster of [
+  [
+    { id: 'shared-actor', side: 'ally', alive: true, hp: 75 },
+    { id: 'shared-actor', side: 'enemy', alive: false, hp: 0 }
+  ],
+  [
+    { id: 7, side: 'ally', alive: true, hp: 75 },
+    { id: '7', side: 'enemy', alive: false, hp: 0 }
+  ]
+]) {
+  assert.throws(() => evaluateTerminalState({ combatants: duplicateRoster }),
+    error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+      && error.field === 'id',
+    'duplicate actor identity must fail before terminal attribution');
+}
+assert.throws(() => evaluateTerminalState({ combatants: [
+  { id: 'identified-actor', side: 'ally', alive: true, hp: 75 },
+  { side: 'enemy', alive: true, hp: 1 }
+] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+  && error.field === 'id',
+'partially identified rosters must not mix source-bound and anonymous actor identities');
+assert.throws(() => evaluateTerminalState({ combatants: [
+  { id: ' ', side: 'ally', alive: true, hp: 75 },
+  { id: 'enemy-unique', side: 'enemy', alive: true, hp: 1 }
+] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+  && error.field === 'id',
+'blank actor IDs must fail before terminal attribution');
+{
+  let identityGetterReads = 0;
+  const accessorIdentity = { id: 'fixture-ally', side: 'ally', alive: true, hp: 75 };
+  Object.defineProperty(accessorIdentity, 'id', {
+    enumerable: true,
+    get() {
+      identityGetterReads += 1;
+      return 'forged-actor';
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    accessorIdentity,
+    { id: 'enemy-unique', side: 'enemy', alive: true, hp: 1 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+    && error.field === 'id',
+  'terminal actor identity must be read only from an own data descriptor');
+  assert.equal(identityGetterReads, 0,
+    'terminal identity validation must never execute a caller-owned ID getter');
+}
+
+// A later row's descriptor trap can re-enter after an earlier row's first
+// identity verification and mutate that earlier actor ID. The second complete
+// sweep must catch the stale uniqueness snapshot before terminal attribution.
+{
+  const first = { id: 'ally-unique', side: 'ally', alive: true, hp: 75 };
+  const secondTarget = { id: 'enemy-unique', side: 'enemy', alive: false, hp: 0 };
+  let identitySweepStarted = false;
+  let mutationApplied = false;
+  const second = new Proxy(secondTarget, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'side') identitySweepStarted = true;
+      if (field === 'id' && identitySweepStarted && !mutationApplied) {
+        mutationApplied = true;
+        const descriptor = Object.getOwnPropertyDescriptor(first, 'id');
+        Object.defineProperty(first, 'id', { ...descriptor, value: 'enemy-unique' });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [first, second] }),
+    error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+      && error.field === 'id',
+    'a cross-row identity mutation after an earlier identity read must fail closed');
+  assert.equal(mutationApplied, true,
+    'the regression must exercise the later-row descriptor trap');
+}
+
+// Preserve the existing minimal predicate contract: when every row is
+// anonymous, terminal inference remains available without fabricated IDs.
+{
+  const anonymousElimination = evaluateTerminalState({ combatants: [
+    { side: 'ally', alive: true, hp: 75 },
+    { side: 'enemy', alive: false, hp: 0 }
+  ] });
+  assert.equal(anonymousElimination.terminal, true);
+  assert.equal(anonymousElimination.winnerSide, 'ally');
+  assert.equal(anonymousElimination.aliveBySide.ally, 1);
+  assert.equal(anonymousElimination.aliveBySide.enemy, 0);
+}
+
+// Caller-owned descriptor traps may poison mutable collection methods in the
+// same realm. Identity capture and duplicate rejection must remain reliable.
+{
+  const originalPush = Array.prototype.push;
+  const originalFilter = Array.prototype.filter;
+  const originalIncludes = Array.prototype.includes;
+  const originalSetHas = Set.prototype.has;
+  const originalSetAdd = Set.prototype.add;
+  let poisonApplied = false;
+  const laterTarget = { id: 'shared-actor', side: 'enemy', alive: false, hp: 0 };
+  const later = new Proxy(laterTarget, {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonApplied && field === 'id') {
+        poisonApplied = true;
+        Array.prototype.push = function () { return this.length; };
+        Array.prototype.filter = function () { return []; };
+        Array.prototype.includes = function () { return false; };
+        Set.prototype.has = function () { return false; };
+        Set.prototype.add = function () { return this; };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  let failure = null;
+  try {
+    evaluateTerminalState({ combatants: [
+      { id: 'shared-actor', side: 'ally', alive: true, hp: 75 },
+      later
+    ] });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype.push = originalPush;
+    Array.prototype.filter = originalFilter;
+    Array.prototype.includes = originalIncludes;
+    Set.prototype.has = originalSetHas;
+    Set.prototype.add = originalSetAdd;
+  }
+  assert.equal(poisonApplied, true,
+    'the later actor must poison shared intrinsics during own-data capture');
+  assert.equal(failure && failure.code, 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+    'duplicate IDs must still fail closed while Array and Set methods are poisoned');
+  assert.equal(failure && failure.field, 'id');
+}
+
 const enemyElimination = evaluateTerminalState({
   combatants: [
-    { side: 'ally', alive: true, hp: 10 },
-    { side: 'enemy', alive: false, hp: 0 }
+    { id: 'fixture-ally', side: 'ally', alive: true, hp: 10 },
+    { id: 'fixture-enemy', side: 'enemy', alive: false, hp: 0 }
   ]
 });
 assert.deepEqual(enemyElimination, {
@@ -87,8 +227,8 @@ assert.deepEqual(knownOutcome(enemyElimination), {
 
 const allyElimination = evaluateTerminalState({
   combatants: [
-    { side: 'ally', alive: false, hp: 0 },
-    { side: 'enemy', alive: true, hp: 2 }
+    { id: 'fixture-ally', side: 'ally', alive: false, hp: 0 },
+    { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 2 }
   ]
 });
 assert.equal(allyElimination.winnerSide, 'enemy');
@@ -96,8 +236,8 @@ assert.equal(knownOutcome(allyElimination).winnerSide, 'enemy');
 
 const simultaneousElimination = evaluateTerminalState({
   combatants: [
-    { side: 'ally', alive: false, hp: 0 },
-    { side: 'enemy', alive: false, hp: 0 }
+    { id: 'fixture-ally', side: 'ally', alive: false, hp: 0 },
+    { id: 'fixture-enemy', side: 'enemy', alive: false, hp: 0 }
   ]
 });
 assert.equal(simultaneousElimination.terminal, true);
@@ -208,8 +348,8 @@ assertUnknownOutcome({ ...capturedWinner, outcomeKnown: false });
 // A non-boolean captured-end flag is malformed input, not a false value.
 assert.throws(() => evaluateTerminalState({
   combatants: [
-    { side: 'ally', alive: false, hp: 0 },
-    { side: 'enemy', alive: true, hp: 1 }
+    { id: 'fixture-ally', side: 'ally', alive: false, hp: 0 },
+    { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 1 }
   ],
   matchEnded: 1,
   winnerSide: 'ally'
@@ -220,11 +360,11 @@ assert.throws(() => evaluateTerminalState({
 // Preserve a terminal winner only when both side partitions are represented,
 // including defeated rows for a side that has been eliminated.
 for (const incompleteRoster of [
-  [{ side: 'ally', alive: true, hp: 10 }],
-  [{ side: 'enemy', alive: true, hp: 10 }],
+  [{ id: 'fixture-ally', side: 'ally', alive: true, hp: 10 }],
+  [{ id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }],
   [
-    { side: 'ally', alive: true, hp: 10 },
-    { side: 'ally', alive: false, hp: 0 }
+    { id: 'fixture-ally-first', side: 'ally', alive: true, hp: 10 },
+    { id: 'fixture-ally-second', side: 'ally', alive: false, hp: 0 }
   ]
 ]) {
   assert.throws(
@@ -306,7 +446,7 @@ for (const slotVacant of ['true', 1, null, undefined]) {
 // cannot silently omit an initiative row.
 {
   let getterReads = 0;
-  const row = { alive: true, hp: 10 };
+  const row = { id: 'getter-ally', alive: true, hp: 10 };
   Object.defineProperty(row, 'side', {
     enumerable: true,
     get() {
@@ -315,17 +455,17 @@ for (const slotVacant of ['true', 1, null, undefined]) {
     }
   });
   assert.throws(() => evaluateTerminalState({ combatants: [
-    row, { side: 'enemy', alive: true, hp: 10 }
+    row, { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }
   ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
     && error.field === 'side');
   assert.equal(getterReads, 0);
 }
 {
   const inherited = Object.assign(Object.create({ side: 'ally' }), {
-    alive: true, hp: 10
+    id: 'inherited-ally', alive: true, hp: 10
   });
   assert.throws(() => evaluateTerminalState({ combatants: [
-    inherited, { side: 'enemy', alive: true, hp: 10 }
+    inherited, { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }
   ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
 }
 {
@@ -346,8 +486,8 @@ for (const slotVacant of ['true', 1, null, undefined]) {
 {
   let getterReads = 0;
   const rows = [
-    { side: 'ally', alive: true, hp: 10 },
-    { side: 'enemy', alive: true, hp: 10 }
+    { id: 'fixture-ally', side: 'ally', alive: true, hp: 10 },
+    { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }
   ];
   Object.defineProperty(rows, '0', {
     enumerable: true,
@@ -363,21 +503,21 @@ for (const slotVacant of ['true', 1, null, undefined]) {
 }
 {
   assert.throws(() => evaluateTerminalState({ combatants: [
-    { side: 'ally', alive: true, hp: 10 },
+    { id: 'fixture-ally', side: 'ally', alive: true, hp: 10 },
     ,
-    { side: 'enemy', alive: true, hp: 10 }
+    { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }
   ] }), error => error.code === 'ENGINE_TERMINAL_ROSTER_INPUT_INVALID');
 }
 {
   let reflectionCalls = 0;
-  const proxy = new Proxy({ side: 'ally', alive: true, hp: 10 }, {
+  const proxy = new Proxy({ id: 'fixture-ally', side: 'ally', alive: true, hp: 10 }, {
     getPrototypeOf() {
       reflectionCalls += 1;
       throw new Error('terminal reflection trap');
     }
   });
   assert.throws(() => evaluateTerminalState({ combatants: [
-    proxy, { side: 'enemy', alive: true, hp: 10 }
+    proxy, { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }
   ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
   assert.equal(reflectionCalls, 1,
     'Proxy reflection cannot be generically suppressed, but failure is normalized');
@@ -392,13 +532,13 @@ for (const slotVacant of ['true', 1, null, undefined]) {
       throw new Error('terminal boundary must not inspect thrown error fields');
     }
   });
-  const proxy = new Proxy({ side: 'ally', alive: true, hp: 10 }, {
+  const proxy = new Proxy({ id: 'fixture-ally', side: 'ally', alive: true, hp: 10 }, {
     getPrototypeOf() {
       throw hostileThrown;
     }
   });
   assert.throws(() => evaluateTerminalState({ combatants: [
-    proxy, { side: 'enemy', alive: true, hp: 10 }
+    proxy, { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }
   ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
   assert.equal(codeReads, 0,
     'reflection failures are normalized without reading a thrown object code getter');
@@ -414,8 +554,8 @@ for (const slotVacant of ['true', 1, null, undefined]) {
     }
   });
   const sourceRows = [
-    { side: 'ally', alive: true, hp: 10 },
-    { side: 'enemy', alive: true, hp: 10 }
+    { id: 'fixture-ally', side: 'ally', alive: true, hp: 10 },
+    { id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }
   ];
   const rows = new Proxy(sourceRows, {
     getPrototypeOf() {
@@ -500,24 +640,24 @@ for (const malformedRow of [null, 'combatant', 7, () => {}, []]) {
   'every roster entry must be a plain own-data combatant record');
 }
 assert.throws(() => evaluateTerminalState({
-  combatants: [{ side: 'spectator', alive: true, hp: 1 }]
+  combatants: [{ id: 'spectator', side: 'spectator', alive: true, hp: 1 }]
 }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
   && error.field === 'side');
 assert.throws(() => evaluateTerminalState({
-  combatants: [{ side: 'ally', alive: 1, hp: 1 }]
+  combatants: [{ id: 'invalid-alive', side: 'ally', alive: 1, hp: 1 }]
 }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
   && error.field === 'alive');
 for (const hp of [Number.NaN, -1, Infinity, '1']) {
   assert.throws(() => evaluateTerminalState({
-    combatants: [{ side: 'ally', alive: true, hp }]
+    combatants: [{ id: 'invalid-hp', side: 'ally', alive: true, hp }]
   }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
     && error.field === 'hp');
 }
 assert.throws(() => evaluateTerminalState({
-  combatants: [{ side: 'ally', alive: true, hp: 0 }]
+  combatants: [{ id: 'zero-hp-alive', side: 'ally', alive: true, hp: 0 }]
 }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
 assert.throws(() => evaluateTerminalState({
-  combatants: [{ side: 'ally', alive: false, hp: 1 }]
+  combatants: [{ id: 'false-hp-mismatch', side: 'ally', alive: false, hp: 1 }]
 }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID');
 
 assert.throws(() => evaluateTerminalState({
