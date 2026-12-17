@@ -1017,19 +1017,23 @@ function compose(enginePolicy, gameManagedPolicy) {
     'six complete cells schedule both verified owner candidates');
   assert.equal(candidateOutcomes.length, 12,
     'all candidate outcomes remain accounted for even when continuation is unavailable');
-  assert.equal(issuedOutcomes.length, 8,
-    'eight branches reach a producer-valid same-actor continuation point');
-  assert.equal(unavailableOutcomes.length, 4,
-    'four branches retain explicit producer-unavailable continuation dispositions');
-  assert.equal(receiptCoverage.issuedReceiptCount, 8);
-  assert.equal(receiptCoverage.unavailableReceiptCount, 4);
+  // The corrected positive synthetic Recovery rate preserves the full first
+  // response cycle and all six rollouts, and now allows every candidate branch
+  // to reach a producer-valid same-actor continuation. Explicit unavailable
+  // receipt/terminal-branch behavior remains covered by the maintained R824
+  // opponent-policy ensemble contract rather than being forced by this fixture.
+  assert.equal(issuedOutcomes.length, 12,
+    'all twelve candidate branches reach a producer-valid same-actor continuation point');
+  assert.equal(unavailableOutcomes.length, 0,
+    'all candidate branches receive a source-bound continuation receipt');
+  assert.equal(receiptCoverage.issuedReceiptCount, 12);
+  assert.equal(receiptCoverage.unavailableReceiptCount, 0);
   assert.equal(receiptCoverage.omittedCellReceiptCount, 0,
-    'unavailable continuation is distinct from an omitted rollout cell');
+    'no candidate continuation is omitted from the complete six-cell rollout');
   assert.equal(receiptCoverage.notScheduledReceiptCount, 0,
     'all candidate branches are scheduled and accounted for');
-  assert.equal(receiptCoverage.complete, false,
-    'partial receipt availability must not be promoted to complete continuation coverage');
-  assert.ok(Object.keys(reasonCounts).length > 0);
+  assert.equal(receiptCoverage.complete, true,
+    'all twelve candidate branches have producer-valid continuation receipts');
   assert.deepEqual(reasonCounts,
     evaluation.diagnostics.performance.workload.continuationReceiptUnavailableReasonCounts,
     'exact per-candidate unavailable reasons reconcile to the R824 producer summary');
