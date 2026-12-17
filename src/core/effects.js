@@ -1606,7 +1606,7 @@ function inspectPoisonStatus(unit) {
       }
       return null;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
         `Poison ${field} must be an own data property; accessors are not accepted`,
         { field, reason: 'accessor' });
@@ -1653,8 +1653,8 @@ function restorePoisonWrite(unit, write) {
   let restored = false;
   try {
     restored = write.beforeDescriptor
-      ? Reflect.defineProperty(unit, write.field, write.beforeDescriptor)
-      : Reflect.deleteProperty(unit, write.field);
+      ? EFFECTS_REFLECT_DEFINE_PROPERTY(unit, write.field, write.beforeDescriptor)
+      : EFFECTS_REFLECT_DELETE_PROPERTY(unit, write.field);
   } catch (_rollbackError) {
     return false;
   }
@@ -1721,7 +1721,7 @@ function writePoisonDataFields(unit, writes) {
     for (const write of writes) {
       let after;
       try {
-        after = Object.getOwnPropertyDescriptor(unit, write.field);
+        after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, write.field);
       } catch (_reflectionError) {
         failedWrite = write;
         failureReason = 'reflection_failure';
@@ -1757,7 +1757,7 @@ function writePoisonDataFields(unit, writes) {
     for (const write of writes) {
       let after;
       try {
-        after = Object.getOwnPropertyDescriptor(unit, write.field);
+        after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, write.field);
       } catch {
         if (rollbackFailureField === null) rollbackFailureField = write.field;
         continue;
@@ -2175,7 +2175,7 @@ function writeBleedDataFields(target, writes) {
     for (const write of writes) {
       let after;
       try {
-        after = Object.getOwnPropertyDescriptor(target, write.field);
+        after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, write.field);
       } catch (_reflectionError) {
         rollbackFailureField = write.field;
         break;
