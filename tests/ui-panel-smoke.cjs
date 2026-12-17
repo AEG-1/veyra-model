@@ -187,13 +187,17 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
       rankedCandidates:[
         {
           candidateHandle:'candidate:0',
+          status:'ranked',
           scoreRange:{min:-0.25,max:0.75},
-          rankRange:{best:1,worst:2}
+          rankRange:{best:1,worst:2},
+          availability:{presentWorldCount:3,totalWorldCount:3}
         },
         ...Array.from({length:4},(_,index)=>({
           candidateHandle:'candidate:' + String(index + 1),
+          status:'conditionally_available_or_unscored',
           scoreRange:{min:-0.2 + index * 0.01,max:0.3 + index * 0.01},
-          rankRange:{best:2,worst:4}
+          rankRange:{best:2,worst:4},
+          availability:{presentWorldCount:2,totalWorldCount:3}
         }))
       ],
       assumptions:[
@@ -264,7 +268,9 @@ for (const expected of [
   'Selection basis: conditional choice across modeled worlds.',
   'Mechanics hypotheses: 3 worlds; set incomplete; no probabilities assigned.',
   'Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.',
-  'Top modeled rank range: 1–2.',
+  'Modeled candidate summaries (rank and score ranges across the analyzed set):',
+  'Candidate 1 (preview selection): rank 1–2; score -0.25 to 0.75; availability 3/3 modeled worlds.',
+  'Candidate 2: rank 2–4; score -0.2 to 0.3; availability 2/3 modeled worlds; ranges cover present worlds only.',
   'Continuation grid: 2 state worlds × 3 opponent policies; 6/6 cells completed (complete); 12 candidate outcomes.',
   'Continuation horizon: 4 plies.',
   'Cross-world comparison: maximin over enumerated cells.',
@@ -274,6 +280,111 @@ for (const expected of [
   'Gameplay action request: not sent.'
 ]) {
   assert.ok(readablePreview.includes(expected), 'decision preview should explain: ' + expected);
+}
+  assert.ok(readablePreview.includes('Candidate 2: rank 2–4; score -0.2 to 0.3; availability 2/3 modeled worlds; ranges cover present worlds only.'),
+  'the preview includes the next candidate and qualifies its partial-world range');
+  assert.equal((readablePreview.match(/^Candidate [1-5](?: \(preview selection\))?:/gm) || []).length, 5,
+    'the preview renders all five available host-bounded candidates');
+  assert.ok(readablePreview.includes('Candidate 5: rank 2–4; score -0.17 to 0.33; availability 2/3 modeled worlds; ranges cover present worlds only.'),
+    'the fifth summary remains visible at the end of the five-row display bound');
+
+let largeUnionStatusProjection;
+
+// The producer ranks the union of candidates across worlds. That union can
+// exceed the per-world 10,000-candidate limit, so the display cap must apply
+// to rows read/rendered, not to the total rankedCandidates array length.
+{
+  const rankedRows = status.lastResult.hypothesisAnalysis.rankedCandidates;
+  const largeRankedUnion = new Array(256 * 10000);
+  for (let index = 0; index < 5; index += 1) {
+    Object.defineProperty(largeRankedUnion, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: rankedRows[index]
+    });
+  }
+  let beyondDisplayBoundGetterCalls = 0;
+  Object.defineProperty(largeRankedUnion, '5', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      beyondDisplayBoundGetterCalls += 1;
+      throw new Error('preview read beyond its five-row bound');
+    }
+  });
+  const largeUnionBaseResult = status.lastResult;
+  const largeUnionResult = {
+    ...largeUnionBaseResult,
+    hypothesisAnalysis: {
+      ...largeUnionBaseResult.hypothesisAnalysis,
+      rankedCandidates: largeRankedUnion
+    }
+  };
+  // The status JSON projection stays bounded and preserves the rest of the
+  // verified actor/turn diagnostics; the UI preview still reads the original
+  // large union and must inspect only its first five rows.
+  largeUnionStatusProjection = {
+    ...largeUnionBaseResult,
+    hypothesisAnalysis: {
+      ...largeUnionBaseResult.hypothesisAnalysis,
+      rankedCandidates: rankedRows
+    }
+  };
+  status = { ...status, lastResult: largeUnionResult };
+  panel.refresh();
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 \(preview selection\): rank 1–2; score -0\.25 to 0\.75; availability 3\/3 modeled worlds\./);
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 5: rank 2–4; score -0\.17 to 0\.33; availability 2\/3 modeled worlds; ranges cover present worlds only\./);
+  assert.equal((decisionPreviewText.textContent.match(/^Candidate [1-5](?: \(preview selection\))?:/gm) || []).length, 5);
+  assert.equal(beyondDisplayBoundGetterCalls, 0,
+    'large candidate unions still read at most the first five own-data rows');
+  assert.equal(decisionPreviewText.textContent.includes('candidate:0'), false,
+    'large-union handles remain private');
+  const largeUnionDiagnostic = JSON.parse(host.children[3].textContent).lastResult;
+  assert.equal(largeUnionDiagnostic.hypothesisAnalysis.rankedCandidates.length, 5,
+    'the JSON diagnostic also projects only the first five candidate rows');
+  assert.equal(largeUnionDiagnostic.hypothesisAnalysis.rankedCandidates[0].candidateHandle, undefined,
+    'opaque candidate handles are omitted from diagnostic JSON as well as readable preview text');
+  assert.equal(largeUnionDiagnostic.multiWorldAnalysis.gridComplete, true,
+    'bounded diagnostic projection retains useful continuation-grid state');
+  assert.equal(beyondDisplayBoundGetterCalls, 0,
+    'neither human preview nor JSON diagnostics may invoke the sixth candidate accessor');
+  // Subsequent tests mutate the status object with ordinary object spreads;
+  // restore its bounded serializable snapshot so the sentinel array cannot
+  // leak into those unrelated refresh cases.
+  status = { ...status, lastResult: largeUnionStatusProjection };
+}
+
+// Revoked proxies are host-controlled malformed arrays too. Both the ordinary
+// preview and the diagnostic JSON projection must fail closed without allowing
+// Array.isArray() itself to escape the serializer's catch boundary.
+{
+  const revokedEligibility = Proxy.revocable([], {});
+  const revokedRankedCandidates = Proxy.revocable([], {});
+  revokedEligibility.revoke();
+  revokedRankedCandidates.revoke();
+  status = {
+    ...status,
+    lastResult: {
+      ...largeUnionStatusProjection,
+      eligibilityReasons: revokedEligibility.proxy,
+      hypothesisAnalysis: {
+        ...largeUnionStatusProjection.hypothesisAnalysis,
+        rankedCandidates: revokedRankedCandidates.proxy
+      }
+    }
+  };
+  assert.doesNotThrow(() => panel.refresh(),
+    'revoked optional arrays must not abort the Shadow status render');
+  const revokedDiagnostic = JSON.parse(host.children[3].textContent).lastResult;
+  assert.equal(Object.hasOwn(revokedDiagnostic, 'eligibilityReasons'), false,
+    'revoked eligibility diagnostics are omitted rather than invoking proxy traps');
+  assert.deepEqual(revokedDiagnostic.hypothesisAnalysis.rankedCandidates, [],
+    'revoked ranked-candidate arrays produce an empty bounded diagnostic projection');
+  status = { ...status, lastResult: largeUnionStatusProjection };
+  panel.refresh();
 }
 for (const privateValue of [
   'candidate:0', 'private-world-id-1', 'private-provider-id',
@@ -305,9 +416,9 @@ assert.equal(renderedStatus.lastResult.candidateSetStatus,'completeness_unverifi
   'the UI must not turn an observed candidate count into a completeness claim');
 assert.equal(renderedStatus.lastResult.legalActionCount,2);
 assert.deepEqual(renderedStatus.lastResult.selectedAction,{
-  status:'selected',actionType:'skill',candidateHandle:'candidate:0',
+  status:'selected',actionType:'skill',
   selectionBasis:'live_hypothesis_conditional_modeled_world_min_score',targetCount:1
-},'the panel preserves the sanitized per-decision candidate handle and selection basis');
+},'diagnostic JSON preserves decision status and basis without exposing the opaque handle');
 assert.deepEqual(renderedStatus.lastResult.requestOutcome,
   {status:'disabled',requestSent:false});
 assert.deepEqual(renderedStatus.lastResult.reconciliation,{status:'no_pending_submission'});
@@ -336,38 +447,31 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
   probabilitiesAssigned:false,
   recommendation:{
     status:'conditional_live_candidate_in_incomplete_hypothesis_set',
-    candidateHandle:'candidate:0',
     liveSubmissionAuthorized:false
   },
   rankedCandidates:[
     {
-      candidateHandle:'candidate:0',
+      status:'ranked',
       scoreRange:{min:-0.25,max:0.75},
-      rankRange:{best:1,worst:2}
+      rankRange:{best:1,worst:2},
+      availability:{presentWorldCount:3,totalWorldCount:3}
     },
     ...Array.from({length:4},(_,index)=>({
-      candidateHandle:'candidate:' + String(index + 1),
+      status:'conditionally_available_or_unscored',
       scoreRange:{min:-0.2 + index * 0.01,max:0.3 + index * 0.01},
-      rankRange:{best:2,worst:4}
-    }))
-  ],
-  assumptions:[
-    {
-      assumption:'Poison may be absent, expired, or active at this response cursor.',
-      evidenceClass:'simulator_assumption'
-    },
-    ...Array.from({length:7},(_,index)=>({
-      assumption:'Bounded hypothesis assumption ' + String(index + 2),
-      evidenceClass:'cross_source_inference'
+      rankRange:{best:2,worst:4},
+      availability:{presentWorldCount:2,totalWorldCount:3}
     }))
   ]
-}, 'the installed panel visibly preserves the full bounded conditional rank and assumption collections without inventing probabilities or submission permission');
+}, 'diagnostic JSON retains bounded candidate ranges and availability without handles or unbounded assumptions');
 assert.equal(renderedStatus.lastResult.hypothesisAnalysis.rankedCandidates.length,5,
-  'the panel renders all five host-approved candidate summaries');
-assert.equal(renderedStatus.lastResult.hypothesisAnalysis.assumptions.length,8,
-  'the panel renders all eight host-approved assumption summaries');
-assert.equal(renderedStatus.lastResult.hypothesisAnalysis.rankedCandidates[4].candidateHandle,'candidate:4',
-  'the panel preserves the final candidate in the host bounded collection');
+  'diagnostic JSON projects at most five candidate summaries');
+assert.equal(Object.hasOwn(renderedStatus.lastResult.hypothesisAnalysis, 'assumptions'), false,
+  'unbounded free-text assumptions are not copied into diagnostic JSON');
+assert.equal(Object.hasOwn(renderedStatus.lastResult.hypothesisAnalysis.rankedCandidates[4], 'candidateHandle'), false,
+  'opaque candidate handles are omitted from all rendered diagnostic output');
+assert.equal(JSON.stringify(renderedStatus.lastResult).includes('candidate:0'), false,
+  'diagnostic JSON does not expose preview handles');
 assert.equal(renderedStatus.lastError,'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
   'the rendered panel exposes the fixed diagnostic code, not the underlying exception');
 assert.equal(renderedStatus.policy,'R455');
@@ -405,7 +509,8 @@ status={...status,lastResult:{
       candidateHandle:'candidate:0',
       status:'outcome_unresolved',
       scoreRange:null,
-      rankRange:null
+      rankRange:null,
+      availability:{presentWorldCount:1,totalWorldCount:2}
     }]
   }
 }};
@@ -414,23 +519,58 @@ const renderedUnresolvedOutcome=JSON.parse(host.children[3].textContent);
 assert.deepEqual(renderedUnresolvedOutcome.lastResult.selectedAction,{
   status:'withheld_unresolved_outcome',
   actionType:'not_observed',
-  candidateHandle:null,
   selectionBasis:'not_observed',
   targetCount:0
 });
 assert.deepEqual(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.rankedCandidates,[{
-  candidateHandle:'candidate:0',
   status:'outcome_unresolved',
   scoreRange:null,
-  rankRange:null
+  rankRange:null,
+  availability:{presentWorldCount:1,totalWorldCount:2}
 }]);
 assert.equal(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.recommendation.status,
   'withheld_unresolved_action_outcomes');
 assert.equal(renderedUnresolvedOutcome.lastResult.requestOutcome.requestSent,false);
+assert.match(decisionPreviewText.textContent,
+  /Candidate 1: availability 1\/2 modeled worlds; ranges cover present worlds only; outcome unresolved; score and rank withheld\./,
+  'unresolved candidates retain their known availability while rank and score stay withheld');
 assert.match(decisionPreviewText.textContent, /Engine abstained: action outcomes remain unresolved\./,
   'an unresolved outcome is presented as an abstention, not a failed or selected action');
 assert.match(decisionPreviewText.textContent, /No hypothesis recommendation: modeled action outcomes are unresolved\./);
 assert.doesNotMatch(decisionPreviewText.textContent, /Preview selection:/);
+
+// Diagnostic array slots and candidate fields must be own data values. A
+// page-controlled accessor must not run while the panel renders the ranking.
+{
+  let getterCalls = 0;
+  const accessorRows = [];
+  Object.defineProperty(accessorRows, '0', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; throw new Error('private candidate accessor'); }
+  });
+  accessorRows.length = 1;
+  const accessorFixture = {
+    ...status.lastResult,
+    hypothesisAnalysis:{
+      ...status.lastResult.hypothesisAnalysis,
+      rankedCandidates:accessorRows
+    }
+  };
+  // The host's status contract is already sanitized. Keep the panel's
+  // diagnostic JSON projection safe while exercising its defensive preview
+  // reader against a malformed candidate collection.
+  Object.defineProperty(accessorFixture, 'toJSON', {
+    value() { return { status: 'shadow_only' }; }
+  });
+  status = {...status,lastResult:accessorFixture};
+  panel.refresh();
+  assert.equal(getterCalls, 0, 'ranked candidate accessors are never invoked');
+  assert.doesNotMatch(decisionPreviewText.textContent, /Candidate 1:/);
+  assert.doesNotMatch(decisionPreviewText.textContent, /private candidate accessor/);
+  delete accessorRows[0];
+  accessorRows.length = 0;
+}
 status={...status,lastResult:{
   ...status.lastResult,
   selectedAction:{
@@ -599,7 +739,10 @@ assert.equal(recoveryPanel.destroy(), false);
       shadowAvailable: true,
       productionSubmissionEnabled: false,
       modelAccepted: false,
-      lastResult: 1n
+      // lastResult is now projected through an explicit safe allow-list;
+      // keep this rollback fixture on a diagnostic field that is serialized
+      // as supplied so the initial JSON failure path remains exercised.
+      turnCycleObservation: 1n
     }),
     stop() {}
   };
