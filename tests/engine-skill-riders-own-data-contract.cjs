@@ -305,6 +305,49 @@ function descriptorSnapshot(unit) {
     'the failed formula preflight must leave both combatants and all descriptors unchanged');
 }
 
+// Back Stab's source-owned base is a separate input to the same
+// penetration scalar and must cross the same own-data boundary.
+{
+  const attacker = fighter({
+    id: 'backstab-penetration-attacker',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'backstab-penetration-defender',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  let getterCalls = 0;
+  Object.defineProperty(attacker, 'backStabPenetration', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      defender.hp = 1;
+      return 0.20;
+    }
+  });
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Back Stab' },
+    eventKey: 'backstab-penetration-own-data-getter',
+    rng: new api.triggers.RandomStream(55834),
+    combatants: [attacker, defender],
+    procConfig: [],
+    riderOutcomes: {},
+    resourceTransition: null
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === attacker.id
+    && error.field === 'backStabPenetration'
+    && error.reason === 'own_accessor');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before);
+}
+
 // A data property with a coercion-capable object is not a numeric combat stat.
 // Reject it without valueOf/Symbol.toPrimitive and without entering the exchange.
 {
