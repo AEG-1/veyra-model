@@ -1,6 +1,46 @@
 
 'use strict';
 
+// Native transition callbacks can execute caller-owned Proxy traps. Retain
+// the WeakSet constructor before those traps so the timed-effect consumer can
+// recognize the Engine's pre-action row set even if the ambient constructor is
+// subsequently replaced.
+const EFFECTS_WEAKSET_CONSTRUCTOR = WeakSet;
+const EFFECTS_WEAKSET_HAS = WeakSet.prototype.has;
+const EFFECTS_WEAKSET_ADD = WeakSet.prototype.add;
+const EFFECTS_WEAKSET_DELETE = WeakSet.prototype.delete;
+const EFFECTS_REFLECT_APPLY = Reflect.apply;
+const EFFECTS_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const EFFECTS_ARRAY_CONSTRUCTOR = Array;
+const EFFECTS_ARRAY_IS_ARRAY = Array.isArray;
+const EFFECTS_ARRAY_FROM = Array.from;
+const EFFECTS_OBJECT_CREATE = Object.create;
+const EFFECTS_OBJECT_PROTOTYPE = Object.prototype;
+const EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const EFFECTS_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const EFFECTS_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const EFFECTS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_DEPTH = 16;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_NODES = 2048;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS = 128;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH = 256;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_KEY_LENGTH = 256;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_LENGTH = 16384;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_UNITS = 65536;
+
+function effectsWriteArrayIndex(array, index, value) {
+  EFFECTS_OBJECT_DEFINE_PROPERTY(array, String(index), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+  return value;
+}
+
+function effectsAppendArrayValue(array, value) {
+  effectsWriteArrayIndex(array, array.length, value);
+  return array;
+}
+
 function assertRealCombatantTarget(target, operation = 'effect') {
   if (operation === 'Poison') {
     if (!target || typeof target !== 'object') return;
@@ -93,26 +133,232 @@ function assertEngineOwnedAegisParticipant(participant, label) {
       || typeof alive !== 'boolean') reject();
 }
 
+function aegisEngineSnapshotHasOwn(record, key) {
+  return EFFECTS_REFLECT_APPLY(EFFECTS_OBJECT_HAS_OWN_PROPERTY, record, [key]);
+}
+
+function aegisEngineSnapshotFailure(field, reason) {
+  const error = new TypeError('Aegis Engine snapshot contains unsupported data at ' + field);
+  error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
+  const type = typeof value;
+  if (value === null || type === 'undefined' || type === 'string'
+      || type === 'number' || type === 'boolean' || type === 'bigint') {
+    if (type === 'string') {
+      if (value.length > EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_LENGTH) {
+        aegisEngineSnapshotFailure(field, 'string_limit_exceeded');
+      }
+      state.stringUnits += value.length;
+      if (state.stringUnits > EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_UNITS) {
+        aegisEngineSnapshotFailure(field, 'string_budget_exceeded');
+      }
+    }
+    return value;
+  }
+  if (type !== 'object') aegisEngineSnapshotFailure(field, 'unsupported_value_type');
+  if (depth > EFFECTS_NATIVE_SNAPSHOT_MAX_DEPTH) {
+    aegisEngineSnapshotFailure(field, 'nested_depth_exceeded');
+  }
+
+  state.nodes += 1;
+  if (state.nodes > EFFECTS_NATIVE_SNAPSHOT_MAX_NODES) {
+    aegisEngineSnapshotFailure(field, 'nested_graph_too_large');
+  }
+  if (EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_HAS, state.active, [value])) {
+    aegisEngineSnapshotFailure(field, 'cyclic_record');
+  }
+
+  let array;
+  let prototype;
+  try {
+    array = EFFECTS_ARRAY_IS_ARRAY(value);
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+  } catch (_reflectionError) {
+    aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+  }
+  if (!array && prototype !== null && prototype !== EFFECTS_OBJECT_PROTOTYPE) {
+    let ordinaryPrototype = false;
+    try {
+      ordinaryPrototype = prototype
+        && EFFECTS_OBJECT_GET_PROTOTYPE_OF(prototype) === null;
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+    }
+    if (!ordinaryPrototype) aegisEngineSnapshotFailure(field, 'unsupported_record_type');
+  }
+
+  let ownKeys;
+  try {
+    ownKeys = EFFECTS_REFLECT_OWN_KEYS(value);
+  } catch (_reflectionError) {
+    aegisEngineSnapshotFailure(field, 'own_keys_reflection_failed');
+  }
+  if (ownKeys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS + (array ? 1 : 0)) {
+    aegisEngineSnapshotFailure(field, 'too_many_members');
+  }
+
+  let output;
+  let arrayLength = null;
+  if (array) {
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'array_length_reflection_failed');
+    }
+    if (!lengthDescriptor || !aegisEngineSnapshotHasOwn(lengthDescriptor, 'value')
+        || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0
+        || lengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH) {
+      aegisEngineSnapshotFailure(field, 'array_length_invalid');
+    }
+    arrayLength = lengthDescriptor.value;
+    output = new EFFECTS_ARRAY_CONSTRUCTOR(arrayLength);
+  } else {
+    // structuredClone normalizes plain and cross-realm data records to an
+    // ordinary record. Every member below is read from its own data descriptor.
+    output = EFFECTS_OBJECT_CREATE(EFFECTS_OBJECT_PROTOTYPE);
+  }
+
+  EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_ADD, state.active, [value]);
+  try {
+    if (array) {
+      // Structured cloning preserves the exact length, including interior and
+      // trailing holes. Define each present index as an own data property so an
+      // inherited page Array.prototype numeric setter cannot intercept it.
+      for (let index = 0; index < arrayLength; index += 1) {
+        let descriptor;
+        try {
+          descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+        } catch (_reflectionError) {
+          aegisEngineSnapshotFailure(field + '[' + String(index) + ']', 'descriptor_reflection_failed');
+        }
+        if (!descriptor) continue;
+        if (!aegisEngineSnapshotHasOwn(descriptor, 'value')) {
+          aegisEngineSnapshotFailure(field + '[' + String(index) + ']', 'accessor');
+        }
+        const nested = cloneAegisEngineSnapshotValue(
+          descriptor.value, state, field + '[' + String(index) + ']', depth + 1
+        );
+        effectsWriteArrayIndex(output, index, nested);
+      }
+      for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+        const key = ownKeys[keyIndex];
+        if (key === 'length') continue;
+        let descriptor;
+        try {
+          descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+        } catch (_reflectionError) {
+          aegisEngineSnapshotFailure(field, 'descriptor_reflection_failed');
+        }
+        if (!descriptor) aegisEngineSnapshotFailure(field, 'descriptor_missing');
+        if (typeof key !== 'string') {
+          if (descriptor.enumerable) aegisEngineSnapshotFailure(field, 'symbol_member');
+          continue;
+        }
+        const numericIndex = key === '0' ? 0 : Number(key);
+        const isIndex = EFFECTS_NUMBER_IS_SAFE_INTEGER(numericIndex)
+          && numericIndex >= 0 && numericIndex < arrayLength
+          && String(numericIndex) === key;
+        if (!isIndex && descriptor.enumerable) {
+          aegisEngineSnapshotFailure(field + '.' + key, 'array_extra_member');
+        }
+        if (isIndex) {
+          if (key.length > EFFECTS_NATIVE_SNAPSHOT_MAX_KEY_LENGTH) {
+            aegisEngineSnapshotFailure(field, 'member_key_too_long');
+          }
+          state.stringUnits += key.length;
+          if (state.stringUnits > EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_UNITS) {
+            aegisEngineSnapshotFailure(field, 'string_budget_exceeded');
+          }
+        }
+      }
+      EFFECTS_OBJECT_DEFINE_PROPERTY(output, 'length', {
+        value: arrayLength, writable: true, enumerable: false, configurable: false
+      });
+    } else {
+      for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+        const key = ownKeys[keyIndex];
+        let descriptor;
+        try {
+          descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+        } catch (_reflectionError) {
+          aegisEngineSnapshotFailure(field, 'descriptor_reflection_failed');
+        }
+        if (!descriptor) aegisEngineSnapshotFailure(field, 'descriptor_missing');
+        if (typeof key !== 'string') {
+          if (descriptor.enumerable) aegisEngineSnapshotFailure(field, 'symbol_member');
+          continue;
+        }
+        if (!descriptor.enumerable) continue;
+        if (key.length > EFFECTS_NATIVE_SNAPSHOT_MAX_KEY_LENGTH) {
+          aegisEngineSnapshotFailure(field, 'member_key_too_long');
+        }
+        state.stringUnits += key.length;
+        if (state.stringUnits > EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_UNITS) {
+          aegisEngineSnapshotFailure(field, 'string_budget_exceeded');
+        }
+        if (!aegisEngineSnapshotHasOwn(descriptor, 'value')) {
+          aegisEngineSnapshotFailure(field + '.' + key, 'accessor');
+        }
+        const nested = cloneAegisEngineSnapshotValue(
+          descriptor.value, state, field + '.' + key, depth + 1
+        );
+        EFFECTS_OBJECT_DEFINE_PROPERTY(output, key, {
+          value: nested, writable: true, enumerable: true, configurable: true
+        });
+      }
+    }
+  } finally {
+    EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_DELETE, state.active, [value]);
+  }
+  return output;
+}
+
 function cloneAegisEngineOwnedCombatants(value) {
-  // structuredClone rejects Proxy values and produces fresh ordinary objects.
-  // Brand only this privately-created snapshot graph for the detached Engine
-  // preview batch; callers cannot brand a Proxy by wrapping a valid combatant.
-  const cloned = structuredClone(value);
-  const participants = Array.isArray(cloned) ? cloned : [cloned];
-  if (!participants.length || participants.some(participant =>
-    !participant || typeof participant !== 'object' || Array.isArray(participant))) {
+  // Native supplies a source-bounded own-data graph. Re-clone that graph with
+  // own indexed writes rather than structuredClone, whose internal Array
+  // reconstruction can dispatch through a page-installed numeric setter.
+  const cloned = cloneAegisEngineSnapshotValue(value, {
+    active: new EFFECTS_WEAKSET_CONSTRUCTOR(), nodes: 0, stringUnits: 0
+  }, 'aegisEngineSnapshot');
+  const isArray = EFFECTS_ARRAY_IS_ARRAY(cloned);
+  let participants;
+  if (isArray) {
+    participants = cloned;
+  } else {
+    participants = new EFFECTS_ARRAY_CONSTRUCTOR(1);
+    effectsWriteArrayIndex(participants, 0, cloned);
+  }
+  if (participants.length < 1) {
     throw new TypeError('Aegis Engine snapshot must contain combatant records');
   }
-  for (const participant of participants) {
+  for (let index = 0; index < participants.length; index += 1) {
+    const participantSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participants, String(index));
+    if (!participantSlot || !aegisEngineSnapshotHasOwn(participantSlot, 'value')) {
+      aegisEngineSnapshotFailure('aegisEngineSnapshot[' + String(index) + ']', 'participant_slot_invalid');
+    }
+    const participant = participantSlot.value;
+    if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)) {
+      throw new TypeError('Aegis Engine snapshot must contain combatant records');
+    }
     // Detached Engine snapshots normalize an omitted ledger to an explicit
-    // empty one before branding. This is safe because structuredClone above
-    // created every participant record in this private graph.
-    const ledgerDescriptor = Object.getOwnPropertyDescriptor(participant, 'aegisProtections');
-    if (ledgerDescriptor && !Object.prototype.hasOwnProperty.call(ledgerDescriptor, 'value')) {
+    // empty one before branding. This is safe because the own-data clone above
+    // created every participant record and nested ledger array privately.
+    const ledgerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+      participant, 'aegisProtections'
+    );
+    if (ledgerDescriptor && !aegisEngineSnapshotHasOwn(ledgerDescriptor, 'value')) {
       throw new TypeError('Aegis Engine snapshot ledger must be an own data property');
     }
-    const sourceLedger = ledgerDescriptor ? ledgerDescriptor.value : [];
-    Object.defineProperty(participant, 'aegisProtections', {
+    const sourceLedger = ledgerDescriptor ? ledgerDescriptor.value
+      : new EFFECTS_ARRAY_CONSTRUCTOR(0);
+    EFFECTS_OBJECT_DEFINE_PROPERTY(participant, 'aegisProtections', {
       value: createEngineOwnedAegisProtectionLedger(sourceLedger),
       writable: true, enumerable: true, configurable: true
     });
@@ -698,7 +944,7 @@ function cloneAegisProtectionLinks(ledger) {
     };
     const sourceDescriptor = Object.getOwnPropertyDescriptor(link, 'source');
     if (sourceDescriptor) clone.source = sourceDescriptor.value;
-    clones.push(clone);
+    effectsAppendArrayValue(clones, clone);
   }
   return clones;
 }
@@ -706,7 +952,7 @@ function cloneAegisProtectionLinks(ledger) {
 function createEngineOwnedAegisProtectionLedger(ledger) {
   if (ledger == null) return ledger;
   const owned = cloneAegisProtectionLinks(ledger);
-  for (const link of owned) Object.freeze(link);
+  for (let index = 0; index < owned.length; index += 1) Object.freeze(owned[index]);
   Object.freeze(owned);
   ENGINE_OWNED_AEGIS_LEDGERS.add(owned);
   return owned;
@@ -872,8 +1118,8 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
     throw error;
   }
   // Admit only identities produced by makeCombatant() or the Engine's
-  // private structuredClone preview helper. Reject Proxy wrappers before any
-  // caller-controlled property or descriptor reflection can execute.
+  // private own-data preview clone. A Proxy wrapper is never branded and is
+  // rejected before downstream property or descriptor reflection can execute.
   assertEngineOwnedAegisParticipant(protector, 'Aegis protector');
   assertRealCombatantTarget(protector, 'Aegis protector');
   if (!protector || protector.id == null || protector.side == null) {
@@ -1100,7 +1346,15 @@ function applyAegisProtection(recipient, protector, options = {}) {
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
-  const unitList = Array.from(units || []);
+  let unitList;
+  if (EFFECTS_ARRAY_IS_ARRAY(units)) {
+    unitList = [];
+    for (let index = 0; index < units.length; index += 1) {
+      effectsWriteArrayIndex(unitList, index, units[index]);
+    }
+  } else {
+    unitList = EFFECTS_ARRAY_FROM(units || []);
+  }
   const protectorKey = (typeof protectorId === 'string'
       || (typeof protectorId === 'number' && Number.isFinite(protectorId))
       || typeof protectorId === 'bigint')
@@ -1118,7 +1372,8 @@ function advanceAegisProtectionAction(units, protectorId) {
   // Stage and preflight every recipient ledger before replacing any of them.
   // A read-only or malformed later recipient must not leave earlier clocks
   // decremented by a partially completed protector action.
-  for (const recipient of unitList) {
+  for (let recipientIndex = 0; recipientIndex < unitList.length; recipientIndex += 1) {
+    const recipient = unitList[recipientIndex];
     if (!recipient || typeof recipient !== 'object') continue;
     // Preflight destination writability before ledger ownership: this preserves
     // the stable state-invalid contract for read-only slots, while a writable
@@ -1136,7 +1391,8 @@ function advanceAegisProtectionAction(units, protectorId) {
     const sourceLinks = validateAegisProtectionState(recipient);
     const links = cloneAegisProtectionLinks(sourceLinks);
     let changed = false;
-    for (const link of links) {
+    for (let linkIndex = 0; linkIndex < links.length; linkIndex += 1) {
+      const link = links[linkIndex];
       if (link.actionsRemaining > 0 && String(link.protectorId) === protectorKey) {
         link.actionsRemaining -= 1;
         changed = true;
@@ -1147,17 +1403,25 @@ function advanceAegisProtectionAction(units, protectorId) {
             && (typeof recipientIdDescriptor.value === 'string'
               || typeof recipientIdDescriptor.value === 'number')
             ? String(recipientIdDescriptor.value) : null;
-          expired.push({ recipientId, protectorId: protectorKey, source: 'Aegis Intervention' });
+          effectsAppendArrayValue(expired, { recipientId, protectorId: protectorKey, source: 'Aegis Intervention' });
         }
       } else if (link.actionsRemaining === 0) {
         changed = true;
       }
     }
-    const retained = links.filter(link => link.actionsRemaining > 0);
-    if (changed) pendingWrites.push(prepareAegisProtectionStateWrite(recipient, retained));
+    const retained = [];
+    for (let linkIndex = 0; linkIndex < links.length; linkIndex += 1) {
+      const link = links[linkIndex];
+      if (link.actionsRemaining > 0) effectsAppendArrayValue(retained, link);
+    }
+    if (changed) effectsAppendArrayValue(pendingWrites, prepareAegisProtectionStateWrite(recipient, retained));
   }
-  for (const write of pendingWrites) write.validate();
-  for (const write of pendingWrites) write();
+  for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) {
+    pendingWrites[writeIndex].validate();
+  }
+  for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) {
+    pendingWrites[writeIndex]();
+  }
   return expired;
 }
 
@@ -6786,7 +7050,9 @@ function activeModifier(unit, key) {
 function activeOutgoingDamageModifier(unit) {
   if (!unit || typeof unit !== 'object') return 1;
   const values = [];
-  for (const effect of Array.isArray(unit.effects) ? unit.effects : []) {
+  const effectRows = EFFECTS_ARRAY_IS_ARRAY(unit.effects) ? unit.effects : [];
+  for (let effectIndex = 0; effectIndex < effectRows.length; effectIndex += 1) {
+    const effect = effectRows[effectIndex];
     if (!effect || effect.key !== 'outgoing_damage' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
@@ -6821,7 +7087,9 @@ function activeOutgoingDamageModifier(unit) {
 function activeDamageTakenModifier(unit) {
   if (!unit || typeof unit !== 'object') return 1;
   const values = [];
-  for (const effect of Array.isArray(unit.effects) ? unit.effects : []) {
+  const effectRows = EFFECTS_ARRAY_IS_ARRAY(unit.effects) ? unit.effects : [];
+  for (let effectIndex = 0; effectIndex < effectRows.length; effectIndex += 1) {
+    const effect = effectRows[effectIndex];
     if (!effect || effect.key !== 'damage_taken' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
@@ -6943,13 +7211,21 @@ function advanceApplierAction(units, applierId, {
   eligibleEffectRows = null,
   advanceAegis = true
 } = {}) {
-  if (eligibleEffectRows !== null && !(eligibleEffectRows instanceof WeakSet)) {
+  if (eligibleEffectRows !== null && !(eligibleEffectRows instanceof EFFECTS_WEAKSET_CONSTRUCTOR)) {
     throw new TypeError('eligibleEffectRows must be a WeakSet when supplied');
   }
   if (typeof advanceAegis !== 'boolean') {
     throw new TypeError('advanceAegis must be boolean');
   }
-  const unitList = Array.from(units || []);
+  let unitList;
+  if (EFFECTS_ARRAY_IS_ARRAY(units)) {
+    unitList = [];
+    for (let index = 0; index < units.length; index += 1) {
+      effectsWriteArrayIndex(unitList, index, units[index]);
+    }
+  } else {
+    unitList = EFFECTS_ARRAY_FROM(units || []);
+  }
   const expired = [];
   const plans = [];
   const applierKey = String(applierId);
@@ -7028,7 +7304,7 @@ function advanceApplierAction(units, applierId, {
       const existedBeforeAction = eligibleEffectRows === null || eligibleEffectRows.has(effect);
       const advances = existedBeforeAction && ownerId != null && String(ownerId) === applierKey;
       if (!advances) {
-        nextEffects.push(effect);
+        effectsAppendArrayValue(nextEffects, effect);
         continue;
       }
       if (turnsField.descriptor.writable !== true) {
@@ -7036,47 +7312,68 @@ function advanceApplierAction(units, applierId, {
       }
 
       const nextTurns = turns - 1;
-      counterUpdates.push({ effect, nextTurns });
+      effectsAppendArrayValue(counterUpdates, { effect, nextTurns });
       if (nextTurns > 0) {
-        nextEffects.push(effect);
+        effectsAppendArrayValue(nextEffects, effect);
       } else {
         const targetField = readTimedModifierOwnField(unit, 'id', unitIndex, effectIndex);
         const sourceField = readTimedModifierOwnField(effect, 'source', unitIndex, effectIndex);
         const keyField = readTimedModifierOwnField(effect, 'key', unitIndex, effectIndex);
-        expired.push({
+        effectsAppendArrayValue(expired, {
           targetId: targetField.value,
           source: sourceField.value,
           key: keyField.value
         });
       }
     }
-    plans.push({ unit, nextEffects, counterUpdates });
+    effectsAppendArrayValue(plans, { unit, nextEffects, counterUpdates });
   }
 
   // Commit only after the entire roster passed validation. The Engine's
   // resolveAttack() runs this consumer once on its detached preview graph
   // before committing the real exchange, so malformed persisted timers fail
   // before live participant mutation as well.
-  for (const plan of plans) {
-    for (const update of plan.counterUpdates) update.effect.turns = update.nextTurns;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
+      const update = plan.counterUpdates[updateIndex];
+      update.effect.turns = update.nextTurns;
+    }
   }
-  for (const plan of plans) plan.unit.effects = plan.nextEffects;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    plan.unit.effects = plan.nextEffects;
+  }
 
   // Only the Aegis-aware preview graph is privately branded. Ordinary
   // detached previews with no Engine-owned Aegis participants keep the
   // legacy no-Aegis path without having to masquerade as trusted participants.
   // Once any branded participant is present, advanceAegisProtectionAction()
   // requires the complete roster to be branded before touching a ledger.
-  const aegisOwnedParticipants = unitList.filter(unit => unit
-    && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit));
-  if (advanceAegis && aegisOwnedParticipants.length) {
+  const aegisOwnedParticipants = [];
+  if (advanceAegis) {
+    for (let index = 0; index < unitList.length; index += 1) {
+      const unit = unitList[index];
+      if (unit && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit)) {
+        effectsAppendArrayValue(aegisOwnedParticipants, unit);
+      }
+    }
+  }
+  if (aegisOwnedParticipants.length) {
     // Only Engine-owned participants can carry a valid Aegis ledger: grant
     // creation rejects caller-owned identities. Keep ordinary non-Aegis
     // roster objects out of the Aegis transaction rather than requiring every
     // unrelated teammate/enemy to share the private Aegis capability.
-    expired.push(...advanceAegisProtectionAction(aegisOwnedParticipants, applierId).map(link => ({
-      targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
-    })));
+    const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
+    for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
+      const link = aegisExpired[aegisIndex];
+      effectsAppendArrayValue(expired, {
+        targetId: link.recipientId,
+        source: link.source,
+        key: 'aegis_protection',
+        protectorId: link.protectorId
+      });
+    }
   }
   return expired;
 }
