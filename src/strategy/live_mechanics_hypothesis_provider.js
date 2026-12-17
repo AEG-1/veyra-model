@@ -1054,12 +1054,15 @@ const seenAegisLogIds = new Set();
     // ambiguous. The same two participants in the opposite direction are a
     // distinct recipient and must not suppress this candidate sensitivity.
     const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair => {
-      if (pair.targetId !== sensitivity.recipientId) return false;
       const isClassifiedOtherMechanic = ['Poison', 'Bleed', 'Burn', 'Taunt'].includes(pair.effectName)
         && pair.effectSourceStatus === 'single_field'
         && ['effect', 'curse', 'status'].includes(pair.effectSourceField)
         && pair.effectSourceFieldState === 'nonempty_string';
-      return !isClassifiedOtherMechanic;
+      if (isClassifiedOtherMechanic) return false;
+      // A source status with no verified target can affect any candidate
+      // recipient in this response. A verified target scopes the blocker to
+      // that recipient even when the event actor is absent or unmapped.
+      return pair.targetId == null || pair.targetId === sensitivity.recipientId;
     });
     if (judgmentSealAttackCandidateCount !== 1 || !sensitivity.patchEligible
         || hasCompetingStatusIdentity || sensitivity.events.length !== 1
