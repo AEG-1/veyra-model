@@ -1946,7 +1946,8 @@ function sameBurnOwnDataDescriptor(actual, expected) {
 function writeBurnStatusFields(target, updates, status, failure = status.failure) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   const expected = Object.create(null);
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     const before = status.descriptors[field];
     expected[field] = Object.prototype.hasOwnProperty.call(updates, field)
       ? { ...before, value: updates[field] }
@@ -2005,7 +2006,8 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
     // rollback postcondition already passed. Verify the complete original
     // Burn tuple only after every restoration trap has completed.
     for (let pass = 0; pass < 2; pass += 1) {
-      for (const field of fields) {
+      for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+        const field = fields[fieldIndex];
         let actual;
         try {
           actual = Object.getOwnPropertyDescriptor(target, field);
@@ -2029,7 +2031,8 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
   // Recheck the complete source tuple twice before the first write. Descriptor
   // traps can re-enter and mutate a field that an earlier read just validated.
   for (let pass = 0; pass < 2; pass += 1) {
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       if (!matchesDescriptor(field, status.descriptors[field])) {
         if (failureReason !== 'reflection_failure') {
           failureReason = 'destination_changed_after_preflight';
@@ -2039,7 +2042,9 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
     }
   }
 
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+
+    const field = fields[fieldIndex];
     if (!Object.prototype.hasOwnProperty.call(updates, field)) continue;
     let accepted = false;
     try {
@@ -2061,7 +2066,8 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
   // individual postcondition passed. Require two complete tuple scans after
   // every setter and first-pass reflection trap has returned.
   for (let pass = 0; pass < 2; pass += 1) {
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       if (!matchesDescriptor(field, expected[field])) {
         rollbackAndFail();
       }

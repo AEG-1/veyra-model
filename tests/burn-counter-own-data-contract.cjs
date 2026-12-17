@@ -413,6 +413,88 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.burnDamagePenaltyActive, 1);
   assert.equal(target.burnActionPending, true);
 }
+// A successful Burn write must survive a Proxy setter poisoning the
+// shared Array iterator before the complete tuple verification passes.
+{
+  const raw = makeTarget('burn-array-iterator-poison-success', {
+    burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let poisoned = false;
+  let result = null;
+  let failure = null;
+  const proxy = new Proxy(raw, {
+    set(target, field, value) {
+      if (field === 'burnTurns' && value === 3 && !poisoned) {
+        poisoned = true;
+        Array.prototype[Symbol.iterator] = function () {
+          throw new Error('poisoned Array iterator during Burn grant');
+        };
+      }
+      return Reflect.set(target, field, value, target);
+    }
+  });
+
+  try {
+    result = effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(poisoned, true,
+    'the first Burn setter must poison the iterator before tuple verification');
+  assert.equal(failure, null,
+    'indexed Burn tuple scans must complete after the Proxy poisons the iterator');
+  assert.equal(result.turns, 3);
+  assert.equal(raw.burnTurns, 3);
+  assert.equal(raw.burnDamagePenaltyActive, true);
+  assert.equal(raw.burnActionPending, false);
+}
+
+// If a later Burn setter acknowledges a no-op after poisoning the iterator,
+// verification must still detect the mismatch and rollback the full tuple.
+{
+  const raw = makeTarget('burn-array-iterator-poison-rollback', {
+    burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  const before = snapshotBurnDescriptors(raw);
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let poisoned = false;
+  let failure = null;
+  const proxy = new Proxy(raw, {
+    set(target, field, value) {
+      if (field === 'burnDamagePenaltyActive' && value === true) {
+        if (!poisoned) {
+          poisoned = true;
+          Array.prototype[Symbol.iterator] = function () {
+            throw new Error('poisoned Array iterator during Burn rollback');
+          };
+        }
+        return true;
+      }
+      return Reflect.set(target, field, value, target);
+    }
+  });
+
+  try {
+    effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(poisoned, true,
+    'the later Burn setter must poison the iterator before tuple verification');
+  assert.equal(failure?.code, 'STRATEGY_BURN_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'burnDamagePenaltyActive');
+  assert.equal(failure?.reason, 'write_failure');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'Burn rollback must restore every original descriptor despite iterator poisoning');
+}
+
 // Proxy setters that claim success without storing the full grant are rejected
 // and the original three-field tuple is restored.
 {
