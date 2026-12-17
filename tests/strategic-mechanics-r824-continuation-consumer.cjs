@@ -425,6 +425,8 @@ function mechanicsWorldSemanticFingerprint(worlds) {
       expectedCellCount: world.matrix.expectedCellCount,
       completedCellCount: world.matrix.completedCellCount,
       continuationReceiptCoverage: world.matrix.continuationReceiptCoverage,
+      worldPolicyDiversity: world.matrix.worldPolicyDiversity,
+      recommendationWithheldReasonCode: world.matrix.recommendationWithheldReasonCode,
       candidates: world.matrix.candidates,
       cells: world.matrix.cells.map(cell => ({
         worldId: cell.worldId,
