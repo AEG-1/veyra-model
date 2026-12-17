@@ -38,6 +38,8 @@ function finite(value, label) {
 
 const MATERIAL_STATE_INTRINSICS = Object.freeze({
   getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  getPrototypeOf: Object.getPrototypeOf,
+  ownKeys: Reflect.ownKeys,
   hasOwnProperty: Object.prototype.hasOwnProperty,
   isArray: Array.isArray
 });
@@ -445,23 +447,56 @@ function unitStatusLoad(snapshot) {
   };
 }
 
+function invalidMaterialWeight(field, reason) {
+  const error = new TypeError('material evaluator weight must be an own finite nonnegative data value');
+  error.code = 'STRATEGY_MATERIAL_WEIGHTS_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
 function validateMaterialWeights(weightOverrides = {}) {
-  if (weightOverrides == null || typeof weightOverrides !== 'object' || Array.isArray(weightOverrides)) {
-    const error = new TypeError('weightOverrides must be an object');
-    error.code = 'STRATEGY_MATERIAL_WEIGHTS_INVALID';
-    throw error;
+  if (weightOverrides == null || typeof weightOverrides !== 'object') {
+    invalidMaterialWeight('weightOverrides', 'invalid_record');
   }
-  const unknownWeights = Object.keys(weightOverrides).filter(key => !Object.hasOwn(DEFAULT_WEIGHTS, key));
-  if (unknownWeights.length) {
-    const error = new TypeError('unknown material evaluator weights: ' + unknownWeights.sort().join(', '));
-    error.code = 'STRATEGY_MATERIAL_WEIGHT_UNKNOWN';
-    error.unknownWeights = unknownWeights.sort();
-    throw error;
+  let isArray;
+  let prototype;
+  let keys;
+  try {
+    isArray = MATERIAL_STATE_INTRINSICS.isArray(weightOverrides);
+    prototype = MATERIAL_STATE_INTRINSICS.getPrototypeOf(weightOverrides);
+    keys = MATERIAL_STATE_INTRINSICS.ownKeys(weightOverrides);
+  } catch (_reflectionError) {
+    invalidMaterialWeight('weightOverrides', 'reflection_failure');
   }
-  const weights = { ...DEFAULT_WEIGHTS, ...weightOverrides };
-  for (const [name, value] of Object.entries(weights)) {
-    finite(value, 'weights.' + name);
-    if (value < 0) throw new RangeError('weights.' + name + ' cannot be negative');
+  if (isArray || (prototype !== Object.prototype && prototype !== null)) {
+    invalidMaterialWeight('weightOverrides', 'invalid_record');
+  }
+
+  const weights = { ...DEFAULT_WEIGHTS };
+  for (let index = 0; index < keys.length; index += 1) {
+    const field = keys[index];
+    if (typeof field !== 'string') invalidMaterialWeight('weightOverrides', 'symbol_key');
+    if (!MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(DEFAULT_WEIGHTS, field)) {
+      invalidMaterialWeight(field, 'unknown_weight');
+    }
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(weightOverrides, field);
+    } catch (_reflectionError) {
+      invalidMaterialWeight(field, 'reflection_failure');
+    }
+    if (!descriptor) invalidMaterialWeight(field, 'missing_own_data');
+    if (!descriptor.enumerable) invalidMaterialWeight(field, 'non_enumerable');
+    if (!MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(descriptor, 'value')) {
+      invalidMaterialWeight(field, 'accessor');
+    }
+    const value = descriptor.value;
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      invalidMaterialWeight(field, 'invalid_numeric_value');
+    }
+    if (value < 0) invalidMaterialWeight(field, 'negative');
+    weights[field] = value;
   }
   return weights;
 }
