@@ -1663,8 +1663,8 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
 }
 
 // Native action admission shares the simulator's safe-integer token ledger
-// contract. Keep a positive-cost control, and reject fractional/unsafe gains
-// and caps before a candidate reaches a consumer that cannot reconcile them.
+// contract. Keep a positive-cost control, and reject fractional/unsafe costs,
+// gains and caps plus fractional current actor balances.
 {
   const fixture = baseRoster();
   const skillName = 'Power Slash';
@@ -1700,11 +1700,23 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     `${field}=${String(value)} must be rejected before Native candidate admission`);
   }
 
+  assertUnsafeTokenField('cost', 0.5);
+  assertUnsafeTokenField('cost', Number.MAX_SAFE_INTEGER + 1);
   assertUnsafeTokenField('gain', 0.5);
   assertUnsafeTokenField('gain', Number.MAX_SAFE_INTEGER + 1);
   // Match the actor's declared cap to the bad ledger value so the existing
   // cap-mismatch guard cannot mask the safe-integer boundary under test.
   assertUnsafeTokenField('max', 100.5, 100.5);
   assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 1);
+
+  const fractionalActor = baseRoster();
+  fractionalActor.roster[0].tokens = 0.5;
+  assert.throws(() => makeProvider({
+    ...fractionalActor,
+    skillName,
+    targetSpec: { targetId: fractionalActor.enemyId },
+    coverage: coverageFor(fractionalActor.roster, [fractionalActor.enemyId])
+  }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
+  'a fractional own-data actor balance must not enter Native candidate admission');
 }
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
