@@ -442,7 +442,10 @@
         if (destroyed) return;
         try { host.stop(); } catch (_) { /* page teardown must not leak host errors */ }
       };
-      reflectApplyImpl(addPageLifecycleListener, root, ['pagehide', pageHideListener, { once: true }]);
+      // Keep the guard installed across back-forward-cache restores. Shadow
+      // and matchmaking do not auto-resume, but a later explicit restart must
+      // still be cancelled by the next navigation away from this page.
+      reflectApplyImpl(addPageLifecycleListener, root, ['pagehide', pageHideListener]);
     }
   } catch (_) {
     pageHideListener = null;
@@ -464,7 +467,7 @@
     if (addDocumentLifecycleListener && visibilityChangeRemoveEventListener) {
       visibilityChangeListener = () => {
         if (destroyed) return;
-        try { host.stop(); } catch (_) { /* lifecycle cancellation must not leak host errors */ }
+        try { host.stopShadow(); } catch (_) { /* lifecycle cancellation must not leak host errors */ }
         try { panel.refresh(); } catch (_) { /* status refresh is best-effort */ }
       };
       reflectApplyImpl(addDocumentLifecycleListener, doc,

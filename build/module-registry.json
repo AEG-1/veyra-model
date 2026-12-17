@@ -235,8 +235,8 @@
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 201758,
-      "sha256": "5f1dcd87c48bbdeb78b6de74a00e30dcab55773da76ac6275bdea7c1c0b10f90"
+      "bytes": 203080,
+      "sha256": "ee8839b293a5a6101e66207253fcbce6032ec9826ed5edb8366285a07edbaccc"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
@@ -424,8 +424,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 168057,
-      "sha256": "28269e61c826c451ad82017c38b2e3c5b91624fb0858c0d834110cf57960ec3a"
+      "bytes": 166301,
+      "sha256": "376c336dd39372f7f9a4929d7b291f37db25341ed05ebe11058dd005f12bc3ec"
     },
     {
       "id": "src/strategy/opponent_runtime_state_belief.js",
