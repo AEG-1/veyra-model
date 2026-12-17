@@ -836,7 +836,6 @@ assert.match(malformedSelection.stderr, /R494_MODEL_SELECTION_ARGUMENT_INVALID/)
 // The GitHub workflow is part of the R494 one-shot boundary. Keep its global
 // reservation, trusted execution trigger and reserve-before-execute ordering
 // under the same registered contract as the runner and split gate.
-const fs = require('node:fs');
 const selectionWorkflow = fs.readFileSync(
   path.join(ROOT, '.github/workflows/plan07-stage-d-model-selection.yml'),
   'utf8'

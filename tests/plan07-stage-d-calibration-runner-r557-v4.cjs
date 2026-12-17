@@ -527,7 +527,8 @@ function assertFinalTestUnlockRejects(manifest, label, cells = fixtureReceiptCel
   upstreamSelectionReceipt = selectionReceipt) {
   const receipt = resealFixtureCalibrationReceipt(resealFixtureRootManifest(manifest), cells);
   assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', receipt, upstreamSelectionReceipt),
-    error => error.code === 'R557_CALIBRATION_RECEIPT_INVALID', label);
+    error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+    label + ': final-test inventory remains disabled before any receipt or registry validation');
   assert.equal(generationCalls, 0, label + ': final-test validation must not generate roots');
 }
 
