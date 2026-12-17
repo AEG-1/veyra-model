@@ -90,9 +90,17 @@ function currentActorSnapshotInputError(field) {
   throw error;
 }
 
+function currentActorSnapshotIsArray(record, path) {
+  try {
+    return TURN_SCHEDULER_ARRAY_IS_ARRAY(record);
+  } catch (_reflectionError) {
+    currentActorSnapshotInputError(path);
+  }
+}
+
 function currentActorSnapshotReadOwnData(record, field, path) {
   if (record == null) return { present: false, value: undefined };
-  if (typeof record !== 'object' || TURN_SCHEDULER_ARRAY_IS_ARRAY(record)) {
+  if (typeof record !== 'object' || currentActorSnapshotIsArray(record, path)) {
     currentActorSnapshotInputError(path);
   }
   let descriptor;
@@ -104,7 +112,7 @@ function currentActorSnapshotReadOwnData(record, field, path) {
   if (!descriptor) return { present: false, value: undefined };
   const isData = TURN_SCHEDULER_REFLECT_APPLY(
     TURN_SCHEDULER_HAS_OWN_PROPERTY, descriptor, ['value']);
-  if (!isData) currentActorSnapshotInputError(path);
+  if (!isData || descriptor.enumerable !== true) currentActorSnapshotInputError(path);
   return { present: true, value: descriptor.value };
 }
 
@@ -115,7 +123,7 @@ function currentActorSnapshotMissingKey() {
 }
 
 function currentActorIdFromSnapshot(snapshot) {
-  if (!snapshot || typeof snapshot !== 'object' || TURN_SCHEDULER_ARRAY_IS_ARRAY(snapshot)) {
+  if (!snapshot || typeof snapshot !== 'object' || currentActorSnapshotIsArray(snapshot, 'snapshot')) {
     currentActorSnapshotInputError('snapshot');
   }
 

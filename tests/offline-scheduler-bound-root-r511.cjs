@@ -80,6 +80,30 @@ for (const key of [null, undefined, '', '   ']) {
     error => error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID');
 }
 
+// Source records must remain enumerable JSON-like data, and revoked
+// reflection proxies must fail closed with the scheduler's stable error code.
+{
+  const nonEnumerable = {};
+  Object.defineProperty(nonEnumerable, 'key', {
+    value: 'hidden-actor',
+    enumerable: false
+  });
+  assert.throws(() => currentActorIdFromSnapshot({ turn: nonEnumerable }),
+    error => error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID');
+}
+{
+  const revokedRoot = Proxy.revocable({ turn: { key: 'revoked-root' } }, {});
+  revokedRoot.revoke();
+  assert.throws(() => currentActorIdFromSnapshot(revokedRoot.proxy),
+    error => error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID');
+}
+{
+  const revokedState = Proxy.revocable({ turn: { key: 'revoked-state' } }, {});
+  revokedState.revoke();
+  assert.throws(() => currentActorIdFromSnapshot({ state: revokedState.proxy }),
+    error => error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID');
+}
+
 
 const provider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const receiptFactory = provider.decisionRootReceiptFactory;
