@@ -778,8 +778,8 @@ function resourceTransitionKnownnessForDigest(observations) {
     actorRef: row.actorRef,
     temporalScope: row.temporalScope,
     decisionEligible: row.decisionEligible,
-    fields: Object.fromEntries(Object.entries(row.fields || {})
-      .map(([field, value]) => [field, fieldKnownnessForDigest(value && value.knownness)]))
+    fields: copyRecordEntries(row.fields || {},
+      value => fieldKnownnessForDigest(value && value.knownness))
   }));
 }
 
@@ -2143,22 +2143,22 @@ function makeExchangeScopedProfileAlternatives({
       ...projectedProfile,
       engineRosterReady: false,
       engineRosterReadiness: 'not_ready_exchange_snapshot_not_current_roster_profile',
-      missingRequiredFields: [...new Set([
-        ...(projectedProfile.missingRequiredFields || []), readinessMarker
-      ])],
+      missingRequiredFields: uniqueValuesIndexed(
+        (projectedProfile.missingRequiredFields || []).concat([readinessMarker])
+      ),
       nativeCombatant: projectedProfile.nativeCombatant
         ? {
           ...projectedProfile.nativeCombatant,
-          missingFields: [...new Set([
-            ...(projectedProfile.nativeCombatant.missingFields || []), readinessMarker
-          ])]
+          missingFields: uniqueValuesIndexed(
+            (projectedProfile.nativeCombatant.missingFields || []).concat([readinessMarker])
+          )
         } : projectedProfile.nativeCombatant,
       scenarioDecisionReady: false,
       scenarioDecisionReadiness: 'not_ready_exchange_snapshot_not_decision_time_state',
-      scenarioBlockers: [...new Set([
-        ...(projectedProfile.scenarioBlockers || []),
-        'exchange_snapshot_not_current_roster_profile'
-      ])]
+      scenarioBlockers: uniqueValuesIndexed(
+        (projectedProfile.scenarioBlockers || [])
+          .concat(['exchange_snapshot_not_current_roster_profile'])
+      )
     };
     const exchangeFieldEvidence = candidate.exchangeFieldEvidence;
     const selectedLogIds = [candidate.logId];
@@ -2637,7 +2637,8 @@ function normalizeCurrentEffectMemberObservations(snapshot, identity, matchId, o
         throw new TypeError('R244 effect member source-state ledger is incomplete');
       }
       const fields = {};
-      for (const field of EFFECT_SOURCE_FIELDS) {
+      for (let fieldIndex = 0; fieldIndex < EFFECT_SOURCE_FIELDS.length; fieldIndex += 1) {
+        const field = EFFECT_SOURCE_FIELDS[fieldIndex];
         const sourceStateRead = ownField(sourceStatesRead.value, field);
         const valueRead = ownField(effect, field);
         const sourceFieldState = sourceStateRead.present && sourceStateRead.status === 'present'
@@ -2703,8 +2704,8 @@ function effectMemberKnownnessForDigest(observation) {
     container: fieldKnownnessForDigest(observation.knownness),
     effects: (Array.isArray(observation.effects) ? observation.effects : []).map(effect => ({
       member: fieldKnownnessForDigest(effect && effect.knownness),
-      fields: Object.fromEntries(Object.entries(effect && effect.fields || {})
-        .map(([field, value]) => [field, fieldKnownnessForDigest(value && value.knownness)])),
+      fields: copyRecordEntries(effect && effect.fields || {},
+        value => fieldKnownnessForDigest(value && value.knownness)),
       unmodeledMemberCount: effect && effect.unmodeledMemberCount
     }))
   };
@@ -2939,8 +2940,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         unitRef: worldContext.controlledActorProfile.unitRef,
         status: worldContext.controlledActorProfile.status,
         profileValues: { ...worldContext.controlledActorProfile.profileValues },
-        channels: Object.fromEntries(Object.entries(worldContext.controlledActorProfile.channels)
-          .map(([field, channel]) => [field, { ...channel }])),
+        channels: copyRecordEntries(worldContext.controlledActorProfile.channels,
+          channel => ({ ...channel })),
         missingEngineFields: worldContext.controlledActorProfile.missingEngineFields.slice(),
         loadoutRevision: { ...worldContext.controlledActorProfile.loadoutRevision },
         profileEvidenceRevision: worldContext.controlledActorProfile.profileEvidenceRevision,
@@ -2958,8 +2959,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           sourceFieldsPresent: { ...skill.sourceFieldsPresent },
           descriptorMetadata: {
             ...skill.descriptorMetadata,
-            fields: Object.fromEntries(Object.entries(skill.descriptorMetadata.fields)
-              .map(([field, row]) => [field, { ...row, value: stableValue(row.value) }])),
+            fields: copyRecordEntries(skill.descriptorMetadata.fields,
+              row => ({ ...row, value: stableValue(row.value) })),
             unmodeledSourceFields: skill.descriptorMetadata.unmodeledSourceFields.slice()
           }
         }))
@@ -3693,10 +3694,16 @@ function buildOpponentRuntimeStateBelief({
       omittedCount: 0,
       status: 'unbound_current_viewer_context'
     };
-  const evidenceRefs = [...new Set([
-    ...[controlledActor, ...teammates, ...opponents].flatMap(unit => unit.evidenceRefs),
-    ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
-  ])].sort();
+  const allBeliefActors = [controlledActor].concat(teammates, opponents);
+  const beliefEvidenceValues = [];
+  for (let actorIndex = 0; actorIndex < allBeliefActors.length; actorIndex += 1) {
+    const actorEvidenceRefs = allBeliefActors[actorIndex].evidenceRefs || [];
+    for (let evidenceIndex = 0; evidenceIndex < actorEvidenceRefs.length; evidenceIndex += 1) {
+      beliefEvidenceValues.push(actorEvidenceRefs[evidenceIndex]);
+    }
+  }
+  if (actorSkillInventory.evidenceRef) beliefEvidenceValues.push(actorSkillInventory.evidenceRef);
+  const evidenceRefs = uniqueValuesIndexed(beliefEvidenceValues).sort();
 
   const belief = {
     schema: BELIEF_SCHEMA,
