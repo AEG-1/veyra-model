@@ -1292,6 +1292,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   const originalObjectPrototypeParent = originalGetPrototypeOf(Object.prototype);
   const originalError = Error;
   const originalArrayIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLength = originalGetOwnPropertyDescriptor(Array.prototype, 'length');
   const protectedSlots = [
     [Array.prototype, Symbol.iterator],
     [Array.prototype, 'push'],
@@ -1393,6 +1394,9 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     }
     if (originalArrayIndexZero) originalDefineProperty(Array.prototype, '0', originalArrayIndexZero);
     else originalDeleteProperty(Array.prototype, '0');
+    // Defining Array.prototype[0] grows this array's length; deleting the
+    // accessor does not shrink it, so restore the original descriptor too.
+    originalDefineProperty(Array.prototype, 'length', originalArrayLength);
   };
   const context = {
     worlds: [0, 1].map(stateIndex => ({
@@ -1517,6 +1521,8 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
       'the exact original intrinsic descriptor must be restored for ' + String(row.key));
   }
+  assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength,
+    'the first poison cycle must restore Array.prototype.length after deleting index zero');
   // The Proxy may also make the descriptor operation itself throw after
   // poisoning globals. Its catch path must revalidate before inspecting or
   // constructing an exception through the page's modified constructors.
