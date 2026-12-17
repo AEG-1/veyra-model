@@ -121,7 +121,6 @@ function assertSelectedLegalTarget(policy, input, expectedHandle, message) {
 
 const poisonSynergyRiders = [
   ['Venom Rend', 'Assassin', 'poisonedTargetMaxHpDamage'],
-  ['Black Sky Volley', 'Archer', 'poisonedTargetRainMultiplier'],
   ['Final Wish', 'Assassin', 'poisonedCritDamageBonus'],
   ['Piercing Starshot', 'Archer', 'poisonedCritDamageBonus'],
   ['Death Mark', 'Assassin', 'poisonedCritDamageBonus'],
@@ -211,6 +210,34 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
   const input = makeInput(skillName, targetRows, actorClass);
   assertSelectedLegalTarget(policy, input, 'candidate:1',
     skillName + ' must use the canonical poisoned-target rider to prefer the poisoned legal target');
+}
+
+// Black Sky Volley has an all-opponent Rain multiplier, not a selected-target
+// Poison damage bonus. Its target choice must remain the R376 baseline even
+// when one candidate is poisoned; the Engine applies Rain independently to
+// every living opponent.
+{
+  const targetOrders = [
+    targetRows,
+    targetRows.slice().reverse()
+  ];
+  for (const rows of targetOrders) {
+    const baseline = makeR376Control('Black Sky Volley', 'Archer');
+    const r384 = makeR384Policy('Black Sky Volley', 'Archer').policy;
+    const baselineInput = makeInput('Black Sky Volley', rows, 'Archer');
+    const r384Input = makeInput('Black Sky Volley', rows, 'Archer');
+    const baselineHandle = baseline.selectAction(baselineInput);
+    const r384Handle = r384.selectAction(r384Input);
+    assert.equal(r384Handle, baselineHandle,
+      'Black Sky Volley must retain the R376 target choice because its Poison Rain multiplier applies to all living opponents');
+    const baselineTarget = baselineInput.candidates[
+      Number(baselineHandle.slice('candidate:'.length))
+    ].target;
+    const r384Target = r384Input.candidates[
+      Number(r384Handle.slice('candidate:'.length))
+    ].target;
+    assert.equal(r384Target, baselineTarget);
+  }
 }
 
 // Crit-only Poison riders require a known effective crit path. A skill's
@@ -710,5 +737,5 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
 }
 
 console.log(
-  'R384 Poison-target synergy passed: four canonical rider families prefer only consistently known poisoned targets inside the current legal set; unknown, contradictory, accessor-backed, and non-synergy cases retain baseline behavior. Simulator assumption only.'
+  'R384 Poison-target synergy passed: Venom Rend target-specific Poison damage and supported crit-only Poison riders prefer only consistently known poisoned targets; Black Sky Volley all-target Rain retains baseline targeting; unknown and contradictory states retain baseline behavior. Simulator assumption only.'
 );
