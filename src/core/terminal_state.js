@@ -23,6 +23,7 @@ const TERMINAL_INTRINSICS = Object.freeze({
   ObjectPrototypeHasOwnProperty: Object.prototype.hasOwnProperty,
   ReflectApply: Reflect.apply,
   String: String,
+  StringTrim: String.prototype.trim,
   TypeError: TypeError,
   WeakSet: WeakSet,
   WeakSetAdd: WeakSet.prototype.add,
@@ -203,7 +204,8 @@ function snapshotTerminalCombatants(combatants) {
     if (!hasId) continue;
 
     const id = row.id;
-    if (!((typeof id === 'string' && id.trim().length > 0)
+    if (!((typeof id === 'string'
+        && TERMINAL_INTRINSICS.ReflectApply(TERMINAL_INTRINSICS.StringTrim, id, []).length > 0)
         || (typeof id === 'number' && TERMINAL_INTRINSICS.NumberIsFinite(id)))) {
       throw terminalInputError(
         `combatants[${index}].id must be a nonempty string or finite number`,

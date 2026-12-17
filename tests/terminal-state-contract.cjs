@@ -35,9 +35,10 @@ assert.deepEqual(terminalEvaluatorSource.capturedIntrinsics, [
   'Array', 'ArrayIsArray', 'ArrayPrototype', 'NumberIsFinite', 'NumberIsSafeInteger',
   'ObjectCreate', 'ObjectDefineProperty', 'ObjectGetOwnPropertyDescriptor',
   'ObjectGetPrototypeOf', 'ObjectIs', 'ObjectPrototype', 'ObjectPrototypeHasOwnProperty',
-  'ReflectApply', 'String', 'TypeError', 'WeakSet', 'WeakSetAdd', 'WeakSetHas'
+  'ReflectApply', 'String', 'StringTrim', 'TypeError', 'WeakSet', 'WeakSetAdd', 'WeakSetHas'
 ].sort());
 assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('TERMINAL_INTRINSICS.ObjectGetOwnPropertyDescriptor'));
+assert.ok(terminalEvaluatorSource.snapshotTerminalCombatants.includes('TERMINAL_INTRINSICS.StringTrim'));
 assert.ok(terminalEvaluatorSource.snapshotTerminalCombatants.includes('readTerminalOwnData'));
 assert.ok(terminalEvaluatorSource.evaluateTerminalState.includes('snapshotTerminalCombatants'),
   'changes in own-data helpers must be represented in the source identity');
@@ -280,6 +281,49 @@ assert.throws(() => evaluateTerminalState({ combatants: [
     'the reported validation failure must retain the module-captured native TypeError');
   assert.equal(failure.code, 'ENGINE_TERMINAL_INPUT_INVALID',
     'descriptor failure must retain the stable terminal input error code');
+}
+
+
+// Caller-owned roster reflection may execute before the ID validity pass.
+// Capture String.prototype.trim so a Proxy cannot rewrite the meaning of a
+// previously read actor ID before it is checked.
+{
+  const NativeTrim = String.prototype.trim;
+  let poisonCalls = 0;
+  const poisonTrim = function terminalPoisonTrim() {
+    poisonCalls += 1;
+    throw new NativeTrim.constructor('poisoned String.prototype.trim was called');
+  };
+  const makeRow = (id, side) => new Proxy({
+    id, side, alive: true, hp: 10
+  }, {
+    getPrototypeOf(target) {
+      String.prototype.trim = poisonTrim;
+      return Object.getPrototypeOf(target);
+    }
+  });
+  let outcome = null;
+  let failure = null;
+  try {
+    outcome = evaluateTerminalState({
+      combatants: [
+        makeRow('fixture-ally', 'ally'),
+        makeRow('fixture-enemy', 'enemy')
+      ]
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    String.prototype.trim = NativeTrim;
+  }
+  assert.equal(poisonCalls, 0,
+    'terminal ID validation must not dispatch a String.prototype.trim replaced by a source Proxy');
+  assert.equal(failure, null,
+    'poisoned page trim must not disrupt otherwise valid terminal roster attribution');
+  assert.deepEqual(outcome, {
+    terminal: false, reason: null, winnerSide: null, draw: false,
+    aliveBySide: { ally: 1, enemy: 1 }
+  });
 }
 
 
