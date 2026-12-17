@@ -350,7 +350,7 @@ export function mountVeyraStatusPanel({
       if (ownDataValue(terminalRequestOutcome, 'requestSent') === false) {
         lines.push('Gameplay action request: not sent.');
       }
-      decisionPreviewText.textContent = lines.join('\\n');
+      decisionPreviewText.textContent = lines.join('\n');
       return;
     }
 
