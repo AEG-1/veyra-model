@@ -611,6 +611,10 @@ async function main() {
   const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const nativeDefineProperty = Object.defineProperty;
   const nativeReflectApply = Reflect.apply;
+  const NativePromise = Promise;
+  const nativePromiseResolve = NativePromise.resolve;
+  const nativePromiseResolveSafe = value =>
+    nativeReflectApply(nativePromiseResolve, NativePromise, [value]);
   const setPrototype = Set.prototype;
   const saved = {
     arrayIterator: nativeGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
@@ -625,7 +629,10 @@ async function main() {
     globalSet: nativeGetOwnPropertyDescriptor(globalThis, 'Set'),
     setHas: nativeGetOwnPropertyDescriptor(setPrototype, 'has'),
     setAdd: nativeGetOwnPropertyDescriptor(setPrototype, 'add'),
-    setIterator: nativeGetOwnPropertyDescriptor(setPrototype, Symbol.iterator)
+    setIterator: nativeGetOwnPropertyDescriptor(setPrototype, Symbol.iterator),
+    promiseConstructor: nativeGetOwnPropertyDescriptor(globalThis, 'Promise'),
+    promiseResolve: nativeGetOwnPropertyDescriptor(NativePromise, 'resolve'),
+    promiseThen: nativeGetOwnPropertyDescriptor(NativePromise.prototype, 'then')
   };
   const poisonCalls = {
     arrayIterator: 0,
@@ -640,7 +647,10 @@ async function main() {
     setConstructor: 0,
     setHas: 0,
     setAdd: 0,
-    setIterator: 0
+    setIterator: 0,
+    promiseConstructor: 0,
+    promiseResolve: 0,
+    promiseThen: 0
   };
   let imported = null;
   let importFailure = null;
@@ -716,6 +726,18 @@ async function main() {
       ...saved.setIterator,
       value() { poisonCalls.setIterator += 1; throw new Error('page Set iterator must not be used'); }
     });
+    restore(NativePromise, 'resolve', {
+      ...saved.promiseResolve,
+      value() { poisonCalls.promiseResolve += 1; throw new Error('page Promise.resolve must not be used'); }
+    });
+    restore(NativePromise.prototype, 'then', {
+      ...saved.promiseThen,
+      value() { poisonCalls.promiseThen += 1; throw new Error('page Promise.prototype.then must not be used'); }
+    });
+    restore(globalThis, 'Promise', {
+      ...saved.promiseConstructor,
+      value() { poisonCalls.promiseConstructor += 1; throw new Error('page Promise constructor must not be used'); }
+    });
   }
 
   try {
@@ -749,7 +771,7 @@ async function main() {
           startCalls += 1;
           // Leave the state-changing request unresolved so Stop has to walk
           // and cancel the active timeout registry without losing its ID.
-          return new Promise(() => {});
+          return new NativePromise(() => {});
         },
         reconcile() {
           adapterCallOrder[adapterCallOrder.length] = 'reconcile';
@@ -783,10 +805,10 @@ async function main() {
       if (startResult && timers.length > 0) {
         timers[0].fired = true;
         timers[0].callback();
-        for (let index = 0; index < 256 && startCalls === 0; index += 1) await Promise.resolve();
+        for (let index = 0; index < 256 && startCalls === 0; index += 1) await nativePromiseResolveSafe();
         pendingBeforeStop = controller.getStatus();
         stopResult = controller.stop();
-        for (let index = 0; index < 24; index += 1) await Promise.resolve();
+        for (let index = 0; index < 24; index += 1) await nativePromiseResolveSafe();
         afterStop = controller.getStatus();
 
         restartResult = controller.start();
@@ -801,7 +823,7 @@ async function main() {
           if (nextTimer) {
             nextTimer.fired = true;
             nextTimer.callback();
-            for (let index = 0; index < 256 && reconcileCalls === 0; index += 1) await Promise.resolve();
+            for (let index = 0; index < 256 && reconcileCalls === 0; index += 1) await nativePromiseResolveSafe();
             afterReconcile = controller.getStatus();
           }
         }
@@ -812,6 +834,9 @@ async function main() {
     importFailure = importFailure || error;
   } finally {
     // Restore exact original descriptors before invoking Node assertions.
+    restore(NativePromise.prototype, 'then', saved.promiseThen);
+    restore(NativePromise, 'resolve', saved.promiseResolve);
+    restore(globalThis, 'Promise', saved.promiseConstructor);
     restore(setPrototype, Symbol.iterator, saved.setIterator);
     restore(setPrototype, 'add', saved.setAdd);
     restore(setPrototype, 'has', saved.setHas);
@@ -865,6 +890,9 @@ async function main() {
   assert.equal(poisonCalls.setHas, 0);
   assert.equal(poisonCalls.setAdd, 0);
   assert.equal(poisonCalls.setIterator, 0);
+  assert.equal(poisonCalls.promiseConstructor, 0);
+  assert.equal(poisonCalls.promiseResolve, 0);
+  assert.equal(poisonCalls.promiseThen, 0);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), saved.arrayIterator);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'), saved.objectGetOwn);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'), saved.objectHasOwn);
@@ -878,6 +906,9 @@ async function main() {
   assert.deepEqual(Object.getOwnPropertyDescriptor(setPrototype, 'has'), saved.setHas);
   assert.deepEqual(Object.getOwnPropertyDescriptor(setPrototype, 'add'), saved.setAdd);
   assert.deepEqual(Object.getOwnPropertyDescriptor(setPrototype, Symbol.iterator), saved.setIterator);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Promise'), saved.promiseConstructor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(NativePromise, 'resolve'), saved.promiseResolve);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(NativePromise.prototype, 'then'), saved.promiseThen);
 }
 
 console.log('Unattended matchmaking contract passed: typed adapter admission, explicit state transitions, idempotent reconciliation and stale-session cancellation');
