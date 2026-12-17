@@ -3,17 +3,18 @@
 function stableValue(x) {
   if (Array.isArray(x)) {
     const normalized = [];
-    normalized.length = x.length;
     for (let index = 0; index < x.length; index += 1) {
       const descriptor = Object.getOwnPropertyDescriptor(x, String(index));
-      if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-        Object.defineProperty(normalized, String(index), {
-          value: stableValue(descriptor.value),
-          enumerable: true,
-          writable: true,
-          configurable: true
-        });
-      }
+      const value = descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? stableValue(descriptor.value) : null;
+      // Explicit null slots preserve JSON's sparse-array output while avoiding
+      // inherited numeric getters on the normalized value.
+      Object.defineProperty(normalized, String(index), {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
     }
     return normalized;
   }
