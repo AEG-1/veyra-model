@@ -365,7 +365,8 @@ function ownField(record, key) {
 
 function readPath(root, path) {
   let current = root;
-  for (const segment of path) {
+  for (let index = 0; index < path.length; index += 1) {
+    const segment = path[index];
     const next = ownField(current, segment);
     if (!next.present) return { present: false, status: next.status };
     if (next.status !== 'present') return { present: true, status: next.status };
@@ -405,10 +406,13 @@ function safePublicValue(fieldName, value) {
   }
   if (!Array.isArray(value)) return undefined;
   const rows = [];
-  for (const row of value) {
+  for (let rowIndex = 0; rowIndex < value.length; rowIndex += 1) {
+    const row = value[rowIndex];
     if (!isRecord(row)) continue;
     const projected = {};
-    for (const key of ['key', 'kind', 'label', 'turns', 'value']) {
+    const fields = ['key', 'kind', 'label', 'turns', 'value'];
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const key = fields[fieldIndex];
       const member = ownField(row, key);
       if (!member.present || member.status !== 'present') continue;
       const scalar = member.value;
@@ -696,7 +700,8 @@ function normalizeActorResourceTransitionObservations({
   identity, matchId, observationBatch, batchCursor, rosterByKey
 } = {}) {
   const logRows = new Map();
-  for (const row of observationBatch.logRows) {
+  for (let rowIndex = 0; rowIndex < observationBatch.logRows.length; rowIndex += 1) {
+    const row = observationBatch.logRows[rowIndex];
     if (!isRecord(row)) continue;
     const logIdRead = ownField(row, 'logId');
     if (logIdRead.present && logIdRead.status === 'present' && Number.isSafeInteger(logIdRead.value)) {
@@ -704,7 +709,8 @@ function normalizeActorResourceTransitionObservations({
     }
   }
   const projected = [];
-  for (const row of observationBatch.resourceObservations) {
+  for (let rowIndex = 0; rowIndex < observationBatch.resourceObservations.length; rowIndex += 1) {
+    const row = observationBatch.resourceObservations[rowIndex];
     if (!isRecord(row)) continue;
     const rowMatchId = ownField(row, 'matchId');
     const logId = ownField(row, 'logId');
@@ -807,7 +813,9 @@ function profileChannelsForObservation(observation, role) {
   const specs = CHANNEL_SPECS[role];
   const channels = {};
   const profileValues = {};
-  for (const field of [...ENGINE_PROFILE_FIELDS, ...AUXILIARY_PROFILE_FIELDS]) {
+  const profileFields = ENGINE_PROFILE_FIELDS.concat(AUXILIARY_PROFILE_FIELDS);
+  for (let fieldIndex = 0; fieldIndex < profileFields.length; fieldIndex += 1) {
+    const field = profileFields[fieldIndex];
     const spec = specs[field];
     if (!spec) {
       channels[field] = { value: null, knownness: 'not_projected_for_exchange_role' };
@@ -830,7 +838,10 @@ function profileChannelsForObservation(observation, role) {
 function projectTypedExchangeFields(source) {
   const projected = {};
   if (!isRecord(source)) return projected;
-  for (const [field, value] of Object.entries(source)) {
+  const fields = Object.keys(source);
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
+    const value = source[field];
     if (typeof value === 'number' && Number.isFinite(value)) {
       projected[field] = {
         value,
@@ -1063,7 +1074,8 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
     ? sourceStates.value : {};
   const channels = {};
   const profileValues = {};
-  for (const field of ENGINE_PROFILE_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < ENGINE_PROFILE_FIELDS.length; fieldIndex += 1) {
+    const field = ENGINE_PROFILE_FIELDS[fieldIndex];
     const candidates = CURRENT_PROFILE_SOURCE_FIELDS[field] || [];
     const present = candidates.filter(candidate => Object.prototype.hasOwnProperty.call(values, candidate));
     if (present.length === 0) {
@@ -1841,14 +1853,16 @@ function makeConditionalLatestExchangeProfileAlternative({
       || !Array.isArray(exchangeObservations)) return null;
 
   const exchangeFieldEvidence = {};
-  for (const field of ENGINE_PROFILE_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < ENGINE_PROFILE_FIELDS.length; fieldIndex += 1) {
+    const field = ENGINE_PROFILE_FIELDS[fieldIndex];
     const currentChannel = currentPrivateProfile.channels[field];
     // Only a truly absent current-profile channel may be conditionally filled.
     // Malformed or otherwise source-present fields remain untouched.
     if (!isRecord(currentChannel)
         || currentChannel.knownness !== 'not_observed_as_current_profile') continue;
     let selected = null;
-    for (const exchange of exchangeObservations) {
+    for (let exchangeIndex = 0; exchangeIndex < exchangeObservations.length; exchangeIndex += 1) {
+      const exchange = exchangeObservations[exchangeIndex];
       if (!isRecord(exchange) || exchange.unitRef !== unitRef
           || String(exchange.matchId) !== String(matchId)
           || !Number.isSafeInteger(exchange.logId) || exchange.logId < 1
@@ -1907,7 +1921,8 @@ function makeConditionalLatestExchangeProfileAlternative({
   if (conditionalFields.length === 0) return null;
   const profileValues = { ...(currentPrivateProfile.profileValues || {}) };
   const profileChannels = { ...currentPrivateProfile.channels };
-  for (const field of conditionalFields) {
+  for (let fieldIndex = 0; fieldIndex < conditionalFields.length; fieldIndex += 1) {
+    const field = conditionalFields[fieldIndex];
     const evidence = exchangeFieldEvidence[field];
     profileValues[field] = evidence.value;
     profileChannels[field] = {
@@ -1936,8 +1951,26 @@ function makeConditionalLatestExchangeProfileAlternative({
     ref: unitRef, side, slot, publicState,
     currentPrivateProfile: conditionalProfile, statusObservations, mechanicStateObservations
   });
-  const selectedLogIds = [...new Set(conditionalFields.map(field =>
-    exchangeFieldEvidence[field].logId))].sort((a, b) => a - b);
+  const selectedLogIdSet = new Set();
+  const selectedLogIdValues = [];
+  for (let index = 0; index < conditionalFields.length; index += 1) {
+    const logId = exchangeFieldEvidence[conditionalFields[index]].logId;
+    if (!selectedLogIdSet.has(logId)) {
+      selectedLogIdSet.add(logId);
+      selectedLogIdValues.push(logId);
+    }
+  }
+  const selectedLogIds = selectedLogIdValues.sort((a, b) => a - b);
+  const conditionalEvidenceRefs = [];
+  const conditionalEvidenceRefSet = new Set();
+  for (let index = 0; index < conditionalFields.length; index += 1) {
+    const evidenceRef = exchangeFieldEvidence[conditionalFields[index]].evidenceRef;
+    if (!conditionalEvidenceRefSet.has(evidenceRef)) {
+      conditionalEvidenceRefSet.add(evidenceRef);
+      conditionalEvidenceRefs.push(evidenceRef);
+    }
+  }
+  conditionalEvidenceRefs.sort();
   return {
     id: 'conditional-latest-exchange-profile',
     unitRef,
@@ -1960,8 +1993,7 @@ function makeConditionalLatestExchangeProfileAlternative({
     simulatable: engineRosterProjection.engineRosterReady,
     probability: null,
     probabilityStatus: 'uncalibrated_not_assigned',
-    evidenceRefs: [...new Set(conditionalFields.map(field =>
-      exchangeFieldEvidence[field].evidenceRef))].sort()
+    evidenceRefs: conditionalEvidenceRefs
   };
 }
 
@@ -1975,7 +2007,8 @@ function makeExchangeScopedProfileAlternatives({
       || !Array.isArray(exchangeObservations)) return [];
 
   const candidates = [];
-  for (const exchange of exchangeObservations) {
+  for (let exchangeIndex = 0; exchangeIndex < exchangeObservations.length; exchangeIndex += 1) {
+    const exchange = exchangeObservations[exchangeIndex];
     if (!isRecord(exchange) || exchange.unitRef !== unitRef
         || String(exchange.matchId) !== String(matchId)
         || !Number.isSafeInteger(exchange.logId) || exchange.logId < 1
@@ -2001,7 +2034,8 @@ function makeExchangeScopedProfileAlternatives({
         || !/^[0-9a-f]{64}$/i.test(evidenceShaRead.value)) continue;
 
     const exchangeFieldEvidence = {};
-    for (const field of ENGINE_PROFILE_FIELDS) {
+    for (let fieldIndex = 0; fieldIndex < ENGINE_PROFILE_FIELDS.length; fieldIndex += 1) {
+      const field = ENGINE_PROFILE_FIELDS[fieldIndex];
       const currentChannel = currentPrivateProfile.channels[field];
       // Keep every source-present current value (including malformed values)
       // in the observed baseline. Exchange values only fill truly absent fields.
@@ -2055,14 +2089,19 @@ function makeExchangeScopedProfileAlternatives({
   // A single exchange is already represented by the existing latest-exchange
   // alternative. Add these worlds only when multiple source events exist, where
   // preserving co-occurrence differs materially from a cross-event composite.
-  if (new Set(candidates.map(row => row.logId)).size < 2) return [];
+  const distinctLogIds = new Set();
+  for (let index = 0; index < candidates.length; index += 1) distinctLogIds.add(candidates[index].logId);
+  if (distinctLogIds.size < 2) return [];
 
   candidates.sort((a, b) => a.logId - b.logId || a.role.localeCompare(b.role)
     || a.evidenceSha256.localeCompare(b.evidenceSha256));
   return candidates.map(candidate => {
     const profileValues = { ...(currentPrivateProfile.profileValues || {}) };
     const profileChannels = { ...currentPrivateProfile.channels };
-    for (const [field, evidence] of Object.entries(candidate.exchangeFieldEvidence)) {
+    const evidenceFields = Object.keys(candidate.exchangeFieldEvidence);
+    for (let evidenceIndex = 0; evidenceIndex < evidenceFields.length; evidenceIndex += 1) {
+      const field = evidenceFields[evidenceIndex];
+      const evidence = candidate.exchangeFieldEvidence[field];
       profileValues[field] = evidence.value;
       profileChannels[field] = {
         value: evidence.value,
