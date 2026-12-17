@@ -380,13 +380,13 @@ function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
   return output;
 }
 
-function cloneAegisEngineOwnedCombatants(value) {
+function cloneEngineOwnedCombatantSnapshot(value, normalizeMissingAegisLedger) {
   // Native supplies a source-bounded own-data graph. Re-clone that graph with
   // own indexed writes rather than structuredClone, whose internal Array
   // reconstruction can dispatch through a page-installed numeric setter.
   const cloned = cloneAegisEngineSnapshotValue(value, {
     active: new EFFECTS_WEAKSET_CONSTRUCTOR(), nodes: 0, stringUnits: 0
-  }, 'aegisEngineSnapshot');
+  }, 'engineCombatantSnapshot');
   const isArray = EFFECTS_ARRAY_IS_ARRAY(cloned);
   let participants;
   if (isArray) {
@@ -396,36 +396,50 @@ function cloneAegisEngineOwnedCombatants(value) {
     effectsWriteArrayIndex(participants, 0, cloned);
   }
   if (participants.length < 1) {
-    throw new TypeError('Aegis Engine snapshot must contain combatant records');
+    throw new TypeError('Engine combatant snapshot must contain combatant records');
   }
   for (let index = 0; index < participants.length; index += 1) {
     const participantSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(participants, String(index));
     if (!participantSlot || !aegisEngineSnapshotHasOwn(participantSlot, 'value')) {
-      aegisEngineSnapshotFailure('aegisEngineSnapshot[' + String(index) + ']', 'participant_slot_invalid');
+      aegisEngineSnapshotFailure('engineCombatantSnapshot[' + String(index) + ']', 'participant_slot_invalid');
     }
     const participant = participantSlot.value;
     if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)) {
-      throw new TypeError('Aegis Engine snapshot must contain combatant records');
+      throw new TypeError('Engine combatant snapshot must contain combatant records');
     }
-    // Detached Engine snapshots normalize an omitted ledger to an explicit
-    // empty one before branding. This is safe because the own-data clone above
-    // created every participant record and nested ledger array privately.
     const ledgerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
       participant, 'aegisProtections'
     );
     if (ledgerDescriptor && !aegisEngineSnapshotHasOwn(ledgerDescriptor, 'value')) {
-      throw new TypeError('Aegis Engine snapshot ledger must be an own data property');
+      throw new TypeError('Engine combatant snapshot ledger must be an own data property');
     }
-    const sourceLedger = ledgerDescriptor ? ledgerDescriptor.value
-      : new EFFECTS_ARRAY_CONSTRUCTOR(0);
-    EFFECTS_OBJECT_DEFINE_PROPERTY(participant, 'aegisProtections', {
-      value: createEngineOwnedAegisProtectionLedger(sourceLedger),
-      writable: true, enumerable: true, configurable: true
-    });
+    if (ledgerDescriptor || normalizeMissingAegisLedger) {
+      // The Aegis-specific entry point retains its established behavior of
+      // normalizing an omitted ledger to an explicit empty Engine-owned one.
+      // A general Native snapshot instead preserves source absence while still
+      // branding the privately detached combatant identity for Effects' own
+      // status readers (including legacy boolean-only Poison observations).
+      const sourceLedger = ledgerDescriptor ? ledgerDescriptor.value
+        : new EFFECTS_ARRAY_CONSTRUCTOR(0);
+      EFFECTS_OBJECT_DEFINE_PROPERTY(participant, 'aegisProtections', {
+        value: createEngineOwnedAegisProtectionLedger(sourceLedger),
+        writable: true, enumerable: true, configurable: true
+      });
+    }
     effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, participant);
-    assertEngineOwnedAegisParticipant(participant, 'Aegis preview participant');
+    if (ledgerDescriptor || normalizeMissingAegisLedger) {
+      assertEngineOwnedAegisParticipant(participant, 'Engine-owned Aegis participant');
+    }
   }
   return cloned;
+}
+
+function cloneAegisEngineOwnedCombatants(value) {
+  return cloneEngineOwnedCombatantSnapshot(value, true);
+}
+
+function cloneNativeSnapshotCombatants(value) {
+  return cloneEngineOwnedCombatantSnapshot(value, false);
 }
 function validateTauntState(unit, label = 'combatant') {
   const turns = unit.tauntTurnsRemaining ?? 0;
