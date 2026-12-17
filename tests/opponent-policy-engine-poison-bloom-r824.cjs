@@ -72,6 +72,79 @@ function makeCombatant({
   return unit;
 }
 
+function expectPoisonReflectionFailure(target, field) {
+  let error;
+  try {
+    api.effects.addPoison(target, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, field + ' reflection trap must fail closed');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, field);
+  assert.equal(error.reason, 'reflection_failure');
+  return error;
+}
+
+// Poison's own-data reader must normalize hostile reflection failures just as
+// the neighboring Bleed/Burn/Stun readers do. The original thrown value is
+// deliberately opaque and must not escape or be copied into diagnostics.
+{
+  const target = makeCombatant({
+    id: 'poison-descriptor-proxy', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'poisonTurns') throw new Error('opaque descriptor trap detail');
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  const error = expectPoisonReflectionFailure(proxy, 'poisonTurns');
+  assert.equal(target.poisonTurns, 0, 'descriptor failure must not mutate Poison duration');
+  assert.equal(error.message, 'Poison poisonTurns descriptor inspection failed');
+  assert.equal(error.message.includes('opaque descriptor trap detail'), false);
+}
+
+{
+  const target = makeCombatant({
+    id: 'poison-has-proxy', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  delete target.poisonTurns;
+  const proxy = new Proxy(target, {
+    has(inner, key) {
+      if (key === 'poisonTurns') throw new Error('opaque has trap detail');
+      return Reflect.has(inner, key);
+    }
+  });
+  const error = expectPoisonReflectionFailure(proxy, 'poisonTurns');
+  assert.equal(Object.hasOwn(target, 'poisonTurns'), false,
+    'failed inherited-property inspection must not add a Poison clock');
+  assert.equal(error.message, 'Poison poisonTurns inherited-property inspection failed');
+}
+
+{
+  const target = makeCombatant({
+    id: 'poison-extensibility-proxy', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  delete target.poisonTurns;
+  const proxy = new Proxy(target, {
+    has(inner, key) {
+      return Reflect.has(inner, key);
+    },
+    isExtensible() {
+      throw new Error('opaque extensibility trap detail');
+    }
+  });
+  const error = expectPoisonReflectionFailure(proxy, 'poisonTurns');
+  assert.equal(Object.hasOwn(target, 'poisonTurns'), false,
+    'failed extensibility inspection must not add a Poison clock');
+  assert.equal(error.message, 'Poison turn counter extensibility inspection failed');
+}
+
 function makeScenario(scenarioId, enemyAttackEquipment) {
   const initialState = [];
   for (let position = 1; position <= 5; position += 1) {
