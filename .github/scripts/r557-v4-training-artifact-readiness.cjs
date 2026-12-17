@@ -49,9 +49,10 @@ function artifactMatches(artifacts, expectedName, runId) {
     const artifact = artifacts[index];
     if (!artifact || artifact.name !== expectedName || artifact.expired !== false) continue;
     if (!Number.isSafeInteger(artifact.size_in_bytes) || artifact.size_in_bytes <= 0) continue;
-    const artifactRunId = artifact.workflow_run && artifact.workflow_run.id != null
-      ? asId(artifact.workflow_run.id) : '';
-    if (artifactRunId && artifactRunId !== asId(runId)) continue;
+    const upstreamRun = artifact.workflow_run;
+    if (!upstreamRun || typeof upstreamRun !== 'object'
+        || upstreamRun.id == null
+        || asId(upstreamRun.id) !== asId(runId)) continue;
     return true;
   }
   return false;
