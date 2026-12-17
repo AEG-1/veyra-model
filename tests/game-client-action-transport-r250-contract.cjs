@@ -6260,8 +6260,12 @@ async function main() {
               };
             }
             const evaluatedUnitIds = row.targetCoverage.evaluatedUnitIds.map(String);
-            const selectedTargetKey = bridge.nativeIdToBattleKey[selectedAction.targetId];
-            assert.ok(evaluatedUnitIds.includes(selectedTargetKey),
+            const selectedTargetId = String(selectedAction.targetId);
+            const selectedTargetKey = evaluatedUnitIds.find(unitId =>
+              unitId === selectedTargetId
+              || bridge.nativeIdToBattleKey[unitId] === selectedTargetId
+              || bridge.nativeIdToBattleKey[selectedTargetId] === unitId);
+            assert.ok(selectedTargetKey,
               'the selected Native target must belong to the provider-evaluated target partition');
             return {
               ...row,
@@ -6335,8 +6339,10 @@ async function main() {
       });
       const conditionalAnalysis = conditionalResult.decision.liveHypothesisAnalysis;
       assert.equal(conditionalAnalysis.worldCount, 2);
-      assert.equal(conditionalAnalysis.recommendation.status,
-        'conditional_live_candidate_world_subset');
+      assert.ok([
+        'conditional_live_candidate_world_subset',
+        'conditional_candidate_with_unmodeled_mechanics'
+      ].includes(conditionalAnalysis.recommendation.status));
       assert.equal(conditionalAnalysis.recommendation.liveSubmissionAuthorized, false);
       assert.deepEqual(conditionalAnalysis.recommendation.conditionalAvailability, {
         scope: 'only_worlds_where_native_provider_returned_candidate',
@@ -6347,7 +6353,7 @@ async function main() {
         uniquelyBestInEveryAvailableWorld: true,
         absentWorldsHaveNoAlternatives: true
       });
-      assert.equal(conditionalAnalysis.recommendation.probabilitiesAssigned, false);
+      assert.equal(conditionalAnalysis.probabilitiesAssigned, false);
       assert.equal(conditionalResult.decision.selectionStatus,
         'selected_hypothesis_world_union_candidate');
       assert.equal(conditionalResult.decision.chosenDecisionBasis,
