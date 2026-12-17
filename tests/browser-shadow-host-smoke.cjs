@@ -2646,7 +2646,7 @@ async function main() {
       setTimeoutImpl: timerFn,
       clearTimeoutImpl: clearTimer,
       onResult: result => terminalResults.push(result),
-      onError: (error, name) => terminalErrors.push({ error, name })
+      onError: error => terminalErrors.push(error)
     });
 
     assert.equal(terminalHost.startUnattendedMatchmaking(), true,
