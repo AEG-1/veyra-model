@@ -734,6 +734,13 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   }), error => error?.code === 'R824_SCHEDULE_CURSOR_INVALID',
   'a recomputed checkpoint must still reject duplicate pending cell identities');
 
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    ...settings,
+    horizonPlies: 31,
+    resumeCursor: failedCursor
+  }), error => error?.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a cursor from a 32-ply schedule must not resume under a different rollout horizon');
+
   const alteredPolicy = Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-resume-cursor-altered-policy',
     version: 'r376-resume-cursor-altered-policy-v1',
