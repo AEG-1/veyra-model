@@ -27,11 +27,6 @@
       "type": "json"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json"
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json"
@@ -43,6 +38,11 @@
     },
     {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v4.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
       "oldId": null,
       "type": "json"
     },
@@ -207,6 +207,11 @@
       "type": "js"
     },
     {
+      "id": "src/core/hypothesis_engine_assumptions.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js"
@@ -303,6 +308,11 @@
     },
     {
       "id": "src/strategy/opponent_runtime_state_belief.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/party_ap_reapplication_hypothesis_provider.js",
       "oldId": null,
       "type": "js"
     },
