@@ -263,29 +263,34 @@ function safeThrownErrorCode(error) {
 }
 function safeThrownErrorName(error) {
   if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
-  try {
-    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'name');
-    if (descriptor && hostHasOwn(descriptor, 'value') && typeof descriptor.value === 'string') {
-      return descriptor.value;
-    }
-  } catch (_reflectionError) {
-    return undefined;
-  }
-  // Fetch AbortError is commonly a DOMException whose name is a trusted
-  // platform accessor rather than an own data field. Invoke only the getter
-  // captured from this realm's built-in DOMException prototype; its brand
-  // check rejects ordinary objects and does not call page-controlled accessors.
-  if (typeof HOST_DOM_EXCEPTION_NAME_GETTER === 'function') {
+  let current = error;
+  for (let depth = 0; current !== null && depth < 6; depth += 1) {
+    let descriptor;
     try {
-      const value = hostApply(HOST_DOM_EXCEPTION_NAME_GETTER, error, []);
-      if (typeof value === 'string') return value;
-    } catch (_brandError) {
+      descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, 'name');
+    } catch (_reflectionError) {
       return undefined;
     }
+    if (descriptor) {
+      if (hostHasOwn(descriptor, 'value')) {
+        return typeof descriptor.value === 'string' ? descriptor.value : undefined;
+      }
+      // Only invoke the DOMException name getter captured at module load.
+      if (descriptor.get && descriptor.get === HOST_DOM_EXCEPTION_NAME_GETTER) {
+        try {
+          const value = hostApply(HOST_DOM_EXCEPTION_NAME_GETTER, error, []);
+          return typeof value === 'string' ? value : undefined;
+        } catch (_brandError) {
+          return undefined;
+        }
+      }
+      return undefined;
+    }
+    try { current = HOST_OBJECT_GET_PROTOTYPE_OF(current); }
+    catch (_reflectionError) { return undefined; }
   }
   return undefined;
 }
-
 function browserRunStoppedError() {
   const error = new HOST_ERROR('browser shadow session stopped before Engine input was ready');
   error.code = 'VEYRA_BROWSER_RUN_STOPPED';
@@ -1341,7 +1346,11 @@ export function createVeyraBrowserShadowHost({
     const thrownName = safeThrownErrorName(error);
     if (!running && (thrownCode === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
         || thrownName === 'AbortError')) return;
-    const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(thrownCode) });
+    const rawName = safeThrownErrorName(error);
+    const safeName = rawName === 'AbortError' || rawName === 'TypeError' || rawName === 'Error'
+      || rawName === 'RangeError' || rawName === 'ReferenceError' || rawName === 'SyntaxError'
+      ? rawName : 'unknown';
+    const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(thrownCode), name: safeName });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
