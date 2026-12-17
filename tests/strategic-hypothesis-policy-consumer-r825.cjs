@@ -1852,6 +1852,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.ok(originalMap && typeof originalMap.value === 'function');
   assert.ok(originalIterator && typeof originalIterator.value === 'function');
   let poisonInstalled = false;
+  let resolverReceivedDetachedCombatants = false;
   let turnProviderCalls = 0;
   let advanceStateCalls = 0;
   let decision;
@@ -1894,6 +1895,11 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       }],
       actionResolvers: {
         Heal({ state }) {
+          assert.equal(Object.getPrototypeOf(state[0]), Object.prototype,
+            'Engine resolver input must contain a plain combatant record');
+          assert.notEqual(state[0], rosterBacking[0],
+            'Engine resolver input must not retain the caller-owned roster combatant reference');
+          resolverReceivedDetachedCombatants = true;
           return { afterState: state };
         }
       },
@@ -1927,6 +1933,8 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'restore the exact original Array.prototype.map descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originalIterator,
     'restore the exact original Array iterator descriptor');
+  assert.equal(resolverReceivedDetachedCombatants, true,
+    'the Engine resolver must receive detached own-data combatant records');
   assert.equal(turnProviderCalls, 1,
     'the supplied scheduler must provide one next-actor candidate set');
   assert.equal(advanceStateCalls, 2,
