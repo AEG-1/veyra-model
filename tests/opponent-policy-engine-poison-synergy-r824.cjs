@@ -206,6 +206,18 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
     'candidate:1', 'a consistent own-data Poison boolean may establish known active Poison');
 }
 
+// When every legal target is known unpoisoned, a Poison-rider skill must
+// retain the underlying R376 target distribution rather than invent a synergy.
+{
+  const noPoisonInput = makeInput('Venom Rend', [
+    { id: 'r384-no-poison-low-hp', hp: 10, poisonTurns: 0, poisoned: false },
+    { id: 'r384-no-poison-high-hp', hp: 80, poisonTurns: 0, poisoned: false }
+  ]);
+  assertSelectedLegalTarget(makeR384Policy('Venom Rend').policy, noPoisonInput,
+    'candidate:0',
+    'a canonical Poison rider must not change target choice when no legal target is poisoned');
+}
+
 // Unknown or contradictory status anywhere in the candidate set disables the
 // synergy filter. It is never interpreted as a confirmed unpoisoned target.
 {
@@ -357,7 +369,7 @@ assert.throws(() => GameAI.createR384PoisonSynergyPolicyDescriptor({
     return unit;
   }
 
-  function makeR384Scenario(scenarioId, enemyAttackEquipment, rootPoisoned) {
+  function makeR384Scenario(scenarioId, enemyAttackEquipment) {
     const initialState = [
       makeR384Combatant({
         id: ROOT_ID, side: 'ally', className: 'Paladin', position: 2,
@@ -377,13 +389,10 @@ assert.throws(() => GameAI.createR384PoisonSynergyPolicyDescriptor({
       })
     ];
     const poisonedRoot = initialState.find(unit => String(unit.id) === ROOT_ID);
-    if (rootPoisoned) {
-      poisonedRoot.poisonTurns = 3;
-      poisonedRoot.poisoned = true;
-    }
+    poisonedRoot.poisonTurns = 3;
+    poisonedRoot.poisoned = true;
     return {
       scenarioId,
-      rootPoisoned: rootPoisoned === true,
       sourceMatchId: 'synthetic-' + scenarioId,
       sourceMatchStartedAtMs: 100,
       sourceMatchFinalAtMs: 3000,
@@ -398,8 +407,8 @@ assert.throws(() => GameAI.createR384PoisonSynergyPolicyDescriptor({
   }
 
   const scenarios = [
-    makeR384Scenario('r824-r384-world-with-poison', 0, true),
-    makeR384Scenario('r824-r384-world-without-poison', 200, false)
+    makeR384Scenario('r824-r384-poison-standard', 0),
+    makeR384Scenario('r824-r384-poison-equipped-world', 200)
   ];
 
   function legalActionsProvider(roster, currentActorId) {
@@ -610,8 +619,7 @@ assert.throws(() => GameAI.createR384PoisonSynergyPolicyDescriptor({
     );
     assert.ok(firstResponse, 'the simulated Assassin must execute its legal Venom Rend response');
     assert.equal(firstResponse.skill, 'Venom Rend');
-    const expectedTarget = cell.opponentPolicyIdentity.id === synergy.id
-      && scenario.rootPoisoned === true ? ROOT_ID : FRONT_ID;
+    const expectedTarget = cell.opponentPolicyIdentity.id === synergy.id ? ROOT_ID : FRONT_ID;
     assert.equal(firstResponse.targetId, expectedTarget,
       'R384 should choose the confirmed poisoned target only in the world where it exists; otherwise both policies retain st_low');
     if (expectedTarget === ROOT_ID) {
