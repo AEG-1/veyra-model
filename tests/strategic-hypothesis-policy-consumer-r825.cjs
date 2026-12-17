@@ -1144,4 +1144,77 @@ assert.throws(() => Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
 }), /enumerable own data properties only/);
 assert.equal(accessorCalled, false);
 
+// A source combatant Proxy can mutate the same-realm Array intrinsics while
+// its descriptors are inspected. Material aggregation must remain identical
+// after that trap, including duplicate-side elimination and terminal scoring.
+{
+  const roster = [
+    materialUnit('winner-a', 'ally'),
+    materialUnit('winner-b', 'ally', { hp: 45 }),
+    materialUnit('eliminated-enemy', 'enemy', { hp: 0, alive: false })
+  ];
+  const expected = materialScore(roster);
+  assert.equal(expected.terminal?.status, 'side_eliminated');
+  assert.equal(expected.terminal?.winningSide, 'ally');
+
+  const poisonedKeys = [Symbol.iterator, 'map', 'filter', 'reduce'];
+  const originalDescriptors = [];
+  for (let index = 0; index < poisonedKeys.length; index += 1) {
+    originalDescriptors[index] = {
+      key: poisonedKeys[index],
+      descriptor: Object.getOwnPropertyDescriptor(Array.prototype, poisonedKeys[index])
+    };
+    assert.ok(originalDescriptors[index].descriptor,
+      'the exact Array intrinsic descriptor must exist before poisoning');
+  }
+
+  let poisonInstalled = false;
+  let actual;
+  const poisonedCombatant = new Proxy(roster[0], {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        for (let index = 0; index < originalDescriptors.length; index += 1) {
+          const original = originalDescriptors[index];
+          Object.defineProperty(Array.prototype, original.key, {
+            value() {
+              throw new Error('material scoring must not use a caller-poisoned Array intrinsic');
+            },
+            writable: original.descriptor.writable,
+            enumerable: original.descriptor.enumerable,
+            configurable: original.descriptor.configurable
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    actual = materialScore([
+      poisonedCombatant,
+      roster[1],
+      roster[2]
+    ]);
+  } finally {
+    for (let index = 0; index < originalDescriptors.length; index += 1) {
+      const original = originalDescriptors[index];
+      Object.defineProperty(Array.prototype, original.key, original.descriptor);
+    }
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source descriptor trap must poison the Array intrinsics during snapshot');
+  for (let index = 0; index < originalDescriptors.length; index += 1) {
+    const original = originalDescriptors[index];
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(Array.prototype, original.key),
+      original.descriptor,
+      'restore the exact original Array intrinsic descriptor'
+    );
+  }
+  assert.deepEqual(actual, expected,
+    'post-snapshot scoring, duplicate-side detection and terminal winner selection must not depend on Array iterators or methods');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
