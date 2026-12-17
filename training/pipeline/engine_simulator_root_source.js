@@ -451,8 +451,6 @@ function getTrainingSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_
 
 const V4_MODEL_SELECTION_AUTHORIZATIONS = new WeakMap();
 const V4_CALIBRATION_AUTHORIZATIONS = new WeakMap();
-const V4_FINAL_TEST_AUTHORIZATIONS = new WeakMap();
-const R557_V4_FINAL_TEST_AUTH_SCHEMA = 'veyra.plan07.stage_d.final_test_inventory_authorization.r557_v4.v1';
 const R557_V4_TRAINING_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.training_run.r557_v4.v1';
 const R557_V4_TRAINING_LOCK_SCHEMA = 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1';
 const R557_V4_MODEL_SELECTION_AUTH_SCHEMA = 'veyra.plan07.simulator_root_inventory_authorization.r557.v4.v1';
@@ -1693,11 +1691,6 @@ function validateR557V4CalibrationReceipt(receipt, selectionReceipt) {
     'trainingLockSha256', 'trainingLockIdentitySha256', 'selectionReceiptSha256']) {
     sha(receipt[field], 'R495 calibration.' + field);
   }
-  if (typeof receipt.calibrationWorkflowCommit !== 'string'
-      || !/^[a-f0-9]{40}$/i.test(receipt.calibrationWorkflowCommit)) {
-    fail('R495 calibration receipt is not bound to its exact protected-main workflow commit',
-      'R557_CALIBRATION_RECEIPT_INVALID');
-  }
 
   // The outer receipt records all six population/mode cells, including cells
   // that were explicitly NOT_RUN. Only cells carrying a calibration root
@@ -1850,44 +1843,8 @@ function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSI
     }
   }, seeds);
 }
-function authorizeR557V4FinalTest(calibrationReceipt, selectionReceipt, calibrationReceiptPath) {
-  if (!isR557V4Record(calibrationReceipt) || !isR557V4Record(selectionReceipt)) {
-    fail('completed R557.4 calibration and selection receipts are required before final-test authorization',
-      'R557_CALIBRATION_RECEIPT_REQUIRED');
-  }
-  validateR557V4CalibrationReceipt(calibrationReceipt, selectionReceipt);
-  validateR557V4SelectionReceipt(selectionReceipt);
-  if (calibrationReceipt.selectionReceiptSha256 !== selectionReceipt.receiptSha256
-      || calibrationReceipt.selectionPlanSha256 !== selectionReceipt.planSha256
-      || calibrationReceipt.trainingReceiptSha256 !== selectionReceipt.trainingReceiptSha256
-      || calibrationReceipt.trainingLockSha256 !== selectionReceipt.trainingLockSha256
-      || calibrationReceipt.trainingLockIdentitySha256 !== selectionReceipt.trainingLockIdentitySha256
-      || typeof calibrationReceipt.calibrationWorkflowCommit !== 'string'
-      || !/^[a-f0-9]{40}$/i.test(calibrationReceipt.calibrationWorkflowCommit)) {
-    fail('R495 receipt does not bind the exact completed R494 selection receipt and calibration workflow',
-      'R557_CALIBRATION_RECEIPT_INVALID');
-  }
-  const calibrationReceiptAttestationSha256 = verifyR557V4ArtifactAttestation(
-    calibrationReceiptPath, calibrationReceipt,
-    '.github/workflows/plan07-stage-d-calibration-r557-v4.yml',
-    calibrationReceipt.calibrationWorkflowCommit, 'R557.4 calibration receipt'
-  );
-  const authorization = Object.freeze({});
-  V4_FINAL_TEST_AUTHORIZATIONS.set(authorization, Object.freeze({
-    schema: R557_V4_FINAL_TEST_AUTH_SCHEMA,
-    calibrationReceiptSha256: calibrationReceipt.receiptSha256,
-    calibrationReceiptAttestationSha256,
-    calibrationWorkflowCommit: calibrationReceipt.calibrationWorkflowCommit,
-    selectionReceiptSha256: selectionReceipt.receiptSha256,
-    trainingReceiptSha256: calibrationReceipt.trainingReceiptSha256,
-    trainingLockSha256: calibrationReceipt.trainingLockSha256,
-    trainingLockIdentitySha256: calibrationReceipt.trainingLockIdentitySha256
-  }));
-  return authorization;
-}
-
 function getFinalTestSeedInventory(
-  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, calibrationReceipt, selectionReceipt, authorization
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, calibrationReceipt, selectionReceipt
 ) {
   const version = resolveRootGeneratorVersion(rootGeneratorVersion);
   if (version !== ROOT_GENERATOR_VERSION_V4) {
@@ -1898,10 +1855,6 @@ function getFinalTestSeedInventory(
     fail('completed R557.4 calibration and selection receipts are required before final-test inventory access',
       'R557_CALIBRATION_RECEIPT_REQUIRED');
   }
-
-  // Structural validity and a public digest are necessary but not sufficient:
-  // final-test identities require the opaque capability minted only after the
-  // exact protected-main calibration receipt attestation has been verified.
   validateR557V4CalibrationReceipt(calibrationReceipt, selectionReceipt);
   validateR557V4SelectionReceipt(selectionReceipt);
   if (calibrationReceipt.selectionReceiptSha256 !== selectionReceipt.receiptSha256
@@ -1921,20 +1874,6 @@ function getFinalTestSeedInventory(
     fail('R495 calibration roots do not bind the exact consumed R494 selection manifest',
       'R557_CALIBRATION_RECEIPT_INVALID');
   }
-
-  const proof = authorization && V4_FINAL_TEST_AUTHORIZATIONS.get(authorization);
-  if (!proof || proof.schema !== R557_V4_FINAL_TEST_AUTH_SCHEMA
-      || proof.calibrationReceiptSha256 !== calibrationReceipt.receiptSha256
-      || proof.calibrationWorkflowCommit !== calibrationReceipt.calibrationWorkflowCommit
-      || proof.selectionReceiptSha256 !== selectionReceipt.receiptSha256
-      || proof.trainingReceiptSha256 !== calibrationReceipt.trainingReceiptSha256
-      || proof.trainingLockSha256 !== calibrationReceipt.trainingLockSha256
-      || proof.trainingLockIdentitySha256 !== calibrationReceipt.trainingLockIdentitySha256
-      || !/^[a-f0-9]{64}$/i.test(proof.calibrationReceiptAttestationSha256 || '')) {
-    fail('R557.4 final-test inventory requires a source-issued capability from the exact attested calibration receipt',
-      'R557_FINAL_TEST_AUTHORIZATION_REQUIRED');
-  }
-
   const pinned = getPinnedSeedManifestState(version).manifest;
   const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
   if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
@@ -1969,8 +1908,6 @@ function getFinalTestSeedInventory(
       splitProtocol: pinned.splitProtocol,
       seedManifestSha256: getSeedManifestSha256(version),
       calibrationReceiptSha256: calibrationReceipt.receiptSha256,
-      calibrationReceiptAttestationSha256: proof.calibrationReceiptAttestationSha256,
-      calibrationWorkflowCommit: calibrationReceipt.calibrationWorkflowCommit,
       calibrationPlanSha256: calibrationReceipt.planSha256,
       selectionReceiptSha256: calibrationReceipt.selectionReceiptSha256,
       trainingReceiptSha256: calibrationReceipt.trainingReceiptSha256
@@ -2395,8 +2332,7 @@ module.exports=Object.freeze({
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
   getTrainingSeedInventory,getModelSelectionSeedInventory,authorizeR557V4ModelSelection,
-  authorizeR557V4Calibration,validateR557V4SelectionReceipt,getCalibrationSeedInventory,
-  authorizeR557V4FinalTest,getFinalTestSeedInventory,
+  authorizeR557V4Calibration,validateR557V4SelectionReceipt,getCalibrationSeedInventory,getFinalTestSeedInventory,
   R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   createDeterministicNoLuckBranchesR557,

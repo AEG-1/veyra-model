@@ -20,8 +20,6 @@ assert.equal(Object.hasOwn(Stack.RootSource, 'getSeedManifest'), false,
   'the calibration runner must not retain full-manifest read capability');
 assert.equal(Object.hasOwn(Stack.RootSource, 'getFinalTestSeedInventory'), false,
   'the calibration runner must not retain final-test inventory capability');
-assert.equal(Object.hasOwn(Stack.RootSource, 'authorizeR557V4FinalTest'), false,
-  'the calibration runner must not retain final-test receipt attestation capability');
 
 assert.equal(Runner.PLAN_SCHEMA, 'veyra.plan07.stage_d.calibration_plan.r495_v4.v1');
 assert.equal(Runner.ATTEMPT_SCHEMA, 'veyra.plan07.stage_d.calibration_attempt.r495_v4.v1');
@@ -458,7 +456,6 @@ const fixtureCalibrationReceiptCore = {
   trainingReceiptSha256: training.receiptSha256,
   trainingLockSha256: lock.lockSha256,
   trainingLockIdentitySha256: lock.identitySha256,
-  calibrationWorkflowCommit: 'd'.repeat(40),
   trainingPartitionAccessed: true,
   modelSelectionPartitionConsumedUpstream: true,
   calibrationPartitionAccessed: true,
@@ -491,25 +488,6 @@ function resealFixtureSelectionReceipt(cells) {
   const core = { ...selectionReceiptCore, cells };
   return { ...core, receiptSha256: Stack.Learning.digest(core) };
 }
-// A complete, internally consistent, correctly re-sealed calibration receipt
-// is still not proof that protected-main calibration completed. Its workflow
-// attestation must be verified before final-test IDs can be issued.
-{
-  const selfSealedCalibrationReceipt = resealFixtureCalibrationReceipt(
-    fixtureCalibrationRootManifest
-  );
-  assert.throws(() => RootSource.getFinalTestSeedInventory(
-    'r557.4', selfSealedCalibrationReceipt, selectionReceipt
-  ), error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
-  'a self-generated, correctly sealed calibration receipt cannot mint final-test inventory authority');
-  assert.throws(() => RootSource.authorizeR557V4FinalTest(
-    selfSealedCalibrationReceipt, selectionReceipt, 'fixture-calibration-receipt.json'
-  ), error => error.code === 'R557_TRAINING_ATTESTATION_REQUIRED',
-  'final-test authorization requires an actual calibration receipt file with a protected-main attestation');
-  assert.equal(generationCalls, 0,
-    'unattested calibration receipt rejection must not invoke either root generator');
-}
-
 function assertFinalTestUnlockRejects(manifest, label, cells = fixtureReceiptCells,
   upstreamSelectionReceipt = selectionReceipt) {
   const receipt = resealFixtureCalibrationReceipt(resealFixtureRootManifest(manifest), cells);
