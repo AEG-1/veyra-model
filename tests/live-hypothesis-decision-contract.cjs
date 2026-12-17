@@ -1531,6 +1531,150 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(unresolvedMetadataRanking.recommendation.status,
     'withheld_incomplete_world_candidate_coverage');
 
+
+// Provider-returned Proxies are snapshotted through own descriptors before the
+// scorer can dispatch through Array/Set/Map methods. A get trap that would
+// poison Array.prototype.every must not run, and a reflection trap that does
+// poison it must be detected before any world is scored.
+{
+  const [slash, powerSlash] = legalActions;
+  const originalEvery = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
+  const originalDefineProperty = Object.defineProperty;
+  const originalReflectGet = Reflect.get;
+  let legalActionsGetCalls = 0;
+  let poisonedEveryCalls = 0;
+  let scoreCalls = 0;
+  let ranking = null;
+  let providerFailure = null;
+
+  const candidateSetProvider = ({ worldIndex }) => {
+    const supplied = {
+      legalActions: worldIndex === 0 ? [slash] : [powerSlash],
+      complete: true
+    };
+    return new Proxy(supplied, {
+      get(target, key, receiver) {
+        if (key === 'legalActions') {
+          legalActionsGetCalls += 1;
+          originalDefineProperty(Array.prototype, 'every', {
+            ...originalEvery,
+            value() {
+              poisonedEveryCalls += 1;
+              return true;
+            }
+          });
+        }
+        return originalReflectGet(target, key, receiver);
+      }
+    });
+  };
+
+  try {
+    try {
+      ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+        hypothesisSet: set,
+        actorId: 'actor',
+        legalActions,
+        candidateSetProvider,
+        scoreScenario({ legalActions: candidates }) {
+          scoreCalls += 1;
+          return {
+            rankedActions: candidates.map(action => ({
+              action,
+              decisionScore: 0.9
+            }))
+          };
+        }
+      });
+    } catch (error) {
+      providerFailure = error;
+    }
+  } finally {
+    originalDefineProperty(Array.prototype, 'every', originalEvery);
+  }
+
+  assert.equal(providerFailure, null,
+    'a provider get trap is not needed to read a valid own-data candidate result');
+  assert.equal(legalActionsGetCalls, 0,
+    'the scorer must not read legalActions through the provider Proxy get trap');
+  assert.equal(poisonedEveryCalls, 0,
+    'the detached provider path must not execute the poisoned Array.prototype.every');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+
+  assert.equal(scoreCalls, set.scenarios.length);
+  const slashRow = ranking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(slashRow.conditionalRankingEligible, false,
+    'a candidate absent from a world with another legal action cannot be conditionally admitted');
+  assert.equal(slashRow.availabilityByWorld[1].status, 'not_available');
+  assert.equal(ranking.recommendation.candidateHandle, null);
+  assert.equal(ranking.liveSubmissionAuthorized, false);
+}
+
+// OwnKeys / descriptor traps are allowed to run during the detached snapshot,
+// but a mutation of a scorer intrinsic must be detected with captured
+// primitives before scoring touches that intrinsic.
+{
+  const [slash] = legalActions;
+  const originalEvery = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let descriptorTrapCalls = 0;
+  let poisonedEveryCalls = 0;
+  let scoreCalls = 0;
+  let failure = null;
+
+  const candidateSetProvider = () => {
+    const supplied = { legalActions: [slash], complete: true };
+    return new Proxy(supplied, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'legalActions') {
+          descriptorTrapCalls += 1;
+          originalDefineProperty(Array.prototype, 'every', {
+            ...originalEvery,
+            value() {
+              poisonedEveryCalls += 1;
+              return true;
+            }
+          });
+        }
+        return originalGetOwnPropertyDescriptor(target, key);
+      }
+    });
+  };
+
+  try {
+    try {
+      LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+        hypothesisSet: set,
+        actorId: 'actor',
+        legalActions,
+        candidateSetProvider,
+        scoreScenario({ legalActions: candidates }) {
+          scoreCalls += 1;
+          return {
+            rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
+          };
+        }
+      });
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    originalDefineProperty(Array.prototype, 'every', originalEvery);
+  }
+
+  assert.ok(descriptorTrapCalls > 0,
+    'provider descriptor reflection is observed by the detached snapshot');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the scorer rejects a provider that mutates Array.prototype.every during reflection');
+  assert.equal(poisonedEveryCalls, 0,
+    'intrinsic integrity detection itself uses captured operations');
+  assert.equal(scoreCalls, 0,
+    'no policy scoring runs after the provider mutates a protected intrinsic');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+}
+
   // A class-kit report may cover more skills than the actor's equipped
   // runtime inventory. A skill explicitly excluded as not equipped is still
   // part of the complete report and does not need provider callback echoes.
