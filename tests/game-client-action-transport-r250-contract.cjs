@@ -167,8 +167,11 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   const emptySet = {
     status: 'explicit_complete_native_empty_set',
     actorId: 'actor',
-    decisionKey,
-    decisionStateSha256,
+    decisionKey: 'r250-empty-set-absent-world-decision',
+    decisionStateSha256: 'e'.repeat(64),
+    invocation: 7,
+    worldIndex: 0,
+    scenarioId: 'r250-absent-world',
     providerId,
     providerConfigSha256,
     runtimeSkillCount: 2,
@@ -182,6 +185,7 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   };
   const absentWorld = {
     worldIndex: 0,
+    scenarioId: 'r250-absent-world',
     status: 'not_available',
     unresolvedInputs: [],
     candidateDisposition: {
@@ -192,6 +196,7 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   };
   const availableWorld = {
     worldIndex: 1,
+    scenarioId: 'r250-present-world',
     status: 'available',
     unresolvedInputs: [],
     candidateDisposition: { status: 'available' },
@@ -225,6 +230,20 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   };
   assert.equal(validate(candidateRow), true,
     'a source/provider-bound fully excluded absent world passes R250 revalidation');
+  const differentWorldDecisionReceipt = {
+    ...candidateRow,
+    availabilityByWorld: [{
+      ...absentWorld,
+      nativeEmptySetDisposition: {
+        ...emptySet,
+        decisionKey: 'r250-independent-world-decision',
+        decisionStateSha256: 'f'.repeat(64),
+        invocation: 8
+      }
+    }, availableWorld]
+  };
+  assert.equal(validate(differentWorldDecisionReceipt), true,
+    'an absent mechanics world uses its own decision key/state digest/invocation but the same provider identity');
 
   const originalIncludesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
   const originalEveryDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
