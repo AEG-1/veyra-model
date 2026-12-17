@@ -28,6 +28,7 @@ function baseRoster({ numericIds = false, aegis = false } = {}) {
     position,
     class: 'IdentityFixture',
     alive: true,
+    slotVacant: false,
     hp: 100,
     maxHP: 100,
     shield: 0,

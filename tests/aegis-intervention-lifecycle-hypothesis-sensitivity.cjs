@@ -57,6 +57,7 @@ function makeRawRoster(variation = 0) {
       class: 'Paladin',
       position: index + variation,
       alive: true,
+      slotVacant: false,
       hp: id === RECIPIENT ? 40 : 100 - variation,
       maxHP: 100,
       shield: 0,
@@ -87,6 +88,7 @@ function makeRawRoster(variation = 0) {
       class: 'Paladin',
       position: index + variation,
       alive: true,
+      slotVacant: false,
       // Enemy one is deliberately low-HP so the two attack choices have the
       // same capped initial damage; enemy two receives the same continuation
       // action in each branch, isolating the protection lifecycle difference.
