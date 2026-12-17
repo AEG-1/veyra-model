@@ -2399,6 +2399,8 @@ async function main() {
   });
   const originalPromiseThen = Object.getOwnPropertyDescriptor(Promise.prototype, 'then');
   let poisonedPromiseThenCalls = 0;
+  let promiseThenRestored = false;
+  const promiseThenRestoreReady = deferred();
   Object.defineProperty(Promise.prototype, 'then', {
     ...originalPromiseThen,
     value() {
@@ -2408,7 +2410,17 @@ async function main() {
   });
   try {
     assert.equal(navigationProviderHost.startShadow(), true);
-    await navigationProviderStarted.promise;
+    // Let the host's GET and Engine-input continuation run in the poisoned
+    // realm, but do not await a test Promise until the original then is restored.
+    setTimeout(() => {
+      Object.defineProperty(Promise.prototype, 'then', originalPromiseThen);
+      promiseThenRestored = true;
+      promiseThenRestoreReady.resolve();
+    }, 0);
+    await promiseThenRestoreReady.promise;
+    assert.equal(promiseThenRestored, true);
+    assert.equal(navigationInputProviderCalls, 1,
+      'the host reached the asynchronous Engine-input adapter while Promise.then was poisoned');
     navigationProviderLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
     navigationProviderResult.resolve({ roster: [] });
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -2422,7 +2434,7 @@ async function main() {
     assert.equal(navigationProviderHost.getStatus().requestSent, false);
     assert.equal(navigationProviderHost.stop(), false);
   } finally {
-    Object.defineProperty(Promise.prototype, 'then', originalPromiseThen);
+    if (!promiseThenRestored) Object.defineProperty(Promise.prototype, 'then', originalPromiseThen);
   }
   assert.equal(poisonedPromiseThenCalls, 0,
     'the asynchronous Engine-input provider uses the captured Promise continuation under a poisoned page realm');
