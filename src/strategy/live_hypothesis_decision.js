@@ -3,12 +3,13 @@
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
+const HypothesisEngineAssumptions = __require('src/core/hypothesis_engine_assumptions.js');
 
- // Exact callback-issued scenario objects carry their Engine assumptions in a
- // private capability map. Arbitrary caller objects are rejected by identity
- // without reflecting over them, so getters and Proxy traps cannot execute.
- const trustedScenarioAegisOverkillPolicy = new WeakMap();
-const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
+// Exact scorer-built and consumer-forwarded scenario objects are tracked by
+// identity. Their only Engine override capability lives in the core-owned
+// WeakMap registry; copied traces/policy strings never grant an override.
+const trustedBuiltHypothesisScenarios = new WeakSet();
+const trustedConsumerHypothesisScenarios = new WeakSet();
 const trustedHypothesisSets = new WeakSet();
 
 function freezeHypothesisGraph(value, seen = new WeakSet()) {
@@ -24,43 +25,55 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
   return Object.freeze(value);
 }
 
- function aegisOverkillPolicyFromTrustedTrace(trace) {
-   if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
-   const assumptions = [];
-   for (let index = 0; index < trace.length; index += 1) {
-     if (!Object.hasOwn(trace, index)) {
-       throw new TypeError('trusted hypothesis trace must be dense');
-     }
-     const row = trace[index];
-     if (row && typeof row === 'object' && Object.hasOwn(row, 'engineAssumptions')) {
-       assumptions.push(row);
-     }
-   }
-   if (assumptions.length === 0) return null;
-   if (assumptions.length !== 1) {
-     throw new TypeError('a hypothesis scenario may carry at most one Engine assumption record');
-   }
-   const row = assumptions[0];
-   const engineAssumptions = row.engineAssumptions;
-   if (!engineAssumptions || typeof engineAssumptions !== 'object' || Array.isArray(engineAssumptions)
-       || Object.keys(engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
-       || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
-         .includes(engineAssumptions.aegisOverkillPolicy)
-       || row.evidenceClass !== 'simulator_assumption') {
-     throw new TypeError('Aegis overkill Engine assumptions require one supported policy marked simulator_assumption');
-   }
-   return engineAssumptions.aegisOverkillPolicy;
- }
+function engineAssumptionsFromTrustedTrace(trace) {
+  if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
+  const assumptions = [];
+  for (let index = 0; index < trace.length; index += 1) {
+    const slot = Object.getOwnPropertyDescriptor(trace, String(index));
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw new TypeError('trusted hypothesis trace must be a dense own-data array');
+    }
+    const row = slot.value;
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    const descriptor = Object.getOwnPropertyDescriptor(row, 'engineAssumptions');
+    if (descriptor) assumptions.push({ row, descriptor });
+  }
+  if (assumptions.length === 0) return null;
+  if (assumptions.length !== 1) {
+    throw new TypeError('a hypothesis scenario may carry at most one Engine assumption record');
+  }
+  const { row, descriptor } = assumptions[0];
+  const evidence = Object.getOwnPropertyDescriptor(row, 'evidenceClass');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || !evidence || !Object.prototype.hasOwnProperty.call(evidence, 'value')
+      || evidence.value !== 'simulator_assumption') {
+    throw new TypeError('Engine assumptions require own-data simulator_assumption provenance');
+  }
+  return descriptor.value;
+}
 
- function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
-   if (scenario == null) return null;
-   if ((typeof scenario !== 'object' && typeof scenario !== 'function')
-       || !trustedScenarioAegisOverkillPolicy.has(scenario)) {
-     throw new TypeError('Aegis overkill policy requires an exact scenario issued by the maintained live hypothesis scorer');
-   }
-   return trustedScenarioAegisOverkillPolicy.get(scenario);
- }
+function trustedScenarioEngineAssumptions(scenario, trustedSet, label) {
+  if (scenario == null) return null;
+  if ((typeof scenario !== 'object' && typeof scenario !== 'function')
+      || !trustedSet.has(scenario)) {
+    throw new TypeError(label + ' requires an exact scenario issued by the maintained live hypothesis scorer');
+  }
+  return HypothesisEngineAssumptions.readTrustedHypothesisScenarioEngineAssumptions(scenario);
+}
 
+function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
+  const assumptions = trustedScenarioEngineAssumptions(
+    scenario, trustedConsumerHypothesisScenarios, 'Aegis overkill policy'
+  );
+  return assumptions?.aegisOverkillPolicy ?? null;
+}
+
+function resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(scenario) {
+  const assumptions = trustedScenarioEngineAssumptions(
+    scenario, trustedConsumerHypothesisScenarios, 'Party AP reapplication policy'
+  );
+  return assumptions?.partyApReapplicationPolicy ?? null;
+}
 
 function fail(code, message) {
   const error = new Error(message);
@@ -546,10 +559,12 @@ function buildLiveHypothesisSet({
       hypothesisOnly: true,
       hypothesisTrace: trace
     };
-    trustedBuiltScenarioAegisOverkillPolicy.set(
-      scenario, aegisOverkillPolicyFromTrustedTrace(trace)
+    const frozenScenario = freezeHypothesisGraph(scenario);
+    HypothesisEngineAssumptions.issueTrustedHypothesisScenarioEngineAssumptions(
+      frozenScenario, engineAssumptionsFromTrustedTrace(trace)
     );
-    scenarios.push(freezeHypothesisGraph(scenario));
+    trustedBuiltHypothesisScenarios.add(frozenScenario);
+    scenarios.push(frozenScenario);
   }
   function visit(index) {
     if (index === groups.length) {
@@ -837,7 +852,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   let anyUnresolvedOutcome = false;
 
   for (const [worldIndex, scenario] of hypothesisSet.scenarios.entries()) {
-    if (!trustedBuiltScenarioAegisOverkillPolicy.has(scenario)) {
+    if (!trustedBuiltHypothesisScenarios.has(scenario)) {
       const error = new TypeError('every hypothesis scenario must be the exact immutable object emitted by buildLiveHypothesisSet');
       error.code = 'LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED';
       throw error;
@@ -848,10 +863,12 @@ function scoreLiveCandidatesAcrossHypotheses({
       hypothesisTrace: clone(scenario.hypothesisTrace || []),
       hypothesisOnly: true
     });
-    trustedScenarioAegisOverkillPolicy.set(
-      scenarioForConsumer,
-      trustedBuiltScenarioAegisOverkillPolicy.get(scenario)
+    const builtAssumptions = HypothesisEngineAssumptions
+      .readTrustedHypothesisScenarioEngineAssumptions(scenario);
+    HypothesisEngineAssumptions.issueTrustedHypothesisScenarioEngineAssumptions(
+      scenarioForConsumer, builtAssumptions
     );
+    trustedConsumerHypothesisScenarios.add(scenarioForConsumer);
     if (stableJson(identity) !== stableJson(baselineIdentity)) {
       fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
         'live hypothesis worlds cannot change actor identity, side or roster position');
