@@ -749,6 +749,61 @@ function noMutationResolver({ state }) {
   }
 }
 
+// A resourceTransition descriptor trap may poison the shared Array
+// iterator before Advanced Resource captures its fixed operand list. The
+// canonical snapshot must still preserve every own-data gain operand.
+{
+  const roster = makeRoster();
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let poisoned = false;
+  let resolverCalls = 0;
+  let observedGain = null;
+  const raw = { gain: 3, max: 100, consumeAtMax: false, gainOnlyIfAlive: true };
+  const resourceTransition = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'formula' && !poisoned) {
+        poisoned = true;
+        Array.prototype[Symbol.iterator] = function () {
+          if (this.length === 4 && this[0] === 'gain') {
+            return { next: () => ({ done: true }) };
+          }
+          return originalIterator.call(this);
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const supplied = action();
+  supplied.resourceTransition = resourceTransition;
+  const resolver = ({ state, action: detachedAction }) => {
+    Array.prototype[Symbol.iterator] = originalIterator;
+    resolverCalls += 1;
+    observedGain = detachedAction.resourceTransition.gain;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let failure = null;
+  let result = null;
+  try {
+    result = transitionWith(resolver)(roster, supplied, {
+      rng: new RandomStream(756), eventKey: 'native-resource-snapshot-poisoned-array-iterator'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(poisoned, true,
+    'the resourceTransition descriptor trap must poison the iterator before operand snapshotting');
+  assert.equal(failure, null,
+    'the canonical resource snapshot must use indexed traversal after the descriptor trap');
+  assert.equal(resolverCalls, 1);
+  assert.equal(observedGain, 3,
+    'the Native action snapshot must preserve the descriptor-backed resource gain');
+  assert.equal(result.afterState.find(unit => unit.id === 'token-ledger-owner').tokens, 9);
+  assert.equal(roster[0].tokens, 10);
+}
+
 // A valid Proxy-backed resourceTransition must be normalized from its own
 // descriptors. Its ordinary [[Get]] trap must never participate in cloning.
 {
