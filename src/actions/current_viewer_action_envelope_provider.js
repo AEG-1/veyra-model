@@ -199,8 +199,48 @@ function hasOwnTypedDataValue(unit, field, expectedType, expectedValue) {
     && Object.is(descriptor.value, expectedValue);
 }
 
+function hasCompleteEmptyPartyArmorPenSourceState(unit) {
+  // Simulator-owned combatants have no sourceFieldStates ledger; their
+  // initialized neutral Party AP fields are valid model state. R244 current-
+  // viewer combatants always carry a source ledger. In that case, constructor
+  // defaults must not masquerade as observations: every component of the
+  // Party AP tuple must have an explicit same-response empty-state marker.
+  let sourceDescriptor;
+  try {
+    sourceDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (!sourceDescriptor) return true;
+  if (!Object.prototype.hasOwnProperty.call(sourceDescriptor, 'value')
+      || sourceDescriptor.enumerable !== true
+      || !sourceDescriptor.value || typeof sourceDescriptor.value !== 'object'
+      || Array.isArray(sourceDescriptor.value)) return false;
+
+  const sourceStates = sourceDescriptor.value;
+  const expectedStates = {
+    partyArmorPenTurns: 'number_zero',
+    partyArmorPenBuff: 'number_zero',
+    partyArmorPenApplierId: 'null',
+    partyArmorPenSkipNextOwnerEnd: 'boolean_false'
+  };
+  return Object.entries(expectedStates).every(([field, expected]) => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(sourceStates, field);
+    } catch (_reflectionError) {
+      return false;
+    }
+    return !!descriptor
+      && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      && descriptor.enumerable === true
+      && descriptor.value === expected;
+  });
+}
+
 function hasExplicitEmptyPartyArmorPenState(unit) {
-  return hasOwnTypedDataValue(unit, 'partyArmorPenTurns', 'number', 0)
+  return hasCompleteEmptyPartyArmorPenSourceState(unit)
+    && hasOwnTypedDataValue(unit, 'partyArmorPenTurns', 'number', 0)
     && hasOwnTypedDataValue(unit, 'partyArmorPenBuff', 'number', 0)
     && hasOwnTypedDataValue(unit, 'partyArmorPenApplierId', 'object', null)
     && hasOwnTypedDataValue(unit, 'partyArmorPenSkipNextOwnerEnd', 'boolean', false);
