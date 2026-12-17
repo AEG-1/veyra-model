@@ -5,6 +5,16 @@ on:
     branches: [main]
     paths:
       - scripts/run_stage_d_training.js
+      - scripts/run_stage_d_training_r557_v4.js
+      - scripts/run_stage_d_model_selection.js
+      - scripts/run_stage_d_model_selection_r557_v4.js
+      - scripts/audit_model_selection_readiness.js
+      - tests/plan07-stage-d-r557-v4-*.cjs
+      - tests/plan07-model-selection-readiness-r494.cjs
+      - tests/plan07-stage-d-calibration-runner-r557-v4.cjs
+      - scripts/run_stage_d_calibration_r557_v4.js
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
+      - docs/PLAN07_STAGE_D_R557_V4_PREREGISTRATION.md
       - src/actions/**
       - src/entry/**
       - build/module-registry.json
@@ -32,6 +42,7 @@ on:
       - training/wpr/**
       - training/opponents/**
       - data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
       - data/skill_book.json
       - data/skill_riders.json
       - data/nonultimate_*readiness_rules*.json
@@ -40,6 +51,7 @@ on:
       - runtime/**
       - PLAN.md
       - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
+      - docs/PLAN07_STAGE_D_R557_V4_PREREGISTRATION.md
       - package.json
       - package-lock.json
       - .github/workflows/plan07-stage-d-training.yml
@@ -47,6 +59,16 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - scripts/run_stage_d_training.js
+      - scripts/run_stage_d_training_r557_v4.js
+      - scripts/run_stage_d_model_selection.js
+      - scripts/run_stage_d_model_selection_r557_v4.js
+      - scripts/audit_model_selection_readiness.js
+      - tests/plan07-stage-d-r557-v4-*.cjs
+      - tests/plan07-model-selection-readiness-r494.cjs
+      - tests/plan07-stage-d-calibration-runner-r557-v4.cjs
+      - scripts/run_stage_d_calibration_r557_v4.js
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
+      - docs/PLAN07_STAGE_D_R557_V4_PREREGISTRATION.md
       - src/actions/**
       - src/entry/**
       - build/module-registry.json
@@ -75,6 +97,7 @@ on:
       - training/wpr/**
       - training/opponents/**
       - data/plan07_simulator_root_seed_manifest_r557_v3.json
+      - data/plan07_simulator_root_seed_manifest_r557_v4.json
       - data/skill_book.json
       - data/skill_riders.json
       - data/nonultimate_*readiness_rules*.json
@@ -83,6 +106,7 @@ on:
       - runtime/**
       - PLAN.md
       - docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md
+      - docs/PLAN07_STAGE_D_R557_V4_PREREGISTRATION.md
       - package.json
       - package-lock.json
       - .github/workflows/plan07-stage-d-training.yml
@@ -144,23 +168,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run test:training-evaluation
-      - name: Generate exact v3 training preregistration (does not create roots)
+      - name: Generate exact R557.4 training preregistration (does not create roots)
+        if: ${{ github.event_name == 'pull_request' }}
         env:
-          PREREG_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-preregistration.json
+          PREREG_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v4-training-preregistration.json
         run: |
-          node scripts/run_stage_d_training.js --write-lock "$PREREG_LOCK_PATH"
+          node scripts/run_stage_d_training_r557_v4.js --write-lock "$PREREG_LOCK_PATH"
           node -e "
             const fs = require('node:fs');
             const lock = JSON.parse(fs.readFileSync(process.env.PREREG_LOCK_PATH, 'utf8'));
             if (lock.status !== 'preregistered'
                 || lock.frozenScope !== 'training_only_development'
-                || lock.r557.rootGeneratorVersion !== 'r557.3'
+                || lock.r557.rootGeneratorVersion !== 'r557.4'
+                || lock.r557.trainingRootCount !== 20
+                || lock.r557.trainingSeedIds.length !== 20
+                || lock.cells.length !== 6
                 || lock.dataAccess.training !== true
                 || lock.dataAccess.modelSelection !== false
                 || lock.dataAccess.calibration !== false
                 || lock.dataAccess.finalTest !== false
                 || lock.dataAccess.productionSubmission !== false) {
-              throw new Error('training preregistration is not bound to the exact source/protocol identity');
+              throw new Error('R557.4 preregistration is not bound to the exact source identity and training-only scope');
             }
             process.stdout.write(JSON.stringify({
               status: lock.status,
@@ -175,21 +203,24 @@ jobs:
             }, null, 2) + '\\n');
           "
       - name: Retain the generated training preregistration identity
+        if: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-plan07-r557-v3-training-preregistration-${{ github.sha }}
-          path: ${{ runner.temp }}/plan07-r557-v3-training-preregistration.json
+          name: veyra-plan07-r557-v4-training-preregistration-${{ github.sha }}
+          path: ${{ runner.temp }}/plan07-r557-v4-training-preregistration.json
           if-no-files-found: error
           retention-days: 30
 
-  # R557.3 is retired: its one-shot development/training namespace has been consumed.
-  # Keep this legacy runner permanently disabled; R557.4 replaces it through PR #1260.
   training-root-development:
-    name: R557.3 development training (retired; permanently disabled)
-    if: ${{ false }}
+    name: R557.4 training-only development fit
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: [training-evaluation-validation]
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -209,25 +240,29 @@ jobs:
         run: npm run build:refresh
       - name: Verify registered source and deterministic headless build
         run: npm run build:verify
-      - name: Generate the exact training preregistration from current source
-        run: node scripts/run_stage_d_training.js --write-lock "$RUNNER_TEMP/plan07-r557-v3-training-lock.json"
-      - name: Verify preregistration; use accepted R509 scope if available, otherwise keep action outputs diagnostic
+      - name: Generate the exact R557.4 training preregistration from current source
+        run: node scripts/run_stage_d_training_r557_v4.js --write-lock "$RUNNER_TEMP/plan07-r557-v4-training-lock.json"
+      - name: Verify R557.4 preregistration; later splits remain inaccessible
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/run_stage_d_training.js --verify-preregistration --lock-path "$RUNNER_TEMP/plan07-r557-v3-training-lock.json"
-      - name: Run the training partition only
+        run: node scripts/run_stage_d_training_r557_v4.js --verify-preregistration --lock-path "$RUNNER_TEMP/plan07-r557-v4-training-lock.json"
+      - name: Execute the R557.4 training partition only
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p training/generated-training-data
-          node scripts/run_stage_d_training.js \
-            --lock-path "$RUNNER_TEMP/plan07-r557-v3-training-lock.json" \
-            --output training/generated-training-data/plan07-r557-v3-training-run.json
-      - name: Upload immutable training development receipt and model artifacts
+          node scripts/run_stage_d_training_r557_v4.js --execute-training \
+            --lock-path "$RUNNER_TEMP/plan07-r557-v4-training-lock.json" \
+            --output training/generated-training-data/plan07-r557-v4-training-run.json
+      - name: Attest the completed R557.4 training receipt
+        uses: actions/attest@v4
+        with:
+          subject-path: training/generated-training-data/plan07-r557-v4-training-run.json
+      - name: Upload immutable R557.4 training development receipt and model artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-plan07-r557-v3-training-${{ github.sha }}
-          path: training/generated-training-data/plan07-r557-v3-training-run.json
+          name: veyra-plan07-r557-v4-training-${{ github.sha }}
+          path: training/generated-training-data/plan07-r557-v4-training-run.json
           if-no-files-found: ignore
           retention-days: 90
