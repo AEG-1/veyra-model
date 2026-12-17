@@ -206,6 +206,39 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   });
   assert.equal(validate(candidateRow), true,
     'a source/provider-bound fully excluded absent world passes R250 revalidation');
+
+  const originalIncludesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+  let poisonedIntrinsicCalls = 0;
+  let poisonedPathResult = false;
+  try {
+    Object.defineProperty(Array.prototype, 'includes', {
+      ...originalIncludesDescriptor,
+      value() {
+        poisonedIntrinsicCalls += 1;
+        throw new Error('R250 receipt validation must not use ambient Array.includes');
+      }
+    });
+    Object.defineProperty(Number, 'isSafeInteger', {
+      ...originalSafeIntegerDescriptor,
+      value() {
+        poisonedIntrinsicCalls += 1;
+        throw new Error('R250 receipt validation must not use ambient Number.isSafeInteger');
+      }
+    });
+    poisonedPathResult = validate(candidateRow);
+  } finally {
+    Object.defineProperty(Array.prototype, 'includes', originalIncludesDescriptor);
+    Object.defineProperty(Number, 'isSafeInteger', originalSafeIntegerDescriptor);
+  }
+  assert.equal(poisonedPathResult, true,
+    'the captured R250 validation primitives still accept a valid source/provider-bound receipt');
+  assert.equal(poisonedIntrinsicCalls, 0,
+    'the R250 absent-world guard never dispatches through caller-poisoned Array/Number predicates');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
+    originalIncludesDescriptor, 'the exact Array.includes descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    originalSafeIntegerDescriptor, 'the exact Number.isSafeInteger descriptor is restored');
   assert.equal(validate({
     ...candidateRow,
     availabilityByWorld: [{
