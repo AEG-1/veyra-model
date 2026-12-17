@@ -18,10 +18,11 @@ const stageDValidationJob = stageDWorkflow.split('  training-evaluation-validati
   ?.split('\n  # R557.3 is retired:')[0] || '';
 const expectedValidationCondition = 'if: $' + '{{ github.event_name == \'push\' || (github.event_name == \'pull_request\' && !github.event.pull_request.draft) }}';
 
-const pullRequestTrigger = stageDWorkflow.split('  pull_request:\\n')[1]
-  ?.split('\\n\\npermissions:')[0] || '';
+const pullRequestTrigger = stageDWorkflow.split('  pull_request:\n')[1]
+  ?.split('\n\npermissions:')[0] || '';
 assert.ok(pullRequestTrigger.includes('types: [opened, synchronize, reopened, ready_for_review]'),
-  'marking a Draft PR ready for review must trigger the full Stage-D matrix');assert.ok(stageDValidationJob.includes(expectedValidationCondition),
+  'marking a Draft PR ready for review must trigger the full Stage-D matrix');
+assert.ok(stageDValidationJob.includes(expectedValidationCondition),
   'the full Stage-D matrix must run on main and review-ready PRs, not every intermediate Draft push');
 const apiPath = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
 assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
