@@ -6,6 +6,10 @@
 // strip transaction may proceed only when exactly one positive source can be
 // identified (including the unclassified aggregate remainder).
 const SHIELD_EPSILON = 1e-9;
+// Shield inspection can run after caller-owned Proxy descriptor traps. Capture
+// the intrinsic reducer before those traps so generic remainder projection
+// does not resolve a replaced Math.max dynamically.
+const SHIELD_MATH_MAX = Math.max;
 
 function numericAmount(value, field, unitId) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
@@ -178,7 +182,7 @@ function inspectShieldLedger(unit) {
     error.layers = layers.map(({ key, remaining }) => ({ key, remaining }));
     throw error;
   }
-  const genericRemaining = Math.max(0, aggregate - trackedTotal);
+  const genericRemaining = SHIELD_MATH_MAX(0, aggregate - trackedTotal);
   return {
     unitId: unit.id == null ? null : String(unit.id),
     aggregate,
