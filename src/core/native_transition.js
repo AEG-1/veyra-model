@@ -109,12 +109,16 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   const requiredStatFields = role === 'defender'
     ? REQUIRED_NATIVE_DEFENDER_STAT_FIELDS
     : REQUIRED_NATIVE_ATTACKER_STAT_FIELDS;
-  const missing = requiredStatFields.filter(key =>
-    !nativeSnapshotHasOwn(unit, key)
-    || typeof unit[key] !== 'number'
-    || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit[key])
-    || unit[key] < 0
-  );
+  const missing = [];
+  for (let index = 0; index < requiredStatFields.length; index += 1) {
+    const key = requiredStatFields[index];
+    if (!nativeSnapshotHasOwn(unit, key)
+        || typeof unit[key] !== 'number'
+        || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit[key])
+        || unit[key] < 0) {
+      nativeSnapshotAppendArrayValue(missing, key);
+    }
+  }
   if (missing.length) {
     const error = new Error(`${label} missing explicit nonnegative combat stat channels: ${missing.join(', ')}`);
     error.code = 'STRATEGY_COMBAT_INPUT_MISSING';
@@ -386,9 +390,16 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     error.code = 'STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH';
     throw error;
   }
-  const recipients = state.filter(unit => String(unit.side) === String(actor.side)
-    && unit.alive === true && Number(unit.hp) > 0);
-  if (!recipients.some(unit => String(unit.id) === String(actor.id))) {
+  const recipients = [];
+  let casterIsLivingRecipient = false;
+  for (let index = 0; index < state.length; index += 1) {
+    const unit = state[index];
+    if (String(unit.side) === String(actor.side) && unit.alive === true && Number(unit.hp) > 0) {
+      nativeSnapshotAppendArrayValue(recipients, unit);
+      if (String(unit.id) === String(actor.id)) casterIsLivingRecipient = true;
+    }
+  }
+  if (!casterIsLivingRecipient) {
     const error = new Error('Sanctified Breach caster must be among the living party recipients');
     error.code = 'STRATEGY_SANCTIFIED_BREACH_CASTER_NOT_LIVING';
     throw error;
@@ -409,10 +420,17 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
   return {
     afterState: state,
     uncertainty: [],
-    mutations: applied.targets.map(unitId => ({ unitId, fields: [
-      'armorPenBuff', 'partyArmorPenBuff', 'partyArmorPenTurns',
-      'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd'
-    ] })),
+    mutations: (() => {
+      const mutations = [];
+      for (let index = 0; index < applied.targets.length; index += 1) {
+        nativeSnapshotAppendArrayValue(mutations, {
+          unitId: applied.targets[index],
+          fields: ['armorPenBuff', 'partyArmorPenBuff', 'partyArmorPenTurns',
+            'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd']
+        });
+      }
+      return mutations;
+    })(),
     supportEffect: {
       effect: 'party_armor_penetration',
       skill: 'Sanctified Breach',
