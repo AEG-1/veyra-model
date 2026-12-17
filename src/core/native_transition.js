@@ -20,14 +20,16 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
 const { getSkill, skillBook, classesForSkill } = __require("src/core/skill_rules.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
-// Capture WeakSet operations before any caller-owned Proxy can run reflection
-// traps. Native action snapshots use these captured intrinsics throughout the
-// recursive descriptor walk, so a nested trap cannot replace the active-set
-// operations between cycle detection, insertion and cleanup.
+// Capture the WeakSet constructor, operations and Reflect.apply before
+// any caller-owned Proxy can run reflection traps. Native action snapshots use
+// these intrinsics throughout the recursive descriptor walk, so a nested trap
+// cannot replace the active-set type or its methods between cycle detection,
+// insertion and cleanup.
+const NATIVE_SNAPSHOT_WEAKSET = WeakSet;
 const NATIVE_SNAPSHOT_REFLECT_APPLY = Reflect.apply;
-const NATIVE_SNAPSHOT_WEAKSET_HAS = WeakSet.prototype.has;
-const NATIVE_SNAPSHOT_WEAKSET_ADD = WeakSet.prototype.add;
-const NATIVE_SNAPSHOT_WEAKSET_DELETE = WeakSet.prototype.delete;
+const NATIVE_SNAPSHOT_WEAKSET_HAS = NATIVE_SNAPSHOT_WEAKSET.prototype.has;
+const NATIVE_SNAPSHOT_WEAKSET_ADD = NATIVE_SNAPSHOT_WEAKSET.prototype.add;
+const NATIVE_SNAPSHOT_WEAKSET_DELETE = NATIVE_SNAPSHOT_WEAKSET.prototype.delete;
 
 
 const REQUIRED_NATIVE_STAT_FIELDS = Object.freeze([
@@ -1322,7 +1324,7 @@ const NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS = 65536;
  * modifier and proc metadata are ordinary data records, not class instances.
  */
 function snapshotNativeActionValue(value, field, context = null, depth = 0) {
-  const state = context || { active: new WeakSet(), nodes: 0, stringUnits: 0 };
+  const state = context || { active: new NATIVE_SNAPSHOT_WEAKSET(), nodes: 0, stringUnits: 0 };
   const type = typeof value;
   if (type === 'string') {
     if (value.length > NATIVE_ACTION_SNAPSHOT_MAX_STRING_LENGTH) {
@@ -1498,7 +1500,7 @@ function snapshotNativeActionData(action) {
   }
 
   const nestedSnapshotState = {
-    active: new WeakSet(),
+    active: new NATIVE_SNAPSHOT_WEAKSET(),
     nodes: 1,
     stringUnits: 0
   };
@@ -1758,7 +1760,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // Match the attack resolver's source-action clock at the post-action
       // boundary. Restrict it to pre-existing rows so an effect granted by
       // this non-attack action is not consumed by its own casting action.
-      const eligibleEffectRows = new WeakSet();
+      const eligibleEffectRows = new NATIVE_SNAPSHOT_WEAKSET();
       for (const [unitId, snapshots] of preActionTimedEffectSnapshots) {
         const unit = output.afterState.find(row => String(row.id) === unitId);
         const effectsField = unit ? Object.getOwnPropertyDescriptor(unit, 'effects') : null;
