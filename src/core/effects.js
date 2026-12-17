@@ -5120,7 +5120,8 @@ function assertShieldDamageResolvable(unit) {
     error.shieldSources = active.map(layer => ({ key: layer.key, remaining: layer.remaining }));
     error.aggregateShield = ledger.aggregate;
     // Preserve the historical diagnostic fields consumed by existing audits.
-    for (const layer of active) {
+    for (let layerIndex = 0; layerIndex < active.length; layerIndex += 1) {
+      const layer = active[layerIndex];
       if (layer.key === 'oathshield') error.oathShieldRemaining = layer.remaining;
       else if (layer.key === 'mana_shield') error.manaShieldRemaining = layer.remaining;
       else if (layer.key === 'divine_barrier') error.divineBarrierRemaining = layer.remaining;
