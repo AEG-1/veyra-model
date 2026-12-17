@@ -9,7 +9,8 @@ const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } =
 // skills are the only skill knowledge included for the acting unit.
 
 const PUBLIC_UNIT_FIELDS = Object.freeze([
-  'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'tokens', 'tokensMax', 'resource',
+  'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+  'tokens', 'tokensMax', 'resource',
   'resourceMax', 'damageDealt', 'chaosMarks', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending', 'stunTurns',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
@@ -100,6 +101,8 @@ function safeScalar(value) {
 }
 
 const ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES = Object.freeze({
+  reviveShieldAmount: 'nonnegative_finite_number',
+  reviveShieldTurns: 'nonnegative_safe_integer',
   chaosMarks: 'nonnegative_safe_integer',
   stunTurns: 'nonnegative_safe_integer',
   burnTurns: 'nonnegative_safe_integer',
@@ -200,6 +203,12 @@ function actorObservableInheritedFieldState(unit, field) {
 
 function actorObservableMechanicKnownness(field, value) {
   const valueType = ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES[field];
+  if (valueType === 'nonnegative_finite_number') {
+    if (typeof value !== 'number') return 'malformed_type';
+    if (!Number.isFinite(value)) return 'non_finite_number';
+    if (value < 0) return 'number_negative';
+    return value === 0 ? 'number_zero' : 'number_positive';
+  }
   if (valueType === 'nullable_taunt_source') {
     if (value === null) return 'null';
     if (typeof value === 'string' && Object.hasOwn(ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES, value)) {
