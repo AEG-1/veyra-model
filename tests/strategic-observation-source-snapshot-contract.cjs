@@ -721,4 +721,96 @@ function observeProviderSkills(skills) {
     'the original inherited index descriptor is restored');
 }
 
+// Caller Proxy traps may replace reflection globals after their trap starts.
+// Captured intrinsics must detect the mutation and reject the row before a
+// forged or suppressed public mechanic descriptor can enter the snapshot.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalReflectOwnKeys = Reflect.ownKeys;
+  const originalReflectOwnKeysDescriptor =
+    originalGetOwnPropertyDescriptor(Reflect, 'ownKeys');
+  const originalObjectGetOwnPropertyDescriptorDescriptor =
+    originalGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  let getterCalls = 0;
+
+  function poisonReflectionGlobals() {
+    originalDefineProperty(Reflect, 'ownKeys', {
+      ...originalReflectOwnKeysDescriptor,
+      value() { return ['chaosMarks']; }
+    });
+    originalDefineProperty(Object, 'getOwnPropertyDescriptor', {
+      ...originalObjectGetOwnPropertyDescriptorDescriptor,
+      value() {
+        return {
+          configurable: true, enumerable: true, writable: true, value: 999
+        };
+      }
+    });
+  }
+
+  function restoreReflectionGlobals() {
+    originalDefineProperty(Reflect, 'ownKeys', originalReflectOwnKeysDescriptor);
+    originalDefineProperty(
+      Object, 'getOwnPropertyDescriptor',
+      originalObjectGetOwnPropertyDescriptorDescriptor
+    );
+  }
+
+  const baseline = makeRoster();
+  baseline[1].chaosMarks = 0;
+  assert.equal(snapshotActorObservablePublicRoster(baseline)[1].chaosMarks, 0);
+
+  for (const trapKind of ['ownKeys', 'getOwnPropertyDescriptor']) {
+    const target = makeRoster()[1];
+    target.chaosMarks = 0;
+    Object.defineProperty(target, 'hp', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return 10;
+      }
+    });
+    const hostile = new Proxy(target, trapKind === 'ownKeys' ? {
+      ownKeys(raw) {
+        const keys = originalReflectOwnKeys(raw);
+        poisonReflectionGlobals();
+        return keys;
+      }
+    } : {
+      getOwnPropertyDescriptor(raw, key) {
+        const descriptor = originalGetOwnPropertyDescriptor(raw, key);
+        if (key === 'chaosMarks') {
+          poisonReflectionGlobals();
+          return { ...descriptor, value: 999 };
+        }
+        return descriptor;
+      }
+    });
+
+    try {
+      assert.throws(
+        () => snapshotActorObservablePublicRoster([makeRoster()[0], hostile]),
+        /could not be descriptor-snapshotted/,
+        trapKind + ' trap must not forge or suppress public values'
+      );
+    } finally {
+      restoreReflectionGlobals();
+    }
+
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Reflect, 'ownKeys'),
+      originalReflectOwnKeysDescriptor,
+      'Reflect.ownKeys descriptor must be restored exactly'
+    );
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
+      originalObjectGetOwnPropertyDescriptorDescriptor,
+      'Object.getOwnPropertyDescriptor descriptor must be restored exactly'
+    );
+  }
+  assert.equal(getterCalls, 0, 'hostile snapshots must not execute caller getters');
+}
+
 console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');
