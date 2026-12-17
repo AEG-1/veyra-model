@@ -337,18 +337,19 @@ function validateWorldCellCandidateRows(cell, candidateCount) {
 }
 
 function normalizeWorldInventoryContract(value, label = 'worldInventory') {
-  exactKeys(value, value?.complete === true
-    ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256']
-    : ['complete'], label);
-  if (typeof value.complete !== 'boolean') {
+  const inventory = ownDataRecord(value, label);
+  if (typeof inventory.complete !== 'boolean') {
     throw new TypeError(label + '.complete must be explicit');
   }
-  if (!value.complete) return { complete: false };
+  exactKeys(inventory, inventory.complete
+    ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256']
+    : ['complete'], label);
+  if (!inventory.complete) return { complete: false };
   return {
     complete: true,
-    completenessEvidenceRef: requiredText(value.completenessEvidenceRef,
+    completenessEvidenceRef: requiredText(inventory.completenessEvidenceRef,
       label + '.completenessEvidenceRef'),
-    completenessEvidenceSha256: requiredDigest(value.completenessEvidenceSha256,
+    completenessEvidenceSha256: requiredDigest(inventory.completenessEvidenceSha256,
       label + '.completenessEvidenceSha256')
   };
 }
