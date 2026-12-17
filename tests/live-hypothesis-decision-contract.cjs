@@ -155,7 +155,9 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
 
   for (const lifeState of [
     { alive: false, hp: 0 },
-    { alive: false, hp: 0, sourceFieldStates: { alive: 'boolean_false', hp: 'number_positive' } }
+    { alive: false, hp: 0, sourceFieldStates: { alive: 'boolean_false', hp: 'number_positive' } },
+    { alive: false, hp: 0, sourceFieldStates: { alive: 'nonempty_string', hp: 'number_zero' } },
+    { alive: false, hp: 0, sourceFieldStates: { alive: 'boolean_false', hp: 'boolean_false' } }
   ]) {
     const unverifiedDeadApplierBaseline = structuredClone(sealBaseline);
     Object.assign(unverifiedDeadApplierBaseline.find(unit => unit.id === 'enemy'), lifeState);
