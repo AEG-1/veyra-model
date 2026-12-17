@@ -2301,4 +2301,68 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   }
 }
 
+
+// Exercise the Engine-owned Aegis graph clone directly. Both the participant
+// roster and its nested Aegis ledger contain Array index zero; cloning must
+// define those own slots without consulting the page's inherited setter.
+{
+  const protector = effects.makeCombatant({
+    id: 'aegis-clone-protector', side: 'ally', class: 'Cleric',
+    hp: 900, maxHP: 1000, tokens: 10, tokensMax: 40,
+    resource: 0, resourceMax: 100, advancedResourceName: 'Grace'
+  });
+  const recipient = effects.makeCombatant({
+    id: 'aegis-clone-recipient', side: 'ally', class: 'Warrior',
+    hp: 700, maxHP: 1000, tokens: 10, tokensMax: 40,
+    resource: 0, resourceMax: 100, advancedResourceName: 'Rage',
+    nestedCloneProbe: [{ values: ['alpha', 'beta'] }]
+  });
+  effects.applyAegisProtection(recipient, protector);
+  const source = [protector, recipient];
+  const sourceLedger = recipient.aegisProtections;
+  const sourceLink = sourceLedger[0];
+  const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let setterCalls = 0;
+  let cloned = null;
+  let failure = null;
+
+  try {
+    Object.defineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      get() { return undefined; },
+      set() { setterCalls += 1; }
+    });
+    cloned = effects.cloneAegisEngineOwnedCombatants(source);
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
+    else delete Array.prototype[0];
+  }
+
+  assert.equal(failure, null,
+    'the direct Aegis Engine graph clone must survive a hostile inherited index setter');
+  assert.equal(setterCalls, 0,
+    'the outer participant array and nested Aegis ledger must use own-data index creation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
+    'the direct clone regression restores the exact original numeric-index descriptor');
+  assert.equal(Array.isArray(cloned), true);
+  assert.equal(cloned.length, 2);
+  assert.notEqual(cloned, source, 'the Engine owns a detached participant roster');
+  assert.notEqual(cloned[0], protector, 'the protector record is detached');
+  assert.notEqual(cloned[1], recipient, 'the recipient record is detached');
+  assert.notEqual(cloned[1].aegisProtections, sourceLedger,
+    'the nested Aegis ledger is detached from the caller graph');
+  assert.notEqual(cloned[1].aegisProtections[0], sourceLink,
+    'the nested Aegis link record is detached from the caller graph');
+  assert.equal(cloned[1].aegisProtections.length, 1);
+  assert.equal(cloned[1].aegisProtections[0].protectorId, protector.id);
+  assert.equal(cloned[1].aegisProtections[0].actionsRemaining, 1);
+  assert.deepEqual(cloned[1].nestedCloneProbe, [{ values: ['alpha', 'beta'] }],
+    'ordinary nested record/array values retain their shape and order');
+  assert.doesNotThrow(() => effects.validateAegisProtectionState(cloned[1]),
+    'the cloned recipient carries a valid Engine-owned Aegis ledger');
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
