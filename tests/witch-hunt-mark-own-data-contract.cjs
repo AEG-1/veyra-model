@@ -271,7 +271,7 @@ function makeTarget(id, overrides = {}) {
   });
 
   assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, later]), error =>
-    error.code === 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+    error.code === 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID'
       && error.field === 'shield' && error.reason === 'write_failure');
   assert.deepEqual(Object.getOwnPropertyDescriptor(firstRaw, 'witchMarks'), beforeFirstMarks);
   assert.deepEqual(Object.getOwnPropertyDescriptor(firstRaw, 'hp'), beforeFirstHP);
