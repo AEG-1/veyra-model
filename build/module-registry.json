@@ -424,8 +424,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 173333,
-      "sha256": "f10d2839f27b81903b1d97b60aa871ea9e70180d40b49038c763a6ca75b4aa48"
+      "bytes": 175879,
+      "sha256": "17251450d8b507cfeb4a54acaa1fcdde38ff25933169135eec43cae5b34c5041"
     },
     {
       "id": "src/strategy/opponent_runtime_state_belief.js",
@@ -445,8 +445,8 @@
       "id": "src/strategy/strategic_counterfactual_runner.js",
       "oldId": "src/strategy/strategic_counterfactual_runner_research173.js",
       "type": "js",
-      "bytes": 229332,
-      "sha256": "f79102aa43689f8202701a3727e4be2f0ba51472b7601bac4aafe1b85d32b441"
+      "bytes": 229984,
+      "sha256": "8cf0dff9b41abe58475c4f96f3655e6b5119fca946d55e6eda4c1972f39447f1"
     },
     {
       "id": "src/strategy/strategic_hypothesis_policy_consumer.js",
@@ -557,8 +557,8 @@
       "id": "training/opponents/game_ai_behavior_policy_r376.js",
       "oldId": "src/game_ai_behavior_policy_r376.js",
       "type": "js",
-      "bytes": 68801,
-      "sha256": "0c2b06f49b2e533e2c45c60477213c1c918fce2d949a56d19b109803f3b07b6c"
+      "bytes": 86030,
+      "sha256": "df3c0cd31fccec31103a878dec9798055e5d722fc3e716ce304a602bbdbb799f"
     },
     {
       "id": "training/pipeline/engine_learning_pipeline.js",
