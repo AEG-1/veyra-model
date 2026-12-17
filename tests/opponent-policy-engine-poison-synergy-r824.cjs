@@ -321,6 +321,19 @@ assert.throws(() => GameAI.createR384PoisonSynergyPolicyDescriptor({
   configuration: { poisonedTargetSynergyPreference: false }
 }), error => error?.code === 'R384_POISON_SYNERGY_CONFIGURATION_INVALID');
 
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r376-unversioned-poison-synergy',
+  configuration: { poisonedTargetSynergyPreference: true }
+}), error => error?.code === 'R384_POLICY_VERSION_MISMATCH',
+'the generic R376 factory must not enable R384 behavior under an R376/default version');
+
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r384-version-disabled',
+  version: GameAI.R384_POISON_SYNERGY_POLICY_VERSION,
+  configuration: { poisonedTargetSynergyPreference: false }
+}), error => error?.code === 'R384_POLICY_VERSION_MISMATCH',
+'the pinned R384 version must not be used with its defining preference disabled');
+
 
 // End-to-end R824 integration: both policies receive the same own root
 // candidate and the same two source-state worlds. The only policy delta is
