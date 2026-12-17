@@ -594,8 +594,41 @@ function actorHasNoActiveTimedEffects(input) {
   return false;
 }
 
+function actorHasKnownLifestealHeadroom(input) {
+  const observation = input?.observation;
+  const actorRef = observation?.perspective?.actorRef;
+  const units = observation?.units;
+  if (typeof actorRef !== 'string' || !Array.isArray(units)) return false;
+  for (let index = 0; index < units.length; index += 1) {
+    const unit = units[index];
+    if (!unit || unit.ref !== actorRef) continue;
+    const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+    if (!publicDescriptor || publicDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(publicDescriptor, 'value')
+        || !isRecord(publicDescriptor.value)) return false;
+    const hpDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'hp');
+    const maxHpDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'maxHP');
+    if (!hpDescriptor || hpDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(hpDescriptor, 'value')
+        || !maxHpDescriptor || maxHpDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(maxHpDescriptor, 'value')) return false;
+    const hp = hpDescriptor.value;
+    const maxHP = maxHpDescriptor.value;
+    if (typeof hp !== 'number' || !Number.isFinite(hp) || hp < 0
+        || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0
+        || hp > maxHP) return false;
+    return hp < maxHP;
+  }
+  return false;
+}
+
 function skillHasPoisonedTargetValue(skillName, input) {
-  if (POISONED_TARGET_ENGINE_SPECIAL_CASE_SKILLS.includes(skillName)) return true;
+  // Final Sentence's Engine Poison bonus is additional lifesteal, so it has
+  // marginal value only when the actor has a source-known HP gap to fill.
+  // Unknown/full health retains the existing target preference.
+  if (POISONED_TARGET_ENGINE_SPECIAL_CASE_SKILLS.includes(skillName)) {
+    return actorHasKnownLifestealHeadroom(input);
+  }
   const riders = getSkill(skillName)?.riders;
   if (!isRecord(riders)) return false;
   for (let index = 0; index < POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS.length; index += 1) {
