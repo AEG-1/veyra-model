@@ -162,14 +162,22 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
 {
   const providerId = 'r250-empty-set-provider';
   const providerConfigSha256 = 'a'.repeat(64);
+  const decisionKey = 'r250-empty-set-decision';
+  const decisionStateSha256 = 'd'.repeat(64);
   const emptySet = {
     status: 'explicit_complete_native_empty_set',
     actorId: 'actor',
+    decisionKey,
+    decisionStateSha256,
     providerId,
     providerConfigSha256,
     runtimeSkillCount: 2,
     dispositionCount: 2,
     excludedSkillNames: ['Slash', 'Power Slash'],
+    excludedSkillDispositions: [
+      { skillName: 'Slash', reasonCode: 'native_explicitly_excluded' },
+      { skillName: 'Power Slash', reasonCode: 'native_explicitly_excluded' }
+    ],
     unresolvedSkillCount: 0
   };
   const absentWorld = {
@@ -196,7 +204,13 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   const selectedAction = {
     skill: { name: 'Slash' },
     legalityEvidence: {
-      runtimeDecisionBinding: { providerId, providerConfigSha256 }
+      runtimeDecisionBinding: {
+        decisionKey,
+        decisionStateSha256,
+        invocation: 1,
+        providerId,
+        providerConfigSha256
+      }
     }
   };
   const validate = (row, action = selectedAction) => actionTransport.hasExplicitNativeEmptyWorldDispositions({
@@ -213,9 +227,18 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
     'a source/provider-bound fully excluded absent world passes R250 revalidation');
 
   const originalIncludesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const originalEveryDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
+  const originalIteratorDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  const originalArrayIsArrayDescriptor = Object.getOwnPropertyDescriptor(Array, 'isArray');
   const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+  const originalFiniteDescriptor = Object.getOwnPropertyDescriptor(Number, 'isFinite');
   let poisonedIntrinsicCalls = 0;
   let poisonedPathResult = false;
+  let poisonedMismatchResult = false;
+  const rejectPoison = () => {
+    poisonedIntrinsicCalls += 1;
+    throw new Error('R250 receipt validation must use captured proof primitives');
+  };
   try {
     Object.defineProperty(Array.prototype, 'includes', {
       ...originalIncludesDescriptor,
@@ -224,18 +247,35 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
         return true;
       }
     });
+    Object.defineProperty(Array.prototype, 'every', {
+      ...originalEveryDescriptor,
+      value: rejectPoison
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...originalIteratorDescriptor,
+      value: rejectPoison
+    });
+    Object.defineProperty(Array, 'isArray', {
+      ...originalArrayIsArrayDescriptor,
+      value: rejectPoison
+    });
     Object.defineProperty(Number, 'isSafeInteger', {
       ...originalSafeIntegerDescriptor,
-      value() {
-        poisonedIntrinsicCalls += 1;
-        throw new Error('R250 receipt validation must not use ambient Number.isSafeInteger');
-      }
+      value: rejectPoison
+    });
+    Object.defineProperty(Number, 'isFinite', {
+      ...originalFiniteDescriptor,
+      value: rejectPoison
     });
     poisonedPathResult = validate(candidateRow);
-    var poisonedMismatchResult = validate(candidateRow, nonExcludedAction);
+    poisonedMismatchResult = validate(candidateRow, nonExcludedAction);
   } finally {
     Object.defineProperty(Array.prototype, 'includes', originalIncludesDescriptor);
+    Object.defineProperty(Array.prototype, 'every', originalEveryDescriptor);
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+    Object.defineProperty(Array, 'isArray', originalArrayIsArrayDescriptor);
     Object.defineProperty(Number, 'isSafeInteger', originalSafeIntegerDescriptor);
+    Object.defineProperty(Number, 'isFinite', originalFiniteDescriptor);
   }
   assert.equal(poisonedPathResult, true,
     'the captured R250 validation primitives still accept a valid source/provider-bound receipt');
@@ -245,8 +285,16 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
     'the R250 absent-world guard never dispatches through caller-poisoned Array/Number predicates');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
     originalIncludesDescriptor, 'the exact Array.includes descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'),
+    originalEveryDescriptor, 'the exact Array.every descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    originalIteratorDescriptor, 'the exact Array iterator descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    originalArrayIsArrayDescriptor, 'the exact Array.isArray descriptor is restored');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
     originalSafeIntegerDescriptor, 'the exact Number.isSafeInteger descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isFinite'),
+    originalFiniteDescriptor, 'the exact Number.isFinite descriptor is restored');
   assert.equal(validate({
     ...candidateRow,
     availabilityByWorld: [{
