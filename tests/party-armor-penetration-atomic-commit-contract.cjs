@@ -488,6 +488,63 @@ function applyPartyGrant(units, options = {}) {
     'the later recipient remains unchanged');
 }
 
+// Recipient identity must also survive traps during rollback verification.
+// A later recipient's descriptor trap changes the earlier ID only after that ID
+// has passed the first rollback sweep; the second full sweep must report the
+// residual identity mutation as rollback failure instead of ordinary write failure.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let laterIdDescriptorReads = 0;
+  let rollbackVerificationStarted = false;
+  let injected = false;
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      // A no-op grant counter forces rollback after the earlier recipient has
+      // been written. The aggregate buff restore marks the start of rollback.
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (accepted && field === 'armorPenBuff'
+          && Object.is(descriptor.value, beforeLater.armorPenBuff.value)) {
+        rollbackVerificationStarted = true;
+      }
+      return accepted;
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'id') {
+        laterIdDescriptorReads += 1;
+        // #1 is the initial ID snapshot, #2 is the first post-write sweep,
+        // #3 is the reverse-rollback precheck, and #4 is the first final
+        // rollback sweep. Mutate after firstRaw.id has passed that sweep.
+        if (rollbackVerificationStarted && laterIdDescriptorReads === 4 && !injected) {
+          injected = true;
+          Reflect.defineProperty(firstRaw, 'id', {
+            ...beforeFirst.id,
+            value: 'tampered-during-rollback-verification'
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([firstRaw, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_ROLLBACK_FAILED'
+      && error.unitId === 'applier'
+      && error.field === 'id'
+      && error.reason === 'final_restore_postcondition_mismatch');
+  assert.equal(injected, true,
+    'the later recipient trap must mutate the earlier ID during the first rollback sweep');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(firstRaw, 'id'),
+    { ...beforeFirst.id, value: 'tampered-during-rollback-verification' },
+    'the residual identity mutation is explicitly surfaced as rollback failure');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the later recipient remains at its exact pre-transaction state');
+}
+
 // Descriptor values are state, not coercion inputs. Reject malformed numeric
 // strings, booleans and objects without invoking user-defined conversion hooks.
 {
