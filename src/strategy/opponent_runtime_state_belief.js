@@ -3540,8 +3540,16 @@ function buildOpponentRuntimeStateBelief({
     configSha256: sha256(CONFIG_DESCRIPTOR),
     sourceSha256: requireDigest(providerSourceSha256, 'providerSourceSha256')
   };
-  const runtimeStateByRef = new Map([controlledActor, ...teammates, ...opponents]
-    .map(actor => [actor.ref, actor]));
+  const runtimeStateByRef = new Map();
+  runtimeStateByRef.set(controlledActor.ref, controlledActor);
+  for (let teammateIndex = 0; teammateIndex < teammates.length; teammateIndex += 1) {
+    const teammate = teammates[teammateIndex];
+    runtimeStateByRef.set(teammate.ref, teammate);
+  }
+  for (let opponentIndex = 0; opponentIndex < opponents.length; opponentIndex += 1) {
+    const opponent = opponents[opponentIndex];
+    runtimeStateByRef.set(opponent.ref, opponent);
+  }
   const evidenceProjection = {
     source: SOURCE,
     matchId: String(matchId),
