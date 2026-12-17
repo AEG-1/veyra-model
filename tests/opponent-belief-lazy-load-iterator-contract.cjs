@@ -691,6 +691,60 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.equal(typeof turnObserver.buildTurnCycleLedgerFromRowsResearch439, 'function');
   assert.equal(typeof turnObserver.createLiveTurnCycleObservationLedgerResearch439, 'function');
 }
+
+{
+  const currentViewerModule = 'src/actions/current_viewer_native_legal_action_provider.js';
+  const currentViewerSource = fs.readFileSync(path.join(ROOT, currentViewerModule), 'utf8');
+  const currentViewerContext = vm.createContext({});
+  const currentViewerFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + currentViewerSource + '\\n})',
+    currentViewerContext,
+    { timeout: 30000 }
+  );
+  const currentViewerFactories = Object.create(null);
+  currentViewerFactories[currentViewerModule] = currentViewerFactory;
+  const currentViewerCache = Object.create(null);
+  const currentViewerDependencies = [
+    'src/actions/native_action_catalog.js',
+    'src/actions/native_availability_evidence_adapter.js',
+    'runtime/adapters/game_client_state_adapter.js',
+    'src/actions/current_viewer_skill_descriptor_metadata.js',
+    'src/actions/current_viewer_target_provider.js',
+    'src/actions/current_viewer_action_envelope_provider.js'
+  ];
+  for (let index = 0; index < currentViewerDependencies.length; index += 1) {
+    currentViewerCache[currentViewerDependencies[index]] = { exports: {} };
+  }
+  currentViewerContext.__VEYRA_TEST_FACTORIES__ = currentViewerFactories;
+  currentViewerContext.__VEYRA_TEST_CACHE__ = currentViewerCache;
+  const currentViewerLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during current-viewer provider lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_CURRENT_VIEWER__ = __require('" + currentViewerModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(currentViewerLoadSource, currentViewerContext, { timeout: 30000 });
+  assert.equal(currentViewerContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual current-viewer legal-action provider must initialize while the page iterator is poisoned');
+  assert.equal(currentViewerContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'the current-viewer provider configuration allowlist must not consume the page Array iterator');
+  const currentViewer = currentViewerContext.__VEYRA_TEST_CURRENT_VIEWER__;
+  assert.ok(currentViewer && typeof currentViewer === 'object');
+  assert.equal(typeof currentViewer.createCurrentViewerNativeLegalActionProvider, 'function');
+}
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
