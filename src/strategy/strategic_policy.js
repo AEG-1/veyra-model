@@ -158,6 +158,11 @@ function readMaterialOwnIdentity(unit, field) {
   return value;
 }
 
+function readMaterialOwnValue(unit, field) {
+  const observed = inspectMaterialOwnField(unit, field);
+  return observed.state === 'value' ? observed.value : undefined;
+}
+
 function readMaterialOwnText(unit, field) {
   const observed = inspectMaterialOwnField(unit, field);
   if (observed.state !== 'value' || typeof observed.value !== 'string' || !observed.value.trim()) {
@@ -1282,42 +1287,82 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
 }
 
 function buildUnitDeltas(beforeRoster, afterRoster) {
-  const afterById = new Map(afterRoster.map(unit => [String(unit.id), unit]));
-  return beforeRoster.map(before => {
-    const after = afterById.get(String(before.id));
+  const beforeSnapshot = snapshotRosterReferences(beforeRoster);
+  const afterSnapshot = snapshotRosterReferences(afterRoster);
+  const deltas = new MATERIAL_STATE_INTRINSICS.arrayConstructor(beforeSnapshot.length);
+
+  const statusSnapshot = unit => {
+    const targetMarks = readMaterialArraySnapshot(unit, 'targetMarks') || [];
+    const effects = readMaterialArraySnapshot(unit, 'effects') || [];
+    const frostfireEffects = readMaterialArraySnapshot(unit, 'frostfireEffects') || [];
+    let frostfireDamageRemaining = 0;
+    for (let index = 0; index < frostfireEffects.length; index += 1) {
+      const remainingDamage = readMaterialOwnNumber(frostfireEffects[index], 'remainingDamage');
+      if (remainingDamage != null) frostfireDamageRemaining += remainingDamage;
+    }
     return {
-      id: before.id,
-      side: before.side,
-      class: resolveCombatClass(before) || before.class || null,
-      hpDelta: after.hp - before.hp,
-      shieldDelta: (after.shield || 0) - (before.shield || 0),
-      resourceDelta: (after.resource || 0) - (before.resource || 0),
-      aliveBefore: before.alive,
-      aliveAfter: after.alive,
-      killed: before.alive && !after.alive,
-      revived: !before.alive && after.alive,
-      statusBefore: {
-        poisonTurns: before.poisonTurns || 0,
-        burnTurns: before.burnTurns || 0,
-        bleedStacks: before.bleedStacks || 0,
-        bleedTurns: before.bleedTurns || 0,
-        stunTurns: before.stunTurns || 0,
-        targetMarks: Array.isArray(before.targetMarks) ? before.targetMarks.length : 0,
-        timedEffects: Array.isArray(before.effects) ? before.effects.length : 0,
-        frostfireDamageRemaining: Array.isArray(before.frostfireEffects) ? before.frostfireEffects.reduce((sum, effect) => sum + (Number(effect.remainingDamage) || 0), 0) : 0
-      },
-      statusAfter: {
-        poisonTurns: after.poisonTurns || 0,
-        burnTurns: after.burnTurns || 0,
-        bleedStacks: after.bleedStacks || 0,
-        bleedTurns: after.bleedTurns || 0,
-        stunTurns: after.stunTurns || 0,
-        targetMarks: Array.isArray(after.targetMarks) ? after.targetMarks.length : 0,
-        timedEffects: Array.isArray(after.effects) ? after.effects.length : 0,
-        frostfireDamageRemaining: Array.isArray(after.frostfireEffects) ? after.frostfireEffects.reduce((sum, effect) => sum + (Number(effect.remainingDamage) || 0), 0) : 0
-      }
+      poisonTurns: readMaterialOwnValue(unit, 'poisonTurns') || 0,
+      burnTurns: readMaterialOwnValue(unit, 'burnTurns') || 0,
+      bleedStacks: readMaterialOwnValue(unit, 'bleedStacks') || 0,
+      bleedTurns: readMaterialOwnValue(unit, 'bleedTurns') || 0,
+      stunTurns: readMaterialOwnValue(unit, 'stunTurns') || 0,
+      targetMarks: targetMarks.length,
+      timedEffects: effects.length,
+      frostfireDamageRemaining
     };
-  });
+  };
+
+  for (let index = 0; index < beforeSnapshot.length; index += 1) {
+    const before = beforeSnapshot[index];
+    const beforeId = readMaterialOwnIdentity(before, 'id');
+    const beforeKey = idKey(beforeId);
+    let after = null;
+    for (let afterIndex = 0; afterIndex < afterSnapshot.length; afterIndex += 1) {
+      const candidate = afterSnapshot[afterIndex];
+      if (idKey(readMaterialOwnIdentity(candidate, 'id')) === beforeKey) {
+        after = candidate;
+        break;
+      }
+    }
+    if (!after) throw new TypeError('post-action state omitted combatant ' + beforeKey);
+
+    const beforeSide = readMaterialOwnIdentity(before, 'side');
+    const beforeHp = readMaterialOwnNumber(before, 'hp', { required: true, code: 'STRATEGY_MATERIAL_HP_STATE_INVALID' });
+    const afterHp = readMaterialOwnNumber(after, 'hp', { required: true, code: 'STRATEGY_MATERIAL_HP_STATE_INVALID' });
+    const beforeShield = readMaterialOwnNumber(before, 'shield') || 0;
+    const afterShield = readMaterialOwnNumber(after, 'shield') || 0;
+    const beforeResource = readMaterialOwnNumber(before, 'resource') || 0;
+    const afterResource = readMaterialOwnNumber(after, 'resource') || 0;
+    const aliveBefore = readMaterialOwnBoolean(before, 'alive', { required: true, code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID' });
+    const aliveAfter = readMaterialOwnBoolean(after, 'alive', { required: true, code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID' });
+    const className = resolveCombatClass({
+      advanced_class_name: readMaterialOwnText(before, 'advanced_class_name'),
+      advancedClassName: readMaterialOwnText(before, 'advancedClassName'),
+      class: readMaterialOwnText(before, 'class'),
+      role: readMaterialOwnText(before, 'role')
+    }) || readMaterialOwnText(before, 'class') || null;
+
+    MATERIAL_STATE_INTRINSICS.defineProperty(deltas, String(index), {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: {
+        id: beforeId,
+        side: beforeSide,
+        class: className,
+        hpDelta: afterHp - beforeHp,
+        shieldDelta: afterShield - beforeShield,
+        resourceDelta: afterResource - beforeResource,
+        aliveBefore,
+        aliveAfter,
+        killed: aliveBefore && !aliveAfter,
+        revived: !aliveBefore && aliveAfter,
+        statusBefore: statusSnapshot(before),
+        statusAfter: statusSnapshot(after)
+      }
+    });
+  }
+  return deltas;
 }
 
 function branchHistoryTransition({ stage, beforeState, afterState, action, resolved, schedulerEvents = [], scenarioIndex = null, ply = 0 }) {
