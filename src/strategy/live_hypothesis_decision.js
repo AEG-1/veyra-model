@@ -27,7 +27,8 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
 
 function engineAssumptionsFromTrustedTrace(trace) {
   if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
-  const assumptions = [];
+  const merged = Object.create(null);
+  let assumptionRowCount = 0;
   for (let index = 0; index < trace.length; index += 1) {
     const slot = Object.getOwnPropertyDescriptor(trace, String(index));
     if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
@@ -35,21 +36,53 @@ function engineAssumptionsFromTrustedTrace(trace) {
     }
     const row = slot.value;
     if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
-    const descriptor = Object.getOwnPropertyDescriptor(row, 'engineAssumptions');
-    if (descriptor) assumptions.push({ row, descriptor });
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(row, 'engineAssumptions');
+    } catch (_reflectionError) {
+      throw new TypeError('Engine assumption trace descriptors are unavailable');
+    }
+    if (!descriptor) continue;
+    assumptionRowCount += 1;
+    let evidence;
+    try {
+      evidence = Object.getOwnPropertyDescriptor(row, 'evidenceClass');
+    } catch (_reflectionError) {
+      throw new TypeError('Engine assumption evidence descriptors are unavailable');
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !evidence || !Object.prototype.hasOwnProperty.call(evidence, 'value')
+        || evidence.value !== 'simulator_assumption') {
+      throw new TypeError('Engine assumptions require own-data simulator_assumption provenance');
+    }
+    const record = descriptor.value;
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+      throw new TypeError('Engine assumption trace value must be a plain own-data record');
+    }
+    let keys;
+    try {
+      keys = Reflect.ownKeys(record);
+    } catch (_reflectionError) {
+      throw new TypeError('Engine assumption trace key inspection failed');
+    }
+    for (const key of keys) {
+      if (typeof key !== 'string' || Object.prototype.hasOwnProperty.call(merged, key)) {
+        throw new TypeError('Engine assumption trace contains a duplicate or unsupported key');
+      }
+      let valueDescriptor;
+      try {
+        valueDescriptor = Object.getOwnPropertyDescriptor(record, key);
+      } catch (_reflectionError) {
+        throw new TypeError('Engine assumption trace property inspection failed');
+      }
+      if (!valueDescriptor || !Object.prototype.hasOwnProperty.call(valueDescriptor, 'value')) {
+        throw new TypeError('Engine assumption trace records must use own data properties');
+      }
+      merged[key] = valueDescriptor.value;
+    }
   }
-  if (assumptions.length === 0) return null;
-  if (assumptions.length !== 1) {
-    throw new TypeError('a hypothesis scenario may carry at most one Engine assumption record');
-  }
-  const { row, descriptor } = assumptions[0];
-  const evidence = Object.getOwnPropertyDescriptor(row, 'evidenceClass');
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
-      || !evidence || !Object.prototype.hasOwnProperty.call(evidence, 'value')
-      || evidence.value !== 'simulator_assumption') {
-    throw new TypeError('Engine assumptions require own-data simulator_assumption provenance');
-  }
-  return descriptor.value;
+  if (assumptionRowCount === 0) return null;
+  return merged;
 }
 
 function trustedScenarioEngineAssumptions(scenario, trustedSet, label) {
