@@ -8,8 +8,16 @@
  * module and callable names describe the maintained responsibility.
  */
 const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules.js');
+
+// Capture the operations used by source-field completeness checks before page
+// code can poison same-realm built-ins between bootstrap and lazy provider use.
+const ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
 const Shared = (() => {
 'use strict';
+
+const CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
 
 /** Shared, side-effect-free contracts for the current-viewer action adapters. */
 function unresolved(binding, inputs, evidence) {
@@ -22,14 +30,47 @@ function unresolved(binding, inputs, evidence) {
   };
 }
 
-function hasTokenGainRule(skillRow, riderRow) {
+function hasOwnTokenLifecycleField(value, key) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  let descriptor;
+  try {
+    descriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+  } catch (_reflectionError) {
+    // Unknown field presence is not evidence that the canonical zero-gain
+    // default is safe; keep the action unresolved on reflection failure.
+    return true;
+  }
+  if (descriptor === undefined) return false;
+  return ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['value'])
+    || ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['get'])
+    || ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['set']);
+}
+
+function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}) {
   const keys = [
     'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
-    'freeTokenChance', 'free_token_chance',
+    'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
     'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
   ];
-  return keys.some(key => Object.prototype.hasOwnProperty.call(skillRow || {}, key)
-    || Object.prototype.hasOwnProperty.call(riderRow || {}, key));
+  // R420 binds the exact current-viewer row and preserves every source field in
+  // descriptorMetadata.rawDescriptor. Until proc/refund semantics are modeled,
+  // any such live field must quarantine the action instead of silently using
+  // the canonical book's zero-gain default. A missing/malformed bound raw row
+  // cannot prove that the lifecycle fields were absent.
+  const rawDescriptor = currentViewerSkillDescriptor?.descriptor?.descriptorMetadata?.rawDescriptor;
+  const liveDecisionBinding = context?.runtimeDecisionBinding;
+  const requiresLiveDescriptor = liveDecisionBinding?.providerId === CURRENT_VIEWER_SKILL_PROVIDER_ID;
+  const boundDescriptorUnknown = (requiresLiveDescriptor && currentViewerSkillDescriptor == null)
+    || (currentViewerSkillDescriptor != null
+      && (!rawDescriptor || typeof rawDescriptor !== 'object' || Array.isArray(rawDescriptor)));
+  if (boundDescriptorUnknown) return true;
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (hasOwnTokenLifecycleField(skillRow, key)
+        || hasOwnTokenLifecycleField(riderRow, key)
+        || hasOwnTokenLifecycleField(rawDescriptor, key)) return true;
+  }
+  return false;
 }
 
 function exactNumericTokenLedgerSourceIssues(actor, context = {}) {
@@ -111,7 +152,7 @@ const REVIVE_EVIDENCE = Object.freeze({
 });
 
 function createReviveOnlyActionEnvelopeProvider() {
-  return function currentViewerReviveEnvelopeProvider({ actor, skill, context = {} } = {}) {
+  return function currentViewerReviveEnvelopeProvider({ actor, skill, currentViewerSkillDescriptor, context = {} } = {}) {
     const binding = context.runtimeProviderCallbackBinding;
     if (!binding || binding.callbackKind !== 'actionEnvelopeProvider') {
       throw Object.assign(new Error('R442 action-envelope provider requires the exact engine-created callback binding'), {
@@ -137,7 +178,7 @@ function createReviveOnlyActionEnvelopeProvider() {
     if (canonicalCost !== 10 || skill.cost !== canonicalCost) {
       inputs.push('canonicalReviveTokenCostReference');
     }
-    if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('ReviveTokenGainRule');
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('ReviveTokenGainRule');
     inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
     if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
@@ -249,7 +290,7 @@ function hasExplicitEmptyPartyArmorPenState(unit) {
 function createSupportActionEnvelopeProvider() {
   const prior = createReviveOnlyActionEnvelopeProvider();
   return function currentViewerSupportEnvelopeProvider(args = {}) {
-    const { roster, actor, skill, targetSpec, context = {} } = args;
+    const { roster, actor, skill, targetSpec, currentViewerSkillDescriptor, context = {} } = args;
     const binding = context.runtimeProviderCallbackBinding;
     if (!binding || binding.callbackKind !== 'actionEnvelopeProvider') {
       throw Object.assign(new Error('R443 action-envelope provider requires the exact engine-created callback binding'), {
@@ -269,7 +310,7 @@ function createSupportActionEnvelopeProvider() {
     if (canonicalCost !== 3 || skill.cost !== canonicalCost) {
       inputs.push('canonicalSanctifiedBreachTokenCostReference');
     }
-    if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('SanctifiedBreachTokenGainRule');
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('SanctifiedBreachTokenGainRule');
     inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
     if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
@@ -489,11 +530,13 @@ function ownHealInput(source, field) {
 }
 
 function buildHealEnvelope(args, binding, canonical) {
-  const { actor, skill, context = {} } = args;
+  const { actor, skill, currentViewerSkillDescriptor, context = {} } = args;
   const legalityInputs = exactActorLedger(actor, context);
   if (skill.kind !== 'heal' || canonical.kind !== 'heal') legalityInputs.push('canonicalHealKind');
   if (!actor || !classesForSkill('Heal').includes(actor.class)) legalityInputs.push('canonicalHealClassMembership');
   if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) legalityInputs.push('canonicalHealTokenCost');
+  if (Shared.hasTokenGainRule(skillBook().skills?.Heal || null, canonical.riders || {},
+    currentViewerSkillDescriptor, context)) legalityInputs.push('unintegratedSkillTokenGainRule');
 
   // Heal target legality, canonical token cost, and action cadence do not
   // depend on the amount healed. Keep those independently validated inputs
@@ -647,7 +690,7 @@ function validHeavenMercyOutcome(roster, actor, outcome) {
 }
 
 function buildAttackEnvelope(args, binding, canonical) {
-  const { actor, skill, roster, targetSpec, context = {} } = args;
+  const { actor, skill, roster, targetSpec, currentViewerSkillDescriptor, context = {} } = args;
   const inputs = exactActorLedger(actor, context);
   const outcomeInputs = [];
   let outcomeReasonCode = null;
@@ -657,7 +700,7 @@ function buildAttackEnvelope(args, binding, canonical) {
   if (!skillCostIsCanonical(skill, canonical)) inputs.push('canonicalSkillTokenCost');
   const riderRow = canonical.riders || {};
   const skillRow = skillBook().skills?.[skill.name] || null;
-  if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('unintegratedSkillTokenGainRule');
+  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('unintegratedSkillTokenGainRule');
 
   if (UNKNOWN_ATTACK_OUTCOMES[skill.name]) inputs.push(...UNKNOWN_ATTACK_OUTCOMES[skill.name]);
   let riderOutcomes;

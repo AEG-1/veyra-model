@@ -16,6 +16,7 @@ const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js'
 const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 const CurrentViewerNativeLegalActionProvider =
   __require('src/actions/current_viewer_native_legal_action_provider.js');
+const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   const descriptor = {
@@ -147,6 +148,170 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   assert.match(result.gates.skillSpecificRestrictions.reason, /token cost .* unresolved/);
   assert.equal(result.status, 'unknown',
     label + ' must make only this skill unavailable for scoring');
+}
+
+// A same-response R420 skill descriptor is richer than the static skill/rider
+// books. Until free-token proc/refund rules are modeled, any such live field
+// must prevent a zero-gain action ledger from being emitted. In particular,
+// false/zero values remain source observations, not inferred lifecycle rules.
+{
+  const envelopeProvider = CurrentViewerActionEnvelope.createCurrentViewerActionEnvelopeProvider();
+  function makeDecisionBinding(providerId) {
+    return {
+      decisionKey: 'token-lifecycle-descriptor-contract',
+      decisionStateSha256: 'a'.repeat(64),
+      invocation: 1,
+      providerId,
+      providerConfigSha256: 'b'.repeat(64)
+    };
+  }
+  function resolveEnvelope(skillName, actorClass, lifecycleField = null, lifecycleValue = null,
+    { providerId = 'veyra-r244-current-viewer-me-skills-v1', includeDescriptor = true } = {}) {
+    const rawDescriptor = { id: 'token-lifecycle-test', name: skillName };
+    if (lifecycleField) rawDescriptor[lifecycleField] = lifecycleValue;
+    const currentViewerSkillDescriptor = includeDescriptor ? {
+      descriptor: {
+        descriptorMetadata: R420.normalizeDescriptorMetadata(rawDescriptor, 0)
+      }
+    } : null;
+    const decisionBinding = makeDecisionBinding(providerId);
+    const callbackBinding = {
+      ...decisionBinding,
+      callbackKind: 'actionEnvelopeProvider',
+      callbackInvocation: 1,
+      requestSha256: 'c'.repeat(64)
+    };
+    const actor = {
+      id: 'token-lifecycle-actor',
+      side: 'ally',
+      class: actorClass,
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      tokens: 40,
+      tokensMax: 40,
+      sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
+      resource: 0,
+      resourceMax: 100,
+      advancedResourceName: actorClass === 'Cleric' ? 'Grace' : 'Rage'
+    };
+    const target = {
+      id: 'token-lifecycle-target',
+      side: 'enemy',
+      class: 'Warrior',
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      tokens: 40,
+      tokensMax: 40,
+      resource: 0,
+      resourceMax: 100,
+      advancedResourceName: 'Rage'
+    };
+    const roster = skillName === 'Slash' ? [actor, target] : [actor];
+    return envelopeProvider({
+      actor,
+      roster,
+      skill: getSkill(skillName),
+      targetSpec: {
+        targetId: skillName === 'Slash' ? target.id : null,
+        targetIds: skillName === 'Slash' ? [target.id] : [],
+        targetCount: skillName === 'Slash' ? 1 : 0,
+        targetMetadata: {}
+      },
+      currentViewerSkillDescriptor,
+      context: {
+        mode: skillName === 'Sanctified Breach' ? 'team' : 'solo',
+        runtimeDecisionBinding: decisionBinding,
+        runtimeProviderCallbackBinding: callbackBinding
+      }
+    });
+  }
+
+  const cleanRevive = resolveEnvelope('Revive', 'Cleric');
+  assert.equal(cleanRevive.tokenTransition.gain, 0,
+    'a live same-response descriptor with no lifecycle field preserves the canonical no-gain rule');
+
+  const offlineReviveWithoutDescriptor = resolveEnvelope('Revive', 'Cleric', null, null, {
+    providerId: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
+    includeDescriptor: false
+  });
+  assert.equal(offlineReviveWithoutDescriptor.tokenTransition.gain, 0,
+    'offline simulator decisions retain their distinct no-descriptor path');
+
+  // The lifecycle detector is invoked after same-realm page code has poisoned
+  // Array.prototype.some and Object.prototype.hasOwnProperty. It must use only
+  // the operations captured when the action-envelope module was initialized.
+  {
+    const originalSome = Array.prototype.some;
+    const originalHasOwnProperty = Object.prototype.hasOwnProperty;
+    const poisonedCalls = { some: 0, hasOwnProperty: 0 };
+    let detected = null;
+    let clean = null;
+    try {
+      Array.prototype.some = function poisonedSome() {
+        poisonedCalls.some += 1;
+        throw new Error('Array.prototype.some must not run in token lifecycle detection');
+      };
+      Object.prototype.hasOwnProperty = function poisonedHasOwnProperty() {
+        poisonedCalls.hasOwnProperty += 1;
+        throw new Error('Object.prototype.hasOwnProperty must not run in token lifecycle detection');
+      };
+      const liveDecisionBinding = makeDecisionBinding('veyra-r244-current-viewer-me-skills-v1');
+      detected = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
+        descriptor: { descriptorMetadata: { rawDescriptor: { free_token_chance_mode: 'captured' } } }
+      }, { runtimeDecisionBinding: liveDecisionBinding });
+      clean = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
+        descriptor: { descriptorMetadata: { rawDescriptor: { id: 'clean', name: 'Revive' } } }
+      }, { runtimeDecisionBinding: liveDecisionBinding });
+    } finally {
+      Array.prototype.some = originalSome;
+      Object.prototype.hasOwnProperty = originalHasOwnProperty;
+    }
+    assert.equal(detected, true,
+      'a live token lifecycle field must still be detected while page intrinsics are poisoned');
+    assert.equal(clean, false,
+      'a complete clean live descriptor remains distinguishable under poisoned page intrinsics');
+    assert.deepEqual(poisonedCalls, { some: 0, hasOwnProperty: 0 },
+      'token lifecycle detection must not invoke either poisoned intrinsic');
+  }
+
+  const lifecycleFields = [
+    ['free_token_proc', false],
+    ['free_token_chance', 0],
+    ['free_token_chance_mode', 'captured'],
+    ['token_refund', 0],
+    ['token_reward', 0]
+  ];
+  const actionKinds = [
+    ['Heal', 'Cleric', 'unintegratedSkillTokenGainRule'],
+    ['Slash', 'Warrior', 'unintegratedSkillTokenGainRule'],
+    ['Revive', 'Cleric', 'ReviveTokenGainRule'],
+    ['Sanctified Breach', 'Cleric', 'SanctifiedBreachTokenGainRule']
+  ];
+  for (const [skillName, actorClass, expectedInput] of actionKinds) {
+    const envelope = resolveEnvelope(skillName, actorClass, null, null, { includeDescriptor: false });
+    assert.equal(envelope.status, 'unresolved',
+      skillName + ': a live current-viewer decision without the same-response skill descriptor must not emit an envelope');
+    assert.equal(envelope.reasonCode, 'action_envelope_input_unknown');
+    assert.ok(envelope.unresolvedInputs.includes(expectedInput),
+      skillName + ': missing live descriptor must be retained as unresolved token lifecycle input');
+    assert.equal(Object.prototype.hasOwnProperty.call(envelope, 'tokenTransition'), false,
+      skillName + ': no zero-gain tokenTransition may be emitted without a bound live descriptor');
+  }
+
+  for (const [field, value] of lifecycleFields) {
+    for (const [skillName, actorClass, expectedInput] of actionKinds) {
+      const envelope = resolveEnvelope(skillName, actorClass, field, value);
+      assert.equal(envelope.status, 'unresolved',
+        skillName + ': a live ' + field + ' descriptor must not yield an action envelope');
+      assert.equal(envelope.reasonCode, 'action_envelope_input_unknown');
+      assert.ok(envelope.unresolvedInputs.includes(expectedInput),
+        skillName + ': the token lifecycle signal must be retained as an unresolved input');
+      assert.equal(Object.prototype.hasOwnProperty.call(envelope, 'tokenTransition'), false,
+        skillName + ': no zero-gain tokenTransition may be emitted while a lifecycle field is unmodeled');
+    }
+  }
 }
 
 for (const [name, cost] of [['Slash', 0], ['Fireball', 6]]) {
