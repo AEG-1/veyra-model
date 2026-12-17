@@ -476,6 +476,7 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'src/strategy/strategic_value_observation.js',
   'training/wpr/policy_win_features_r557_v2.js',
   'tests/public-state-win-features-r557-v2-contract.cjs',
+  'tests/strategic-observation-source-snapshot-contract.cjs',
   'config/engine-module-inventory.json',
   'data/plan07_simulator_root_seed_manifest_r557_v4.json',
   'scripts/run_stage_d_training_r557_v4.js',
