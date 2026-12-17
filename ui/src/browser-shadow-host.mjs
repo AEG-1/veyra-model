@@ -1,3 +1,9 @@
+function createBrowserSetFromValues(...values) {
+  const set = new Set();
+  for (let index = 0; index < values.length; index += 1) set.add(values[index]);
+  return set;
+}
+
 'use strict';
 
 const STATE_ENDPOINT = 'pvp_battle_state.php';
@@ -127,7 +133,10 @@ export function createSameOriginStateFetch({
     const matchIds = requestUrl.searchParams.getAll('match_id');
     const cursors = requestUrl.searchParams.getAll('since_log_id');
     const freshFlags = requestUrl.searchParams.getAll('fresh');
-    const queryKeys = [...requestUrl.searchParams.keys()];
+    const queryKeys = [];
+    requestUrl.searchParams.forEach((_value, key) => {
+      queryKeys[queryKeys.length] = key;
+    });
     if (matchIds.length !== 1 || matchIds[0] !== String(expectedMatchId)
         || cursors.length !== 1 || safeCursor(cursors[0]) == null
         || freshFlags.length !== 1 || freshFlags[0] !== '1'
@@ -728,7 +737,7 @@ export function createVeyraBrowserShadowHost({
   // Codes are allowlisted exactly because error.code may originate in a
   // page-supplied provider. Prefix matching would still let that provider
   // smuggle IDs, URLs or tokens inside a syntactically valid symbolic string.
-  const SAFE_RUNTIME_ERROR_CODES = new Set([
+  const SAFE_RUNTIME_ERROR_CODES = createBrowserSetFromValues(
     'VEYRA_BROWSER_CONTEXT_INVALID',
     'VEYRA_BROWSER_START_CONTEXT_INVALID',
     'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
@@ -801,25 +810,25 @@ export function createVeyraBrowserShadowHost({
     'DETERMINISTIC_INPUT_INCOMPLETE',
     'STRATEGY_CHAOS_MARK_STATE_INVALID',
     'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
-  ]);
+  );
 
   function safeRuntimeErrorCode(value) {
     return typeof value === 'string' && SAFE_RUNTIME_ERROR_CODES.has(value)
       ? value : 'VEYRA_BROWSER_RUNTIME_ERROR';
   }
 
-  const TURN_REASON_CODES = new Set([
+  const TURN_REASON_CODES = createBrowserSetFromValues(
     'match_ended', 'match_end_state_unavailable', 'viewer_not_in_match',
     'viewer_match_membership_state_unavailable', 'account_identity_mismatch',
     'not_viewer_user_turn_strict_identity', 'turn_roster_user_identity_mismatch', 'turn_side_mismatch',
     'turn_key_roster_membership_missing_or_ambiguous', 'turn_key_side_mismatch',
     'viewer_not_alive', 'viewer_alive_state_unavailable', 'not_match_leader',
     'match_leader_status_unavailable', 'turn_number_changed'
-  ]);
-  const PARTY_LEADERSHIP_CODES = new Set([
+  );
+  const PARTY_LEADERSHIP_CODES = createBrowserSetFromValues(
     'not_required_1v1', 'verified_match_leader', 'not_match_leader',
     'match_leader_status_unavailable'
-  ]);
+  );
 
   function summarizeReconciliation(value) {
     return Object.freeze({
@@ -842,13 +851,13 @@ export function createVeyraBrowserShadowHost({
     'timeout_no_action_observed',
     'no_action_observed'
   ]);
-  const TURN_CYCLE_STATUSES = new Set([
+  const TURN_CYCLE_STATUSES = createBrowserSetFromValues(
     'accepted', 'exact_replay_idempotent', 'rejected_observation_only', 'not_attempted'
-  ]);
-  const TURN_CYCLE_ERROR_PHASES = new Set([
+  );
+  const TURN_CYCLE_ERROR_PHASES = createBrowserSetFromValues(
     'r248_frame', 'r246_ledger', 'r439_turn_cycle',
     'observation_callback', 'observation_callback_async'
-  ]);
+  );
 
   // R439 keeps identity-bearing owner/action rows internally. The browser only
   // publishes bounded counts and fixed classifications; names, IDs, skills,
@@ -1058,8 +1067,17 @@ export function createVeyraBrowserShadowHost({
       && result?.decision?.selectionStatus === 'abstain_unresolved_action_outcomes'
       && Array.isArray(result?.decision?.selectionBlockers)
       && result.decision.selectionBlockers.length > 0;
-    const reasons = Array.isArray(result?.reasons)
-      ? [...new Set(result.reasons.filter(reason => TURN_REASON_CODES.has(reason)))] : [];
+    const reasons = [];
+    if (Array.isArray(result?.reasons)) {
+      const seenReasons = new Set();
+      for (let reasonIndex = 0; reasonIndex < result.reasons.length; reasonIndex += 1) {
+        const reason = result.reasons[reasonIndex];
+        if (TURN_REASON_CODES.has(reason) && !seenReasons.has(reason)) {
+          seenReasons.add(reason);
+          reasons[reasons.length] = reason;
+        }
+      }
+    }
     const partyLeadershipStatus = PARTY_LEADERSHIP_CODES.has(result?.partyLeadershipStatus)
       ? result.partyLeadershipStatus : 'not_observed';
     return Object.freeze({
