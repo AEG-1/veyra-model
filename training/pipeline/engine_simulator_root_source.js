@@ -1024,7 +1024,7 @@ function verifyR557V4ArtifactAttestation(receiptPath, receipt, workflowPath, sou
   return subjectSha256;
 }
 
-function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, lockCells) {
+function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, lockCells, fixtureResolver = null) {
   const manifest = training.source.rootClusterManifest;
   if (!isR557V4Record(manifest)
       || manifest.schema !== ROOT_CLUSTER_MANIFEST_SCHEMA
@@ -1096,21 +1096,33 @@ function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, l
       seenSeeds.add(seedId);
       let sourceRoot = sourceRootsById.get(seedId);
       if (!sourceRoot) {
-        sourceRoot = generateSourceRoot(seedId, {
+        sourceRoot = fixtureResolver
+          ? fixtureResolver.sourceRootsBySeedId?.get(seedId)
+          : generateSourceRoot(seedId, {
+            rootGeneratorVersion: ROOT_GENERATOR_VERSION_V4,
+            seedInventory: trainingInventory
+          });
+        if (!sourceRoot) {
+          fail('R557.4 test fixture is missing its fixed source-root identity: ' + seedId,
+            'R557_PRESELECTION_AUTHORIZATION_TEST_FIXTURE_ROOT_MISSING');
+        }
+        sourceRootsById.set(seedId, sourceRoot);
+      }
+      const populationScenario = fixtureResolver
+        ? fixtureResolver.populationScenariosByCellAndSeedId?.get(key + '::' + seedId)
+        : generatePopulationRoot({
+          seedId,
+          populationContract: {
+            contract: lockCell.populationContract,
+            sha256: lockCell.populationContractSha256
+          },
           rootGeneratorVersion: ROOT_GENERATOR_VERSION_V4,
           seedInventory: trainingInventory
         });
-        sourceRootsById.set(seedId, sourceRoot);
+      if (!populationScenario) {
+        fail('R557.4 test fixture is missing its fixed population-root projection: ' + key + '::' + seedId,
+          'R557_PRESELECTION_AUTHORIZATION_TEST_FIXTURE_POPULATION_MISSING');
       }
-      const populationScenario = generatePopulationRoot({
-        seedId,
-        populationContract: {
-          contract: lockCell.populationContract,
-          sha256: lockCell.populationContractSha256
-        },
-        rootGeneratorVersion: ROOT_GENERATOR_VERSION_V4,
-        seedInventory: trainingInventory
-      });
       if (populationScenario.splitPartition !== 'training'
           || rawRoot.sourceRootIdentitySha256 !== sourceRoot.sourceRootIdentitySha256
           || rawRoot.clusterId !== sourceRoot.clusterId
@@ -1560,8 +1572,19 @@ function validateR557V4TrainingCellPairDispositionLedgerForTest(
 function validateR557V4TrainingReceiptIdentityForTest(training, lock) {
   return validateR557V4TrainingReceiptIdentity(training, lock);
 }
-function validateR557V4TrainingRootReceiptsForTest(training, lock, trainingInventory, lockCells) {
-  return validateR557V4TrainingRootReceipts(training, lock, trainingInventory, lockCells);
+function validateR557V4TrainingRootReceiptsForTest(
+  training, lock, trainingInventory, lockCells, fixtureResolver = null
+) {
+  if (fixtureResolver !== null
+      && (!isR557V4Record(fixtureResolver)
+        || !(fixtureResolver.sourceRootsBySeedId instanceof Map)
+        || !(fixtureResolver.populationScenariosByCellAndSeedId instanceof Map))) {
+    fail('R557.4 test fixture resolver must use explicit source/population lookup maps',
+      'R557_PRESELECTION_AUTHORIZATION_TEST_FIXTURE_INVALID');
+  }
+  return validateR557V4TrainingRootReceipts(
+    training, lock, trainingInventory, lockCells, fixtureResolver
+  );
 }
 function validateR557V4TrainingPolicyRowsForTest(training, lock, rootInventory, providerIdentity) {
   return validateR557V4TrainingPolicyRows(training, lock, rootInventory, providerIdentity);
@@ -1569,12 +1592,12 @@ function validateR557V4TrainingPolicyRowsForTest(training, lock, rootInventory, 
 function validateR557V4PreselectionGateForTest(gate) {
   return validateR557V4PreselectionGate(gate);
 }
-function validateR557V4PreselectionForTest(training, lock, gate, shortlist) {
+function validateR557V4PreselectionForTest(training, lock, gate, shortlist, fixtureResolver = null) {
   const trainingInventory = getTrainingSeedInventory(ROOT_GENERATOR_VERSION_V4);
   const lockContext = validateR557V4TrainingLock(lock, trainingInventory);
   validateR557V4TrainingReceiptIdentity(training, lock);
   const rootInventory = validateR557V4TrainingRootReceipts(
-    training, lock, trainingInventory, lockContext.lockCells
+    training, lock, trainingInventory, lockContext.lockCells, fixtureResolver
   );
   const policyContext = validateR557V4TrainingPolicyRows(
     training, lock, rootInventory, lockContext.providerIdentity
