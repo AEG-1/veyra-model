@@ -15,6 +15,7 @@ const ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescrip
 const ACTION_ENVELOPE_DEFINE_PROPERTY = Object.defineProperty;
 const ACTION_ENVELOPE_ARRAY_IS_ARRAY = Array.isArray;
 const ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const ACTION_ENVELOPE_STRING_TRIM = String.prototype.trim;
 const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
 const Shared = (() => {
@@ -30,7 +31,7 @@ function sortedUniqueUnresolvedInputs(inputs) {
   const lengthDescriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(inputs, 'length');
   if (!lengthDescriptor
       || !ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
-      || !Number.isSafeInteger(lengthDescriptor.value)
+      || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
       || lengthDescriptor.value < 0 || lengthDescriptor.value > 128) {
     throw new TypeError('unresolved action-envelope inputs must have a bounded own-data length');
   }
@@ -45,7 +46,7 @@ function sortedUniqueUnresolvedInputs(inputs) {
     const valueDescriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(inputs, `${index}`);
     if (!valueDescriptor || valueDescriptor.enumerable !== true
         || !ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
-        || typeof valueDescriptor.value !== 'string' || !valueDescriptor.value.trim()) {
+        || typeof valueDescriptor.value !== 'string' || !ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_STRING_TRIM, valueDescriptor.value, [])) {
       throw new TypeError('unresolved action-envelope inputs must be dense own nonempty strings');
     }
     const value = valueDescriptor.value;
@@ -245,9 +246,9 @@ function createReviveOnlyActionEnvelopeProvider() {
     for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
       inputs.push(tokenLedgerIssues[index]);
     }
-    if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
-    if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
-        || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) {
+    if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
+    if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokensMax) || actor.tokensMax <= 0
+        || (ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) && actor.tokens > actor.tokensMax)) {
       inputs.push('actor.tokensMax');
     }
     if (inputs.length) return Shared.unresolved(binding, inputs,
@@ -380,9 +381,9 @@ function createSupportActionEnvelopeProvider() {
     for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
       inputs.push(tokenLedgerIssues[index]);
     }
-    if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
-    if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
-        || (actor && Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
+    if (!actor || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
+    if (!actor || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokensMax) || actor.tokensMax <= 0
+        || (actor && ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
 
     // The R187 post-action resource grant is not generalized beyond its
     // directly observed 5v5 / Grace-or-Zeal / 0-of-100 scope.
@@ -495,9 +496,9 @@ const FULL_METER_TRANSITION = Object.freeze({ gain: 25, max: 100, consumeAtMax: 
 function exactActorLedger(actor, context = {}) {
   const inputs = [];
   if (!actor || typeof actor !== 'object' || Array.isArray(actor)) return ['nativeActorState'];
-  if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
-  if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
-      || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
+  if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
+  if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokensMax) || actor.tokensMax <= 0
+      || (ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
   const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
   for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
     inputs.push(tokenLedgerIssues[index]);
@@ -517,14 +518,14 @@ function tokenTransition(actor, cost) {
 }
 
 function skillCostIsCanonical(skill, canonical) {
-  return Number.isSafeInteger(canonical.cost) && canonical.cost >= 0
+  return ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(canonical.cost) && canonical.cost >= 0
     && skill.cost === canonical.cost;
 }
 
 function isResourceState(actor) {
   if (typeof actor.advancedResourceName !== 'string' || !actor.advancedResourceName.trim()
-      || !Number.isSafeInteger(actor.resource) || actor.resource < 0 || actor.resource > 100
-      || !Number.isSafeInteger(actor.resourceMax) || actor.resourceMax !== 100) return false;
+      || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.resource) || actor.resource < 0 || actor.resource > 100
+      || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.resourceMax) || actor.resourceMax !== 100) return false;
   // R244 actors carry original wire states alongside their normalized numeric
   // projections. Reuse the Engine's canonical reader so an R182 envelope
   // cannot emit a resource transition from a coercible string/Boolean/array.
