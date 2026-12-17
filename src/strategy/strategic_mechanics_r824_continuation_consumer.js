@@ -514,8 +514,8 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
   try {
     isArray = R824_CAPTURED_ARRAY_IS_ARRAY(value);
     prototype = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(value);
-    assertR824CallerIntrinsicsIntact();
     descriptors = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    // Scan once after all caller-controlled reflection traps for this object.
     assertR824CallerIntrinsicsIntact();
   } catch (_error) {
     assertR824CallerIntrinsicsIntact();

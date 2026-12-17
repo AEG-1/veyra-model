@@ -1521,7 +1521,10 @@ function makeR824IntrinsicGuardContext(overrides = {}) {
         initialStateCluster: 'r824-return-guard-cluster',
         syntheticOnly: true,
         initialState: structuredClone(baseScenario.initialState)
-      }
+      },
+      // Exercise a dense primitive leaf set; integrity sweeps should scale
+      // with object/Proxy boundaries, not with this array's 4,096 scalar slots.
+      snapshotStressValues: Array.from({ length: 4096 }, (_, valueIndex) => valueIndex)
     })),
     opponentPolicies: overrides.opponentPolicies ?? [lowTargetPolicy, highTargetPolicy],
     legalActionsProvider: overrides.legalActionsProvider ?? standardProvider,
