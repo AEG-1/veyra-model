@@ -3271,24 +3271,40 @@ assert.equal(baseline.initialState[0].side, 'ally',
             assumption: 'Synthetic comparison where the target has an explicit zero Poison-turn counter.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
-            patches: [{
-              unitId: target.id,
-              path: ['poisonTurns'],
-              op: 'set',
-              value: 0
-            }]
+            patches: [
+              {
+                unitId: target.id,
+                path: ['poisonTurns'],
+                op: 'set',
+                value: 0
+              },
+              {
+                unitId: target.id,
+                path: ['poisoned'],
+                op: 'set',
+                value: false
+              }
+            ]
           },
           {
             id: 'recipient-explicitly-poisoned',
             assumption: 'Synthetic comparison where the target has one active Poison turn.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
-            patches: [{
-              unitId: target.id,
-              path: ['poisonTurns'],
-              op: 'set',
-              value: 1
-            }]
+            patches: [
+              {
+                unitId: target.id,
+                path: ['poisonTurns'],
+                op: 'set',
+                value: 1
+              },
+              {
+                unitId: target.id,
+                path: ['poisoned'],
+                op: 'set',
+                value: true
+              }
+            ]
           }
         ]
       }
