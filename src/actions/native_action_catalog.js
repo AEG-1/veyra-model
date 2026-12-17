@@ -583,19 +583,22 @@ function validateActorStunActionBoundary(actor, actorId) {
   // spectator field is not a game state: defer it to the required native
   // availability status gate, which uses same-response current-account turn
   // ownership and living actor state; observer can_act is not action authority.
-  if (!Object.prototype.hasOwnProperty.call(actor, 'stunTurns') || actor.stunTurns == null) {
+  // This boundary can run after caller Proxy traps replaced page intrinsics,
+  // so use the captured own-data, numeric and String operations.
+  if (!tokenBoundaryHasOwn(actor, 'stunTurns') || actor.stunTurns == null) {
     return { status: 'deferred_to_native_status_gate', evidence: STUN_OWNER_START_EVIDENCE.slice() };
   }
-  if (typeof actor.stunTurns !== 'number' || !Number.isFinite(actor.stunTurns)
-      || !Number.isInteger(actor.stunTurns) || actor.stunTurns < 0) {
+  if (typeof actor.stunTurns !== 'number'
+      || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(actor.stunTurns)
+      || actor.stunTurns < 0) {
     fail('STRATEGY_STUN_STATE_INVALID',
       `actor ${actorId} has a malformed supplied stunTurns value`,
-      { actorId: String(actorId), stunTurns: actor.stunTurns, evidence: STUN_OWNER_START_EVIDENCE.slice() });
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), stunTurns: actor.stunTurns, evidence: STUN_OWNER_START_EVIDENCE.slice() });
   }
   if (actor.stunTurns > 0) {
     fail('STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
       `actor ${actorId} still has ${actor.stunTurns} Stun charge(s); native owner-start preparation must process DOTs and consume/skip Stun before legal actions`,
-      { actorId: String(actorId), stunTurns: actor.stunTurns, evidence: STUN_OWNER_START_EVIDENCE.slice(), preparation: 'src/core/native_turn_preparation.js' });
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), stunTurns: actor.stunTurns, evidence: STUN_OWNER_START_EVIDENCE.slice(), preparation: 'src/core/native_turn_preparation.js' });
   }
   return { status: 'satisfied', evidence: STUN_OWNER_START_EVIDENCE.slice() };
 }
