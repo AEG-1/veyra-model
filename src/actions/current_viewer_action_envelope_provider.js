@@ -241,7 +241,10 @@ function createReviveOnlyActionEnvelopeProvider() {
       inputs.push('canonicalReviveTokenCostReference');
     }
     if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('ReviveTokenGainRule');
-    inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+    const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
+    for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
+      inputs.push(tokenLedgerIssues[index]);
+    }
     if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
         || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) {
@@ -373,7 +376,10 @@ function createSupportActionEnvelopeProvider() {
       inputs.push('canonicalSanctifiedBreachTokenCostReference');
     }
     if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) inputs.push('SanctifiedBreachTokenGainRule');
-    inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+    const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
+    for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
+      inputs.push(tokenLedgerIssues[index]);
+    }
     if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
         || (actor && Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
@@ -492,7 +498,10 @@ function exactActorLedger(actor, context = {}) {
   if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
   if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
       || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
-  inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+  const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
+  for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
+    inputs.push(tokenLedgerIssues[index]);
+  }
   return inputs;
 }
 
