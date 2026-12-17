@@ -1296,6 +1296,18 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     [Map.prototype, 'has'],
     [Set.prototype, 'add'],
     [Set.prototype, 'has'],
+    [Date, 'now'],
+    [Date.prototype, 'getTime'],
+    [WeakMap.prototype, 'get'],
+    [WeakMap.prototype, 'set'],
+    [WeakMap.prototype, 'has'],
+    [WeakMap.prototype, 'delete'],
+    [WeakSet.prototype, 'add'],
+    [WeakSet.prototype, 'has'],
+    [WeakSet.prototype, 'delete'],
+    [globalThis, 'Date'],
+    [globalThis, 'WeakMap'],
+    [globalThis, 'WeakSet'],
     [Object, 'getOwnPropertyDescriptor'],
     [Object, 'getOwnPropertyDescriptors'],
     [Object, 'create'],
@@ -1331,7 +1343,9 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
           || row.key === 'filter' || row.key === 'find' || row.key === 'includes'
           || row.key === 'some' || row.key === 'every'
           || row.key === 'get' || row.key === 'set' || row.key === 'has'
-          || row.key === 'add' || row.key === 'getOwnPropertyDescriptor'
+          || row.key === 'add' || row.key === 'delete' || row.key === 'now' || row.key === 'getTime'
+          || row.key === 'Date' || row.key === 'WeakMap' || row.key === 'WeakSet'
+          || row.key === 'getOwnPropertyDescriptor'
           || row.key === 'getOwnPropertyDescriptors' || row.key === 'create'
           || row.key === 'defineProperty' || row.key === 'hasOwnProperty'
           || row.key === 'ownKeys' || row.key === 'isSafeInteger' || row.key === 'isFinite'
