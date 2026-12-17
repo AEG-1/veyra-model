@@ -5,13 +5,57 @@
  * Evaluate explicit match termination and elimination without imposing a turn cap.
  * This is a terminal predicate, not a turn scheduler or a full-match runner.
  */
-const TERMINAL_INPUT_ERRORS = new WeakSet();
+// Snapshot source-boundary intrinsics before caller-owned Proxy traps can
+// mutate same-realm globals. Terminal attribution must keep its error path
+// reliable even when reflection callbacks replace constructors/registries.
+const TERMINAL_INTRINSICS = Object.freeze({
+  Array: Array,
+  ArrayIsArray: Array.isArray,
+  ArrayPrototype: Array.prototype,
+  NumberIsFinite: Number.isFinite,
+  NumberIsSafeInteger: Number.isSafeInteger,
+  ObjectCreate: Object.create,
+  ObjectDefineProperty: Object.defineProperty,
+  ObjectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  ObjectGetPrototypeOf: Object.getPrototypeOf,
+  ObjectIs: Object.is,
+  ObjectPrototype: Object.prototype,
+  ObjectPrototypeHasOwnProperty: Object.prototype.hasOwnProperty,
+  ReflectApply: Reflect.apply,
+  String: String,
+  TypeError: TypeError,
+  WeakSet: WeakSet,
+  WeakSetAdd: WeakSet.prototype.add,
+  WeakSetHas: WeakSet.prototype.has
+});
+const TERMINAL_INPUT_ERRORS = new TERMINAL_INTRINSICS.WeakSet();
+
+function terminalHasOwn(record, field) {
+  return TERMINAL_INTRINSICS.ReflectApply(
+    TERMINAL_INTRINSICS.ObjectPrototypeHasOwnProperty, record, [field]);
+}
+
+function terminalInputRegistryHas(error) {
+  return TERMINAL_INTRINSICS.ReflectApply(
+    TERMINAL_INTRINSICS.WeakSetHas, TERMINAL_INPUT_ERRORS, [error]);
+}
+
+function terminalInputRegistryAdd(error) {
+  TERMINAL_INTRINSICS.ReflectApply(
+    TERMINAL_INTRINSICS.WeakSetAdd, TERMINAL_INPUT_ERRORS, [error]);
+}
 
 function terminalInputError(message, code, field) {
-  const error = new TypeError(message);
-  error.code = code;
-  if (field) error.field = field;
-  TERMINAL_INPUT_ERRORS.add(error);
+  const error = new TERMINAL_INTRINSICS.TypeError(message);
+  TERMINAL_INTRINSICS.ReflectApply(TERMINAL_INTRINSICS.ObjectDefineProperty, null, [
+    error, 'code', { value: code, writable: true, enumerable: true, configurable: true }
+  ]);
+  if (field) {
+    TERMINAL_INTRINSICS.ReflectApply(TERMINAL_INTRINSICS.ObjectDefineProperty, null, [
+      error, 'field', { value: field, writable: true, enumerable: true, configurable: true }
+    ]);
+  }
+  terminalInputRegistryAdd(error);
   return error;
 }
 
@@ -21,14 +65,14 @@ function readTerminalOwnData(record, fields, { code, context, optional = [] } = 
   }
 
   try {
-    if (Array.isArray(record)) {
+    if (TERMINAL_INTRINSICS.ArrayIsArray(record)) {
       throw terminalInputError(`${context} must be a plain own-data record`, code);
     }
-    const prototype = Object.getPrototypeOf(record);
-    if (prototype !== Object.prototype && prototype !== null) {
+    const prototype = TERMINAL_INTRINSICS.ObjectGetPrototypeOf(record);
+    if (prototype !== TERMINAL_INTRINSICS.ObjectPrototype && prototype !== null) {
       throw terminalInputError(`${context} must not inherit terminal fields`, code);
     }
-    const values = Object.create(null);
+    const values = TERMINAL_INTRINSICS.ObjectCreate(null);
     let tracksIdentity = false;
     for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
       if (fields[fieldIndex] === 'id') tracksIdentity = true;
@@ -36,7 +80,7 @@ function readTerminalOwnData(record, fields, { code, context, optional = [] } = 
     let identityPresent = false;
     for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
       const field = fields[fieldIndex];
-      const descriptor = Object.getOwnPropertyDescriptor(record, field);
+      const descriptor = TERMINAL_INTRINSICS.ObjectGetOwnPropertyDescriptor(record, field);
       if (!descriptor) {
         let isOptional = false;
         for (let optionalIndex = 0; optionalIndex < optional.length; optionalIndex += 1) {
@@ -50,7 +94,7 @@ function readTerminalOwnData(record, fields, { code, context, optional = [] } = 
         values[field] = undefined;
         continue;
       }
-      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
+      if (!terminalHasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
         throw terminalInputError(`${context}.${field} must be an enumerable own data property`, code, field);
       }
       if (field === 'id') identityPresent = true;
@@ -59,14 +103,14 @@ function readTerminalOwnData(record, fields, { code, context, optional = [] } = 
     if (tracksIdentity) values._terminalHasId = identityPresent;
     return values;
   } catch (error) {
-    if (TERMINAL_INPUT_ERRORS.has(error)) throw error;
+    if (terminalInputRegistryHas(error)) throw error;
     throw terminalInputError(`${context} own-data inspection failed`, code);
   }
 }
 function snapshotTerminalCombatants(combatants) {
   let isArray;
   try {
-    isArray = Array.isArray(combatants);
+    isArray = TERMINAL_INTRINSICS.ArrayIsArray(combatants);
   } catch (_error) {
     throw terminalInputError(
       'combatants array own-data inspection failed',
@@ -82,11 +126,11 @@ function snapshotTerminalCombatants(combatants) {
 
   let length;
   try {
-    const prototype = Object.getPrototypeOf(combatants);
-    const lengthDescriptor = Object.getOwnPropertyDescriptor(combatants, 'length');
-    length = lengthDescriptor && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+    const prototype = TERMINAL_INTRINSICS.ObjectGetPrototypeOf(combatants);
+    const lengthDescriptor = TERMINAL_INTRINSICS.ObjectGetOwnPropertyDescriptor(combatants, 'length');
+    length = lengthDescriptor && terminalHasOwn(lengthDescriptor, 'value')
       ? lengthDescriptor.value : null;
-    if (prototype !== Array.prototype || !Number.isSafeInteger(length) || length > 100) {
+    if (prototype !== TERMINAL_INTRINSICS.ArrayPrototype || !TERMINAL_INTRINSICS.NumberIsSafeInteger(length) || length > 100) {
       throw terminalInputError(
         'combatants must be a dense ordinary array of at most 100 rows',
         'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
@@ -99,7 +143,7 @@ function snapshotTerminalCombatants(combatants) {
       );
     }
   } catch (error) {
-    if (TERMINAL_INPUT_ERRORS.has(error)) throw error;
+    if (terminalInputRegistryHas(error)) throw error;
     throw terminalInputError(
       'combatants array own-data inspection failed',
       'ENGINE_TERMINAL_ROSTER_INPUT_INVALID'
@@ -108,24 +152,24 @@ function snapshotTerminalCombatants(combatants) {
 
   // Allocate all internal collections before inspecting caller-owned rows.
   // Proxy descriptor traps may poison mutable Array/Set prototype methods.
-  const snapshots = new Array(length);
-  const identitySources = new Array(length);
+  const snapshots = new TERMINAL_INTRINSICS.Array(length);
+  const identitySources = new TERMINAL_INTRINSICS.Array(length);
   for (let index = 0; index < length; index += 1) {
     let slot;
     try {
-      slot = Object.getOwnPropertyDescriptor(combatants, String(index));
+      slot = TERMINAL_INTRINSICS.ObjectGetOwnPropertyDescriptor(combatants, TERMINAL_INTRINSICS.String(index));
     } catch (_error) {
       throw terminalInputError(
         `combatants[${index}] own-data inspection failed`,
         'ENGINE_TERMINAL_ROSTER_INPUT_INVALID',
-        String(index)
+        TERMINAL_INTRINSICS.String(index)
       );
     }
-    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value') || slot.enumerable !== true) {
+    if (!slot || !terminalHasOwn(slot, 'value') || slot.enumerable !== true) {
       throw terminalInputError(
         `combatants[${index}] must be a dense own-data slot`,
         'ENGINE_TERMINAL_ROSTER_INPUT_INVALID',
-        String(index)
+        TERMINAL_INTRINSICS.String(index)
       );
     }
     const unit = slot.value;
@@ -143,7 +187,7 @@ function snapshotTerminalCombatants(combatants) {
   // valid, unique IDs under Engine's String-normalized identity convention.
   // Use bounded numeric scans, not mutable Array/Set methods after Proxy traps.
   let identityMode = null;
-  const normalizedIds = new Array(length);
+  const normalizedIds = new TERMINAL_INTRINSICS.Array(length);
   let identityCount = 0;
   for (let index = 0; index < length; index += 1) {
     const row = snapshots[index];
@@ -160,14 +204,14 @@ function snapshotTerminalCombatants(combatants) {
 
     const id = row.id;
     if (!((typeof id === 'string' && id.trim().length > 0)
-        || (typeof id === 'number' && Number.isFinite(id)))) {
+        || (typeof id === 'number' && TERMINAL_INTRINSICS.NumberIsFinite(id)))) {
       throw terminalInputError(
         `combatants[${index}].id must be a nonempty string or finite number`,
         'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
         'id'
       );
     }
-    const identity = String(id);
+    const identity = TERMINAL_INTRINSICS.String(id);
     for (let priorIndex = 0; priorIndex < identityCount; priorIndex += 1) {
       if (normalizedIds[priorIndex] === identity) {
         throw terminalInputError(
@@ -191,7 +235,7 @@ function snapshotTerminalCombatants(combatants) {
         optional: ['id']
       });
       if (snapshots[index]._terminalHasId !== current._terminalHasId
-          || !Object.is(snapshots[index].id, current.id)) {
+          || !TERMINAL_INTRINSICS.ObjectIs(snapshots[index].id, current.id)) {
         throw terminalInputError(
           `combatants[${index}].id changed during terminal roster inspection`,
           'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
@@ -219,9 +263,9 @@ function evaluateTerminalState(input = {}) {
     });
   // Distinguish an omitted optional flag from an explicitly supplied
   // undefined value. Only omission receives the documented default.
-  const hasMatchEnded = Object.prototype.hasOwnProperty.call(captured, 'matchEnded');
-  const hasWinnerSide = Object.prototype.hasOwnProperty.call(captured, 'winnerSide');
-  const hasExplicitDraw = Object.prototype.hasOwnProperty.call(captured, 'explicitDraw');
+  const hasMatchEnded = terminalHasOwn(captured, 'matchEnded');
+  const hasWinnerSide = terminalHasOwn(captured, 'winnerSide');
+  const hasExplicitDraw = terminalHasOwn(captured, 'explicitDraw');
   const matchEnded = hasMatchEnded ? captured.matchEnded : false;
   const winnerSide = hasWinnerSide ? captured.winnerSide : null;
   const explicitDraw = hasExplicitDraw ? captured.explicitDraw : false;
@@ -295,7 +339,7 @@ function evaluateTerminalState(input = {}) {
         'alive'
       );
     }
-    if (typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0) {
+    if (typeof unit.hp !== 'number' || !TERMINAL_INTRINSICS.NumberIsFinite(unit.hp) || unit.hp < 0) {
       throw terminalInputError(
         `combatants[${index}].hp must be finite and nonnegative`,
         'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
@@ -308,17 +352,21 @@ function evaluateTerminalState(input = {}) {
         'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
       );
     }
-    if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant')
+    if (terminalHasOwn(unit, 'slotVacant')
         && typeof unit.slotVacant !== 'boolean') {
-      const error = new TypeError(`combatants[${index}].slotVacant must be boolean when supplied`);
-      error.code = 'ENGINE_TERMINAL_VACANCY_STATE_INVALID';
-      throw error;
+      throw terminalInputError(
+        `combatants[${index}].slotVacant must be boolean when supplied`,
+        'ENGINE_TERMINAL_VACANCY_STATE_INVALID',
+        'slotVacant'
+      );
     }
     if (unit.slotVacant === true) {
       if (unit.alive !== false || unit.hp !== 0) {
-        const error = new TypeError('vacant initiative slots must remain inert with alive=false and hp=0');
-        error.code = 'ENGINE_TERMINAL_VACANCY_STATE_INVALID';
-        throw error;
+        throw terminalInputError(
+          'vacant initiative slots must remain inert with alive=false and hp=0',
+          'ENGINE_TERMINAL_VACANCY_STATE_INVALID',
+          'slotVacant'
+        );
       }
       continue;
     }
@@ -328,9 +376,10 @@ function evaluateTerminalState(input = {}) {
   }
 
   if (!representedAlly || !representedEnemy) {
-    const error = new TypeError('combatants must include at least one ally and one enemy roster row');
-    error.code = 'ENGINE_TERMINAL_ROSTER_SIDE_MISSING';
-    throw error;
+    throw terminalInputError(
+      'combatants must include at least one ally and one enemy roster row',
+      'ENGINE_TERMINAL_ROSTER_SIDE_MISSING'
+    );
   }
 
   if (aliveBySide.ally > 0 && aliveBySide.enemy > 0) {
@@ -350,7 +399,11 @@ function evaluateTerminalState(input = {}) {
 }
 const TERMINAL_STATE_EVALUATOR_SOURCE = Object.freeze({
   schema: 'veyra.core.terminal_state_evaluator_source.v1',
-  terminalInputErrorRegistry: TERMINAL_INPUT_ERRORS.constructor.name,
+  terminalInputErrorRegistry: 'WeakSet',
+  capturedIntrinsics: Object.freeze(Object.keys(TERMINAL_INTRINSICS).sort()),
+  terminalHasOwn: terminalHasOwn.toString(),
+  terminalInputRegistryHas: terminalInputRegistryHas.toString(),
+  terminalInputRegistryAdd: terminalInputRegistryAdd.toString(),
   terminalInputError: terminalInputError.toString(),
   readTerminalOwnData: readTerminalOwnData.toString(),
   snapshotTerminalCombatants: snapshotTerminalCombatants.toString(),

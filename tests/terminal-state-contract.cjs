@@ -13,19 +13,31 @@ const terminalEvaluatorSource = TerminalState.TERMINAL_STATE_EVALUATOR_SOURCE;
 assert.ok(terminalEvaluatorSource && Object.isFrozen(terminalEvaluatorSource),
   'the maintained terminal evaluator exports an immutable implementation-source descriptor');
 assert.deepEqual(Object.keys(terminalEvaluatorSource).sort(), [
-  'evaluateTerminalState', 'readTerminalOwnData', 'schema',
-  'snapshotTerminalCombatants', 'terminalInputError', 'terminalInputErrorRegistry'
+  'capturedIntrinsics', 'evaluateTerminalState', 'readTerminalOwnData', 'schema',
+  'snapshotTerminalCombatants', 'terminalHasOwn', 'terminalInputError',
+  'terminalInputErrorRegistry', 'terminalInputRegistryAdd', 'terminalInputRegistryHas'
 ].sort(), 'the descriptor includes the complete terminal predicate helper boundary');
 assert.equal(terminalEvaluatorSource.schema, 'veyra.core.terminal_state_evaluator_source.v1');
 assert.equal(terminalEvaluatorSource.terminalInputErrorRegistry, 'WeakSet',
   'the descriptor binds the private branded-error registry semantics');
-for (const field of ['terminalInputError', 'readTerminalOwnData',
+for (const field of ['terminalHasOwn', 'terminalInputRegistryHas',
+  'terminalInputRegistryAdd', 'terminalInputError', 'readTerminalOwnData',
   'snapshotTerminalCombatants', 'evaluateTerminalState']) {
   assert.equal(typeof terminalEvaluatorSource[field], 'string');
   assert.ok(terminalEvaluatorSource[field].length > 0);
 }
-assert.ok(terminalEvaluatorSource.terminalInputError.includes('TERMINAL_INPUT_ERRORS.add(error)'));
-assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('Object.getOwnPropertyDescriptor'));
+assert.ok(terminalEvaluatorSource.terminalHasOwn.includes('TERMINAL_INTRINSICS.ReflectApply'));
+assert.ok(terminalEvaluatorSource.terminalInputRegistryHas.includes('TERMINAL_INTRINSICS.WeakSetHas'));
+assert.ok(terminalEvaluatorSource.terminalInputRegistryAdd.includes('TERMINAL_INTRINSICS.WeakSetAdd'));
+assert.ok(terminalEvaluatorSource.terminalInputError.includes('terminalInputRegistryAdd(error)'));
+assert.ok(Object.isFrozen(terminalEvaluatorSource.capturedIntrinsics));
+assert.deepEqual(terminalEvaluatorSource.capturedIntrinsics, [
+  'Array', 'ArrayIsArray', 'ArrayPrototype', 'NumberIsFinite', 'NumberIsSafeInteger',
+  'ObjectCreate', 'ObjectDefineProperty', 'ObjectGetOwnPropertyDescriptor',
+  'ObjectGetPrototypeOf', 'ObjectIs', 'ObjectPrototype', 'ObjectPrototypeHasOwnProperty',
+  'ReflectApply', 'String', 'TypeError', 'WeakSet', 'WeakSetAdd', 'WeakSetHas'
+].sort());
+assert.ok(terminalEvaluatorSource.readTerminalOwnData.includes('TERMINAL_INTRINSICS.ObjectGetOwnPropertyDescriptor'));
 assert.ok(terminalEvaluatorSource.snapshotTerminalCombatants.includes('readTerminalOwnData'));
 assert.ok(terminalEvaluatorSource.evaluateTerminalState.includes('snapshotTerminalCombatants'),
   'changes in own-data helpers must be represented in the source identity');
@@ -203,6 +215,73 @@ assert.throws(() => evaluateTerminalState({ combatants: [
     'duplicate IDs must still fail closed while Array and Set methods are poisoned');
   assert.equal(failure && failure.field, 'id');
 }
+
+// A same-realm descriptor trap can replace global constructors and the
+// WeakSet/Reflect/Object methods used by error normalization. The terminal
+// boundary must still return its branded native input error.
+{
+  const NativeTypeError = globalThis.TypeError;
+  const NativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const NativeDefineProperty = Object.defineProperty;
+  const NativeGetPrototypeOf = Object.getPrototypeOf;
+  const NativeHasOwnProperty = Object.prototype.hasOwnProperty;
+  const NativeWeakSetHas = WeakSet.prototype.has;
+  const NativeWeakSetAdd = WeakSet.prototype.add;
+  const NativeReflectApply = Reflect.apply;
+  let poisonCalls = 0;
+  let trapReached = false;
+  const poison = function terminalPagePoison() {
+    poisonCalls += 1;
+    throw new NativeTypeError('a poisoned terminal intrinsic was called');
+  };
+  const input = new Proxy({
+    combatants: activeRoster,
+    matchEnded: false
+  }, {
+    getPrototypeOf(target) {
+      globalThis.TypeError = poison;
+      Object.getOwnPropertyDescriptor = poison;
+      Object.defineProperty = poison;
+      Object.getPrototypeOf = poison;
+      Object.prototype.hasOwnProperty = poison;
+      WeakSet.prototype.has = poison;
+      WeakSet.prototype.add = poison;
+      Reflect.apply = poison;
+      return NativeGetPrototypeOf(target);
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'matchEnded') {
+        trapReached = true;
+        throw new NativeTypeError('descriptor trap rejected matchEnded');
+      }
+      return NativeGetOwnPropertyDescriptor(target, field);
+    }
+  });
+  let failure = null;
+  try {
+    evaluateTerminalState(input);
+  } catch (error) {
+    failure = error;
+  } finally {
+    globalThis.TypeError = NativeTypeError;
+    Object.getOwnPropertyDescriptor = NativeGetOwnPropertyDescriptor;
+    Object.defineProperty = NativeDefineProperty;
+    Object.getPrototypeOf = NativeGetPrototypeOf;
+    Object.prototype.hasOwnProperty = NativeHasOwnProperty;
+    WeakSet.prototype.has = NativeWeakSetHas;
+    WeakSet.prototype.add = NativeWeakSetAdd;
+    Reflect.apply = NativeReflectApply;
+  }
+  assert.equal(trapReached, true,
+    'the Proxy must mutate the realm after terminal reflection starts');
+  assert.equal(poisonCalls, 0,
+    'error normalization must not dispatch any replaced constructor/registry/reflection intrinsic');
+  assert.ok(failure instanceof NativeTypeError,
+    'the reported validation failure must retain the module-captured native TypeError');
+  assert.equal(failure.code, 'ENGINE_TERMINAL_INPUT_INVALID',
+    'descriptor failure must retain the stable terminal input error code');
+}
+
 
 const enemyElimination = evaluateTerminalState({
   combatants: [
