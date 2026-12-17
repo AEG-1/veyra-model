@@ -103,7 +103,7 @@ for (let index = 0; index < expectedEngineProfileFields.length; index += 1) {
 // Exercise the real public projection with a genuine normalizer-bound,
 // builder-issued belief. Module-import safety alone is insufficient: the browser
 // continues using the provider after its page Array iterator is hostile.
-function makeProjectionInputs() {
+function makeProjectionInputs({ sourceDescriptorTrapControl = null } = {}) {
   const ally = {
     key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
     shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
@@ -113,7 +113,8 @@ function makeProjectionInputs() {
     tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null,
     effects: []
   };
-  const enemy = {
+
+  const enemyFields = {
     key: 'enemy-key-1', alive: true, hp: 80, hp_max: 100, shield: 10,
     tokens: 3, tokens_max: 40, role: 'Mage', advanced_resource: 12,
     advanced_resource_max: 100, advanced_resource_name: 'Mana',
@@ -122,6 +123,43 @@ function makeProjectionInputs() {
     tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: true, tauntSource: 'Taunt',
     effects: []
   };
+  const enemyPrototype = sourceDescriptorTrapControl
+    ? new Proxy({ __veyra_array_method_poison__: true }, {
+      getOwnPropertyDescriptor(target, property) {
+        if (!sourceDescriptorTrapControl.installed) {
+          sourceDescriptorTrapControl.installed = true;
+          for (let index = 0; index < sourceDescriptorTrapControl.methods.length; index += 1) {
+            const method = sourceDescriptorTrapControl.methods[index];
+            const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, method);
+            sourceDescriptorTrapControl.originalDescriptors[method] = descriptor;
+            Object.defineProperty(Array.prototype, method, {
+              configurable: descriptor.configurable,
+              enumerable: descriptor.enumerable,
+              writable: descriptor.writable,
+              value: function (...args) {
+                if (sourceDescriptorTrapControl.phase === 'r246') {
+                  sourceDescriptorTrapControl.r246MethodCalls += 1;
+                  return Reflect.apply(descriptor.value, this, args);
+                }
+                sourceDescriptorTrapControl.providerMethodCalls += 1;
+                if (method === 'includes' || method === 'some') return true;
+                if (method === 'every') return false;
+                if (method === 'find' || method === 'pop') return undefined;
+                if (method === 'reduce') return 0;
+                if (method === 'join') return 'poisoned';
+                if (method === 'push') return -1;
+                return [];
+              }
+            });
+          }
+        }
+        return Reflect.getOwnPropertyDescriptor(target, property);
+      }
+    })
+    : Object.prototype;
+  // The Proxy is only the raw row's prototype, so structuredClone can still
+  // detach the row after R246 observes the prototype descriptor trap.
+  const enemy = Object.assign(Object.create(enemyPrototype), enemyFields);
   const payload = {
     ok: true,
     season_match: { id: 7001 },
@@ -263,66 +301,44 @@ assert.ok(poisonedMechanicFeatures.every(row => row.decisionEligible === false
 'current mechanic values remain same-response observations, never decision-time action evidence');
 
 
-const poisonableArrayMethods = [
-  'includes', 'map', 'filter', 'forEach', 'slice', 'sort', 'some', 'every',
-  'find', 'reduce', 'flatMap', 'concat', 'push', 'pop', 'join'
-];
-const originalArrayMethodDescriptors = Object.create(null);
-let arrayMethodPoisonInstalled = false;
-let poisonedArrayMethodCalls = 0;
+
+const sourceDescriptorTrapControl = {
+  methods: [
+    'includes', 'map', 'filter', 'forEach', 'slice', 'sort', 'some', 'every',
+    'find', 'reduce', 'flatMap', 'concat', 'push', 'pop', 'join'
+  ],
+  originalDescriptors: Object.create(null),
+  phase: 'r246',
+  installed: false,
+  r246MethodCalls: 0,
+  providerMethodCalls: 0
+};
 let methodPoisonFailure = null;
 let methodPoisonedBelief = null;
 let methodPoisonedFeatures = null;
-const methodPoisonedBinding = new Proxy(projectionInput.currentViewerBinding, {
-  getOwnPropertyDescriptor(target, property) {
-    if (property === 'r244NormalizedState' && !arrayMethodPoisonInstalled) {
-      arrayMethodPoisonInstalled = true;
-      for (let index = 0; index < poisonableArrayMethods.length; index += 1) {
-        const method = poisonableArrayMethods[index];
-        const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, method);
-        originalArrayMethodDescriptors[method] = descriptor;
-        Object.defineProperty(Array.prototype, method, {
-          configurable: descriptor.configurable,
-          enumerable: descriptor.enumerable,
-          writable: descriptor.writable,
-          value: function () {
-            poisonedArrayMethodCalls += 1;
-            if (method === 'includes' || method === 'some') return true;
-            if (method === 'every') return false;
-            if (method === 'find' || method === 'pop') return undefined;
-            if (method === 'reduce') return 0;
-            if (method === 'join') return 'poisoned';
-            if (method === 'push') return -1;
-            return [];
-          }
-        });
-      }
-    }
-    return Reflect.getOwnPropertyDescriptor(target, property);
-  }
-});
 try {
-  methodPoisonedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief({
-    ...projectionInput,
-    currentViewerBinding: methodPoisonedBinding
-  });
+  const methodPoisonedInput = makeProjectionInputs({ sourceDescriptorTrapControl });
+  sourceDescriptorTrapControl.phase = 'belief';
+  methodPoisonedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief(methodPoisonedInput);
   methodPoisonedFeatures = liveBeliefProvider.projectOpponentRuntimeStateFeatures(methodPoisonedBelief);
 } catch (error) {
   methodPoisonFailure = error;
 } finally {
-  for (let index = poisonableArrayMethods.length - 1; index >= 0; index -= 1) {
-    const method = poisonableArrayMethods[index];
-    const descriptor = originalArrayMethodDescriptors[method];
-    if (descriptor) Object.defineProperty(Array.prototype, method, descriptor);
-    else delete Array.prototype[method];
+  if (sourceDescriptorTrapControl.installed) {
+    for (let index = sourceDescriptorTrapControl.methods.length - 1; index >= 0; index -= 1) {
+      const method = sourceDescriptorTrapControl.methods[index];
+      const descriptor = sourceDescriptorTrapControl.originalDescriptors[method];
+      if (descriptor) Object.defineProperty(Array.prototype, method, descriptor);
+      else delete Array.prototype[method];
+    }
   }
 }
-assert.equal(arrayMethodPoisonInstalled, true,
-  'the hostile descriptor trap must poison Array methods after module initialization');
+assert.equal(sourceDescriptorTrapControl.installed, true,
+  'R246 raw-roster prototype descriptor inspection must trigger the hostile page trap');
 assert.equal(methodPoisonFailure, null,
   'the real belief build and feature projection must tolerate page-poisoned Array methods');
-assert.equal(poisonedArrayMethodCalls, 0,
-  'the R246-to-R173-to-feature path must not invoke page-owned Array methods');
+assert.equal(sourceDescriptorTrapControl.providerMethodCalls, 0,
+  'the R246-to-R173-to-feature path must not invoke page-owned Array methods after the snapshot boundary');
 const methodPoisonedEnemy = methodPoisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
 assert.ok(methodPoisonedEnemy);
 assert.deepEqual(methodPoisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
@@ -347,6 +363,7 @@ assert.ok(methodPoisonedEnemy.engineRosterProjection.missingRequiredFields.inclu
   'the omitted current attack stat remains a required Native input');
 assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   'the full ordered public feature projection is unchanged under Array-method poisoning');
+
 
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
