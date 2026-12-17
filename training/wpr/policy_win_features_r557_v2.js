@@ -28,7 +28,7 @@ const OPTIONAL_MECHANIC_METRICS = Object.freeze([
 const BOOLEAN_FIELDS = Object.freeze([
   'poisoned', 'burnDamagePenaltyActive', 'burnActionPending', 'tauntSkipNextOwnerEnd'
 ]);
-const INTEGER_FIELDS = Object.freeze(['chaosMarks', 'reviveShieldTurns', 'tauntTurnsRemaining']);
+const INTEGER_FIELDS = Object.freeze(['chaosMarks', 'reviveShieldTurns', 'tauntTurnsRemaining', 'burnTurns']);
 const NUMERIC_FIELDS = Object.freeze(['reviveShieldAmount']);
 const TAUNT_TURNS_REMAINING_MAX = 2;
 
@@ -152,7 +152,9 @@ function snapshotUnit(value, index) {
     if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(KNOWN_UNIT_FIELDS, key)) continue;
     const field = descriptorEntry(descriptors, key, label + '.' + key);
     if (!field.present) continue;
-    if (isOptionalMechanicField(key)) validateOptionalValue(key, field.value, label + '.' + key);
+    if (isOptionalMechanicField(key) || INTEGER_FIELDS.indexOf(key) !== -1) {
+      validateOptionalValue(key, field.value, label + '.' + key);
+    }
     Object.defineProperty(output, key, {
       configurable: true,
       enumerable: true,
@@ -276,6 +278,27 @@ function amountPerMaxHP(units, field) {
   };
 }
 
+function validateBurnLifecycleTuple(unit, index) {
+  const hasBurnTurns = Object.prototype.hasOwnProperty.call(unit, 'burnTurns');
+  const hasBurnPenalty = Object.prototype.hasOwnProperty.call(unit, 'burnDamagePenaltyActive');
+  const hasBurnPending = Object.prototype.hasOwnProperty.call(unit, 'burnActionPending');
+  if (!hasBurnTurns || !hasBurnPenalty) return;
+  const burnTurns = unit.burnTurns;
+  const burnPenalty = unit.burnDamagePenaltyActive;
+  if (burnTurns === 0 && burnPenalty === true) {
+    fail('public state units[' + index + '].burnDamagePenaltyActive',
+      'has an inconsistent Burn lifecycle tuple');
+  }
+  if (hasBurnPending && unit.burnActionPending === true) {
+    const validPendingTuple = (burnTurns === 0 && burnPenalty === false)
+      || (burnTurns === 1 && burnPenalty === true);
+    if (!validPendingTuple) {
+      fail('public state units[' + index + '].burnActionPending',
+        'has an inconsistent Burn lifecycle tuple');
+    }
+  }
+}
+
 function summarizeMechanic(units, metric) {
   if (metric.kind === 'boolean_fraction') return booleanFraction(units, metric.field);
   if (metric.kind === 'per_max_hp') return amountPerMaxHP(units, metric.field);
@@ -324,7 +347,8 @@ const normalization = {
   reviveShieldAmount: 'sum of known Revive shield amounts divided by corresponding maxHP sum',
   reviveShieldTurns: 'mean of known per-unit nonnegative integer Revive shield clocks',
   tauntTurnsRemaining: 'mean of known per-unit integer Taunt owner-turn clocks in the validated 0..2 range',
-  booleanMechanics: 'true fraction among observed Boolean values, paired with an explicit known fraction'
+  booleanMechanics: 'true fraction among observed Boolean values, paired with an explicit known fraction',
+  burnLifecycleTuple: 'rejects zero-duration active penalty and pending tuples outside (0,false) or (1,true)'
 };
 const PUBLIC_STATE_WIN_FEATURE_CONFIG = deepFreeze({
   ...Legacy.PUBLIC_STATE_WIN_FEATURE_CONFIG,
@@ -342,6 +366,9 @@ const PUBLIC_STATE_WIN_FEATURE_CONFIG = deepFreeze({
 
 function buildPublicStateWinFeaturesV2(observation) {
   const safeObservation = snapshotObservation(observation);
+  for (let index = 0; index < safeObservation.units.length; index += 1) {
+    validateBurnLifecycleTuple(safeObservation.units[index], index);
+  }
   const baseFeatures = Legacy.buildPublicStateWinFeatures(safeObservation);
   const unitsBySide = { self: [], opponent: [] };
   for (let index = 0; index < safeObservation.units.length; index += 1) {
