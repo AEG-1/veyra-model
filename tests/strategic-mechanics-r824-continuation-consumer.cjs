@@ -2227,4 +2227,64 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     'the malicious descriptor test must restore the exact Array.prototype.includes descriptor');
 }
 
+// Continuation receipt construction must propagate an intrinsic-integrity
+// failure from a later-turn legal-action callback instead of recording it as
+// an ordinary unavailable continuation.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalIncludes = originalGetOwnPropertyDescriptor(Array.prototype, 'includes');
+  let rootProviderCalls = 0;
+  let continuationProviderCalls = 0;
+  let poisonCalls = 0;
+  let poisonInstalled = false;
+  let failure = null;
+  const context = makeR824IntrinsicGuardContext({
+    legalActionsProvider(roster, currentActorId, request) {
+      if (request?.phase === 'r824_candidate_continuation_pre_action') {
+        continuationProviderCalls += 1;
+        originalDefineProperty(Array.prototype, 'includes', {
+          configurable: originalIncludes.configurable,
+          enumerable: originalIncludes.enumerable,
+          writable: true,
+          value() {
+            poisonCalls += 1;
+            throw new Error('poisoned continuation includes must not execute');
+          }
+        });
+        poisonInstalled = true;
+        throw new Error('continuation provider failed after poisoning a shared intrinsic');
+      }
+      rootProviderCalls += 1;
+      return standardProvider(roster, currentActorId);
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { return context; }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) {
+      originalDefineProperty(Array.prototype, 'includes', originalIncludes);
+    }
+  }
+  assert.ok(rootProviderCalls > 0,
+    'the root action provider must succeed before the continuation callback is exercised');
+  assert.ok(continuationProviderCalls > 0,
+    'at least one multi-turn receipt must request later-turn legal actions');
+  assert.equal(poisonInstalled, true,
+    'the later-turn provider must poison Array.prototype.includes');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'continuation receipt construction must rethrow the R824 integrity failure');
+  assert.equal(poisonCalls, 0,
+    'continuation error handling must not invoke the poisoned intrinsic');
+  assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'includes'), originalIncludes,
+    'the continuation poison regression must restore the exact original descriptor');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
