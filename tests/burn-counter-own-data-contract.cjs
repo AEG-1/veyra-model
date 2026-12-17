@@ -847,7 +847,7 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     'captured descriptor and Reflect rollback methods must restore the exact original Burn tuple');
 }
 
-console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
+
 
 // Burn's own-data boundary must retain native error constructors even when a
 // caller-controlled status Proxy poisons the page realm during reflection.
@@ -1024,7 +1024,8 @@ console.log('Burn own-data contract passed: safe durations, application, owner-t
   }
   assert.equal(failure?.code, 'STRATEGY_BURN_STATUS_STATE_INVALID');
   assert.equal(failure?.field, 'slotVacant');
-  assert.equal(failure?.reason, 'inherited_property');
+  assert.equal(failure?.reason, 'untrusted_missing_own_data',
+    'the unbranded Proxy is rejected before its reported prototype can be trusted');
   assert.equal(vacancyGetCalls, 0,
     'Burn must reject inherited vacancy markers without consulting Proxy [[Get]]');
   assert.deepEqual(snapshotBurnDescriptors(raw), before);
