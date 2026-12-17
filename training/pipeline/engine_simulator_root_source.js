@@ -1795,16 +1795,16 @@ function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSI
     fail('the calibration-only inventory API is reserved for the R557.4 split protocol',
       'R557_CALIBRATION_SEED_INVENTORY_VERSION_MISMATCH');
   }
-  validateR557V4SelectionReceipt(selectionReceipt);
   const proof = authorization && V4_CALIBRATION_AUTHORIZATIONS.get(authorization);
   if (!proof || proof.schema !== 'veyra.plan07.stage_d.calibration_inventory_authorization.r557_v4.v1'
-      || proof.selectionReceiptSha256 !== selectionReceipt.receiptSha256
-      || proof.trainingReceiptSha256 !== selectionReceipt.trainingReceiptSha256
-      || proof.trainingLockSha256 !== selectionReceipt.trainingLockSha256
-      || proof.trainingLockIdentitySha256 !== selectionReceipt.trainingLockIdentitySha256) {
+      || proof.selectionReceiptSha256 !== selectionReceipt?.receiptSha256
+      || proof.trainingReceiptSha256 !== selectionReceipt?.trainingReceiptSha256
+      || proof.trainingLockSha256 !== selectionReceipt?.trainingLockSha256
+      || proof.trainingLockIdentitySha256 !== selectionReceipt?.trainingLockIdentitySha256) {
     fail('R557.4 calibration inventory requires a source-issued attested selection receipt capability',
       'R557_CALIBRATION_AUTHORIZATION_REQUIRED');
   }
+  validateR557V4SelectionReceipt(selectionReceipt);
   const pinned = getPinnedSeedManifestState(version).manifest;
   const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
   if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
