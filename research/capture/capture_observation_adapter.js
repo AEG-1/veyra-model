@@ -353,7 +353,12 @@ function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {
   const matchId = requireId(data.matchId, 'matches.d.matchId');
   const observerContext = normalizeManifestObserverContext(data);
   const roster = requireRecord(data.roster, 'matches.d.roster');
-  const members = Object.entries(roster).map(([key, value]) => normalizeManifestMember(key, value));
+  const rosterEntries = Object.entries(roster);
+  const members = [];
+  for (let index = 0; index < rosterEntries.length; index += 1) {
+    const entry = rosterEntries[index];
+    members[members.length] = normalizeManifestMember(entry[0], entry[1]);
+  }
   const sides = {
     ally: members.filter(member => member.side === 'ally'),
     enemy: members.filter(member => member.side === 'enemy')
