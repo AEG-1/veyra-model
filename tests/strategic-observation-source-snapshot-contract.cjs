@@ -87,6 +87,35 @@ function projectedOpponent(input) {
     'the actor-private runtime stat must not be promoted into public opponent state');
 }
 
+// A current-viewer source ledger can exist while omitting the Party AP
+// tuple. The Engine's default armorPenBuff: 0 must remain unknown in that case.
+{
+  const roster = makeRoster();
+  roster[0].armorPenBuff = 0;
+  roster[0].sourceFieldStates = {};
+  const input = build(roster);
+  const actor = input.observation.units.find(unit => unit.side === 'self');
+  assert.equal(Object.hasOwn(actor.actorPrivate, 'armorPenBuff'), false,
+    'an unobserved current-viewer Party AP tuple must not turn a simulator zero into a known feature');
+}
+
+// When the complete same-response Party AP tuple is source-observed, the
+// acting unit's aggregate remains available to its own selector.
+{
+  const roster = makeRoster();
+  roster[0].armorPenBuff = 0.13;
+  roster[0].sourceFieldStates = {
+    partyArmorPenTurns: 'number_positive',
+    partyArmorPenBuff: 'number_positive',
+    partyArmorPenApplierId: 'nonempty_string',
+    partyArmorPenSkipNextOwnerEnd: 'boolean_false'
+  };
+  const input = build(roster);
+  const actor = input.observation.units.find(unit => unit.side === 'self');
+  assert.equal(actor.actorPrivate.armorPenBuff, 0.13,
+    'a fully source-observed Party AP tuple must preserve its runtime aggregate');
+}
+
 // Accessor-backed Party AP runtime state remains unknown and must not execute.
 {
   const roster = makeRoster();
