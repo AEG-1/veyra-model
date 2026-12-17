@@ -1856,9 +1856,13 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   let advanceStateCalls = 0;
   let decision;
 
-  const actor = new Proxy(materialUnit('scheduled-actor', 'ally'), {
+  const rosterBacking = [
+    materialUnit('scheduled-actor', 'ally'),
+    materialUnit('scheduled-enemy', 'enemy')
+  ];
+  const hostileRoster = new Proxy(rosterBacking, {
     getOwnPropertyDescriptor(target, field) {
-      if (!poisonInstalled) {
+      if (field === '0' && !poisonInstalled) {
         poisonInstalled = true;
         Object.defineProperty(Array.prototype, 'map', {
           value() { throw new Error('scheduled Engine search must not use live Array.prototype.map after roster snapshot'); },
@@ -1880,10 +1884,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   try {
     decision = StrategicPolicy.chooseStrategicMove({
       state: {
-        combatants: [
-          actor,
-          materialUnit('scheduled-enemy', 'enemy')
-        ]
+        combatants: hostileRoster
       },
       actorId: 'scheduled-actor',
       legalActions: [{
