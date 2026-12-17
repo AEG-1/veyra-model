@@ -247,6 +247,54 @@ function poisonArrayIntrinsics() {
   });
 }
 
+// JSON.stringify performs an ordinary toJSON lookup even when its own
+// function reference was captured. Detached arrays must therefore shadow a
+// page-installed Array.prototype.toJSON after the input Proxy trap has run.
+{
+  const source = [{ z: 2, a: 1 }, , { value: 3 }];
+  const expectedStable = stable(source);
+  const expectedDigest = sha256Hex(source);
+  const originalToJSON = Object.getOwnPropertyDescriptor(Array.prototype, 'toJSON');
+  let toJSONGetterCalls = 0;
+  let installed = false;
+  const proxy = new Proxy(source, {
+    getOwnPropertyDescriptor(target, property) {
+      if (!installed && property === '0') {
+        installed = true;
+        Object.defineProperty(Array.prototype, 'toJSON', {
+          configurable: true,
+          enumerable: false,
+          get() {
+            toJSONGetterCalls += 1;
+            throw new Error('inherited Array.prototype.toJSON getter must not run');
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  let actualStable;
+  let actualDigest;
+  try {
+    actualStable = stable(proxy);
+    actualDigest = sha256Hex(proxy);
+  } finally {
+    if (originalToJSON) {
+      Object.defineProperty(Array.prototype, 'toJSON', originalToJSON);
+    } else {
+      delete Array.prototype.toJSON;
+    }
+  }
+  assert.equal(actualStable, expectedStable,
+    'Proxy-triggered Array.prototype.toJSON installation must not alter canonical JSON');
+  assert.equal(actualDigest, expectedDigest,
+    'Proxy-triggered Array.prototype.toJSON installation must not alter SHA-256');
+  assert.equal(toJSONGetterCalls, 0,
+    'detached arrays must not consult an inherited toJSON getter during JSON.stringify');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'toJSON'), originalToJSON,
+    'the original Array.prototype.toJSON descriptor must be restored exactly');
+}
+
 // A descriptor trap may replace the global String binding and every
 // byte-encoding primitive after stable() has begun. Canonical JSON and the
 // resulting digest must continue using the module-initialized native surface.
