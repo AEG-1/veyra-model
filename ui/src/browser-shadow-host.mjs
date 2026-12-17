@@ -33,6 +33,7 @@ const HOST_WEAK_SET_HAS = WeakSet.prototype.has;
 const HOST_WEAK_SET_ADD = WeakSet.prototype.add;
 const HOST_STRING_TRIM = String.prototype.trim;
 const HOST_STRING_TO_UPPER_CASE = String.prototype.toUpperCase;
+const HOST_STRING_SLICE = String.prototype.slice;
 const HOST_REGEXP_TEST = RegExp.prototype.test;
 const HOST_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const HOST_NUMBER_IS_INTEGER = Number.isInteger;
@@ -262,7 +263,7 @@ export function createSameOriginStateFetch({
   } catch {
     fail('VEYRA_BROWSER_PAGE_URL_INVALID', 'the pinned page URL must be valid');
   }
-  if (!(hostUrlField(pageUrl, 'protocol', URLCtor) === 'http:' || hostUrlField(pageUrl, 'protocol', URLCtor) === 'https:') || hostUrlField(pageUrl, 'username', URLCtor) || hostUrlField(pageUrl, 'password', URLCtor) || hostUrlField(pageUrl, 'hash', URLCtor)
+  if ((hostUrlField(pageUrl, 'protocol', URLCtor) !== 'http:' && hostUrlField(pageUrl, 'protocol', URLCtor) !== 'https:') || hostUrlField(pageUrl, 'username', URLCtor) || hostUrlField(pageUrl, 'password', URLCtor) || hostUrlField(pageUrl, 'hash', URLCtor)
       || !/\/pvp_battle\.php$/.test(hostUrlField(pageUrl, 'pathname', URLCtor))) {
     fail('VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED', 'only credential-free HTTP(S) pvp_battle.php pages are supported');
   }
@@ -451,7 +452,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
       const key = keys[keyIndex];
       if (key === 'length') continue;
       const numericIndex = typeof key === 'string' && hostRegExpTest(/^(0|[1-9][0-9]*)$/, key)
-        ? Number(key) : -1;
+        ? HOST_NUMBER(key) : -1;
       if (numericIndex >= 0 && numericIndex < length) continue;
       let descriptor;
       try {
@@ -464,7 +465,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
       }
       HOST_OBJECT_DEFINE_PROPERTY(snapshot, key, {
         value: snapshotStartContextValue(
-          descriptor.value, path + '.' + String(key), errorCode, state, depth + 1
+          descriptor.value, path + '.' + HOST_STRING(key), errorCode, state, depth + 1
         ),
         enumerable: descriptor.enumerable,
         writable: true,
@@ -497,7 +498,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
       }
       HOST_OBJECT_DEFINE_PROPERTY(snapshot, key, {
         value: snapshotStartContextValue(
-          descriptor.value, path + '.' + String(key), errorCode, state, depth + 1
+          descriptor.value, path + '.' + HOST_STRING(key), errorCode, state, depth + 1
         ),
         enumerable: descriptor.enumerable,
         writable: true,
@@ -1184,7 +1185,7 @@ export function createVeyraBrowserShadowHost({
         })),
         assumptions: HOST_OBJECT_FREEZE(hostArrayMap((hostArrayIsArray(rawHypothesis.hypothesisSet?.assumptions)
           ? hostApply(HOST_ARRAY_SLICE, rawHypothesis.hypothesisSet.assumptions, [0, 8]) : []), row => HOST_OBJECT_FREEZE({
-          assumption: typeof row?.assumption === 'string' ? hostApply(HOST_ARRAY_SLICE, row.assumption, [0, 240]) : 'unavailable',
+          assumption: typeof row?.assumption === 'string' ? hostApply(HOST_STRING_SLICE, row.assumption, [0, 240]) : 'unavailable',
           evidenceClass: safeDiagnosticCode(row?.evidenceClass, 'unavailable')
         })))
       })
