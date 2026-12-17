@@ -5271,8 +5271,20 @@ function partyArmorPenTransactionError(code, write, reason, cause = null) {
 
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
-  if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
-  if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
+  if (typeof buffRate !== 'number' || !Number.isFinite(buffRate) || buffRate < 0) {
+    throw new TypeError('Party armor penetration buffRate must be a primitive finite non-negative number');
+  }
+  if (!Number.isSafeInteger(duration) || duration < 1) {
+    throw new TypeError('Party armor penetration duration must be a positive safe integer');
+  }
+  const isValidPartyArmorPenId = value =>
+    (typeof value === 'string' && value.trim() !== '')
+    || (typeof value === 'number' && Number.isFinite(value))
+    || typeof value === 'bigint';
+  if (appliedById != null && !isValidPartyArmorPenId(appliedById)) {
+    throw new TypeError('Party armor penetration applier id must be a primitive recipient id');
+  }
+  const normalizedApplierId = appliedById == null ? null : String(appliedById);
 
   const fields = {
     armorPenBuff: 0,
@@ -5316,17 +5328,37 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
     for (const [field, fallback] of Object.entries(fields)) {
       prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
     }
-    // Preserve the existing fail-closed stacking decision, but read only the
-    // descriptor-snapshotted values so an accessor cannot execute mid-batch.
-    if ((Number(prepared.partyArmorPenTurns.value) || 0) > 0
-        || (Number(prepared.partyArmorPenBuff.value) || 0) > 0
-        || prepared.partyArmorPenSkipNextOwnerEnd.value === true) {
+    // Validate the captured own-data values before arithmetic. Do not coerce
+    // malformed client state or invoke valueOf/Symbol.toPrimitive hooks.
+    const currentTurns = prepared.partyArmorPenTurns.value;
+    if (typeof currentTurns !== 'number' || !Number.isSafeInteger(currentTurns) || currentTurns < 0) {
+      throw partyArmorPenStateError(id, 'partyArmorPenTurns', 'invalid_value');
+    }
+    const currentPartyBuff = prepared.partyArmorPenBuff.value;
+    if (typeof currentPartyBuff !== 'number' || !Number.isFinite(currentPartyBuff) || currentPartyBuff < 0) {
+      throw partyArmorPenStateError(id, 'partyArmorPenBuff', 'invalid_value');
+    }
+    const currentArmorBuff = prepared.armorPenBuff.value;
+    if (typeof currentArmorBuff !== 'number' || !Number.isFinite(currentArmorBuff)) {
+      throw partyArmorPenStateError(id, 'armorPenBuff', 'invalid_value');
+    }
+    const currentApplierId = prepared.partyArmorPenApplierId.value;
+    if (currentApplierId !== null && !isValidPartyArmorPenId(currentApplierId)) {
+      throw partyArmorPenStateError(id, 'partyArmorPenApplierId', 'invalid_value');
+    }
+    const skipNextOwnerEnd = prepared.partyArmorPenSkipNextOwnerEnd.value;
+    if (typeof skipNextOwnerEnd !== 'boolean') {
+      throw partyArmorPenStateError(id, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
+    }
+
+    // Preserve the established fail-closed stacking decision.
+    if (currentTurns > 0 || currentPartyBuff > 0 || skipNextOwnerEnd) {
       const error = new Error(`Party armor penetration is already active on recipient ${id}; stacking/refresh is unresolved`);
       error.code = 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED';
       error.recipientId = id;
       throw error;
     }
-    const nextArmorPenBuff = (Number(prepared.armorPenBuff.value) || 0) + buffRate;
+    const nextArmorPenBuff = currentArmorBuff + buffRate;
     if (!Number.isFinite(nextArmorPenBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
     }
@@ -5338,14 +5370,14 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
         armorPenBuff: nextArmorPenBuff,
         partyArmorPenBuff: buffRate,
         partyArmorPenTurns: duration,
-        partyArmorPenApplierId: appliedById == null ? null : String(appliedById),
-        partyArmorPenSkipNextOwnerEnd: appliedById != null && id === String(appliedById)
+        partyArmorPenApplierId: normalizedApplierId,
+        partyArmorPenSkipNextOwnerEnd: normalizedApplierId != null && id === normalizedApplierId
       }
     });
   }
 
-  if (appliedById != null && !ids.has(String(appliedById))) {
-    const error = new Error(`Party armor penetration applier ${appliedById} must be one of the recipients`);
+  if (normalizedApplierId != null && !ids.has(normalizedApplierId)) {
+    const error = new Error(`Party armor penetration applier ${normalizedApplierId} must be one of the recipients`);
     error.code = 'STRATEGY_PARTY_AP_APPLIER_NOT_RECIPIENT';
     throw error;
   }
