@@ -701,7 +701,7 @@ function validateTokenTransition(actor, transition, skillName) {
     throw new TypeError('tokenTransition.gainOnlyIfActorAlive must be boolean');
   }
   if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
-    throw new TypeError(`actor ${actor.id} requires a nonnegative safe-integer tokens value within tokenTransition.max`);
+    throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
   }
   if (actor.tokensMax != null && actor.tokensMax !== transition.max) {
     const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
