@@ -239,6 +239,179 @@ function materialScore(units, weights = {}) {
     materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
   ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID' && error.materialInputCode === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
     && error.field === 'resourceMax' && error.reason === 'must_be_positive');
+
+}
+
+// The complete weighted material vector is taken from one own-descriptor
+// snapshot. Base HP/alive, status, debuff and nested Frostfire fields must not
+// execute getters or be re-read through Proxy [[Get]] after validation.
+{
+  const missingHp = materialUnit('material-ally', 'ally');
+  delete missingHp.hp;
+  assert.throws(() => materialScore([
+    missingHp, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_HP_STATE_INVALID'
+    && error.field === 'hp' && error.reason === 'missing_own_data');
+
+  const inheritedMaxHp = materialUnit('material-ally', 'ally');
+  delete inheritedMaxHp.maxHP;
+  Object.setPrototypeOf(inheritedMaxHp, { maxHP: 100 });
+  assert.throws(() => materialScore([
+    inheritedMaxHp, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+    && error.field === 'maxHP' && error.reason === 'missing_own_data');
+
+  let aliveGetterCalls = 0;
+  const accessorAlive = materialUnit('material-ally', 'ally');
+  Object.defineProperty(accessorAlive, 'alive', {
+    enumerable: true,
+    get() { aliveGetterCalls += 1; throw new Error('alive getter must not run'); }
+  });
+  assert.throws(() => materialScore([
+    accessorAlive, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+    && error.field === 'alive' && error.reason === 'accessor');
+  assert.equal(aliveGetterCalls, 0);
+
+  let hpGetterCalls = 0;
+  const descriptorHp = materialUnit('material-ally', 'ally', { hp: 50 });
+  const snapshotProxy = new Proxy(descriptorHp, {
+    get(target, field, receiver) {
+      if (field === 'hp') {
+        hpGetterCalls += 1;
+        return 1;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const descriptorScore = materialScore([
+    snapshotProxy, materialUnit('material-enemy', 'enemy')
+  ]);
+  assert.equal(descriptorScore.units[0].hpFraction, 0.5,
+    'the exact descriptor value, not a later Proxy get value, determines weighted HP');
+  assert.equal(hpGetterCalls, 0,
+    'weighted HP is never read through Proxy [[Get]] after descriptor inspection');
+
+  const missingHpDecision = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: [
+      (() => { const row = materialUnit('material-actor', 'ally'); delete row.hp; return row; })(),
+      materialUnit('material-opponent', 'enemy')
+    ] },
+    actorId: 'material-actor',
+    legalActions: [{
+      actionId: 'material-slash-hp-incomplete',
+      actorId: 'material-actor',
+      targetId: 'material-opponent',
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }]
+  });
+  assert.equal(missingHpDecision.selectionStatus, 'abstain_incomplete_mechanic_state');
+  assert.equal(missingHpDecision.chosenAction, null);
+  assert.equal(missingHpDecision.selectionBlockers.some(row => row.field === 'hp'
+    && row.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && row.reason === 'missing_own_data'), true);
+  assert.equal(missingHpDecision.rankedActions[0].rankingEligible, false);
+
+  let poisonGetterCalls = 0;
+  const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
+  const poisonProxy = new Proxy(poisonSource, {
+    get(target, field, receiver) {
+      if (field === 'poisonTurns') {
+        poisonGetterCalls += 1;
+        return 99;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const poisonScore = materialScore([
+    poisonProxy,
+    materialUnit('material-enemy', 'enemy', { poisonTurns: 0 })
+  ], { poisonTurnPenalty: 0.1 });
+  assert.equal(poisonScore.units[0].status.poisonTurns, 2);
+  assert.equal(poisonScore.units[0].components.statusPenalty, 0.2);
+  assert.equal(poisonGetterCalls, 0,
+    'status penalties use the same validated descriptor value and do not re-read the live unit');
+
+  let debuffGetterCalls = 0;
+  const accessorDebuff = materialUnit('material-ally', 'ally');
+  Object.defineProperty(accessorDebuff, 'debuffCount', {
+    enumerable: true,
+    get() { debuffGetterCalls += 1; return 100; }
+  });
+  assert.throws(() => materialScore([
+    accessorDebuff, materialUnit('material-enemy', 'enemy', { debuffCount: 0 })
+  ], { debuffCountPenalty: 0.2 }), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID'
+    && error.field === 'debuffCount' && error.reason === 'accessor');
+  assert.equal(debuffGetterCalls, 0,
+    'an own accessor cannot fabricate the debuff count used by a weighted material term');
+
+  let effectGetterCalls = 0;
+  const effectRow = new Proxy({ debuff: true, kind: 'debuff', turns: 2 }, {
+    get(target, field, receiver) {
+      if (field === 'debuff' || field === 'kind' || field === 'turns') {
+        effectGetterCalls += 1;
+        return field === 'turns' ? 0 : false;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  let arrayGetterCalls = 0;
+  const debuffSource = materialUnit('material-ally', 'ally', {
+    debuffs: [{}],
+    effects: [effectRow]
+  });
+  const debuffProxy = new Proxy(debuffSource, {
+    get(target, field, receiver) {
+      if (field === 'debuffs' || field === 'effects') {
+        arrayGetterCalls += 1;
+        return [];
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const debuffScore = materialScore([
+    debuffProxy,
+    materialUnit('material-enemy', 'enemy', { debuffCount: 0 })
+  ], { debuffCountPenalty: 0.1 });
+  assert.equal(debuffScore.units[0].status.debuffCount, 2,
+    'debuff count is computed from the validated array and effect-row descriptors');
+  assert.equal(effectGetterCalls, 0);
+  assert.equal(arrayGetterCalls, 0);
+
+  let frostfireGetterCalls = 0;
+  const frostfireRow = new Proxy({ remainingDamage: 7 }, {
+    get(target, field, receiver) {
+      if (field === 'remainingDamage') {
+        frostfireGetterCalls += 1;
+        return 700;
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const dotUnit = materialUnit('material-ally', 'ally', {
+    poisonTurns: 0,
+    bleedStacks: 0,
+    bleedTurns: 0,
+    burnTurns: 0,
+    dotOwnerStartTicksApplied: false,
+    frostfireEffects: [frostfireRow]
+  });
+  const dotScore = materialScore([
+    dotUnit,
+    materialUnit('material-enemy', 'enemy', {
+      poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 0,
+      dotOwnerStartTicksApplied: false, frostfireEffects: []
+    })
+  ], { dotDamageFraction: 1 });
+  assert.equal(dotScore.units[0].status.frostfireDamageRemaining, 7);
+  assert.equal(dotScore.units[0].status.dotDamagePotential, 7);
+  assert.equal(frostfireGetterCalls, 0,
+    'Frostfire damage is summed from validated own remainingDamage descriptors only');
 }
 
 const healActor = {
