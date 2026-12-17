@@ -66,6 +66,7 @@ function makeIteratorPoisonCombatant(id, side) {
   ];
   const originalArrayIterator = Array.prototype[Symbol.iterator];
   let result = null;
+  let shieldedResult = null;
   let failure = null;
   try {
     Array.prototype[Symbol.iterator] = function () {
@@ -86,6 +87,25 @@ function makeIteratorPoisonCombatant(id, side) {
       resourceTransition: null,
       riderOutcomes: {}
     });
+
+    // A positive generic shield makes applyDamage() walk the active shield
+    // ledger as part of its preflight; this specifically covers the
+    // assertShieldDamageResolvable() traversal while the page iterator stays
+    // poisoned (including its generic-shield entry).
+    const shieldedAttacker = makeIteratorPoisonCombatant('iterator-shield-attacker', 'ally');
+    const shieldedDefender = makeIteratorPoisonCombatant('iterator-shield-defender', 'enemy');
+    shieldedDefender.shield = 500;
+    shieldedResult = Engine.resolveAttack({
+      attacker: shieldedAttacker,
+      defender: shieldedDefender,
+      skill: { name: 'Slash' },
+      eventKey: 'userscript-page-iterator-engine-shielded-attack',
+      rng: new RandomStream(81120),
+      procConfig: [],
+      combatants: [shieldedAttacker, shieldedDefender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
   } catch (error) {
     failure = error;
   } finally {
@@ -95,6 +115,8 @@ function makeIteratorPoisonCombatant(id, side) {
     'Engine.resolveAttack completes with a poisoned Array iterator: ' + (failure?.message || ''));
   assert.ok(result && result.damage?.target?.dealt > 0,
     'Engine attack resolution commits the ordinary primary damage event');
+  assert.ok(shieldedResult && shieldedResult.damage?.target?.blocked > 0,
+    'Engine resolves generic-shield preflight/absorption without Array iteration');
   assert.ok(Array.isArray(result.uncertainty),
     'Engine preserves its uncertainty result shape without iterating caller arrays');
 }
