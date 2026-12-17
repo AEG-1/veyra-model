@@ -445,7 +445,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.ok(observationAdapter && typeof observationAdapter === 'object');
   assert.equal(typeof observationAdapter.extractLiveCombatStatObservationsResearch246, 'function');
 }
-\n
+
 {
   // Follow the real R508 player-decision kernel dependency chain. Only
   // unrelated Engine/action/policy leaves are stubbed; the browser observation
