@@ -212,6 +212,64 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
   assert.equal(features.opponent_burn_turns_mean_known_fraction, 0);
 }
 
+// Inherited status fields are unknown in the WPR public-value path too.
+{
+  const owner = {
+    id: 'owner-1', side: 'ally', hp: 10, maxHP: 10, alive: true,
+    burnTurns: 0,
+    sourceFieldStates: { burnTurns: 'number_zero' }
+  };
+  const opponent = Object.assign(Object.create({ burnTurns: 8 }), {
+    id: 'opponent-1', side: 'enemy', hp: 10, maxHP: 10, alive: true
+  });
+  const projected = ValueObservation.buildPublicStateValueObservation(
+    [owner, opponent], 'ally'
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(projected.units[1], 'burnTurns'), false);
+  const features = FeatureV2.buildPublicStateWinFeaturesV2(projected);
+  assert.equal(features.opponent_burn_turns_mean_known_fraction, 0);
+}
+
+// Structural IDs/sides are mandatory own-data values. A getter on either must
+// be rejected without execution rather than silently falling back to a row.
+{
+  let getterCalls = 0;
+  const owner = {
+    side: 'ally', hp: 10, maxHP: 10, alive: true
+  };
+  Object.defineProperty(owner, 'id', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 'owner-1';
+    }
+  });
+  const opponent = {
+    id: 'opponent-1', side: 'enemy', hp: 10, maxHP: 10, alive: true
+  };
+  assert.throws(() => ValueObservation.buildPublicStateValueObservation(
+    [owner, opponent], 'ally'
+  ), /requires own data id and side/);
+  assert.equal(getterCalls, 0);
+}
+
+// Proxy reflection failures at the roster row are contained by the public
+// snapshot boundary; no downstream projection runs on a partial row.
+{
+  const owner = new Proxy({
+    id: 'owner-1', side: 'ally', hp: 10, maxHP: 10, alive: true
+  }, {
+    ownKeys() { throw new Error('hostile roster row'); }
+  });
+  const opponent = {
+    id: 'opponent-1', side: 'enemy', hp: 10, maxHP: 10, alive: true
+  };
+  assert.throws(() => ValueObservation.buildPublicStateValueObservation(
+    [owner, opponent], 'ally'
+  ), /could not be descriptor-snapshotted/);
+}
+
 // Every new field is type checked before it enters the WPR feature vector.
 {
   const malformed = [
