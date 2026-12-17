@@ -44,6 +44,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/independent-sibling-audit-r182-classes-r520.cjs',
     'tests/independent-sibling-audit-r182-classes-r521.cjs',
     'tests/independent-sibling-audit-sanctified-breach-r523.cjs',
+    'tests/party-ap-reapplication-hypothesis-contract.cjs',
     'tests/independent-sibling-audit-aegis-intervention-r524.cjs',
     'tests/aegis-intervention-lifecycle-hypothesis-sensitivity.cjs',
     'tests/independent-sibling-audit-divine-barrier-r525.cjs',
