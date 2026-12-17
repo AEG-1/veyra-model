@@ -161,9 +161,9 @@ function expectPoisonReflectionFailure(target, field) {
   assert.equal(target.poisonTurns, 0);
 }
 
-// Poison's own-data reader must normalize hostile reflection failures just as
-// the neighboring Bleed/Burn/Stun readers do. The original thrown value is
-// deliberately opaque and must not escape or be copied into diagnostics.
+// The public mutation path encounters the Poison-specific vacancy preflight
+// before the status reader. A revoked Proxy must fail closed at that boundary;
+// the separate read-only isPoisonActive() case above covers type reflection.
 {
   const target = makeCombatant({
     id: 'poison-revoked-proxy', side: 'enemy', className: 'Paladin',
@@ -177,13 +177,13 @@ function expectPoisonReflectionFailure(target, field) {
   } catch (caught) {
     error = caught;
   }
-  assert.ok(error, 'revoked Proxy type inspection must fail closed');
+  assert.ok(error, 'revoked Proxy vacancy inspection must fail closed');
   assert.equal(error.name, 'TypeError');
   assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
-  assert.equal(error.field, 'unit');
+  assert.equal(error.field, 'slotVacant');
   assert.equal(error.reason, 'reflection_failure');
-  assert.equal(error.message, 'Poison status type inspection failed');
-  assert.equal(target.poisonTurns, 0, 'revoked Proxy inspection cannot mutate the original combatant');
+  assert.equal(error.message, 'Poison slotVacant descriptor inspection failed');
+  assert.equal(target.poisonTurns, 0, 'revoked Proxy preflight cannot mutate the original combatant');
 }
 
 {
