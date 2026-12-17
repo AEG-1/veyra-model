@@ -1256,7 +1256,7 @@ function snapshotTargetProviderResult(value, skillName) {
   }
   let rootIsArray;
   try {
-    rootIsArray = Array.isArray(value);
+    rootIsArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value);
   } catch (_reflectionError) {
     fail(code, skillName + ' target provider result root could not be inspected');
   }
@@ -1357,7 +1357,7 @@ function snapshotTargetProviderResult(value, skillName) {
 
     let isArray;
     try {
-      isArray = Array.isArray(node);
+      isArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(node);
     } catch (_reflectionError) {
       const identityCode = identityArrayErrorCode(path);
       if (identityCode) {
