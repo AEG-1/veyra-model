@@ -116,6 +116,60 @@ assert.equal(features['self.taunt_source_null_count'], 1);
 assert.equal(features['self.taunt_source_rampage_howl_count'], 1);
 assert.equal(features['opponent.taunt_source_known_count'], 1);
 assert.equal(features['opponent.taunt_source_taunt_count'], 1);
+
+// Legacy Poison/Bleed/Burn/Stun summaries retain only source-present inputs.
+// Knownness denominators keep the absent ally-3/enemy-2 rows distinct from
+// explicitly observed zero/false values.
+assert.equal(features['self.poison_status_known_count'], 2);
+assert.equal(features['self.poison_turns_known_count'], 2);
+assert.equal(features['self.poison_turns_sum'], 2);
+assert.equal(features['self.units_with_poison'], 1);
+assert.equal(features['opponent.poison_status_known_count'], 1);
+assert.equal(features['opponent.poison_turns_known_count'], 1);
+assert.equal(features['opponent.poison_turns_sum'], 0);
+assert.equal(features['opponent.units_with_poison'], 0);
+
+assert.equal(features['self.bleed_status_known_count'], 2);
+assert.equal(features['self.bleed_stacks_known_count'], 2);
+assert.equal(features['self.bleed_turns_known_count'], 2);
+assert.equal(features['self.bleed_stack_turns_sum'], 2);
+assert.equal(features['self.units_with_bleed'], 1);
+assert.equal(features['opponent.bleed_status_known_count'], 1);
+assert.equal(features['opponent.bleed_stacks_known_count'], 1);
+assert.equal(features['opponent.bleed_turns_known_count'], 1);
+assert.equal(features['opponent.bleed_stack_turns_sum'], 6);
+assert.equal(features['opponent.units_with_bleed'], 1);
+
+assert.equal(features['self.burn_turns_known_count'], 2);
+assert.equal(features['self.burn_turns_sum'], 2);
+assert.equal(features['self.units_with_burn'], 1);
+assert.equal(features['opponent.burn_turns_known_count'], 1);
+assert.equal(features['opponent.burn_turns_sum'], 1);
+assert.equal(features['opponent.units_with_burn'], 1);
+
+assert.equal(features['self.stun_turns_known_count'], 2);
+assert.equal(features['self.stun_turns_sum'], 1);
+assert.equal(features['self.units_with_stun'], 1);
+assert.equal(features['opponent.stun_turns_known_count'], 1);
+assert.equal(features['opponent.stun_turns_sum'], 0);
+assert.equal(features['opponent.units_with_stun'], 0);
+
+// A partial Bleed pair is not a zero-duration status. Its independently
+// observed stack count is retained, but it contributes no stack-turn total.
+{
+  const partialObservation = {
+    ...observation,
+    units: observation.units.map((row, index) => index === 2
+      ? { ...row, bleedStacks: 2 }
+      : row)
+  };
+  const partialFeatures = buildStrategicValueFeatures(partialObservation);
+  assert.equal(partialFeatures['self.bleed_status_known_count'], 2);
+  assert.equal(partialFeatures['self.bleed_stacks_known_count'], 3);
+  assert.equal(partialFeatures['self.bleed_turns_known_count'], 2);
+  assert.equal(partialFeatures['self.bleed_stack_turns_sum'], 2);
+  assert.equal(partialFeatures['self.units_with_bleed'], 1);
+}
 assert.equal(features['self.poison_status_known_count'], 2);
 assert.equal(features['self.poison_turns_known_count'], 2);
 assert.equal(features['self.poison_turns_sum'], 2);
@@ -137,6 +191,42 @@ assert.equal(features['opponent.stun_turns_known_count'], 1);
 
 // Feature extraction is another trust boundary: the public observation may
 // not smuggle inherited or accessor-backed mechanics into a trained evaluator.
+{
+  let getterCalls = 0;
+  const poisonDescriptors = Object.getOwnPropertyDescriptors(observation.units[0]);
+  poisonDescriptors.poisonTurns = {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 0; }
+  };
+  const accessorPoisonUnit = Object.create(
+    Object.getPrototypeOf(observation.units[0]), poisonDescriptors);
+  assert.throws(() => buildStrategicValueFeatures({
+    ...observation,
+    units: [accessorPoisonUnit, ...observation.units.slice(1)]
+  }), error => error?.code === 'STRATEGIC_VALUE_POISON_STATE_INVALID'
+    && error.field === 'poisonTurns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'an accessor-backed Poison clock is rejected without invoking its getter');
+}
+
+{
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(observation.units[2]));
+  Object.defineProperty(inheritedPrototype, 'bleedStacks', {
+    configurable: true,
+    enumerable: true,
+    value: 2
+  });
+  const inheritedBleedUnit = Object.create(
+    inheritedPrototype, Object.getOwnPropertyDescriptors(observation.units[2]));
+  assert.throws(() => buildStrategicValueFeatures({
+    ...observation,
+    units: [observation.units[0], observation.units[1], inheritedBleedUnit,
+      observation.units[3], observation.units[4]]
+  }), error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+    && error.field === 'bleedStacks' && error.reason === 'inherited');
+}
+
 {
   let getterCalls = 0;
   const accessorDescriptors = Object.getOwnPropertyDescriptors(observation.units[0]);
