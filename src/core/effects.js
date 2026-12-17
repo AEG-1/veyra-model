@@ -753,7 +753,7 @@ function writeTauntStatusFields(unit, updates, status) {
   }
 }
 
-function validateTauntState(unit, label = 'combatant') {
+function inspectTauntState(unit, label = 'combatant') {
   const descriptors = EFFECTS_OBJECT_CREATE(null);
   function readOwnData(field) {
     let descriptor;
@@ -804,6 +804,12 @@ function validateTauntState(unit, label = 'combatant') {
   }
   return { turns, skip, source, descriptors };
 }
+function validateTauntState(unit, label = 'combatant') {
+  const state = inspectTauntState(unit, label);
+  // Preserve the public validation contract; descriptors remain private to
+  // Engine transitions and are never exposed as model/runtime state.
+  return { turns: state.turns, skip: state.skip, source: state.source };
+}
 function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   assertRealCombatantTarget(unit, 'Taunt');
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
@@ -817,7 +823,7 @@ function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1 || turns > 2) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt duration must be one or two owner actions');
   }
-  const before = validateTauntState(unit);
+  const before = inspectTauntState(unit);
   writeTauntStatusFields(unit, {
     tauntTurnsRemaining: turns,
     tauntSkipNextOwnerEnd: true,
@@ -7412,7 +7418,7 @@ function advanceOwnerTurn(unit) {
     ? bleedTurnsBefore - 1 : bleedTurnsBefore;
   const bleedStacksAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0 && bleedTurnsAfter === 0
     ? 0 : bleedStacksBefore;
-  const tauntStateBefore = validateTauntState(unit, `combatant ${unit.id || 'unknown'}`);
+  const tauntStateBefore = inspectTauntState(unit, `combatant ${unit.id || 'unknown'}`);
   const tauntStateAfter = {
     turns: tauntStateBefore.turns,
     skip: tauntStateBefore.skip,
