@@ -34,15 +34,26 @@ const LOADOUT_FIELDS = Object.freeze({
   },
   criticalChance: 'critChance'
 });
-const LOADOUT_FIELD_SPECS = Object.freeze([
-  ...Object.entries(LOADOUT_FIELDS.attack).map(([property, sourceField]) => ({
-    group: 'attack', property, sourceField
-  })),
-  ...Object.entries(LOADOUT_FIELDS.defense).map(([property, sourceField]) => ({
-    group: 'defense', property, sourceField
-  })),
-  { group: 'criticalChance', property: 'value', sourceField: LOADOUT_FIELDS.criticalChance }
-]);
+const LOADOUT_FIELD_SPECS = (() => {
+  // This module is imported during same-realm lazy kernel initialization.
+  // Avoid Array.map, tuple destructuring and spread here: each can dispatch
+  // through a page-owned Array iterator before the research adapter is used.
+  const specs = [];
+  const attackEntries = Object.entries(LOADOUT_FIELDS.attack);
+  for (let index = 0; index < attackEntries.length; index += 1) {
+    const entry = attackEntries[index];
+    specs[specs.length] = { group: 'attack', property: entry[0], sourceField: entry[1] };
+  }
+  const defenseEntries = Object.entries(LOADOUT_FIELDS.defense);
+  for (let index = 0; index < defenseEntries.length; index += 1) {
+    const entry = defenseEntries[index];
+    specs[specs.length] = { group: 'defense', property: entry[0], sourceField: entry[1] };
+  }
+  specs[specs.length] = {
+    group: 'criticalChance', property: 'value', sourceField: LOADOUT_FIELDS.criticalChance
+  };
+  return Object.freeze(specs);
+})();
 
 function inspectManifestLoadoutContainer(member, unitKey) {
   let descriptor;
