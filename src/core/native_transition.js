@@ -2576,17 +2576,19 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // participants. Only when a ledger exists do we take a private plain-data
       // Engine snapshot, brand that graph, and advance/commit its expiry state.
       // A non-Aegis partial scenario stays on its existing path.
-      const hasAegisLedger = output.afterState.some(unit => {
+      let hasAegisLedger = false;
+      for (let unitIndex = 0; unitIndex < output.afterState.length && !hasAegisLedger; unitIndex += 1) {
+        const unit = output.afterState[unitIndex];
         const descriptor = unit && typeof unit === 'object'
           ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections') : null;
-        if (!descriptor) return false;
+        if (!descriptor) continue;
         if (!nativeSnapshotHasOwn(descriptor, 'value')) {
           validateAegisProtectionState(unit);
         }
-        if (descriptor.value == null) return false;
+        if (descriptor.value == null) continue;
         if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(descriptor.value)) validateAegisProtectionState(unit);
-        return descriptor.value.length > 0;
-      });
+        hasAegisLedger = descriptor.value.length > 0;
+      }
       if (hasAegisLedger) {
         output.afterState = cloneAegisEngineOwnedCombatants(output.afterState);
         const aegisExpired = advanceAegisProtectionAction(output.afterState, actor.id);
