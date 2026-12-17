@@ -204,6 +204,73 @@ assert.throws(() => evaluateTerminalState({ combatants: [
   assert.equal(failure && failure.field, 'id');
 }
 
+// A same-realm descriptor trap can replace global constructors and the
+// WeakSet/Reflect/Object methods used by error normalization. The terminal
+// boundary must still return its branded native input error.
+{
+  const NativeTypeError = globalThis.TypeError;
+  const NativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const NativeDefineProperty = Object.defineProperty;
+  const NativeGetPrototypeOf = Object.getPrototypeOf;
+  const NativeHasOwnProperty = Object.prototype.hasOwnProperty;
+  const NativeWeakSetHas = WeakSet.prototype.has;
+  const NativeWeakSetAdd = WeakSet.prototype.add;
+  const NativeReflectApply = Reflect.apply;
+  let poisonCalls = 0;
+  let trapReached = false;
+  const poison = function terminalPagePoison() {
+    poisonCalls += 1;
+    throw new NativeTypeError('a poisoned terminal intrinsic was called');
+  };
+  const input = new Proxy({
+    combatants: activeRoster,
+    matchEnded: false
+  }, {
+    getPrototypeOf(target) {
+      globalThis.TypeError = poison;
+      Object.getOwnPropertyDescriptor = poison;
+      Object.defineProperty = poison;
+      Object.getPrototypeOf = poison;
+      Object.prototype.hasOwnProperty = poison;
+      WeakSet.prototype.has = poison;
+      WeakSet.prototype.add = poison;
+      Reflect.apply = poison;
+      return NativeGetPrototypeOf(target);
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'matchEnded') {
+        trapReached = true;
+        throw new NativeTypeError('descriptor trap rejected matchEnded');
+      }
+      return NativeGetOwnPropertyDescriptor(target, field);
+    }
+  });
+  let failure = null;
+  try {
+    evaluateTerminalState(input);
+  } catch (error) {
+    failure = error;
+  } finally {
+    globalThis.TypeError = NativeTypeError;
+    Object.getOwnPropertyDescriptor = NativeGetOwnPropertyDescriptor;
+    Object.defineProperty = NativeDefineProperty;
+    Object.getPrototypeOf = NativeGetPrototypeOf;
+    Object.prototype.hasOwnProperty = NativeHasOwnProperty;
+    WeakSet.prototype.has = NativeWeakSetHas;
+    WeakSet.prototype.add = NativeWeakSetAdd;
+    Reflect.apply = NativeReflectApply;
+  }
+  assert.equal(trapReached, true,
+    'the Proxy must mutate the realm after terminal reflection starts');
+  assert.equal(poisonCalls, 0,
+    'error normalization must not dispatch any replaced constructor/registry/reflection intrinsic');
+  assert.ok(failure instanceof NativeTypeError,
+    'the reported validation failure must retain the module-captured native TypeError');
+  assert.equal(failure.code, 'ENGINE_TERMINAL_INPUT_INVALID',
+    'descriptor failure must retain the stable terminal input error code');
+}
+
+
 const enemyElimination = evaluateTerminalState({
   combatants: [
     { id: 'fixture-ally', side: 'ally', alive: true, hp: 10 },
