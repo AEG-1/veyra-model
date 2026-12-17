@@ -1800,6 +1800,88 @@ function aegisBoundaryCombatant(overrides = {}) {
     'inherited recipient ledgers are not accepted as source-owned state');
 }
 
+// A caller Proxy must not be able to hide an inherited source value while
+// the Engine constructor upgrades its ledger into a privately branded
+// snapshot. The source metadata is part of the lifecycle receipt: require an
+// own field for external ledgers and allow genuine omission only after the
+// Engine-owned identity boundary has already been crossed.
+{
+  let hasCalls = 0;
+  const inheritedSource = Object.assign(
+    Object.create({ source: AEGIS }),
+    {
+      protectorId: 'aegis-boundary-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false
+    }
+  );
+  const hiddenSource = new Proxy(inheritedSource, {
+    has(target, key) {
+      if (key === 'source') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(target, key);
+    }
+  });
+  const input = aegisBoundaryCombatant({
+    id: 'aegis-hidden-inherited-source',
+    aegisProtections: [hiddenSource]
+  });
+  assert.throws(() => SourceEffects.makeCombatant(input),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'a Proxy has trap must not hide inherited Aegis source metadata during Engine construction');
+  assert.equal(hasCalls, 0,
+    'Aegis source knownness must be decided without invoking the caller Proxy has trap');
+
+  assert.throws(() => SourceEffects.validateAegisProtectionState({
+    id: 'aegis-hidden-inherited-source-direct',
+    aegisProtections: [hiddenSource]
+  }), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+  'direct validation must also reject a caller-owned ledger with untrusted source absence');
+  assert.equal(hasCalls, 0,
+    'direct validation must not consult the caller Proxy has trap either');
+}
+
+// External ledgers must distinguish omitted source from an explicit null.
+// Omission cannot be upgraded into a privately trusted snapshot; null is a
+// deliberate own-data assertion that the source is unknown.
+{
+  const missingSourceLink = {
+    protectorId: 'aegis-boundary-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false
+  };
+  const missingSourceRecipient = {
+    id: 'aegis-missing-source-recipient',
+    aegisProtections: [missingSourceLink]
+  };
+  assert.throws(() => SourceEffects.validateAegisProtectionState(missingSourceRecipient),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'an external Aegis link cannot omit its own source disposition');
+  assert.throws(() => SourceEffects.makeCombatant(missingSourceRecipient),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'Engine construction cannot brand an external Aegis link with an omitted source');
+
+  const explicitNullRecipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-explicit-null-source-recipient',
+    aegisProtections: [{
+      protectorId: 'aegis-boundary-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: null
+    }]
+  }));
+  assert.doesNotThrow(() => SourceEffects.validateAegisProtectionState(explicitNullRecipient),
+    'explicit own null remains a valid unknown-source disposition');
+  const copiedSourceDescriptor = Object.getOwnPropertyDescriptor(
+    explicitNullRecipient.aegisProtections[0], 'source'
+  );
+  assert.ok(copiedSourceDescriptor && Object.prototype.hasOwnProperty.call(copiedSourceDescriptor, 'value'));
+  assert.equal(copiedSourceDescriptor.value, null,
+    'Engine-owned snapshot preserves explicit null instead of collapsing it to absence');
+}
+
 for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
   let getterCalls = 0;
   const link = {
