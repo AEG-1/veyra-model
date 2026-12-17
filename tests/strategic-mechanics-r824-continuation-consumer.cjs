@@ -1293,6 +1293,13 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   const originalError = Error;
   const originalArrayIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
   const originalArrayLength = originalGetOwnPropertyDescriptor(Array.prototype, 'length');
+  const originalArrayPrototypeOwnKeys = originalReflectOwnKeys(Array.prototype);
+  const originalArrayPrototypeDescriptors = new Array(originalArrayPrototypeOwnKeys.length);
+  for (let index = 0; index < originalArrayPrototypeOwnKeys.length; index += 1) {
+    originalArrayPrototypeDescriptors[index] = originalGetOwnPropertyDescriptor(
+      Array.prototype, originalArrayPrototypeOwnKeys[index]
+    );
+  }
   const originalArrayIteratorPrototype = originalGetPrototypeOf([][Symbol.iterator]());
   const originalMapIteratorPrototype = originalGetPrototypeOf(new Map().entries());
   const originalSetIteratorPrototype = originalGetPrototypeOf(new Set().values());
@@ -1357,6 +1364,17 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       )
     };
   }
+  const assertArrayPrototypeRestored = label => {
+    const currentOwnKeys = originalReflectOwnKeys(Array.prototype);
+    assert.deepEqual(currentOwnKeys, originalArrayPrototypeOwnKeys,
+      label + ': Array.prototype own keys must match the pre-poison baseline');
+    for (let index = 0; index < originalArrayPrototypeOwnKeys.length; index += 1) {
+      const key = originalArrayPrototypeOwnKeys[index];
+      assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, key),
+        originalArrayPrototypeDescriptors[index],
+        label + ': Array.prototype descriptor must be restored for ' + String(key));
+    }
+  };
   let poisonCalls = 0;
   const installPoison = () => {
     const throwPoison = function () {
@@ -1531,6 +1549,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   }
   assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength,
     'the first poison cycle must restore Array.prototype.length after deleting index zero');
+  assertArrayPrototypeRestored('first poison cycle');
 
   // Iterator prototypes are distinct from Array.prototype and Map/Set
   // prototypes. Poison each next method independently to prove the R824
@@ -1598,6 +1617,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       'the exact iterator next descriptor must be restored after its probe');
     assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength,
       'iterator-prototype probes must leave Array.prototype.length unchanged');
+    assertArrayPrototypeRestored('iterator-prototype poison cycle');
   }
   // The Proxy may also make the descriptor operation itself throw after
   // poisoning globals. Its catch path must revalidate before inspecting or
@@ -1700,6 +1720,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
       'the malformed Proxy path must restore the exact intrinsic descriptor for ' + String(row.key));
   }
+  assertArrayPrototypeRestored('malformed descriptor-trap poison cycle');
   assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, '0'), originalArrayIndexZero,
     'the malformed Proxy path must restore the inherited numeric Array descriptor exactly');
 
