@@ -6,9 +6,28 @@
 // recognize the Engine's pre-action row set even if the ambient constructor is
 // subsequently replaced.
 const EFFECTS_WEAKSET_CONSTRUCTOR = WeakSet;
+const EFFECTS_WEAKSET_HAS = WeakSet.prototype.has;
+const EFFECTS_WEAKSET_ADD = WeakSet.prototype.add;
+const EFFECTS_WEAKSET_DELETE = WeakSet.prototype.delete;
+const EFFECTS_REFLECT_APPLY = Reflect.apply;
+const EFFECTS_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const EFFECTS_ARRAY_CONSTRUCTOR = Array;
 const EFFECTS_ARRAY_IS_ARRAY = Array.isArray;
 const EFFECTS_ARRAY_FROM = Array.from;
+const EFFECTS_OBJECT_CREATE = Object.create;
+const EFFECTS_OBJECT_PROTOTYPE = Object.prototype;
+const EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const EFFECTS_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const EFFECTS_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const EFFECTS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_DEPTH = 16;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_NODES = 2048;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS = 128;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH = 256;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_KEY_LENGTH = 256;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_LENGTH = 16384;
+const EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_UNITS = 65536;
 
 function effectsWriteArrayIndex(array, index, value) {
   EFFECTS_OBJECT_DEFINE_PROPERTY(array, String(index), {
@@ -114,26 +133,219 @@ function assertEngineOwnedAegisParticipant(participant, label) {
       || typeof alive !== 'boolean') reject();
 }
 
+function aegisEngineSnapshotHasOwn(record, key) {
+  return EFFECTS_REFLECT_APPLY(EFFECTS_OBJECT_HAS_OWN_PROPERTY, record, [key]);
+}
+
+function aegisEngineSnapshotFailure(field, reason) {
+  const error = new TypeError('Aegis Engine snapshot contains unsupported data at ' + field);
+  error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
+  const type = typeof value;
+  if (value === null || type === 'undefined' || type === 'string'
+      || type === 'number' || type === 'boolean' || type === 'bigint') {
+    if (type === 'string') {
+      if (value.length > EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_LENGTH) {
+        aegisEngineSnapshotFailure(field, 'string_limit_exceeded');
+      }
+      state.stringUnits += value.length;
+      if (state.stringUnits > EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_UNITS) {
+        aegisEngineSnapshotFailure(field, 'string_budget_exceeded');
+      }
+    }
+    return value;
+  }
+  if (type !== 'object') aegisEngineSnapshotFailure(field, 'unsupported_value_type');
+  if (depth > EFFECTS_NATIVE_SNAPSHOT_MAX_DEPTH) {
+    aegisEngineSnapshotFailure(field, 'nested_depth_exceeded');
+  }
+
+  state.nodes += 1;
+  if (state.nodes > EFFECTS_NATIVE_SNAPSHOT_MAX_NODES) {
+    aegisEngineSnapshotFailure(field, 'nested_graph_too_large');
+  }
+  if (EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_HAS, state.active, [value])) {
+    aegisEngineSnapshotFailure(field, 'cyclic_record');
+  }
+
+  let array;
+  let prototype;
+  try {
+    array = EFFECTS_ARRAY_IS_ARRAY(value);
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+  } catch (_reflectionError) {
+    aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+  }
+  if (!array && prototype !== null && prototype !== EFFECTS_OBJECT_PROTOTYPE) {
+    let ordinaryPrototype = false;
+    try {
+      ordinaryPrototype = prototype
+        && EFFECTS_OBJECT_GET_PROTOTYPE_OF(prototype) === null;
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+    }
+    if (!ordinaryPrototype) aegisEngineSnapshotFailure(field, 'unsupported_record_type');
+  }
+
+  let ownKeys;
+  try {
+    ownKeys = EFFECTS_REFLECT_OWN_KEYS(value);
+  } catch (_reflectionError) {
+    aegisEngineSnapshotFailure(field, 'own_keys_reflection_failed');
+  }
+  if (ownKeys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS + (array ? 1 : 0)) {
+    aegisEngineSnapshotFailure(field, 'too_many_members');
+  }
+
+  let output;
+  let arrayLength = null;
+  if (array) {
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'array_length_reflection_failed');
+    }
+    if (!lengthDescriptor || !aegisEngineSnapshotHasOwn(lengthDescriptor, 'value')
+        || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0
+        || lengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH) {
+      aegisEngineSnapshotFailure(field, 'array_length_invalid');
+    }
+    arrayLength = lengthDescriptor.value;
+    output = new EFFECTS_ARRAY_CONSTRUCTOR(arrayLength);
+  } else {
+    // structuredClone normalizes plain and cross-realm data records to an
+    // ordinary record. Every member below is read from its own data descriptor.
+    output = EFFECTS_OBJECT_CREATE(EFFECTS_OBJECT_PROTOTYPE);
+  }
+
+  EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_ADD, state.active, [value]);
+  try {
+    if (array) {
+      // Structured cloning preserves the exact length, including interior and
+      // trailing holes. Define each present index as an own data property so an
+      // inherited page Array.prototype numeric setter cannot intercept it.
+      for (let index = 0; index < arrayLength; index += 1) {
+        let descriptor;
+        try {
+          descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+        } catch (_reflectionError) {
+          aegisEngineSnapshotFailure(field + '[' + String(index) + ']', 'descriptor_reflection_failed');
+        }
+        if (!descriptor) continue;
+        if (!aegisEngineSnapshotHasOwn(descriptor, 'value')) {
+          aegisEngineSnapshotFailure(field + '[' + String(index) + ']', 'accessor');
+        }
+        const nested = cloneAegisEngineSnapshotValue(
+          descriptor.value, state, field + '[' + String(index) + ']', depth + 1
+        );
+        effectsWriteArrayIndex(output, index, nested);
+      }
+      for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+        const key = ownKeys[keyIndex];
+        if (key === 'length') continue;
+        let descriptor;
+        try {
+          descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+        } catch (_reflectionError) {
+          aegisEngineSnapshotFailure(field, 'descriptor_reflection_failed');
+        }
+        if (!descriptor) aegisEngineSnapshotFailure(field, 'descriptor_missing');
+        if (typeof key !== 'string') {
+          if (descriptor.enumerable) aegisEngineSnapshotFailure(field, 'symbol_member');
+          continue;
+        }
+        const numericIndex = key === '0' ? 0 : Number(key);
+        const isIndex = EFFECTS_NUMBER_IS_SAFE_INTEGER(numericIndex)
+          && numericIndex >= 0 && numericIndex < arrayLength
+          && String(numericIndex) === key;
+        if (!isIndex && descriptor.enumerable) {
+          aegisEngineSnapshotFailure(field + '.' + key, 'array_extra_member');
+        }
+      }
+      EFFECTS_OBJECT_DEFINE_PROPERTY(output, 'length', {
+        value: arrayLength, writable: true, enumerable: false, configurable: false
+      });
+    } else {
+      for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+        const key = ownKeys[keyIndex];
+        let descriptor;
+        try {
+          descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+        } catch (_reflectionError) {
+          aegisEngineSnapshotFailure(field, 'descriptor_reflection_failed');
+        }
+        if (!descriptor) aegisEngineSnapshotFailure(field, 'descriptor_missing');
+        if (typeof key !== 'string') {
+          if (descriptor.enumerable) aegisEngineSnapshotFailure(field, 'symbol_member');
+          continue;
+        }
+        if (!descriptor.enumerable) continue;
+        if (key.length > EFFECTS_NATIVE_SNAPSHOT_MAX_KEY_LENGTH) {
+          aegisEngineSnapshotFailure(field, 'member_key_too_long');
+        }
+        state.stringUnits += key.length;
+        if (state.stringUnits > EFFECTS_NATIVE_SNAPSHOT_MAX_STRING_UNITS) {
+          aegisEngineSnapshotFailure(field, 'string_budget_exceeded');
+        }
+        if (!aegisEngineSnapshotHasOwn(descriptor, 'value')) {
+          aegisEngineSnapshotFailure(field + '.' + key, 'accessor');
+        }
+        const nested = cloneAegisEngineSnapshotValue(
+          descriptor.value, state, field + '.' + key, depth + 1
+        );
+        EFFECTS_OBJECT_DEFINE_PROPERTY(output, key, {
+          value: nested, writable: true, enumerable: true, configurable: true
+        });
+      }
+    }
+  } finally {
+    EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_DELETE, state.active, [value]);
+  }
+  return output;
+}
+
 function cloneAegisEngineOwnedCombatants(value) {
-  // structuredClone rejects Proxy values and produces fresh ordinary objects.
-  // Brand only this privately-created snapshot graph for the detached Engine
-  // preview batch; callers cannot brand a Proxy by wrapping a valid combatant.
-  const cloned = structuredClone(value);
-  const participants = Array.isArray(cloned) ? cloned : [cloned];
-  if (!participants.length || participants.some(participant =>
-    !participant || typeof participant !== 'object' || Array.isArray(participant))) {
+  // Native supplies a source-bounded own-data graph. Re-clone that graph with
+  // own indexed writes rather than structuredClone, whose internal Array
+  // reconstruction can dispatch through a page-installed numeric setter.
+  const cloned = cloneAegisEngineSnapshotValue(value, {
+    active: new EFFECTS_WEAKSET_CONSTRUCTOR(), nodes: 0, stringUnits: 0
+  }, 'aegisEngineSnapshot');
+  const isArray = EFFECTS_ARRAY_IS_ARRAY(cloned);
+  let participants;
+  if (isArray) {
+    participants = cloned;
+  } else {
+    participants = new EFFECTS_ARRAY_CONSTRUCTOR(1);
+    effectsWriteArrayIndex(participants, 0, cloned);
+  }
+  if (participants.length < 1) {
     throw new TypeError('Aegis Engine snapshot must contain combatant records');
   }
-  for (const participant of participants) {
+  for (let index = 0; index < participants.length; index += 1) {
+    const participant = participants[index];
+    if (!participant || typeof participant !== 'object' || EFFECTS_ARRAY_IS_ARRAY(participant)) {
+      throw new TypeError('Aegis Engine snapshot must contain combatant records');
+    }
     // Detached Engine snapshots normalize an omitted ledger to an explicit
-    // empty one before branding. This is safe because structuredClone above
-    // created every participant record in this private graph.
-    const ledgerDescriptor = Object.getOwnPropertyDescriptor(participant, 'aegisProtections');
-    if (ledgerDescriptor && !Object.prototype.hasOwnProperty.call(ledgerDescriptor, 'value')) {
+    // empty one before branding. This is safe because the own-data clone above
+    // created every participant record and nested ledger array privately.
+    const ledgerDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+      participant, 'aegisProtections'
+    );
+    if (ledgerDescriptor && !aegisEngineSnapshotHasOwn(ledgerDescriptor, 'value')) {
       throw new TypeError('Aegis Engine snapshot ledger must be an own data property');
     }
-    const sourceLedger = ledgerDescriptor ? ledgerDescriptor.value : [];
-    Object.defineProperty(participant, 'aegisProtections', {
+    const sourceLedger = ledgerDescriptor ? ledgerDescriptor.value
+      : new EFFECTS_ARRAY_CONSTRUCTOR(0);
+    EFFECTS_OBJECT_DEFINE_PROPERTY(participant, 'aegisProtections', {
       value: createEngineOwnedAegisProtectionLedger(sourceLedger),
       writable: true, enumerable: true, configurable: true
     });
