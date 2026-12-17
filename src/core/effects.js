@@ -5418,16 +5418,15 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
       if (alreadyRestored) continue;
 
       try {
-        const restored = write.beforeDescriptor === null
-          ? Reflect.deleteProperty(write.unit, write.field)
-          : Reflect.defineProperty(write.unit, write.field, write.beforeDescriptor);
-        if (restored !== true && rollbackFailure === null) {
-          rollbackFailure = { write, reason: 'restore_rejected' };
+        if (write.beforeDescriptor === null) {
+          Reflect.deleteProperty(write.unit, write.field);
+        } else {
+          Reflect.defineProperty(write.unit, write.field, write.beforeDescriptor);
         }
-      } catch (error) {
-        if (rollbackFailure === null) {
-          rollbackFailure = { write, reason: 'restore_threw', cause: error };
-        }
+      } catch (_restoreError) {
+        // The complete final descriptor pass is authoritative. A trap may
+        // throw or return false after applying the requested restoration; if
+        // it did not restore the target, the final pass reports that residue.
       }
     }
 

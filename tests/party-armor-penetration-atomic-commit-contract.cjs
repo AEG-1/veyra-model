@@ -112,6 +112,33 @@ function applyPartyGrant(units) {
     'the later recipient must also return to its complete original descriptor set');
 }
 
+// A restore trap can report false after applying the exact descriptor.
+// The final whole-batch verification, not the trap return value, decides
+// whether rollback actually failed.
+{
+  const first = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeLater = descriptors(laterRaw);
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (field === 'partyArmorPenBuff' && descriptor.value === 0) return false;
+      return accepted;
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([first, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'a false restore result is not a rollback failure when the full original descriptor set is restored');
+}
+
 // Rollback itself is a batch: a later restore trap can corrupt a recipient
 // whose field was already restored. The final whole-batch check must surface
 // the residual mismatch as rollback failure rather than ordinary write failure.
