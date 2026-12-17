@@ -1160,7 +1160,11 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     [meSource, 'alive', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.alive']
   ];
   for (let fieldIndex = 0; fieldIndex < requiredDecisionFields.length; fieldIndex += 1) {
-    const [source, field, code, path] = requiredDecisionFields[fieldIndex];
+    const requiredField = requiredDecisionFields[fieldIndex];
+    const source = requiredField[0];
+    const field = requiredField[1];
+    const code = requiredField[2];
+    const path = requiredField[3];
     if (!Object.prototype.hasOwnProperty.call(source, field)) {
       fail(code, `${path} must be present because the frontend consumes it`);
     }
