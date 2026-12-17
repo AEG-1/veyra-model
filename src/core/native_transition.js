@@ -38,6 +38,9 @@ const NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnProperty
 const NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
+const NATIVE_SNAPSHOT_OBJECT_KEYS = Object.keys;
+const NATIVE_SNAPSHOT_OBJECT_IS_FROZEN = Object.isFrozen;
+const NATIVE_SNAPSHOT_NUMBER_IS_INTEGER = Number.isInteger;
 // Native combatant/sidecar records remain null-prototype for the terminal
 // own-data boundary. Resolver action payloads separately match structuredClone's
 // ordinary plain-record shape so existing custom resolvers retain their API.
@@ -75,7 +78,7 @@ function nativeSnapshotArrayIncludes(values, expected) {
 
 function nativeSnapshotClassesForSkill(skillName) {
   const kits = skillBook().kits || {};
-  const classNames = Object.keys(kits);
+  const classNames = NATIVE_SNAPSHOT_OBJECT_KEYS(kits);
   const allowed = [];
   for (let classIndex = 0; classIndex < classNames.length; classIndex += 1) {
     const className = classNames[classIndex];
@@ -169,7 +172,7 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   }
   if (typeof unit.shield !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || typeof unit.reviveShieldAmount !== 'number' || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0
-      || !Number.isInteger(unit.reviveShieldTurns) || unit.reviveShieldTurns < 0) {
+      || !NATIVE_SNAPSHOT_NUMBER_IS_INTEGER(unit.reviveShieldTurns) || unit.reviveShieldTurns < 0) {
     const error = new Error(`${label} requires valid aggregate and Revive shield values`);
     error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_INVALID'; error.unitId = unit.id; throw error;
   }
@@ -388,7 +391,7 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     throw error;
   }
   const kits = skillBook().kits || {};
-  const kitNames = Object.keys(kits);
+  const kitNames = NATIVE_SNAPSHOT_OBJECT_KEYS(kits);
   const allowedClasses = [];
   for (let kitIndex = 0; kitIndex < kitNames.length; kitIndex += 1) {
     const className = kitNames[kitIndex];
@@ -445,7 +448,7 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     error.code = 'STRATEGY_SANCTIFIED_BREACH_PARTY_SIZE_INVALID';
     throw error;
   }
-  if (!Number.isInteger(action.targetCount) || action.targetCount !== recipients.length) {
+  if (!NATIVE_SNAPSHOT_NUMBER_IS_INTEGER(action.targetCount) || action.targetCount !== recipients.length) {
     const error = new Error(`Sanctified Breach targetCount must equal the ${recipients.length} living same-side recipients`);
     error.code = 'STRATEGY_SANCTIFIED_BREACH_TARGET_COUNT_MISMATCH';
     error.expected = recipients.length;
@@ -722,8 +725,8 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       throw error;
     }
 
-    const beforeKeys = Object.keys(before);
-    const afterKeys = Object.keys(after);
+    const beforeKeys = NATIVE_SNAPSHOT_OBJECT_KEYS(before);
+    const afterKeys = NATIVE_SNAPSHOT_OBJECT_KEYS(after);
     const fields = [];
     for (let keyIndex = 0; keyIndex < beforeKeys.length; keyIndex += 1) {
       nativeSnapshotAppendArrayValue(fields, beforeKeys[keyIndex]);
@@ -808,7 +811,7 @@ function createCaptureBackedActionResolvers() {
 function composeCaptureBackedActionResolvers(...resolverTables) {
   const effective = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
   const defaults = createCaptureBackedActionResolvers();
-  const defaultNames = Object.keys(defaults);
+  const defaultNames = NATIVE_SNAPSHOT_OBJECT_KEYS(defaults);
   for (let defaultIndex = 0; defaultIndex < defaultNames.length; defaultIndex += 1) {
     const name = defaultNames[defaultIndex];
     const descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(defaults, name);
@@ -853,7 +856,7 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
 
 function assertCaptureBackedActionResolverTable(table) {
   if (!table || typeof table !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(table)
-      || NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(table) !== null || !Object.isFrozen(table)) {
+      || NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(table) !== null || !NATIVE_SNAPSHOT_OBJECT_IS_FROZEN(table)) {
     throw new TypeError('effective actionResolvers must be a frozen null-prototype resolver table');
   }
   const requiredResolvers = ['Heal', 'Revive', 'Sanctified Breach'];
