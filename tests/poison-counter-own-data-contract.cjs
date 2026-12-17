@@ -595,6 +595,51 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.poisoned, false);
 }
 
+// Poison state fields must be found by the captured bounded prototype
+// descriptor walk, not Proxy [[HasProperty]]. A lying `has` trap may
+// not hide an inherited active clock and let a writer shadow it with own data.
+{
+  const target = makeTarget('poison-inherited-status-has-trap', {
+    poisonTurns: 0, poisoned: false
+  });
+  delete target.poisonTurns;
+  delete target.poisoned;
+  const before = descriptorPair(target);
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'poisonTurns', {
+    value: 3, writable: true, enumerable: true, configurable: true
+  });
+  Object.defineProperty(prototype, 'poisoned', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(target, prototype);
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    has(inner, field) {
+      if (field === 'poisonTurns' || field === 'poisoned') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, field);
+    }
+  });
+
+  const writerFailure = capturePoisonFailure(
+    () => api.effects.addPoison(proxy, 2), 'poisonTurns', 'inherited_property'
+  );
+  assert.match(writerFailure.message, /inherited status is not accepted/);
+  const readerFailure = capturePoisonFailure(
+    () => api.effects.isPoisonActive(proxy), 'poisonTurns', 'inherited_property'
+  );
+  assert.match(readerFailure.message, /inherited status is not accepted/);
+  assert.equal(hasCalls, 0,
+    'Poison status validation must walk inherited own descriptors without invoking Proxy [[HasProperty]]');
+  assertPair(target, before,
+    'a hidden inherited active Poison clock must not be shadowed by writer-created own counters');
+  assert.equal(Object.prototype.hasOwnProperty.call(target, 'poisonTurns'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(target, 'poisoned'), false);
+}
+
 // Descriptor traps execute before Poison failures are constructed. Replacing
 // page-global constructors from that trap must not replace Engine diagnostics.
 {
