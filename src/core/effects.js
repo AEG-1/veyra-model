@@ -5922,6 +5922,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
             : armorPenBuff;
     if (force || !Object.is(current.value, nextValue)) {
       writes.push({
+        field,
         destination: preparePartyArmorPenField(unit, unitId, field, fallback),
         value: nextValue
       });
@@ -5966,7 +5967,119 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       // Revalidate the original source snapshot after the complete destination
       // pass, immediately before the separate write pass.
       validateSourceSnapshots();
-      for (const write of writes) write.destination.write(write.value);
+
+      // The recipient-owner-end clock is a coupled ledger transition too:
+      // expiry can decrement the clock and clear the applied buff, applier id
+      // and aggregate contribution. A Proxy may acknowledge a no-op write or
+      // mutate an already-written field from a later setter, so snapshot and
+      // verify every source field, including fields not scheduled for change.
+      const transactionSet = sourceSnapshots.map(([field, snapshot]) => {
+        const write = writes.find(candidate => candidate.field === field);
+        const beforeDescriptor = snapshot.descriptor
+          ? { ...snapshot.descriptor } : null;
+        return {
+          unit,
+          unitId,
+          field,
+          beforeDescriptor,
+          expectedDescriptor: write
+            ? expectedPartyArmorPenDescriptor(write.destination, write.value)
+            : beforeDescriptor
+        };
+      });
+
+      let writeFailure = null;
+      for (const write of writes) {
+        try {
+          write.destination.write(write.value);
+        } catch (error) {
+          writeFailure = { write: { unitId, field: write.field }, reason: 'write_threw', cause: error };
+          break;
+        }
+      }
+
+      const inspectTransaction = () => {
+        for (const row of transactionSet) {
+          let actual;
+          try {
+            actual = Object.getOwnPropertyDescriptor(unit, row.field);
+          } catch (error) {
+            return { write: row, reason: 'post_write_reflection_failed', cause: error };
+          }
+          if (!samePartyArmorPenDescriptor(actual, row.expectedDescriptor)) {
+            return { write: row, reason: 'postcondition_mismatch' };
+          }
+        }
+        return null;
+      };
+
+      if (!writeFailure) writeFailure = inspectTransaction();
+      if (!writeFailure) {
+        // A later getOwnPropertyDescriptor Proxy trap can mutate an earlier
+        // field after its first-pass check. Complete a second batch pass after
+        // every first-pass reflection trap has finished.
+        writeFailure = inspectTransaction();
+      }
+
+      if (writeFailure) {
+        let rollbackFailure = null;
+        for (const row of transactionSet.slice().reverse()) {
+          let actual;
+          try {
+            actual = Object.getOwnPropertyDescriptor(unit, row.field);
+          } catch (_reflectionError) {
+            // Attempt the exact original descriptor; the final sweeps decide.
+          }
+          if (samePartyArmorPenDescriptor(actual, row.beforeDescriptor)) continue;
+
+          try {
+            if (row.beforeDescriptor === null) {
+              Reflect.deleteProperty(unit, row.field);
+            } else {
+              Reflect.defineProperty(unit, row.field, row.beforeDescriptor);
+            }
+          } catch (_restoreError) {
+            // The complete post-rollback sweeps are authoritative.
+          }
+        }
+
+        // Verify the entire original source snapshot after every restoration
+        // trap has completed. A second pass catches cross-field mutations
+        // triggered by a descriptor trap in the first verification pass.
+        for (let pass = 0; pass < 2; pass += 1) {
+          for (const row of transactionSet) {
+            let actual;
+            try {
+              actual = Object.getOwnPropertyDescriptor(unit, row.field);
+            } catch (error) {
+              if (rollbackFailure === null) {
+                rollbackFailure = { write: row, reason: 'final_restore_reflection_failed', cause: error };
+              }
+              continue;
+            }
+            if (!samePartyArmorPenDescriptor(actual, row.beforeDescriptor)
+                && rollbackFailure === null) {
+              rollbackFailure = { write: row, reason: 'final_restore_postcondition_mismatch' };
+            }
+          }
+        }
+
+        if (rollbackFailure) {
+          throw partyArmorPenTransactionError(
+            'STRATEGY_PARTY_AP_ROLLBACK_FAILED',
+            rollbackFailure.write,
+            rollbackFailure.reason,
+            rollbackFailure.cause || null
+          );
+        }
+        throw partyArmorPenTransactionError(
+          'STRATEGY_PARTY_AP_WRITE_FAILED',
+          writeFailure.write,
+          writeFailure.reason,
+          writeFailure.cause || null
+        );
+      }
+
       return {
         partyArmorPenTurns: nextTurns,
         partyArmorPenBuff: nextPartyBuff,

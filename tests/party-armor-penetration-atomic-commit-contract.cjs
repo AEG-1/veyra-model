@@ -506,4 +506,89 @@ function applyPartyGrant(units, options = {}) {
   }
 }
 
+// Recipient-owner-end expiry is a separate real consumer of the Party AP
+// ledger. A no-op clock decrement must reject the turn and restore every
+// coupled field before any unrelated owner-turn state changes.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  const before = descriptors(recipient);
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 0) return true;
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.deepEqual(descriptors(recipient), before,
+    'a no-op owner-end clock write must restore the entire Party AP ledger');
+}
+
+// Descriptor verification is itself a Proxy boundary. A later recipient
+// field inspection may mutate an earlier field that was already checked;
+// the second batch pass must detect the stale expiry and roll back all fields.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  const before = descriptors(recipient);
+  let writesFinished = false;
+  let injected = false;
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, field, descriptor) {
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (accepted && field === 'partyArmorPenApplierId' && descriptor.value === null) {
+        writesFinished = true;
+      }
+      return accepted;
+    },
+    getOwnPropertyDescriptor(target, field) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, field);
+      if (writesFinished && !injected && field === 'armorPenBuff') {
+        injected = true;
+        Reflect.defineProperty(target, 'partyArmorPenTurns', {
+          ...before.partyArmorPenTurns, value: 77
+        });
+      }
+      return descriptor;
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.equal(injected, true);
+  assert.deepEqual(descriptors(recipient), before,
+    'cross-field mutation during owner-end verification must roll back the exact original Party AP ledger');
+  assert.equal(recipient.partyArmorPenTurns, 1);
+  assert.equal(recipient.partyArmorPenBuff, 0.10);
+  assert.equal(recipient.armorPenBuff, 0.13);
+}
+
+// The first owner-end after application belongs to the caster and consumes
+// only its skip latch; it must not decrement or clear the timed grant.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  const beforeRecipient = descriptors(recipient);
+  effects.advanceOwnerTurn(applier);
+  assert.equal(applier.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(applier.partyArmorPenTurns, 1);
+  assert.equal(applier.partyArmorPenBuff, 0.10);
+  assert.equal(applier.armorPenBuff, 0.13);
+  assert.equal(recipient.partyArmorPenTurns, 1,
+    'an ally recipient keeps the same duration while the caster consumes its skip latch');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'partyArmorPenTurns'),
+    beforeRecipient.partyArmorPenTurns);
+}
+
 console.log('Party armor penetration atomic commit contract passed: positive control, strict argument and ledger preflight, zero-coercion behavior, unchanged recipient descriptors, and complete transaction/rollback guarantees verified.');
