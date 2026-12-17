@@ -17,6 +17,16 @@ const EVIDENCE_CLASSES = new Set(['observed_context',
 const UTILITY_ID = 'r824-known-terminal-outcome-utility';
 const UTILITY_VERSION = 'v1';
 const UTILITY_SCALE = R173.TERMINAL_UTILITY_SCALE;
+// Capture descriptor operations before caller-owned world-inventory inputs can
+// run Proxy traps that mutate shared object intrinsics.
+const WORLD_INVENTORY_INTRINSICS = Object.freeze({
+  isArray: Array.isArray,
+  getPrototypeOf: Object.getPrototypeOf,
+  getOwnPropertyDescriptors: Object.getOwnPropertyDescriptors,
+  getOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor,
+  ownKeys: Reflect.ownKeys,
+  objectPrototype: Object.prototype
+});
 function isRecord(value) {
   return value !== null && typeof value === 'object' && ! Array.isArray(value);
 }
@@ -100,7 +110,7 @@ function validateDecisionPoint(value) {
 }
 const ROOT_CANDIDATE_SET_BINDING_SCHEMA = 'veyra.r824.verified_root_candidate_set_binding.v1';
 const ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA = 'veyra.r824.root_candidate_execution_identity.v1';
-const CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA = 'veyra.r824.root_candidate_set_binding_envelope.v1';
+const CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA = 'veyra.r824.root_candidate_set_binding_envelope.v2';
 
 function candidateSetBindingError(message) {
   const error = new Error(message);
@@ -336,6 +346,82 @@ function validateWorldCellCandidateRows(cell, candidateCount) {
   return cell;
 }
 
+function normalizeWorldInventoryContract(value, label = 'worldInventory') {
+  if (!value || typeof value !== 'object') {
+    throw new TypeError(label + ' must be a plain own-data record');
+  }
+  let isArray;
+  let prototype;
+  let descriptors;
+  try {
+    isArray = WORLD_INVENTORY_INTRINSICS.isArray(value);
+    prototype = WORLD_INVENTORY_INTRINSICS.getPrototypeOf(value);
+    descriptors = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptors(value);
+  } catch (_error) {
+    throw new TypeError(label + ' descriptors must be safely readable');
+  }
+  if (isArray
+      || (prototype !== WORLD_INVENTORY_INTRINSICS.objectPrototype && prototype !== null)) {
+    throw new TypeError(label + ' must be a plain own-data record');
+  }
+  const descriptorRecordEntry = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(
+    descriptors, 'complete'
+  );
+  const completePropertyDescriptor = descriptorRecordEntry?.value;
+  const completeEnumerable = completePropertyDescriptor
+    && WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(
+      completePropertyDescriptor, 'enumerable'
+    );
+  const completeValueDescriptor = completePropertyDescriptor
+    && WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(
+      completePropertyDescriptor, 'value'
+    );
+  if (!descriptorRecordEntry || !completeEnumerable?.value || !completeValueDescriptor) {
+    throw new TypeError(label + '.complete must be an enumerable own-data property');
+  }
+  const complete = completeValueDescriptor.value;
+  if (typeof complete !== 'boolean') {
+    throw new TypeError(label + '.complete must be explicit');
+  }
+  const expectedKeys = complete
+    ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256']
+    : ['complete'];
+  const ownKeys = WORLD_INVENTORY_INTRINSICS.ownKeys(descriptors);
+  if (ownKeys.length !== expectedKeys.length) {
+    throw new TypeError(label + ' contains an unsupported own key');
+  }
+  for (let index = 0; index < ownKeys.length; index += 1) {
+    const key = ownKeys[index];
+    let expected = false;
+    for (let expectedIndex = 0; expectedIndex < expectedKeys.length; expectedIndex += 1) {
+      if (key === expectedKeys[expectedIndex]) expected = true;
+    }
+    if (typeof key !== 'string' || !expected) {
+      throw new TypeError(label + ' contains an unsupported own key');
+    }
+  }
+  const readOwnData = key => {
+    const recordEntry = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(descriptors, key);
+    const propertyDescriptor = recordEntry?.value;
+    const enumerableDescriptor = propertyDescriptor
+      && WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(propertyDescriptor, 'enumerable');
+    const dataValueDescriptor = propertyDescriptor
+      && WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(propertyDescriptor, 'value');
+    if (!recordEntry || !enumerableDescriptor?.value || !dataValueDescriptor) {
+      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
+    }
+    return dataValueDescriptor.value;
+  };
+  if (!complete) return { complete: false };
+  return {
+    complete: true,
+    completenessEvidenceRef: requiredText(readOwnData('completenessEvidenceRef'),
+      label + '.completenessEvidenceRef'),
+    completenessEvidenceSha256: requiredDigest(readOwnData('completenessEvidenceSha256'),
+      label + '.completenessEvidenceSha256')
+  };
+}
+
 function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, decisionPointIdentity) {
   const decisionPoint = validateDecisionPoint(decisionPointIdentity);
   if (!Array.isArray(verifiedRootLegalActions)
@@ -364,6 +450,13 @@ function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, deci
       || !Array.isArray(evaluation.worldCells)) {
     throw candidateSetBindingError('producer output does not contain the matching R558 v3 evaluation');
   }
+  const worldInventorySha256 = R173.hashJson(normalizeWorldInventoryContract(
+    evaluation.worldInventory, 'evaluation.worldInventory'
+  ));
+  const evaluationCoverageSha256 = R173.hashJson({
+    coverage: evaluation.coverage,
+    continuationReceiptCoverage: evaluation.continuationReceiptCoverage
+  });
   const cells = evaluation.worldCells.map((cell, cellIndex) => {
     validateWorldCellCandidateRows(cell, decisionPoint.candidateCount);
     return {
@@ -384,6 +477,8 @@ function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, deci
     schema: CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
     evaluationSchema: EVALUATION_SCHEMA,
     decisionPointSha256: candidateSetBinding.decisionPointSha256,
+    worldInventorySha256,
+    evaluationCoverageSha256,
     candidateSetBinding,
     cells
   };
@@ -447,13 +542,23 @@ function validateCandidateSetBindingEnvelope(envelope, {
     }
     const expectedBinding = createRootCandidateSetBinding(decisionPoint, verifiedCandidateKeys);
     const receipt = envelope.receipt;
+    const worldInventorySha256 = R173.hashJson(normalizeWorldInventoryContract(
+      evaluation.worldInventory, 'evaluation.worldInventory'
+    ));
+    const evaluationCoverageSha256 = R173.hashJson({
+      coverage: evaluation.coverage,
+      continuationReceiptCoverage: evaluation.continuationReceiptCoverage
+    });
     exactKeys(receipt, [
       'schema', 'evaluationSchema', 'decisionPointSha256',
+      'worldInventorySha256', 'evaluationCoverageSha256',
       'candidateSetBinding', 'cells', 'envelopeSha256'
     ], 'candidateSetBindingEnvelope.receipt');
     if (receipt.schema !== CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA
         || receipt.evaluationSchema !== EVALUATION_SCHEMA
         || receipt.decisionPointSha256 !== expectedBinding.decisionPointSha256
+        || receipt.worldInventorySha256 !== worldInventorySha256
+        || receipt.evaluationCoverageSha256 !== evaluationCoverageSha256
         || R173.hashJson(receipt.candidateSetBinding) !== R173.hashJson(expectedBinding)
         || !Array.isArray(receipt.cells)
         || receipt.cells.length !== evaluation.worldCells.length) {
@@ -463,6 +568,8 @@ function validateCandidateSetBindingEnvelope(envelope, {
       schema: receipt.schema,
       evaluationSchema: receipt.evaluationSchema,
       decisionPointSha256: receipt.decisionPointSha256,
+      worldInventorySha256: receipt.worldInventorySha256,
+      evaluationCoverageSha256: receipt.evaluationCoverageSha256,
       candidateSetBinding: receipt.candidateSetBinding,
       cells: receipt.cells
     };
@@ -2928,22 +3035,7 @@ function runOpponentPolicyEnsemble({
   'configSha256',
   'sourceSha256'],
   'beliefProviderIdentity');
-  exactKeys(worldInventory,
-  worldInventory?.complete === true ? ['complete',
-  'completenessEvidenceRef',
-  'completenessEvidenceSha256']: ['complete'],
-  'worldInventory');
-  if (typeof worldInventory.complete !== 'boolean')throw new TypeError('worldInventory.complete must be explicit');
-  const inventory = worldInventory.complete === true ? {
-    complete: true,
-    completenessEvidenceRef: requiredText(worldInventory.completenessEvidenceRef,
-    'worldInventory.completenessEvidenceRef'),
-    completenessEvidenceSha256: requiredDigest(worldInventory.completenessEvidenceSha256,
-    'worldInventory.completenessEvidenceSha256')
-  }
-  : {
-    complete: false
-  };
+  const inventory = normalizeWorldInventoryContract(worldInventory);
   if (![2,
   3,
   4,
