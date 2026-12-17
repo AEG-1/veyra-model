@@ -570,20 +570,26 @@ function runHorizonBoundaryProbe() {
     scheduledReceiptCount: result.evaluation.continuationReceiptCoverage.scheduledReceiptCount,
     completedCellReceiptCount: result.evaluation.continuationReceiptCoverage.completedCellReceiptCount,
     issuedReceiptCount: result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    unavailableReceiptCount: result.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
     omittedCellReceiptCount: result.evaluation.continuationReceiptCoverage.omittedCellReceiptCount,
     notScheduledReceiptCount: result.evaluation.continuationReceiptCoverage.notScheduledReceiptCount,
+    missingReceiptKeys: result.evaluation.continuationReceiptCoverage.missingReceiptKeys,
     complete: result.evaluation.continuationReceiptCoverage.complete
   }, {
     expectedReceiptCount: 18,
     scheduledReceiptCount: 3,
     completedCellReceiptCount: 0,
     issuedReceiptCount: 0,
+    unavailableReceiptCount: 0,
     omittedCellReceiptCount: 3,
     notScheduledReceiptCount: 15,
+    missingReceiptKeys: [],
     complete: false
-  }, 'a horizon-truncated cell must not publish outcomes or continuation receipts');
-  assert.ok(result.diagnostics.performance.schedule.nextCursor,
-    'the omitted horizon-bound cell must remain represented in the resumable schedule');
+  }, 'a horizon-truncated cell must be omitted, not classified as receipt-unavailable or partially published');
+  assert.equal(result.diagnostics.performance.schedule.nextCursor.nextIndex, 1);
+  assert.deepEqual(result.diagnostics.performance.schedule.nextCursor.pendingCellKeys,
+    [result.diagnostics.cells[0].cellKey],
+    'only the exact horizon-truncated cell must remain pending for retry');
 
   const metrics = {
     label: 'two-ply-incomplete-boundary',
