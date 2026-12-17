@@ -2,6 +2,45 @@
 
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
+
+function setFromIndexedArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
+function uniqueValuesFromIndexedArray(values) {
+  const seen = new Set();
+  const result = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (seen.has(value)) continue;
+    seen.add(value);
+    result[result.length] = value;
+  }
+  return result;
+}
+
+function mapFromIndexedEntries(entries) {
+  const result = new Map();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    result.set(entry[0], entry[1]);
+  }
+  return result;
+}
+
+function objectFromIndexedEntries(entries) {
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    Object.defineProperty(result, entry[0], {
+      value: entry[1], enumerable: true, configurable: true, writable: true
+    });
+  }
+  return result;
+}
+
 const EVIDENCE_CLASSES = new Set();
 EVIDENCE_CLASSES.add('observed_context');
 EVIDENCE_CLASSES.add('cross_source_inference');
@@ -17,7 +56,9 @@ const trustedHypothesisSets = new WeakSet();
 function freezeHypothesisGraph(value, seen = new WeakSet()) {
   if (!value || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
-  for (const key of Reflect.ownKeys(value)) {
+  const keys = Reflect.ownKeys(value);
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       throw new TypeError('built hypothesis output must contain only own data properties');
@@ -80,7 +121,15 @@ function clone(value) {
 function stableValue(value) {
   if (Array.isArray(value)) return value.map(stableValue);
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableValue(value[key])]));
+    const keys = Object.keys(value).sort();
+    const stable = {};
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      Object.defineProperty(stable, key, {
+        value: stableValue(value[key]), enumerable: true, configurable: true, writable: true
+      });
+    }
+    return stable;
   }
   return value;
 }
@@ -127,8 +176,13 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
       'a hypothesis may not overwrite an explicitly observed Aegis ledger, including null or an empty array');
   }
-  const ids = new Map(roster.map(unit => [String(unit.id), unit]));
-  for (const [index, link] of value.entries()) {
+  const ids = new Map();
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    const unit = roster[rosterIndex];
+    ids.set(String(unit.id), unit);
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    const link = value[index];
     record(link, 'aegisProtections[' + index + ']');
     const protector = ids.get(String(link.protectorId ?? ''));
     if (!protector || protector.side !== recipient.side || String(protector.id) === String(recipient.id)
@@ -248,7 +302,8 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
   } catch (_reflectionError) {
     throw new TypeError('Burn source-field descriptors must be safely readable');
   }
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     const descriptor = sourceDescriptors[field];
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || !descriptor.enumerable || descriptor.value !== 'absent') {
@@ -348,7 +403,8 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
     throw new TypeError('Frostfire effect requires exactly remainingDamage, totalDamage, turns and turnsRemaining');
   }
   const effect = {};
-  for (const key of expectedKeys) {
+  for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+    const key = expectedKeys[keyIndex];
     const descriptor = recordDescriptors[key];
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       throw new TypeError('Frostfire effect fields must be own data properties');
@@ -590,8 +646,8 @@ function buildLiveHypothesisSet({
       ...(item.sourceActorId == null ? {} : { sourceActorId: item.sourceActorId }),
       disposition: item.disposition,
       rationale: item.rationale,
-      eventLogIds: [...new Set(item.eventLogIds)].sort((a, b) => a - b),
-      evidenceRefs: [...new Set(item.evidenceRefs)].sort()
+      eventLogIds: uniqueValuesFromIndexedArray(item.eventLogIds).sort((a, b) => a - b),
+      evidenceRefs: uniqueValuesFromIndexedArray(item.evidenceRefs).sort()
     };
   });
   if (!Array.isArray(hypothesisGroups)
@@ -612,7 +668,8 @@ function buildLiveHypothesisSet({
           || !Array.isArray(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
-      for (const patch of option.patches) {
+      for (let patchIndex = 0; patchIndex < option.patches.length; patchIndex += 1) {
+        const patch = option.patches[patchIndex];
         record(patch, 'hypothesis patch');
         validateHypothesisPatch({ ...patch, roster: baseline });
       }
@@ -621,7 +678,8 @@ function buildLiveHypothesisSet({
     return { id: group.id, rationale: group.rationale, evidenceRefs: group.evidenceRefs.slice(), options };
   });
   let theoreticalCount = 1;
-  for (const group of groups) {
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const group = groups[groupIndex];
     theoreticalCount *= group.options.length;
     if (!Number.isSafeInteger(theoreticalCount)) {
       theoreticalCount = Number.MAX_SAFE_INTEGER;
@@ -638,8 +696,10 @@ function buildLiveHypothesisSet({
   const selected = [];
   function emit() {
     const initialState = clone(baseline);
-    for (const row of selected) {
-      for (const patch of row.option.patches) {
+    for (let selectedIndex = 0; selectedIndex < selected.length; selectedIndex += 1) {
+      const row = selected[selectedIndex];
+      for (let patchIndex = 0; patchIndex < row.option.patches.length; patchIndex += 1) {
+        const patch = row.option.patches[patchIndex];
         const recipient = initialState.find(unit => String(unit.id) === String(patch.unitId));
         if (patch.path.length === 2
             && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns') {
@@ -710,28 +770,46 @@ function buildLiveHypothesisSet({
       return;
     }
     const group = groups[index];
-    for (const option of group.options) {
+    for (let optionIndex = 0; optionIndex < group.options.length; optionIndex += 1) {
+      const option = group.options[optionIndex];
       selected.push({ group, option });
       visit(index + 1);
       selected.pop();
     }
   }
   visit(0);
-  const optionCoverageByGroup = Object.fromEntries(groups.map(group => {
-    const represented = [...new Set(scenarios.flatMap(scenario =>
-      scenario.hypothesisTrace.filter(row => row.groupId === group.id).map(row => row.optionId)))];
+  const optionCoverageEntries = groups.map(group => {
+    const represented = uniqueValuesFromIndexedArray(scenarios.flatMap(scenario =>
+      scenario.hypothesisTrace.filter(row => row.groupId === group.id).map(row => row.optionId)));
     return [group.id, represented];
-  }));
+  });
+  const optionCoverageByGroup = objectFromIndexedEntries(optionCoverageEntries);
   const optionCoverageComplete = groups.every(group =>
     group.options.every(option => optionCoverageByGroup[group.id].includes(option.id)));
   // A single unchanged baseline world is useful only as a diagnostic when a
   // known mechanic is explicitly unmodeled. The ranker withholds maximin in
   // that case; it is never promoted as a complete scenario comparison.
   if (scenarios.length < 2 && normalizedUnmodeledMechanics.length === 0) return null;
-  const evidenceRefs = [...new Set([
-    ...groups.flatMap(group => group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))),
-    ...normalizedUnmodeledMechanics.flatMap(item => item.evidenceRefs)
-  ])].sort();
+  const evidenceRefValues = [];
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const group = groups[groupIndex];
+    for (let refIndex = 0; refIndex < group.evidenceRefs.length; refIndex += 1) {
+      evidenceRefValues[evidenceRefValues.length] = group.evidenceRefs[refIndex];
+    }
+    for (let optionIndex = 0; optionIndex < group.options.length; optionIndex += 1) {
+      const optionRefs = group.options[optionIndex].evidenceRefs || [];
+      for (let refIndex = 0; refIndex < optionRefs.length; refIndex += 1) {
+        evidenceRefValues[evidenceRefValues.length] = optionRefs[refIndex];
+      }
+    }
+  }
+  for (let itemIndex = 0; itemIndex < normalizedUnmodeledMechanics.length; itemIndex += 1) {
+    const refs = normalizedUnmodeledMechanics[itemIndex].evidenceRefs;
+    for (let refIndex = 0; refIndex < refs.length; refIndex += 1) {
+      evidenceRefValues[evidenceRefValues.length] = refs[refIndex];
+    }
+  }
+  const evidenceRefs = uniqueValuesFromIndexedArray(evidenceRefValues).sort();
   const hypothesisSet = {
     schema: HYPOTHESIS_SET_SCHEMA,
     hypothesisSetId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
@@ -814,7 +892,7 @@ function unresolvedOutcome(action) {
   if (typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
       || !Array.isArray(inputs) || inputs.length === 0
       || inputs.some(value => typeof value !== 'string' || !value.trim())
-      || new Set(inputs).size !== inputs.length) {
+      || setFromIndexedArray(inputs).size !== inputs.length) {
     throw new TypeError('legal action has malformed unresolved-outcome metadata');
   }
   return {
@@ -838,16 +916,16 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     : candidateDerivedFromHypothesis
       ? (baselineAction ? 'hypothesis_modified_candidate' : 'hypothesis_generated_candidate')
       : 'unattributed_per_world_provider_candidate';
-  const hypothesisEvidenceClasses = [...new Set(trace
+  const hypothesisEvidenceClasses = uniqueValuesFromIndexedArray(trace
     .map(row => row?.evidenceClass)
-    .filter(value => EVIDENCE_CLASSES.has(value)))].sort();
+    .filter(value => EVIDENCE_CLASSES.has(value))).sort();
   const hypothesisAssumptions = trace.map(row => ({
     groupId: typeof row?.groupId === 'string' ? row.groupId : null,
     optionId: typeof row?.optionId === 'string' ? row.optionId : null,
     assumption: typeof row?.assumption === 'string' ? row.assumption : null,
     evidenceClass: EVIDENCE_CLASSES.has(row?.evidenceClass) ? row.evidenceClass : null,
     evidenceRefs: Array.isArray(row?.evidenceRefs)
-      ? [...new Set(row.evidenceRefs.filter(value => typeof value === 'string' && value.trim()))]
+      ? uniqueValuesFromIndexedArray(row.evidenceRefs.filter(value => typeof value === 'string' && value.trim()))
       : []
   }));
   const provenance = {
@@ -899,7 +977,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   }
   const gates = action?.legalityEvidence?.availabilityGates;
   const gateStatus = gates && typeof gates === 'object' && !Array.isArray(gates)
-    ? Object.fromEntries(Object.entries(gates).map(([name, gate]) => [name, {
+    ? objectFromIndexedEntries(Object.entries(gates).map(([name, gate]) => [name, {
       status: gate?.status ?? null,
       reasonCode: gate?.reasonCode ?? null,
       reason: gate?.reason ?? null
@@ -970,14 +1048,14 @@ function scoreLiveCandidatesAcrossHypotheses({
   }
 
   const baselineKeys = legalActions.map(candidateIdentity);
-  if (new Set(baselineKeys).size !== baselineKeys.length) {
+  if (setFromIndexedArray(baselineKeys).size !== baselineKeys.length) {
     throw new TypeError('live baseline candidate set contains duplicate stable action identities');
   }
   const baselineExecutionKeys = legalActions.map(candidateExecutionIdentity);
-  if (new Set(baselineExecutionKeys).size !== baselineExecutionKeys.length) {
+  if (setFromIndexedArray(baselineExecutionKeys).size !== baselineExecutionKeys.length) {
     throw new TypeError('live baseline candidate set contains duplicate execution identities');
   }
-  const baselineActionByExecution = new Map(legalActions.map(action => [
+  const baselineActionByExecution = mapFromIndexedEntries(legalActions.map(action => [
     candidateExecutionIdentity(action), action
   ]));
 
@@ -989,7 +1067,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   let candidateSetsVary = false;
   let anyUnresolvedOutcome = false;
 
-  for (const [worldIndex, scenario] of hypothesisSet.scenarios.entries()) {
+  for (let worldIndex = 0; worldIndex < hypothesisSet.scenarios.length; worldIndex += 1) {
+    const scenario = hypothesisSet.scenarios[worldIndex];
     if (!trustedBuiltScenarioAegisOverkillPolicy.has(scenario)) {
       const error = new TypeError('every hypothesis scenario must be the exact immutable object emitted by buildLiveHypothesisSet');
       error.code = 'LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED';
@@ -1045,7 +1124,8 @@ function scoreLiveCandidatesAcrossHypotheses({
     const executionKeys = new Set();
     const contractKeys = new Set();
 
-    for (const [actionIndex, action] of worldActions.entries()) {
+    for (let actionIndex = 0; actionIndex < worldActions.length; actionIndex += 1) {
+      const action = worldActions[actionIndex];
       record(action, 'world candidate ' + actionIndex);
       if (String(action.actorId ?? '') !== String(actorId)) {
         fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
@@ -1108,7 +1188,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       outcomeUnresolvedCandidateCount: worldRows.filter(row => row.unresolved).length,
       executionKeys: [...executionKeys].sort(),
       contractKeys: [...contractKeys].sort(),
-      actionByExecution: new Map(worldRows.map(row => [row.executionKey, row.action])),
+      actionByExecution: mapFromIndexedEntries(worldRows.map(row => [row.executionKey, row.action])),
       worldSetKey
     };
     worldCandidateSets.push(worldCandidateSet);
@@ -1122,7 +1202,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       worldBestHandles.push(null);
       continue;
     }
-    const scoreableKeys = new Set(scoreableRows.map(row => row.contractKey));
+    const scoreableKeys = setFromIndexedArray(scoreableRows.map(row => row.contractKey));
     const result = scoreScenario({
       initialState: clone(scenario.initialState),
       legalActions: clone(scoreableRows.map(row => row.action)),
@@ -1138,7 +1218,8 @@ function scoreLiveCandidatesAcrossHypotheses({
     }
     const scoredRows = [];
     const seen = new Set();
-    for (const row of result.rankedActions) {
+    for (let rankedIndex = 0; rankedIndex < result.rankedActions.length; rankedIndex += 1) {
+      const row = result.rankedActions[rankedIndex];
       if (!row || !row.action) {
         fail('LIVE_HYPOTHESIS_SCORE_ROW_MALFORMED', 'live hypothesis world returned a malformed candidate score row');
       }
@@ -1162,10 +1243,10 @@ function scoreLiveCandidatesAcrossHypotheses({
           ? row.procResolutionUncertainty
           : (Array.isArray(row.deterministic?.unresolvedInputs)
               ? row.deterministic.unresolvedInputs : []);
-        const unresolvedInputs = [...new Set(unresolvedSource.map(item =>
+        const unresolvedInputs = uniqueValuesFromIndexedArray(unresolvedSource.map(item =>
           typeof item === 'string' ? item
             : (item && typeof item.field === 'string' ? item.field : null)
-        ).filter(value => typeof value === 'string' && value.trim()))].sort();
+        ).filter(value => typeof value === 'string' && value.trim())).sort();
         const aggregate = union.get(executionKey);
         aggregate.unresolvedWorlds.push({
           worldIndex,
@@ -1374,11 +1455,11 @@ function scoreLiveCandidatesAcrossHypotheses({
           ? 'all_enumerated_mechanics' : 'enumerated_mechanics_only_unmodeled_states_remain',
         unmodeledMechanics: coverage.unmodeledMechanics || []
       },
-      assumptions: [...new Map(hypothesisSet.scenarios.flatMap(scenario =>
+      assumptions: Array.from(mapFromIndexedEntries(hypothesisSet.scenarios.flatMap(scenario =>
         (scenario.hypothesisTrace || []).map(row => [row.groupId + ':' + row.optionId, {
           assumption: String(row.assumption),
           evidenceClass: String(row.evidenceClass)
-        }]))).values()]
+        }]))).values())
     },
     worldCount,
     worldRecommendations: worldBestHandles.map((handle, worldIndex) => ({
