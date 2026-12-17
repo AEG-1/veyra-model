@@ -328,7 +328,7 @@ function cloneActorObservableDataGraph(value, seen = new ACTOR_OBSERVATION_WEAK_
     return 'reflection_error';
   }
   const seen = [];
-  seen[0] = unit;
+  appendActorObservationArrayValue(seen, unit);
   for (let depth = 0; prototype !== null; depth += 1) {
     if (depth >= ACTOR_OBSERVATION_MAX_GRAPH_DEPTH) return 'reflection_error';
     for (let seenIndex = 0; seenIndex < seen.length; seenIndex += 1) {
