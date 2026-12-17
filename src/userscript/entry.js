@@ -82,11 +82,45 @@
     return (...args) => reflectApplyImpl(method, target, args);
   }
 
+  // Object's static descriptor methods do not need a receiver. Capture the
+  // functions directly so fallback teardown still has them when Reflect.apply
+  // itself is the bootstrap capability that failed.
+  function captureObjectStaticMethod(target, name) {
+    const snapshot = readDataProperty(target, name);
+    if (snapshot.status !== 'valid' || typeof snapshot.value !== 'function') return null;
+    return snapshot.value;
+  }
+
+  // Capture the descriptor APIs used to install/restore optional History
+  // method wrappers. Do not look them up again after page scripts can replace
+  // globals during the userscript lifetime.
+  const objectCtor = ownDataGlobal('Object');
+  const objectDefinePropertyImpl = objectCtor
+    ? captureObjectStaticMethod(objectCtor, 'defineProperty') : null;
+  const objectGetOwnPropertyDescriptorImpl = objectCtor
+    ? captureObjectStaticMethod(objectCtor, 'getOwnPropertyDescriptor') : null;
+
+  // Inspect native descriptor records through the captured API rather than
+  // consulting Object.prototype, which page scripts can replace at any time.
+  function hasOwnDescriptorField(target, field) {
+    if (!objectGetOwnPropertyDescriptorImpl || target === null
+        || (typeof target !== 'object' && typeof target !== 'function')) return false;
+    try {
+      return objectGetOwnPropertyDescriptorImpl(target, field) !== undefined;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function removeInstallMarkers(installed) {
-    for (const key of INSTALL_MARKER_KEYS) {
+    // This runs during teardown after arbitrary page code has executed.
+    // Avoid page-mutable Array.prototype iteration methods.
+    for (let keyIndex = 0; keyIndex < INSTALL_MARKER_KEYS.length; keyIndex += 1) {
+      const key = INSTALL_MARKER_KEYS[keyIndex];
       try {
-        const descriptor = Object.getOwnPropertyDescriptor(root, key);
-        if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        const descriptor = objectGetOwnPropertyDescriptorImpl
+          ? objectGetOwnPropertyDescriptorImpl(root, key) : null;
+        if (descriptor && hasOwnDescriptorField(descriptor, 'value')
             && descriptor.value === installed) {
           delete root[key];
         }
@@ -378,6 +412,7 @@
   let routeNavigationListener = null;
   let routeNavigationRemoveEventListener = null;
   const routeNavigationEvents = [];
+  const historyMutationHooks = [];
   let visibilityChangeListener = null;
   let visibilityChangeRemoveEventListener = null;
   try {
@@ -476,7 +511,9 @@
     }
   } catch (_) {
     if (routeNavigationListener && routeNavigationRemoveEventListener) {
-      for (const eventName of routeNavigationEvents) {
+      // Do not acquire Array.prototype[Symbol.iterator] at teardown time.
+      for (let eventIndex = 0; eventIndex < routeNavigationEvents.length; eventIndex += 1) {
+        const eventName = routeNavigationEvents[eventIndex];
         try {
           reflectApplyImpl(routeNavigationRemoveEventListener, root,
             [eventName, routeNavigationListener]);
@@ -487,6 +524,105 @@
     routeNavigationListener = null;
     routeNavigationRemoveEventListener = null;
   }
+
+  // pushState() and replaceState() do not emit popstate or hashchange.
+  // Observe those two History API mutations at the History prototype so an
+  // SPA route change cancels the old match synchronously. The wrappers forward
+  // the exact receiver/arguments/result and never inspect caller-supplied state.
+  function restoreHistoryMutationHooks() {
+    if (!objectGetOwnPropertyDescriptorImpl || !objectDefinePropertyImpl) {
+      historyMutationHooks.length = 0;
+      return;
+    }
+    for (let hookIndex = historyMutationHooks.length - 1; hookIndex >= 0; hookIndex -= 1) {
+      const hook = historyMutationHooks[hookIndex];
+      let current;
+      try {
+        current = objectGetOwnPropertyDescriptorImpl(hook.target, hook.name);
+      } catch (_) {
+        continue;
+      }
+      if (!current
+          || !hasOwnDescriptorField(current, 'value')
+          || current.value !== hook.wrapper) {
+        // Page code replaced the wrapper; do not overwrite its later change.
+        continue;
+      }
+      try {
+        objectDefinePropertyImpl(hook.target, hook.name, hook.originalDescriptor);
+      } catch (_) { /* leave an inert wrapper rather than strand teardown */ }
+    }
+    historyMutationHooks.length = 0;
+  }
+
+  function installHistoryMutationHooks() {
+    if (!routeNavigationListener
+        || !reflectApplyImpl
+        || !objectGetOwnPropertyDescriptorImpl
+        || !objectDefinePropertyImpl) return;
+    const historyConstructor = ownDataGlobal('History');
+    if (typeof historyConstructor !== 'function') return;
+    const prototypeSnapshot = readDataProperty(historyConstructor, 'prototype');
+    const historyPrototype = prototypeSnapshot.status === 'valid'
+      ? prototypeSnapshot.value : null;
+    if (!historyPrototype || (typeof historyPrototype !== 'object'
+        && typeof historyPrototype !== 'function')) return;
+
+    try {
+      for (const name of ['pushState', 'replaceState']) {
+        const descriptor = objectGetOwnPropertyDescriptorImpl(historyPrototype, name);
+        if (!descriptor
+            || !hasOwnDescriptorField(descriptor, 'value')
+            || typeof descriptor.value !== 'function'
+            || descriptor.writable !== true
+            || descriptor.configurable !== true) {
+          throw new Error('History mutation method is not safely replaceable');
+        }
+        const originalMethod = descriptor.value;
+        const wrapper = function (...args) {
+          let before = null;
+          try {
+            const href = locationRef && locationRef.href;
+            if (typeof href === 'string') before = href;
+          } catch (_) { /* the original History operation remains authoritative */ }
+          const result = reflectApplyImpl(originalMethod, this, args);
+          let after = null;
+          try {
+            const href = locationRef && locationRef.href;
+            if (typeof href === 'string') after = href;
+          } catch (_) { /* a later host poll still enforces the pinned URL */ }
+          // If either URL read is unavailable, the host cannot prove the
+          // pinned match context is unchanged. Fail closed after a successful
+          // History operation rather than leave the old session running.
+          if (before === null || after === null || before !== after) {
+            try { routeNavigationListener(); } catch (_) { /* never change History API results */ }
+          }
+          return result;
+        };
+        const hook = {
+          target: historyPrototype,
+          name,
+          wrapper,
+          originalDescriptor: { ...descriptor }
+        };
+        historyMutationHooks.push(hook);
+        objectDefinePropertyImpl(historyPrototype, name, {
+          ...descriptor,
+          value: wrapper
+        });
+        const installedDescriptor = objectGetOwnPropertyDescriptorImpl(historyPrototype, name);
+        if (!installedDescriptor
+            || !hasOwnDescriptorField(installedDescriptor, 'value')
+            || installedDescriptor.value !== wrapper) {
+          throw new Error('History mutation wrapper installation did not persist');
+        }
+      }
+    } catch (_) {
+      restoreHistoryMutationHooks();
+    }
+  }
+
+  installHistoryMutationHooks();
 
   // A visibility transition means the page is no longer in the same
   // foreground interaction context. Stop rather than polling in the
@@ -531,7 +667,10 @@
     pageHideListener = null;
     pageHideRemoveEventListener = null;
     if (routeNavigationListener && routeNavigationRemoveEventListener) {
-      for (const eventName of routeNavigationEvents) {
+      // The page can replace Array.prototype[Symbol.iterator] after install.
+      // Use an index loop so route-listener teardown stays independent of it.
+      for (let eventIndex = 0; eventIndex < routeNavigationEvents.length; eventIndex += 1) {
+        const eventName = routeNavigationEvents[eventIndex];
         try {
           reflectApplyImpl(routeNavigationRemoveEventListener, root,
             [eventName, routeNavigationListener]);
@@ -541,6 +680,7 @@
     routeNavigationEvents.length = 0;
     routeNavigationListener = null;
     routeNavigationRemoveEventListener = null;
+    restoreHistoryMutationHooks();
     if (visibilityChangeListener && visibilityChangeRemoveEventListener) {
       try {
         reflectApplyImpl(visibilityChangeRemoveEventListener, doc,
