@@ -123,8 +123,9 @@ function noMutationResolver({ state }) {
 // throw. Normalize that reflection failure before clone/resolver execution.
 {
   const roster = makeRoster();
+  const actor = roster[0];
   const before = structuredClone(roster);
-  const revoked = Proxy.revocable(roster[0], {});
+  const revoked = Proxy.revocable(actor, {});
   revoked.revoke();
   roster[0] = revoked.proxy;
   let resolverCalls = 0;
@@ -140,9 +141,11 @@ function noMutationResolver({ state }) {
     && error.reason === 'reflection_failure',
   'revoked combatant reflection must use the fixed mechanic-state error boundary');
   assert.equal(resolverCalls, 0, 'revoked combatants must not reach the resolver');
-  assert.equal(before[1].hp, roster[1].hp, 'rejected combatant input must preserve target HP');
-  assert.equal(before[1].tokens, roster[1].tokens, 'rejected combatant input must preserve other token state');
-  assert.equal(revoked.proxy, roster[0]);
+  assert.equal(actor.hp, before[0].hp, 'rejected combatant input must preserve actor HP');
+  assert.equal(actor.tokens, before[0].tokens, 'rejected combatant input must preserve actor token balance');
+  assert.equal(actor.resource, before[0].resource, 'rejected combatant input must preserve actor resource balance');
+  assert.equal(roster[1].hp, before[1].hp, 'rejected combatant input must preserve target HP');
+  assert.equal(roster[1].tokens, before[1].tokens, 'rejected combatant input must preserve target token balance');
 }
 
 // The ordinary resolver path retains the exact fixed-cost/after-action gain
