@@ -1,6 +1,17 @@
 
 'use strict';
 
+
+// Capture the source-identity boundary primitives before caller-owned snapshot
+// objects can execute descriptor traps or page code can replace mutable globals.
+const TURN_SCHEDULER_ARRAY_IS_ARRAY = Array.isArray;
+const TURN_SCHEDULER_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const TURN_SCHEDULER_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const TURN_SCHEDULER_REFLECT_APPLY = Reflect.apply;
+const TURN_SCHEDULER_STRING = String;
+const TURN_SCHEDULER_NUMBER_IS_FINITE = Number.isFinite;
+const TURN_SCHEDULER_STRING_TRIM = String.prototype.trim;
+
 /**
  * Construct the per-side roster-position interleave used by the historical 2.9.21 5v5
  * adapter: side A position 1, side B position 1, side A position 2, side B position 2, ...
@@ -72,20 +83,70 @@ function buildInterleavedTurnOrder(combatants, { sideOrder = null, positionField
  * parts 19-20 expose this as state.turn.key; keeping it explicit avoids assuming
  * the first interleaved roster position owns the current turn.
  */
+function currentActorSnapshotInputError(field) {
+  const error = new TypeError('snapshot state.turn.key must be supplied through own-data records');
+  error.code = 'TURN_SCHEDULER_SNAPSHOT_INVALID';
+  if (field) error.field = field;
+  throw error;
+}
+
+function currentActorSnapshotReadOwnData(record, field, path) {
+  if (record == null) return { present: false, value: undefined };
+  if (typeof record !== 'object' || TURN_SCHEDULER_ARRAY_IS_ARRAY(record)) {
+    currentActorSnapshotInputError(path);
+  }
+  let descriptor;
+  try {
+    descriptor = TURN_SCHEDULER_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+  } catch (_reflectionError) {
+    currentActorSnapshotInputError(path);
+  }
+  if (!descriptor) return { present: false, value: undefined };
+  const isData = TURN_SCHEDULER_REFLECT_APPLY(
+    TURN_SCHEDULER_HAS_OWN_PROPERTY, descriptor, ['value']);
+  if (!isData) currentActorSnapshotInputError(path);
+  return { present: true, value: descriptor.value };
+}
+
+function currentActorSnapshotMissingKey() {
+  const error = new Error('snapshot is missing state.turn.key; current actor cannot be inferred from roster order');
+  error.code = 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING';
+  throw error;
+}
+
 function currentActorIdFromSnapshot(snapshot) {
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
-    const error = new TypeError('snapshot must be an object containing turn.key');
-    error.code = 'TURN_SCHEDULER_SNAPSHOT_INVALID';
-    throw error;
+  if (!snapshot || typeof snapshot !== 'object' || TURN_SCHEDULER_ARRAY_IS_ARRAY(snapshot)) {
+    currentActorSnapshotInputError('snapshot');
   }
-  const state = snapshot.d?.state ?? snapshot.state ?? snapshot;
-  const key = state?.turn?.key;
-  if (key == null || String(key).trim() === '') {
-    const error = new Error('snapshot is missing state.turn.key; current actor cannot be inferred from roster order');
-    error.code = 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING';
-    throw error;
+
+  // Preserve the source adapter's d.state -> state -> root fallback, but only
+  // a present own-data field may select the next record in that chain.
+  const dataField = currentActorSnapshotReadOwnData(snapshot, 'd', 'd');
+  let state = null;
+  if (dataField.present && dataField.value != null) {
+    const nestedState = currentActorSnapshotReadOwnData(dataField.value, 'state', 'd.state');
+    if (nestedState.present && nestedState.value != null) state = nestedState.value;
   }
-  return String(key);
+  if (state == null) {
+    const rootState = currentActorSnapshotReadOwnData(snapshot, 'state', 'state');
+    if (rootState.present && rootState.value != null) state = rootState.value;
+  }
+  if (state == null) state = snapshot;
+
+  const turn = currentActorSnapshotReadOwnData(state, 'turn', 'state.turn');
+  if (!turn.present || turn.value == null) currentActorSnapshotMissingKey();
+  const key = currentActorSnapshotReadOwnData(turn.value, 'key', 'state.turn.key');
+  if (!key.present || key.value == null) currentActorSnapshotMissingKey();
+
+  if (typeof key.value === 'string') {
+    const blank = TURN_SCHEDULER_REFLECT_APPLY(TURN_SCHEDULER_STRING_TRIM, key.value, []) === '';
+    if (blank) currentActorSnapshotMissingKey();
+    return key.value;
+  }
+  if (typeof key.value === 'number' && TURN_SCHEDULER_NUMBER_IS_FINITE(key.value)) {
+    return TURN_SCHEDULER_STRING(key.value);
+  }
+  currentActorSnapshotInputError('state.turn.key');
 }
 
 

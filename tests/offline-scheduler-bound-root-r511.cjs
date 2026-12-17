@@ -3,6 +3,84 @@
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
+const { currentActorIdFromSnapshot } = require('../src/core/turn_scheduler.js');
+
+// Current actor identity must come from own-data source fields. Keep the
+// documented d.state -> state -> root fallback and finite numeric key support.
+assert.equal(currentActorIdFromSnapshot({
+  d: { state: { turn: { key: 'source-actor-a' } } }
+}), 'source-actor-a');
+assert.equal(currentActorIdFromSnapshot({
+  d: { state: null },
+  state: { turn: { key: 'source-actor-b' } }
+}), 'source-actor-b');
+assert.equal(currentActorIdFromSnapshot({
+  turn: { key: 0 }
+}), '0');
+
+// Inherited values are not observations and cannot choose the active actor.
+const inheritedKey = Object.create({ key: 'forged-inherited-actor' });
+assert.throws(() => currentActorIdFromSnapshot({ state: { turn: inheritedKey } }),
+  error => error.code === 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING');
+const inheritedState = Object.create({ state: { turn: { key: 'forged-inherited-state' } } });
+assert.throws(() => currentActorIdFromSnapshot(inheritedState),
+  error => error.code === 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING');
+const inheritedNestedState = Object.create({ state: { turn: { key: 'forged-d-state' } } });
+assert.throws(() => currentActorIdFromSnapshot({ d: inheritedNestedState }),
+  error => error.code === 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING');
+
+// Accessors at every path component are rejected without invoking the getter.
+{
+  let getterReads = 0;
+  const accessor = (field, nested) => {
+    const record = {};
+    Object.defineProperty(record, field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterReads += 1;
+        return nested;
+      }
+    });
+    return record;
+  };
+  const hostileSnapshots = [
+    accessor('d', { state: { turn: { key: 'getter-actor' } } }),
+    { d: accessor('state', { turn: { key: 'getter-actor' } }) },
+    { state: accessor('turn', { key: 'getter-actor' }) },
+    { state: { turn: accessor('key', 'getter-actor') } }
+  ];
+  for (const snapshot of hostileSnapshots) {
+    assert.throws(() => currentActorIdFromSnapshot(snapshot),
+      error => error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID');
+  }
+  assert.equal(getterReads, 0, 'no source identity getter may execute');
+}
+
+// Malformed key values are not coerced into invented actor IDs.
+for (const key of [true, false, {}, [], NaN, Infinity, -Infinity]) {
+  assert.throws(() => currentActorIdFromSnapshot({
+    d: { state: { turn: { key } } }
+  }), error => error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID');
+}
+for (const key of [null, undefined, '', '   ']) {
+  assert.throws(() => currentActorIdFromSnapshot({
+    d: { state: { turn: { key } } }
+  }), error => error.code === 'TURN_SCHEDULER_SNAPSHOT_TURN_KEY_MISSING');
+}
+
+// Descriptor traps can run, but failures are normalized before identity use.
+{
+  const proxy = new Proxy({ d: { state: { turn: { key: 'source-actor' } } } }, {
+    getOwnPropertyDescriptor() {
+      throw new Error('source descriptor unavailable');
+    }
+  });
+  assert.throws(() => currentActorIdFromSnapshot(proxy),
+    error => error.code === 'TURN_SCHEDULER_SNAPSHOT_INVALID');
+}
+
+
 const provider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
 const receiptFactory = provider.decisionRootReceiptFactory;
 assert.equal(typeof receiptFactory, 'function');
