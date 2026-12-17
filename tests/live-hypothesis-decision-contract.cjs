@@ -1491,10 +1491,13 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(disjointPowerSlash.conditionalRankingEligible, false);
   assert.equal(disjointSlash.availabilityByWorld[1].status, 'not_available');
   assert.equal(disjointPowerSlash.availabilityByWorld[0].status, 'not_available');
-  assert.equal(disjointSlash.availabilityByWorld[1].nativeEmptySetDisposition.status,
-    'incomplete_native_empty_set',
-    'a world with another candidate must not be represented as an empty set');
+  assert.equal(disjointSlash.availabilityByWorld[1].nativeEmptySetDisposition, null,
+    'a world with another candidate is not an empty set and cannot satisfy the conditional-absence gate');
   assert.equal(disjointPowerSlash.availabilityByWorld[0].nativeEmptySetDisposition, null);
+  assert.equal(disjointSlash.availabilityByWorld[2].nativeEmptySetDisposition.status,
+    'explicit_complete_native_empty_set');
+  assert.equal(disjointPowerSlash.availabilityByWorld[2].nativeEmptySetDisposition.status,
+    'explicit_complete_native_empty_set');
   assert.equal(disjointRanking.recommendation.status,
     'withheld_world_specific_candidate_availability');
   assert.equal(disjointRanking.recommendation.candidateHandle, null);
