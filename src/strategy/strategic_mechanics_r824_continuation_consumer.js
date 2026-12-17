@@ -31,6 +31,7 @@ const R824_CAPTURED_RANGE_ERROR = RangeError;
 const R824_CAPTURED_STRING = String;
 
 function r824CaptureOwnDescriptorSet(target, label) {
+  const prototype = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(target);
   const keys = R824_CAPTURED_REFLECT_OWN_KEYS(target);
   const descriptors = new R824_CAPTURED_ARRAY(keys.length);
   for (let index = 0; index < keys.length; index += 1) {
@@ -39,7 +40,7 @@ function r824CaptureOwnDescriptorSet(target, label) {
       enumerable: true, configurable: true, writable: true
     });
   }
-  return { target, keys, descriptors, label };
+  return { target, prototype, keys, descriptors, label };
 }
 
 const R824_GUARDED_PROTOTYPES = [
@@ -99,6 +100,9 @@ function r824SameOwnDescriptor(left, right) {
 }
 
 function r824DescriptorSetMismatch(snapshot) {
+  if (R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(snapshot.target) !== snapshot.prototype) {
+    return 'prototype-chain';
+  }
   const currentKeys = R824_CAPTURED_REFLECT_OWN_KEYS(snapshot.target);
   if (currentKeys.length !== snapshot.keys.length) return 'own-key-count';
   for (let index = 0; index < snapshot.keys.length; index += 1) {
