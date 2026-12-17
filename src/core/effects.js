@@ -6301,12 +6301,20 @@ function advanceApplierAction(units, applierId, {
   }
   const unitList = [];
   const sourceUnits = units || [];
-  if (Array.isArray(sourceUnits)) {
-    // resolveAttack() supplies an Array from the page realm. Copy it without
-    // consulting that realm's potentially poisoned Array iterator.
-    for (let index = 0; index < sourceUnits.length; index += 1) unitList[index] = sourceUnits[index];
+  // Arrays from another realm still satisfy Array.isArray(), but some
+  // array-like host collections do not. Read an own data length first so a
+  // page-owned Array iterator cannot be reached through Array.from() when
+  // such a collection inherits Array.prototype[Symbol.iterator].
+  const sourceLengthDescriptor = sourceUnits && Object.getOwnPropertyDescriptor(sourceUnits, 'length');
+  const sourceLength = sourceLengthDescriptor
+    && Object.prototype.hasOwnProperty.call(sourceLengthDescriptor, 'value')
+    ? sourceLengthDescriptor.value : null;
+  if (Number.isSafeInteger(sourceLength) && sourceLength >= 0) {
+    for (let index = 0; index < sourceLength; index += 1) {
+      unitList[index] = sourceUnits[index];
+    }
   } else {
-    // Preserve compatibility for callers that supply a non-Array iterable.
+    // Preserve compatibility for non-array-like iterables such as Set.
     const iterableUnits = Array.from(sourceUnits);
     for (let index = 0; index < iterableUnits.length; index += 1) unitList[index] = iterableUnits[index];
   }
