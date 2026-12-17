@@ -359,7 +359,7 @@ assert.throws(() => RootSource.validateR557V4SelectionReceipt(badSelectionDigest
   'selection receipt integrity is independently validated before it can be authorized');
 assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', badSelectionDigest),
   error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
-  'an unauthenticated caller must not use malformed receipt contents to reach the calibration inventory API');
+  'a tampered receipt cannot bypass the source-issued calibration authorization capability');
 const crossPartitionSelection = {
   ...selectionReceipt,
   calibrationPartitionAccessed: true
@@ -374,9 +374,11 @@ assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', crossPartit
   error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
   'a resealed cross-partition receipt cannot bypass calibration attestation');
 assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', selectionReceipt, selectionReceipt),
-  error => error.code === 'R557_CALIBRATION_RECEIPT_INVALID');
+  error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+  'final-test workflow absence is checked before any caller-supplied receipt');
 assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', null, selectionReceipt),
-  error => error.code === 'R557_CALIBRATION_RECEIPT_REQUIRED');
+  error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+  'even missing or malformed receipts cannot reach final-test inventory before its dedicated workflow exists');
 assert.equal(generationCalls, 0, 'pre-read validation cannot invoke either root generator');
 
 // Construct only synthetic, sealed manifest metadata. No calibration or
