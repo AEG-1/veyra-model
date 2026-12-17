@@ -1,0 +1,47 @@
+name: One-shot Witch Hunt source provenance refresh
+
+on:
+  push:
+    branches:
+      - feat/witch-hunt-atomic-mark-transaction-20261216
+    paths:
+      - ".github/workflows/witch-hunt-source-provenance-once.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Regenerate and verify current source identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          BASE_SHA="$(git merge-base HEAD origin/main)"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          BASE_SHA="$BASE_SHA" HEAD_SHA="$HEAD_SHA" node scripts/refresh-source-manifests.js
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run verify:source
+      - name: Commit generated manifests and remove this workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -- build/module-registry.json SHA256SUMS_SOURCE.txt
+          git rm -- ".github/workflows/witch-hunt-source-provenance-once.yml"
+          if git diff --cached --quiet; then
+            echo "No generated provenance change was produced."
+            exit 1
+          fi
+          git commit -m "build: refresh Witch Hunt source provenance"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
