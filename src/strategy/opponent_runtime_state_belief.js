@@ -2355,8 +2355,12 @@ function normalizeCurrentActorSkillInventory(observation, {
         && Number.isFinite(advancedSkillId.value)
       ? advancedSkillId.value : null;
     const sourceFieldsPresent = {};
-    for (const field of ['id', 'name', 'target', 'cost', 'resource_cost',
-      'requires_full_resource', 'advanced_skill_id']) {
+    const sourceFieldNames = [
+      'id', 'name', 'target', 'cost', 'resource_cost',
+      'requires_full_resource', 'advanced_skill_id'
+    ];
+    for (let sourceFieldIndex = 0; sourceFieldIndex < sourceFieldNames.length; sourceFieldIndex += 1) {
+      const field = sourceFieldNames[sourceFieldIndex];
       const read = ownField(sourceFields.value, field);
       sourceFieldsPresent[field] = read.present && read.status === 'present'
         && typeof read.value === 'boolean' ? read.value : false;
