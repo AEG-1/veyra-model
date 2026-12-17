@@ -226,7 +226,17 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
   assert.doesNotThrow(() => reinstalled.refresh(),
     label + ': the reinstalled panel renders while the page iterator remains poisoned');
+  assert.equal(vm.runInContext(`(() => {
+    try { [][Symbol.iterator](); return false; }
+    catch (_) { return true; }
+  })()`, context), true,
+  label + ': refresh leaves the page-owned iterator poisoned');
   assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly while the page iterator remains poisoned');
+  assert.equal(vm.runInContext(`(() => {
+    try { [][Symbol.iterator](); return false; }
+    catch (_) { return true; }
+  })()`, context), true,
+  label + ': teardown leaves the page-owned iterator poisoned');
   assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
   vm.runInContext(`
     Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
