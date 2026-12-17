@@ -230,16 +230,16 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
     const initialState = [
       makeR386Combatant({
         id: ROOT_ID, side: 'ally', className: 'Paladin', position: 1,
-        hp: 10000, maxHP: 100000, shield: 0, attackCore: 100
+        hp: 10000, maxHP: 100000, shield: 0, attackCore: 3000
       }),
       makeR386Combatant({
         id: ENEMY_ID, side: 'enemy', className: 'Grand Mage', position: 1,
-        hp: 100000, maxHP: 100000, shield: 0,
+        hp: 42000, maxHP: 42000, shield: 0,
         attackCore: 100, attackEquipment: enemyAttackEquipment
       }),
       makeR386Combatant({
         id: SHIELDED_ID, side: 'ally', className: 'Paladin', position: 2,
-        hp: 80000, maxHP: 100000, shield: 500, attackCore: 100
+        hp: 80000, maxHP: 100000, shield: 500, attackCore: 3000
       })
     ];
     return {
@@ -430,11 +430,10 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
       decisionPointIdentity,
       worldInventory: { complete: false },
       continuationPolicy: 'material_baseline',
-      // Two plies after the root are sufficient to observe one opposing
-      // Mana Collapse response and a live same-actor continuation. A short
-      // bounded exchange avoids inventing repeated token-cost/Chaos-Eruption
-      // lifecycle behavior outside this target-selection fixture.
-      horizonPlies: 4,
+      // Match the established R384 bounded continuation budget. The
+      // synthetic allies can now close the match after several responses,
+      // while the first Mana Collapse remains the target-selection observation.
+      horizonPlies: 32,
       maxCandidates: 1,
       maxCells: 4,
       maxTotalBranches: 4
