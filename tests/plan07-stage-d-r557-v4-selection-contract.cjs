@@ -383,36 +383,8 @@ assert.equal(preselectionGate.finalTestPartitionRead, false);
 assert.equal(preselectionGate.modelQualification, 'not_qualified');
 assert.equal(preselectionGate.gateSha256, runtime.Learning.digest((({ gateSha256, ...core }) => core)(preselectionGate)));
 
-const selectionAuthorization = rootSource.authorizeR557V4ModelSelection(
-  shortlistTraining, lock, preselectionGate, shortlist
-);
-const selectionInventory = rootSource.getModelSelectionSeedInventory('r557.4', selectionAuthorization);
-assert.throws(() => rootSource.getModelSelectionSeedInventory('r557.4', preselectionGate),
-  error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
-  'a self-hashed plain preselection gate cannot mint or reuse a source inventory capability');
-assert.throws(() => rootSource.getModelSelectionSeedInventory('r557.4',
-  structuredClone(selectionAuthorization)),
-error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
-'copying the opaque authorization object does not copy its source-issued capability');
-assert.equal(selectionInventory.schema,
-  'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1');
-assert.equal(selectionInventory.splitPartitionScope, 'model_selection');
-assert.equal(selectionInventory.seedManifestSha256, lock.r557.seedManifestSha256);
-assert.equal(selectionInventory.preselectionGateSha256, preselectionGate.gateSha256);
-assert.equal(selectionInventory.seeds.length, 12);
-assert.ok(selectionInventory.seeds.every(row => row.splitPartition === 'model_selection'));
-const selectedSeeds = selectionRunner.validateSelectionSeedInventory(selectionInventory, lock, runtime);
-assert.equal(selectedSeeds.length, 12);
-assert.ok(selectedSeeds.every(row => !lock.r557.trainingSeedIds.includes(row.seedId)));
-
-// A caller can recompute a public digest after changing gate metadata, but
-// cannot bind that metadata to the immutable training receipt/lock. Reject this
-// before the verifier regenerates any training source or population roots.
-const forgedGate = structuredClone(preselectionGate);
-forgedGate.trainingReceiptSha256 = '0'.repeat(64);
-const forgedGateCore = { ...forgedGate };
-delete forgedGateCore.gateSha256;
-forgedGate.gateSha256 = runtime.Learning.digest(forgedGateCore);
+// PR validation cannot mint a trusted-run capability from synthetic receipt
+// JSON. Only the protected-main training workflow can produce the signed file.
 const effectsModule = require('../src/core/effects.js');
 const originalMakeCombatant = effectsModule.makeCombatant;
 let rejectedGateRootCalls = 0;
@@ -422,13 +394,43 @@ try {
     return originalMakeCombatant(...args);
   };
   assert.throws(() => rootSource.authorizeR557V4ModelSelection(
+    shortlistTraining, lock, preselectionGate, shortlist
+  ), error => error.code === 'R557_TRAINING_ATTESTATION_REQUIRED',
+  'self-generated training/lock/root/WPR/gate JSON cannot mint a selection capability');
+} finally {
+  effectsModule.makeCombatant = originalMakeCombatant;
+}
+assert.equal(rejectedGateRootCalls, 0,
+  'unattested synthetic training receipts must reject before any root generation');
+assert.throws(() => rootSource.getModelSelectionSeedInventory('r557.4', preselectionGate),
+  error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
+  'a self-hashed plain preselection gate cannot mint or reuse a source inventory capability');
+assert.throws(() => rootSource.getModelSelectionSeedInventory('r557.4', Object.freeze({})),
+  error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
+  'a copied or caller-created token cannot mint or reuse a source inventory capability');
+
+// A caller can recompute a public digest after changing gate metadata, but
+// cannot bind that metadata to the immutable training receipt/lock. Reject this
+// before the verifier regenerates any training source or population roots.
+const forgedGate = structuredClone(preselectionGate);
+forgedGate.trainingReceiptSha256 = '0'.repeat(64);
+const forgedGateCore = { ...forgedGate };
+delete forgedGateCore.gateSha256;
+forgedGate.gateSha256 = runtime.Learning.digest(forgedGateCore);
+let rejectedForgedGateRootCalls = 0;
+try {
+  effectsModule.makeCombatant = (...args) => {
+    rejectedForgedGateRootCalls += 1;
+    return originalMakeCombatant(...args);
+  };
+  assert.throws(() => rootSource.authorizeR557V4ModelSelection(
     shortlistTraining, lock, forgedGate, shortlist
   ), error => error.code === 'R557_PRESELECTION_AUTHORIZATION_GATE_BINDING_MISMATCH',
   'a self-resealed gate cannot claim a different training receipt');
 } finally {
   effectsModule.makeCombatant = originalMakeCombatant;
 }
-assert.equal(rejectedGateRootCalls, 0,
+assert.equal(rejectedForgedGateRootCalls, 0,
   'a forged receipt/gate binding must reject before any root can be regenerated');
 const malformedInventoryGate = structuredClone(preselectionGate);
 malformedInventoryGate.gateSha256 = '0'.repeat(64);
@@ -572,8 +574,11 @@ const planReads = [];
 const instrumentedRuntime = Object.assign({}, runtime, {
   RootSource: instrumentRootSource(planReads)
 });
-const frozenPlan = selectionRunner.buildSelectionPlan(shortlistTraining, lock, instrumentedRuntime);
-assert.deepEqual(planReads, ['training-only', 'model-selection-after-gate']);
+assert.throws(() => selectionRunner.buildSelectionPlan(
+  shortlistTraining, lock, instrumentedRuntime
+), error => error.code === 'R557_TRAINING_ATTESTATION_REQUIRED',
+'read-only PR planning refuses synthetic receipts before requesting selection inventory');
+assert.deepEqual(planReads, ['training-only']);
 
 // A receipt-bound but wrong runner identity fails the preselection gate after
 // the training-only read. It must never request the model-selection inventory.
@@ -591,20 +596,13 @@ const rejectedRuntime = Object.assign({}, runtime, {
 assert.throws(() => selectionRunner.buildSelectionPlan(wrongRunnerTraining, lock, rejectedRuntime),
   error => error.code === 'R494_PRESELECTION_GATE_TRAINING_RUNNER_SOURCE_MISMATCH');
 assert.deepEqual(rejectedPlanReads, ['training-only']);
-assert.equal(frozenPlan.preselectionGate.gateSha256, preselectionGate.gateSha256);
-assert.equal(frozenPlan.preselectionGate.selectionRootsGenerated, false);
-assert.equal(frozenPlan.preselectionGate.selectionPartitionRead, false);
-const tamperedGatePlan = structuredClone(frozenPlan);
-tamperedGatePlan.preselectionGate.selectionRootsGenerated = true;
-assert.throws(() => selectionRunner.validateSelectionPlan(
-  tamperedGatePlan, shortlistTraining, lock, runtime
-), error => error.code === 'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH');
 
 assert.equal(selectionRunner.PLAN_SCHEMA || 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1',
   'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1');
 assert.throws(() => selectionRunner.validateSelectionSeedInventory({
-  ...selectionInventory,
-  seeds: selectionInventory.seeds.slice(1)
+  schema: 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1',
+  splitPartitionScope: 'model_selection',
+  seeds: []
 }, lock, runtime), error => error.code === 'R494_MODEL_SELECTION_SEED_MANIFEST_INVALID');
 assert.equal(selectionRunner.ATTEMPT_SCHEMA,
   'veyra.plan07.stage_d.model_selection_attempt.r494_v4.v1');

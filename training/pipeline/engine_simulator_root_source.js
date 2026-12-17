@@ -1254,15 +1254,9 @@ function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortli
   const trainingInventory = getTrainingSeedInventory(ROOT_GENERATOR_VERSION_V4);
   const lockContext = validateR557V4TrainingLock(lock, trainingInventory);
   const source = validateR557V4TrainingReceiptIdentity(training, lock);
-  const trainingReceiptAttestationSha256 = verifyR557V4ArtifactAttestation(
-    trainingReceiptPath, training,
-    '.github/workflows/plan07-stage-d-training.yml', training.sourceCommit,
-    'R557.4 training receipt'
-  );
 
-  // Reject caller-resealed gate metadata against the already validated receipt
-  // before regenerating any source/population roots. This keeps the cheap
-  // authorization boundary ahead of deterministic but material root work.
+  // Validate cheap JSON bindings first, but do not regenerate any root until
+  // the training receipt has a genuine protected-main GitHub attestation.
   validateR557V4PreselectionGate(preselectionGate);
   const earlyGateBindings = {
     trainingReceiptSha256: training.receiptSha256,
@@ -1283,6 +1277,12 @@ function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortli
         'R557_PRESELECTION_AUTHORIZATION_GATE_BINDING_MISMATCH');
     }
   }
+
+  const trainingReceiptAttestationSha256 = verifyR557V4ArtifactAttestation(
+    trainingReceiptPath, training,
+    '.github/workflows/plan07-stage-d-training.yml', training.sourceCommit,
+    'R557.4 training receipt'
+  );
 
   const rootInventory = validateR557V4TrainingRootReceipts(
     training, lock, trainingInventory, lockContext.lockCells
