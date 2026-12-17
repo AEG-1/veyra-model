@@ -1457,8 +1457,12 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
   if (skill.name === 'Aegis Intervention' && targetMetadata) {
     // This array is inside the detached snapshot, not caller-owned input.
     // Normalize it in place so validation and output retain one capture graph.
-    targetMetadata.aegisRecipientIds.splice(
-      0, targetMetadata.aegisRecipientIds.length, ...normalizedAegisRecipients);
+    // Copy by index rather than spread: the page Array iterator may be poisoned.
+    const recipientIds = targetMetadata.aegisRecipientIds;
+    recipientIds.length = normalizedAegisRecipients.length;
+    for (let index = 0; index < normalizedAegisRecipients.length; index += 1) {
+      recipientIds[index] = normalizedAegisRecipients[index];
+    }
   }
   return {
     targetId,
@@ -1585,10 +1589,14 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { uncovered, overclassified, rosterCount: rosterIds.length, eligibleCount: eligible.length, excludedCount: excluded.size });
   }
 
-  const candidateIds = validatedSpecs.flatMap(spec => [
-    ...(spec.targetId == null ? [] : [spec.targetId]),
-    ...spec.targetIds
-  ]);
+  const candidateIds = [];
+  for (let specIndex = 0; specIndex < validatedSpecs.length; specIndex += 1) {
+    const spec = validatedSpecs[specIndex];
+    if (spec.targetId != null) candidateIds.push(spec.targetId);
+    for (let targetIndex = 0; targetIndex < spec.targetIds.length; targetIndex += 1) {
+      candidateIds.push(spec.targetIds[targetIndex]);
+    }
+  }
   if (skill.kind === 'support') {
     if (candidateIds.some(id => !eligibleSet.has(id))) {
       fail('STRATEGY_TARGET_COVERAGE_CANDIDATE_NOT_ELIGIBLE',
@@ -3104,9 +3112,11 @@ function createNativeLegalActionProvider({
           unit, 'hp_max', ['number_positive']);
         const validReviveShieldWireType = unit => sourceNumericStateAllows(
           unit, 'shield', ['number_zero', 'number_positive']);
-        reviveShieldClockStates = new Map(deadAllies.map(unit => [
-          unit, inspectOptionalReviveShieldTurns(unit)
-        ]));
+        reviveShieldClockStates = new Map();
+        for (let deadIndex = 0; deadIndex < deadAllies.length; deadIndex += 1) {
+          const unit = deadAllies[deadIndex];
+          reviveShieldClockStates.set(unit, inspectOptionalReviveShieldTurns(unit));
+        }
         const invalidDeadTargetState = deadAllies.filter(unit => typeof unit.maxHP !== 'number'
           || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
           || !validReviveMaxHpWireType(unit)
