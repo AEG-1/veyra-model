@@ -494,10 +494,15 @@ function normalizeRawSnapshotResearch247(envelope, { archiveMember = null } = {}
     authority: 'preserved_raw_client_or_spectator_observation_not_server_authority'
   };
   const units = [];
-  for (const side of ['ally', 'enemy']) {
+  const sides = ['ally', 'enemy'];
+  for (let sideIndex = 0; sideIndex < sides.length; sideIndex += 1) {
+    const side = sides[sideIndex];
     const sideData = isRecord(teams[side]) ? teams[side] : {};
     const players = isRecord(sideData.players_by_num) ? sideData.players_by_num : {};
-    for (const [slot, unitValue] of Object.entries(players)) {
+    const playerEntries = Object.entries(players);
+    for (let playerIndex = 0; playerIndex < playerEntries.length; playerIndex += 1) {
+      const slot = playerEntries[playerIndex][0];
+      const unitValue = playerEntries[playerIndex][1];
       const unit = requireRecord(unitValue, `raw.d.state.teams.${side}.players_by_num.${slot}`);
       const tokenBalanceObservation = normalizeTokenBalanceObservation(
         unit, 'tokens', `raw.d.state.teams.${side}.players_by_num.${slot}.tokens`);
@@ -599,7 +604,10 @@ function sidePerspectiveOnlyConflict(left, right) {
     if (Array.isArray(value)) return value.map(stripParticipantSides);
     if (!isRecord(value)) return value;
     const out = {};
-    for (const [key, child] of Object.entries(value)) {
+    const entries = Object.entries(value);
+    for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+      const key = entries[entryIndex][0];
+      const child = entries[entryIndex][1];
       if ((value === a.actor || value === a.target || value === b.actor || value === b.target) && key === 'side') continue;
       out[key] = stripParticipantSides(child);
     }
@@ -610,7 +618,8 @@ function sidePerspectiveOnlyConflict(left, right) {
 
 function resolveLogCandidates(candidates) {
   const byLogId = new Map();
-  for (const candidate of candidates) {
+  for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+    const candidate = candidates[candidateIndex];
     const list = byLogId.get(candidate.logId) || [];
     list.push(candidate);
     byLogId.set(candidate.logId, list);
@@ -618,11 +627,15 @@ function resolveLogCandidates(candidates) {
   const resolved = [];
   const conflicts = [];
   let duplicateSourceRowsCollapsed = 0;
-  for (const [logId, list] of [...byLogId.entries()].sort((a, b) => a[0] - b[0])) {
-    const sorted = [...list].sort((a, b) => candidateScore(b) - candidateScore(a));
-    const selected = { ...sorted[0], provenance: [...sorted[0].provenance] };
+  const sortedLogGroups = Array.from(byLogId.entries()).sort((a, b) => a[0] - b[0]);
+  for (let groupIndex = 0; groupIndex < sortedLogGroups.length; groupIndex += 1) {
+    const logId = sortedLogGroups[groupIndex][0];
+    const list = sortedLogGroups[groupIndex][1];
+    const sorted = list.slice().sort((a, b) => candidateScore(b) - candidateScore(a));
+    const selected = { ...sorted[0], provenance: sorted[0].provenance.slice() };
     let conflict = false;
-    for (const other of sorted.slice(1)) {
+    for (let otherIndex = 1; otherIndex < sorted.length; otherIndex += 1) {
+      const other = sorted[otherIndex];
       const left = candidateSemantic(selected);
       const right = candidateSemantic(other);
       const contentConflict = left.content && right.content && left.content !== right.content;
@@ -698,7 +711,9 @@ function buildCaptureObservationBundleResearch247(records, {
   const finalSnapshot = finalSnapshots[finalSnapshots.length - 1] ?? null;
 
   const candidates = [];
-  for (const envelope of selected.filter(item => item.s === 'logs')) {
+  const logEnvelopes = selected.filter(item => item.s === 'logs');
+  for (let envelopeIndex = 0; envelopeIndex < logEnvelopes.length; envelopeIndex += 1) {
+    const envelope = logEnvelopes[envelopeIndex];
     const data = envelope.d;
     candidates.push(normalizeLogCandidate(matchId, data, {
       stream: 'logs',
@@ -708,9 +723,13 @@ function buildCaptureObservationBundleResearch247(records, {
       collectorSource: data.src == null ? null : String(data.src)
     }));
   }
-  for (const envelope of selected.filter(item => item.s === 'raw' && item.d.kind === 'first')) {
+  const firstRawEnvelopes = selected.filter(item => item.s === 'raw' && item.d.kind === 'first');
+  for (let envelopeIndex = 0; envelopeIndex < firstRawEnvelopes.length; envelopeIndex += 1) {
+    const envelope = firstRawEnvelopes[envelopeIndex];
     const state = envelope.d.state || {};
-    for (const embedded of (Array.isArray(state.new_logs) ? state.new_logs : [])) {
+    const embeddedLogs = Array.isArray(state.new_logs) ? state.new_logs : [];
+    for (let embeddedIndex = 0; embeddedIndex < embeddedLogs.length; embeddedIndex += 1) {
+      const embedded = embeddedLogs[embeddedIndex];
       candidates.push(normalizeLogCandidate(matchId, embedded, {
         stream: 'raw.first.new_logs',
         archiveMember: envelope._source?.archiveMember ?? null,
