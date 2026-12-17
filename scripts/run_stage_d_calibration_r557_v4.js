@@ -741,11 +741,14 @@ function validateAttemptMarker(marker, plan, Stack = loadModules()) {
   verifyArtifactDigest(marker, 'attemptSha256', 'calibration attempt marker', Stack);
   return true;
 }
-function makeCalibrationRootBundle(seeds,activeCells,training,selectionReceipt,Stack) {
+function makeCalibrationRootBundle(seedInventory,activeCells,training,selectionReceipt,Stack) {
   const upstream=validateUpstreamRootClusterPartitions(training,selectionReceipt,Stack);
-  if(!Array.isArray(seeds)||seeds.length!==12||seeds.some(row=>row.splitPartition!=='calibration'))
-    fail('only exactly twelve calibration seeds may be generated','R495_V4_CALIBRATION_PARTITION_INVALID');
-  const sourceRoots=seeds.map(row=>Stack.RootSource.generateSourceRoot(row.seedId,{rootGeneratorVersion:ROOT_GENERATOR_VERSION}));
+  const seeds=seedInventory?.seeds;
+  if(!seedInventory||!Array.isArray(seeds)||seeds.length!==12||seeds.some(row=>row.splitPartition!=='calibration'))
+    fail('only the source-issued twelve-seed calibration inventory may be generated','R495_V4_CALIBRATION_PARTITION_INVALID');
+  const sourceRoots=seeds.map(row=>Stack.RootSource.generateSourceRoot(row.seedId,{
+    rootGeneratorVersion:ROOT_GENERATOR_VERSION,seedInventory
+  }));
   if(sourceRoots.length!==12||sourceRoots.some(row=>row.seedEntry.splitPartition!=='calibration'))
     fail('source roots crossed calibration split','R495_V4_CALIBRATION_PARTITION_INVALID');
   const byCluster=new Map(sourceRoots.map(root=>[root.clusterId,root]));
@@ -754,7 +757,7 @@ function makeCalibrationRootBundle(seeds,activeCells,training,selectionReceipt,S
   const sourceRootRegistry=sourceRoots.map(root=>({sourceRootIdentitySha256:root.sourceRootIdentitySha256,clusterId:root.clusterId,
     sourceRootReceiptSha256:root.sourceRootReceipt.sha256})).sort((a,b)=>a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
   for(const cell of activeCells){const scenarios=sourceRoots.map(root=>Stack.RootSource.generatePopulationRoot({seedId:root.seedEntry.seedId,
-      populationContract:cell.populationContract,rootGeneratorVersion:ROOT_GENERATOR_VERSION}));
+      populationContract:cell.populationContract,rootGeneratorVersion:ROOT_GENERATOR_VERSION,seedInventory}));
     if(scenarios.length!==12||scenarios.some(row=>{const root=byCluster.get(row.initialStateCluster);return !root
       ||row.splitPartition!=='calibration'||row.populationId!==cell.populationId||row.matchMode!==cell.matchMode
       ||row.populationContractSha256!==cell.populationContract.sha256||row.sourceRootIdentitySha256!==root.sourceRootIdentitySha256
@@ -1357,7 +1360,7 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
     fail('R495 calibration seed IDs changed after immutable plan freeze', 'R495_V4_SEED_SET_CHANGED');
   }
   const featureProvider = validateRegisteredFeatureProvider(Stack,providerIdentity);
-  const rootBundle = makeCalibrationRootBundle(calibrationSeeds, activeCells, training,
+  const rootBundle = makeCalibrationRootBundle(calibrationInventory, activeCells, training,
     selectionReceipt, Stack);
   const trainingCellsByKey = new Map(training.cells.map(cell => [
     normalizeCellKey(cell.populationId, cell.matchMode), cell
