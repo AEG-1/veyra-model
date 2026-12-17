@@ -92,6 +92,7 @@ function snapshotTerminalCombatants(combatants) {
   }
 
   const snapshots = [];
+  const identitySources = [];
   for (let index = 0; index < length; index += 1) {
     let slot;
     try {
@@ -111,6 +112,7 @@ function snapshotTerminalCombatants(combatants) {
       );
     }
     const unit = slot.value;
+    identitySources.push(unit);
     snapshots.push(readTerminalOwnData(unit,
       ['id', 'side', 'alive', 'hp', 'slotVacant'], {
         code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
@@ -152,6 +154,31 @@ function snapshotTerminalCombatants(combatants) {
         );
       }
       ids.add(identity);
+    }
+  }
+
+  // A later row's own-data descriptor trap may mutate an earlier row after
+  // its ID was first captured. Re-read the complete optional identity set
+  // after the roster snapshot, then repeat the full sweep so one-shot
+  // cross-row re-entrancy cannot publish a stale uniqueness result. This also
+  // verifies that an all-anonymous fixture did not acquire an ID mid-snapshot.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < identitySources.length; index += 1) {
+      const current = readTerminalOwnData(identitySources[index], ['id'], {
+        code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+        context: `combatants[${index}]`,
+        optional: ['id']
+      });
+      const beforeHasId = Object.prototype.hasOwnProperty.call(snapshots[index], 'id');
+      const currentHasId = Object.prototype.hasOwnProperty.call(current, 'id');
+      if (beforeHasId !== currentHasId
+          || (beforeHasId && !Object.is(snapshots[index].id, current.id))) {
+        throw terminalInputError(
+          `combatants[${index}].id changed during terminal roster inspection`,
+          'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+          'id'
+        );
+      }
     }
   }
   return snapshots;
