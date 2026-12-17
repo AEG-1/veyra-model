@@ -6096,30 +6096,44 @@ function activeModifier(unit, key) {
  */
 function activeOutgoingDamageModifier(unit) {
   if (!unit || typeof unit !== 'object') return 1;
-  const values = [];
-  for (const effect of Array.isArray(unit.effects) ? unit.effects : []) {
+  // This helper is reached by the browser Engine after page-controlled code
+  // may have poisoned Array.prototype[Symbol.iterator]. Keep the same
+  // strongest-penalty-first policy without for..of or array spread.
+  let hasPenalty = false;
+  let strongestPenalty = 1;
+  let hasBoost = false;
+  let strongestBoost = 1;
+  const considerMultiplier = multiplier => {
+    if (multiplier < 1) {
+      if (!hasPenalty || multiplier < strongestPenalty) strongestPenalty = multiplier;
+      hasPenalty = true;
+    } else if (multiplier > 1) {
+      if (!hasBoost || multiplier > strongestBoost) strongestBoost = multiplier;
+      hasBoost = true;
+    }
+  };
+  const effects = Array.isArray(unit.effects) ? unit.effects : [];
+  for (let index = 0; index < effects.length; index += 1) {
+    const effect = effects[index];
     if (!effect || effect.key !== 'outgoing_damage' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid active outgoing_damage multiplier: ${String(effect.multiplier)}`);
     }
-    values.push(multiplier);
+    considerMultiplier(multiplier);
   }
   if (unit.combatOutgoingMultiplier != null) {
     const multiplier = Number(unit.combatOutgoingMultiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid combatOutgoingMultiplier: ${String(unit.combatOutgoingMultiplier)}`);
     }
-    values.push(multiplier);
+    considerMultiplier(multiplier);
   }
   const burnPenaltyActive = (Number(unit.burnTurns || 0) > 0 && unit.burnDamagePenaltyActive !== false)
     || unit.burnActionPending === true;
-  if (burnPenaltyActive) values.push(0.90);
+  if (burnPenaltyActive) considerMultiplier(0.90);
 
-  const penalties = values.filter(value => value < 1);
-  if (penalties.length) return Math.min(...penalties);
-  const boosts = values.filter(value => value > 1);
-  return boosts.length ? Math.max(...boosts) : 1;
+  return hasPenalty ? strongestPenalty : hasBoost ? strongestBoost : 1;
 }
 /**
  * Resolve competing incoming-damage status effects with a deterministic
@@ -6131,19 +6145,30 @@ function activeOutgoingDamageModifier(unit) {
  */
 function activeDamageTakenModifier(unit) {
   if (!unit || typeof unit !== 'object') return 1;
-  const values = [];
-  for (const effect of Array.isArray(unit.effects) ? unit.effects : []) {
+  // Match the established vulnerability-first, otherwise strongest-reduction
+  // precedence without consuming the page realm's Array iterator.
+  let hasVulnerability = false;
+  let strongestVulnerability = 1;
+  let hasReduction = false;
+  let strongestReduction = 1;
+  const effects = Array.isArray(unit.effects) ? unit.effects : [];
+  for (let index = 0; index < effects.length; index += 1) {
+    const effect = effects[index];
     if (!effect || effect.key !== 'damage_taken' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid active damage_taken multiplier: ${String(effect.multiplier)}`);
     }
-    values.push(multiplier);
+    if (multiplier > 1) {
+      if (!hasVulnerability || multiplier > strongestVulnerability) strongestVulnerability = multiplier;
+      hasVulnerability = true;
+    } else if (multiplier < 1) {
+      if (!hasReduction || multiplier < strongestReduction) strongestReduction = multiplier;
+      hasReduction = true;
+    }
   }
-  const vulnerabilities = values.filter(value => value > 1);
-  if (vulnerabilities.length) return Math.max(...vulnerabilities);
-  const reductions = values.filter(value => value < 1);
-  return reductions.length ? Math.min(...reductions) : 1;
+  if (hasVulnerability) return strongestVulnerability;
+  return hasReduction ? strongestReduction : 1;
 }
 function activeAdditiveModifier(unit, key) {
   return (unit.effects || []).filter(fx => fx.key === key && fx.turns > 0).reduce((v, fx) => v + fx.multiplier, 0);
