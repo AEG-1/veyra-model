@@ -453,6 +453,10 @@ function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, deci
   const worldInventorySha256 = R173.hashJson(normalizeWorldInventoryContract(
     evaluation.worldInventory, 'evaluation.worldInventory'
   ));
+  const evaluationCoverageSha256 = R173.hashJson({
+    coverage: evaluation.coverage,
+    continuationReceiptCoverage: evaluation.continuationReceiptCoverage
+  });
   const cells = evaluation.worldCells.map((cell, cellIndex) => {
     validateWorldCellCandidateRows(cell, decisionPoint.candidateCount);
     return {
@@ -474,6 +478,7 @@ function createCandidateSetBindingReceipt(output, verifiedRootLegalActions, deci
     evaluationSchema: EVALUATION_SCHEMA,
     decisionPointSha256: candidateSetBinding.decisionPointSha256,
     worldInventorySha256,
+    evaluationCoverageSha256,
     candidateSetBinding,
     cells
   };
@@ -540,14 +545,20 @@ function validateCandidateSetBindingEnvelope(envelope, {
     const worldInventorySha256 = R173.hashJson(normalizeWorldInventoryContract(
       evaluation.worldInventory, 'evaluation.worldInventory'
     ));
+    const evaluationCoverageSha256 = R173.hashJson({
+      coverage: evaluation.coverage,
+      continuationReceiptCoverage: evaluation.continuationReceiptCoverage
+    });
     exactKeys(receipt, [
       'schema', 'evaluationSchema', 'decisionPointSha256',
-      'worldInventorySha256', 'candidateSetBinding', 'cells', 'envelopeSha256'
+      'worldInventorySha256', 'evaluationCoverageSha256',
+      'candidateSetBinding', 'cells', 'envelopeSha256'
     ], 'candidateSetBindingEnvelope.receipt');
     if (receipt.schema !== CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA
         || receipt.evaluationSchema !== EVALUATION_SCHEMA
         || receipt.decisionPointSha256 !== expectedBinding.decisionPointSha256
         || receipt.worldInventorySha256 !== worldInventorySha256
+        || receipt.evaluationCoverageSha256 !== evaluationCoverageSha256
         || R173.hashJson(receipt.candidateSetBinding) !== R173.hashJson(expectedBinding)
         || !Array.isArray(receipt.cells)
         || receipt.cells.length !== evaluation.worldCells.length) {
@@ -558,6 +569,7 @@ function validateCandidateSetBindingEnvelope(envelope, {
       evaluationSchema: receipt.evaluationSchema,
       decisionPointSha256: receipt.decisionPointSha256,
       worldInventorySha256: receipt.worldInventorySha256,
+      evaluationCoverageSha256: receipt.evaluationCoverageSha256,
       candidateSetBinding: receipt.candidateSetBinding,
       cells: receipt.cells
     };
