@@ -2259,11 +2259,12 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     [Reflect, 'apply'],
     [Function.prototype, 'call']
   ];
+  const readOriginalDescriptor = Object.getOwnPropertyDescriptor;
   const descriptors = [];
   const poisonedCalls = {};
   for (let index = 0; index < slots.length; index += 1) {
     const [owner, key] = slots[index];
-    descriptors.push(Reflect.getOwnPropertyDescriptor(owner, key));
+    descriptors.push(readOriginalDescriptor(owner, key));
     poisonedCalls[String(index)] = 0;
   }
   const originalReflectApply = Reflect.apply;
@@ -2330,7 +2331,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     assert.equal(poisonedCalls[String(index)], 0,
       'Aegis Effects must not dispatch through poisoned intrinsic ' + slots[index][1]);
     assert.deepEqual(
-      Reflect.getOwnPropertyDescriptor(slots[index][0], slots[index][1]),
+      readOriginalDescriptor(slots[index][0], slots[index][1]),
       descriptors[index],
       'restore the exact poisoned intrinsic descriptor for ' + slots[index][1]
     );
