@@ -4958,10 +4958,11 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, {
     const nextPartyBuff = !active || reapplicationPolicy === 'replace_latest'
       ? buffRate
       : reapplicationPolicy === 'refresh_preserve_source'
-        ? existingPartyBuff
+        ? existingPartyBuff > 0 ? existingPartyBuff : buffRate
         : reapplicationPolicy === 'additive_refresh_latest'
           ? existingPartyBuff + buffRate
           : buffRate;
+    const preserveExistingSource = active && reapplicationPolicy === 'refresh_preserve_source';
     const nextArmorPenBuff = Math.max(0, nonPartyArmorPenBuff) + nextPartyBuff;
     if (!Number.isFinite(nextArmorPenBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
@@ -4974,10 +4975,10 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, {
         armorPenBuff: nextArmorPenBuff,
         partyArmorPenBuff: nextPartyBuff,
         partyArmorPenTurns: duration,
-        partyArmorPenApplierId: active && reapplicationPolicy === 'refresh_preserve_source'
+        partyArmorPenApplierId: preserveExistingSource
           ? prepared.partyArmorPenApplierId.value
           : appliedById == null ? null : String(appliedById),
-        partyArmorPenSkipNextOwnerEnd: active && reapplicationPolicy === 'refresh_preserve_source'
+        partyArmorPenSkipNextOwnerEnd: preserveExistingSource
           ? prepared.partyArmorPenSkipNextOwnerEnd.value
           : appliedById != null && id === String(appliedById)
       }
