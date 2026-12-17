@@ -1332,7 +1332,19 @@ function validateNativeMechanicState(roster) {
       }
     }
   }
-  return [...new Set(uncertainty)];
+  const uniqueUncertainty = [];
+  for (let index = 0; index < uncertainty.length; index += 1) {
+    const value = uncertainty[index];
+    let duplicate = false;
+    for (let seen = 0; seen < uniqueUncertainty.length; seen += 1) {
+      if (uniqueUncertainty[seen] === value) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (!duplicate) uniqueUncertainty[uniqueUncertainty.length] = value;
+  }
+  return uniqueUncertainty;
 }
 
 function readNativeActionRiderOutcomes(action) {
@@ -1447,6 +1459,64 @@ const NATIVE_ACTION_SNAPSHOT_MAX_KEY_LENGTH = 256;
 const NATIVE_ACTION_SNAPSHOT_MAX_STRING_LENGTH = 16384;
 const NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS = 65536;
 
+function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
+  if (depth > NATIVE_ACTION_SNAPSHOT_MAX_DEPTH) {
+    nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+  }
+  state.nodes += 1;
+  if (state.nodes > NATIVE_ACTION_SNAPSHOT_MAX_NODES) {
+    nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+  }
+
+  let array;
+  let prototype;
+  let ownKeys;
+  try {
+    array = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(value);
+    prototype = NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF(value);
+    if (!array) ownKeys = NATIVE_SNAPSHOT_REFLECT_OWN_KEYS(value);
+  } catch (_reflectionError) {
+    nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
+  }
+  if (!value || array || (prototype !== Object.prototype && prototype !== null)) {
+    nativeMechanicStateFailure('sourceFieldStates', 'invalid_record');
+  }
+  if (ownKeys.length > NATIVE_SOURCE_FIELD_STATES_MAX_KEYS) {
+    nativeMechanicStateFailure('sourceFieldStates', 'too_many_members');
+  }
+
+  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(null);
+  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+    const key = ownKeys[keyIndex];
+    if (typeof key !== 'string' || key.length > 128) {
+      nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+    }
+    let descriptor;
+    try {
+      descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    } catch (_reflectionError) {
+      nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
+    }
+    if (!descriptor || !descriptor.enumerable
+        || !nativeSnapshotHasOwn(descriptor, 'value')
+        || typeof descriptor.value !== 'string') {
+      nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+    }
+    state.stringUnits += key.length + descriptor.value.length;
+    if (descriptor.value.length > NATIVE_ACTION_SNAPSHOT_MAX_STRING_LENGTH
+        || state.stringUnits > NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS) {
+      nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
+    }
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(snapshot, key, {
+      value: descriptor.value,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  return snapshot;
+}
+
 /**
  * Detach caller-owned nested action records using descriptors only. The Native
  * bridge subsequently structured-clones this private graph; leaving even one
@@ -1472,6 +1542,9 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
     return value;
   }
   if (type !== 'object') nativeActionInputFailure(field, 'unsupported_value_type');
+  if (field.endsWith('.sourceFieldStates')) {
+    return snapshotNativeMechanicSourceFieldStates(value, state, depth);
+  }
   if (depth > NATIVE_ACTION_SNAPSHOT_MAX_DEPTH) {
     nativeActionInputFailure(field, 'nested_depth_exceeded');
   }
