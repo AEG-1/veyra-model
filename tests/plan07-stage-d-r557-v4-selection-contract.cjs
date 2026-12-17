@@ -357,6 +357,11 @@ assert.equal(preselectionGate.status, 'passed_with_explicit_policy_dispositions'
 assert.equal(preselectionGate.protocolVersion, 'r557.4');
 assert.equal(preselectionGate.trainingRootCount, 20);
 assert.equal(preselectionGate.minimumIndependentSourceClustersPerPolicy, 12);
+
+assert.throws(() => rootSource.authorizeR557V4FinalTest(
+  shortlistTraining, lock, null, {}, null, {}, null
+), error => error.code === 'R557_TRAINING_ATTESTATION_REQUIRED',
+  'a synthetic training/selection/calibration fixture cannot mint final-test authority without the protected-main training attestation');
 assert.equal(preselectionGate.cellCount, 6);
 assert.equal(preselectionGate.policyDispositionCount, 12);
 assert.equal(preselectionGate.readyPolicyCount, 1);
