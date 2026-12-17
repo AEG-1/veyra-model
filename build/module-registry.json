@@ -270,8 +270,8 @@
       "id": "src/core/deep_equal.js",
       "oldId": "src/deep_equal.js",
       "type": "js",
-      "bytes": 16434,
-      "sha256": "bb039e92be212a180495854fd34427831b91b80f8b7a00eb932684fa318ac46b"
+      "bytes": 16972,
+      "sha256": "872ea526641693e75e10fe8edb89bc53779738c61d95a4cd6b73c063dae7fa7a"
     },
     {
       "id": "src/core/effects.js",
