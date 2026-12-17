@@ -215,6 +215,48 @@ function expectPoisonReflectionFailure(target, field) {
 
 {
   const target = makeCombatant({
+    id: 'poison-legacy-mirror-transaction', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  Object.defineProperties(target, {
+    poisonTurns: {
+      configurable: true, enumerable: true, writable: true, value: 0
+    },
+    poisoned: {
+      configurable: true, enumerable: true, writable: true, value: false
+    }
+  });
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const beforeLegacy = Object.getOwnPropertyDescriptor(target, 'poisoned');
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'poisoned') throw new Error('opaque legacy mirror set trap detail');
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  let error;
+  try {
+    api.effects.addPoison(proxy, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'a rejected legacy mirror write must fail the paired Poison transition');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'poisoned');
+  assert.equal(error.reason, 'write_failure');
+  assert.equal(error.message, 'Poison poisoned write failed');
+  assert.equal(error.message.includes('opaque legacy mirror set trap detail'), false);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), beforeTurns,
+    'a successful first write must be rolled back to the exact prior own descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisoned'), beforeLegacy,
+    'the rejected legacy field must retain its exact prior own descriptor');
+  assert.equal(api.effects.isPoisonActive(target), false,
+    'a failed paired write cannot leave Poison active');
+}
+
+{
+  const target = makeCombatant({
     id: 'poison-slot-vacant-getter', side: 'enemy', className: 'Paladin',
     position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
   });
