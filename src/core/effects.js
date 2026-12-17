@@ -1980,11 +1980,10 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
     let rollbackFailureField = null;
     for (let index = fields.length - 1; index >= 0; index -= 1) {
       const field = fields[index];
-      let restored = false;
       try {
-        restored = Reflect.defineProperty(target, field, status.descriptors[field]);
+        Reflect.defineProperty(target, field, status.descriptors[field]);
       } catch (_rollbackError) {
-        restored = false;
+        // The descriptor postcondition below is authoritative.
       }
       // A Proxy may report false after applying the exact original
       // descriptor. The descriptor postcondition, not the trap's boolean
