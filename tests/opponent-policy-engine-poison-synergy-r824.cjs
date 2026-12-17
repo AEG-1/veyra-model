@@ -18,7 +18,7 @@ const POLICY_SEED = 38401;
 const BASELINE_VERSION = 'r376-poison-synergy-control-v1';
 const DIGEST = value => String(value).repeat(64);
 
-function makeInput(skillName, targetRows, actorClass = 'Assassin', actorCritChance = 0.25) {
+function makeInput(skillName, targetRows, actorClass = 'Assassin', actorCritChance = 0.25, actorEffects = []) {
   const roster = [{
     id: OWNER_ID,
     side: 'ally',
@@ -31,7 +31,8 @@ function makeInput(skillName, targetRows, actorClass = 'Assassin', actorCritChan
     tokensMax: 100,
     resource: 100,
     resourceMax: 100,
-    critChance: actorCritChance
+    critChance: actorCritChance,
+    effects: actorEffects
   }];
   const legalActions = [];
 
@@ -146,7 +147,7 @@ const targetRows = [
   assert.match(poisonPreference, /all_current_legal_targets_have_consistent_public_poison_state/);
   assert.match(poisonPreference, /target_specific_poison_damage_rider/);
   assert.match(poisonPreference, /crit_only_poison_rider/);
-  assert.match(poisonPreference, /known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit/);
+  assert.match(poisonPreference, /known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects/);
 
   const input = makeInput('Venom Rend', targetRows);
   assertSelectedLegalTarget(legacy, input, 'candidate:0',
@@ -269,6 +270,32 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
   assertSelectedLegalTarget(makeR384Policy('Venom Rend').policy, directRiderZeroCritInput,
     'candidate:1',
     'a direct canonical poisoned-target damage rider does not depend on critical chance');
+}
+
+// The Engine applies active crit_chance multipliers and crit_chance_add
+// effects after base+skill chance. Their multipliers are omitted from the
+// actor-observable effect projection, so R384 must not infer a positive crit
+// path when any actor timed effect is active.
+{
+  const additiveSuppression = makeInput('Final Wish', targetRows, 'Assassin', 0.05, [
+    { key: 'crit_chance_add', multiplier: -0.30, turns: 2, source: 'synthetic' }
+  ]);
+  const multiplicativeSuppression = makeInput('Final Wish', targetRows, 'Assassin', 0.05, [
+    { key: 'crit_chance', multiplier: 0, turns: 2, source: 'synthetic' }
+  ]);
+  const directPoisonWithCritSuppression = makeInput('Venom Rend', targetRows, 'Assassin', 0, [
+    { key: 'crit_chance', multiplier: 0, turns: 2, source: 'synthetic' }
+  ]);
+
+  assertSelectedLegalTarget(makeR384Policy('Final Wish').policy, additiveSuppression,
+    'candidate:0',
+    'unresolved active additive crit modifiers must prevent crit-only Poison target preference');
+  assertSelectedLegalTarget(makeR384Policy('Final Wish').policy, multiplicativeSuppression,
+    'candidate:0',
+    'unresolved active multiplicative crit modifiers must prevent crit-only Poison target preference');
+  assertSelectedLegalTarget(makeR384Policy('Venom Rend').policy, directPoisonWithCritSuppression,
+    'candidate:1',
+    'direct target-specific Poison damage remains valid regardless of crit modifiers');
 }
 
 // Poison state is known from either supported public representation. The
