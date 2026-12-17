@@ -391,10 +391,6 @@ function buildLiveMechanicsHypothesisSet({
         && logId.value <= eventEvidence.cursor.lastLogId
         && temporalScope.valid
         && temporalScope.value === 'event_application_or_refresh_requires_lifecycle_reducer')) return [];
-    const sourceLog = sourceLogById.get(logId.value);
-    if (!sourceLog || sourceLog.kind !== 'status'
-        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true) return [];
-
     // A missing actor does not make the recipient unknowable. Retain a
     // target-only blocker when that target maps to a same-response roster
     // participant; if no target can be established, retain a global blocker
@@ -410,11 +406,33 @@ function buildLiveMechanicsHypothesisSet({
     const targetId = recipient && targetSide.valid && targetSide.value === recipient.side
       ? mappedTargetId : null;
 
-    // Preserve the event's own classification and field provenance. A
-    // positively identified Poison/Bleed/Burn/Taunt event has a separate
-    // Engine state path and is not evidence that this recipient already has
-    // a Judgment Seal damage_taken modifier. Missing, ambiguous or unknown
-    // classifications stay in the conservative competing-status index.
+    // R246 may emit a status observation without a qualifying source log
+    // detail/formula row. It is still same-response evidence that some status
+    // may have been applied or refreshed, but cannot support a mechanic
+    // classification. Preserve it as a target-scoped blocker (or a global
+    // blocker when the target is unknown) instead of silently dropping it.
+    const sourceLog = sourceLogById.get(logId.value);
+    const sourceLogQualifies = !!sourceLog
+      && sourceLog.kind === 'status'
+      && sourceLog.hasDetails === true
+      && sourceLog.hasFormula === true;
+    if (!sourceLogQualifies) {
+      return [{
+        actorId,
+        targetId,
+        effectName: null,
+        effectSourceStatus: null,
+        effectSourceField: null,
+        effectSourceFieldState: null
+      }];
+    }
+
+    // Preserve the event's own classification and field provenance only
+    // after the matching source log has passed its status/detail/formula
+    // contract. A positively identified Poison/Bleed/Burn/Taunt event has a
+    // separate Engine state path and is not evidence that this recipient
+    // already has a Judgment Seal damage_taken modifier. Missing, ambiguous
+    // or unknown classifications stay in the conservative status index.
     const effectName = readOwnDataValue(row, 'effect');
     const effectSource = readOwnDataValue(row, 'effectSource');
     const effectSourceStatus = effectSource.valid
