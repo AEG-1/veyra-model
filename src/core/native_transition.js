@@ -686,8 +686,8 @@ function validateTokenTransition(actor, transition, skillName) {
   const missing = required.filter(key => !Object.prototype.hasOwnProperty.call(transition, key));
   if (missing.length) throw new TypeError(`tokenTransition for ${skillName} missing ${missing.join(', ')}`);
   for (const key of ['cost', 'gain', 'max']) {
-    if (typeof transition[key] !== 'number' || !Number.isFinite(transition[key]) || transition[key] < 0) {
-      throw new TypeError(`tokenTransition.${key} must be a finite nonnegative number`);
+    if (!Number.isSafeInteger(transition[key]) || transition[key] < 0) {
+      throw new TypeError(`tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
   if (transition.max <= 0) throw new RangeError('tokenTransition.max must be greater than zero');
@@ -700,8 +700,8 @@ function validateTokenTransition(actor, transition, skillName) {
   if (typeof transition.gainOnlyIfActorAlive !== 'boolean') {
     throw new TypeError('tokenTransition.gainOnlyIfActorAlive must be boolean');
   }
-  if (typeof actor.tokens !== 'number' || !Number.isFinite(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
-    throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max`);
+  if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
+    throw new TypeError(`actor ${actor.id} requires a nonnegative safe-integer tokens value within tokenTransition.max`);
   }
   if (actor.tokensMax != null && actor.tokensMax !== transition.max) {
     const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
@@ -839,9 +839,24 @@ function applyTokenGain(actor, token) {
 
   if (writeFailure) {
     let rollbackFailure = null;
-    for (const field of attempted.slice().reverse()) {
+    // Restore the complete snapshotted ledger pair, not only the field whose
+    // setter the bridge called. A Proxy setter for tokens may mutate tokensMax
+    // as a side effect even when tokensMax was already equal to the declared
+    // cap and therefore needed no direct forward write.
+    for (const field of ['tokensMax', 'tokens']) {
+      const original = originalDescriptors[field];
+      let alreadyRestored = false;
       try {
-        const original = originalDescriptors[field];
+        const current = readTokenLedgerDescriptor(actor, field, {
+          required: original !== null,
+          code: 'STRATEGY_TOKEN_LEDGER_ROLLBACK_FAILED'
+        });
+        alreadyRestored = sameTokenLedgerDescriptor(current, original);
+      } catch (_reflectionError) {
+        alreadyRestored = false;
+      }
+      if (alreadyRestored) continue;
+      try {
         const restored = original
           ? Reflect.defineProperty(actor, field, original)
           : Reflect.deleteProperty(actor, field);
