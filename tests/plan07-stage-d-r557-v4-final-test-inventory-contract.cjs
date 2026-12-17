@@ -43,6 +43,33 @@ for (const capability of [undefined, {}, Object.freeze({
   'self-digested receipt JSON or a caller-created/copy token cannot disclose final-test seeds');
 }
 
+// An untrusted caller must fail the opaque WeakMap capability check before
+// inspecting either supplied receipt. Accessors and Proxy reflection hooks are
+// caller-controlled code, so even a rejected request must not execute them.
+let unauthorizedReceiptReads = 0;
+function unreadableReceipt() {
+  return new Proxy({}, {
+    get() {
+      unauthorizedReceiptReads += 1;
+      throw new Error('unauthorized final-test receipt must remain unread');
+    },
+    ownKeys() {
+      unauthorizedReceiptReads += 1;
+      throw new Error('unauthorized final-test receipt keys must remain unread');
+    },
+    getOwnPropertyDescriptor() {
+      unauthorizedReceiptReads += 1;
+      throw new Error('unauthorized final-test receipt descriptors must remain unread');
+    }
+  });
+}
+assert.throws(() => RootSource.getFinalTestSeedInventory(
+  'r557.4', unreadableReceipt(), unreadableReceipt(), Object.freeze({})
+), error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
+'unauthorized callers must be rejected before receipt inspection');
+assert.equal(unauthorizedReceiptReads, 0,
+  'unauthorized final-test inventory calls must not invoke receipt getters or Proxy traps');
+
 assert.throws(() => RootSource.getFinalTestSeedInventory(
   'r557.4', forgedCalibrationReceipt, forgedSelectionReceipt
 ), error => error.code === 'R557_FINAL_TEST_AUTHORIZATION_REQUIRED',
