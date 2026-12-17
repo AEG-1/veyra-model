@@ -4,6 +4,35 @@
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
+// This adapter is lazily loaded from the page realm. Do not pass page arrays to
+// the Set constructor: its iterable protocol consumes Array.prototype[Symbol.iterator],
+// which may already be poisoned by page scripts when the Native kernel starts.
+const GAME_CLIENT_SET_CONSTRUCTOR = Set;
+const GAME_CLIENT_SET_ADD = Set.prototype.add;
+const GAME_CLIENT_REFLECT_APPLY = Reflect.apply;
+
+function createGameClientSet(values) {
+  const result = new GAME_CLIENT_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) {
+    GAME_CLIENT_REFLECT_APPLY(GAME_CLIENT_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
+function createGameClientObjectFromEntries(entries) {
+  // Object.fromEntries consumes its input through the iterable protocol. These
+  // entries are adapter-owned arrays, but the browser may have poisoned the
+  // page Array iterator before this lazy module is first required.
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    Object.defineProperty(result, entry[0], {
+      value: entry[1], enumerable: true, writable: true, configurable: true
+    });
+  }
+  return result;
+}
+
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
  * Solo PvP Match client. This maps client-visible state, not server-authenticated
@@ -11,8 +40,8 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
  * charges, seven-gate outcomes, or opponent-private skill inventories.
  */
 
-const SIDES = new Set(['ally', 'enemy']);
-const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
+const SIDES = createGameClientSet(['ally', 'enemy']);
+const TARGET_KINDS = createGameClientSet(['enemy', 'self', 'ally_alive', 'ally_dead']);
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
   'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
@@ -25,7 +54,7 @@ const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
 ]);
-const NATIVE_TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const NATIVE_TAUNT_SOURCES = createGameClientSet(['Taunt', 'Rampage Howl', 'Observed']);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
@@ -48,7 +77,9 @@ function freezeNormalizedSnapshot(value) {
   }
   if (value !== null && typeof value === 'object') {
     const snapshot = {};
-    for (const key of Object.keys(value)) {
+    const snapshotKeys = Object.keys(value);
+    for (let keyIndex = 0; keyIndex < snapshotKeys.length; keyIndex += 1) {
+      const key = snapshotKeys[keyIndex];
       Object.defineProperty(snapshot, key, {
         value: freezeNormalizedSnapshot(value[key]),
         enumerable: true,
@@ -77,7 +108,8 @@ function freezeNormalizedR244State(normalizedState) {
       fail('GAME_CLIENT_R244_NORMALIZED_STATE_INVALID',
         field + ' could not be inspected while freezing the pre-callback snapshot');
     }
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       if (typeof key !== 'string') {
         fail('GAME_CLIENT_R244_NORMALIZED_STATE_INVALID',
           field + ' may not contain symbol-keyed members');
@@ -193,7 +225,7 @@ function inspectInheritedClientStateField(record, field) {
   } catch (_) {
     return { state: 'invalid', reason: 'reflection_error' };
   }
-  const seen = new Set([record]);
+  const seen = createGameClientSet([record]);
   let depth = 0;
   while (prototype !== null) {
     if (seen.has(prototype)) return { state: 'invalid', reason: 'prototype_cycle' };
@@ -289,10 +321,10 @@ function sourceAliveFlagState(source, field) {
 }
 
 function observeEffectMemberFields(effect, sourceValues = effect) {
-  const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
+  const sourceFieldStates = createGameClientObjectFromEntries(EFFECT_SOURCE_FIELDS.map(field => [
     field, classifySourceFieldState(sourceValues, field)
   ]));
-  const known = new Set(EFFECT_SOURCE_FIELDS);
+  const known = createGameClientSet(EFFECT_SOURCE_FIELDS);
   const unmodeledMemberCount = safeEnumerableObjectKeys(
     effect, 'roster effect member'
   ).filter(field => !known.has(field)).length;
@@ -346,7 +378,8 @@ function readOwnClientStateField(record, field, path) {
 function snapshotOwnClientStateFields(record, fields, path) {
   const values = Object.create(null);
   const reads = Object.create(null);
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     const read = readOwnClientStateField(record, field, path + '.' + field);
     reads[field] = read;
     if (read.present) {
@@ -408,7 +441,9 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet(), mode = 
       { path, valueType: 'custom_array_prototype' });
   }
 
-  for (const field of ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag]) {
+  const coercionFields = ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag];
+  for (let fieldIndex = 0; fieldIndex < coercionFields.length; fieldIndex += 1) {
+    const field = coercionFields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -686,7 +721,22 @@ function resolveGameClientMatchIdentity(payload, {
       supportedFields: ['season_match.id', 'match_id', 'match.match_id']
     });
   }
-  const distinct = [...new Set(identities.map(identity => identity.value))];
+  // Match identity is drawn from at most three supported source fields.
+  // Use a bounded indexed scan: Set(array) would consume the page Array
+  // iterator, and pre-seeding a Set before the scan would mark every value
+  // as already observed.
+  const distinct = [];
+  for (let index = 0; index < identities.length; index += 1) {
+    const value = identities[index].value;
+    let alreadyObserved = false;
+    for (let distinctIndex = 0; distinctIndex < distinct.length; distinctIndex += 1) {
+      if (distinct[distinctIndex] === value) {
+        alreadyObserved = true;
+        break;
+      }
+    }
+    if (!alreadyObserved) distinct[distinct.length] = value;
+  }
   if (distinct.length !== 1) {
     fail('GAME_CLIENT_MATCH_IDENTITY_CONFLICT', context + ' contains conflicting populated match identity fields', {
       identities
@@ -869,7 +919,8 @@ function normalizeClientUnitMap(rawMap, side) {
   const slots = safeEnumerableObjectKeys(rawMap, mapPath);
   const units = [];
 
-  for (const slot of slots) {
+  for (let slotIndex = 0; slotIndex < slots.length; slotIndex += 1) {
+    const slot = slots[slotIndex];
     const rowPath = mapPath + '.' + slot;
     const rowField = readOwnClientStateField(rawMap, slot, rowPath);
     if (!rowField.present) {
@@ -888,7 +939,7 @@ function normalizeClientUnitMap(rawMap, side) {
     // projection, but every Native status input is captured exactly once here.
     // The WeakMap sidecar below preserves each descriptor-derived value and
     // knownness for the Native consumer without a second raw-row read.
-    const nativeStatusSourceFields = Object.fromEntries(
+    const nativeStatusSourceFields = createGameClientObjectFromEntries(
       NATIVE_STATUS_SOURCE_FIELDS.map(field => [
         field, inspectOwnStatusSourceField(raw, field, rowPath)
       ]));
@@ -961,7 +1012,8 @@ function normalizeClientUnitMap(rawMap, side) {
       });
     }
     const nativeEngineSourceFieldStates = Object.create(null);
-    for (const field of NATIVE_ENGINE_SOURCE_FIELDS) {
+    for (let fieldIndex = 0; fieldIndex < NATIVE_ENGINE_SOURCE_FIELDS.length; fieldIndex += 1) {
+      const field = NATIVE_ENGINE_SOURCE_FIELDS[fieldIndex];
       nativeEngineSourceFieldStates[field] = field === 'role' && !roleConsumed
         ? 'not_consumed'
         : classifySourceFieldState(nativeSourceValues, field);
@@ -1018,7 +1070,7 @@ function normalizeClientUnitMap(rawMap, side) {
     R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
     R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
     R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
-      Object.fromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+      createGameClientObjectFromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
         field, Object.freeze({ ...nativeStatusSourceFields[field] })
       ]))));
     units.push(normalizedUnit);
@@ -1039,7 +1091,7 @@ function normalizeFormationLayout(rawLayout, side) {
     const n = finiteNumber(slot, `${side}Layout[${index}]`, { integer: true, min: 1 });
     return String(n);
   });
-  if (new Set(slots).size !== slots.length) {
+  if (createGameClientSet(slots).size !== slots.length) {
     fail('GAME_CLIENT_FORMATION_LAYOUT_DUPLICATE_SLOT', `${side} layout contains duplicate visible slots`, { side, slots });
   }
   return slots;
@@ -1110,11 +1162,14 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     && allyLayoutDiagnostic.error === null && enemyLayoutDiagnostic.error === null;
   const formationLayoutErrors = { ally: allyLayoutDiagnostic.error, enemy: enemyLayoutDiagnostic.error };
   const pageModeDiagnosticAvailable = typeof isSoloBattle === 'boolean';
-  for (const [source, field, code, path] of [
+  const requiredSourceFields = [
     [matchSource, 'ended', 'GAME_CLIENT_MATCH_END_STATE_MISSING', 'match.ended'],
     [meSource, 'in_match', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.in_match'],
     [meSource, 'alive', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.alive']
-  ]) {
+  ];
+  for (let index = 0; index < requiredSourceFields.length; index += 1) {
+    const item = requiredSourceFields[index];
+    const source = item[0], field = item[1], code = item[2], path = item[3];
     if (!Object.prototype.hasOwnProperty.call(source, field)) {
       fail(code, `${path} must be present because the frontend consumes it`);
     }
@@ -1139,7 +1194,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     ? readOwnArrayValues(meSource.skills, 'me.skills').map(normalizeSkill) : [];
   if (includeSkillInventory) {
     const ids = skillInventory.map(skill => skill.id);
-    if (new Set(ids).size !== ids.length) {
+    if (createGameClientSet(ids).size !== ids.length) {
       fail('GAME_CLIENT_SKILL_DUPLICATE_ID', 'me.skills contains duplicate client skill IDs', { ids });
     }
   }
@@ -1178,8 +1233,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const opponentSide = myBattleSide === 'ally' ? 'enemy' : 'ally';
   const unitsBySide = { ally, enemy };
   const visibleSlotSets = {
-    ally: new Set(visibleSlots.ally),
-    enemy: new Set(visibleSlots.enemy)
+    ally: createGameClientSet(visibleSlots.ally),
+    enemy: createGameClientSet(visibleSlots.enemy)
   };
   // The frontend renders only layout slots. Roster entries outside the page's
   // layout constants are not clickable and therefore cannot be target choices.
@@ -1240,7 +1295,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const uiAdvancedResource = clientStateNumber(meSource.advanced_resource || 0, 'me.advanced_resource');
   const uiAdvancedResourceMax = Math.max(1, clientStateNumber(meSource.advanced_resource_max || 100, 'me.advanced_resource_max'));
   const clientActionCandidates = [];
-  for (const skill of skillInventory) {
+  for (let skillIndex = 0; skillIndex < skillInventory.length; skillIndex += 1) {
+    const skill = skillInventory[skillIndex];
     if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(skill.targetType)) continue;
     const isAttackPanel = skill.panel === 'skillsGrid';
     const actionBaseReasons = [];
@@ -1261,7 +1317,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     const pool = targetPools.find(row => row.skillId === skill.id)?.clientActionCandidateTargetKeys || [];
     const targetRows = skill.targetType === 'self' ? [''] : pool;
     if (targetRows.length === 0) actionBaseReasons.push('client_target_pool_empty');
-    for (const targetKey of targetRows) {
+    for (let targetIndex = 0; targetIndex < targetRows.length; targetIndex += 1) {
+      const targetKey = targetRows[targetIndex];
       clientActionCandidates.push({
         skillId: skill.id,
         skillName: skill.name,
@@ -1469,11 +1526,14 @@ function createGameClientRuntimeSkillInventoryProvider({
   enemyLayoutContextKey = 'gameClientEnemyLayout',
   isSoloBattleContextKey = 'gameClientIsSoloBattle'
 } = {}) {
-  for (const [name, key] of Object.entries({
+  const configuredContextKeys = Object.entries({
     stateContextKey, normalizedStateContextKey, actorIdContextKey, actorUserIdContextKey,
     actorBattleKeyContextKey, sideContextKey, pageUserIdContextKey,
     allyLayoutContextKey, enemyLayoutContextKey, isSoloBattleContextKey
-  })) {
+  });
+  for (let index = 0; index < configuredContextKeys.length; index += 1) {
+    const entry = configuredContextKeys[index];
+    const name = entry[0], key = entry[1];
     if (typeof key !== 'string' || !key.trim()) throw new TypeError(`${name} must be a nonempty context key`);
   }
   return function gameClientRuntimeSkillInventoryProvider({ actorId, context = {} }) {
@@ -1558,7 +1618,7 @@ function createGameClientRuntimeSkillInventoryProvider({
     const skillRows = inventoryObservation ? inventoryObservation.skills : normalized.me.skills;
     const skillNames = skillRows.map(skill => skill && typeof skill.name === 'string' ? skill.name : null);
     if (skillNames.some(name => !name || !name.trim())
-        || new Set(skillNames).size !== skillNames.length) {
+        || createGameClientSet(skillNames).size !== skillNames.length) {
       fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS',
         'duplicate or malformed display names cannot be projected into the native name-only inventory contract',
         { skillNames });
@@ -1647,12 +1707,15 @@ function buildGameClientNativeEngineInput({
     ['role', 'role', 'role']
   ];
 
-  for (const side of ['ally', 'enemy']) {
+  const sides = ['ally', 'enemy'];
+  for (let sideIndex = 0; sideIndex < sides.length; sideIndex += 1) {
+    const side = sides[sideIndex];
     const normalizedRows = normalized.teams[side];
     if (!Array.isArray(normalizedRows)) {
       fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID', 'normalized ' + side + ' roster must be an array');
     }
-    for (const unit of normalizedRows) {
+    for (let unitIndex = 0; unitIndex < normalizedRows.length; unitIndex += 1) {
+      const unit = normalizedRows[unitIndex];
       const battleKey = nonEmpty(unit.key, side + ' battle key');
       if (nativeIdByBattleKey.has(battleKey)) {
         fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE',
@@ -1675,10 +1738,10 @@ function buildGameClientNativeEngineInput({
       // source-state proof from the value copied into the Native roster.
       const reviveShieldAmountSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldAmount');
       const reviveShieldTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldTurns');
-      const mechanicStateSources = Object.fromEntries(
+      const mechanicStateSources = createGameClientObjectFromEntries(
         ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
           .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
-      const tauntStateSources = Object.fromEntries(
+      const tauntStateSources = createGameClientObjectFromEntries(
         ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
           .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
       // role is outside this row's consumed source set when the
@@ -1686,29 +1749,35 @@ function buildGameClientNativeEngineInput({
       // its descriptor or value as diagnostic metadata either.
       const unitObservedFields = unit.advancedClassName != null
           && String(unit.advancedClassName).trim() !== ''
-        ? observedFields.filter(([rawField]) => rawField !== 'role')
+        ? observedFields.filter(observedField => observedField[0] !== 'role')
         : observedFields;
-      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => {
-        const state = readNormalizedR244NativeEngineSourceFieldState(unit, rawField);
-        if (state === 'uninspectable' || state === 'not_consumed') {
-          fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
-            'native source field has no matching R244 descriptor snapshot', {
-              field: rawField, slot, side
-            });
-        }
-        return [rawField, state];
-      }));
+      const sourceFieldStates = createGameClientObjectFromEntries(
+        unitObservedFields.map(observedField => {
+          const rawField = observedField[0];
+          const state = readNormalizedR244NativeEngineSourceFieldState(unit, rawField);
+          if (state === 'uninspectable' || state === 'not_consumed') {
+            fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
+              'native source field has no matching R244 descriptor snapshot', {
+                field: rawField, slot, side
+              });
+          }
+          return [rawField, state];
+        }));
       sourceFieldStates.poisonTurns = poisonTurnsSource.state;
       sourceFieldStates.poisoned = poisonedSource.state;
       sourceFieldStates.bleedStacks = bleedStacksSource.state;
       sourceFieldStates.bleedTurns = bleedTurnsSource.state;
       sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
       sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
-      for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
-        sourceFieldStates[field] = snapshot.state;
+      const mechanicStateEntries = Object.entries(mechanicStateSources);
+      for (let entryIndex = 0; entryIndex < mechanicStateEntries.length; entryIndex += 1) {
+        const entry = mechanicStateEntries[entryIndex];
+        sourceFieldStates[entry[0]] = entry[1].state;
       }
-      for (const [field, snapshot] of Object.entries(tauntStateSources)) {
-        sourceFieldStates[field] = snapshot.state;
+      const tauntStateEntries = Object.entries(tauntStateSources);
+      for (let entryIndex = 0; entryIndex < tauntStateEntries.length; entryIndex += 1) {
+        const entry = tauntStateEntries[entryIndex];
+        sourceFieldStates[entry[0]] = entry[1].state;
       }
       sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
@@ -1730,7 +1799,9 @@ function buildGameClientNativeEngineInput({
       }
       nativeUnit.position = numericSlot;
 
-      for (const [rawField, normalizedField, nativeField] of unitObservedFields) {
+      for (let fieldIndex = 0; fieldIndex < unitObservedFields.length; fieldIndex += 1) {
+        const observedField = unitObservedFields[fieldIndex];
+        const rawField = observedField[0], normalizedField = observedField[1], nativeField = observedField[2];
         const state = sourceFieldStates[rawField];
         if (state === 'absent') continue;
         if (state === 'null') nativeUnit[nativeField] = null;
@@ -1753,8 +1824,10 @@ function buildGameClientNativeEngineInput({
       if (reviveShieldTurnsSource.hasOwnDataValue) {
         nativeUnit.reviveShieldTurns = reviveShieldTurnsSource.value;
       }
-      for (const [field, snapshot] of Object.entries(mechanicStateSources)) {
-        if (snapshot.hasOwnDataValue) nativeUnit[field] = snapshot.value;
+      const mechanicValueEntries = Object.entries(mechanicStateSources);
+      for (let entryIndex = 0; entryIndex < mechanicValueEntries.length; entryIndex += 1) {
+        const entry = mechanicValueEntries[entryIndex];
+        if (entry[1].hasOwnDataValue) nativeUnit[entry[0]] = entry[1].value;
       }
       // Taunt's clock, fresh-owner-end latch and source are one Engine state.
       // A partial or malformed page projection must not be completed with the
@@ -1806,7 +1879,8 @@ function buildGameClientNativeEngineInput({
   // roster sizes remain unclassified; no page-layout hint or inferred mode is
   // promoted into the native decision context.
   const sideCounts = { ally: 0, enemy: 0 };
-  for (const unit of roster) {
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
     if (!Object.prototype.hasOwnProperty.call(sideCounts, unit.side)) {
       fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID',
         'native Engine roster side must be ally or enemy');

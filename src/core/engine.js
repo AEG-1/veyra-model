@@ -194,7 +194,8 @@ function collectProcResolutionUncertainty(procResults) {
     if (effect.kind === 'value' && typeof effect.value === 'string' && effect.value.trim()) return effect.value;
     return 'unnamed';
   };
-  for (const procResult of procResults) {
+  for (let procIndex = 0; procIndex < procResults.length; procIndex += 1) {
+    const procResult = procResults[procIndex];
     const label = safeLabel(procResult);
     // trigger() and forcedTrigger() produce an explicit boolean. A false
     // result is a known non-trigger, not missing applied-outcome evidence.
@@ -248,14 +249,16 @@ function inspectStatusProcPrototype(proc, index, fields) {
     reject('prototype', 'must be inspectable');
   }
   const firstPrototype = prototype;
-  const visited = new Set([proc]);
+  const visited = new Set();
+  visited.add(proc);
   const inheritedFields = new Set();
   for (let depth = 0; prototype !== null; depth += 1) {
     if (depth >= STATUS_PROC_MAX_PROTOTYPE_DEPTH || visited.has(prototype)) {
       reject('prototype', 'chain must be finite and acyclic');
     }
     visited.add(prototype);
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(prototype, field);
@@ -332,7 +335,7 @@ function snapshotStatusProcConfig(procConfig) {
     // Engine resolution. Reuse the immutable record so private validation
     // metadata (including malformed Stun/Oathshield field markers) survives.
     if (STATUS_PROC_RECORD_SNAPSHOTS.has(proc)) {
-      snapshots.push(proc);
+      snapshots[snapshots.length] = proc;
       continue;
     }
     // Capture each relevant own descriptor once. Reflection exceptions are
@@ -354,7 +357,9 @@ function snapshotStatusProcConfig(procConfig) {
       ownDescriptors.set(field, descriptor);
       return descriptor;
     };
-    for (const field of STATUS_PROC_HEADER_FIELDS) readOwnDescriptor(field);
+    for (let headerIndex = 0; headerIndex < STATUS_PROC_HEADER_FIELDS.length; headerIndex += 1) {
+      readOwnDescriptor(STATUS_PROC_HEADER_FIELDS[headerIndex]);
+    }
     const effectDescriptor = ownDescriptors.get('effect');
     if (effectDescriptor && !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')) {
       const error = new TypeError('procConfig[' + index + '].effect must be an own data property');
@@ -378,10 +383,20 @@ function snapshotStatusProcConfig(procConfig) {
     const payloadFields = typeof effect === 'string'
       && Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, effect)
       ? STATUS_PROC_PAYLOAD_FIELDS[effect] : [];
-    for (const field of payloadFields) {
+    for (let payloadIndex = 0; payloadIndex < payloadFields.length; payloadIndex += 1) {
+      const field = payloadFields[payloadIndex];
       if (!ownDescriptors.has(field)) readOwnDescriptor(field);
     }
-    const fields = [...STATUS_PROC_HEADER_FIELDS, ...payloadFields];
+    const fields = new Array(STATUS_PROC_HEADER_FIELDS.length + payloadFields.length);
+    let fieldsCount = 0;
+    for (let headerIndex = 0; headerIndex < STATUS_PROC_HEADER_FIELDS.length; headerIndex += 1) {
+      fields[fieldsCount] = STATUS_PROC_HEADER_FIELDS[headerIndex];
+      fieldsCount += 1;
+    }
+    for (let payloadIndex = 0; payloadIndex < payloadFields.length; payloadIndex += 1) {
+      fields[fieldsCount] = payloadFields[payloadIndex];
+      fieldsCount += 1;
+    }
     // Inspect one bounded prototype snapshot for all relevant fields. Reusing
     // this result prevents repeated Proxy getPrototypeOf/descriptor traps from
     // presenting inconsistent inheritance between the discriminator/payload.
@@ -408,7 +423,8 @@ function snapshotStatusProcConfig(procConfig) {
 
     const snapshot = Object.create(null);
     const invalidStunFields = [];
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fieldsCount; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       const descriptor = ownDescriptors.get(field) ?? null;
       const manaShieldOperand = effect === 'mana_shield'
         && STATUS_PROC_PAYLOAD_FIELDS.mana_shield.includes(field);
@@ -419,7 +435,7 @@ function snapshotStatusProcConfig(procConfig) {
           if (stunOperand) {
             // Preserve the dedicated Stun/Oathshield validation code and
             // field ordering without retaining or reading inherited values.
-            invalidStunFields.push(field);
+            invalidStunFields[invalidStunFields.length] = field;
             continue;
           }
           if (manaShieldOperand) {
@@ -442,7 +458,7 @@ function snapshotStatusProcConfig(procConfig) {
       }
       if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
         if (stunOperand) {
-          invalidStunFields.push(field);
+          invalidStunFields[invalidStunFields.length] = field;
           continue;
         }
         if (manaShieldOperand) {
@@ -630,7 +646,11 @@ function snapshotSkillRiders(value) {
     throw error;
   }
   const snapshot = Object.create(null);
-  for (const [field, expectedType] of Object.entries(SKILL_RIDER_FIELD_TYPES)) {
+  const skillRiderFieldEntries = Object.entries(SKILL_RIDER_FIELD_TYPES);
+  for (let entryIndex = 0; entryIndex < skillRiderFieldEntries.length; entryIndex += 1) {
+    const entry = skillRiderFieldEntries[entryIndex];
+    const field = entry[0];
+    const expectedType = entry[1];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -749,7 +769,8 @@ function snapshotAttackModifiers(modifiers) {
   // unchanged; records and functions retain their own descriptor semantics.
   const source = Object(modifiers);
   const snapshot = Object.create(null);
-  for (const field of ATTACK_MODIFIER_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < ATTACK_MODIFIER_FIELDS.length; fieldIndex += 1) {
+    const field = ATTACK_MODIFIER_FIELDS[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(source, field);
@@ -788,22 +809,30 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
   'sourceFieldStates'
 ]);
 
-const ATTACKER_FORMULA_FIELDS = Object.freeze([
-  ...ATTACKER_PROBE_FIELDS,
-  'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
-  'petAttackContribution', 'defenseCore', 'defenseEquipment',
-  'petDefenseContribution', 'petDefenseRaw',
-  // armorPenBuff and backStabPenetration are inherited from ATTACKER_PROBE_FIELDS.
-  'critChance', 'critMultiplier', 'outgoingMultiplier',
-  'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
-  'poisonTurns', 'poisoned', 'burnTurns',
-  'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
-  'effects', 'targetMarks',
-  'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
-  'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
-  'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
-  'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
-]);
+const ATTACKER_FORMULA_FIELDS = Object.freeze((() => {
+  const fields = [];
+  for (let index = 0; index < ATTACKER_PROBE_FIELDS.length; index += 1) {
+    fields[fields.length] = ATTACKER_PROBE_FIELDS[index];
+  }
+  const additionalFields = [
+    'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
+    'petAttackContribution', 'defenseCore', 'defenseEquipment',
+    'petDefenseContribution', 'petDefenseRaw',
+    'critChance', 'critMultiplier', 'outgoingMultiplier',
+    'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
+    'poisonTurns', 'poisoned', 'burnTurns',
+    'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
+    'effects', 'targetMarks',
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+    'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+    'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+  ];
+  for (let index = 0; index < additionalFields.length; index += 1) {
+    fields[fields.length] = additionalFields[index];
+  }
+  return fields;
+})());
 
 function attackCombatantSnapshotFailure(field, reason, unitId = null) {
   const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
@@ -846,7 +875,8 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
       continue;
     }
     const detached = Object.create(null);
-    for (const name of effectFields) {
+      for (let fieldIndex = 0; fieldIndex < effectFields.length; fieldIndex += 1) {
+      const name = effectFields[fieldIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(row, name);
@@ -869,7 +899,9 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
 function snapshotAttackResourceSourceStates(value, unitId = null) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
   const snapshot = Object.create(null);
-  for (const field of ['advanced_resource', 'advanced_resource_max']) {
+  const resourceSourceFields = ['advanced_resource', 'advanced_resource_max'];
+  for (let fieldIndex = 0; fieldIndex < resourceSourceFields.length; fieldIndex += 1) {
+    const field = resourceSourceFields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -893,7 +925,8 @@ function snapshotAttackCombatantFields(unit, fields) {
   }
   const snapshot = Object.create(null);
   let unitId = null;
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(unit, field);
@@ -936,7 +969,9 @@ function cloneCombatantSnapshot(value) {
     }
     const safe = {};
     safeCopies.set(unit, safe);
-    for (const key of Reflect.ownKeys(unit)) {
+    const ownKeys = Reflect.ownKeys(unit);
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(unit, key);
@@ -1059,7 +1094,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     return descriptor.value;
   };
-  for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
+  const oathshieldProcRows = Array.isArray(procConfig) ? procConfig : [];
+  for (let procIndex = 0; procIndex < oathshieldProcRows.length; procIndex += 1) {
+    const proc = oathshieldProcRows[procIndex];
     if (!proc || typeof proc !== 'object' || proc.effect !== 'stun') continue;
     const invalidStunFields = STATUS_PROC_INVALID_FIELDS.get(proc) || [];
     const durationDescriptor = Object.getOwnPropertyDescriptor(proc, 'duration');
@@ -1207,7 +1244,59 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     error.code = 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED';
     throw error;
   }
-  const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
+  // This attack path can run during same-realm userscript reinjection after
+  // page code has replaced Array.prototype[Symbol.iterator]. Keep roster
+  // construction and subsequent traversal indexed.
+  const allCombatants = [];
+  const appendUniqueCombatant = unit => {
+    for (let index = 0; index < allCombatants.length; index += 1) {
+      const prior = allCombatants[index];
+      if (prior === unit || (prior !== prior && unit !== unit)) return;
+    }
+    allCombatants[allCombatants.length] = unit;
+  };
+  if (Array.isArray(combatants)) {
+    for (let combatantIndex = 0; combatantIndex < combatants.length; combatantIndex += 1) {
+      appendUniqueCombatant(combatants[combatantIndex]);
+    }
+    appendUniqueCombatant(attacker);
+    appendUniqueCombatant(defender);
+  } else {
+    allCombatants[0] = attacker;
+    allCombatants[1] = defender;
+  }
+  const countDistinctIndexed = values => {
+    const distinct = new Array(values.length);
+    let distinctCount = 0;
+    for (let valueIndex = 0; valueIndex < values.length; valueIndex += 1) {
+      const value = values[valueIndex];
+      let found = false;
+      for (let distinctIndex = 0; distinctIndex < distinctCount; distinctIndex += 1) {
+        if (distinct[distinctIndex] === value
+            || (distinct[distinctIndex] !== distinct[distinctIndex] && value !== value)) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) { distinct[distinctCount] = value; distinctCount += 1; }
+    }
+    return distinctCount;
+  };
+  const summarizeFiveBySide = roster => {
+    const counts = Object.create(null);
+    let size = 0;
+    for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+      const side = String(roster[rosterIndex]?.side);
+      if (!Object.prototype.hasOwnProperty.call(counts, side)) size += 1;
+      counts[side] = (counts[side] || 0) + 1;
+    }
+    const keys = Object.keys(counts);
+    let allFive = keys.length === 2;
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      if (counts[keys[keyIndex]] !== 5) allFive = false;
+    }
+    return { size, allFive };
+  };
   const hasMirrorAegisCounterOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'mirrorAegisCounter');
   const mirrorAegisCounterOutcome = hasMirrorAegisCounterOutcome
     ? riderOutcomes.mirrorAegisCounter : null;
@@ -1272,14 +1361,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const healIds = Array.isArray(healRows) ? healRows.map(row => String(row?.recipientId ?? '')) : [];
     const rosterShapeValid = Array.isArray(combatants) && allCombatants.length === combatants.length
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(allCombatants.map(unit => String(unit.id))).size === allCombatants.length
-      && new Set(allCombatants.map(unit => String(unit.side))).size === 2
+      && countDistinctIndexed(allCombatants.map(unit => String(unit.id))) === allCombatants.length
+      && countDistinctIndexed(allCombatants.map(unit => String(unit.side))) === 2
       && String(attackerRead.side) !== String(defender.side)
       && (allCombatants.length === 2
         || (allCombatants.length === 10
           && ['ally', 'enemy'].every(side => allCombatants.filter(unit => String(unit.side) === side).length === 5)));
     const healRowsValid = Array.isArray(healRows) && healRows.length <= 5
-      && new Set(healIds).size === healIds.length
+      && countDistinctIndexed(healIds) === healIds.length
       && healRows.every(row => row && typeof row === 'object' && !Array.isArray(row)
         && Object.keys(row).sort().join('|') === 'appliedAmount|recipientId'
         && typeof row.recipientId === 'string' && row.recipientId.trim().length > 0
@@ -1297,10 +1386,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const cleanseRecipients = typeof cleanse?.recipientId === 'string'
         ? allCombatants.filter(unit => String(unit.id) === cleanse.recipientId) : [];
       cleanseRecipient = cleanseRecipients.length === 1 ? cleanseRecipients[0] : null;
-      const sideCounts = new Map();
-      for (const unit of allCombatants) sideCounts.set(String(unit.side), (sideCounts.get(String(unit.side)) || 0) + 1);
-      const fullFiveRoster = allCombatants.length === 10 && sideCounts.size === 2
-        && [...sideCounts.values()].every(count => count === 5);
+      const sideSummary = summarizeFiveBySide(allCombatants);
+      const fullFiveRoster = allCombatants.length === 10 && sideSummary.size === 2
+        && sideSummary.allFive;
       cleanseValid = cleanseKeys.join('|') === 'effectName|recipientId'
         && typeof cleanse.recipientId === 'string' && !!cleanse.recipientId.trim()
         && ['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(cleanse.effectName)
@@ -1355,12 +1443,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const outcomeKeys = blessedRecoveryCleanse && typeof blessedRecoveryCleanse === 'object' && !Array.isArray(blessedRecoveryCleanse)
       ? Object.keys(blessedRecoveryCleanse).sort() : [];
     const rosterIds = allCombatants.map(unit => String(unit?.id));
-    const sideCounts = new Map();
-    for (const unit of allCombatants) sideCounts.set(String(unit?.side), (sideCounts.get(String(unit?.side)) || 0) + 1);
+    const sideSummary = summarizeFiveBySide(allCombatants);
     const fullFiveRoster = Array.isArray(combatants) && combatants.length === 10 && allCombatants.length === 10
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(rosterIds).size === 10 && sideCounts.size === 2
-      && [...sideCounts.values()].every(count => count === 5)
+      && countDistinctIndexed(rosterIds) === 10 && sideSummary.size === 2
+      && sideSummary.allFive
       && String(attackerRead.side) !== String(defender.side);
     const recipientId = blessedRecoveryCleanse?.recipientId;
     const recipients = typeof recipientId === 'string'
@@ -1395,15 +1482,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       ? heavenMercyOutcome.recipientHeals : [];
     const rosterShapeValid = Array.isArray(combatants) && allCombatants.length === combatants.length
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(allCombatants.map(unit => String(unit.id))).size === allCombatants.length
-      && new Set(allCombatants.map(unit => String(unit.side))).size === 2
+      && countDistinctIndexed(allCombatants.map(unit => String(unit.id))) === allCombatants.length
+      && countDistinctIndexed(allCombatants.map(unit => String(unit.side))) === 2
       && String(attackerRead.side) !== String(defender.side)
       && (allCombatants.length === 2
         || (allCombatants.length === 10
           && ['ally', 'enemy'].every(side => allCombatants.filter(unit => String(unit.side) === side).length === 5)));
     const recipientIds = recipientRows.map(row => String(row?.recipientId ?? ''));
     const recipientRowsValid = recipientRows.length <= 5
-      && new Set(recipientIds).size === recipientIds.length
+      && countDistinctIndexed(recipientIds) === recipientIds.length
       && recipientRows.every(row => row && typeof row === 'object' && !Array.isArray(row)
         && Object.keys(row).sort().join('|') === 'appliedAmount|recipientId'
         && typeof row.recipientId === 'string' && row.recipientId.trim().length > 0
@@ -1470,15 +1557,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const ids = allCombatants.map(unit => String(unit?.id));
     const exactSoloRoster = Array.isArray(combatants) && combatants.length === 2 && allCombatants.length === 2
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(ids).size === 2 && new Set(allCombatants.map(unit => String(unit?.side))).size === 2
+      && countDistinctIndexed(ids) === 2 && countDistinctIndexed(allCombatants.map(unit => String(unit?.side))) === 2
       && String(attackerRead.side) !== String(defender.side);
     const rosterIds = Array.isArray(combatants) ? combatants.map(unit => String(unit?.id)) : [];
-    const sideCounts = new Map();
-    for (const unit of allCombatants) sideCounts.set(String(unit.side), (sideCounts.get(String(unit.side)) || 0) + 1);
+    const sideSummary = summarizeFiveBySide(allCombatants);
     const exactFiveRoster = Array.isArray(combatants) && combatants.length === 10 && allCombatants.length === 10
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(ids).size === 10 && new Set(rosterIds).size === 10
-      && sideCounts.size === 2 && [...sideCounts.values()].every(count => count === 5)
+      && countDistinctIndexed(ids) === 10 && countDistinctIndexed(rosterIds) === 10
+      && sideSummary.size === 2 && sideSummary.allFive
       && String(attackerRead.side) !== String(defender.side);
     const isSoloOutcome = keys.length === 1 && keys[0] === 'recipientId'
       && String(divineBarrierShield?.recipientId) === String(attackerRead.id);
@@ -1495,11 +1581,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     divineBarrierTeamOutcome = isTeamOutcome;
     if (divineBarrierTeamOutcome) {
       const recipientIds = divineBarrierShield.recipientIds.map(id => String(id));
-      if (recipientIds.some(id => !id || id === 'undefined') || new Set(recipientIds).size !== recipientIds.length) {
+      if (recipientIds.some(id => !id || id === 'undefined') || countDistinctIndexed(recipientIds) !== recipientIds.length) {
         const error = new Error('Divine Barrier recipientIds must be unique, nonempty combatant IDs');
         error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
       }
-      const byId = new Map(allCombatants.map(unit => [String(unit.id), unit]));
+      const byId = new Map();
+      for (let combatantIndex = 0; combatantIndex < allCombatants.length; combatantIndex += 1) {
+        const unit = allCombatants[combatantIndex];
+        byId.set(String(unit.id), unit);
+      }
       divineBarrierRecipients = recipientIds.map(id => byId.get(id));
       if (divineBarrierRecipients.some(unit => !unit || String(unit.side) !== String(attackerRead.side)
           || unit.alive !== true || !(unit.hp > 0) || !Number.isFinite(unit.hp))) {
@@ -1509,12 +1599,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     } else {
       divineBarrierRecipients = [attacker];
     }
-    for (const recipient of divineBarrierRecipients) assertDivineBarrierGrantReady(recipient);
+    for (let recipientIndex = 0; recipientIndex < divineBarrierRecipients.length; recipientIndex += 1) {
+      assertDivineBarrierGrantReady(divineBarrierRecipients[recipientIndex]);
+    }
     if (!Number.isFinite(attackerRead.hp) || !(attackerRead.hp > 0) || attackerRead.alive !== true) {
       const error = new Error('Divine Barrier caster must be alive with explicit HP');
       error.code = 'STRATEGY_DIVINE_BARRIER_OUTCOME_UNRESOLVED'; throw error;
     }
-    const recipientIds = new Set(divineBarrierRecipients.map(unit => String(unit.id)));
+    const recipientIds = new Set();
+    for (let recipientIndex = 0; recipientIndex < divineBarrierRecipients.length; recipientIndex += 1) {
+      recipientIds.add(String(divineBarrierRecipients[recipientIndex].id));
+    }
     divineBarrierRecipientIds = recipientIds;
     const mayAddCompetingShield = (procConfig || []).some(proc => proc
       && proc.effect === 'mana_shield' && proc.recipient === 'attacker'
@@ -1525,10 +1620,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.code = 'STRATEGY_DIVINE_BARRIER_SHIELD_OVERLAP_UNRESOLVED'; throw error;
     }
   }
-  for (const [outcomeName, outcome, skillRequired, expectedCode] of [
+  const shieldOutcomeSpecs = [
     ['radiantGuardShield', radiantGuardShield, 'Radiant Guard', 'STRATEGY_RADIANT_GUARD_SHIELD_OUTCOME_UNRESOLVED'],
     ['sacredOathShield', sacredOathShield, null, 'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED']
-  ]) {
+  ];
+  for (let outcomeIndex = 0; outcomeIndex < shieldOutcomeSpecs.length; outcomeIndex += 1) {
+    const spec = shieldOutcomeSpecs[outcomeIndex];
+    const outcomeName = spec[0];
+    const outcome = spec[1];
+    const skillRequired = spec[2];
+    const expectedCode = spec[3];
     if (outcome == null) continue;
     const keys = outcome && typeof outcome === 'object' && !Array.isArray(outcome)
       ? Object.keys(outcome).sort() : [];
@@ -1558,11 +1659,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     const recipientIds = aegisProtection.recipientIds.map(id => String(id));
     if (recipientIds.some(id => !id || id === 'undefined' || id === String(attackerRead.id))
-        || new Set(recipientIds).size !== recipientIds.length) {
+        || countDistinctIndexed(recipientIds) !== recipientIds.length) {
       const error = new Error('Aegis recipientIds must be unique, nonempty IDs and cannot include the protector');
       error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'; throw error;
     }
-    const rosterById = new Map(allCombatants.map(unit => [String(unit.id), unit]));
+    const rosterById = new Map();
+    for (let combatantIndex = 0; combatantIndex < allCombatants.length; combatantIndex += 1) {
+      const unit = allCombatants[combatantIndex];
+      rosterById.set(String(unit.id), unit);
+    }
     aegisRecipients = recipientIds.map(id => rosterById.get(id));
     if (aegisRecipients.some(unit => !unit || String(unit.side) !== String(attackerRead.side)
         || unit.alive !== true || !(Number(unit.hp) > 0))) {
@@ -1778,7 +1883,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // fork label and probability as the later proc consumer; no parent-stream
   // draw is added, and the exact cached result is reused below.
   const stunProcTriggerOutcomes = new Map();
-  for (const proc of procConfig) {
+  for (let procIndex = 0; procIndex < procConfig.length; procIndex += 1) {
+    const proc = procConfig[procIndex];
     if (!stunProcInputs.has(proc) || stunProcTriggerOutcomes.has(proc)) continue;
     stunProcTriggerOutcomes.set(proc,
       trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name));
@@ -2083,7 +2189,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const previewCombatants = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
     : cloneCombatantSnapshot(allCombatants);
-  const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
+  const previewIndexById = new Map();
+  for (let previewIndex = 0; previewIndex < previewCombatants.length; previewIndex += 1) {
+    previewIndexById.set(String(previewCombatants[previewIndex].id), previewIndex);
+  }
   const replacePreviewUnit = (unit, replacement) => {
     const index = previewIndexById.get(String(unit.id));
     if (index !== undefined) previewCombatants[index] = replacement;
@@ -2093,7 +2202,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (incomingAegis?.protector && previewProtector) {
     replacePreviewUnit(incomingAegis.protector, previewProtector);
   }
-  const previewById = new Map(previewCombatants.map(unit => [String(unit.id), unit]));
+  const previewById = new Map();
+  for (let previewIndex = 0; previewIndex < previewCombatants.length; previewIndex += 1) {
+    const unit = previewCombatants[previewIndex];
+    previewById.set(String(unit.id), unit);
+  }
   if (riders.hpCostRate && previewAttackerAfterExchange.maxHP > 0) {
     const beforeCost = Number(previewAttackerAfterExchange.hp || 0);
     const afterCost = Math.max(1, beforeCost
@@ -2213,7 +2326,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const recipient = previewById.get(String(cleanse.recipientId));
       applyBlessedRecoveryCleanseOutcome(previewAttackerAfterExchange, recipient, cleanse.effectName);
     }
-    for (const row of blessedRecoveryOutcome.recipientHeals) {
+    for (let healIndex = 0; healIndex < blessedRecoveryOutcome.recipientHeals.length; healIndex += 1) {
+      const row = blessedRecoveryOutcome.recipientHeals[healIndex];
       const recipient = previewById.get(String(row.recipientId));
       if (recipient === defender) applyLoggedHeal(previewDefender, {
         healed: row.appliedAmount,
@@ -2310,16 +2424,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const attackerSurvivesPreProc = previewAttackerAfterExchange.alive === true;
 
   const effectiveStunOathshieldProcs = new Set();
-  for (const [proc, input] of stunProcInputs) {
+  stunProcInputs.forEach((input, proc) => {
     // Validate the Stun destination only when the event is known to have
     // triggered, was not evaded and its target survives the exchange. This
     // prevents partial live commits without turning a missing/false trigger
     // into a zero-effect or action-wide failure.
-    if (stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
+    if (stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) return;
     const targetsAttacker = proc.recipient === 'attacker';
     const procTargetAlive = targetsAttacker
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
-    if (!procTargetAlive) continue;
+    if (!procTargetAlive) return;
     const stunCounter = targetsAttacker ? inspectStunCounter(attacker) : defenderStunCounter;
     if (!stunCounter.valid || !stunCounter.writable) {
       const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
@@ -2329,15 +2443,21 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.unitRole = targetsAttacker ? 'attacker' : 'defender';
       throw error;
     }
-    if (input.oathshieldRate == null || input.recipientId == null) continue;
+    if (input.oathshieldRate == null || input.recipientId == null) return;
     const recipient = previewById.get(input.recipientId);
     if (recipient && recipient.side === attackerRead.side) {
       effectiveStunOathshieldProcs.add(proc);
     }
-  }
+  });
+  let hasCompetingEffectiveOathshieldRecipient = false;
+  effectiveStunOathshieldProcs.forEach(proc => {
+    if (divineBarrierRecipientIds
+        && divineBarrierRecipientIds.has(stunProcInputs.get(proc)?.recipientId)) {
+      hasCompetingEffectiveOathshieldRecipient = true;
+    }
+  });
   if (divineBarrierRecipientIds && !divineBarrierTeamOutcome
-      && [...effectiveStunOathshieldProcs].some(proc =>
-        divineBarrierRecipientIds.has(stunProcInputs.get(proc)?.recipientId))) {
+      && hasCompetingEffectiveOathshieldRecipient) {
     const error = new Error('Divine Barrier cannot be combined with a same-exchange proc inventory that could alter a named recipient or its shield state');
     error.code = 'STRATEGY_DIVINE_BARRIER_SHIELD_OVERLAP_UNRESOLVED';
     throw error;
@@ -2471,22 +2591,23 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       healed: heavenMercyOutcome.casterHealApplied,
       source: 'Heaven Mercy caster heal preflight'
     });
-    for (const row of heavenMercyOutcome.recipientHeals) {
+    for (let healIndex = 0; healIndex < heavenMercyOutcome.recipientHeals.length; healIndex += 1) {
+      const row = heavenMercyOutcome.recipientHeals[healIndex];
       applyLoggedHeal(previewById.get(String(row.recipientId)), {
         healed: row.appliedAmount,
         source: 'Heaven Mercy team heal preflight'
       });
     }
   }
-  for (const proc of effectiveStunOathshieldProcs) {
+  effectiveStunOathshieldProcs.forEach(proc => {
     const input = stunProcInputs.get(proc);
     const recipient = previewById.get(input.recipientId);
-    if (!recipient || recipient.side !== attackerRead.side) continue;
+    if (!recipient || recipient.side !== attackerRead.side) return;
     oathshieldOnStun(previewAttackerAfterExchange, recipient, input.oathshieldRate, 3, {
       balanceProfile: input.balanceProfile,
       maxLevel: input.maxLevel
     });
-  }
+  });
 
   if (riders.hpCostRate && attackerRead.maxHP > 0) {
     const before = Number(attackerRead.hp || 0); const after = Math.max(1, before - attackerRead.maxHP * riders.hpCostRate);
@@ -2613,7 +2734,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const applied = applyBlessedRecoveryCleanseOutcome(attacker, recipient, cleanse.effectName);
       riderEvents.push({ ...applied, effect: 'blessed_recovery_cleanse', timing: 'post_exchange' });
     }
-    for (const row of blessedRecoveryOutcome.recipientHeals) {
+    for (let healIndex = 0; healIndex < blessedRecoveryOutcome.recipientHeals.length; healIndex += 1) {
+      const row = blessedRecoveryOutcome.recipientHeals[healIndex];
       const recipient = allCombatants.find(unit => String(unit.id) === String(row.recipientId));
       const applied = applyLoggedHeal(recipient, {
         healed: row.appliedAmount,
@@ -2679,7 +2801,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         fullRunicEnergyConsumed: resourcePreview?.consumedBeforeGain === true,
         connectedHit: targetEvent.dealt > 0 || targetEvent.blocked > 0
       });
-      const [runicComponent, skillComponent] = coGrant.bundle.components;
+      const runicComponent = coGrant.bundle.components[0];
+      const skillComponent = coGrant.bundle.components[1];
       riderEvents.push({ effect: 'runic_momentum_shield', targetId: attacker.id,
         shieldAdded: runicComponent.granted, componentRate: runicComponent.rate,
         bundleTotal: coGrant.shieldAdded, sourceBundle: coGrant.bundle.kind });
@@ -2718,11 +2841,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   if (splashRateDescriptor && !evaded && targetCritDamage > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
-    riderEvents.push(...fireballSplash(targetCritDamage, secondary, configuredSplashRate));
+    const splashEvents = fireballSplash(targetCritDamage, secondary, configuredSplashRate);
+    for (let eventIndex = 0; eventIndex < splashEvents.length; eventIndex += 1) {
+      riderEvents[riderEvents.length] = splashEvents[eventIndex];
+    }
   }
   if (riders.splashSkillDamageMultiplier && !evaded && damage.stages.afterSkill > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
-    for (const u of secondary) {
+    for (let secondaryIndex = 0; secondaryIndex < secondary.length; secondaryIndex += 1) {
+      const u = secondary[secondaryIndex];
       // Capture rule: stun alone is not an Astral splash debuff. Count explicit
       // debuff state, poison/bleed/burn, vulnerability and negative live modifiers.
       const liveMods = u.effects || [];
@@ -2743,10 +2870,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
   }
   if (riders.poisonAllEnemiesTurns) {
-    for (const u of allCombatants.filter(x => x.side !== attacker.side && x.alive)) { addPoison(u, riders.poisonAllEnemiesTurns); riderEvents.push({ effect: 'poison_bloom', targetId: u.id, turns: u.poisonTurns }); }
+    const poisonTargets = allCombatants.filter(x => x.side !== attacker.side && x.alive);
+    for (let targetIndex = 0; targetIndex < poisonTargets.length; targetIndex += 1) {
+      const u = poisonTargets[targetIndex];
+      addPoison(u, riders.poisonAllEnemiesTurns);
+      riderEvents.push({ effect: 'poison_bloom', targetId: u.id, turns: u.poisonTurns });
+    }
   }
   if (riders.rainRate) {
-    for (const u of allCombatants.filter(x => x.side !== attacker.side && x.alive)) {
+    const rainTargets = allCombatants.filter(x => x.side !== attacker.side && x.alive);
+    for (let targetIndex = 0; targetIndex < rainTargets.length; targetIndex += 1) {
+      const u = rainTargets[targetIndex];
       const rain = addRain(attacker, u, damage.stages.preCritTarget * riders.rainRate, { turns: riders.rainOwnerTurns || 2,
         poisonedMultiplier: riders.poisonedTargetRainMultiplier || 1.5, applyImmediately: true });
       riderEvents.push({ effect: 'black_sky_rain', targetId: u.id, ...rain });
@@ -2765,9 +2899,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (aegisProtectionBatchPlan && attacker.alive === true) {
     // advanceApplierAction() consumes the protector's prior Aegis link first.
     // Rebuild from that post-clock state, retaining the early destination check.
-    riderEvents.push(...aegisProtectionBatchPlan.reprepare().commit());
+    const aegisEvents = aegisProtectionBatchPlan.reprepare().commit();
+    for (let eventIndex = 0; eventIndex < aegisEvents.length; eventIndex += 1) {
+      riderEvents[riderEvents.length] = aegisEvents[eventIndex];
+    }
   }
-  for (const u of allCombatants) if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
+  for (let combatantIndex = 0; combatantIndex < allCombatants.length; combatantIndex += 1) {
+    const u = allCombatants[combatantIndex];
+    if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
+  }
   const applyNextActionEffect = (unit, key, multiplier, turns, source = sk.name) => applyTimedModifier(unit, key, multiplier, turns, source, attacker.id);
   switch (sk.name) {
     case 'Taunt': {
@@ -2829,12 +2969,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         if (divineBarrierTeamOutcome) {
           const applied = applyDivineBarrierShieldToRecipients(divineBarrierRecipients, targetEvent.dealt,
             { applier: attacker, minimumOne: true, zeroDamageBlocked: divineBarrierZeroDamageBlocked });
-          for (const grant of applied.recipients) riderEvents.push({
+          for (let grantIndex = 0; grantIndex < applied.recipients.length; grantIndex += 1) {
+            const grant = applied.recipients[grantIndex];
+            riderEvents.push({
             effect: 'divine_barrier_shield_grant', recipientId: grant.recipientId,
             applierId: attacker.id, amount: applied.shieldAdded, rate: applied.rate,
             base: targetEvent.dealt, minimumOne: true,
             expiryClock: grant.layer.expiryClock, layer: { ...grant.layer }
           });
+          }
         } else {
           const applied = applyDivineBarrierShield(attacker, targetEvent.dealt, { applierId: attacker.id });
           riderEvents.push({ effect: 'divine_barrier_shield_grant', recipientId: attacker.id,
@@ -2855,7 +2998,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       source: 'Heaven Mercy caster heal'
     });
     riderEvents.push({ effect: 'heaven_mercy_caster_heal', recipientId: String(attacker.id), ...casterHeal });
-    for (const row of heavenMercyOutcome.recipientHeals) {
+    for (let healIndex = 0; healIndex < heavenMercyOutcome.recipientHeals.length; healIndex += 1) {
+      const row = heavenMercyOutcome.recipientHeals[healIndex];
       const recipient = allCombatants.find(unit => String(unit.id) === String(row.recipientId));
       const teamHeal = applyLoggedHeal(recipient, {
         healed: row.appliedAmount,
@@ -2876,7 +3020,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Only caller-supplied, observed unit-specific proc parameters are sampled.
   // Unregistered effects are not given a default chance.
   const procs = [];
-  for (const proc of procConfig) {
+  for (let procIndex = 0; procIndex < procConfig.length; procIndex += 1) {
+    const proc = procConfig[procIndex];
     const nonSampledReason = Object.prototype.hasOwnProperty.call(NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS, proc.effect)
       ? NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS[proc.effect] : null;
     // Only effects with a maintained trigger/consumer contract may sample.
@@ -3035,6 +3180,28 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     thresholdReached: evasionResolved ? chaosMarksAfter >= 9 : null,
     resolvesAt: 'next_owner_turn_start'
   };
+  // The Engine can be invoked after page code has left the shared Array
+  // iterator poisoned. Assemble uncertainty rows by indexed reads rather
+  // than array spread/filter/map iteration.
+  const uncertainty = [];
+  const appendUncertainty = outcome => {
+    if (outcome.status === 'unknown_probability'
+        || outcome.status === 'unsupported_proc_effect') {
+      uncertainty[uncertainty.length] = outcome.status === 'unsupported_proc_effect'
+        ? (outcome.effect || 'unknown_effect') + ':unsupported_proc_effect'
+        : (outcome.label || outcome.name);
+    }
+  };
+  appendUncertainty(crit);
+  appendUncertainty(retaliationCrit);
+  appendUncertainty(evade);
+  for (let procIndex = 0; procIndex < procs.length; procIndex += 1) {
+    appendUncertainty(procs[procIndex]);
+  }
+  if (hasMirrorAegisCounterOutcome) {
+    uncertainty[uncertainty.length] =
+      'mirror_aegis_trigger_and_application_timing_are_simulator_assumptions';
+  }
   return {
     clash: { attackerScore: clashScore(attackerCurrent.attackCore, attackerCurrent.attackEquipment),
       defenderScore: clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment), attackerWins, defenseWins },
@@ -3051,15 +3218,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     procs, riderEvents, expiredSourceEffects, ragnarokHpCost, resourceEvent, chaosMarkTransition,
     skillRiders: { skillDamageBase: damage.stages.afterSkill, skillRiderMultiplier, markMultiplier, targetDebuffCount: debuffCount,
       spellbreakerCutBonusApplied: hasSpellbreakerCutOutcome ? spellbreakerCutOutcome.bonusApplied : null },
-    uncertainty: [
-      ...[crit, retaliationCrit, evade, ...procs]
-        .filter(x => x.status === 'unknown_probability' || x.status === 'unsupported_proc_effect')
-        .map(x => x.status === 'unsupported_proc_effect'
-          ? (x.effect || 'unknown_effect') + ':unsupported_proc_effect'
-          : (x.label || x.name)),
-      ...(hasMirrorAegisCounterOutcome
-        ? ['mirror_aegis_trigger_and_application_timing_are_simulator_assumptions'] : [])
-    ],
+    uncertainty,
     // Keep this separate from action-preview uncertainty: the immediate hit is
     // fully deterministic, while only the future dormant-link lifecycle is not.
     lifecycleUncertainty: aegisLifecycleUncertainty
@@ -3105,7 +3264,8 @@ function snapshotRiderOutcomeNode(value, state, depth) {
 
       const keys = Reflect.ownKeys(value);
       const items = new Map();
-      for (const key of keys) {
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
         if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
         state.stringUnits += key.length;
         if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
@@ -3137,7 +3297,8 @@ function snapshotRiderOutcomeNode(value, state, depth) {
     const keys = Reflect.ownKeys(value);
     if (keys.length > 32) rejectRiderOutcomeSnapshot();
     const copy = Object.create(null);
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
       state.stringUnits += key.length;
       if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();

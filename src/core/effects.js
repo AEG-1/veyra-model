@@ -49,13 +49,36 @@ const { clamp, jsRound, clashScore, exchangeBase } = __require("src/core/combat_
 const { trigger } = __require("src/core/random_triggers.js");
 const { inspectShieldLedger } = __require("src/core/shield_ledger.js");
 
+// Build fixed membership tables without passing page-realm arrays to Set's
+// iterable constructor. A page may leave Array.prototype[Symbol.iterator]
+// poisoned across userscript reinjection; indexed traversal keeps module
+// initialization and later outcome validation independent of that iterator.
+function createSetFromValues(...values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) {
+    result.add(values[index]);
+  }
+  return result;
+}
+
+// Snapshot array members with indexed reads rather than the iterable-array
+// constructor. Runtime Engine actions may still run while the page iterator is
+// poisoned after userscript reinjection.
+function createSetFromArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) {
+    result.add(values[index]);
+  }
+  return result;
+}
+
 function resolveCombatClass(unit) {
   return unit && (unit.advanced_class_name || unit.advancedClassName || unit.class || unit.role) || null;
 }
 
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
-const TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const TAUNT_SOURCES = createSetFromValues('Taunt', 'Rampage Howl', 'Observed');
 
 function assertEngineOwnedAegisParticipant(participant, label) {
   const reject = () => {
@@ -103,7 +126,8 @@ function cloneAegisEngineOwnedCombatants(value) {
     !participant || typeof participant !== 'object' || Array.isArray(participant))) {
     throw new TypeError('Aegis Engine snapshot must contain combatant records');
   }
-  for (const participant of participants) {
+  for (let participantIndex = 0; participantIndex < participants.length; participantIndex += 1) {
+    const participant = participants[participantIndex];
     // Detached Engine snapshots normalize an omitted ledger to an explicit
     // empty one before branding. This is safe because structuredClone above
     // created every participant record in this private graph.
@@ -163,7 +187,9 @@ function makeCombatant(options = {}) {
   // ledger as a data property before object destructuring/rest collection.
   // This avoids invoking a getter on the original options record.
   const safeOptions = Object.create(Object.getPrototypeOf(options));
-  for (const key of Reflect.ownKeys(options)) {
+  const optionKeys = Reflect.ownKeys(options);
+  for (let index = 0; index < optionKeys.length; index += 1) {
+    const key = optionKeys[index];
     if (key === 'aegisProtections') continue;
     const descriptor = Object.getOwnPropertyDescriptor(options, key);
     if (descriptor) Object.defineProperty(safeOptions, key, descriptor);
@@ -388,7 +414,7 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     } catch (_reflectionError) {
       reject(code, label + ' prototype chain could not be inspected');
     }
-    const visited = new Set([options]);
+    const visited = createSetFromValues(options);
     const maxPrototypeDepth = 64;
     let prototypeDepth = 0;
     while (prototype !== null) {
@@ -454,7 +480,10 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     ? sourceDescriptor.value : 'Aegis Intervention';
   const ignoreRecipientShield = recipientShieldFlag ? recipientShieldFlag.value : false;
 
-  for (const [label, unit] of [['recipient', recipient], ['protector', protector]]) {
+  const participants = [['recipient', recipient], ['protector', protector]];
+  for (let participantIndex = 0; participantIndex < participants.length; participantIndex += 1) {
+    const label = participants[participantIndex][0];
+    const unit = participants[participantIndex][1];
     assertRealCombatantTarget(unit, `Aegis Intervention ${label}`);
     if (!unit || typeof unit !== 'object' || unit.id == null || unit.side == null) {
       reject('STRATEGY_AEGIS_REDIRECT_PARTICIPANT_INVALID',
@@ -706,7 +735,7 @@ function cloneAegisProtectionLinks(ledger) {
 function createEngineOwnedAegisProtectionLedger(ledger) {
   if (ledger == null) return ledger;
   const owned = cloneAegisProtectionLinks(ledger);
-  for (const link of owned) Object.freeze(link);
+  for (let index = 0; index < owned.length; index += 1) Object.freeze(owned[index]);
   Object.freeze(owned);
   ENGINE_OWNED_AEGIS_LEDGERS.add(owned);
   return owned;
@@ -971,7 +1000,9 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
       // prior link after this batch's early authorization preflight. Preserve
       // the original destination descriptor contract, then rebuild the linked
       // ledger from the post-clock event state before the grant commit.
-      for (const row of staged) row.write.validateDestination();
+      for (let rowIndex = 0; rowIndex < staged.length; rowIndex += 1) {
+        staged[rowIndex].write.validateDestination();
+      }
       return prepareAegisProtectionBatch(
         staged.map(row => row.recipient),
         protector,
@@ -988,8 +1019,15 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
       // before the first write. A caller cannot mutate a later destination
       // between prepare and commit and turn a validated batch into a partial
       // cross-recipient update.
-      for (const row of staged) row.write.validate();
-      for (const row of staged) row.write();
+      for (let rowIndex = 0; rowIndex < staged.length; rowIndex += 1) {
+        staged[rowIndex].write.validate();
+      }
+      // Finish every destination preflight before the first mutation, then
+      // commit in the original recipient order without consuming the page
+      // realm's Array iterator.
+      for (let rowIndex = 0; rowIndex < staged.length; rowIndex += 1) {
+        staged[rowIndex].write();
+      }
       committed = true;
       return staged.map(row => ({ ...row.result }));
     }
@@ -1100,7 +1138,16 @@ function applyAegisProtection(recipient, protector, options = {}) {
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
-  const unitList = Array.from(units || []);
+  const unitList = [];
+  if (Array.isArray(units)) {
+    // The Engine's roster is an Array that may share a poisoned page realm.
+    // Copy by index rather than consuming Array.prototype[Symbol.iterator].
+    for (let index = 0; index < units.length; index += 1) unitList[index] = units[index];
+  } else if (units != null) {
+    // Preserve the standalone helper's existing non-Array iterable contract.
+    const iterableUnits = Array.from(units);
+    for (let index = 0; index < iterableUnits.length; index += 1) unitList[index] = iterableUnits[index];
+  }
   const protectorKey = (typeof protectorId === 'string'
       || (typeof protectorId === 'number' && Number.isFinite(protectorId))
       || typeof protectorId === 'bigint')
@@ -1118,7 +1165,8 @@ function advanceAegisProtectionAction(units, protectorId) {
   // Stage and preflight every recipient ledger before replacing any of them.
   // A read-only or malformed later recipient must not leave earlier clocks
   // decremented by a partially completed protector action.
-  for (const recipient of unitList) {
+  for (let recipientIndex = 0; recipientIndex < unitList.length; recipientIndex += 1) {
+    const recipient = unitList[recipientIndex];
     if (!recipient || typeof recipient !== 'object') continue;
     // Preflight destination writability before ledger ownership: this preserves
     // the stable state-invalid contract for read-only slots, while a writable
@@ -1136,7 +1184,8 @@ function advanceAegisProtectionAction(units, protectorId) {
     const sourceLinks = validateAegisProtectionState(recipient);
     const links = cloneAegisProtectionLinks(sourceLinks);
     let changed = false;
-    for (const link of links) {
+    for (let linkIndex = 0; linkIndex < links.length; linkIndex += 1) {
+      const link = links[linkIndex];
       if (link.actionsRemaining > 0 && String(link.protectorId) === protectorKey) {
         link.actionsRemaining -= 1;
         changed = true;
@@ -1156,8 +1205,10 @@ function advanceAegisProtectionAction(units, protectorId) {
     const retained = links.filter(link => link.actionsRemaining > 0);
     if (changed) pendingWrites.push(prepareAegisProtectionStateWrite(recipient, retained));
   }
-  for (const write of pendingWrites) write.validate();
-  for (const write of pendingWrites) write();
+  for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) {
+    pendingWrites[writeIndex].validate();
+  }
+  for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) pendingWrites[writeIndex]();
   return expired;
 }
 
@@ -2269,7 +2320,7 @@ function addFrostfire(target, totalDamage, turns = 2) {
     // authoritative even when imported legacy state contains duplicate active
     // records. Preserve inactive historical bookkeeping in its original order.
     const firstActiveIndex = activeIndexes[0];
-    const activeSet = new Set(activeIndexes);
+    const activeSet = createSetFromArray(activeIndexes);
     const next = [];
     for (let index = 0; index < effectRecords.length; index += 1) {
       if (index === firstActiveIndex) next.push(effect);
@@ -2393,7 +2444,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       const removed = active.map(effect => ({
         remainingDamage: effect.remainingDamage, turnsRemaining: effect.turnsRemaining
       }));
-      const activeSet = new Set(active);
+      const activeSet = createSetFromArray(active);
       recipient.frostfireEffects = recipient.frostfireEffects.filter(effect => !activeSet.has(effect));
       return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
         recipientId, effectName, removed, stateAfter: recipient.frostfireEffects.length };
@@ -2939,9 +2990,9 @@ const WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS = Object.freeze([
   'miracleThreadUsed',
   'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
 ]);
-const WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS = new Set([
+const WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS = createSetFromValues(
   'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
-]);
+);
 
 function snapshotWitchHuntDamagePreconditions(target) {
   return WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS.map(field => {
@@ -3473,7 +3524,7 @@ function kaelanHealRetaliation(target, options = {}) {
       } catch (_reflectionError) {
         return { valid: false };
       }
-      const seen = new Set([options]);
+      const seen = createSetFromValues(options);
       const maxPrototypeDepth = 64;
       let depth = 0;
       let inherited = false;
@@ -3521,9 +3572,10 @@ function kaelanHealRetaliation(target, options = {}) {
   const inputs = Object.values(operands);
   if (inputs.some(input => !input.valid)) return unknown();
 
-  const {
-    retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
-  } = Object.fromEntries(Object.entries(operands).map(([key, input]) => [key, input.value]));
+  const retaliationBase = operands.retaliationBase.value;
+  const retaliationRate = operands.retaliationRate.value;
+  const globalDamageMultiplier = operands.globalDamageMultiplier.value;
+  const targetDamageTakenMultiplier = operands.targetDamageTakenMultiplier.value;
   const numericInputs = [
     retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
   ];
@@ -4407,7 +4459,7 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   const snapshots = recipientStates.map(state => state.sourceSnapshot);
   const recipientIds = snapshots.map(snapshot => normalizeShieldGrantIdentity(snapshot.id, 'id'));
   const applierId = normalizeShieldGrantIdentity(applierSnapshot.id, 'applierId');
-  if (recipientIds.some(id => !id || id === 'undefined') || new Set(recipientIds).size !== recipients.length) {
+  if (recipientIds.some(id => !id || id === 'undefined') || createSetFromArray(recipientIds).size !== recipients.length) {
     const error = new Error('Divine Barrier recipient set must contain unique, identified combatants');
     error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
   }
@@ -5097,7 +5149,8 @@ function assertShieldDamageResolvable(unit) {
     error.shieldSources = active.map(layer => ({ key: layer.key, remaining: layer.remaining }));
     error.aggregateShield = ledger.aggregate;
     // Preserve the historical diagnostic fields consumed by existing audits.
-    for (const layer of active) {
+    for (let layerIndex = 0; layerIndex < active.length; layerIndex += 1) {
+      const layer = active[layerIndex];
       if (layer.key === 'oathshield') error.oathShieldRemaining = layer.remaining;
       else if (layer.key === 'mana_shield') error.manaShieldRemaining = layer.remaining;
       else if (layer.key === 'divine_barrier') error.divineBarrierRemaining = layer.remaining;
@@ -6617,30 +6670,44 @@ function activeModifier(unit, key) {
  */
 function activeOutgoingDamageModifier(unit) {
   if (!unit || typeof unit !== 'object') return 1;
-  const values = [];
-  for (const effect of Array.isArray(unit.effects) ? unit.effects : []) {
+  // This helper is reached by the browser Engine after page-controlled code
+  // may have poisoned Array.prototype[Symbol.iterator]. Keep the same
+  // strongest-penalty-first policy without for..of or array spread.
+  let hasPenalty = false;
+  let strongestPenalty = 1;
+  let hasBoost = false;
+  let strongestBoost = 1;
+  const considerMultiplier = multiplier => {
+    if (multiplier < 1) {
+      if (!hasPenalty || multiplier < strongestPenalty) strongestPenalty = multiplier;
+      hasPenalty = true;
+    } else if (multiplier > 1) {
+      if (!hasBoost || multiplier > strongestBoost) strongestBoost = multiplier;
+      hasBoost = true;
+    }
+  };
+  const effects = Array.isArray(unit.effects) ? unit.effects : [];
+  for (let index = 0; index < effects.length; index += 1) {
+    const effect = effects[index];
     if (!effect || effect.key !== 'outgoing_damage' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid active outgoing_damage multiplier: ${String(effect.multiplier)}`);
     }
-    values.push(multiplier);
+    considerMultiplier(multiplier);
   }
   if (unit.combatOutgoingMultiplier != null) {
     const multiplier = Number(unit.combatOutgoingMultiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid combatOutgoingMultiplier: ${String(unit.combatOutgoingMultiplier)}`);
     }
-    values.push(multiplier);
+    considerMultiplier(multiplier);
   }
   const burnPenaltyActive = (Number(unit.burnTurns || 0) > 0 && unit.burnDamagePenaltyActive !== false)
     || unit.burnActionPending === true;
-  if (burnPenaltyActive) values.push(0.90);
+  if (burnPenaltyActive) considerMultiplier(0.90);
 
-  const penalties = values.filter(value => value < 1);
-  if (penalties.length) return Math.min(...penalties);
-  const boosts = values.filter(value => value > 1);
-  return boosts.length ? Math.max(...boosts) : 1;
+  return hasPenalty ? strongestPenalty : hasBoost ? strongestBoost : 1;
 }
 /**
  * Resolve competing incoming-damage status effects with a deterministic
@@ -6652,19 +6719,30 @@ function activeOutgoingDamageModifier(unit) {
  */
 function activeDamageTakenModifier(unit) {
   if (!unit || typeof unit !== 'object') return 1;
-  const values = [];
-  for (const effect of Array.isArray(unit.effects) ? unit.effects : []) {
+  // Match the established vulnerability-first, otherwise strongest-reduction
+  // precedence without consuming the page realm's Array iterator.
+  let hasVulnerability = false;
+  let strongestVulnerability = 1;
+  let hasReduction = false;
+  let strongestReduction = 1;
+  const effects = Array.isArray(unit.effects) ? unit.effects : [];
+  for (let index = 0; index < effects.length; index += 1) {
+    const effect = effects[index];
     if (!effect || effect.key !== 'damage_taken' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
     if (!Number.isFinite(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid active damage_taken multiplier: ${String(effect.multiplier)}`);
     }
-    values.push(multiplier);
+    if (multiplier > 1) {
+      if (!hasVulnerability || multiplier > strongestVulnerability) strongestVulnerability = multiplier;
+      hasVulnerability = true;
+    } else if (multiplier < 1) {
+      if (!hasReduction || multiplier < strongestReduction) strongestReduction = multiplier;
+      hasReduction = true;
+    }
   }
-  const vulnerabilities = values.filter(value => value > 1);
-  if (vulnerabilities.length) return Math.max(...vulnerabilities);
-  const reductions = values.filter(value => value < 1);
-  return reductions.length ? Math.min(...reductions) : 1;
+  if (hasVulnerability) return strongestVulnerability;
+  return hasReduction ? strongestReduction : 1;
 }
 function activeAdditiveModifier(unit, key) {
   return (unit.effects || []).filter(fx => fx.key === key && fx.turns > 0).reduce((v, fx) => v + fx.multiplier, 0);
@@ -6781,7 +6859,25 @@ function advanceApplierAction(units, applierId, {
   if (typeof advanceAegis !== 'boolean') {
     throw new TypeError('advanceAegis must be boolean');
   }
-  const unitList = Array.from(units || []);
+  const unitList = [];
+  const sourceUnits = units || [];
+  // Arrays from another realm still satisfy Array.isArray(), but some
+  // array-like host collections do not. Read an own data length first so a
+  // page-owned Array iterator cannot be reached through Array.from() when
+  // such a collection inherits Array.prototype[Symbol.iterator].
+  const sourceLengthDescriptor = sourceUnits && Object.getOwnPropertyDescriptor(sourceUnits, 'length');
+  const sourceLength = sourceLengthDescriptor
+    && Object.prototype.hasOwnProperty.call(sourceLengthDescriptor, 'value')
+    ? sourceLengthDescriptor.value : null;
+  if (Number.isSafeInteger(sourceLength) && sourceLength >= 0) {
+    for (let index = 0; index < sourceLength; index += 1) {
+      unitList[index] = sourceUnits[index];
+    }
+  } else {
+    // Preserve compatibility for non-array-like iterables such as Set.
+    const iterableUnits = Array.from(sourceUnits);
+    for (let index = 0; index < iterableUnits.length; index += 1) unitList[index] = iterableUnits[index];
+  }
   const expired = [];
   const plans = [];
   const applierKey = String(applierId);
@@ -6889,26 +6985,42 @@ function advanceApplierAction(units, applierId, {
   // resolveAttack() runs this consumer once on its detached preview graph
   // before committing the real exchange, so malformed persisted timers fail
   // before live participant mutation as well.
-  for (const plan of plans) {
-    for (const update of plan.counterUpdates) update.effect.turns = update.nextTurns;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
+      const update = plan.counterUpdates[updateIndex];
+      update.effect.turns = update.nextTurns;
+    }
   }
-  for (const plan of plans) plan.unit.effects = plan.nextEffects;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    plan.unit.effects = plan.nextEffects;
+  }
 
   // Only the Aegis-aware preview graph is privately branded. Ordinary
   // detached previews with no Engine-owned Aegis participants keep the
   // legacy no-Aegis path without having to masquerade as trusted participants.
   // Once any branded participant is present, advanceAegisProtectionAction()
   // requires the complete roster to be branded before touching a ledger.
-  const aegisOwnedParticipants = unitList.filter(unit => unit
-    && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit));
+  const aegisOwnedParticipants = [];
+  for (let unitIndex = 0; unitIndex < unitList.length; unitIndex += 1) {
+    const unit = unitList[unitIndex];
+    if (unit && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit)) {
+      aegisOwnedParticipants.push(unit);
+    }
+  }
   if (advanceAegis && aegisOwnedParticipants.length) {
     // Only Engine-owned participants can carry a valid Aegis ledger: grant
     // creation rejects caller-owned identities. Keep ordinary non-Aegis
     // roster objects out of the Aegis transaction rather than requiring every
     // unrelated teammate/enemy to share the private Aegis capability.
-    expired.push(...advanceAegisProtectionAction(aegisOwnedParticipants, applierId).map(link => ({
-      targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
-    })));
+    const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
+    for (let index = 0; index < aegisExpired.length; index += 1) {
+      const link = aegisExpired[index];
+      expired.push({
+        targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
+      });
+    }
   }
   return expired;
 }
@@ -7022,7 +7134,7 @@ function hasInheritedCriticalCurseOption(options, key) {
   // code. Walk the prototype chain through descriptors only, with a hard
   // bound and cycle detection so hostile getPrototypeOf traps cannot loop.
   const maxPrototypeDepth = 32;
-  const seenPrototypes = new Set([options]);
+  const seenPrototypes = createSetFromValues(options);
   let prototype;
   try {
     prototype = Object.getPrototypeOf(options);
@@ -7112,8 +7224,8 @@ function applyVarkhorynCurse(target, options = {}) {
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
   if (curse != null && typeof curse !== 'string') throw new TypeError('Varkhoryn curse outcome must be a string or nullish');
   if (source != null && typeof source !== 'string') throw new TypeError('Varkhoryn curse source must be a string or nullish');
-  const known = new Set(['attack_down', 'defense_down', 'final_damage_down',
-    'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn']);
+  const known = createSetFromValues('attack_down', 'defense_down', 'final_damage_down',
+    'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn');
   if (!known.has(curse)) return { applied: false, status: 'unknown_curse_outcome', curse: curse || null };
   switch (curse) {
     case 'attack_down': applyTimedModifier(target, 'attack_core', 0.80, turns, source); break;
@@ -7147,7 +7259,11 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
 function tickBlackSkyRainWhenDue(owner, combatants) {
   if (!owner || !Array.isArray(owner.blackSkyRainQueue) || !owner.blackSkyRainQueue.length) return [];
   if (!Array.isArray(combatants)) throw new TypeError('Black Sky rain requires the current combatant list');
-  const byId = new Map(combatants.map(unit => [String(unit.id), unit]));
+  const byId = new Map();
+  for (let index = 0; index < combatants.length; index += 1) {
+    const unit = combatants[index];
+    byId.set(String(unit.id), unit);
+  }
   const events = [];
   for (const effect of owner.blackSkyRainQueue) {
     if (!(effect.turnsRemaining > 0)) continue;

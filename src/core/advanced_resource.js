@@ -9,6 +9,14 @@ const RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'advanced_reso
 const RESOURCE_ALIAS_KEYS = Symbol('resourceAliasKeys');
 const INQUISITOR_OWNER_TURN_ZEAL_GAIN = 25;
 
+function resourceAliasSummary(entries, values) {
+  const summary = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    summary[entries[index].key] = values[index];
+  }
+  return summary;
+}
+
 function resourceOwnerTurnError(message, code, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -155,7 +163,13 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   const unknownResourceMaxFields = maxEntries
     .filter(entry => entry.present && entry.value == null).map(entry => entry.key);
   if (unknownResourceFields.length || unknownResourceMaxFields.length) {
-    const unknownFields = [...unknownResourceFields, ...unknownResourceMaxFields];
+    const unknownFields = new Array(unknownResourceFields.length + unknownResourceMaxFields.length);
+    for (let index = 0; index < unknownResourceFields.length; index += 1) {
+      unknownFields[index] = unknownResourceFields[index];
+    }
+    for (let index = 0; index < unknownResourceMaxFields.length; index += 1) {
+      unknownFields[unknownResourceFields.length + index] = unknownResourceMaxFields[index];
+    }
     const error = new RangeError('Combatant resource state contains explicitly unknown aliases');
     error.code = 'RESOURCE_STATE_UNKNOWN';
     error.unknownFields = unknownFields;
@@ -168,7 +182,7 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (values.some(value => value !== values[0])) {
     const error = new RangeError('Combatant resource aliases disagree');
     error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
-    error.resourceFields = Object.fromEntries(present.map((entry, i) => [entry.key, values[i]]));
+    error.resourceFields = resourceAliasSummary(present, values);
     throw error;
   }
   const value = values.length ? values[0] : 0;
@@ -180,7 +194,7 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (maxValues.some(value => value !== maxValues[0])) {
     const error = new RangeError('Combatant resource maximum aliases disagree');
     error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
-    error.resourceMaxFields = Object.fromEntries(maxPresent.map((entry, i) => [entry.key, maxValues[i]]));
+    error.resourceMaxFields = resourceAliasSummary(maxPresent, maxValues);
     throw error;
   }
   const maxField = maxPresent.length ? { key: maxPresent[0].key, value: maxValues[0] } : null;
@@ -218,7 +232,8 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       descriptor: canonical?.descriptor || null,
       nextValue
     });
-    for (const entry of captured) {
+    for (let entryIndex = 0; entryIndex < captured.length; entryIndex += 1) {
+      const entry = captured[entryIndex];
       if (entry.key !== canonicalKey) {
         operations.push({ key: entry.key, descriptor: entry.descriptor, nextValue });
       }
@@ -229,7 +244,11 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
 
   // Validate every destination before the first write. A non-writable alias
   // discovered late must not leave the canonical resource partially updated.
-  for (const { key, descriptor, nextValue } of operations) {
+  for (let operationIndex = 0; operationIndex < operations.length; operationIndex += 1) {
+    const operation = operations[operationIndex];
+    const key = operation.key;
+    const descriptor = operation.descriptor;
+    const nextValue = operation.nextValue;
     if (descriptor && !descriptor.configurable && !descriptor.writable
         && !Object.is(descriptor.value, nextValue)) {
       throw new TypeError(`Combatant ${key} resource field is not writable`);
@@ -246,7 +265,11 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       throw new TypeError('Combatant resource fields cannot be created on a non-extensible record');
     }
   }
-  for (const { key, descriptor, nextValue } of operations) {
+  for (let operationIndex = 0; operationIndex < operations.length; operationIndex += 1) {
+    const operation = operations[operationIndex];
+    const key = operation.key;
+    const descriptor = operation.descriptor;
+    const nextValue = operation.nextValue;
     Object.defineProperty(unit, key, descriptor
       ? { ...descriptor, value: nextValue }
       : { value: nextValue, writable: true, enumerable: true, configurable: true });
@@ -397,7 +420,8 @@ function snapshotResourceTransition(transition) {
     // TypeError; object formulas are copied only across consumed operands.
     if (formula && typeof formula === 'object') {
       const formulaSnapshot = Object.create(null);
-      for (const formulaField of CAPTURED_RESOURCE_FORMULA_FIELDS) {
+      for (let fieldIndex = 0; fieldIndex < CAPTURED_RESOURCE_FORMULA_FIELDS.length; fieldIndex += 1) {
+        const formulaField = CAPTURED_RESOURCE_FORMULA_FIELDS[fieldIndex];
         const formulaFieldEntry = readOwnResourceTransitionField(
           formula, formulaField, 'formula.' + formulaField);
         if (formulaFieldEntry.present) {
@@ -423,7 +447,9 @@ function snapshotResourceTransition(transition) {
   // Missing/falsy formula selects applyAdvancedResourceAction(), which only
   // consumes these four operands and retains its existing destructuring
   // defaults for absent/undefined values.
-  for (const field of ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive']) {
+  const ordinaryFields = ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'];
+  for (let fieldIndex = 0; fieldIndex < ordinaryFields.length; fieldIndex += 1) {
+    const field = ordinaryFields[fieldIndex];
     const entry = readOwnResourceTransitionField(transition, field, field);
     if (entry.present) {
       Object.defineProperty(snapshot, field, {

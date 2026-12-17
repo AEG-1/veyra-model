@@ -2,7 +2,6 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { setImmediate: nextTurn } = require('node:timers/promises');
 
 const root = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(root, id));
@@ -161,7 +160,10 @@ async function waitForObservation(host) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const value = host.getStatus().turnCycleObservation;
     if (value?.status === 'accepted' || value?.status === 'rejected_observation_only') return value;
-    await nextTurn();
+    // Yield through the timer phase so the existing host response and
+    // scheduled poll can settle without Node's processImmediate iterator while
+    // the page Array iterator remains poisoned.
+    await new Promise(resolve => setTimeout(resolve, 0));
   }
   return host.getStatus().turnCycleObservation;
 }
@@ -205,8 +207,29 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
     }
   });
 
-  assert.equal(host.startShadow(), true);
-  const observation = await waitForObservation(host);
+  // Exercise the installed host's real R249 callback while the page realm
+  // keeps Array iteration poisoned. This reaches the sanitized turn-cycle
+  // summary, not just the ordinary userscript bootstrap.
+  const originalArrayIterator = Array.prototype[Symbol.iterator];
+  let observation = null;
+  let failure = null;
+  try {
+    // Start synchronously before poisoning: the boundary under test is the
+    // asynchronous state-response/onObservation path, not pinned transport
+    // construction or poller setup. The response callback runs after this
+    // stack unwinds and therefore sees the poisoned page iterator.
+    assert.equal(host.startShadow(), true);
+    Array.prototype[Symbol.iterator] = function () {
+      throw new Error('page Array iterator remained poisoned during R439 host observation');
+    };
+    observation = await waitForObservation(host);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalArrayIterator;
+  }
+  assert.equal(failure, null,
+    'the installed host summarizes an accepted R439 turn cycle without consuming the page Array iterator');
   assert.equal(observation?.status, 'accepted');
   assert.equal(observation.accepted, true);
   assert.equal(observation.observedOwnerTurnCount, 1);

@@ -32,6 +32,249 @@ execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-userscript.js')],
 });
 const bundle = fs.readFileSync(OUTPUT, 'utf8');
 
+// Exercise the maintained Engine action itself while its realm's Array
+// iterator is poisoned. The browser reinjection test below checks the actual
+// page bootstrap/refresh/teardown; this direct contract covers the later
+// attack-resolution path that can be reached by the reinstalled controller.
+require('../scripts/test-support/register-source-loader.cjs');
+function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
+  return global.__require('src/core/effects.js').makeCombatant({
+    id, side, class: className,
+    hp: 100000, maxHP: 100000, shield: 0,
+    resource: 0, resourceMax: 100, tokens: 100, tokensMax: 100,
+    attackCore: 1000, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 100, defenseEquipment: 0, petDefenseContribution: 0,
+    petDefenseRaw: 0, critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0
+  });
+}
+{
+  const effects = global.__require('src/core/effects.js');
+  const Engine = global.__require('src/core/engine.js');
+  const { RandomStream } = global.__require('src/core/random_triggers.js');
+  const { getSkill } = global.__require('src/core/skill_rules.js');
+  const advancedResource = global.__require('src/core/advanced_resource.js');
+  const attacker = makeIteratorPoisonCombatant('iterator-engine-attacker', 'ally');
+  const defender = makeIteratorPoisonCombatant('iterator-engine-defender', 'enemy');
+  const kaelanTarget = makeIteratorPoisonCombatant('iterator-kaelan-retaliation-target', 'enemy');
+  attacker.effects = [
+    { key: 'outgoing_damage', turns: 2, multiplier: 0.95 },
+    { key: 'outgoing_damage', turns: 2, multiplier: 0.85 },
+    { key: 'outgoing_damage', turns: 2, multiplier: 1.20 }
+  ];
+  defender.effects = [
+    { key: 'damage_taken', turns: 2, multiplier: 0.90 },
+    { key: 'damage_taken', turns: 2, multiplier: 1.20 }
+  ];
+
+  // Construct every fixture before poisoning the page iterator. makeCombatant()
+  // is a normal setup boundary and may use the realm's ordinary array helpers;
+  // only the actual mechanics/Engine paths below are under the poisoned realm.
+  const arrayLikeUnit = makeIteratorPoisonCombatant('iterator-array-like-unit', 'ally');
+  arrayLikeUnit.effects = [{
+    key: 'attack_core', multiplier: 0.80, turns: 2,
+    source: 'iterator-array-like', applierId: 'iterator-array-like-applier'
+  }];
+  const arrayLikeRoster = Object.create(Array.prototype);
+  Object.defineProperty(arrayLikeRoster, 'length', {
+    configurable: true, enumerable: false, writable: true, value: 1
+  });
+  Object.defineProperty(arrayLikeRoster, '0', {
+    configurable: true, enumerable: true, writable: true, value: arrayLikeUnit
+  });
+
+  const shieldedAttacker = makeIteratorPoisonCombatant('iterator-shield-attacker', 'ally');
+  const shieldedDefender = makeIteratorPoisonCombatant('iterator-shield-defender', 'enemy');
+  shieldedDefender.shield = 500;
+
+  const aegisAttacker = makeIteratorPoisonCombatant('iterator-aegis-attacker', 'ally');
+  const aegisDefender = makeIteratorPoisonCombatant('iterator-aegis-defender', 'enemy');
+  const aegisProtector = makeIteratorPoisonCombatant('iterator-aegis-protector', 'enemy');
+  effects.applyAegisProtectionToRecipients([aegisDefender], aegisProtector);
+  assert.deepEqual(aegisDefender.aegisProtections, [{
+    protectorId: aegisProtector.id,
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }], 'the pre-existing Aegis link is seeded through the Engine-owned grant API');
+
+  const aegisGrantAttacker = makeIteratorPoisonCombatant(
+    'iterator-aegis-grant-attacker', 'ally', 'Paladin');
+  const aegisGrantRecipient = makeIteratorPoisonCombatant(
+    'iterator-aegis-grant-recipient', 'ally');
+  const aegisSetSecondRecipient = makeIteratorPoisonCombatant(
+    'iterator-aegis-set-second-recipient', 'ally');
+  const aegisGrantDefender = makeIteratorPoisonCombatant(
+    'iterator-aegis-grant-defender', 'enemy');
+  const originalArrayIterator = Array.prototype[Symbol.iterator];
+  let result = null;
+  let shieldedResult = null;
+  let aegisResult = null;
+  let aegisGrantResult = null;
+  let aegisRecipientSets = null;
+  let kaelanRetaliationResult = null;
+  let failure = null;
+  let unknownResourceError = null;
+  let resourceAliasConflictError = null;
+  let resourceMaxAliasConflictError = null;
+  try {
+    Array.prototype[Symbol.iterator] = function () {
+      throw new Error('page Array iterator remained poisoned during Engine attack resolution');
+    };
+    assert.equal(effects.activeOutgoingDamageModifier(attacker), 0.85,
+      'outgoing modifiers retain strongest-penalty precedence without Array iteration');
+    assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
+      'incoming modifiers retain vulnerability-first precedence without Array iteration');
+
+    const { listAegisRecipientSets } = global.__require('src/actions/aegis_recipient_sets_shared.js');
+    aegisRecipientSets = listAegisRecipientSets([
+      aegisGrantAttacker, aegisGrantRecipient, aegisSetSecondRecipient
+    ], aegisGrantAttacker);
+
+    try {
+      advancedResource.readAdvancedResource({ resource: null });
+    } catch (error) {
+      unknownResourceError = error;
+    }
+    try {
+      advancedResource.readAdvancedResource({ resource: 10, advanced_resource: 11 });
+    } catch (error) {
+      resourceAliasConflictError = error;
+    }
+    try {
+      advancedResource.readAdvancedResource({
+        resource: 10, resourceMax: 100, advanced_resource_max: 99
+      });
+    } catch (error) {
+      resourceMaxAliasConflictError = error;
+    }
+    kaelanRetaliationResult = effects.kaelanHealRetaliation(kaelanTarget, {
+      retaliationBase: 1000,
+      retaliationRate: 0.5,
+      globalDamageMultiplier: 0.5,
+      targetDamageTakenMultiplier: 1
+    });
+
+    // Non-Array array-like rosters may inherit Array.prototype from the page
+    // realm. The timer boundary must inspect an own data length and traverse
+    // by index instead of falling back to Array.from() and the poisoned
+    // inherited iterator.
+    assert.deepEqual(effects.advanceApplierAction(arrayLikeRoster, 'iterator-array-like-applier', {
+      advanceAegis: false
+    }), []);
+    assert.equal(arrayLikeUnit.effects[0].turns, 1,
+      'array-like own-data roster length advances source-owned clocks without Array iteration');
+
+    result = Engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'userscript-page-iterator-engine-attack',
+      rng: new RandomStream(81119),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+
+    // A positive generic shield makes applyDamage() walk the active shield
+    // ledger as part of its preflight; this specifically covers the
+    // assertShieldDamageResolvable() traversal while the page iterator stays
+    // poisoned (including its generic-shield entry).
+    shieldedResult = Engine.resolveAttack({
+      attacker: shieldedAttacker,
+      defender: shieldedDefender,
+      skill: { name: 'Slash' },
+      eventKey: 'userscript-page-iterator-engine-shielded-attack',
+      rng: new RandomStream(81120),
+      procConfig: [],
+      combatants: [shieldedAttacker, shieldedDefender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+
+    // Active Aegis exercises the Engine-owned preview clone and the two-party
+    // redirect transaction, both of which must remain independent of the
+    // page-realm Array iterator on a real protected attack.
+    aegisResult = Engine.resolveAttack({
+      attacker: aegisAttacker,
+      defender: aegisDefender,
+      skill: { name: 'Slash' },
+      eventKey: 'userscript-page-iterator-engine-aegis-attack',
+      rng: new RandomStream(81121),
+      procConfig: [],
+      combatants: [aegisAttacker, aegisDefender, aegisProtector],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+
+    // The explicit Aegis skill grant goes through prepareAegisProtectionBatch:
+    // reprepare() validates the original destinations, then commit() preflights
+    // every row before its first write. Keep all three passes under the
+    // poisoned page iterator and verify the recipient ledger is installed.
+    aegisGrantResult = Engine.resolveAttack({
+      attacker: aegisGrantAttacker,
+      defender: aegisGrantDefender,
+      skill: getSkill('Aegis Intervention'),
+      eventKey: 'userscript-page-iterator-engine-aegis-grant',
+      rng: new RandomStream(81122),
+      procConfig: [],
+      combatants: [aegisGrantAttacker, aegisGrantRecipient, aegisGrantDefender],
+      resourceTransition: {
+        gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
+      },
+      riderOutcomes: {
+        aegisProtection: { recipientIds: [aegisGrantRecipient.id] }
+      }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalArrayIterator;
+  }
+  assert.equal(failure, null,
+    'Engine.resolveAttack completes with a poisoned Array iterator: ' + (failure?.message || ''));
+  assert.equal(unknownResourceError?.code, 'RESOURCE_STATE_UNKNOWN',
+    'an explicitly unknown resource alias retains its typed error under a poisoned Array iterator');
+  assert.equal(unknownResourceError?.unknownFields?.length, 1);
+  assert.equal(unknownResourceError?.unknownFields?.[0], 'resource');
+  assert.equal(resourceAliasConflictError?.code, 'RESOURCE_STATE_ALIAS_CONFLICT',
+    'current-resource alias disagreement keeps its typed error under a poisoned Array iterator');
+  assert.deepEqual(resourceAliasConflictError?.resourceFields,
+    { resource: 10, advanced_resource: 11 });
+  assert.equal(resourceMaxAliasConflictError?.code, 'RESOURCE_STATE_ALIAS_CONFLICT',
+    'resource-maximum alias disagreement keeps its typed error under a poisoned Array iterator');
+  assert.deepEqual(resourceMaxAliasConflictError?.resourceMaxFields,
+    { resourceMax: 100, advanced_resource_max: 99 });
+  assert.equal(kaelanRetaliationResult?.dealt, 250,
+    'Kaelan Last Dawn operand projection remains available without Object.fromEntries under a poisoned iterator');
+
+  assert.ok(result && result.damage?.target?.dealt > 0,
+    'Engine attack resolution commits the ordinary primary damage event');
+  assert.ok(shieldedResult && shieldedResult.damage?.target?.blocked > 0,
+    'Engine resolves generic-shield preflight/absorption without Array iteration');
+  assert.ok(aegisResult && aegisResult.damage?.aegisRedirect?.dealtTotal > 0,
+    'Engine resolves active Aegis preview cloning and recipient/protector redirect without Array iteration');
+  assert.ok(aegisGrantResult,
+    'Engine resolves the Aegis skill and explicit recipient grant without Array iteration');
+  assert.deepEqual(aegisRecipientSets, [
+    ['iterator-aegis-grant-recipient'],
+    ['iterator-aegis-set-second-recipient'],
+    ['iterator-aegis-grant-recipient', 'iterator-aegis-set-second-recipient']
+  ], 'Aegis candidate enumeration validates and builds one-/two-recipient sets without Array iteration');
+  assert.deepEqual(aegisGrantRecipient.aegisProtections, [{
+    protectorId: aegisGrantAttacker.id,
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: 'Aegis Intervention'
+  }], 'Aegis protection batch reprepare and commit install the complete recipient ledger');
+  assert.equal(aegisGrantAttacker.resource, 25,
+    'the Aegis action resource transition commits its +25 gain under the poisoned iterator');
+  assert.ok(Array.isArray(result.uncertainty),
+    'Engine preserves its uncertainty result shape without iterating caller arrays');
+}
+
 class Element {
   constructor(tag) {
     this.tag = tag;
@@ -180,7 +423,11 @@ function exerciseInvalidStart({ label, href, code }) {
       throw new Error('page replaced hasOwnProperty after install');
     };
     Array.prototype[Symbol.iterator] = function () {
-      throw new Error('page replaced Array.prototype iterator after install');
+      const first = this.length > 0 ? this[0] : '<empty>';
+      const second = this.length > 1 ? this[1] : '<none>';
+      throw new Error('page replaced Array.prototype iterator after install; receiver length='
+        + this.length + ' first=' + (typeof first === 'string' ? first : typeof first)
+        + ' second=' + (typeof second === 'string' ? second : typeof second));
     };
   `, context);
   removeFromPage.click();
@@ -201,19 +448,43 @@ function exerciseInvalidStart({ label, href, code }) {
   context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__ = originalArrayIterator;
   vm.runInContext(`
     Object.prototype.hasOwnProperty = globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
-    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
     delete globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
-    delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
   `, context);
+  assert.equal(vm.runInContext(`(() => {
+    try { [][Symbol.iterator](); return false; }
+    catch (_) { return true; }
+  })()`, context), true,
+  label + ': the page iterator remains poisoned before reinjection');
 
   vm.runInContext(bundle, context, { timeout: 30000 });
   const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(vm.runInContext(`(() => {
+    try { [][Symbol.iterator](); return false; }
+    catch (_) { return true; }
+  })()`, context), true,
+  label + ': reinjection does not repair or depend on the page-owned iterator');
   assert.ok(reinstalled, label + ': a fresh artifact injection can install after page removal');
   assert.notStrictEqual(reinstalled, installed,
     label + ': reinstall creates a new controller instance');
   assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
-  assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly');
+  assert.doesNotThrow(() => reinstalled.refresh(),
+    label + ': the reinstalled panel renders while the page iterator remains poisoned');
+  assert.equal(vm.runInContext(`(() => {
+    try { [][Symbol.iterator](); return false; }
+    catch (_) { return true; }
+  })()`, context), true,
+  label + ': refresh leaves the page-owned iterator poisoned');
+  assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly while the page iterator remains poisoned');
+  assert.equal(vm.runInContext(`(() => {
+    try { [][Symbol.iterator](); return false; }
+    catch (_) { return true; }
+  })()`, context), true,
+  label + ': teardown leaves the page-owned iterator poisoned');
   assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
+  vm.runInContext(`
+    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+    delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+  `, context);
 }
 
 const invalidContexts = [

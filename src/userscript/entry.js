@@ -131,10 +131,12 @@
   function registerInstallMarkers(installed) {
     try {
       // Never overwrite a marker that appeared after the startup preflight.
-      for (const key of INSTALL_MARKER_KEYS) {
+      for (let keyIndex = 0; keyIndex < INSTALL_MARKER_KEYS.length; keyIndex += 1) {
+        const key = INSTALL_MARKER_KEYS[keyIndex];
         if (Object.getOwnPropertyDescriptor(root, key)) return false;
       }
-      for (const key of INSTALL_MARKER_KEYS) {
+      for (let keyIndex = 0; keyIndex < INSTALL_MARKER_KEYS.length; keyIndex += 1) {
+        const key = INSTALL_MARKER_KEYS[keyIndex];
         Object.defineProperty(root, key, {
           value: installed,
           configurable: true,
@@ -154,7 +156,8 @@
   // Re-execution in the same page realm is idempotent; normal userscript
   // upgrades take effect on navigation, which creates a fresh realm.
   function hasInstallMarker() {
-    for (const key of INSTALL_MARKER_KEYS) {
+    for (let keyIndex = 0; keyIndex < INSTALL_MARKER_KEYS.length; keyIndex += 1) {
+      const key = INSTALL_MARKER_KEYS[keyIndex];
       try {
         if (Object.getOwnPropertyDescriptor(root, key)) return true;
       } catch (_) {
@@ -327,7 +330,9 @@
       invalid();
     }
     const matchingRows = [];
-    for (const slot of Object.keys(playersByNum)) {
+    const rosterSlots = Object.keys(playersByNum);
+    for (let slotIndex = 0; slotIndex < rosterSlots.length; slotIndex += 1) {
+      const slot = rosterSlots[slotIndex];
       const rowDescriptor = Object.getOwnPropertyDescriptor(playersByNum, slot);
       if (!rowDescriptor || !Object.prototype.hasOwnProperty.call(rowDescriptor, 'value')) invalid();
       const row = rowDescriptor.value;
@@ -506,7 +511,9 @@
         try { host.stop(); } catch (_) { /* navigation cancellation must not leak host errors */ }
         try { panel.refresh(); } catch (_) { /* status refresh is best-effort */ }
       };
-      for (const eventName of ['popstate', 'hashchange']) {
+      const routeNavigationEventNames = ['popstate', 'hashchange'];
+      for (let eventIndex = 0; eventIndex < routeNavigationEventNames.length; eventIndex += 1) {
+        const eventName = routeNavigationEventNames[eventIndex];
         reflectApplyImpl(addPageNavigationListener, root, [eventName, routeNavigationListener]);
         routeNavigationEvents.push(eventName);
       }
@@ -571,7 +578,9 @@
         && typeof historyPrototype !== 'function')) return;
 
     try {
-      for (const name of ['pushState', 'replaceState']) {
+      const historyMutationNames = ['pushState', 'replaceState'];
+      for (let nameIndex = 0; nameIndex < historyMutationNames.length; nameIndex += 1) {
+        const name = historyMutationNames[nameIndex];
         const descriptor = objectGetOwnPropertyDescriptorImpl(historyPrototype, name);
         if (!descriptor
             || !hasOwnDescriptorField(descriptor, 'value')

@@ -705,7 +705,9 @@ function profileChannelsForObservation(observation, role) {
   const specs = CHANNEL_SPECS[role];
   const channels = {};
   const profileValues = {};
-  for (const field of [...ENGINE_PROFILE_FIELDS, ...AUXILIARY_PROFILE_FIELDS]) {
+  const exchangeProfileFields = ENGINE_PROFILE_FIELDS.concat(AUXILIARY_PROFILE_FIELDS);
+  for (let exchangeProfileFieldIndex = 0; exchangeProfileFieldIndex < exchangeProfileFields.length; exchangeProfileFieldIndex += 1) {
+    const field = exchangeProfileFields[exchangeProfileFieldIndex];
     const spec = specs[field];
     if (!spec) {
       channels[field] = { value: null, knownness: 'not_projected_for_exchange_role' };
@@ -961,7 +963,8 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
     ? sourceStates.value : {};
   const channels = {};
   const profileValues = {};
-  for (const field of ENGINE_PROFILE_FIELDS) {
+  for (let engineFieldIndex = 0; engineFieldIndex < ENGINE_PROFILE_FIELDS.length; engineFieldIndex += 1) {
+    const field = ENGINE_PROFILE_FIELDS[engineFieldIndex];
     const candidates = CURRENT_PROFILE_SOURCE_FIELDS[field] || [];
     const present = candidates.filter(candidate => Object.prototype.hasOwnProperty.call(values, candidate));
     if (present.length === 0) {
@@ -1435,7 +1438,8 @@ function makeConditionalLatestExchangeProfileAlternative({
       || !Array.isArray(exchangeObservations)) return null;
 
   const exchangeFieldEvidence = {};
-  for (const field of ENGINE_PROFILE_FIELDS) {
+  for (let engineFieldIndex = 0; engineFieldIndex < ENGINE_PROFILE_FIELDS.length; engineFieldIndex += 1) {
+    const field = ENGINE_PROFILE_FIELDS[engineFieldIndex];
     const currentChannel = currentPrivateProfile.channels[field];
     // Only a truly absent current-profile channel may be conditionally filled.
     // Malformed or otherwise source-present fields remain untouched.
@@ -1595,7 +1599,8 @@ function makeExchangeScopedProfileAlternatives({
         || !/^[0-9a-f]{64}$/i.test(evidenceShaRead.value)) continue;
 
     const exchangeFieldEvidence = {};
-    for (const field of ENGINE_PROFILE_FIELDS) {
+    for (let engineFieldIndex = 0; engineFieldIndex < ENGINE_PROFILE_FIELDS.length; engineFieldIndex += 1) {
+    const field = ENGINE_PROFILE_FIELDS[engineFieldIndex];
       const currentChannel = currentPrivateProfile.channels[field];
       // Keep every source-present current value (including malformed values)
       // in the observed baseline. Exchange values only fill truly absent fields.

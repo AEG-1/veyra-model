@@ -4,6 +4,52 @@
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
+// R246 runs on page-response callbacks. Never depend on the page realm's
+// Array/Map/Set iterator protocols while projecting a live response.
+function setFromArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+function valuesFromSet(set) {
+  const result = [];
+  set.forEach(value => { result[result.length] = value; });
+  return result;
+}
+function valuesFromMap(map) {
+  const result = [];
+  map.forEach(value => { result[result.length] = value; });
+  return result;
+}
+function entriesFromMap(map) {
+  const result = [];
+  map.forEach((value, key) => { result[result.length] = [key, value]; });
+  return result;
+}
+function keysFromMap(map) {
+  const result = [];
+  map.forEach((_value, key) => { result[result.length] = key; });
+  return result;
+}
+function objectFromEntries(entries) {
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    Object.defineProperty(result, entry[0], {
+      value: entry[1], enumerable: true, writable: true, configurable: true
+    });
+  }
+  return result;
+}
+function mapFromEntries(entries) {
+  const result = new Map();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    result.set(entry[0], entry[1]);
+  }
+  return result;
+}
+
 /**
  * Read-only ingestion of the live PvP state endpoint's action-formula snapshots.
  *
@@ -27,7 +73,9 @@ function freezeObservationSnapshot(value, seen = new WeakSet()) {
     fail('R246_OBSERVATION_SNAPSHOT_VALUE_UNSUPPORTED',
       'R246 issued observation snapshots may contain only plain objects and arrays');
   }
-  for (const key of Reflect.ownKeys(value)) {
+  const ownKeys = Reflect.ownKeys(value);
+  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+    const key = ownKeys[keyIndex];
     if (typeof key !== 'string') {
       fail('R246_OBSERVATION_SNAPSHOT_SYMBOL_KEY',
         'R246 issued observation snapshots may not contain symbol-keyed data');
@@ -122,23 +170,36 @@ const TARGET_DEFENSE_FIELDS = Object.freeze({
 });
 
 function flattenExchangeComponentFields(mapping, prefix = []) {
-  return Object.entries(mapping).flatMap(([component, source]) => {
-    const path = [...prefix, component];
-    return typeof source === 'string'
-      ? [{ componentPath: path.join('.'), sourceField: source }]
-      : flattenExchangeComponentFields(source, path);
-  });
+  const entries = Object.entries(mapping);
+  const fields = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const component = entry[0];
+    const source = entry[1];
+    const path = prefix.concat([component]);
+    if (typeof source === 'string') {
+      fields.push({ componentPath: path.join('.'), sourceField: source });
+    } else {
+      const nested = flattenExchangeComponentFields(source, path);
+      for (let nestedIndex = 0; nestedIndex < nested.length; nestedIndex += 1) {
+        fields.push(nested[nestedIndex]);
+      }
+    }
+  }
+  return fields;
 }
 
 const EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS = Object.freeze({
-  actor: Object.freeze([
-    ...flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row))),
-  target: Object.freeze([
-    ...flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row)))
+  actor: Object.freeze(
+    flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack'])
+      .concat(flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense']))
+      .map(row => Object.freeze(row))
+  ),
+  target: Object.freeze(
+    flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack'])
+      .concat(flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense']))
+      .map(row => Object.freeze(row))
+  )
 });
 
 const EXCHANGE_FIELDS = Object.freeze({
@@ -285,9 +346,9 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
   // the actual prototype chain through descriptors instead. Only own values
   // are ever materialized; any inherited field the adapter may consume makes
   // the whole log graph invalid, regardless of the prototype's realm.
-  const inheritedFields = new Set(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
+  const inheritedFields = setFromArray(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
     !Object.prototype.hasOwnProperty.call(descriptors, field)));
-  const prototypeSeen = new Set([value]);
+  const prototypeSeen = setFromArray([value]);
   let prototypeDepth = 0;
   while (prototype !== null) {
     if (prototypeSeen.has(prototype) || prototypeDepth >= 128) {
@@ -303,7 +364,7 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
       fail('R246_LOG_GRAPH_REFLECTION_INVALID',
         path + ' prototype could not be inspected through own data descriptors', { path });
     }
-    const inherited = [...inheritedFields].filter(field =>
+    const inherited = valuesFromSet(inheritedFields).filter(field =>
       Object.prototype.hasOwnProperty.call(prototypeDescriptors, field));
     if (inherited.length) {
       fail('R246_LOG_GRAPH_INHERITED_FIELD',
@@ -335,7 +396,9 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
     }
   }
 
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const descriptorKeys = Reflect.ownKeys(descriptors);
+  for (let descriptorKeyIndex = 0; descriptorKeyIndex < descriptorKeys.length; descriptorKeyIndex += 1) {
+    const key = descriptorKeys[descriptorKeyIndex];
     if (typeof key === 'symbol') {
       fail('R246_LOG_GRAPH_SYMBOL_KEY_INVALID',
         path + ' contains a symbol-keyed source property', { path });
@@ -366,7 +429,9 @@ function materializeCapturedLogGraph(value, descriptorGraph, materialized = new 
   const isArray = Array.isArray(value);
   const output = isArray ? [] : {};
   materialized.set(value, output);
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const descriptorKeys = Reflect.ownKeys(descriptors);
+  for (let descriptorKeyIndex = 0; descriptorKeyIndex < descriptorKeys.length; descriptorKeyIndex += 1) {
+    const key = descriptorKeys[descriptorKeyIndex];
     if (isArray && key === 'length') continue;
     const descriptor = descriptors[key];
     Object.defineProperty(output, key, {
@@ -455,7 +520,9 @@ function requiredText(value, path) {
 
 function copyMappedFields(source, mapping) {
   const output = {};
-  for (const [destination, field] of Object.entries(mapping)) {
+  const entries = Object.entries(mapping);
+  for (let index = 0; index < entries.length; index += 1) {
+    const destination = entries[index][0], field = entries[index][1];
     if (Object.prototype.hasOwnProperty.call(source, field)) output[destination] = source[field];
   }
   return output;
@@ -463,7 +530,9 @@ function copyMappedFields(source, mapping) {
 
 function copyNestedMappedFields(source, mapping) {
   const output = {};
-  for (const [destination, nested] of Object.entries(mapping)) {
+  const entries = Object.entries(mapping);
+  for (let index = 0; index < entries.length; index += 1) {
+    const destination = entries[index][0], nested = entries[index][1];
     const value = copyMappedFields(source, nested);
     if (Object.keys(value).length) output[destination] = value;
   }
@@ -529,7 +598,7 @@ const MECHANIC_STATE_FIELDS = Object.freeze([
   { field: 'tauntSkipNextOwnerEnd', valueType: 'boolean' },
   { field: 'tauntSource', valueType: 'nullable_taunt_source' }
 ]);
-const TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const TAUNT_SOURCE_VALUES = setFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
 const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   username: 'username',
@@ -548,15 +617,15 @@ const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   effects: 'effects'
 });
 
-const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
-  ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
-  ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
-  ...MECHANIC_STATE_FIELDS.map(spec => spec.field),
-  ...CURRENT_COMBAT_STAT_FIELDS,
-  // Actor identity is intentionally captured last. A hostile key descriptor
-  // trap cannot mutate any public/status/combat field that remains to be read.
-  'key'
-])]);
+const ROSTER_ROW_SOURCE_FIELDS = Object.freeze(valuesFromSet(setFromArray(
+  Object.values(PUBLIC_ROSTER_FIELD_MAP)
+    .concat(
+      CURRENT_STATUS_FIELDS.map(spec => spec.field),
+      MECHANIC_STATE_FIELDS.map(spec => spec.field),
+      CURRENT_COMBAT_STAT_FIELDS,
+      ['key']
+    )
+)));
 
 // Capture the row's own descriptors once, before deriving any actor, public,
 // status, token or combat-stat projection. Proxy descriptor/prototype traps may
@@ -586,7 +655,9 @@ function captureOwnRosterDescriptorGraph(value, path, root, descriptorGraph, see
   }
   descriptorGraph.set(value, descriptors);
 
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const descriptorKeys = Reflect.ownKeys(descriptors);
+  for (let descriptorKeyIndex = 0; descriptorKeyIndex < descriptorKeys.length; descriptorKeyIndex += 1) {
+    const key = descriptorKeys[descriptorKeyIndex];
     const descriptor = descriptors[key];
     const property = typeof key === 'symbol' ? key.toString() : key;
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -641,7 +712,7 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
     prototype = null;
   }
 
-  const seen = new Set([rawUnit]);
+  const seen = setFromArray([rawUnit]);
   let depth = 0;
   while (!prototypeFailure && prototype !== null) {
     if (seen.has(prototype) || depth >= 128) {
@@ -657,7 +728,8 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
       prototypeFailure = true;
       break;
     }
-    for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+    for (let fieldIndex = 0; fieldIndex < ROSTER_ROW_SOURCE_FIELDS.length; fieldIndex += 1) {
+      const field = ROSTER_ROW_SOURCE_FIELDS[fieldIndex];
       if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)
           && !inheritedFields.has(field)
           && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field)) {
@@ -672,7 +744,8 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
   }
 
   const snapshots = {};
-  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < ROSTER_ROW_SOURCE_FIELDS.length; fieldIndex += 1) {
+    const field = ROSTER_ROW_SOURCE_FIELDS[fieldIndex];
     const descriptor = ownDescriptors[field];
     if (!descriptor) {
       snapshots[field] = {
@@ -753,10 +826,13 @@ function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLog
 function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
   const teams = recordAt(payload.teams, 'teams');
   const units = [];
-  for (const side of SIDES) {
+  for (let sideIndex = 0; sideIndex < SIDES.length; sideIndex += 1) {
+    const side = SIDES[sideIndex];
     const sidePayload = recordAt(teams[side], `teams.${side}`);
     const players = recordAt(sidePayload.players_by_num, `teams.${side}.players_by_num`);
-    for (const [slot, rawUnitValue] of Object.entries(players)) {
+    const playerEntries = Object.entries(players);
+    for (let playerIndex = 0; playerIndex < playerEntries.length; playerIndex += 1) {
+      const slot = playerEntries[playerIndex][0], rawUnitValue = playerEntries[playerIndex][1];
       const rawUnit = recordAt(rawUnitValue, `teams.${side}.players_by_num.${slot}`);
       const rowPath = `teams.${side}.players_by_num.${slot}`;
       const rowSnapshot = snapshotOwnRosterFields(rawUnit, rowPath);
@@ -791,9 +867,17 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         fields: {},
         fieldStates: {}
       };
-      const fieldSnapshots = Object.fromEntries(Object.entries(PUBLIC_ROSTER_FIELD_MAP)
-        .map(([destination, field]) => [destination, rowSnapshot[field]]));
-      for (const [destination, snapshot] of Object.entries(fieldSnapshots)) {
+      const publicFieldEntries = Object.entries(PUBLIC_ROSTER_FIELD_MAP);
+      const fieldSnapshotEntries = [];
+      for (let publicFieldIndex = 0; publicFieldIndex < publicFieldEntries.length; publicFieldIndex += 1) {
+        const entry = publicFieldEntries[publicFieldIndex];
+        fieldSnapshotEntries[fieldSnapshotEntries.length] = [entry[0], rowSnapshot[entry[1]]];
+      }
+      const fieldSnapshots = objectFromEntries(fieldSnapshotEntries);
+      const fieldSnapshotKeys = Object.entries(fieldSnapshots);
+      for (let snapshotIndex = 0; snapshotIndex < fieldSnapshotKeys.length; snapshotIndex += 1) {
+        const destination = fieldSnapshotKeys[snapshotIndex][0];
+        const snapshot = fieldSnapshotKeys[snapshotIndex][1];
         unit.fieldStates[destination] = snapshot.state;
         // The raw effects array is intentionally not projected here. Its
         // nested members are owned by the exact-response R244 sanitized sidecar.
@@ -806,17 +890,21 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         tokens: fieldSnapshots.tokens.state,
         tokensMax: fieldSnapshots.tokensMax.state
       };
-      const combatStatSnapshots = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
-        field, rowSnapshot[field]
-      ]));
+      const combatStatSnapshotEntries = [];
+      const combatStatStateEntries = [];
+      const combatStatValueEntries = [];
+      for (let statIndex = 0; statIndex < CURRENT_COMBAT_STAT_FIELDS.length; statIndex += 1) {
+        const field = CURRENT_COMBAT_STAT_FIELDS[statIndex];
+        const snapshot = rowSnapshot[field];
+        combatStatSnapshotEntries[combatStatSnapshotEntries.length] = [field, snapshot];
+        combatStatStateEntries[combatStatStateEntries.length] = [field, snapshot.state];
+        if (snapshot.present) combatStatValueEntries[combatStatValueEntries.length] = [field, snapshot.value];
+      }
+      const combatStatSnapshots = objectFromEntries(combatStatSnapshotEntries);
       unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field =>
         combatStatSnapshots[field].present);
-      unit.combatStatFieldStates = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
-        field, combatStatSnapshots[field].state
-      ]));
-      unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
-        .filter(field => combatStatSnapshots[field].present)
-        .map(field => [field, combatStatSnapshots[field].value]));
+      unit.combatStatFieldStates = objectFromEntries(combatStatStateEntries);
+      unit.combatStatValues = objectFromEntries(combatStatValueEntries);
       // Deliberately do not infer core attack/defense, equipment, or pet stats
       // from visible card values; only explicitly present server fields are listed.
       units.push(unit);
@@ -908,9 +996,12 @@ function buildAttackObservation(log, matchId) {
 }
 
 function projectSingleSourceField(source, candidateFields) {
-  const fieldStates = Object.fromEntries(candidateFields.map(field => [
-    field, classifySourceFieldState(source, field)
-  ]));
+  const fieldStateEntries = [];
+  for (let fieldIndex = 0; fieldIndex < candidateFields.length; fieldIndex += 1) {
+    const field = candidateFields[fieldIndex];
+    fieldStateEntries[fieldStateEntries.length] = [field, classifySourceFieldState(source, field)];
+  }
+  const fieldStates = objectFromEntries(fieldStateEntries);
   const presentFields = candidateFields.filter(field =>
     Object.prototype.hasOwnProperty.call(source, field));
   const field = presentFields.length === 1 ? presentFields[0] : null;
@@ -929,7 +1020,8 @@ function buildDetailedEventObservations(logRows, matchId) {
   const effectObservations = [];
   const resourceObservations = [];
   const supportObservations = [];
-  for (const row of logRows) {
+  for (let rowIndex = 0; rowIndex < logRows.length; rowIndex += 1) {
+    const row = logRows[rowIndex];
     if (!row.rawDetailsSnapshot) continue;
     const details = row.rawDetailsSnapshot;
     const formula = isRecord(details.formula) ? details.formula : {};
@@ -1000,7 +1092,8 @@ function auditBatchCursor(logIds, sinceLogId, lastLogId) {
   const expectedLogCount = lastLogId - since;
   const missingLogIds = [];
   let expected = since + 1;
-  for (const id of logIds) {
+  for (let idIndex = 0; idIndex < logIds.length; idIndex += 1) {
+    const id = logIds[idIndex];
     while (expected < id && expected <= lastLogId) {
       missingLogIds.push(expected);
       expected += 1;
@@ -1012,7 +1105,7 @@ function auditBatchCursor(logIds, sinceLogId, lastLogId) {
     expected += 1;
   }
   const inRangeIds = logIds.filter(id => id > since && id <= lastLogId);
-  const observedInRange = new Set(inRangeIds).size;
+  const observedInRange = setFromArray(inRangeIds).size;
   const contiguous = missingLogIds.length === 0 && observedInRange === expectedLogCount;
   return {
     assessed: true,
@@ -1045,7 +1138,8 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   });
   const seenIds = new Set();
   let previousId = normalizedSinceLogId;
-  for (const log of logs) {
+  for (let logIndex = 0; logIndex < logs.length; logIndex += 1) {
+    const log = logs[logIndex];
     if (seenIds.has(log.id)) fail('R246_DUPLICATE_LOG_ID', `new_logs contains duplicate log id ${log.id}`, { logId: log.id });
     seenIds.add(log.id);
     if (previousId != null && log.id <= previousId) {
@@ -1060,7 +1154,8 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const cursor = auditBatchCursor(logIds, normalizedSinceLogId, lastLogId);
   const attackObservations = [];
   const logRows = [];
-  for (const entry of logs) {
+  for (let entryIndex = 0; entryIndex < logs.length; entryIndex += 1) {
+    const entry = logs[entryIndex];
     const details = isRecord(entry.raw.details) ? entry.raw.details : null;
     const kind = details && details.kind != null ? String(details.kind) : 'untyped_or_no_details';
     logRows.push({
@@ -1175,8 +1270,9 @@ function createLiveCombatStatObservationLedgerResearch246() {
     // R353 transactional preflight: detect every row/formula/event conflict
     // before mutating any ledger Map. This keeps the prior high-water cursor
     // and all stored evidence intact when an incremental response is rejected.
-    const incomingAttackByLogId = new Map(batch.attackObservations.map(item => [item.logId, item]));
-    for (const row of batch.logRows) {
+    const incomingAttackByLogId = mapFromEntries(batch.attackObservations.map(item => [item.logId, item]));
+    for (let rowIndex = 0; rowIndex < batch.logRows.length; rowIndex += 1) {
+      const row = batch.logRows[rowIndex];
       const prior = state.logRowsById.get(row.logId);
       const incomingAttack = incomingAttackByLogId.get(row.logId) || null;
       if (prior && JSON.stringify(prior) !== JSON.stringify(row)) {
@@ -1196,7 +1292,8 @@ function createLiveCombatStatObservationLedgerResearch246() {
         });
       }
     }
-    for (const attack of batch.attackObservations) {
+    for (let attackIndex = 0; attackIndex < batch.attackObservations.length; attackIndex += 1) {
+      const attack = batch.attackObservations[attackIndex];
       const prior = state.attacksByLogId.get(attack.logId);
       if (prior && JSON.stringify(prior) !== JSON.stringify(attack)) {
         fail('R246_ATTACK_OBSERVATION_CONFLICT', `attack formula snapshot for log ${attack.logId} changed`, {
@@ -1204,12 +1301,16 @@ function createLiveCombatStatObservationLedgerResearch246() {
         });
       }
     }
-    for (const [collection, observations] of [
+    const eventCollections = [
       ['effectsByLogId', batch.effectObservations],
       ['resourcesByLogId', batch.resourceObservations],
       ['supportByLogId', batch.supportObservations]
-    ]) {
-      for (const observation of observations) {
+    ];
+    for (let collectionIndex = 0; collectionIndex < eventCollections.length; collectionIndex += 1) {
+      const collection = eventCollections[collectionIndex][0];
+      const observations = eventCollections[collectionIndex][1];
+      for (let observationIndex = 0; observationIndex < observations.length; observationIndex += 1) {
+        const observation = observations[observationIndex];
         const prior = state[collection].get(observation.logId);
         if (prior && JSON.stringify(prior) !== JSON.stringify(observation)) {
           fail('R246_EVENT_OBSERVATION_CONFLICT', `detailed event ${observation.logId} changed`, {
@@ -1219,7 +1320,8 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
     }
 
-    for (const row of batch.logRows) {
+    for (let rowIndex = 0; rowIndex < batch.logRows.length; rowIndex += 1) {
+      const row = batch.logRows[rowIndex];
       const prior = state.logRowsById.get(row.logId);
       if (prior) {
         const existingAttack = state.attacksByLogId.get(row.logId) || null;
@@ -1243,7 +1345,8 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
       state.logRowsById.set(row.logId, row);
     }
-    for (const attack of batch.attackObservations) {
+    for (let attackIndex = 0; attackIndex < batch.attackObservations.length; attackIndex += 1) {
+      const attack = batch.attackObservations[attackIndex];
       const prior = state.attacksByLogId.get(attack.logId);
       if (prior && JSON.stringify(prior) !== JSON.stringify(attack)) {
         fail('R246_ATTACK_OBSERVATION_CONFLICT', `attack formula snapshot for log ${attack.logId} changed`, {
@@ -1252,12 +1355,16 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
       state.attacksByLogId.set(attack.logId, attack);
     }
-    for (const [collection, observations] of [
+    const eventCollectionsToStore = [
       ['effectsByLogId', batch.effectObservations],
       ['resourcesByLogId', batch.resourceObservations],
       ['supportByLogId', batch.supportObservations]
-    ]) {
-      for (const observation of observations) {
+    ];
+    for (let collectionIndex = 0; collectionIndex < eventCollectionsToStore.length; collectionIndex += 1) {
+      const collection = eventCollectionsToStore[collectionIndex][0];
+      const observations = eventCollectionsToStore[collectionIndex][1];
+      for (let observationIndex = 0; observationIndex < observations.length; observationIndex += 1) {
+        const observation = observations[observationIndex];
         const prior = state[collection].get(observation.logId);
         if (prior && JSON.stringify(prior) !== JSON.stringify(observation)) {
           fail('R246_EVENT_OBSERVATION_CONFLICT', `detailed event ${observation.logId} changed`, {
@@ -1268,7 +1375,9 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
     }
     if (replayOfStoredBatch) return batch;
-    state.rosterSnapshots.push(...batch.rosterState);
+    for (let rosterIndex = 0; rosterIndex < batch.rosterState.length; rosterIndex += 1) {
+      state.rosterSnapshots.push(batch.rosterState[rosterIndex]);
+    }
     state.batches.push({
       sinceLogId: batch.cursor.sinceLogId,
       lastLogId: batch.lastLogId,
@@ -1286,14 +1395,17 @@ function createLiveCombatStatObservationLedgerResearch246() {
   function snapshot(matchId) {
     const state = matches.get(String(matchId));
     if (!state) return null;
-    const logRows = [...state.logRowsById.values()].sort((a, b) => a.logId - b.logId);
-    const attackObservations = [...state.attacksByLogId.values()].sort((a, b) => a.logId - b.logId);
-    const effectObservations = [...state.effectsByLogId.values()].sort((a, b) => a.logId - b.logId);
-    const resourceObservations = [...state.resourcesByLogId.values()].sort((a, b) => a.logId - b.logId);
-    const supportObservations = [...state.supportByLogId.values()].sort((a, b) => a.logId - b.logId);
+    const logRows = valuesFromMap(state.logRowsById).sort((a, b) => a.logId - b.logId);
+    const attackObservations = valuesFromMap(state.attacksByLogId).sort((a, b) => a.logId - b.logId);
+    const effectObservations = valuesFromMap(state.effectsByLogId).sort((a, b) => a.logId - b.logId);
+    const resourceObservations = valuesFromMap(state.resourcesByLogId).sort((a, b) => a.logId - b.logId);
+    const supportObservations = valuesFromMap(state.supportByLogId).sort((a, b) => a.logId - b.logId);
     const unitCombatHistory = new Map();
-    for (const observation of attackObservations) {
-      for (const role of ['actor', 'target']) {
+    for (let observationIndex = 0; observationIndex < attackObservations.length; observationIndex += 1) {
+      const observation = attackObservations[observationIndex];
+      const roles = ['actor', 'target'];
+      for (let roleIndex = 0; roleIndex < roles.length; roleIndex += 1) {
+        const role = roles[roleIndex];
         const unitKey = observation[role].unitKey;
         if (!unitCombatHistory.has(unitKey)) unitCombatHistory.set(unitKey, []);
         unitCombatHistory.get(unitKey).push({
@@ -1318,7 +1430,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
       resourceObservations,
       supportObservations,
       rosterSnapshots: state.rosterSnapshots.slice(),
-      unitCombatHistory: [...unitCombatHistory.entries()].map(([unitKey, observations]) => ({ unitKey, observations }))
+      unitCombatHistory: entriesFromMap(unitCombatHistory).map(entry => ({ unitKey: entry[0], observations: entry[1] }))
     };
   }
 
@@ -1331,7 +1443,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
       return matches.delete(String(matchId));
     },
-    listMatchIds: () => [...matches.keys()]
+    listMatchIds: () => keysFromMap(matches)
   });
 }
 
