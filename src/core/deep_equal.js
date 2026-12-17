@@ -18,21 +18,19 @@ const DEEP_EQUAL_SET_FOR_EACH = DEEP_EQUAL_SET.prototype.forEach;
 const DEEP_EQUAL_MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(DEEP_EQUAL_MAP.prototype, 'size').get;
 const DEEP_EQUAL_SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(DEEP_EQUAL_SET.prototype, 'size').get;
 
-function isDeepEqualMap(value) {
+function getDeepEqualMapSize(value) {
   try {
-    DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_SIZE_GETTER, value, []);
-    return true;
+    return DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_SIZE_GETTER, value, []);
   } catch (_brandError) {
-    return false;
+    return null;
   }
 }
 
-function isDeepEqualSet(value) {
+function getDeepEqualSetSize(value) {
   try {
-    DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_SIZE_GETTER, value, []);
-    return true;
+    return DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_SIZE_GETTER, value, []);
   } catch (_brandError) {
-    return false;
+    return null;
   }
 }
 
@@ -91,8 +89,10 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
   // `instanceof` would consult page-replaceable Map/Set @@hasInstance
   // after a hostile roster Proxy trap and could misclassify the collection as
   // an empty ordinary record.
-  if (isDeepEqualMap(left)) {
-    if (!isDeepEqualMap(right) || left.size !== right.size) return false;
+  const leftMapSize = getDeepEqualMapSize(left);
+  if (leftMapSize !== null) {
+    const rightMapSize = getDeepEqualMapSize(right);
+    if (rightMapSize === null || leftMapSize !== rightMapSize) return false;
     const leftEntries = [];
     const rightEntries = [];
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_FOR_EACH, left, [
@@ -122,8 +122,10 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
     return true;
   }
 
-  if (isDeepEqualSet(left)) {
-    if (!isDeepEqualSet(right) || left.size !== right.size) return false;
+  const leftSetSize = getDeepEqualSetSize(left);
+  if (leftSetSize !== null) {
+    const rightSetSize = getDeepEqualSetSize(right);
+    if (rightSetSize === null || leftSetSize !== rightSetSize) return false;
     const leftValues = [];
     const rightValues = [];
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_FOR_EACH, left, [
