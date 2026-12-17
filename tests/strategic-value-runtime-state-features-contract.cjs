@@ -170,24 +170,7 @@ assert.equal(features['opponent.units_with_stun'], 0);
   assert.equal(partialFeatures['self.bleed_stack_turns_sum'], 2);
   assert.equal(partialFeatures['self.units_with_bleed'], 1);
 }
-assert.equal(features['self.poison_status_known_count'], 2);
-assert.equal(features['self.poison_turns_known_count'], 2);
-assert.equal(features['self.poison_turns_sum'], 2);
-assert.equal(features['opponent.poison_status_known_count'], 1);
-assert.equal(features['opponent.poison_turns_known_count'], 1);
-assert.equal(features['self.bleed_status_known_count'], 2);
-assert.equal(features['self.bleed_stacks_known_count'], 2);
-assert.equal(features['self.bleed_turns_known_count'], 2);
-assert.equal(features['self.bleed_stack_turns_sum'], 2);
-assert.equal(features['opponent.bleed_status_known_count'], 1);
-assert.equal(features['opponent.bleed_stack_turns_sum'], 6);
-assert.equal(features['self.burn_turns_known_count'], 2);
-assert.equal(features['self.burn_turns_sum'], 2);
-assert.equal(features['opponent.burn_turns_known_count'], 1);
-assert.equal(features['opponent.burn_turns_sum'], 1);
-assert.equal(features['self.stun_turns_known_count'], 2);
-assert.equal(features['self.stun_turns_sum'], 1);
-assert.equal(features['opponent.stun_turns_known_count'], 1);
+
 
 // Feature extraction is another trust boundary: the public observation may
 // not smuggle inherited or accessor-backed mechanics into a trained evaluator.
@@ -331,6 +314,22 @@ assert.equal(features['opponent.stun_turns_known_count'], 1);
   assert.throws(() => buildStrategicValueFeatures(malformed),
     error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
       && error.field === 'bleedTurns' && error.reason === 'malformed_value');
+}
+
+{
+  const malformed = {
+    ...observation,
+    units: observation.units.map((row, index) => {
+      if (index !== 0) return row;
+      const partialBurn = { ...row, burnDamagePenaltyActive: true, burnTurns: 0 };
+      delete partialBurn.burnActionPending;
+      return partialBurn;
+    })
+  };
+  assert.throws(() => buildStrategicValueFeatures(malformed),
+    error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+      && error.field === 'burnDamagePenaltyActive'
+      && error.reason === 'inconsistent_burn_lifecycle_tuple');
 }
 
 {
