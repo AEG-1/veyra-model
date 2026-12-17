@@ -1718,10 +1718,30 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     fail('STRATEGY_RESOURCE_TRANSITION_UNDECLARED', `${skill.name} requires an explicit resourceTransition object or null`);
   }
   validateResourceTransition(envelope.resourceTransition, skill.name);
-  const ledger = envelope.tokenTransition;
-  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)) {
+  let ledgerDescriptor;
+  try {
+    ledgerDescriptor = Object.getOwnPropertyDescriptor(envelope, 'tokenTransition');
+  } catch (_reflectionError) {
+    fail('STRATEGY_TOKEN_TRANSITION_INVALID',
+      `${skill.name} tokenTransition descriptor could not be inspected`);
+  }
+  if (!ledgerDescriptor) {
     fail('STRATEGY_TOKEN_TRANSITION_MISSING', `${skill.name} requires an explicit tokenTransition`);
   }
+  if (!Object.prototype.hasOwnProperty.call(ledgerDescriptor, 'value')) {
+    fail('STRATEGY_TOKEN_TRANSITION_INVALID',
+      `${skill.name} tokenTransition must be an own data property`);
+  }
+  const ledgerRaw = ledgerDescriptor.value;
+  if (!ledgerRaw || typeof ledgerRaw !== 'object' || Array.isArray(ledgerRaw)) {
+    fail('STRATEGY_TOKEN_TRANSITION_MISSING', `${skill.name} requires an explicit tokenTransition record`);
+  }
+  // Provider results are untrusted callback output. Snapshot the nested ledger
+  // through the same descriptor-only boundary used for target metadata; no
+  // getter or ordinary Proxy [[Get]] trap may participate in admission.
+  const ledgerData = readOwnDataTargetRecord(
+    ledgerRaw, `${skill.name} tokenTransition`, 'STRATEGY_TOKEN_TRANSITION_INVALID');
+  const ledger = Object.fromEntries(Object.keys(ledgerData).map(key => [key, ledgerData[key]]));
   const missing = REQUIRED_TOKEN_FIELDS.filter(key => !Object.prototype.hasOwnProperty.call(ledger, key));
   if (missing.length) throw new TypeError(`${skill.name} tokenTransition missing ${missing.join(', ')}`);
   // Keep Native candidate admission on the same integer domain as the
@@ -1751,7 +1771,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
     fail('STRATEGY_TOKEN_MAX_MISMATCH', `actor ${actor.id} token maximum conflicts with ${skill.name} ledger`);
   }
-  if (ledger.cost > actor.tokens) return { affordable: false };
+  if (ledger.cost > actor.tokens) return { affordable: false, tokenTransition: ledger };
 
   const evidence = envelope.evidence;
   if (!evidence || typeof evidence !== 'object'
@@ -1865,7 +1885,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       }
     }
   }
-  return { affordable: true };
+  return { affordable: true, tokenTransition: ledger };
 }
 
 
@@ -3306,7 +3326,7 @@ function createNativeLegalActionProvider({
             targetIds: spec.targetIds.map(String),
             targetCount: spec.targetCount ?? null,
             reasonCode: 'action_envelope_unaffordable',
-            tokenCost: envelope.tokenTransition?.cost ?? null,
+            tokenCost: envelopeCheck.tokenTransition.cost,
             actorTokens: actor.tokens,
             evidence: envelope.evidence?.tokenTransition || 'validated native action envelope affordability',
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: structuredClone(envelopeCallbackBinding) } : {})
@@ -3442,7 +3462,7 @@ function createNativeLegalActionProvider({
           if (envelope.expiryClock !== 'recipient_owner_turn') {
             fail('STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED', 'Sanctified Breach requires recipient_owner_turn expiryClock');
           }
-          if (envelope.tokenTransition.cost !== 3) {
+          if (envelopeCheck.tokenTransition.cost !== 3) {
             fail('STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH', 'Sanctified Breach requires captured token cost 3');
           }
         }
@@ -3461,7 +3481,7 @@ function createNativeLegalActionProvider({
           ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: structuredClone(currentViewerSkillDescriptor) } : {}),
           turnBonus: envelope.turnBonus,
           resourceTransition: structuredClone(envelope.resourceTransition),
-          tokenTransition: structuredClone(envelope.tokenTransition),
+          tokenTransition: envelopeCheck.tokenTransition,
           procConfig: structuredClone(envelope.procConfig || []),
           ...(skill.kind === 'atk' ? { procCatalogComplete: true } : {}),
           legalityEvidence: {
