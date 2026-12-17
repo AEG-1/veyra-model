@@ -68,6 +68,46 @@ function normalize(payload) {
   });
 }
 
+// R244 must remain usable after its same-realm caller has poisoned Array
+// iteration. Exercise both the normalized decision snapshot and Native roster
+// projection under a throwing iterator, then verify the exact original is
+// restored before assertions continue.
+{
+  const payload = battlePayload();
+  const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  let iteratorCalls = 0;
+  let normalized = null;
+  let bridge = null;
+  let failure = null;
+  try {
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...originalIterator,
+      value() {
+        iteratorCalls += 1;
+        throw new Error('R244 adapter dispatched the page Array iterator');
+      }
+    });
+    normalized = normalize(payload);
+    bridge = gameClientState.buildGameClientNativeEngineInput({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
+  }
+  assert.equal(failure, null, 'R244 normalization and Native projection survive a poisoned page iterator');
+  assert.equal(iteratorCalls, 0, 'R244 uses indexed data traversal rather than the page iterator');
+  assert.equal(normalized?.teams?.ally?.length, 1);
+  assert.equal(normalized?.teams?.enemy?.length, 1);
+  assert.equal(bridge?.roster?.length, 2);
+  assert.equal(bridge?.roster?.[0]?.slotVacant, false);
+  assert.equal(bridge?.roster?.[1]?.slotVacant, false);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originalIterator);
+}
+
 function assertRefused(payload, path, expectedValueType, expectedCode = 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID') {
   assert.throws(
     () => normalize(payload),
