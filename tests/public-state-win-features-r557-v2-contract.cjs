@@ -624,19 +624,23 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
     }
   });
 
+  let snapshotFailure = null;
   try {
-    assert.throws(
-      () => FeatureV2.buildPublicStateWinFeaturesV2(
-        observation([hostile, unit('self', 2), unit('self', 3), unit('self', 4), unit('self', 5)],
-          [unit('opponent', 1), unit('opponent', 2), unit('opponent', 3), unit('opponent', 4), unit('opponent', 5)])
-      ),
-      /could not be descriptor-snapshotted/,
-      'mutated property/invocation/numeric/Array intrinsics must not validate forged mechanics'
+    FeatureV2.buildPublicStateWinFeaturesV2(
+      observation([hostile, unit('self', 2), unit('self', 3), unit('self', 4), unit('self', 5)],
+        [unit('opponent', 1), unit('opponent', 2), unit('opponent', 3), unit('opponent', 4), unit('opponent', 5)])
     );
+  } catch (error) {
+    snapshotFailure = error;
   } finally {
     restoreIntrinsics();
   }
 
+  assert.ok(
+    snapshotFailure instanceof TypeError
+      && /could not be descriptor-snapshotted/.test(snapshotFailure.message),
+    'mutated property/invocation/numeric/Array intrinsics must not validate forged mechanics'
+  );
   assert.equal(getterCalls, 0, 'the rejected row must not execute caller getters');
   for (let index = 0; index < guarded.length; index += 1) {
     assert.deepEqual(
