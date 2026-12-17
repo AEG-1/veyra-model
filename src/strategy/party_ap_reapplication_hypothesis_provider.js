@@ -8,9 +8,6 @@ const PARTY_AP_REAPPLICATION_POLICIES = Object.freeze([
   'replace_latest',
   'additive_refresh_latest'
 ]);
-const PARTY_AP_EVIDENCE_REFS = Object.freeze([
-  'data/nonultimate_advanced_resource_readiness_rules_research187.json'
-]);
 const PARTY_AP_BASELINE_SOURCE_PATHS = Object.freeze([
   'currentRoster.actor.id',
   'currentRoster.actor.side',
@@ -22,7 +19,12 @@ const PARTY_AP_BASELINE_SOURCE_PATHS = Object.freeze([
   'currentRoster.sameSideLivingRecipients[*].partyArmorPenBuff',
   'currentRoster.sameSideLivingRecipients[*].partyArmorPenTurns',
   'currentRoster.sameSideLivingRecipients[*].partyArmorPenApplierId',
-  'currentRoster.sameSideLivingRecipients[*].partyArmorPenSkipNextOwnerEnd'
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenSkipNextOwnerEnd',
+  'currentRoster.sameSideLivingRecipients[*].sourceFieldStates.armorPenBuff',
+  'currentRoster.sameSideLivingRecipients[*].sourceFieldStates.partyArmorPenBuff',
+  'currentRoster.sameSideLivingRecipients[*].sourceFieldStates.partyArmorPenTurns',
+  'currentRoster.sameSideLivingRecipients[*].sourceFieldStates.partyArmorPenApplierId',
+  'currentRoster.sameSideLivingRecipients[*].sourceFieldStates.partyArmorPenSkipNextOwnerEnd'
 ]);
 
 function ownDataValue(record, key, label) {
@@ -173,11 +175,15 @@ function validateReapplicationBaseline(baselineState, actorId) {
   };
 }
 
-function buildPartyApReapplicationHypothesisGroup() {
+function buildPartyApReapplicationHypothesisGroup({ evidenceRef } = {}) {
+  if (typeof evidenceRef !== 'string' || !evidenceRef.trim()) {
+    throw new TypeError('Party AP hypothesis requires a current roster evidence reference');
+  }
+  const evidenceRefs = [evidenceRef.trim()];
   return {
     id: 'party-ap-reapplication-policy',
-    rationale: 'R187 confirms only the first Sanctified Breach application. Reapplication amount and source-clock semantics are unobserved; these unweighted simulator alternatives keep the recipient set fixed.',
-    evidenceRefs: [...PARTY_AP_EVIDENCE_REFS],
+    rationale: 'The current source snapshot binds the complete Party AP recipient ledger, but does not establish repeated-cast stacking, refresh or applier-expiry behavior. These unweighted simulator alternatives keep the recipient set fixed.',
+    evidenceRefs,
     options: [
       {
         id: 'reject-reapplication',
@@ -231,7 +237,9 @@ function buildPartyApReapplicationHypothesisSet({
     actorId,
     baselineState,
     sourceCursor,
-    hypothesisGroups: [...hypothesisGroups, buildPartyApReapplicationHypothesisGroup()],
+    hypothesisGroups: [...hypothesisGroups, buildPartyApReapplicationHypothesisGroup({
+      evidenceRef: 'live-response:' + String(matchId) + ':turn:' + String(turnNo) + ':roster'
+    })],
     unmodeledMechanics,
     maxScenarioCount
   });
