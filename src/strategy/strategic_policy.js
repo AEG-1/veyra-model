@@ -996,7 +996,7 @@ function validateResolverState(beforeRoster, afterRoster, action) {
       throw new TypeError(`resolver for ${action.skill.name} returned invalid HP/alive state for ${afterId}`);
     }
   }
-  if (beforeById.size !== safeAfterRoster.length) {
+  if (beforeIds.length !== safeAfterRoster.length) {
     throw new TypeError(`resolver for ${action.skill.name} omitted a combatant`);
   }
   return safeAfterRoster;
