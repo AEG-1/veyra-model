@@ -13,6 +13,7 @@ const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const Legacy = require('../training/wpr/policy_win_features.js');
 const FeatureV2 = require('../training/wpr/policy_win_features_r557_v2.js');
 const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
+const ValueObservation = require('../src/strategy/strategic_value_observation.js');
 
 const PROVIDER_ID = 'veyra-public-state-win-features-v2';
 const SOURCE_PATH = path.join(__dirname, '..', 'training/wpr/policy_win_features_r557_v2.js');
@@ -151,6 +152,64 @@ assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
     assert.equal(features[metric + '_diff'], 0);
     assert.equal(features[metric + '_diff_known'], 0);
   }
+}
+
+// The WPR public-value observation must consume the same own-data/source-state
+// snapshot as the actor-observable path; provider checks happen only after this
+// projection and therefore cannot repair an upstream getter or sidecar bypass.
+{
+  let getterCalls = 0;
+  const owner = {
+    id: 'owner-1', side: 'ally', hp: 10, maxHP: 10, alive: true,
+    burnTurns: 0,
+    sourceFieldStates: { burnTurns: 'number_zero' }
+  };
+  const opponent = {
+    id: 'opponent-1', side: 'enemy', hp: 10, maxHP: 10, alive: true
+  };
+  Object.defineProperty(opponent, 'burnTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 7;
+    }
+  });
+  const projected = ValueObservation.buildPublicStateValueObservation(
+    [owner, opponent], 'ally'
+  );
+  assert.equal(projected.units[0].burnTurns, 0,
+    'explicit source-backed zero must survive the WPR public-value projection');
+  assert.equal(Object.prototype.hasOwnProperty.call(projected.units[1], 'burnTurns'), false,
+    'an accessor-backed public status must remain unknown before the WPR provider runs');
+  assert.equal(getterCalls, 0);
+  const features = FeatureV2.buildPublicStateWinFeaturesV2(projected);
+  assert.equal(features.self_burn_turns_mean, 0);
+  assert.equal(features.self_burn_turns_mean_known_fraction, 1);
+  assert.equal(features.opponent_burn_turns_mean_known_fraction, 0);
+}
+
+{
+  const owner = {
+    id: 'owner-1', side: 'ally', hp: 10, maxHP: 10, alive: true,
+    burnTurns: 0,
+    sourceFieldStates: { burnTurns: 'number_positive' }
+  };
+  const opponent = {
+    id: 'opponent-1', side: 'enemy', hp: 10, maxHP: 10, alive: true,
+    burnTurns: 2,
+    sourceFieldStates: { burnTurns: 'number_zero' }
+  };
+  const projected = ValueObservation.buildPublicStateValueObservation(
+    [owner, opponent], 'ally'
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(projected.units[0], 'burnTurns'), false,
+    'a source-sidecar mismatch must not enter WPR value rows');
+  assert.equal(Object.prototype.hasOwnProperty.call(projected.units[1], 'burnTurns'), false,
+    'a source-sidecar mismatch must not enter WPR value rows');
+  const features = FeatureV2.buildPublicStateWinFeaturesV2(projected);
+  assert.equal(features.self_burn_turns_mean_known_fraction, 0);
+  assert.equal(features.opponent_burn_turns_mean_known_fraction, 0);
 }
 
 // Every new field is type checked before it enters the WPR feature vector.
