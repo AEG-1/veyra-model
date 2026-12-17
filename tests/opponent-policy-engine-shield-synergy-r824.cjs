@@ -425,7 +425,11 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
       decisionPointIdentity,
       worldInventory: { complete: false },
       continuationPolicy: 'material_baseline',
-      horizonPlies: 32,
+      // Two plies after the root are sufficient to observe one opposing
+      // Mana Collapse response and a live same-actor continuation. A short
+      // bounded exchange avoids inventing repeated token-cost/Chaos-Eruption
+      // lifecycle behavior outside this target-selection fixture.
+      horizonPlies: 4,
       maxCandidates: 1,
       maxCells: 4,
       maxTotalBranches: 4
