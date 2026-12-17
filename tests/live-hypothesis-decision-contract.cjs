@@ -130,6 +130,44 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   ].includes(error.code),
   'an explicitly projected empty effects array must not be replaced');
 
+  // A persisted Judgment Seal effect may retain a defeated applier identity
+  // only when the source roster preserves the exact false/zero life tuple.
+  for (const aliveState of ['boolean_false', 'number_zero']) {
+    const deadApplierBaseline = structuredClone(sealBaseline);
+    const deadApplier = deadApplierBaseline.find(unit => unit.id === 'enemy');
+    deadApplier.alive = false;
+    deadApplier.hp = 0;
+    deadApplier.sourceFieldStates = { alive: aliveState, hp: 'number_zero' };
+    const deadApplierSet = LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: deadApplierBaseline, sourceCursor, hypothesisGroups: sealGroups
+    });
+    assert.equal(deadApplierSet.coverage.generatedScenarioCount, 2);
+    assert.deepEqual(
+      deadApplierSet.scenarios[1].initialState.find(unit => unit.id === 'recipient').effects,
+      [{
+        key: 'damage_taken', multiplier: 1.32, turns: 1,
+        source: 'Judgment Seal', applierId: 'enemy'
+      }],
+      'source-confirmed applier death does not erase a simulator-only persistence alternative'
+    );
+  }
+
+  for (const lifeState of [
+    { alive: false, hp: 0 },
+    { alive: false, hp: 0, sourceFieldStates: { alive: 'boolean_false', hp: 'number_positive' } },
+    { alive: false, hp: 0, sourceFieldStates: { alive: 'nonempty_string', hp: 'number_zero' } },
+    { alive: false, hp: 0, sourceFieldStates: { alive: 'boolean_false', hp: 'boolean_false' } }
+  ]) {
+    const unverifiedDeadApplierBaseline = structuredClone(sealBaseline);
+    Object.assign(unverifiedDeadApplierBaseline.find(unit => unit.id === 'enemy'), lifeState);
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: unverifiedDeadApplierBaseline, sourceCursor, hypothesisGroups: sealGroups
+    }), /source-valid life state/,
+    'missing or contradictory life provenance must not validate a persisted effect on a dead applier');
+  }
+
   const wrongSealRecord = structuredClone(sealGroups);
   wrongSealRecord[0].options[1].patches[0].value[0].multiplier = 1.31;
   assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
