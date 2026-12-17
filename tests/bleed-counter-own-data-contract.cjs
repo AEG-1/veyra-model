@@ -752,4 +752,73 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   }
 }
 
-console.log('Bleed paired-counter own-data contract passed: application/refresh and owner-turn ticking preserve pair semantics; own/inherited accessors, malformed pairs, unsafe clocks, Proxy reflection failures and non-writable ledgers reject before partial mutation.');
+// Bleed validation failures are raised after own-descriptor Proxy traps.
+// Capture the native TypeError constructor so page-global replacement cannot
+// alter the helper's stable error contract or execute attacker code.
+{
+  const target = makeTarget('bleed-reader-error-constructor', {
+    bleedStacks: 4, bleedTurns: 2
+  });
+  const nativeTypeError = globalThis.TypeError;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  let hostileCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'bleedStacks') {
+        globalThis.TypeError = function HostileTypeError() { hostileCalls += 1; };
+      }
+      return Object.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  let failure;
+  try {
+    api.effects.addBleed(proxy, 1, 2);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'TypeError', originalDescriptor);
+  }
+  assert.ok(failure instanceof nativeTypeError,
+    'Bleed reader validation must use the captured native TypeError after a descriptor trap');
+  assert.equal(failure.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(failure.field, 'bleedStacks');
+  assert.equal(failure.reason, 'invalid_value');
+  assert.equal(hostileCalls, 0,
+    'the Bleed descriptor trap must not redirect failure construction through global TypeError');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'), originalDescriptor);
+}
+
+// Poison and Bleed share the captured vacancy preflight, including its Error
+// identity. Verify the Bleed entry point cannot be redirected by the trap.
+{
+  const target = makeTarget('bleed-vacant-error-constructor', {
+    bleedStacks: 0, bleedTurns: 0, slotVacant: true
+  });
+  const nativeError = globalThis.Error;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Error');
+  let hostileCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'slotVacant') {
+        globalThis.Error = function HostileError() { hostileCalls += 1; };
+      }
+      return Object.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  let failure;
+  try {
+    api.effects.addBleed(proxy, 1, 2);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'Error', originalDescriptor);
+  }
+  assert.ok(failure instanceof nativeError,
+    'Bleed vacancy rejection must use the captured native Error after a descriptor trap');
+  assert.equal(failure.code, 'STRATEGY_VACANT_SLOT_NOT_COMBATANT');
+  assert.equal(hostileCalls, 0,
+    'the Bleed vacancy trap must not redirect failure construction through global Error');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Error'), originalDescriptor);
+}
+
+console.log('Bleed paired-counter own-data contract passed: application/refresh and owner-turn ticking preserve pair semantics; own/inherited accessors, malformed pairs, unsafe clocks, Proxy reflection failures, captured error constructors and non-writable ledgers reject before partial mutation.');
