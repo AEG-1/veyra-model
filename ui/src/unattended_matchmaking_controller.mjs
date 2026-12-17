@@ -311,7 +311,20 @@ export function createUnattendedMatchmakingController({
         value => ({ kind: 'value', value }),
         () => ({ kind: 'error' })
       );
-      const outcome = await Promise.race([operationPromise, timeoutPromise]);
+      // Promise.race(iterable) consumes its input through the mutable
+      // same-realm Array iterator. A page that poisons that iterator must not
+      // prevent the bounded adapter call from settling. Attach both outcomes
+      // directly and let the first callback win instead.
+      const outcome = await new Promise(resolve => {
+        let settled = false;
+        const settleOnce = value => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
+        operationPromise.then(settleOnce, () => settleOnce({ kind: 'error' }));
+        timeoutPromise.then(settleOnce, () => settleOnce({ kind: 'error' }));
+      });
       if (!enabled || generation !== expectedGeneration) return null;
       if (outcome === timeoutToken) {
         status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
