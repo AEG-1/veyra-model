@@ -150,13 +150,55 @@ assert.ok(!trustedJob.includes('getFinalTestSeedInventory'),
 
 const savedOidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
 const savedOidcToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+let preAuthorizationReads = 0;
+function observedReceipt(fields) {
+  return new Proxy(fields, {
+    get(target, key, receiver) {
+      preAuthorizationReads += 1;
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      preAuthorizationReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target) {
+      preAuthorizationReads += 1;
+      return Reflect.ownKeys(target);
+    }
+  });
+}
+const plausibleTraining = observedReceipt({
+  schema: 'veyra.plan07.stage_d.training_run.r557_v4.v1',
+  receiptSha256: '1'.repeat(64),
+  sourceCommit: '2'.repeat(40)
+});
+const plausibleLock = observedReceipt({
+  schema: 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1',
+  lockSha256: '3'.repeat(64),
+  identitySha256: '4'.repeat(64)
+});
+const plausibleSelection = observedReceipt({
+  schema: 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1',
+  receiptSha256: '5'.repeat(64),
+  trainingReceiptSha256: plausibleTraining.receiptSha256
+});
+const plausibleCalibration = observedReceipt({
+  schema: 'veyra.plan07.stage_d.calibration_run.r557_v4.v1',
+  receiptSha256: '6'.repeat(64),
+  selectionReceiptSha256: plausibleSelection.receiptSha256,
+  trainingReceiptSha256: plausibleTraining.receiptSha256
+});
 try {
   delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
   delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   assert.throws(() => RootSource.authorizeR557V4FinalTest(
-    null, null, null, null, null, null, null
+    plausibleTraining, plausibleLock, '/tmp/training-receipt.json',
+    plausibleSelection, '/tmp/selection-receipt.json',
+    plausibleCalibration, '/tmp/calibration-receipt.json'
   ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_REQUIRED',
-  'valid-looking or absent upstream receipts cannot mint final-test authority without the current job token');
+  'even plausible complete upstream receipt/lock inputs cannot mint final-test authority without the current job token');
+  assert.equal(preAuthorizationReads, 0,
+    'the missing-current-token gate must reject before reading any upstream receipt or lock field');
 } finally {
   if (savedOidcUrl === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
   else process.env.ACTIONS_ID_TOKEN_REQUEST_URL = savedOidcUrl;
