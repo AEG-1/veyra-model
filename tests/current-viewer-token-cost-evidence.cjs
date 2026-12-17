@@ -185,21 +185,22 @@ for (const [name, cost] of [['Slash', 0], ['Fireball', 6]]) {
       preparePayload: item.preparePayload
     });
     const originalIterator = Array.prototype[Symbol.iterator];
-    let iteratorTrapReached = false;
+    let iteratorCalls = 0;
     let failure = null;
+    const poisonedIterator = function () {
+      iteratorCalls += 1;
+      throw new Error('poisoned page Array iterator during R385 alias diagnostics');
+    };
     try {
-      Array.prototype[Symbol.iterator] = function () {
-        iteratorTrapReached = true;
-        throw new Error('poisoned page Array iterator during R385 alias diagnostics');
-      };
+      Array.prototype[Symbol.iterator] = poisonedIterator;
       R385.assessSkillAvailabilityR385(request);
     } catch (error) {
       failure = error;
     } finally {
       Array.prototype[Symbol.iterator] = originalIterator;
     }
-    assert.equal(iteratorTrapReached, true,
-      item.label + ': the page Array iterator must remain poisoned during evaluation');
+    assert.equal(iteratorCalls, 0,
+      item.label + ': alias diagnostics must not consume the page Array iterator');
     assert.equal(failure?.code, 'R385_AVAILABILITY_ALIAS_CONFLICT',
       item.label + ': conflicts retain the typed availability error');
     assert.deepEqual(failure?.fields, item.expectedFields,

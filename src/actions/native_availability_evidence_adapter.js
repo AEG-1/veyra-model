@@ -76,7 +76,7 @@ function own(object, key) {
 // Project known fields with indexed reads: Object.fromEntries() consumes the
 // page Array iterator, which may already be poisoned when this adapter runs.
 function projectAliasFields(record, present) {
-  const projected = Object.create(null);
+  const projected = {};
   for (let index = 0; index < present.length; index += 1) {
     const field = present[index];
     projected[field] = record[field];
