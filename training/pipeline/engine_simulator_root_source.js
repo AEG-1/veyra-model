@@ -670,7 +670,7 @@ function getR557V4GitHubOidcJwks() {
   return jwks;
 }
 
-function verifyR557V4GitHubOidcToken(token, expectedAudience) {
+function verifyR557V4GitHubOidcTokenWithJwks(token, expectedAudience, jwks) {
   const parts = typeof token === 'string' ? token.split('.') : [];
   if (parts.length !== 3 || parts.some(part => !part)
       || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) {
@@ -692,7 +692,10 @@ function verifyR557V4GitHubOidcToken(token, expectedAudience) {
     fail('GitHub Actions OIDC JWT uses an unsupported signing header',
       'R557_CURRENT_WORKFLOW_OIDC_INVALID');
   }
-  const jwks = getR557V4GitHubOidcJwks();
+  if (!jwks || !Array.isArray(jwks.keys) || jwks.keys.length === 0) {
+    fail('GitHub OIDC JWKS contains no signing keys',
+      'R557_CURRENT_WORKFLOW_OIDC_JWKS_INVALID');
+  }
   const jwk = jwks.keys.find(key => key && key.kid === header.kid);
   if (!jwk || jwk.kty !== 'RSA'
       || (jwk.use != null && jwk.use !== 'sig')
@@ -714,7 +717,7 @@ function verifyR557V4GitHubOidcToken(token, expectedAudience) {
     signatureValid = false;
   }
   if (!signatureValid) {
-    fail('GitHub Actions OIDC JWT signature does not verify against the published issuer JWKS',
+    fail('GitHub Actions OIDC JWT signature does not verify against the supplied JWKS',
       'R557_CURRENT_WORKFLOW_OIDC_SIGNATURE_INVALID');
   }
   if (claims.aud !== expectedAudience
@@ -725,6 +728,28 @@ function verifyR557V4GitHubOidcToken(token, expectedAudience) {
   }
   return claims;
 }
+
+function verifyR557V4GitHubOidcToken(token, expectedAudience) {
+  // Production always resolves the pinned GitHub issuer's live JWKS. The
+  // explicit-JWKS helper below is isolated to metadata-only contract tests.
+  return verifyR557V4GitHubOidcTokenWithJwks(
+    token, expectedAudience, getR557V4GitHubOidcJwks()
+  );
+}
+
+// Test-only seam: exercises the exact signature and claim validators with an
+// ephemeral fixture key. It cannot request a token or issue any inventory
+// capability; production issuers never call this function.
+function verifyR557V4CurrentRunTokenForTest(token, scope, fixtureJwks, environment) {
+  const policy = R557_V4_CURRENT_RUN_POLICIES[scope];
+  if (!policy) {
+    fail('R557.4 current-run test verifier requires a configured selection/calibration scope',
+      'R557_CURRENT_WORKFLOW_OIDC_TEST_SCOPE_INVALID');
+  }
+  const claims = verifyR557V4GitHubOidcTokenWithJwks(token, policy.audience, fixtureJwks);
+  return validateR557V4CurrentRunClaims(claims, scope, environment);
+}
+
 
 function requireR557V4CurrentRunAuthorization(scope) {
   const policy = R557_V4_CURRENT_RUN_POLICIES[scope];
@@ -2665,7 +2690,7 @@ module.exports=Object.freeze({
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
   getTrainingSeedInventory,getModelSelectionSeedInventory,authorizeR557V4ModelSelection,
-  validateR557V4CurrentRunClaims,
+  validateR557V4CurrentRunClaims,verifyR557V4CurrentRunTokenForTest,
   authorizeR557V4Calibration,validateR557V4SelectionReceipt,getCalibrationSeedInventory,getFinalTestSeedInventory,
   R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,

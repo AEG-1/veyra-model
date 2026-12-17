@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -107,6 +108,93 @@ assert.throws(() => rootSource.validateR557V4CurrentRunClaims(
   selectionClaims, 'final_test', oidcRuntime
 ), error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
 'final-test identity remains disabled until #496 has a dedicated protected workflow');
+
+// Exercise the actual RS256/JWKS verifier without contacting GitHub or using
+// a live Actions token. The explicit JWKS only reaches the test-only verifier;
+// inventory issuers always fetch the pinned GitHub JWKS internally.
+const { publicKey: fixturePublicKey, privateKey: fixturePrivateKey } =
+  crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const fixtureJwk = {
+  ...fixturePublicKey.export({ format: 'jwk' }),
+  kid: 'r557-v4-contract-ephemeral-key',
+  use: 'sig',
+  alg: 'RS256'
+};
+const fixtureJwks = { keys: [fixtureJwk] };
+function signFixtureOidcToken(claims, kid = fixtureJwk.kid) {
+  const header = { alg: 'RS256', typ: 'JWT', kid };
+  const unsigned = [
+    Buffer.from(JSON.stringify(header)).toString('base64url'),
+    Buffer.from(JSON.stringify(claims)).toString('base64url')
+  ].join('.');
+  const signature = crypto.sign('RSA-SHA256', Buffer.from(unsigned), fixturePrivateKey)
+    .toString('base64url');
+  return unsigned + '.' + signature;
+}
+const verifiedSelectionToken = signFixtureOidcToken(selectionClaims);
+const verifiedSelectionProof = rootSource.verifyR557V4CurrentRunTokenForTest(
+  verifiedSelectionToken, 'model_selection', fixtureJwks, oidcRuntime
+);
+assert.equal(verifiedSelectionProof.scope, 'model_selection');
+assert.equal(verifiedSelectionProof.workflowPath,
+  '.github/workflows/plan07-stage-d-model-selection.yml');
+assert.equal(verifiedSelectionProof.runId, oidcRuntime.GITHUB_RUN_ID);
+assert.deepEqual(Object.keys(verifiedSelectionProof).sort(), [
+  'audience', 'eventName', 'jtiSha256', 'runAttempt', 'runId', 'scope',
+  'workflowPath', 'workflowRef', 'workflowSha'
+].sort(), 'verified token exposes only a frozen caller/run binding, not seed or inventory data');
+assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
+  signFixtureOidcToken(calibrationClaims), 'model_selection', fixtureJwks, oidcRuntime
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_AUDIENCE_INVALID',
+'calibration audience cannot verify as model-selection authority');
+const verifiedCalibrationProof = rootSource.verifyR557V4CurrentRunTokenForTest(
+  signFixtureOidcToken(calibrationClaims), 'calibration', fixtureJwks, oidcRuntime
+);
+assert.equal(verifiedCalibrationProof.scope, 'calibration');
+assert.equal(verifiedCalibrationProof.workflowPath,
+  '.github/workflows/plan07-stage-d-calibration-r557-v4.yml');
+
+const tamperedSignatureParts = verifiedSelectionToken.split('.');
+tamperedSignatureParts[2] = (tamperedSignatureParts[2][0] === 'A' ? 'B' : 'A')
+  + tamperedSignatureParts[2].slice(1);
+assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
+  tamperedSignatureParts.join('.'), 'model_selection', fixtureJwks, oidcRuntime
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_SIGNATURE_INVALID',
+'tampered RS256 signature is rejected by the real verifier');
+assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
+  signFixtureOidcToken(selectionClaims, 'unknown-fixture-key'),
+  'model_selection', fixtureJwks, oidcRuntime
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_INVALID',
+'unknown signing key ID is rejected before claim binding');
+const signedInvalidClaims = [
+  ['wrong issuer', { iss: 'https://attacker.invalid' }],
+  ['wrong workflow', {
+    workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-calibration-r557-v4.yml@refs/heads/main'
+  }],
+  ['wrong protected ref', { ref: 'refs/heads/attacker' }],
+  ['wrong run ID', { run_id: '999999999' }]
+];
+for (const [label, changes] of signedInvalidClaims) {
+  assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
+    signFixtureOidcToken({ ...selectionClaims, ...changes }),
+    'model_selection', fixtureJwks, oidcRuntime
+  ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID', label);
+}
+assert.throws(() => rootSource.verifyR557V4CurrentRunTokenForTest(
+  verifiedSelectionToken, 'model_selection', fixtureJwks,
+  { ...oidcRuntime, GITHUB_RUN_ATTEMPT: '3' }
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID',
+'runtime run-attempt binding rejects a correctly signed token from a different attempt');
+
+// The production issuer must continue to use the live, pinned JWKS path and
+// must not call or accept the test-only fixture verifier.
+const currentRunIssuerStart = source.indexOf('function requireR557V4CurrentRunAuthorization(scope) {');
+const currentRunIssuerEnd = source.indexOf('\nfunction r557V4PolicyKey(', currentRunIssuerStart);
+const currentRunIssuerSource = source.slice(currentRunIssuerStart, currentRunIssuerEnd);
+assert.match(currentRunIssuerSource,
+  /verifyR557V4GitHubOidcToken\\(token, policy\\.audience\\)/);
+assert.doesNotMatch(currentRunIssuerSource, /verifyR557V4CurrentRunTokenForTest/);
+
 
 
 const generatedSourceRoots = new Map(trainingSeedRows.map(row => [
