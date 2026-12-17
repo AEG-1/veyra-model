@@ -126,9 +126,9 @@ function applyPartyGrant(units, options = {}) {
     getOwnPropertyDescriptor(target, field) {
       if (field === 'partyArmorPenSkipNextOwnerEnd') {
         skipDescriptorReads += 1;
-        // Calls 1–3 are initial snapshot and both pre-write validations;
-        // call 4 is the last field in the first post-write verification sweep.
-        if (skipDescriptorReads === 4 && !sideEffectApplied) {
+        // Calls 1 and 2 are the initial snapshot and pre-write validation;
+        // call 3 is the last field in the first post-write verification sweep.
+        if (skipDescriptorReads === 3 && !sideEffectApplied) {
           sideEffectApplied = true;
           Reflect.defineProperty(firstRaw, 'armorPenBuff', {
             ...beforeFirst.armorPenBuff,
@@ -204,10 +204,8 @@ function applyPartyGrant(units, options = {}) {
   });
   assert.throws(() => effects.partyArmorPenetration(
     [first, second], 0.10, 1, options
-  ), error =>
-    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
-      && error.field === 'appliedById'
-      && error.reason === 'invalid_value');
+  ), error => error instanceof TypeError
+    && /primitive recipient id/.test(error.message));
   assert.equal(getCalls, 0);
   assert.deepEqual(descriptors(first), beforeFirst);
   assert.deepEqual(descriptors(second), beforeSecond);
