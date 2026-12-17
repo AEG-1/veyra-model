@@ -1803,6 +1803,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     Object.defineProperty(setWithShadowedSize, 'size', { value: 99 });
     assert.equal(isDeepStrictEqual(setWithShadowedSize, new Set(['entry'])), true,
       'Set brand and cardinality must come from captured internal-slot accessors, not a shadowed size property');
+    assert.equal(isDeepStrictEqual(Object.create(Map.prototype), new Map()), false,
+      'a Map-prototype impostor without a Map internal slot must not compare equal to a real Map');
+    assert.equal(isDeepStrictEqual(Object.create(Set.prototype), new Set()), false,
+      'a Set-prototype impostor without a Set internal slot must not compare equal to a real Set');
   } catch (error) {
     failure = error;
   } finally {
