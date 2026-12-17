@@ -39,7 +39,7 @@ function sealRootManifest(splitPartitionScope, splitValues) {
     finalTestClusters: splitValues.finalTestClusters
   };
   const splitManifest = { ...splitCore, sha256: Stack.Learning.digest(splitCore) };
-  const manifestCore = { splitPartitionScope, splitManifest };
+  const manifestCore = { source: { splitPartitionScope }, splitPartitionScope, splitManifest };
   return { ...manifestCore, sha256: Stack.Learning.digest(manifestCore) };
 }
 const trainingSplit = {
