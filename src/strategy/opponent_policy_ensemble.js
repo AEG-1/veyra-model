@@ -364,14 +364,22 @@ function normalizeWorldInventoryContract(value, label = 'worldInventory') {
       || (prototype !== WORLD_INVENTORY_INTRINSICS.objectPrototype && prototype !== null)) {
     throw new TypeError(label + ' must be a plain own-data record');
   }
-  const completeDescriptor = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(
+  const descriptorRecordEntry = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(
     descriptors, 'complete'
   );
-  if (!completeDescriptor || completeDescriptor.enumerable !== true
-      || !WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(completeDescriptor, 'value')) {
+  const completePropertyDescriptor = descriptorRecordEntry?.value;
+  const completeEnumerable = completePropertyDescriptor
+    && WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(
+      completePropertyDescriptor, 'enumerable'
+    );
+  const completeValueDescriptor = completePropertyDescriptor
+    && WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(
+      completePropertyDescriptor, 'value'
+    );
+  if (!descriptorRecordEntry || !completeEnumerable?.value || !completeValueDescriptor) {
     throw new TypeError(label + '.complete must be an enumerable own-data property');
   }
-  const complete = completeDescriptor.value;
+  const complete = completeValueDescriptor.value;
   if (typeof complete !== 'boolean') {
     throw new TypeError(label + '.complete must be explicit');
   }
@@ -393,15 +401,16 @@ function normalizeWorldInventoryContract(value, label = 'worldInventory') {
     }
   }
   const readOwnData = key => {
-    const descriptor = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(descriptors, key);
-    if (!descriptor || descriptor.enumerable !== true) {
+    const recordEntry = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(descriptors, key);
+    const propertyDescriptor = recordEntry?.value;
+    const enumerableDescriptor = propertyDescriptor
+      && WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(propertyDescriptor, 'enumerable');
+    const dataValueDescriptor = propertyDescriptor
+      && WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(propertyDescriptor, 'value');
+    if (!recordEntry || !enumerableDescriptor?.value || !dataValueDescriptor) {
       throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
     }
-    const dataValue = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(descriptor, 'value');
-    if (!dataValue) {
-      throw new TypeError(label + '.' + key + ' must be an enumerable own-data property');
-    }
-    return dataValue.value;
+    return dataValueDescriptor.value;
   };
   if (!complete) return { complete: false };
   return {
