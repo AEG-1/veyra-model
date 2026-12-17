@@ -1155,6 +1155,188 @@ function normalizeCurrentStatusObservations(unit, identity, matchId, observation
   }));
 }
 
+function normalizeCurrentMechanicStateObservations(unit, identity, matchId, observationBatch) {
+  const expectedPaths = Object.fromEntries(CURRENT_MECHANIC_STATE_FIELDS.map(field => [
+    field, 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field
+  ]));
+  const read = ownField(unit, 'mechanicStateObservations');
+  const rows = read.present && read.status === 'present' && Array.isArray(read.value) ? read.value : [];
+  const byField = new Map();
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const field = ownField(row, 'field');
+    if (!field.present || field.status !== 'present'
+        || !CURRENT_MECHANIC_STATE_FIELDS.includes(field.value)
+        || byField.has(field.value)) continue;
+    const name = field.value;
+    const match = ownField(row, 'matchId');
+    const turn = ownField(row, 'turnNo');
+    const log = ownField(row, 'observedAtLogId');
+    const path = ownField(row, 'sourcePath');
+    const temporal = ownField(row, 'temporalScope');
+    const valueRead = ownField(row, 'value');
+    const knownnessRead = ownField(row, 'knownness');
+    const sourceStateRead = ownField(row, 'sourceFieldState');
+    const identityBound = match.present && match.status === 'present'
+      && String(match.value) === String(matchId)
+      && turn.present && turn.status === 'present' && turn.value === observationBatch.turnNo
+      && log.present && log.status === 'present' && log.value === observationBatch.lastLogId
+      && path.present && path.status === 'present' && path.value === expectedPaths[name]
+      && temporal.present && temporal.status === 'present'
+      && temporal.value === 'current_same_response_roster';
+    let value = null;
+    let knownness = 'malformed_or_unbound_mechanic_observation';
+    let evidenceClass = 'unknown';
+    if (identityBound && valueRead.present && valueRead.status === 'present'
+        && knownnessRead.present && knownnessRead.status === 'present'
+        && sourceStateRead.present && sourceStateRead.status === 'present'
+        && typeof knownnessRead.value === 'string'
+        && typeof sourceStateRead.value === 'string') {
+      const candidate = valueRead.value;
+      const valueType = CURRENT_MECHANIC_STATE_VALUE_TYPES[name];
+      let valid = false;
+      let expectedSourceState = null;
+      let expectedKnownness = null;
+      if (valueType === 'boolean' && typeof candidate === 'boolean') {
+        valid = true;
+        expectedSourceState = candidate ? 'boolean_true' : 'boolean_false';
+        expectedKnownness = candidate ? 'observed_boolean_true' : 'observed_boolean_false';
+      } else if (valueType === 'nonnegative_safe_integer'
+          && Number.isSafeInteger(candidate) && candidate >= 0) {
+        valid = true;
+        expectedSourceState = candidate === 0 ? 'number_zero' : 'number_positive';
+        expectedKnownness = candidate === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+      } else if (valueType === 'taunt_turns'
+          && Number.isSafeInteger(candidate) && candidate >= 0 && candidate <= 2) {
+        valid = true;
+        expectedSourceState = candidate === 0 ? 'number_zero' : 'number_positive';
+        expectedKnownness = candidate === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+      } else if (valueType === 'nullable_taunt_source' && candidate === null
+          && knownnessRead.value === 'observed_explicit_null') {
+        valid = true;
+        expectedSourceState = 'null';
+        expectedKnownness = 'observed_explicit_null';
+      } else if (valueType === 'nullable_taunt_source'
+          && typeof candidate === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(candidate)) {
+        valid = true;
+        expectedSourceState = 'nonempty_string';
+        expectedKnownness = 'observed_enum_value';
+      }
+
+      if (valid && sourceStateRead.value !== expectedSourceState) {
+        knownness = 'source_state_value_mismatch';
+      } else if (valid && knownnessRead.value !== expectedKnownness) {
+        knownness = 'adapter_knownness_value_mismatch';
+      } else if (valid) {
+        value = candidate;
+        knownness = expectedKnownness;
+        evidenceClass = 'observed_context';
+      } else if (candidate === null || candidate === undefined) {
+        knownness = knownnessRead.value;
+        if (knownness === 'observed_explicit_null') knownness = 'malformed_explicit_null';
+      } else if (valueType === 'boolean') {
+        knownness = 'malformed_boolean_value';
+      } else if (valueType === 'nullable_taunt_source') {
+        knownness = 'malformed_enum_value';
+      } else if (typeof candidate === 'number' && !Number.isFinite(candidate)) {
+        knownness = 'malformed_non_finite_number';
+      } else if (typeof candidate === 'number' && Number.isSafeInteger(candidate)
+          && (candidate < 0 || (valueType === 'taunt_turns' && candidate > 2))) {
+        knownness = 'malformed_safe_integer_out_of_range';
+      } else {
+        knownness = 'malformed_nonnegative_safe_integer';
+      }
+      // A descriptor-derived absence/accessor/malformed state is more
+      // specific than a generic null value in the adapter's observation row.
+      if (value === null && ([
+        'absent', 'inherited', 'accessor', 'reflection_error',
+        'prototype_cycle', 'prototype_depth_limit'
+      ].includes(knownnessRead.value) || knownnessRead.value.startsWith('malformed_'))) {
+        knownness = knownnessRead.value;
+      }
+    } else if (!identityBound && knownnessRead.present && knownnessRead.status === 'present'
+        && typeof knownnessRead.value === 'string') {
+      knownness = 'malformed_or_unbound_mechanic_observation';
+    } else if (knownnessRead.present && knownnessRead.status === 'present'
+        && typeof knownnessRead.value === 'string'
+        && ['absent', 'inherited', 'accessor', 'reflection_error'].includes(knownnessRead.value)) {
+      knownness = knownnessRead.value;
+    }
+    byField.set(name, {
+      field: name,
+      value,
+      knownness,
+      sourceFieldState: sourceStateRead.present && sourceStateRead.status === 'present'
+        && typeof sourceStateRead.value === 'string' ? sourceStateRead.value : 'unverified',
+      evidenceClass,
+      temporalScope: 'current_same_response_roster',
+      sourcePath: expectedPaths[name],
+      matchId: String(matchId),
+      turnNo: observationBatch.turnNo,
+      observedAtLogId: observationBatch.lastLogId
+    });
+  }
+
+  const normalized = CURRENT_MECHANIC_STATE_FIELDS.map(field => byField.get(field) || ({
+    field,
+    value: null,
+    knownness: read.present && read.status === 'present'
+      ? 'missing_adapter_mechanic_observation_row' : 'mechanic_state_observations_not_available',
+    sourceFieldState: 'not_observed',
+    evidenceClass: 'unknown',
+    temporalScope: 'current_same_response_roster',
+    sourcePath: expectedPaths[field],
+    matchId: String(matchId),
+    turnNo: observationBatch.turnNo,
+    observedAtLogId: observationBatch.lastLogId
+  }));
+  const normalizedByField = new Map(normalized.map(row => [row.field, row]));
+  const numericKnown = row => Boolean(row && [
+    'observed_numeric_zero', 'observed_numeric_positive'
+  ].includes(row.knownness) && Number.isSafeInteger(row.value) && row.value >= 0);
+  const booleanKnown = row => Boolean(row && [
+    'observed_boolean_true', 'observed_boolean_false'
+  ].includes(row.knownness) && typeof row.value === 'boolean');
+  const tauntSourceKnown = row => Boolean(row && (
+    (row.knownness === 'observed_enum_value'
+      && typeof row.value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(row.value))
+    || (row.knownness === 'observed_explicit_null' && row.value === null)
+  ));
+  const invalidateTuple = (fields, knownness) => {
+    for (const field of fields) {
+      const row = normalizedByField.get(field);
+      row.value = null;
+      row.knownness = knownness;
+      row.evidenceClass = 'unknown';
+    }
+  };
+
+  const burnFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  const burnTurns = normalizedByField.get('burnTurns');
+  const burnPenalty = normalizedByField.get('burnDamagePenaltyActive');
+  const burnPending = normalizedByField.get('burnActionPending');
+  if (numericKnown(burnTurns) && booleanKnown(burnPenalty) && booleanKnown(burnPending)) {
+    const validPendingTuple = (burnTurns.value === 0 && burnPenalty.value === false)
+      || (burnTurns.value === 1 && burnPenalty.value === true);
+    if ((burnTurns.value === 0 && burnPenalty.value === true)
+        || (burnPending.value === true && !validPendingTuple)) {
+      invalidateTuple(burnFields, 'inconsistent_burn_lifecycle_tuple');
+    }
+  }
+
+  const tauntFields = ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'];
+  const tauntTurns = normalizedByField.get('tauntTurnsRemaining');
+  const tauntSkip = normalizedByField.get('tauntSkipNextOwnerEnd');
+  const tauntSource = normalizedByField.get('tauntSource');
+  if (numericKnown(tauntTurns) && booleanKnown(tauntSkip) && tauntSourceKnown(tauntSource)) {
+    const validTauntTuple = tauntTurns.value === 0
+      ? tauntSkip.value === false && tauntSource.value === null
+      : typeof tauntSource.value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(tauntSource.value);
+    if (!validTauntTuple) invalidateTuple(tauntFields, 'inconsistent_taunt_lifecycle_tuple');
+  }
+  return normalized;
+}
+
 function makeR173EngineRosterProjection(actor) {
   const profile = actor.currentPrivateProfile.profileValues || {};
   const publicState = actor.publicState || {};
