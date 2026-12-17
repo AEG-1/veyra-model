@@ -1121,6 +1121,7 @@ function summarizeExplicitNativeEmptyCandidateSet(metadata, actorId) {
     decisionStateSha256,
     providerId,
     providerConfigSha256,
+    invocation: decisionBinding.invocation,
     runtimeSkillCount,
     dispositionCount,
     excludedSkillNames,
@@ -1303,8 +1304,15 @@ function scoreLiveCandidatesAcrossHypotheses({
 
     const worldSetKey = [...executionKeys].sort().join('\n');
     worldCandidateMetadata.push(worldMetadata);
-    const nativeEmptySetDisposition = worldActions.length === 0
+    const emptySetSummary = worldActions.length === 0
       ? summarizeExplicitNativeEmptyCandidateSet(worldMetadata, actorId)
+      : null;
+    const nativeEmptySetDisposition = emptySetSummary
+      ? {
+        ...emptySetSummary,
+        worldIndex,
+        scenarioId: String(scenario.scenarioId)
+      }
       : null;
     if (worldActions.length === 0
         && nativeEmptySetDisposition?.status !== 'explicit_complete_native_empty_set') {
