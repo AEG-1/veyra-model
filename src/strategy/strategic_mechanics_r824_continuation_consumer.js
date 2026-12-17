@@ -189,7 +189,7 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
     descriptors = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
     assertR824CallerIntrinsicsIntact();
   } catch (_error) {
-    if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
+    assertR824CallerIntrinsicsIntact();
     throw new R824_CAPTURED_TYPE_ERROR(label + ' descriptors must be safely readable');
   }
   if (prototype !== Object.prototype && prototype !== null) {
@@ -240,7 +240,7 @@ function denseArray(value, label, minimumLength = 0) {
     descriptors = isArray ? R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value) : null;
     if (isArray) assertR824CallerIntrinsicsIntact();
   } catch (_error) {
-    if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
+    assertR824CallerIntrinsicsIntact();
     throw new R824_CAPTURED_TYPE_ERROR(label + ' could not be safely inspected');
   }
   if (!isArray || prototype !== Array.prototype || !descriptors
@@ -514,7 +514,7 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
     descriptors = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
     assertR824CallerIntrinsicsIntact();
   } catch (_error) {
-    if (_error?.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') throw _error;
+    assertR824CallerIntrinsicsIntact();
     throw new R824_CAPTURED_TYPE_ERROR(label + ' descriptors must be safely readable');
   }
   if (isArray) {
