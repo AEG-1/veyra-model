@@ -4,6 +4,22 @@ const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
 
+// Capture the proof-path primitives before caller-provided candidate providers
+// can execute same-realm Proxy traps and poison page collection methods.
+const LIVE_EMPTY_ARRAY_IS_ARRAY = Array.isArray;
+const LIVE_EMPTY_ARRAY_PROTOTYPE = Array.prototype;
+const LIVE_EMPTY_OBJECT_PROTOTYPE = Object.prototype;
+const LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const LIVE_EMPTY_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const LIVE_EMPTY_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const LIVE_EMPTY_REFLECT_APPLY = Reflect.apply;
+const LIVE_EMPTY_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const LIVE_EMPTY_STRING = String;
+const LIVE_EMPTY_STRING_TRIM = String.prototype.trim;
+const LIVE_EMPTY_STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
+const LIVE_EMPTY_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+
  // Exact callback-issued scenario objects carry their Engine assumptions in a
  // private capability map. Arbitrary caller objects are rejected by identity
  // without reflecting over them, so getters and Proxy traps cannot execute.
