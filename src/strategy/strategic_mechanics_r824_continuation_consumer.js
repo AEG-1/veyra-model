@@ -139,6 +139,16 @@ for (let index = 0; index < R824_GUARDED_INTRINSIC_SLOTS.length; index += 1) {
   R824_GUARDED_INTRINSIC_DESCRIPTORS[index] =
     R824_INTRINSICS.objectGetOwnPropertyDescriptor(slot[0], slot[1]);
 }
+const R824_ARRAY_PROTOTYPE_BASE_KEYS =
+  R824_INTRINSICS.reflectOwnKeys(R824_INTRINSICS.arrayPrototype);
+const R824_ARRAY_PROTOTYPE_BASE_DESCRIPTORS = [];
+for (let index = 0; index < R824_ARRAY_PROTOTYPE_BASE_KEYS.length; index += 1) {
+  R824_ARRAY_PROTOTYPE_BASE_DESCRIPTORS[index] =
+    R824_INTRINSICS.objectGetOwnPropertyDescriptor(
+      R824_INTRINSICS.arrayPrototype, R824_ARRAY_PROTOTYPE_BASE_KEYS[index]
+    );
+}
+
 const R824_GUARDED_GLOBAL_BINDINGS = [
   ['Object', Object],
   ['Reflect', Reflect],
@@ -182,7 +192,14 @@ function r824CreateIntrinsicGuardState() {
     r824Define(savedGlobals, String(index), null);
     r824Define(changedGlobals, String(index), false);
   }
-  return { savedSlots, changedSlots, savedGlobals, changedGlobals };
+  return {
+    savedSlots,
+    changedSlots,
+    savedGlobals,
+    changedGlobals,
+    arrayPrototypeOverlayKeys: [],
+    arrayPrototypeOverlayDescriptors: R824_INTRINSICS.objectCreate(null)
+  };
 }
 
 function r824RestoreDescriptor(target, key, descriptor) {
@@ -190,6 +207,62 @@ function r824RestoreDescriptor(target, key, descriptor) {
     R824_INTRINSICS.objectDefineProperty(target, key, descriptor);
   } else {
     R824_INTRINSICS.reflectDeleteProperty(target, key);
+  }
+}
+
+function r824ArrayPrototypeBaselineIndex(key) {
+  for (let index = 0; index < R824_ARRAY_PROTOTYPE_BASE_KEYS.length; index += 1) {
+    if (R824_ARRAY_PROTOTYPE_BASE_KEYS[index] === key) return index;
+  }
+  return -1;
+}
+
+function r824RecordArrayPrototypeOverride(state, key, descriptor) {
+  if (!r824HasOwn(state.arrayPrototypeOverlayDescriptors, key)) {
+    r824ArrayAppend(state.arrayPrototypeOverlayKeys, key);
+  }
+  R824_INTRINSICS.objectDefineProperty(
+    state.arrayPrototypeOverlayDescriptors,
+    key,
+    { configurable: true, enumerable: true, writable: true, value: descriptor }
+  );
+}
+
+function r824QuarantineArrayPrototype(state) {
+  const currentKeys = R824_INTRINSICS.reflectOwnKeys(R824_INTRINSICS.arrayPrototype);
+  for (let index = 0; index < R824_ARRAY_PROTOTYPE_BASE_KEYS.length; index += 1) {
+    const key = R824_ARRAY_PROTOTYPE_BASE_KEYS[index];
+    let currentDescriptor = null;
+    for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+      if (currentKeys[currentIndex] === key) {
+        currentDescriptor = R824_INTRINSICS.objectGetOwnPropertyDescriptor(
+          R824_INTRINSICS.arrayPrototype, key
+        );
+        break;
+      }
+    }
+    const baselineDescriptor = R824_ARRAY_PROTOTYPE_BASE_DESCRIPTORS[index];
+    if (!r824DescriptorsEqual(currentDescriptor, baselineDescriptor)) {
+      r824RecordArrayPrototypeOverride(state, key, currentDescriptor);
+      try {
+        r824RestoreDescriptor(R824_INTRINSICS.arrayPrototype, key, baselineDescriptor);
+      } catch (_error) {
+        throw new TypeError('caller changed Array.prototype with a non-restorable property descriptor');
+      }
+    }
+  }
+  for (let index = 0; index < currentKeys.length; index += 1) {
+    const key = currentKeys[index];
+    if (r824ArrayPrototypeBaselineIndex(key) >= 0) continue;
+    const descriptor = R824_INTRINSICS.objectGetOwnPropertyDescriptor(
+      R824_INTRINSICS.arrayPrototype, key
+    );
+    r824RecordArrayPrototypeOverride(state, key, descriptor);
+    try {
+      r824RestoreDescriptor(R824_INTRINSICS.arrayPrototype, key, null);
+    } catch (_error) {
+      throw new TypeError('caller added a non-restorable Array.prototype property');
+    }
   }
 }
 
@@ -215,6 +288,7 @@ function r824QuarantineChangedIntrinsics() {
       r824RestoreDescriptor(globalThis, binding[0], R824_GUARDED_GLOBAL_DESCRIPTORS[index]);
     }
   }
+  r824QuarantineArrayPrototype(state);
 }
 
 function r824RestoreCallerIntrinsicState(state) {
@@ -227,6 +301,11 @@ function r824RestoreCallerIntrinsicState(state) {
     if (!state.changedGlobals[index]) continue;
     const binding = R824_GUARDED_GLOBAL_BINDINGS[index];
     r824RestoreDescriptor(globalThis, binding[0], state.savedGlobals[index]);
+  }
+  for (let index = 0; index < state.arrayPrototypeOverlayKeys.length; index += 1) {
+    const key = state.arrayPrototypeOverlayKeys[index];
+    const descriptor = state.arrayPrototypeOverlayDescriptors[key];
+    r824RestoreDescriptor(R824_INTRINSICS.arrayPrototype, key, descriptor);
   }
 }
 
