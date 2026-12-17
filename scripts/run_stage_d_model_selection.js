@@ -1411,7 +1411,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
           reasonCode: row.reasonCode,
           reason: row.reason,
           blocker: row.blocker || null,
-          trainingRolloutCount: Number.isSafeInteger(row.rolloutCount) ? row.rolloutCount : null,
+          rolloutCount: Number.isSafeInteger(row.rolloutCount) ? row.rolloutCount : null,
           decisiveCount: Number.isSafeInteger(row.decisiveCount) ? row.decisiveCount : null,
           rootClusterCount: Number.isSafeInteger(row.rootClusterCount) ? row.rootClusterCount : null
         });

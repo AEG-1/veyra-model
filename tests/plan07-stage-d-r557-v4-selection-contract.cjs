@@ -362,6 +362,15 @@ assert.equal(preselectionGate.policyDispositionCount, 12);
 assert.equal(preselectionGate.readyPolicyCount, 1);
 assert.equal(preselectionGate.notQualifiedPolicyCount, 1);
 assert.equal(preselectionGate.notRunPolicyCount, 10);
+const blockedGateDisposition = preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
+  .policyDispositions.find(row => row.policyKey === blockedPolicyKey);
+assert.equal(blockedGateDisposition.rolloutCount, 0);
+assert.equal(Object.hasOwn(blockedGateDisposition, 'trainingRolloutCount'), false);
+const unrunGateDisposition = preselectionGate.cells.flatMap(row => row.policyDispositions)
+  .find(row => row.disposition === 'NOT_RUN');
+assert.ok(unrunGateDisposition);
+assert.equal(unrunGateDisposition.rolloutCount, null,
+  'unrun policy dispositions preserve an explicit null rollout count');
 assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
   .policyDispositions.find(row => row.policyKey === lineagePolicyKey).trainingClusterCount, 12);
 assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)

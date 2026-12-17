@@ -112,6 +112,7 @@ function loadModules() {
     getSeedManifestSha256: RootSourceModule.getSeedManifestSha256,
     getTrainingSeedInventory: RootSourceModule.getTrainingSeedInventory,
     getModelSelectionSeedInventory: RootSourceModule.getModelSelectionSeedInventory,
+    authorizeR557V4ModelSelection: RootSourceModule.authorizeR557V4ModelSelection,
     getCalibrationSeedInventory: RootSourceModule.getCalibrationSeedInventory,
     generateSourceRoot: RootSourceModule.generateSourceRoot,
     generatePopulationRoot: RootSourceModule.generatePopulationRoot
@@ -460,8 +461,12 @@ function validateCalibrationSeedInventory(calibrationInventory,lock,training,sel
     fail('training seed IDs differ from exact preregistration',
       'R495_V4_TRAINING_SEED_MISMATCH');
   }
+  const selectionShortlist = Stack.Selector.buildCandidateShortlist(training, lock, Stack);
+  const selectionAuthorization = Stack.RootSource.authorizeR557V4ModelSelection(
+    training, lock, selectionPlan?.preselectionGate, selectionShortlist
+  );
   const selectionInventory = Stack.RootSource.getModelSelectionSeedInventory(
-    ROOT_GENERATOR_VERSION, selectionPlan?.preselectionGate
+    ROOT_GENERATOR_VERSION, selectionAuthorization
   );
   const selected = Array.isArray(selectionPlan?.modelSelectionSeeds)
     ? selectionPlan.modelSelectionSeeds : [];

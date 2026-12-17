@@ -173,12 +173,55 @@ assert.throws(() => Runner.validateUpstreamRootClusterPartitions(training, {
 }, Stack), error => error.code === 'R495_V4_ROOT_PARTITION_OVERLAP');
 
 let generationCalls = 0;
+let authorizationCalls = 0;
+let inventoryCalls = 0;
+const fixtureSelectionAuthorization = Object.freeze({ fixtureOnly: true });
+const fixtureSelectionInventory = Object.freeze({
+  schema: 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1',
+  rootGeneratorVersion: 'r557.4',
+  splitPartitionScope: 'model_selection',
+  seedManifestSha256: lock.r557.seedManifestSha256,
+  preselectionGateSha256: preselectionGate.gateSha256,
+  seeds: selectionSeeds.map(row => Object.freeze({
+    ...row,
+    splitPartition: 'model_selection'
+  }))
+});
+const fixtureShortlist = Object.freeze({ fixtureOnly: true });
 const guardedRootSource = {
   ...Stack.RootSource,
+  authorizeR557V4ModelSelection(receivedTraining, receivedLock, gate, shortlist) {
+    authorizationCalls += 1;
+    assert.strictEqual(receivedTraining, training);
+    assert.strictEqual(receivedLock, lock);
+    assert.strictEqual(gate, preselectionGate);
+    assert.strictEqual(shortlist, fixtureShortlist);
+    return fixtureSelectionAuthorization;
+  },
+  getModelSelectionSeedInventory(version, authorization) {
+    inventoryCalls += 1;
+    assert.equal(version, 'r557.4');
+    assert.strictEqual(authorization, fixtureSelectionAuthorization,
+      'calibration must pass the opaque model-selection authorization, never plain gate JSON');
+    return fixtureSelectionInventory;
+  },
   generateSourceRoot() { generationCalls += 1; throw new Error('calibration source root must not be generated in preflight'); },
   generatePopulationRoot() { generationCalls += 1; throw new Error('calibration population root must not be generated in preflight'); }
 };
-const guardedStack = { ...Stack, RootSource: guardedRootSource };
+const guardedSelector = {
+  ...Stack.Selector,
+  buildCandidateShortlist(receivedTraining, receivedLock, receivedStack) {
+    assert.strictEqual(receivedTraining, training);
+    assert.strictEqual(receivedLock, lock);
+    assert.strictEqual(receivedStack.RootSource, guardedRootSource);
+    return fixtureShortlist;
+  }
+};
+const guardedStack = {
+  ...Stack,
+  RootSource: guardedRootSource,
+  Selector: guardedSelector
+};
 
 // The calibration plan is bound to the exact registered R273 feature provider.
 // Verify every identity dimension rather than accepting a matching provider ID
@@ -245,6 +288,10 @@ assert.equal(calibrationSeeds.length, 12);
 assert.ok(calibrationSeeds.every(row => row.splitPartition === 'calibration'));
 assert.deepEqual(calibrationSeeds.map(row => row.seedId),
   calibrationInventory.seeds.map(row => row.seedId).sort());
+assert.equal(authorizationCalls, 1,
+  'calibration read-only validation must rebuild a shortlist and request a source authorization');
+assert.equal(inventoryCalls, 1,
+  'calibration may request the model-selection inventory only with the opaque authorization');
 assert.equal(calibrationInventory.splitPartitionScope, 'calibration');
 assert.equal(calibrationInventory.seeds.length, 12);
 assert.ok(calibrationInventory.seeds.every(row => row.splitPartition === 'calibration'));
