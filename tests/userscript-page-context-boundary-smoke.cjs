@@ -89,12 +89,13 @@ function makeIteratorPoisonCombatant(id, side, className = 'Warrior') {
   const aegisAttacker = makeIteratorPoisonCombatant('iterator-aegis-attacker', 'ally');
   const aegisDefender = makeIteratorPoisonCombatant('iterator-aegis-defender', 'enemy');
   const aegisProtector = makeIteratorPoisonCombatant('iterator-aegis-protector', 'enemy');
-  aegisDefender.aegisProtections = [{
+  effects.applyAegisProtectionToRecipients([aegisDefender], aegisProtector);
+  assert.deepEqual(aegisDefender.aegisProtections, [{
     protectorId: aegisProtector.id,
     actionsRemaining: 1,
     sacredOathExtended: false,
     source: 'Aegis Intervention'
-  }];
+  }], 'the pre-existing Aegis link is seeded through the Engine-owned grant API');
 
   const aegisGrantAttacker = makeIteratorPoisonCombatant(
     'iterator-aegis-grant-attacker', 'ally', 'Paladin');
