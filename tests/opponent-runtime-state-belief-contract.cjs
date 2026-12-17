@@ -523,18 +523,12 @@ function makeBelief(source, options = {}) {
     tauntRow.knownness = 'accessor';
     tauntRow.sourceFieldState = 'accessor';
     tauntRow.evidenceClass = 'unknown';
-    const belief = makeBelief(source, { observationBatchOverride: batch });
-    const enemy = belief.opponents.find(row => row.ref === 'enemy:1');
-    const byField = new Map(enemy.mechanicStateObservations.map(row => [row.field, row]));
-    assert.equal(getterCalls, 0);
-    assert.equal(byField.get('stunTurns').knownness, 'malformed_nonnegative_safe_integer');
-    assert.equal(byField.get('stunTurns').value, null);
-    assert.equal(byField.get('tauntSource').knownness, 'accessor');
-    assert.equal(byField.get('tauntSource').value, null);
-    assert.equal(enemy.engineRosterProjection.nativeCombatant.observedValues.stunTurns, undefined);
-    assert.equal(enemy.engineRosterProjection.nativeCombatant.observedValues.tauntSource, undefined);
-    assert.ok(enemy.engineRosterProjection.missingRequiredFields.includes('stunTurns'));
-    assert.ok(enemy.engineRosterProjection.missingRequiredFields.includes('tauntSource'));
+    assert.throws(
+      () => makeBelief(source, { observationBatchOverride: batch }),
+      /observationBatch must be an immutable producer-issued R246 snapshot/
+    );
+    assert.equal(getterCalls, 0,
+      'the belief provider rejects caller-cloned observation batches before reading accessor values');
   }
 
   // R246 itself rejects a raw roster accessor without invoking its getter.
