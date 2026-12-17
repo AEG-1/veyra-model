@@ -2188,7 +2188,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   suppliedAction.skill = { name: 'Aegis Snapshot Method Probe', kind: 'support' };
   const resolver = ({ state }) => {
     resolverCalls += 1;
-    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    // This resolver leaves the working roster unchanged. Returning it directly
+    // keeps this canary focused on Engine-owned post-snapshot allocations,
+    // rather than a test callback's ambient Array#slice implementation.
+    return { afterState: state, mutations: [], uncertainty: [] };
   };
   const transition = NativeTransition.createNativeActionTransition({
     actionResolvers: { 'Aegis Snapshot Method Probe': resolver }
