@@ -16,7 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: veyra-r557-v4-model-calibration-once
+  # Keep PR validation independent across stacked review branches; the actual
+  # protected-main calibration partition remains globally one-shot.
+  group: ${{ github.event_name == 'pull_request' && format('veyra-r557-v4-model-calibration-pr-{0}', github.event.pull_request.number) || 'veyra-r557-v4-model-calibration-once' }}
   cancel-in-progress: false
 
 jobs:
