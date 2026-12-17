@@ -415,30 +415,40 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   }, 'the raw Engine-owned counter is initialized with the paired own-data Poison state');
 }
 
-// A Proxy cannot use an isExtensible trap to initialize a missing
-// Poison counter. The identity boundary rejects it before extensibility
-// inspection, while the exact raw Engine-owned object remains eligible.
+// A raw Engine-owned identity may inspect its actual prototype chain when
+// a counter is absent. If the inherited-descriptor walk encounters a Proxy
+// prototype whose getPrototypeOf trap throws, it must normalize the reflection
+// failure before adding or changing either paired Poison field.
 {
-  const target = makeTarget('poison-poison-turns-extensibility-trap');
+  const target = makeTarget('poison-poison-turns-prototype-trap');
   delete target.poisonTurns;
   const before = descriptorPair(target);
-  let isExtensibleCalls = 0;
-  const proxy = new Proxy(target, {
-    isExtensible() {
-      isExtensibleCalls += 1;
-      throw new Error('opaque Poison extensibility trap detail');
+  const originalPrototype = Object.getPrototypeOf(target);
+  let getPrototypeOfCalls = 0;
+  const throwingPrototype = new Proxy(originalPrototype, {
+    getPrototypeOf() {
+      getPrototypeOfCalls += 1;
+      throw new Error('opaque Poison prototype trap detail');
     }
   });
-  const error = capturePoisonFailure(
-    () => api.effects.addPoison(proxy, 2),
-    'poisonTurns',
-    'untrusted_missing_own_data'
-  );
-  assert.match(error.message, /own data property on a non-Engine-owned target/);
-  assert.equal(isExtensibleCalls, 0,
-    'an untrusted Proxy must be rejected before its extensibility trap is consulted');
-  assertPair(target, before,
-    'an untrusted extensibility Proxy must not add poisonTurns or alter the legacy flag');
+  Object.setPrototypeOf(target, throwingPrototype);
+  try {
+    const error = capturePoisonFailure(
+      () => api.effects.addPoison(target, 2),
+      'poisonTurns',
+      'reflection_failure'
+    );
+    assert.equal(error.message, 'Poison poisonTurns inherited-property inspection failed');
+    assert.equal(error.message.includes('opaque Poison prototype trap detail'), false);
+    assert.equal(getPrototypeOfCalls, 1,
+      'the bounded descriptor walk must call the prototype trap exactly once');
+    assertPair(target, before,
+      'a failed inherited-descriptor walk must not add poisonTurns or alter the legacy flag');
+  } finally {
+    Object.setPrototypeOf(target, originalPrototype);
+  }
+  assert.equal(Object.getPrototypeOf(target), originalPrototype,
+    'the test must restore the exact original prototype');
 }
 
 // The Poison vacancy preflight itself uses own-descriptor reflection; this
