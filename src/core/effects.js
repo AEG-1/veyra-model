@@ -939,7 +939,7 @@ function cloneAegisProtectionLinks(ledger) {
 function createEngineOwnedAegisProtectionLedger(ledger) {
   if (ledger == null) return ledger;
   const owned = cloneAegisProtectionLinks(ledger);
-  for (const link of owned) Object.freeze(link);
+  for (let index = 0; index < owned.length; index += 1) Object.freeze(owned[index]);
   Object.freeze(owned);
   ENGINE_OWNED_AEGIS_LEDGERS.add(owned);
   return owned;
