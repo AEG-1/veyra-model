@@ -49,6 +49,11 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   isFinite: Number.isFinite,
   isSafeInteger: Number.isSafeInteger,
   isInteger: Number.isInteger,
+  arrayMap: Array.prototype.map,
+  arrayFilter: Array.prototype.filter,
+  arraySort: Array.prototype.sort,
+  arraySome: Array.prototype.some,
+  arrayFind: Array.prototype.find,
   max: Math.max,
   min: Math.min,
   round: Math.round
@@ -59,6 +64,46 @@ function materialHasOwn(record, field) {
     MATERIAL_STATE_INTRINSICS.hasOwnProperty,
     record,
     [field]
+  );
+}
+
+function materialArrayMap(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arrayMap,
+    array,
+    [callback]
+  );
+}
+
+function materialArrayFilter(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arrayFilter,
+    array,
+    [callback]
+  );
+}
+
+function materialArraySort(array, compare) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arraySort,
+    array,
+    [compare]
+  );
+}
+
+function materialArraySome(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arraySome,
+    array,
+    [callback]
+  );
+}
+
+function materialArrayFind(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arrayFind,
+    array,
+    [callback]
   );
 }
 
@@ -923,7 +968,8 @@ function normalizeAction(action, expectedActorId = null) {
     if (action.outcomeStatus !== 'unresolved'
         || typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
         || !Array.isArray(action.outcomeUnresolvedInputs) || action.outcomeUnresolvedInputs.length === 0
-        || action.outcomeUnresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
+        || materialArraySome(action.outcomeUnresolvedInputs,
+          value => typeof value !== 'string' || !value.trim())
         || new Set(action.outcomeUnresolvedInputs).size !== action.outcomeUnresolvedInputs.length
         || typeof action.outcomeEvidence !== 'string' || !action.outcomeEvidence.trim()) {
       throw new TypeError('action outcomeStatus requires a complete unresolved-outcome reason, input list and evidence');
@@ -2588,19 +2634,33 @@ function chooseStrategicMove({
   if (actionValueModel != null && typeof actionFeatureProvider !== 'function') throw new TypeError('actionFeatureProvider is required with actionValueModel');
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
   const aegisOverkillPolicy = resolveHypothesisAegisOverkillPolicy(hypothesisScenario);
-  const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
+  const normalizedActions = materialArrayMap(legalActions,
+    action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
-  const unresolvedOutcomeActions = normalizedActions
-    .filter(action => action.outcomeStatus === 'unresolved');
+  const unresolvedOutcomeActions = materialArrayFilter(normalizedActions,
+    action => action.outcomeStatus === 'unresolved');
   const scoreableCandidateIndices = [];
-  const scoreableActions = normalizedActions.filter((action, index) => {
+  const scoreableActions = materialArrayFilter(normalizedActions, (action, index) => {
     if (action.outcomeStatus === 'unresolved') return false;
-    scoreableCandidateIndices.push(index);
+    appendMaterialArrayValue(scoreableCandidateIndices, index);
     return true;
   });
-  const scoreableIndexByCandidateIndex = new Map(
-    scoreableCandidateIndices.map((candidateIndex, scoreIndex) => [candidateIndex, scoreIndex])
-  );
+  // A dense candidate-index table avoids constructing a Map from an Array
+  // iterable after caller-owned roster descriptor traps have run.
+  const scoreableIndexByCandidateIndex = new MATERIAL_STATE_INTRINSICS.arrayConstructor(
+    normalizedActions.length);
+  for (let index = 0; index < normalizedActions.length; index += 1) {
+    MATERIAL_STATE_INTRINSICS.defineProperty(scoreableIndexByCandidateIndex, String(index), {
+      configurable: true, enumerable: true, writable: true, value: -1
+    });
+  }
+  for (let index = 0; index < scoreableCandidateIndices.length; index += 1) {
+    MATERIAL_STATE_INTRINSICS.defineProperty(
+      scoreableIndexByCandidateIndex,
+      String(scoreableCandidateIndices[index]),
+      { configurable: true, enumerable: true, writable: true, value: index }
+    );
+  }
   const hasScoreableActions = scoreableActions.length > 0;
   const actorObservableInput = actionValueModel && hasScoreableActions
     ? buildActorObservableSelectorInput({
@@ -2623,7 +2683,7 @@ function chooseStrategicMove({
     }
   }
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
-  const reports = normalizedActions.map((action, candidateIndex) => {
+  const reports = materialArrayMap(normalizedActions, (action, candidateIndex) => {
     const unresolvedOutcome = action.outcomeStatus === 'unresolved';
     let resolved = null;
     let report;
@@ -2774,7 +2834,7 @@ function chooseStrategicMove({
       // opponent-private fields are never passed to the feature callback.
       const features = actionFeatureProvider({
         observation: actorObservableInput.observation,
-        candidate: actorObservableInput.candidates[scoreableIndexByCandidateIndex.get(candidateIndex)]
+        candidate: actorObservableInput.candidates[scoreableIndexByCandidateIndex[candidateIndex]]
       });
       learnedActionValue = predictActionValue(actionValueModel, features);
       decisionScore = learnedActionValue;
@@ -2875,14 +2935,14 @@ function chooseStrategicMove({
     });
     return ranked;
   });
-  reports.sort((a, b) => {
+  materialArraySort(reports, (a, b) => {
     if (a.rankingEligible !== b.rankingEligible) return a.rankingEligible ? -1 : 1;
     if (!a.rankingEligible) return a._sourceCandidateIndex - b._sourceCandidateIndex;
     return b.decisionScore - a.decisionScore;
   });
-  const hasExcluded = reports.some(report => !report.rankingEligible);
+  const hasExcluded = materialArraySome(reports, report => !report.rankingEligible);
   const hasUnresolvedActionOutcomes = unresolvedOutcomeActions.length > 0;
-  const chosen = hasExcluded ? null : (reports.find(report => report.rankingEligible) || null);
+  const chosen = hasExcluded ? null : (materialArrayFind(reports, report => report.rankingEligible) || null);
   return {
     task: 'strategic_move_selection',
     modelVersion: 'strategic_move_policy_v4_public_value_boundary',
@@ -2923,7 +2983,7 @@ function chooseStrategicMove({
     rankedActions: reports,
     selectionStatus: hasUnresolvedActionOutcomes ? 'abstain_unresolved_action_outcomes'
       : (hasExcluded || !chosen ? 'abstained_unresolved_proc_outcomes' : 'ranked'),
-    selectionBlockers: hasUnresolvedActionOutcomes ? unresolvedOutcomeActions.map(action => ({
+    selectionBlockers: hasUnresolvedActionOutcomes ? materialArrayMap(unresolvedOutcomeActions, action => ({
       skillName: action.skill.name,
       reasonCode: action.outcomeReasonCode,
       unresolvedInputs: action.outcomeUnresolvedInputs.slice()
