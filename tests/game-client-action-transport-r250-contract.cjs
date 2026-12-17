@@ -8299,7 +8299,10 @@ async function main() {
       const poisonTargets = [
         [Array.prototype, 'every'],
         [Array.prototype, 'filter'],
+        [Array.prototype, 'flatMap'],
+        [Array.prototype, 'concat'],
         [Array.prototype, Symbol.iterator],
+        [Object, 'fromEntries'],
         [Set.prototype, 'has']
       ];
       const originalPoisonDescriptors = poisonTargets.map(([target, key]) =>

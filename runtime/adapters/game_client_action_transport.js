@@ -45,6 +45,7 @@ const ACTION_TRANSPORT_STRING_TRIM = String.prototype.trim;
 const ACTION_TRANSPORT_STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 const ACTION_TRANSPORT_ARRAY_CONSTRUCTOR = Array;
 const ACTION_TRANSPORT_OBJECT_CREATE = Object.create;
+const ACTION_TRANSPORT_OBJECT_IS = Object.is;
 const ACTION_TRANSPORT_OBJECT_FREEZE = Object.freeze;
 const ACTION_TRANSPORT_ERROR_CONSTRUCTOR = Error;
 const ACTION_TRANSPORT_NUMBER = Number;
@@ -54,65 +55,140 @@ const ACTION_TRANSPORT_MAX_NATIVE_ARRAY_LENGTH = 10000;
 const ACTION_TRANSPORT_MAX_NATIVE_RECORD_KEYS = 512;
 const ACTION_TRANSPORT_MAX_NATIVE_GRAPH_NODES = 50000;
 
-const ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE = [];
-function captureActionTransportIntrinsicDescriptor(target, key) {
-  const descriptor = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(target, key);
-  ACTION_TRANSPORT_DEFINE_PROPERTY(
-    ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE,
-    ACTION_TRANSPORT_STRING(ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE.length),
-    {
-      value: { target, key, descriptor },
+const ACTION_TRANSPORT_INTRINSIC_GLOBAL = globalThis;
+
+function captureActionTransportOwnDescriptorSet(target, label) {
+  const prototype = ACTION_TRANSPORT_GET_PROTOTYPE_OF(target);
+  const keys = ACTION_TRANSPORT_REFLECT_OWN_KEYS(target);
+  const descriptors = new ACTION_TRANSPORT_ARRAY_CONSTRUCTOR(keys.length);
+  for (let index = 0; index < keys.length; index += 1) {
+    ACTION_TRANSPORT_DEFINE_PROPERTY(descriptors, ACTION_TRANSPORT_STRING(index), {
+      value: ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(target, keys[index]),
       enumerable: true, configurable: true, writable: true
-    }
-  );
+    });
+  }
+  return { target, prototype, keys, descriptors, label };
 }
-const ACTION_TRANSPORT_INTRINSIC_GLOBAL_NAMES = [
-  'Array', 'Object', 'Reflect', 'Number', 'String', 'Set', 'Map',
-  'RegExp', 'Error', 'TypeError', 'Symbol', 'JSON', 'Math'
+
+const ACTION_TRANSPORT_GUARDED_PROTOTYPES = [
+  ['Object.prototype', Object.prototype],
+  ['Array.prototype', Array.prototype],
+  ['String.prototype', String.prototype],
+  ['RegExp.prototype', RegExp.prototype],
+  ['Function.prototype', Function.prototype],
+  ['Number.prototype', Number.prototype],
+  ['Boolean.prototype', Boolean.prototype],
+  ['Map.prototype', Map.prototype],
+  ['Set.prototype', Set.prototype],
+  ['Date.prototype', Date.prototype],
+  ['Promise.prototype', Promise.prototype],
+  ['WeakMap.prototype', WeakMap.prototype],
+  ['WeakSet.prototype', WeakSet.prototype],
+  ['Error.prototype', Error.prototype],
+  ['TypeError.prototype', TypeError.prototype],
+  ['RangeError.prototype', RangeError.prototype]
 ];
-for (let index = 0; index < ACTION_TRANSPORT_INTRINSIC_GLOBAL_NAMES.length; index += 1) {
-  captureActionTransportIntrinsicDescriptor(
-    globalThis, ACTION_TRANSPORT_INTRINSIC_GLOBAL_NAMES[index]
-  );
+const ACTION_TRANSPORT_GUARDED_CONSTRUCTORS = [
+  ['Object', Object],
+  ['Array', Array],
+  ['String', String],
+  ['RegExp', RegExp],
+  ['Function', Function],
+  ['Number', Number],
+  ['Boolean', Boolean],
+  ['Map', Map],
+  ['Set', Set],
+  ['Date', Date],
+  ['Promise', Promise],
+  ['WeakMap', WeakMap],
+  ['WeakSet', WeakSet],
+  ['Math', Math],
+  ['JSON', JSON],
+  ['Reflect', Reflect],
+  ['Symbol', Symbol],
+  ['Error', Error],
+  ['TypeError', TypeError],
+  ['RangeError', RangeError]
+];
+const ACTION_TRANSPORT_GUARDED_GLOBAL_NAMES = [
+  'Object', 'Array', 'String', 'RegExp', 'Function', 'Number', 'Boolean',
+  'Map', 'Set', 'Date', 'Promise', 'WeakMap', 'WeakSet', 'Math', 'JSON',
+  'Reflect', 'Symbol', 'Error', 'TypeError', 'RangeError', 'structuredClone'
+];
+
+const ACTION_TRANSPORT_GUARDED_PROTOTYPE_SNAPSHOTS =
+  new ACTION_TRANSPORT_ARRAY_CONSTRUCTOR(ACTION_TRANSPORT_GUARDED_PROTOTYPES.length);
+for (let index = 0; index < ACTION_TRANSPORT_GUARDED_PROTOTYPES.length; index += 1) {
+  const row = ACTION_TRANSPORT_GUARDED_PROTOTYPES[index];
+  ACTION_TRANSPORT_DEFINE_PROPERTY(ACTION_TRANSPORT_GUARDED_PROTOTYPE_SNAPSHOTS,
+    ACTION_TRANSPORT_STRING(index), {
+      value: captureActionTransportOwnDescriptorSet(row[1], row[0]),
+      enumerable: true, configurable: true, writable: true
+    });
 }
-const ACTION_TRANSPORT_INTRINSIC_TARGETS = [
-  [Array, 'isArray'],
-  [Array.prototype, 'map'], [Array.prototype, 'filter'], [Array.prototype, 'some'],
-  [Array.prototype, 'every'], [Array.prototype, 'includes'], [Array.prototype, 'entries'],
-  [Array.prototype, 'values'], [Array.prototype, 'keys'], [Array.prototype, 'forEach'],
-  [Array.prototype, 'find'], [Array.prototype, 'findIndex'], [Array.prototype, 'reduce'],
-  [Array.prototype, 'push'], [Array.prototype, 'slice'], [Array.prototype, 'sort'],
-  [Array.prototype, 'reverse'], [Array.prototype, 'join'], [Array.prototype, Symbol.iterator],
-  [Object, 'create'], [Object, 'keys'], [Object, 'values'], [Object, 'entries'],
-  [Object, 'getOwnPropertyDescriptor'], [Object, 'getPrototypeOf'],
-  [Object, 'defineProperty'], [Object, 'freeze'],
-  [Object.prototype, 'hasOwnProperty'],
-  [Reflect, 'apply'], [Reflect, 'ownKeys'], [Reflect, 'get'], [Reflect, 'has'],
-  [Number, 'isSafeInteger'], [Number, 'isFinite'], [Number, 'isInteger'],
-  [String.prototype, 'trim'], [String.prototype, 'charCodeAt'],
-  [String.prototype, 'includes'], [String.prototype, 'startsWith'],
-  [String.prototype, 'endsWith'], [String.prototype, 'slice'],
-  [String.prototype, 'split'], [String.prototype, 'toLowerCase'],
-  [String.prototype, 'toUpperCase'],
-  [Set.prototype, 'add'], [Set.prototype, 'has'], [Set.prototype, 'delete'],
-  [Set.prototype, 'clear'], [Set.prototype, 'values'], [Set.prototype, 'keys'],
-  [Set.prototype, 'entries'], [Set.prototype, Symbol.iterator],
-  [Map.prototype, 'set'], [Map.prototype, 'get'], [Map.prototype, 'has'],
-  [Map.prototype, 'delete'], [Map.prototype, 'clear'], [Map.prototype, 'values'],
-  [Map.prototype, 'keys'], [Map.prototype, 'entries'], [Map.prototype, Symbol.iterator],
-  [RegExp.prototype, 'test'], [RegExp.prototype, 'exec'],
-  [JSON, 'stringify'], [JSON, 'parse'],
-  [Math, 'min'], [Math, 'max'], [Math, 'abs'], [Math, 'floor'], [Math, 'ceil'],
-  [Math, 'round'], [Math, 'trunc'], [Math, 'sqrt'], [Math, 'pow']
-];
-for (let index = 0; index < ACTION_TRANSPORT_INTRINSIC_TARGETS.length; index += 1) {
-  const targetKey = ACTION_TRANSPORT_INTRINSIC_TARGETS[index];
-  captureActionTransportIntrinsicDescriptor(targetKey[0], targetKey[1]);
+const ACTION_TRANSPORT_GUARDED_CONSTRUCTOR_SNAPSHOTS =
+  new ACTION_TRANSPORT_ARRAY_CONSTRUCTOR(ACTION_TRANSPORT_GUARDED_CONSTRUCTORS.length);
+for (let index = 0; index < ACTION_TRANSPORT_GUARDED_CONSTRUCTORS.length; index += 1) {
+  const row = ACTION_TRANSPORT_GUARDED_CONSTRUCTORS[index];
+  ACTION_TRANSPORT_DEFINE_PROPERTY(ACTION_TRANSPORT_GUARDED_CONSTRUCTOR_SNAPSHOTS,
+    ACTION_TRANSPORT_STRING(index), {
+      value: captureActionTransportOwnDescriptorSet(row[1], 'constructor[' + row[0] + ']'),
+      enumerable: true, configurable: true, writable: true
+    });
+}
+const ACTION_TRANSPORT_GUARDED_GLOBAL_DESCRIPTORS =
+  new ACTION_TRANSPORT_ARRAY_CONSTRUCTOR(ACTION_TRANSPORT_GUARDED_GLOBAL_NAMES.length);
+for (let index = 0; index < ACTION_TRANSPORT_GUARDED_GLOBAL_NAMES.length; index += 1) {
+  ACTION_TRANSPORT_DEFINE_PROPERTY(ACTION_TRANSPORT_GUARDED_GLOBAL_DESCRIPTORS,
+    ACTION_TRANSPORT_STRING(index), {
+      value: ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(
+        ACTION_TRANSPORT_INTRINSIC_GLOBAL, ACTION_TRANSPORT_GUARDED_GLOBAL_NAMES[index]
+      ),
+      enumerable: true, configurable: true, writable: true
+    });
 }
 
 function nativeActionTransportDescriptorHasValue(descriptor) {
   return Boolean(descriptor && ACTION_TRANSPORT_REFLECT_APPLY(
     ACTION_TRANSPORT_HAS_OWN_PROPERTY, descriptor, ['value']));
+}
+
+function nativeActionTransportSameOwnDescriptor(left, right) {
+  if (!left || !right
+      || left.configurable !== right.configurable
+      || left.enumerable !== right.enumerable) return false;
+  const leftIsData = nativeActionTransportDescriptorHasValue(left);
+  const rightIsData = nativeActionTransportDescriptorHasValue(right);
+  if (leftIsData !== rightIsData) return false;
+  if (leftIsData) {
+    return ACTION_TRANSPORT_OBJECT_IS(left.value, right.value)
+      && left.writable === right.writable;
+  }
+  return left.get === right.get && left.set === right.set;
+}
+
+function nativeActionTransportDescriptorSetMismatch(snapshot) {
+  if (ACTION_TRANSPORT_GET_PROTOTYPE_OF(snapshot.target) !== snapshot.prototype) {
+    return 'prototype-chain';
+  }
+  const currentKeys = ACTION_TRANSPORT_REFLECT_OWN_KEYS(snapshot.target);
+  if (currentKeys.length !== snapshot.keys.length) return 'own-key-count';
+  for (let index = 0; index < snapshot.keys.length; index += 1) {
+    const key = snapshot.keys[index];
+    let present = false;
+    for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+      if (currentKeys[currentIndex] === key) {
+        present = true;
+        break;
+      }
+    }
+    if (!present) return ACTION_TRANSPORT_STRING(key) + ':missing';
+    const current = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
+    if (!nativeActionTransportSameOwnDescriptor(current, snapshot.descriptors[index])) {
+      return ACTION_TRANSPORT_STRING(key);
+    }
+  }
+  return null;
 }
 
 function throwNativeActionIntrinsicMutation() {
@@ -127,36 +203,24 @@ function throwNativeActionIntrinsicMutation() {
 }
 
 function assertNativeActionTransportIntrinsicsUnchanged() {
-  for (let index = 0; index < ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE.length; index += 1) {
-    const baseline = ACTION_TRANSPORT_INTRINSIC_DESCRIPTOR_BASELINE[index];
-    let actual;
-    try {
-      actual = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(
-        baseline.target, baseline.key
-      );
-    } catch (_) {
-      throwNativeActionIntrinsicMutation();
-    }
-    const expected = baseline.descriptor;
-    if (actual === undefined || expected === undefined) {
-      if (actual !== expected) throwNativeActionIntrinsicMutation();
-      continue;
-    }
-    if (!actual || !expected
-        || actual.configurable !== expected.configurable
-        || actual.enumerable !== expected.enumerable) {
-      throwNativeActionIntrinsicMutation();
-    }
-    const actualData = nativeActionTransportDescriptorHasValue(actual);
-    const expectedData = nativeActionTransportDescriptorHasValue(expected);
-    if (actualData !== expectedData) throwNativeActionIntrinsicMutation();
-    if (actualData) {
-      if (actual.value !== expected.value || actual.writable !== expected.writable) {
-        throwNativeActionIntrinsicMutation();
-      }
-    } else if (actual.get !== expected.get || actual.set !== expected.set) {
-      throwNativeActionIntrinsicMutation();
-    }
+  for (let index = 0; index < ACTION_TRANSPORT_GUARDED_PROTOTYPE_SNAPSHOTS.length; index += 1) {
+    const snapshot = ACTION_TRANSPORT_GUARDED_PROTOTYPE_SNAPSHOTS[index];
+    const mismatch = nativeActionTransportDescriptorSetMismatch(snapshot);
+    if (mismatch !== null) throwNativeActionIntrinsicMutation();
+  }
+  for (let index = 0; index < ACTION_TRANSPORT_GUARDED_CONSTRUCTOR_SNAPSHOTS.length; index += 1) {
+    const snapshot = ACTION_TRANSPORT_GUARDED_CONSTRUCTOR_SNAPSHOTS[index];
+    const mismatch = nativeActionTransportDescriptorSetMismatch(snapshot);
+    if (mismatch !== null) throwNativeActionIntrinsicMutation();
+  }
+  for (let index = 0; index < ACTION_TRANSPORT_GUARDED_GLOBAL_NAMES.length; index += 1) {
+    const name = ACTION_TRANSPORT_GUARDED_GLOBAL_NAMES[index];
+    const current = ACTION_TRANSPORT_GET_OWN_PROPERTY_DESCRIPTOR(
+      ACTION_TRANSPORT_INTRINSIC_GLOBAL, name
+    );
+    if (!nativeActionTransportSameOwnDescriptor(
+      current, ACTION_TRANSPORT_GUARDED_GLOBAL_DESCRIPTORS[index]
+    )) throwNativeActionIntrinsicMutation();
   }
 }
 
