@@ -38,6 +38,12 @@ const NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnProperty
 const NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
+const NATIVE_SNAPSHOT_OBJECT_FREEZE = Object.freeze;
+// Detached records must not inherit from the caller-mutable global Object.prototype.
+// This frozen null-parent prototype retains own-data record semantics while
+// remaining inert after later row Proxy traps have run.
+const NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE =
+  NATIVE_SNAPSHOT_OBJECT_FREEZE(NATIVE_SNAPSHOT_OBJECT_CREATE(null));
 const NATIVE_SNAPSHOT_OBJECT_PROTOTYPE = Object.prototype;
 const NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const NATIVE_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
@@ -1546,14 +1552,15 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
   } catch (_reflectionError) {
     nativeMechanicStateFailure('sourceFieldStates', 'reflection_failure');
   }
-  if (!value || array || (prototype !== Object.prototype && prototype !== null)) {
+  if (!value || array || (prototype !== Object.prototype && prototype !== null
+      && prototype !== NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE)) {
     nativeMechanicStateFailure('sourceFieldStates', 'invalid_record');
   }
   if (ownKeys.length > NATIVE_SOURCE_FIELD_STATES_MAX_KEYS) {
     nativeMechanicStateFailure('sourceFieldStates', 'too_many_members');
   }
 
-  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_OBJECT_PROTOTYPE);
+  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE);
   for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
     const key = ownKeys[keyIndex];
     if (typeof key !== 'string' || key.length > 128) {
@@ -1677,7 +1684,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
     // Match structuredClone's plain-record prototype while retaining own-data-only
     // copying. This avoids a false resolver mutation when one consumer returns
     // an in-place roster and another returns a structured-cloned roster.
-    output = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_OBJECT_PROTOTYPE);
+    output = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE);
   }
 
   NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_ADD, state.active, [value]);
@@ -2045,7 +2052,7 @@ function snapshotNativeCombatantRoster(roster) {
   for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
     const info = rowInfos[unitIndex];
     if (!info) continue;
-    const sourceRow = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_OBJECT_PROTOTYPE);
+    const sourceRow = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE);
     const descriptors = info.descriptors;
     for (let keyIndex = 0; keyIndex < info.ownKeys.length; keyIndex += 1) {
       const key = info.ownKeys[keyIndex];
@@ -2153,7 +2160,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // Snapshot enumerable action fields through own descriptors. Object spread
     // would invoke page/caller getters (including top-level tokenTransition)
     // before the bridge has established the token ledger contract.
-    const actionSnapshot = structuredClone(snapshotNativeActionData(action));
+    const actionSnapshot = snapshotNativeActionValue(snapshotNativeActionData(action), 'action');
     NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(actionSnapshot, 'riderOutcomes', {
       value: riderOutcomes, enumerable: true, configurable: true, writable: true
     });
@@ -2162,7 +2169,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // Event projection retains the exact pre-action roster without passing the
     // original caller graph to structuredClone. A combatant Proxy may be valid
     // at this boundary even when the platform's structured clone rejects it.
-    const beforeStateSnapshot = structuredClone(detachedRoster);
+    const beforeStateSnapshot = snapshotNativeActionValue(detachedRoster, 'beforeStateSnapshot');
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
     // contains an Aegis link, plus the actor/recipients of a new Aegis cast.
@@ -2324,7 +2331,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       }
       const output = resolver({
         state: roster,
-        action: structuredClone(action),
+        action: snapshotNativeActionValue(action, 'resolverAction'),
         actor,
         target: action.targetId == null ? null : byId(roster, action.targetId, 'target'),
         targetIds: (action.targetIds || []).map(String),
@@ -2337,7 +2344,13 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       if (!output || typeof output !== 'object' || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.afterState)) {
         throw new TypeError(`native resolver for ${action.skill.name} must return { afterState, uncertainty, mutations }`);
       }
-      validateResolverMutation(resolverBefore, output.afterState, output, action, token);
+      // Canonicalize resolver output through own descriptors before comparison
+      // or Engine reads. This gives in-place and structuredClone-returning
+      // resolvers the same inert private record prototype, without changing
+      // prototype-sensitive deep equality or leaving inherited getters reachable.
+      const resolverAfterState = snapshotNativeActionValue(output.afterState, 'resolverAfterState');
+      validateResolverMutation(resolverBefore, resolverAfterState, output, action, token);
+      output.afterState = resolverAfterState;
       // Match the attack resolver's source-action clock at the post-action
       // boundary. Restrict it to pre-existing rows so an effect granted by
       // this non-attack action is not consumed by its own casting action.
@@ -2477,11 +2490,11 @@ function finish(afterState, action, result, token, uncertainty, beforeState, pub
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
   const tokenResult = applyTokenGain(actorAfter, token);
   const events = publicEventProjector({
-    action: structuredClone(action),
+    action: snapshotNativeActionValue(action, 'publicEventAction'),
     result,
     tokenResult,
-    beforeState: structuredClone(beforeState),
-    afterState: structuredClone(afterState),
+    beforeState: snapshotNativeActionValue(beforeState, 'publicEventBeforeState'),
+    afterState: snapshotNativeActionValue(afterState, 'publicEventAfterState'),
     scenarioIndex: context.scenarioIndex,
     ply: context.ply
   });

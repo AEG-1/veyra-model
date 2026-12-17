@@ -1721,6 +1721,9 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   let result = null;
   let failure = null;
   const originalIterator = Array.prototype[Symbol.iterator];
+  const originalCritChance = Object.getOwnPropertyDescriptor(Object.prototype, 'critChance');
+  const originalRetaliationCritChance = Object.getOwnPropertyDescriptor(Object.prototype, 'retaliationCritChance');
+  let inheritedOptionalCritReads = 0;
   const originalMapHasInstance = Object.getOwnPropertyDescriptor(Map, Symbol.hasInstance);
   const originalSetHasInstance = Object.getOwnPropertyDescriptor(Set, Symbol.hasInstance);
   const originalDateHasInstance = Object.getOwnPropertyDescriptor(Date, Symbol.hasInstance);
@@ -1734,6 +1737,17 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       Array.prototype[Symbol.iterator] = function () {
         throw new Error('poisoned page Array iterator must not escape snapshot');
       };
+      // A later row trap can mutate the global prototype after the Native
+      // row descriptor phase has begun. Detached records must use an inert
+      // prototype so these optional Engine reads never consult these getters.
+      Object.defineProperty(Object.prototype, 'critChance', {
+        configurable: true,
+        get() { inheritedOptionalCritReads += 1; return undefined; }
+      });
+      Object.defineProperty(Object.prototype, 'retaliationCritChance', {
+        configurable: true,
+        get() { inheritedOptionalCritReads += 1; return undefined; }
+      });
       Object.defineProperty(Map, Symbol.hasInstance, {
         value: () => false, configurable: true
       });
@@ -1907,6 +1921,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     failure = error;
   } finally {
     Array.prototype[Symbol.iterator] = originalIterator;
+    if (originalCritChance) Object.defineProperty(Object.prototype, 'critChance', originalCritChance);
+    else delete Object.prototype.critChance;
+    if (originalRetaliationCritChance) Object.defineProperty(Object.prototype, 'retaliationCritChance', originalRetaliationCritChance);
+    else delete Object.prototype.retaliationCritChance;
     if (originalMapHasInstance) Object.defineProperty(Map, Symbol.hasInstance, originalMapHasInstance);
     else delete Map[Symbol.hasInstance];
     if (originalSetHasInstance) Object.defineProperty(Set, Symbol.hasInstance, originalSetHasInstance);
@@ -1927,6 +1945,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the valid later combatant must execute its ownKeys trap');
   assert.equal(failure, null,
     'a valid Native transition must not consume the page Array iterator after snapshot');
+  assert.equal(inheritedOptionalCritReads, 0,
+    'detached Native records must not inherit late Object.prototype crit getters');
   assert.equal(resolverCalls, 1,
     'the non-attack resolver must run exactly once with a valid poisoned-iterator roster');
   assert.equal(result.afterState[0].tokens, 9,
