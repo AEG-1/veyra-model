@@ -1540,33 +1540,82 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), arrayIsArrayDescriptor);
 }
 
-// A valid roster Proxy may replace the page Array.isArray during descriptor
-// preflight and then return the original descriptor. The provider must carry
-// the captured Native intrinsic through the post-clone class-kit check and
-// still admit the same synthetic candidate set.
+// A valid roster Proxy may poison page-realm array and reflection intrinsics
+// during token descriptor preflight, then return normally. The complete Native
+// candidate path must continue through captured module-init operations.
 {
   const fixture = baseRoster();
   const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
   const nativeGetOwn = Object.getOwnPropertyDescriptor;
   const nativeDefine = Object.defineProperty;
-  const arrayIsArrayDescriptor = nativeGetOwn(Array, 'isArray');
+  const nativeGetPrototype = Object.getPrototypeOf;
+  const nativeOwnKeys = Reflect.ownKeys;
+  const nativeIsArrayDescriptor = nativeGetOwn(Array, 'isArray');
+  const nativeGetOwnDescriptor = nativeGetOwn(Object, 'getOwnPropertyDescriptor');
+  const nativeGetPrototypeDescriptor = nativeGetOwn(Object, 'getPrototypeOf');
+  const nativeOwnKeysDescriptor = nativeGetOwn(Reflect, 'ownKeys');
+  const nativeHasOwnDescriptor = nativeGetOwn(Object.prototype, 'hasOwnProperty');
+  const nativeSafeIntegerDescriptor = nativeGetOwn(Number, 'isSafeInteger');
+  const nativeCreateDescriptor = nativeGetOwn(Object, 'create');
+  const nativeDefineDescriptor = nativeGetOwn(Object, 'defineProperty');
+  const nativeKeysDescriptor = nativeGetOwn(Object, 'keys');
   let descriptorTrapCalls = 0;
   let hostileCalls = 0;
   let poisoned = false;
+
+  function hostile(name) {
+    return function hostilePageIntrinsic() {
+      hostileCalls += 1;
+      throw new Error(name + ' must not execute after a caller Proxy descriptor trap');
+    };
+  }
+
+  function poisonPageIntrinsics() {
+    if (poisoned) return;
+    poisoned = true;
+    nativeDefine(Array, 'isArray', {
+      ...nativeIsArrayDescriptor,
+      value: hostile('Array.isArray')
+    });
+    nativeDefine(Object, 'getOwnPropertyDescriptor', {
+      ...nativeGetOwnDescriptor,
+      value: hostile('Object.getOwnPropertyDescriptor')
+    });
+    nativeDefine(Object, 'getPrototypeOf', {
+      ...nativeGetPrototypeDescriptor,
+      value: hostile('Object.getPrototypeOf')
+    });
+    nativeDefine(Reflect, 'ownKeys', {
+      ...nativeOwnKeysDescriptor,
+      value: hostile('Reflect.ownKeys')
+    });
+    nativeDefine(Object.prototype, 'hasOwnProperty', {
+      ...nativeHasOwnDescriptor,
+      value: hostile('Object.prototype.hasOwnProperty')
+    });
+    nativeDefine(Number, 'isSafeInteger', {
+      ...nativeSafeIntegerDescriptor,
+      value: hostile('Number.isSafeInteger')
+    });
+    nativeDefine(Object, 'create', {
+      ...nativeCreateDescriptor,
+      value: hostile('Object.create')
+    });
+    nativeDefine(Object, 'defineProperty', {
+      ...nativeDefineDescriptor,
+      value: hostile('Object.defineProperty')
+    });
+    nativeDefine(Object, 'keys', {
+      ...nativeKeysDescriptor,
+      value: hostile('Object.keys')
+    });
+  }
+
   const proxiedActor = new Proxy(fixture.roster[0], {
     getOwnPropertyDescriptor(target, key) {
       if (key === 'tokens') {
         descriptorTrapCalls += 1;
-        if (!poisoned) {
-          poisoned = true;
-          nativeDefine(Array, 'isArray', {
-            ...arrayIsArrayDescriptor,
-            value() {
-              hostileCalls += 1;
-              throw new Error('page-replaced Array.isArray must not run after a roster descriptor trap');
-            }
-          });
-        }
+        poisonPageIntrinsics();
       }
       return nativeGetOwn(target, key);
     }
@@ -1581,18 +1630,33 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       coverage
     });
   } finally {
-    nativeDefine(Array, 'isArray', arrayIsArrayDescriptor);
+    nativeDefine(Array, 'isArray', nativeIsArrayDescriptor);
+    nativeDefine(Object, 'getOwnPropertyDescriptor', nativeGetOwnDescriptor);
+    nativeDefine(Object, 'getPrototypeOf', nativeGetPrototypeDescriptor);
+    nativeDefine(Reflect, 'ownKeys', nativeOwnKeysDescriptor);
+    nativeDefine(Object.prototype, 'hasOwnProperty', nativeHasOwnDescriptor);
+    nativeDefine(Number, 'isSafeInteger', nativeSafeIntegerDescriptor);
+    nativeDefine(Object, 'create', nativeCreateDescriptor);
+    nativeDefine(Object, 'defineProperty', nativeDefineDescriptor);
+    nativeDefine(Object, 'keys', nativeKeysDescriptor);
   }
   assert.equal(poisoned, true,
-    'the valid roster descriptor Proxy must replace Array.isArray during preflight');
+    'the valid roster descriptor Proxy must poison page intrinsics during preflight');
   assert.ok(descriptorTrapCalls > 0,
     'the Native token-ledger descriptor preflight must inspect the proxied actor');
   assert.equal(hostileCalls, 0,
-    'post-clone class-kit admission must use the Array.isArray captured by Native');
+    'the complete Native candidate path must not invoke replaced page array/reflection intrinsics');
   assert.equal(actions.length, 1,
-    'a valid roster retains its original single Slash candidate after the hostile descriptor trap');
-  assert.deepEqual(nativeGetOwn(Array, 'isArray'), arrayIsArrayDescriptor,
-    'the page intrinsic descriptor is restored after the regression');
+    'a valid roster retains its original single Slash candidate after hostile descriptor traps');
+  assert.deepEqual(nativeGetOwn(Array, 'isArray'), nativeIsArrayDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'getOwnPropertyDescriptor'), nativeGetOwnDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), nativeGetPrototypeDescriptor);
+  assert.deepEqual(nativeGetOwn(Reflect, 'ownKeys'), nativeOwnKeysDescriptor);
+  assert.deepEqual(nativeGetOwn(Object.prototype, 'hasOwnProperty'), nativeHasOwnDescriptor);
+  assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), nativeSafeIntegerDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'create'), nativeCreateDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'defineProperty'), nativeDefineDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'keys'), nativeKeysDescriptor);
 }
 
 // Token balance/cap descriptors must be validated before structuredClone,
