@@ -3,6 +3,21 @@
 
 const { sha256Hex } = __require("src/core/sha256.js");
 
+// The decision kernel imports this catalog during lazy same-realm startup.
+// Set(iterable) would consume a page-poisoned Array iterator, so build the
+// module-scope evidence/status sets through captured native Set.add and
+// bounded indexed reads.
+const NATIVE_CATALOG_SET = Set;
+const NATIVE_CATALOG_SET_ADD = Set.prototype.add;
+const NATIVE_CATALOG_REFLECT_APPLY = Reflect.apply;
+function nativeCatalogSetFromArray(values) {
+  const result = new NATIVE_CATALOG_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    NATIVE_CATALOG_REFLECT_APPLY(NATIVE_CATALOG_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
 // Catalog-driven V4 legal-action assembly. Ultimate full-meter readiness and
 // the evidenced non-ultimate zero-meter exceptions are derived natively. Other
 // cooldown/charge/status/mode/target gates remain explicit provider responsibilities.
@@ -26,7 +41,7 @@ const NON_ULTIMATE_RESOURCE_SKILLS = new Map();
 // skill rows list exact resource names but omit a per-skill mode field; do not
 // widen those observed pairs into solo 1v1 readiness waivers. R188/R190 carry
 // their own explicit, distinct solo/team scopes and are not changed here.
-const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = new Set([
+const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = nativeCatalogSetFromArray([
   'NONULTIMATE-ZERO-ADVANCED-RESOURCE-ACTION-PAIRING-R182',
   'SANCTIFIED-BREACH-POST-ACTION-ZERO-METER-READINESS-R187'
 ]);
@@ -148,8 +163,8 @@ const AVAILABILITY_GATES = Object.freeze([
   'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
   'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
 ]);
-const AVAILABILITY_GATE_STATUSES = new Set(['satisfied', 'blocked', 'not_applicable', 'unknown']);
-const RESERVED_ENVELOPE_FIELDS = new Set([
+const AVAILABILITY_GATE_STATUSES = nativeCatalogSetFromArray(['satisfied', 'blocked', 'not_applicable', 'unknown']);
+const RESERVED_ENVELOPE_FIELDS = nativeCatalogSetFromArray([
   'actorId', 'targetId', 'targetIds', 'targetCount', 'skill', 'legalityEvidence', 'catalogSource'
 ]);
 
