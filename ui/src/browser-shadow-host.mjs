@@ -64,10 +64,25 @@ const HOST_URL_GETTERS = (() => {
 function hostApply(fn, receiver, args) { return HOST_REFLECT_APPLY(fn, receiver, args); }
 function hostHasOwn(value, key) { return hostApply(HOST_OBJECT_HAS_OWN, value, [key]); }
 function hostArrayIsArray(value) { try { return HOST_ARRAY_IS_ARRAY(value); } catch (_) { return false; } }
-function hostArrayMap(array, callback) { return hostApply(HOST_ARRAY_MAP, array, [callback]); }
+function hostArrayMap(array, callback) {
+  const result = [];
+  for (let index = 0; index < array.length; index += 1) {
+    HOST_OBJECT_DEFINE_PROPERTY(result, HOST_STRING(index), {
+      value: callback(array[index], index, array), writable: true, enumerable: true, configurable: true
+    });
+  }
+  return result;
+}
 function hostSetHas(set, value) { return hostApply(HOST_SET_HAS, set, [value]); }
 function hostSetAdd(set, value) { hostApply(HOST_SET_ADD, set, [value]); }
 function hostSetDelete(set, value) { hostApply(HOST_SET_DELETE, set, [value]); }
+function hostCreateSet(values) {
+  const result = new HOST_SET();
+  if (values) {
+    for (let index = 0; index < values.length; index += 1) hostSetAdd(result, values[index]);
+  }
+  return result;
+}
 function hostWeakMapGet(map, key) { return hostApply(HOST_WEAK_MAP_GET, map, [key]); }
 function hostWeakMapSet(map, key, value) { hostApply(HOST_WEAK_MAP_SET, map, [key, value]); }
 function hostWeakSetHas(set, value) { return hostApply(HOST_WEAK_SET_HAS, set, [value]); }
@@ -890,7 +905,7 @@ export function createVeyraBrowserShadowHost({
   // Codes are allowlisted exactly because error.code may originate in a
   // page-supplied provider. Prefix matching would still let that provider
   // smuggle IDs, URLs or tokens inside a syntactically valid symbolic string.
-  const SAFE_RUNTIME_ERROR_CODES = new HOST_SET([
+  const SAFE_RUNTIME_ERROR_CODES = hostCreateSet([
     'VEYRA_BROWSER_CONTEXT_INVALID',
     'VEYRA_BROWSER_START_CONTEXT_INVALID',
     'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
@@ -970,7 +985,7 @@ export function createVeyraBrowserShadowHost({
       ? value : 'VEYRA_BROWSER_RUNTIME_ERROR';
   }
 
-  const TURN_REASON_CODES = new HOST_SET([
+  const TURN_REASON_CODES = hostCreateSet([
     'match_ended', 'match_end_state_unavailable', 'viewer_not_in_match',
     'viewer_match_membership_state_unavailable', 'account_identity_mismatch',
     'not_viewer_user_turn_strict_identity', 'turn_roster_user_identity_mismatch', 'turn_side_mismatch',
@@ -978,7 +993,7 @@ export function createVeyraBrowserShadowHost({
     'viewer_not_alive', 'viewer_alive_state_unavailable', 'not_match_leader',
     'match_leader_status_unavailable', 'turn_number_changed'
   ]);
-  const PARTY_LEADERSHIP_CODES = new HOST_SET([
+  const PARTY_LEADERSHIP_CODES = hostCreateSet([
     'not_required_1v1', 'verified_match_leader', 'not_match_leader',
     'match_leader_status_unavailable'
   ]);
@@ -1004,10 +1019,10 @@ export function createVeyraBrowserShadowHost({
     'timeout_no_action_observed',
     'no_action_observed'
   ]);
-  const TURN_CYCLE_STATUSES = new HOST_SET([
+  const TURN_CYCLE_STATUSES = hostCreateSet([
     'accepted', 'exact_replay_idempotent', 'rejected_observation_only', 'not_attempted'
   ]);
-  const TURN_CYCLE_ERROR_PHASES = new HOST_SET([
+  const TURN_CYCLE_ERROR_PHASES = hostCreateSet([
     'r248_frame', 'r246_ledger', 'r439_turn_cycle',
     'observation_callback', 'observation_callback_async'
   ]);
