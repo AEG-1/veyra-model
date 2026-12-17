@@ -32,56 +32,155 @@ const DEFAULT_WEIGHTS = Object.freeze({
 });
 
 function finite(value, label) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError(`${label} must be finite`);
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError(label + ' must be finite');
   return value;
 }
 
-// Material terms that carry a nonzero score weight must come from explicit
-// own data values. Missing, null, inherited and accessor-backed fields are not
-// evidence of a numeric zero; never invoke a caller-owned getter to find out.
+const MATERIAL_STATE_INTRINSICS = Object.freeze({
+  getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  hasOwnProperty: Object.prototype.hasOwnProperty,
+  isArray: Array.isArray
+});
+
+function inspectMaterialOwnField(record, field) {
+  if (record == null || (typeof record !== 'object' && typeof record !== 'function')) {
+    return { state: 'invalid_record' };
+  }
+  let descriptor;
+  try {
+    descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(record, field);
+  } catch (_reflectionError) {
+    return { state: 'reflection_failure' };
+  }
+  if (!descriptor) return { state: 'missing' };
+  if (!MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(descriptor, 'value')) {
+    return { state: 'accessor' };
+  }
+  return { state: 'value', value: descriptor.value };
+}
+
+function failMaterialInput(field, reason, code, message = null) {
+  const error = new TypeError(message
+    || ('material evaluator requires ' + field + ' to be an explicit own-data value'));
+  error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
+  error.materialInputCode = code;
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function materialFieldReason(observed) {
+  if (observed.state === 'missing') return 'missing_own_data';
+  if (observed.state === 'accessor') return 'accessor';
+  if (observed.state === 'reflection_failure') return 'reflection_failure';
+  if (observed.state === 'invalid_record') return 'invalid_record';
+  if (observed.state === 'value' && observed.value === null) return 'null';
+  if (observed.state === 'value' && observed.value === undefined) return 'undefined';
+  return 'invalid_value';
+}
+
 function readMaterialOwnNumber(unit, field, {
   required = false,
   positive = false,
+  safeInteger = false,
   code
 } = {}) {
-  const fail = reason => {
-    const error = new TypeError(
-      `material evaluator requires ${field} to be an explicit ${positive ? 'positive ' : ''}finite nonnegative own data number`
-    );
-    // The live policy runtime already treats this code as an incomplete
-    // mechanics input and returns a typed no-choice result. Keep the
-    // material-specific cause separately for diagnostics and regression tests.
-    error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
-    error.materialInputCode = code;
-    error.field = field;
-    error.reason = reason;
-    throw error;
-  };
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, field);
-  } catch (_reflectionError) {
-    fail('reflection_failure');
-  }
-  if (!descriptor) {
-    if (required) fail('missing_own_data');
+  const observed = inspectMaterialOwnField(unit, field);
+  const value = observed.value;
+  const valid = observed.state === 'value'
+    && typeof value === 'number'
+    && Number.isFinite(value)
+    && value >= 0
+    && (!positive || value > 0)
+    && (!safeInteger || Number.isSafeInteger(value));
+  if (!valid) {
+    if (required) {
+      const reason = observed.state === 'value' ? 'invalid_numeric_value' : materialFieldReason(observed);
+      failMaterialInput(field, reason, code);
+    }
     return null;
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
-  const value = descriptor.value;
-  if (value === null) {
-    if (required) fail('null');
-    return null;
-  }
-  if (value === undefined) {
-    if (required) fail('undefined');
-    return null;
-  }
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    fail('invalid_numeric_value');
-  }
-  if (positive && value <= 0) fail('must_be_positive');
   return value;
+}
+
+function readMaterialOwnBoolean(unit, field, { required = false, code } = {}) {
+  const observed = inspectMaterialOwnField(unit, field);
+  if (observed.state !== 'value' || typeof observed.value !== 'boolean') {
+    if (required) {
+      const reason = observed.state === 'value' ? 'invalid_boolean_value' : materialFieldReason(observed);
+      failMaterialInput(field, reason, code);
+    }
+    return null;
+  }
+  return observed.value;
+}
+
+function readMaterialOwnIdentity(unit, field) {
+  const observed = inspectMaterialOwnField(unit, field);
+  const value = observed.value;
+  const valid = observed.state === 'value'
+    && ((typeof value === 'string' && value.trim() !== '')
+      || (typeof value === 'number' && Number.isFinite(value)));
+  if (!valid) {
+    const reason = observed.state === 'value' ? 'invalid_identity_value' : materialFieldReason(observed);
+    failMaterialInput(field, reason, 'STRATEGY_MATERIAL_IDENTITY_STATE_INVALID');
+  }
+  return value;
+}
+
+function readMaterialOwnText(unit, field) {
+  const observed = inspectMaterialOwnField(unit, field);
+  if (observed.state !== 'value' || typeof observed.value !== 'string' || !observed.value.trim()) {
+    return null;
+  }
+  return observed.value;
+}
+
+function readMaterialArraySnapshot(unit, field, { required = false, code } = {}) {
+  const observed = inspectMaterialOwnField(unit, field);
+  let isArray = false;
+  if (observed.state === 'value') {
+    try {
+      isArray = MATERIAL_STATE_INTRINSICS.isArray(observed.value);
+    } catch (_reflectionError) {
+      if (required) failMaterialInput(field, 'reflection_failure', code);
+      return null;
+    }
+  }
+  if (!isArray) {
+    if (required) {
+      const reason = observed.state === 'value' ? 'invalid_array_value' : materialFieldReason(observed);
+      failMaterialInput(field, reason, code);
+    }
+    return null;
+  }
+
+  const sourceArray = observed.value;
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(sourceArray, 'length');
+  } catch (_reflectionError) {
+    if (required) failMaterialInput(field, 'reflection_failure', code);
+    return null;
+  }
+  const length = lengthDescriptor
+    && MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!Number.isSafeInteger(length) || length < 0 || length > 10000) {
+    if (required) failMaterialInput(field, 'invalid_array_length', code);
+    return null;
+  }
+
+  const values = [];
+  for (let index = 0; index < length; index += 1) {
+    const item = inspectMaterialOwnField(sourceArray, String(index));
+    if (item.state !== 'value') {
+      if (required) failMaterialInput(field + '[' + index + ']', materialFieldReason(item), code);
+      return null;
+    }
+    values.push(item.value);
+  }
+  return values;
 }
 
 function idKey(value) {
@@ -95,60 +194,224 @@ function normalizeRoster(roster) {
   const sides = new Set();
   for (const unit of roster) {
     if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('each combatant must be an object');
-    const key = idKey(unit.id);
-    if (ids.has(key)) throw new TypeError(`duplicate combatant id: ${key}`);
+    const key = idKey(readMaterialOwnIdentity(unit, 'id'));
+    if (ids.has(key)) throw new TypeError('duplicate combatant id: ' + key);
     ids.add(key);
-    if (unit.side == null || String(unit.side).trim() === '') throw new TypeError(`combatant ${key} is missing side`);
-    sides.add(String(unit.side));
-    if (typeof unit.alive !== 'boolean') throw new TypeError(`combatant ${key} needs explicit alive state`);
+    const side = readMaterialOwnIdentity(unit, 'side');
+    sides.add(String(side));
+    readMaterialOwnBoolean(unit, 'alive', {
+      required: true,
+      code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+    });
   }
-  if (sides.size !== 2) throw new TypeError(`strategic move policy requires exactly two sides; received ${sides.size}`);
+  if (sides.size !== 2) throw new TypeError('strategic move policy requires exactly two sides; received ' + sides.size);
   return roster;
 }
 
 function findUnit(roster, id, label) {
   const key = idKey(id);
-  const unit = roster.find(row => String(row.id) === key);
-  if (!unit) throw new RangeError(`${label} ${key} is not in the supplied roster`);
+  const unit = roster.find(row => idKey(readMaterialOwnIdentity(row, 'id')) === key);
+  if (!unit) throw new RangeError(String(label) + ' ' + key + ' is not in the supplied roster');
   return unit;
 }
 
-function unitStatusLoad(unit) {
-  const num = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
-  const dotOwnerStartTicksApplied = unit.dotOwnerStartTicksApplied === true;
-  const ownerStartConsumed = dotOwnerStartTicksApplied ? 1 : 0;
+function summarizeEffectRows(effectRows, {
+  requiredForDebuffs = false,
+  code = 'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID'
+} = {}) {
+  if (!effectRows) return null;
+  let debuffCount = 0;
+  let timedModifierCount = 0;
+  let timedModifierCountKnown = true;
+  for (let index = 0; index < effectRows.length; index += 1) {
+    const effect = effectRows[index];
+    if (!effect || typeof effect !== 'object') {
+      if (requiredForDebuffs) failMaterialInput('effects[' + index + ']', 'invalid_effect_row', code);
+      return null;
+    }
+    const debuff = inspectMaterialOwnField(effect, 'debuff');
+    const kind = inspectMaterialOwnField(effect, 'kind');
+    if (requiredForDebuffs && (debuff.state === 'accessor' || debuff.state === 'reflection_failure'
+        || kind.state === 'accessor' || kind.state === 'reflection_failure')) {
+      failMaterialInput('effects[' + index + '].debuff/kind', 'accessor_or_reflection_failure', code);
+    }
+    if ((debuff.state === 'value' && debuff.value === true)
+        || (kind.state === 'value' && kind.value === 'debuff')) debuffCount += 1;
+
+    const turns = inspectMaterialOwnField(effect, 'turns');
+    if (turns.state === 'accessor' || turns.state === 'reflection_failure') {
+      timedModifierCountKnown = false;
+    } else if (turns.state === 'value') {
+      const rawTurns = turns.value;
+      const numericTurns = (typeof rawTurns === 'number' || typeof rawTurns === 'string'
+        || typeof rawTurns === 'boolean') ? Number(rawTurns) : NaN;
+      if (!Number.isFinite(numericTurns)) timedModifierCountKnown = false;
+      else if (numericTurns > 0) timedModifierCount += 1;
+    }
+  }
   return {
-    poisonTurns: num(unit.poisonTurns),
-    poisonTicksRemaining: Math.max(0, num(unit.poisonTurns) - ownerStartConsumed),
-    bleedStackTurns: num(unit.bleedStacks) * num(unit.bleedTurns),
-    bleedTicksRemaining: Math.max(0, num(unit.bleedTurns) - ownerStartConsumed),
-    burnTurns: num(unit.burnTurns),
-    burnTicksRemaining: Math.max(0, num(unit.burnTurns) - ownerStartConsumed),
+    debuffCount,
+    timedModifierCount: timedModifierCountKnown ? timedModifierCount : null
+  };
+}
+
+function readMaterialDebuffCount(unit, weights, effectsSummary) {
+  const required = weights.debuffCountPenalty > 0;
+  const explicit = inspectMaterialOwnField(unit, 'debuffCount');
+  if (explicit.state === 'value') {
+    if (typeof explicit.value === 'number' && Number.isFinite(explicit.value) && explicit.value >= 0) {
+      return explicit.value;
+    }
+    if (required) failMaterialInput('debuffCount', 'invalid_numeric_value',
+      'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
+    return null;
+  }
+  if (explicit.state !== 'missing') {
+    if (required) failMaterialInput('debuffCount', materialFieldReason(explicit),
+      'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
+    return null;
+  }
+
+  const debuffs = readMaterialArraySnapshot(unit, 'debuffs', {
+    required,
+    code: 'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID'
+  });
+  if (!debuffs) return null;
+  for (let index = 0; index < debuffs.length; index += 1) {
+    const row = debuffs[index];
+    if (!row || typeof row !== 'object') {
+      if (required) failMaterialInput('debuffs[' + index + ']', 'invalid_debuff_row',
+        'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
+      return null;
+    }
+  }
+  if (!effectsSummary) {
+    if (required) failMaterialInput('effects', 'missing_or_invalid_array',
+      'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID');
+    return null;
+  }
+  return debuffs.length + effectsSummary.debuffCount;
+}
+
+function readFrostfireDamageRemaining(unit, required) {
+  const effects = readMaterialArraySnapshot(unit, 'frostfireEffects', {
+    required,
+    code: 'STRATEGY_MATERIAL_DOT_STATE_INVALID'
+  });
+  if (!effects) return null;
+  let total = 0;
+  for (let index = 0; index < effects.length; index += 1) {
+    const effect = effects[index];
+    if (!effect || typeof effect !== 'object') {
+      if (required) failMaterialInput('frostfireEffects[' + index + ']', 'invalid_effect_row',
+        'STRATEGY_MATERIAL_DOT_STATE_INVALID');
+      return null;
+    }
+    const remainingDamage = readMaterialOwnNumber(effect, 'remainingDamage', {
+      required,
+      code: 'STRATEGY_MATERIAL_DOT_STATE_INVALID'
+    });
+    if (remainingDamage == null) return null;
+    total += remainingDamage;
+  }
+  return total;
+}
+
+function readTargetMarkCount(unit) {
+  const marks = readMaterialArraySnapshot(unit, 'targetMarks', {
+    required: false,
+    code: 'STRATEGY_MATERIAL_TARGET_MARK_STATE_INVALID'
+  });
+  if (!marks) return null;
+  let count = 0;
+  for (let index = 0; index < marks.length; index += 1) {
+    const mark = marks[index];
+    if (!mark || typeof mark !== 'object') return null;
+    const turns = readMaterialOwnNumber(mark, 'turns', {
+      required: false,
+      code: 'STRATEGY_MATERIAL_TARGET_MARK_STATE_INVALID'
+    });
+    if (turns != null && turns > 0) count += 1;
+    else if (inspectMaterialOwnField(mark, 'turns').state !== 'value') return null;
+  }
+  return count;
+}
+
+function snapshotMaterialStatus(unit, weights) {
+  const poisonTurns = readMaterialOwnNumber(unit, 'poisonTurns', {
+    required: weights.poisonTurnPenalty > 0 || weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE'
+  });
+  const bleedStacks = readMaterialOwnNumber(unit, 'bleedStacks', {
+    required: weights.bleedStackTurnPenalty > 0 || weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE'
+  });
+  const bleedTurns = readMaterialOwnNumber(unit, 'bleedTurns', {
+    required: weights.bleedStackTurnPenalty > 0 || weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE'
+  });
+  const burnTurns = readMaterialOwnNumber(unit, 'burnTurns', {
+    required: weights.burnTurnPenalty > 0 || weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE'
+  });
+  const stunTurns = readMaterialOwnNumber(unit, 'stunTurns', {
+    required: weights.stunTurnPenalty > 0,
+    safeInteger: weights.stunTurnPenalty > 0,
+    code: 'STRATEGY_STUN_STATUS_STATE_INVALID'
+  });
+  const dotOwnerStartTicksApplied = readMaterialOwnBoolean(unit, 'dotOwnerStartTicksApplied', {
+    required: weights.dotDamageFraction > 0,
+    code: 'STRATEGY_MATERIAL_DOT_STATE_INVALID'
+  });
+  const frostfireDamageRemaining = readFrostfireDamageRemaining(unit, weights.dotDamageFraction > 0);
+
+  const explicitDebuff = inspectMaterialOwnField(unit, 'debuffCount');
+  const effectsArray = readMaterialArraySnapshot(unit, 'effects', {
+    required: weights.debuffCountPenalty > 0 && explicitDebuff.state === 'missing',
+    code: 'STRATEGY_MATERIAL_DEBUFF_STATE_INVALID'
+  });
+  const effectsSummary = summarizeEffectRows(effectsArray, {
+    requiredForDebuffs: weights.debuffCountPenalty > 0 && explicitDebuff.state === 'missing'
+  });
+  const debuffCount = readMaterialDebuffCount(unit, weights, effectsSummary);
+
+  return {
+    poisonTurns,
+    poisonTicksRemaining: poisonTurns == null || dotOwnerStartTicksApplied == null
+      ? null : Math.max(0, poisonTurns - (dotOwnerStartTicksApplied ? 1 : 0)),
+    bleedStackTurns: bleedStacks == null || bleedTurns == null
+      ? null : bleedStacks * bleedTurns,
+    bleedTicksRemaining: bleedTurns == null || dotOwnerStartTicksApplied == null
+      ? null : Math.max(0, bleedTurns - (dotOwnerStartTicksApplied ? 1 : 0)),
+    burnTurns,
+    burnTicksRemaining: burnTurns == null || dotOwnerStartTicksApplied == null
+      ? null : Math.max(0, burnTurns - (dotOwnerStartTicksApplied ? 1 : 0)),
     dotOwnerStartTicksApplied,
-    stunTurns: (() => {
-      let descriptor;
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
-      } catch (_reflectionError) {
-        const error = new TypeError('Stun status state is not inspectable by the material evaluator');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'reflection_failure';
-        throw error;
-      }
-      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        && Number.isSafeInteger(descriptor.value) && descriptor.value >= 0
-        ? descriptor.value : null;
-    })(),
-    debuffCount: Number.isFinite(unit.debuffCount)
-      ? Math.max(0, unit.debuffCount)
-      : (Array.isArray(unit.debuffs) ? unit.debuffs.length : 0)
-      + (Array.isArray(unit.effects) ? unit.effects.filter(effect => effect && (effect.debuff === true || effect.kind === 'debuff')).length : 0),
-    frostfireDamageRemaining: Array.isArray(unit.frostfireEffects)
-      ? unit.frostfireEffects.reduce((sum, effect) => sum + (Number.isFinite(effect?.remainingDamage) ? Math.max(0, effect.remainingDamage) : 0), 0)
-      : 0,
-    timedModifierCount: Array.isArray(unit.effects) ? unit.effects.filter(effect => effect && Number(effect.turns) > 0).length : 0,
-    targetMarkCount: Array.isArray(unit.targetMarks) ? unit.targetMarks.filter(mark => mark && Number(mark.turns) > 0).length : 0
+    stunTurns,
+    debuffCount,
+    frostfireDamageRemaining,
+    timedModifierCount: effectsSummary?.timedModifierCount ?? null,
+    targetMarkCount: readTargetMarkCount(unit),
+    dotDamagePotential: null,
+    bleedStacks
+  };
+}
+
+function unitStatusLoad(snapshot) {
+  return {
+    poisonTurns: snapshot.poisonTurns,
+    poisonTicksRemaining: snapshot.poisonTicksRemaining,
+    bleedStackTurns: snapshot.bleedStackTurns,
+    bleedTicksRemaining: snapshot.bleedTicksRemaining,
+    burnTurns: snapshot.burnTurns,
+    burnTicksRemaining: snapshot.burnTicksRemaining,
+    dotOwnerStartTicksApplied: snapshot.dotOwnerStartTicksApplied,
+    stunTurns: snapshot.stunTurns,
+    debuffCount: snapshot.debuffCount,
+    frostfireDamageRemaining: snapshot.frostfireDamageRemaining,
+    timedModifierCount: snapshot.timedModifierCount,
+    targetMarkCount: snapshot.targetMarkCount,
+    dotDamagePotential: snapshot.dotDamagePotential
   };
 }
 
@@ -160,178 +423,106 @@ function validateMaterialWeights(weightOverrides = {}) {
   }
   const unknownWeights = Object.keys(weightOverrides).filter(key => !Object.hasOwn(DEFAULT_WEIGHTS, key));
   if (unknownWeights.length) {
-    const error = new TypeError(`unknown material evaluator weights: ${unknownWeights.sort().join(', ')}`);
+    const error = new TypeError('unknown material evaluator weights: ' + unknownWeights.sort().join(', '));
     error.code = 'STRATEGY_MATERIAL_WEIGHT_UNKNOWN';
     error.unknownWeights = unknownWeights.sort();
     throw error;
   }
   const weights = { ...DEFAULT_WEIGHTS, ...weightOverrides };
   for (const [name, value] of Object.entries(weights)) {
-    finite(value, `weights.${name}`);
-    if (value < 0) throw new RangeError(`weights.${name} cannot be negative`);
+    finite(value, 'weights.' + name);
+    if (value < 0) throw new RangeError('weights.' + name + ' cannot be negative');
   }
   return weights;
 }
 
-function validateWeightedStatusInputs(unit, weights) {
-  const required = new Set();
-  if (weights.poisonTurnPenalty > 0 || weights.dotDamageFraction > 0) required.add('poisonTurns');
-  if (weights.bleedStackTurnPenalty > 0 || weights.dotDamageFraction > 0) {
-    required.add('bleedStacks');
-    required.add('bleedTurns');
-  }
-  if (weights.burnTurnPenalty > 0 || weights.dotDamageFraction > 0) required.add('burnTurns');
-  if (weights.stunTurnPenalty > 0) required.add('stunTurns');
-  if (weights.dotDamageFraction > 0) {
-    required.add('frostfireEffects');
-    required.add('dotOwnerStartTicksApplied');
+function snapshotMaterialUnit(unit, weights) {
+  const id = readMaterialOwnIdentity(unit, 'id');
+  const side = readMaterialOwnIdentity(unit, 'side');
+  const maxHP = readMaterialOwnNumber(unit, 'maxHP', {
+    required: true,
+    positive: true,
+    code: 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+  });
+  const hp = readMaterialOwnNumber(unit, 'hp', {
+    required: true,
+    code: 'STRATEGY_MATERIAL_HP_STATE_INVALID'
+  });
+  const alive = readMaterialOwnBoolean(unit, 'alive', {
+    required: true,
+    code: 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+  });
+  const shield = readMaterialOwnNumber(unit, 'shield', {
+    required: weights.shieldFraction > 0,
+    code: 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+  });
+  const rawResource = readMaterialOwnNumber(unit, 'resource', {
+    required: weights.resourceFraction > 0,
+    code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  });
+  const resourceMax = readMaterialOwnNumber(unit, 'resourceMax', {
+    required: weights.resourceFraction > 0,
+    positive: weights.resourceFraction > 0,
+    code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+  });
+
+  if (hp > maxHP) failMaterialInput('hp', 'exceeds_max_hp',
+    'STRATEGY_MATERIAL_HP_STATE_INVALID');
+  if (alive !== (hp > 0)) failMaterialInput('alive', 'inconsistent_with_hp',
+    'STRATEGY_MATERIAL_ALIVE_STATE_INVALID');
+  if (rawResource != null && resourceMax != null && rawResource > resourceMax) {
+    failMaterialInput('resource', 'exceeds_maximum',
+      'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
   }
 
-  const missingFields = [];
-  const invalidFields = [];
-  for (const field of required) {
-    let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(unit, field);
-    } catch (_reflectionError) {
-      if (field === 'stunTurns') {
-        const error = new TypeError('Stun status state is not inspectable by the material evaluator');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'reflection_failure';
-        throw error;
-      }
-      invalidFields.push(field + '.reflection_failure');
-      continue;
-    }
-    if (!descriptor) {
-      if (field === 'stunTurns') {
-        const error = new TypeError('Stun status state requires an own data counter');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'missing_own_data';
-        throw error;
-      }
-      missingFields.push(field);
-      continue;
-    }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      if (field === 'stunTurns') {
-        const error = new TypeError('Stun status state requires an own data counter');
-        error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-        error.field = 'stunTurns';
-        error.reason = 'accessor';
-        throw error;
-      }
-      invalidFields.push(field);
-      continue;
-    }
-    const value = descriptor.value;
-    if (field === 'stunTurns' && (!Number.isSafeInteger(value) || value < 0)) {
-      const error = new TypeError('Stun status state requires a nonnegative safe-integer counter');
-      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-      error.field = 'stunTurns';
-      error.reason = 'invalid_value';
-      throw error;
-    }
-    if (field === 'frostfireEffects') {
-      if (!Array.isArray(value)) invalidFields.push(field);
-      else value.forEach((effect, index) => {
-        if (!effect || typeof effect !== 'object' || !Number.isFinite(effect.remainingDamage)
-            || effect.remainingDamage < 0) invalidFields.push(field + '[' + index + '].remainingDamage');
-      });
-    } else if (field === 'dotOwnerStartTicksApplied') {
-      if (typeof value !== 'boolean') invalidFields.push(field);
-    } else if (!Number.isFinite(value) || value < 0) {
-      invalidFields.push(field);
-    }
-  }
-
-  if (weights.debuffCountPenalty > 0) {
-    const explicitCount = Object.hasOwn(unit, 'debuffCount');
-    const arraysComplete = Array.isArray(unit.debuffs) && Array.isArray(unit.effects);
-    if (!explicitCount && !arraysComplete) missingFields.push('debuffCount (or both debuffs and effects arrays)');
-    else if (explicitCount && (!Number.isFinite(unit.debuffCount) || unit.debuffCount < 0)) invalidFields.push('debuffCount');
-    else if (!explicitCount && (!unit.debuffs.every(row => row && typeof row === 'object')
-        || !unit.effects.every(row => row && typeof row === 'object'))) invalidFields.push('debuffs/effects');
-  }
-
-  if (missingFields.length || invalidFields.length) {
-    const error = new TypeError(`material evaluator has incomplete weighted status inputs for ${unit.id}`);
-    error.code = 'STRATEGY_MATERIAL_STATUS_INPUT_INCOMPLETE';
-    error.unitId = String(unit.id);
-    error.missingFields = missingFields;
-    error.invalidFields = invalidFields;
-    throw error;
-  }
+  const status = snapshotMaterialStatus(unit, weights);
+  const className = resolveCombatClass({
+    advanced_class_name: readMaterialOwnText(unit, 'advanced_class_name'),
+    advancedClassName: readMaterialOwnText(unit, 'advancedClassName'),
+    class: readMaterialOwnText(unit, 'class'),
+    role: readMaterialOwnText(unit, 'role')
+  });
+  return {
+    id, side, hp, maxHP, alive, shield, rawResource, resourceMax, className, status
+  };
 }
 
 function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
   const weights = validateMaterialWeights(weightOverrides);
-  const rows = roster.map(unit => {
-    if (weights.poisonTurnPenalty > 0 || weights.bleedStackTurnPenalty > 0
-        || weights.burnTurnPenalty > 0 || weights.stunTurnPenalty > 0
-        || weights.debuffCountPenalty > 0 || weights.dotDamageFraction > 0) {
-      validateWeightedStatusInputs(unit, weights);
+  const snapshots = roster.map(unit => snapshotMaterialUnit(unit, weights));
+  const rows = snapshots.map(snapshot => {
+    const shieldFraction = snapshot.shield == null ? null : snapshot.shield / snapshot.maxHP;
+    const resourceFraction = snapshot.rawResource == null || snapshot.resourceMax == null
+      ? null : snapshot.rawResource / snapshot.resourceMax;
+    const status = snapshot.status;
+    if (weights.dotDamageFraction > 0) {
+      status.dotDamagePotential = snapshot.alive
+        ? Math.round(snapshot.maxHP * 0.01) * (status.poisonTicksRemaining + status.burnTicksRemaining)
+          + Math.round(snapshot.maxHP * 0.01 * Math.max(0, status.bleedStacks ?? 0)) * status.bleedTicksRemaining
+          + status.frostfireDamageRemaining
+        : 0;
     }
-    const maxHP = finite(unit.maxHP, `unit ${unit.id}.maxHP`);
-    const hp = finite(unit.hp, `unit ${unit.id}.hp`);
-    const shield = readMaterialOwnNumber(unit, 'shield', {
-      required: weights.shieldFraction > 0,
-      code: 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
-    });
-    if (maxHP <= 0 || hp < 0 || hp > maxHP || (shield != null && shield < 0) || unit.alive !== (hp > 0)) {
-      throw new RangeError(`invalid material state for unit ${unit.id}`);
-    }
-    const rawResource = readMaterialOwnNumber(unit, 'resource', {
-      required: weights.resourceFraction > 0,
-      code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
-    });
-    const resourceMax = readMaterialOwnNumber(unit, 'resourceMax', {
-      required: weights.resourceFraction > 0,
-      positive: weights.resourceFraction > 0,
-      code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
-    });
-    if (rawResource != null && resourceMax != null && rawResource > resourceMax) {
-      const error = new RangeError(`invalid resource state for unit ${unit.id}: resource exceeds resourceMax`);
-      error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
-      error.materialInputCode = 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID';
-      error.field = 'resource';
-      error.reason = 'exceeds_maximum';
-      throw error;
-    }
-    const shieldFraction = shield == null ? null : shield / maxHP;
-    const resourceFraction = rawResource == null || resourceMax == null || resourceMax <= 0
-      ? null : rawResource / resourceMax;
-    const status = unitStatusLoad(unit);
-    // Potential amount only: this is not a guarantee that every future tick occurs.
-    // It uses the established 1%-maxHP Poison/Burn/Bleed amount formulas and
-    // exact remaining Frostfire ledger, but not an unvalidated global scheduler.
-    status.dotDamagePotential = unit.alive
-      ? Math.round(maxHP * 0.01) * (status.poisonTicksRemaining + status.burnTicksRemaining)
-        + Math.round(maxHP * 0.01 * Math.max(0, Number(unit.bleedStacks) || 0)) * status.bleedTicksRemaining
-        + status.frostfireDamageRemaining
-      : 0;
     const components = {
-      hp: (hp / maxHP) * weights.hpFraction,
+      hp: (snapshot.hp / snapshot.maxHP) * weights.hpFraction,
       shield: (shieldFraction ?? 0) * weights.shieldFraction,
-      alive: unit.alive ? weights.aliveBonus : 0,
+      alive: snapshot.alive ? weights.aliveBonus : 0,
       resource: (resourceFraction ?? 0) * weights.resourceFraction,
-      statusPenalty: status.poisonTurns * weights.poisonTurnPenalty
-        + status.bleedStackTurns * weights.bleedStackTurnPenalty
-        + status.burnTurns * weights.burnTurnPenalty
-        + status.stunTurns * weights.stunTurnPenalty
-        + status.debuffCount * weights.debuffCountPenalty
-        + (status.dotDamagePotential / maxHP) * weights.dotDamageFraction
+      statusPenalty: (status.poisonTurns ?? 0) * weights.poisonTurnPenalty
+        + (status.bleedStackTurns ?? 0) * weights.bleedStackTurnPenalty
+        + (status.burnTurns ?? 0) * weights.burnTurnPenalty
+        + (status.stunTurns ?? 0) * weights.stunTurnPenalty
+        + (status.debuffCount ?? 0) * weights.debuffCountPenalty
+        + (weights.dotDamageFraction > 0
+          ? (status.dotDamagePotential / snapshot.maxHP) * weights.dotDamageFraction : 0)
     };
     const value = components.hp + components.shield + components.alive + components.resource - components.statusPenalty;
-    const sign = String(unit.side) === String(perspectiveSide) ? 1 : -1;
+    const sign = String(snapshot.side) === String(perspectiveSide) ? 1 : -1;
     return {
-      id: unit.id,
-      side: unit.side,
-      class: resolveCombatClass(unit) || unit.class || null,
-      alive: unit.alive,
-      hpFraction: hp / maxHP,
+      id: snapshot.id,
+      side: snapshot.side,
+      class: snapshot.className,
+      alive: snapshot.alive,
+      hpFraction: snapshot.hp / snapshot.maxHP,
       shieldFraction,
       resourceFraction,
       status,
@@ -339,7 +530,8 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
       signedValue: sign * value
     };
   });
-  const livingSides = new Set(roster.filter(unit => unit.alive && unit.hp > 0).map(unit => String(unit.side)));
+  const livingSides = new Set(snapshots.filter(snapshot => snapshot.alive && snapshot.hp > 0)
+    .map(snapshot => String(snapshot.side)));
   let terminal = null;
   let terminalValue = 0;
   if (livingSides.size === 1) {
