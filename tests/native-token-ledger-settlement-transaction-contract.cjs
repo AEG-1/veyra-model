@@ -1707,6 +1707,60 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'cross-row ledger tampering must leave actor, target, token and resource state unchanged');
 }
 
+// A valid later combatant Proxy may poison the page Array iterator during
+// ownKeys without changing any state. The post-snapshot Native resolver,
+// mutation validation, timed-effect advancement and settlement path must use
+// captured/indexed traversal and still complete normally.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const originalTarget = roster[1];
+  let ownKeysCalls = 0;
+  let resolverCalls = 0;
+  let result = null;
+  let failure = null;
+  const originalIterator = Array.prototype[Symbol.iterator];
+  roster[1] = new Proxy(originalTarget, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      Array.prototype[Symbol.iterator] = function () {
+        throw new Error('poisoned page Array iterator must not escape snapshot');
+      };
+      return Reflect.ownKeys(target);
+    }
+  });
+  const suppliedAction = action();
+  suppliedAction.resourceTransition = { gain: 5 };
+  try {
+    result = transitionWith(({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    })(roster, suppliedAction, {
+      rng: new RandomStream(864),
+      eventKey: 'native-valid-roster-ownkeys-iterator-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+    roster[1] = originalTarget;
+  }
+  assert.ok(ownKeysCalls > 0,
+    'the valid later combatant must execute its ownKeys trap');
+  assert.equal(failure, null,
+    'a valid Native transition must not consume the page Array iterator after snapshot');
+  assert.equal(resolverCalls, 1,
+    'the non-attack resolver must run exactly once with a valid poisoned-iterator roster');
+  assert.equal(result.afterState[0].tokens, 9,
+    'the token settlement must commit on the detached roster');
+  assert.equal(result.afterState[0].resource, 5,
+    'the explicit Advanced Resource gain must commit on the detached roster');
+  assert.equal(result.afterState[1].tokens, 20);
+  assert.equal(result.afterState[1].resource, 0);
+  assert.deepEqual(roster, before,
+    'successful transition must not mutate the caller-owned roster');
+}
+
 // Positive control: the proxy-free roster continues through the same bridge.
 {
   const { result } = execute(noMutationResolver);
