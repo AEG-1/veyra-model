@@ -144,7 +144,7 @@ function makeProjectionInputs({ sourceDescriptorTrapControl = null } = {}) {
                 sourceDescriptorTrapControl.providerMethodCalls += 1;
                 if (!sourceDescriptorTrapControl.providerMethodCallDetail) {
                   sourceDescriptorTrapControl.providerMethodCallDetail =
-                    method + '\\n' + new Error('Array method invoked after R246 snapshot').stack;
+                    method + '\n' + new Error('Array method invoked after R246 snapshot').stack;
                 }
                 if (method === 'includes' || method === 'some') return true;
                 if (method === 'every') return false;
@@ -282,7 +282,7 @@ try {
 }
 assert.equal(poisonedBuildIteratorCalls, 0,
   'the complete opponent-belief build, R173 projection and feature projection do not use the page Array iterator'
-    + (firstPoisonedIteratorStack ? '\\nFirst iterator consumer:\\n' + firstPoisonedIteratorStack : ''));
+    + (firstPoisonedIteratorStack ? '\nFirst iterator consumer:\n' + firstPoisonedIteratorStack : ''));
 const poisonedEnemy = poisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
 assert.deepEqual(poisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
   'poisoned build preserves ordered mechanic-state values and knownness');
@@ -405,7 +405,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const adapterSource = fs.readFileSync(path.join(ROOT, adapterModule), 'utf8');
   const adapterContext = vm.createContext({});
   const adapterFactory = vm.runInContext(
-    '(function(module, exports, __require) {\\n' + adapterSource + '\\n})',
+    '(function(module, exports, __require) {\n' + adapterSource + '\n})',
     adapterContext,
     { timeout: 30000 }
   );
@@ -437,7 +437,7 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
     '}'
-  ].join('\\n');
+  ].join('\n');
   vm.runInContext(adapterLoadSource, adapterContext, { timeout: 30000 });
   assert.equal(adapterContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
     'the actual R244 adapter module factory must initialize while the page iterator is poisoned');
