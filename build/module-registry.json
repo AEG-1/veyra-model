@@ -326,8 +326,8 @@
       "id": "src/core/sha256.js",
       "oldId": null,
       "type": "js",
-      "bytes": 4671,
-      "sha256": "4bde66ed98ce8d23c56a388e4743297b2cbf8bb1b4649292c8e7d26eec76bae3"
+      "bytes": 8471,
+      "sha256": "a96c534741c41a889122a3a49787b6992c3a800e9e57e746e3c6026915b298aa"
     },
     {
       "id": "src/core/shield_ledger.js",
