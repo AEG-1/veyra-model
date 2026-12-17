@@ -1078,13 +1078,23 @@ function validateR557V4PreselectionAgainstTraining(training, lock, gate, shortli
             'R557_PRESELECTION_AUTHORIZATION_GATE_READY_POLICY_MISMATCH');
         }
       } else {
-        if (group || gateRow.reasonCode !== actual.reasonCode
-            || gateRow.reason !== actual.reason
-            || !same(gateRow.blocker ?? null, actual.blocker)
-            || gateRow.rolloutCount !== actual.rolloutCount
-            || gateRow.decisiveCount !== actual.decisiveCount
-            || gateRow.rootClusterCount !== actual.rootClusterCount) {
-          fail('R557.4 blocked/unrun gate disposition differs from the exact training receipt',
+        const blockedMismatch = group
+          ? 'candidate_group_present'
+          : gateRow.reasonCode !== actual.reasonCode
+            ? 'reason_code'
+            : gateRow.reason !== actual.reason
+              ? 'reason'
+              : !same(gateRow.blocker ?? null, actual.blocker)
+                ? 'blocker'
+                : gateRow.rolloutCount !== actual.rolloutCount
+                  ? 'rollout_count'
+                  : gateRow.decisiveCount !== actual.decisiveCount
+                    ? 'decisive_count'
+                    : gateRow.rootClusterCount !== actual.rootClusterCount
+                      ? 'root_cluster_count' : null;
+        if (blockedMismatch) {
+          fail('R557.4 blocked/unrun gate disposition differs from the exact training receipt: '
+            + blockedMismatch + ' (' + cellKey + ' / ' + policyKey + ')',
             'R557_PRESELECTION_AUTHORIZATION_GATE_BLOCKED_POLICY_MISMATCH');
         }
       }

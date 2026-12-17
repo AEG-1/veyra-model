@@ -102,8 +102,15 @@ const preselectionGateCore = {
 const preselectionGate = Object.assign({}, preselectionGateCore, {
   gateSha256: Stack.Learning.digest(preselectionGateCore)
 });
-const selectionInventory = RootSource.getModelSelectionSeedInventory('r557.4', preselectionGate);
-const selectionSeeds = selectionInventory.seeds;
+assert.throws(() => RootSource.getModelSelectionSeedInventory('r557.4', preselectionGate),
+  error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
+  'calibration contract fixtures cannot mint a model-selection inventory from plain gate JSON');
+// The remainder of this calibration contract tests receipt-to-receipt planning,
+// not seed issuance; keep its fake selection IDs visibly synthetic.
+const selectionSeeds = Array.from({ length: 12 }, (_, index) => ({
+  seedId: 'fixture-selection-seed-' + String(index).padStart(2, '0'),
+  seed: index + 1
+}));
 const selectionReceiptCore = {
   schema: 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1',
   planSha256: '1'.repeat(64),
