@@ -5,6 +5,8 @@
 // the WeakSet constructor before those traps so the timed-effect consumer can
 // recognize the Engine's pre-action row set even if the ambient constructor is
 // subsequently replaced.
+const EFFECTS_ERROR_CONSTRUCTOR = Error;
+const EFFECTS_TYPE_ERROR_CONSTRUCTOR = TypeError;
 const EFFECTS_WEAKSET_CONSTRUCTOR = WeakSet;
 const EFFECTS_WEAKSET_HAS = WeakSet.prototype.has;
 const EFFECTS_WEAKSET_ADD = WeakSet.prototype.add;
@@ -97,7 +99,7 @@ function assertRealCombatantTarget(target, operation = 'effect') {
     } else if (!effectsHasOwnProperty(descriptor, 'value')) {
       fail('accessor', `${operation} slotVacant must be an own data property; accessors are not accepted`);
     } else if (descriptor.value === true) {
-      const error = new Error(`${operation} cannot target a vacant initiative slot`);
+      const error = new EFFECTS_ERROR_CONSTRUCTOR(`${operation} cannot target a vacant initiative slot`);
       error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
       throw error;
     }
@@ -1554,7 +1556,7 @@ function applyLoggedDamage(target, options = {}) {
 }
 
 function poisonStatusFailure(code, message, { field, reason } = {}) {
-  const error = new TypeError(message);
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(message);
   error.code = code;
   if (field !== undefined) error.field = field;
   if (reason !== undefined) error.reason = reason;
@@ -2012,14 +2014,14 @@ function applySkillHeal(target, options = undefined) {
 function addPoison(target, turns = 3) {
   assertRealCombatantTarget(target, 'Poison');
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
-    throw new TypeError('Poison duration must be a positive safe integer number of owner turns');
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Poison duration must be a positive safe integer number of owner turns');
   }
   const status = inspectPoisonStatus(target);
   const currentTurns = status.hasTurnCounter ? status.turns : 0;
   writePoisonTurns(target, Math.max(currentTurns, turns), status);
 }
 function bleedStatusFailure(reason, field, message) {
-  const error = new TypeError(message || 'Bleed counters must be own writable data properties');
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(message || 'Bleed counters must be own writable data properties');
   error.code = 'STRATEGY_BLEED_STATUS_STATE_INVALID';
   error.field = field;
   error.reason = reason;
@@ -2178,9 +2180,9 @@ function writeBleedDataFields(target, writes) {
 }
 function addBleed(target, stacks = 1, turns = 2) {
   assertRealCombatantTarget(target, 'Bleed');
-  if (!EFFECTS_NUMBER_IS_INTEGER(stacks) || stacks < 1) throw new TypeError('Bleed stacks must be a positive integer');
+  if (!EFFECTS_NUMBER_IS_INTEGER(stacks) || stacks < 1) throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Bleed stacks must be a positive integer');
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
-    throw new TypeError('Bleed duration must be a positive safe integer number of owner turns');
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Bleed duration must be a positive safe integer number of owner turns');
   }
   const current = inspectBleedStatus(target);
   const nextStacks = clamp(current.stacks + stacks, 0, 3);
