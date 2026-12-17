@@ -36,6 +36,50 @@ function finite(value, label) {
   return value;
 }
 
+// Material terms that carry a nonzero score weight must come from explicit
+// own data values. Missing, null, inherited and accessor-backed fields are not
+// evidence of a numeric zero; never invoke a caller-owned getter to find out.
+function readMaterialOwnNumber(unit, field, {
+  required = false,
+  positive = false,
+  code
+} = {}) {
+  const fail = reason => {
+    const error = new TypeError(
+      `material evaluator requires ${field} to be an explicit ${positive ? 'positive ' : ''}finite nonnegative own data number`
+    );
+    error.code = code;
+    error.field = field;
+    error.reason = reason;
+    throw error;
+  };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (!descriptor) {
+    if (required) fail('missing_own_data');
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  const value = descriptor.value;
+  if (value === null) {
+    if (required) fail('null');
+    return null;
+  }
+  if (value === undefined) {
+    if (required) fail('undefined');
+    return null;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    fail('invalid_numeric_value');
+  }
+  if (positive && value <= 0) fail('must_be_positive');
+  return value;
+}
+
 function idKey(value) {
   if (value == null || String(value).trim() === '') throw new TypeError('combatant/action ID is required');
   return String(value);
@@ -228,13 +272,32 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
     }
     const maxHP = finite(unit.maxHP, `unit ${unit.id}.maxHP`);
     const hp = finite(unit.hp, `unit ${unit.id}.hp`);
-    const shield = finite(unit.shield ?? 0, `unit ${unit.id}.shield`);
-    if (maxHP <= 0 || hp < 0 || hp > maxHP || shield < 0 || unit.alive !== (hp > 0)) {
+    const shield = readMaterialOwnNumber(unit, 'shield', {
+      required: weights.shieldFraction > 0,
+      code: 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    });
+    if (maxHP <= 0 || hp < 0 || hp > maxHP || (shield != null && shield < 0) || unit.alive !== (hp > 0)) {
       throw new RangeError(`invalid material state for unit ${unit.id}`);
     }
-    const resourceMax = Number.isFinite(unit.resourceMax) && unit.resourceMax > 0 ? unit.resourceMax : 100;
-    const rawResource = unit.resource == null ? 0 : finite(unit.resource, `unit ${unit.id}.resource`);
-    if (rawResource < 0 || rawResource > resourceMax) throw new RangeError(`invalid resource state for unit ${unit.id}`);
+    const rawResource = readMaterialOwnNumber(unit, 'resource', {
+      required: weights.resourceFraction > 0,
+      code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    });
+    const resourceMax = readMaterialOwnNumber(unit, 'resourceMax', {
+      required: weights.resourceFraction > 0,
+      positive: weights.resourceFraction > 0,
+      code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    });
+    if (rawResource != null && resourceMax != null && rawResource > resourceMax) {
+      const error = new RangeError(`invalid resource state for unit ${unit.id}: resource exceeds resourceMax`);
+      error.code = 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID';
+      error.field = 'resource';
+      error.reason = 'exceeds_maximum';
+      throw error;
+    }
+    const shieldFraction = shield == null ? null : shield / maxHP;
+    const resourceFraction = rawResource == null || resourceMax == null || resourceMax <= 0
+      ? null : rawResource / resourceMax;
     const status = unitStatusLoad(unit);
     // Potential amount only: this is not a guarantee that every future tick occurs.
     // It uses the established 1%-maxHP Poison/Burn/Bleed amount formulas and
@@ -246,9 +309,9 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
       : 0;
     const components = {
       hp: (hp / maxHP) * weights.hpFraction,
-      shield: (shield / maxHP) * weights.shieldFraction,
+      shield: (shieldFraction ?? 0) * weights.shieldFraction,
       alive: unit.alive ? weights.aliveBonus : 0,
-      resource: (rawResource / resourceMax) * weights.resourceFraction,
+      resource: (resourceFraction ?? 0) * weights.resourceFraction,
       statusPenalty: status.poisonTurns * weights.poisonTurnPenalty
         + status.bleedStackTurns * weights.bleedStackTurnPenalty
         + status.burnTurns * weights.burnTurnPenalty
@@ -264,8 +327,8 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
       class: resolveCombatClass(unit) || unit.class || null,
       alive: unit.alive,
       hpFraction: hp / maxHP,
-      shieldFraction: shield / maxHP,
-      resourceFraction: rawResource / resourceMax,
+      shieldFraction,
+      resourceFraction,
       status,
       components,
       signedValue: sign * value

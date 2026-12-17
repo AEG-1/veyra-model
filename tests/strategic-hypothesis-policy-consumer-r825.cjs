@@ -10,6 +10,7 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const Consumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
 const SourceEffects = require('../src/core/effects.js');
 const { getSkill } = require('../src/core/skill_rules.js');
@@ -17,19 +18,19 @@ const { getSkill } = require('../src/core/skill_rules.js');
 const baselineState = [
   {
     id: 'actor', side: 'ally', position: 1,
-    hp: 40, maxHP: 100, alive: true, poisonTurns: 0,
+    hp: 40, maxHP: 100, alive: true, shield: 0, poisonTurns: 0,
     chaosMarks: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: false
   },
   {
     id: 'recipient', side: 'ally', position: 2,
-    hp: 70, maxHP: 100, alive: true, poisonTurns: 0,
+    hp: 70, maxHP: 100, alive: true, shield: 0, poisonTurns: 0,
     chaosMarks: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: false
   },
   {
     id: 'enemy', side: 'enemy', position: 1,
-    hp: 80, maxHP: 100, alive: true,
+    hp: 80, maxHP: 100, alive: true, shield: 0,
     chaosMarks: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: false
   }
@@ -80,6 +81,112 @@ assert.equal(hypothesisSet.coverage.truncated, false);
 assert.equal(hypothesisSet.coverage.generatedScenarioCount, 3);
 assert.equal(hypothesisSet.hiddenStateSet.complete, false);
 assert.equal(hypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+
+// The default material policy scores shield, so zero must be source-explicit.
+// Resource is unweighted by default; its unavailable ratio remains unknown and
+// becomes a required own-data pair only when a caller enables that weight.
+function materialUnit(id, side, extras = {}) {
+  return {
+    id, side, hp: 100, maxHP: 100, alive: true, shield: 0,
+    ...extras
+  };
+}
+function materialScore(units, weights = {}) {
+  return StrategicPolicy.evaluateMaterialState(units, 'ally', weights);
+}
+{
+  const score = materialScore([
+    materialUnit('material-ally', 'ally'),
+    materialUnit('material-enemy', 'enemy')
+  ]);
+  assert.equal(score.units[0].shieldFraction, 0,
+    'an explicit own-data shield zero remains a known numeric zero');
+  assert.equal(score.units[0].resourceFraction, null,
+    'an absent unweighted resource pair remains unknown rather than a fabricated zero/max ratio');
+
+  const missingShield = materialUnit('material-ally', 'ally');
+  delete missingShield.shield;
+  assert.throws(() => materialScore([
+    missingShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'missing_own_data',
+  'the nonzero default shield weight cannot silently price an absent shield as zero');
+
+  const nullableShield = materialUnit('material-ally', 'ally', { shield: null });
+  assert.throws(() => materialScore([
+    nullableShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'null',
+  'explicit null is not an observed zero shield');
+
+  let shieldGetterCalls = 0;
+  const accessorShield = materialUnit('material-ally', 'ally');
+  Object.defineProperty(accessorShield, 'shield', {
+    enumerable: true,
+    get() { shieldGetterCalls += 1; throw new Error('shield getter must not run'); }
+  });
+  assert.throws(() => materialScore([
+    accessorShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'accessor');
+  assert.equal(shieldGetterCalls, 0,
+    'weighted material inputs are inspected as own data without invoking source getters');
+
+  const shieldOptional = materialUnit('material-ally', 'ally');
+  delete shieldOptional.shield;
+  const unweightedShield = materialScore([
+    shieldOptional, materialUnit('material-enemy', 'enemy')
+  ], { shieldFraction: 0 });
+  assert.equal(unweightedShield.units[0].shieldFraction, null,
+    'an unweighted absent shield remains explicitly unknown');
+
+  const resourceZero = materialUnit('material-ally', 'ally', {
+    resource: 0, resourceMax: 100
+  });
+  const weightedZero = materialScore([
+    resourceZero, materialUnit('material-enemy', 'enemy', { resource: 50, resourceMax: 100 })
+  ], { resourceFraction: 0.25 });
+  assert.equal(weightedZero.units[0].resourceFraction, 0,
+    'explicit resource zero with an explicit positive maximum is valid');
+  assert.equal(weightedZero.units[0].components.resource, 0);
+
+  const missingResourceMax = materialUnit('material-ally', 'ally', { resource: 20 });
+  assert.throws(() => materialScore([
+    missingResourceMax, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resourceMax' && error.reason === 'missing_own_data',
+  'a missing resource maximum cannot be replaced with the global fallback of 100');
+
+  const missingResource = materialUnit('material-ally', 'ally', { resourceMax: 100 });
+  assert.throws(() => materialScore([
+    missingResource, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resource' && error.reason === 'missing_own_data');
+
+  let resourceGetterCalls = 0;
+  const accessorResource = materialUnit('material-ally', 'ally', { resourceMax: 100 });
+  Object.defineProperty(accessorResource, 'resource', {
+    enumerable: true,
+    get() { resourceGetterCalls += 1; throw new Error('resource getter must not run'); }
+  });
+  assert.throws(() => materialScore([
+    accessorResource, materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resource' && error.reason === 'accessor');
+  assert.equal(resourceGetterCalls, 0);
+
+  assert.throws(() => materialScore([
+    materialUnit('material-ally', 'ally', { resource: 101, resourceMax: 100 }),
+    materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resource' && error.reason === 'exceeds_maximum');
+
+  assert.throws(() => materialScore([
+    materialUnit('material-ally', 'ally', { resource: 0, resourceMax: 0 }),
+    materialUnit('material-enemy', 'enemy', { resource: 0, resourceMax: 100 })
+  ], { resourceFraction: 0.25 }), error => error.code === 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID'
+    && error.field === 'resourceMax' && error.reason === 'must_be_positive');
+}
 
 const healActor = {
   actionId: 'heal-actor',
