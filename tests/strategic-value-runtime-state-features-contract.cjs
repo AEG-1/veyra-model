@@ -116,11 +116,24 @@ assert.equal(features['self.taunt_source_null_count'], 1);
 assert.equal(features['self.taunt_source_rampage_howl_count'], 1);
 assert.equal(features['opponent.taunt_source_known_count'], 1);
 assert.equal(features['opponent.taunt_source_taunt_count'], 1);
+assert.equal(features['self.poison_status_known_count'], 2);
+assert.equal(features['self.poison_turns_known_count'], 2);
+assert.equal(features['self.poison_turns_sum'], 2);
+assert.equal(features['opponent.poison_status_known_count'], 1);
+assert.equal(features['opponent.poison_turns_known_count'], 1);
+assert.equal(features['self.bleed_status_known_count'], 2);
+assert.equal(features['self.bleed_stacks_known_count'], 2);
+assert.equal(features['self.bleed_turns_known_count'], 2);
 assert.equal(features['self.bleed_stack_turns_sum'], 2);
+assert.equal(features['opponent.bleed_status_known_count'], 1);
 assert.equal(features['opponent.bleed_stack_turns_sum'], 6);
+assert.equal(features['self.burn_turns_known_count'], 2);
 assert.equal(features['self.burn_turns_sum'], 2);
+assert.equal(features['opponent.burn_turns_known_count'], 1);
 assert.equal(features['opponent.burn_turns_sum'], 1);
+assert.equal(features['self.stun_turns_known_count'], 2);
 assert.equal(features['self.stun_turns_sum'], 1);
+assert.equal(features['opponent.stun_turns_known_count'], 1);
 
 // Feature extraction is another trust boundary: the public observation may
 // not smuggle inherited or accessor-backed mechanics into a trained evaluator.
@@ -165,6 +178,24 @@ assert.equal(features['self.stun_turns_sum'], 1);
   assert.throws(() => buildStrategicValueFeatures(malformed),
     error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
       && error.field === 'reviveShieldAmount' && error.reason === 'inherited');
+}
+
+{
+  const inconsistentBleed = {
+    ...observation,
+    units: observation.units.map((row, index) => index === 0
+      ? { ...row, bleedStacks: 0, bleedTurns: 2 }
+      : row)
+  };
+  const featuresWithInconsistentBleed = buildStrategicValueFeatures(inconsistentBleed);
+  assert.equal(featuresWithInconsistentBleed['self.bleed_status_known_count'], 1,
+    'an inconsistent source stack/clock pair is excluded from known Bleed state');
+  assert.equal(featuresWithInconsistentBleed['self.bleed_stack_turns_sum'], 2,
+    'an inconsistent Bleed pair does not contribute a synthetic zero or positive burden');
+  assert.equal(featuresWithInconsistentBleed['self.bleed_stacks_known_count'], 2,
+    'the individually observed stack counter remains separately inspectable');
+  assert.equal(featuresWithInconsistentBleed['self.bleed_turns_known_count'], 2,
+    'the individually observed clock remains separately inspectable');
 }
 
 {
