@@ -6,6 +6,8 @@ global.nativeRequire = require;
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const SkillRules = global.__require('src/core/skill_rules.js');
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
 
@@ -185,5 +187,305 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
   version: GameAI.R386_SHIELD_SYNERGY_POLICY_VERSION,
   configuration: { shieldAwareTargetPreference: false }
 }), error => error?.code === 'R386_POLICY_VERSION_MISMATCH');
+
+
+// End-to-end R824 integration: R376 and R386 receive the same verified
+// controlled-side root candidate and the same paired synthetic worlds. Only
+// the simulator policy preference changes the selected Mana Collapse target.
+{
+  const ROOT_ID = 'r824-r386-owner-root';
+  const ENEMY_ID = 'r824-r386-mage-responder';
+  const SHIELDED_ID = 'r824-r386-shielded-defender';
+  const FIXTURE_EVIDENCE =
+    'TEST-ONLY synthetic R824 R386 shield-synergy world; not observed opponent behavior or source-backed legality evidence';
+  const DIGEST = value => String(value).repeat(64);
+
+  function makeR386Combatant({
+    id, side, className, position, hp, maxHP, shield = 0,
+    attackCore, attackEquipment = 0
+  }) {
+    const unit = api.effects.makeCombatant({
+      id, side, class: className, position, hp, maxHP, shield,
+      tokens: 100, tokensMax: 100,
+      advancedResourceName: className === 'Grand Mage' ? 'Mana' : 'Oath',
+      resource: 100, resourceMax: 100,
+      armorPenBuff: 0, attackCore, attackEquipment,
+      petAttackContribution: 0, defenseCore: 5, defenseEquipment: 0,
+      petDefenseContribution: 0, petDefenseRaw: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1,
+      evadeChance: 0, poisonTurns: 0, poisoned: false
+    });
+    unit.position = position;
+    unit.poisonTurns = 0;
+    unit.poisoned = false;
+    return unit;
+  }
+
+  function makeR386Scenario(scenarioId, enemyAttackEquipment) {
+    const initialState = [
+      makeR386Combatant({
+        id: ROOT_ID, side: 'ally', className: 'Paladin', position: 1,
+        hp: 100, maxHP: 1000, shield: 0, attackCore: 100
+      }),
+      makeR386Combatant({
+        id: ENEMY_ID, side: 'enemy', className: 'Grand Mage', position: 1,
+        hp: 100000, maxHP: 100000, shield: 0,
+        attackCore: 3000, attackEquipment: enemyAttackEquipment
+      }),
+      makeR386Combatant({
+        id: SHIELDED_ID, side: 'ally', className: 'Paladin', position: 2,
+        hp: 800, maxHP: 1000, shield: 500, attackCore: 100
+      })
+    ];
+    return {
+      scenarioId,
+      sourceMatchId: 'synthetic-' + scenarioId,
+      sourceMatchStartedAtMs: 100,
+      sourceMatchFinalAtMs: 3000,
+      scenarioStartedAtMs: 110,
+      randomSeed: 82601 + enemyAttackEquipment,
+      initialActorId: ROOT_ID,
+      initiativeOrder: [ROOT_ID, ENEMY_ID, SHIELDED_ID],
+      initialStateCluster: 'r824-r386-shield-synergy',
+      syntheticOnly: true,
+      initialState
+    };
+  }
+
+  const scenarios = [
+    makeR386Scenario('r824-r386-shield-standard', 0),
+    makeR386Scenario('r824-r386-shield-equipped-world', 200)
+  ];
+
+  function legalActionsProvider(roster, currentActorId) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('R386 fixture received an unknown Engine actor');
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true
+        && unit.side !== actor.side
+        && unit.alive === true
+        && unit.hp > 0)
+      .map(unit => String(unit.id))
+      .sort();
+    const activeSkills = String(currentActorId) === ROOT_ID
+      ? ['Slash']
+      : String(currentActorId) === ENEMY_ID
+        ? ['Mana Collapse']
+        : ['Slash'];
+    const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
+    const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => !activeSkills.includes(skillName))
+      .map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: 'r824_r386_fixture_inventory_exclusion',
+        reason: 'The synthetic fixture exposes only its explicitly declared response slot.',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+      skillName,
+      status: 'excluded',
+      reasonCode: 'r824_r386_fixture_native_action_exclusion',
+      reason: 'This focused fixture declares attack actions only.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+    const actions = [];
+    for (const skillName of activeSkills) {
+      const skill = SkillRules.getSkill(skillName);
+      for (const targetId of eligibleTargetIds) {
+        const action = {
+          actionId: 'r824-r386:' + currentActorId + ':' + skillName + ':' + targetId,
+          actorId: String(currentActorId),
+          skill: skillName,
+          kind: 'atk',
+          targetId,
+          turnBonus: 1
+        };
+        if (skill.cost > 0) {
+          action.tokenTransition = {
+            cost: skill.cost,
+            gain: 0,
+            max: actor.tokensMax,
+            costPhase: 'after_action',
+            gainPhase: 'after_action',
+            gainOnlyIfActorAlive: true
+          };
+          action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        actions.push(action);
+      }
+    }
+    return {
+      complete: true,
+      evidence: FIXTURE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits: roster
+          .filter(unit => !eligibleTargetIds.includes(String(unit.id)))
+          .map(unit => ({
+            unitId: String(unit.id),
+            reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+            evidence: FIXTURE_EVIDENCE
+          })),
+        declaredSkillNames,
+        skillNames: activeSkills,
+        excludedSkills,
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions,
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  }
+
+  const rootProvided = legalActionsProvider(
+    structuredClone(scenarios[0].initialState), ROOT_ID
+  );
+  const rootCandidates = runner.validateActionSet(
+    scenarios[0].initialState, ROOT_ID, rootProvided
+  );
+  assert.equal(rootCandidates.length, 1);
+  assert.equal(rootCandidates[0].skill, 'Slash');
+  assert.equal(rootCandidates[0].targetId, ENEMY_ID);
+
+  const decisionPointIdentity = {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId: ROOT_ID,
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: runner.hashJson(scenarios[0].initialState),
+    candidateSetSha256: runner.hashJson(rootCandidates),
+    candidateCount: rootCandidates.length
+  };
+  const legalActionProviderIdentity = {
+    id: 'r824-r386-synthetic-legal-action-provider',
+    version: 'v1',
+    configSha256: runner.hashJson({
+      root: 'Slash',
+      opponent: 'Mana Collapse',
+      opponentCost: SkillRules.getSkill('Mana Collapse').cost,
+      targetIds: [ROOT_ID, SHIELDED_ID]
+    })
+  };
+  const beliefProviderIdentity = {
+    id: 'r824-r386-synthetic-shield-state-worlds',
+    version: 'v1',
+    configSha256: DIGEST('c'),
+    sourceSha256: DIGEST('d')
+  };
+  const baseline = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-mana-collapse-target-control',
+    version: 'r376-r386-control-v1',
+    seed: POLICY_SEED,
+    defaultProfile: { rotationSlots: ['Mana Collapse'], targetType: 'st_low' }
+  });
+  const synergy = Ensemble.createR386ShieldSynergyPolicyDescriptor({
+    id: 'r824-r386-mana-collapse-shield-synergy',
+    seed: POLICY_SEED,
+    defaultProfile: { rotationSlots: ['Mana Collapse'], targetType: 'st_low' }
+  });
+
+  const comparisons = [];
+  const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
+  let evaluation;
+  try {
+    runner.runCounterfactualActionComparison = function captureR386Comparison(args) {
+      const comparison = originalRunCounterfactualActionComparison(args);
+      comparisons.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    evaluation = Ensemble.runOpponentPolicyEnsemble({
+      worlds: scenarios.map((scenario, index) => ({
+        worldId: scenario.scenarioId,
+        scenario,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r824-r386/world-' + String(index + 1),
+        evidenceSha256: DIGEST(index === 0 ? 'e' : 'f')
+      })),
+      opponentPolicies: [baseline, synergy],
+      legalActionsProvider,
+      verifiedRootLegalActions: rootCandidates,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 1,
+      maxCells: 4,
+      maxTotalBranches: 4
+    });
+  } finally {
+    runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
+  }
+
+  assert.deepEqual(evaluation.evaluation.coverage, {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R824 R386 Engine cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+  assert.equal(evaluation.evaluation.worldCells.length, 4);
+  assert.equal(comparisons.length, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceiptCount, 0);
+
+  const comparisonByCell = new Map(comparisons.map(row =>
+    [row.scenarioId + '|' + row.policyId, row.comparison]
+  ));
+  for (const cell of evaluation.evaluation.worldCells) {
+    const scenario = scenarios.find(row => row.scenarioId === cell.worldId
+      || (cell.worldId.includes('standard') && row === scenarios[0])
+      || (cell.worldId.includes('equipped') && row === scenarios[1]));
+    assert.ok(scenario, 'each R386 world-policy cell must retain its exact starting scenario');
+    const comparison = comparisonByCell.get(
+      scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id
+    );
+    assert.ok(comparison, 'every R386 world-policy cell must retain its Engine trace');
+    assert.equal(comparison.metadata.syntheticOnly, true);
+    assert.equal(comparison.traces.length, 1);
+    const firstResponse = comparison.traces[0].events.find(event =>
+      event.type === 'attack_action' && event.actorId === ENEMY_ID
+    );
+    assert.ok(firstResponse, 'the simulated Grand Mage must execute its legal Mana Collapse response');
+    assert.equal(firstResponse.skill, 'Mana Collapse');
+    const selectedByR386 = cell.opponentPolicyIdentity.id === synergy.id;
+    const expectedTarget = selectedByR386 ? SHIELDED_ID : ROOT_ID;
+    assert.equal(firstResponse.targetId, expectedTarget,
+      'R376 retains low-HP targeting while R386 prefers the known-shielded legal defender');
+    const before = firstResponse.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === expectedTarget
+    );
+    assert.ok(before, 'the selected defender must be present in the same-event state snapshot');
+    assert.equal(Number(before.shield || 0) > 0, selectedByR386,
+      'the chosen defender shield state must match the active policy preference');
+    assert.equal(firstResponse.skillRiders.skillRiderMultiplier,
+      selectedByR386 ? 1.35 : 1,
+      'the Engine trace must apply the canonical 1.35 rider only when R386 selects the shielded defender');
+    assert.equal(cell.candidateOutcomes[0].candidateHandle, 'candidate:0');
+    assert.equal(cell.candidateOutcomes[0].complete, true);
+    assert.equal(cell.candidateOutcomes[0].terminal, true);
+    const receipt = cell.candidateOutcomes[0].continuationReceipt;
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(receipt));
+    assert.equal(receipt.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.id);
+  }
+}
 
 console.log('R386 shield-aware target synergy passed; simulator assumption only.');
