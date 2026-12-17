@@ -406,14 +406,18 @@ function expectPoisonReflectionFailure(target, field) {
     'the mirror remains unchanged when its write and the counter rollback both fail');
 }
 
-// A true-returning Proxy set trap is not a committed Poison write unless
-// the requested own-data value is observable after the operation.
+// A true-returning no-op counter trap must not be accepted even when the
+// compatibility mirror is also present and writable.
 {
   const target = makeCombatant({
-    id: 'poison-set-proxy-noop', side: 'enemy', className: 'Paladin',
+    id: 'poison-set-proxy-noop-counter', side: 'enemy', className: 'Paladin',
     position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
   });
-  const before = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  Object.defineProperty(target, 'poisoned', {
+    configurable: true, enumerable: true, writable: true, value: false
+  });
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const beforeLegacy = Object.getOwnPropertyDescriptor(target, 'poisoned');
   const proxy = new Proxy(target, {
     set(inner, key, value) {
       if (key === 'poisonTurns') return true;
@@ -430,8 +434,43 @@ function expectPoisonReflectionFailure(target, field) {
   assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
   assert.equal(error.field, 'poisonTurns');
   assert.equal(error.reason, 'write_failure');
-  assert.equal(target.poisonTurns, 0);
-  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), before);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), beforeTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisoned'), beforeLegacy);
+}
+
+// The second field is also checked: when the counter write commits but a
+// no-op legacy-mirror trap claims success, the counter must be rolled back.
+{
+  const target = makeCombatant({
+    id: 'poison-set-proxy-noop-legacy', side: 'enemy', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  Object.defineProperty(target, 'poisoned', {
+    configurable: true, enumerable: true, writable: true, value: false
+  });
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const beforeLegacy = Object.getOwnPropertyDescriptor(target, 'poisoned');
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisoned') return true;
+      return Reflect.set(inner, key, value, inner);
+    }
+  });
+  let error;
+  try {
+    api.effects.addPoison(proxy, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'a no-op legacy mirror write must fail the paired Poison transition');
+  assert.equal(error.name, 'TypeError');
+  assert.equal(error.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'poisoned');
+  assert.equal(error.reason, 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), beforeTurns,
+    'the earlier counter write must be rolled back after a no-op mirror acknowledgement');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisoned'), beforeLegacy);
+  assert.equal(api.effects.isPoisonActive(target), false);
 }
 
 // Blessed Recovery's legacy-only Poison branch must use the same guarded
