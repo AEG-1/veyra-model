@@ -112,11 +112,47 @@ function snapshotTerminalCombatants(combatants) {
     }
     const unit = slot.value;
     snapshots.push(readTerminalOwnData(unit,
-      ['side', 'alive', 'hp', 'slotVacant'], {
+      ['id', 'side', 'alive', 'hp', 'slotVacant'], {
         code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
         context: `combatants[${index}]`,
-        optional: ['slotVacant']
+        optional: ['id', 'slotVacant']
       }));
+  }
+
+  // Anonymous minimal rows remain supported for isolated predicate fixtures.
+  // Once any row supplies an actor identity, however, every row must carry a
+  // valid unique own-data identity. Duplicate IDs can otherwise make one actor
+  // appear on both sides or inflate a side's survivor count.
+  const identifiedRows = snapshots.filter(unit => Object.prototype.hasOwnProperty.call(unit, 'id'));
+  if (identifiedRows.length !== 0 && identifiedRows.length !== snapshots.length) {
+    throw terminalInputError(
+      'combatants must either all supply actor IDs or all omit them',
+      'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+      'id'
+    );
+  }
+  if (identifiedRows.length > 0) {
+    const ids = new Set();
+    for (let index = 0; index < snapshots.length; index += 1) {
+      const id = snapshots[index].id;
+      if (!((typeof id === 'string' && id.trim().length > 0)
+          || (typeof id === 'number' && Number.isFinite(id)))) {
+        throw terminalInputError(
+          `combatants[${index}].id must be a nonempty string or finite number`,
+          'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+          'id'
+        );
+      }
+      const identity = String(id);
+      if (ids.has(identity)) {
+        throw terminalInputError(
+          `combatants contains duplicate actor ID ${identity}`,
+          'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+          'id'
+        );
+      }
+      ids.add(identity);
+    }
   }
   return snapshots;
 }
