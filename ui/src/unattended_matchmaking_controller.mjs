@@ -1,5 +1,109 @@
 'use strict';
 
+// Capture realm primitives before any adapter descriptor Proxy can mutate the
+// page. The controller is intentionally usable after the page replaces these
+// globals; its safety decisions must not inherit those replacements.
+const MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const MATCHMAKING_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const MATCHMAKING_ARRAY_IS_ARRAY = Array.isArray;
+const MATCHMAKING_OBJECT_FREEZE = Object.freeze;
+const MATCHMAKING_OBJECT_CREATE = Object.create;
+const MATCHMAKING_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const MATCHMAKING_STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
+const MATCHMAKING_REFLECT_APPLY = Reflect.apply;
+const MATCHMAKING_ERROR_CONSTRUCTOR = Error;
+const MATCHMAKING_PROMISE = Promise;
+const MATCHMAKING_PROMISE_RESOLVE = MATCHMAKING_PROMISE.resolve;
+const MATCHMAKING_PROMISE_THEN = MATCHMAKING_PROMISE.prototype.then;
+const MATCHMAKING_PROMISE_SPECIES = Symbol.species;
+const MATCHMAKING_PROMISE_CONSTRUCTOR_DESCRIPTOR =
+  MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(MATCHMAKING_PROMISE.prototype, 'constructor');
+const MATCHMAKING_PROMISE_SPECIES_DESCRIPTOR =
+  MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(MATCHMAKING_PROMISE, MATCHMAKING_PROMISE_SPECIES);
+
+function matchmakingHasOwn(value, key) {
+  return MATCHMAKING_REFLECT_APPLY(MATCHMAKING_HAS_OWN_PROPERTY, value, [key]);
+}
+
+function matchmakingSameOwnDescriptor(target, key, expected) {
+  const actual = MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(target, key);
+  if (!actual || !expected
+      || actual.configurable !== expected.configurable
+      || actual.enumerable !== expected.enumerable) return false;
+  const actualIsData = matchmakingHasOwn(actual, 'value');
+  const expectedIsData = matchmakingHasOwn(expected, 'value');
+  if (actualIsData !== expectedIsData) return false;
+  if (actualIsData) {
+    return actual.value === expected.value && actual.writable === expected.writable;
+  }
+  return actual.get === expected.get && actual.set === expected.set;
+}
+
+function matchmakingPromiseIntrinsicsIntact() {
+  return matchmakingSameOwnDescriptor(
+    MATCHMAKING_PROMISE.prototype, 'constructor', MATCHMAKING_PROMISE_CONSTRUCTOR_DESCRIPTOR
+  ) && matchmakingSameOwnDescriptor(
+    MATCHMAKING_PROMISE, MATCHMAKING_PROMISE_SPECIES, MATCHMAKING_PROMISE_SPECIES_DESCRIPTOR
+  );
+}
+
+function assertMatchmakingPromiseIntrinsicsIntact() {
+  if (!matchmakingPromiseIntrinsicsIntact()) {
+    const error = new MATCHMAKING_ERROR_CONSTRUCTOR(
+      'The page changed Promise species/constructor intrinsics used by the matchmaking coordinator'
+    );
+    error.code = 'MATCHMAKING_PROMISE_INTRINSICS_CHANGED';
+    throw error;
+  }
+}
+
+function matchmakingPromiseResolve(value) {
+  assertMatchmakingPromiseIntrinsicsIntact();
+  return MATCHMAKING_REFLECT_APPLY(MATCHMAKING_PROMISE_RESOLVE, MATCHMAKING_PROMISE, [value]);
+}
+
+function matchmakingPromiseThen(promise, onFulfilled, onRejected) {
+  assertMatchmakingPromiseIntrinsicsIntact();
+  return MATCHMAKING_REFLECT_APPLY(
+    MATCHMAKING_PROMISE_THEN, promise, [onFulfilled, onRejected]);
+}
+
+// Request and match IDs use a fixed ASCII alphabet. Validate code units
+// directly instead of RegExp.prototype.test, whose internal RegExpExec step
+// performs a mutable lookup of RegExp.prototype.exec after caller callbacks.
+function matchmakingIdIsValid(value) {
+  if (typeof value !== 'string') return false;
+  const length = value.length;
+  if (length < 1 || length > 128) return false;
+  for (let index = 0; index < length; index += 1) {
+    const code = MATCHMAKING_REFLECT_APPLY(
+      MATCHMAKING_STRING_CHAR_CODE_AT, value, [index]
+    );
+    const alphaNumeric = (code >= 48 && code <= 57)
+      || (code >= 65 && code <= 90)
+      || (code >= 97 && code <= 122);
+    if (!alphaNumeric && code !== 45 && code !== 95) return false;
+  }
+  return true;
+}
+
+function isAdapterStatus(value) {
+  switch (value) {
+    case 'idle':
+    case 'queued':
+    case 'matched':
+    case 'in_match':
+    case 'started':
+    case 'ambiguous':
+    case 'not_applied':
+    case 'rejected':
+    case 'unavailable':
+      return true;
+    default:
+      return false;
+  }
+}
+
 /*
  * The browser owns the orchestration lifecycle; a target-page adapter owns
  * endpoint details. This module deliberately knows no URL, header, payload or
@@ -34,20 +138,15 @@ export function createUnattendedMatchmakingController({
   const MAX_POLL_INTERVAL_MS = 30000;
   const MIN_REQUEST_TIMEOUT_MS = 1000;
   const MAX_REQUEST_TIMEOUT_MS = 60000;
-  const MATCH_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-  const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-  const ADAPTER_STATUSES = new Set([
-    'idle', 'queued', 'matched', 'in_match', 'started',
-    'ambiguous', 'not_applied', 'rejected', 'unavailable'
-  ]);
-
   function ownData(record, key) {
-    if (!record || typeof record !== 'object' || Array.isArray(record)) return undefined;
+    if (!record || typeof record !== 'object') return undefined;
     try {
-      const descriptor = Object.getOwnPropertyDescriptor(record, key);
-      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      if (MATCHMAKING_ARRAY_IS_ARRAY(record)) return undefined;
+      const descriptor = MATCHMAKING_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+      return descriptor && matchmakingHasOwn(descriptor, 'value')
         ? descriptor.value : undefined;
     } catch (_) {
+      // Revoked Proxies and hostile page reflection fail closed at admission.
       return undefined;
     }
   }
@@ -57,22 +156,27 @@ export function createUnattendedMatchmakingController({
     return typeof value === 'function' ? value : null;
   }
 
-  const methods = Object.freeze({
+  const methods = MATCHMAKING_OBJECT_FREEZE({
     readStatus: adapterMethod('readStatus'),
     joinQueue: adapterMethod('joinQueue'),
     startMatch: adapterMethod('startMatch'),
     reconcile: adapterMethod('reconcile')
   });
-  const adapterAvailable = Boolean(adapter && Object.values(methods).every(value => value !== null)
+  const adapterAvailable = !!(adapter
+    && methods.readStatus !== null
+    && methods.joinQueue !== null
+    && methods.startMatch !== null
+    && methods.reconcile !== null
     && typeof AbortControllerImpl === 'function'
     && typeof setTimeoutImpl === 'function'
     && typeof clearTimeoutImpl === 'function'
     && typeof reflectApplyImpl === 'function'
     && typeof createRequestId === 'function'
-    && Number.isSafeInteger(pollIntervalMs)
+    && matchmakingPromiseIntrinsicsIntact()
+    && MATCHMAKING_NUMBER_IS_SAFE_INTEGER(pollIntervalMs)
     && pollIntervalMs >= MIN_POLL_INTERVAL_MS
     && pollIntervalMs <= MAX_POLL_INTERVAL_MS
-    && Number.isSafeInteger(requestTimeoutMs)
+    && MATCHMAKING_NUMBER_IS_SAFE_INTEGER(requestTimeoutMs)
     && requestTimeoutMs >= MIN_REQUEST_TIMEOUT_MS
     && requestTimeoutMs <= MAX_REQUEST_TIMEOUT_MS);
 
@@ -81,9 +185,53 @@ export function createUnattendedMatchmakingController({
   let timer = null;
   let inFlightGeneration = null;
   let abortController = null;
-  const activeInvocationTimeouts = new Set();
+  // Indexed registries avoid ambient Set methods and iterator dispatch. These
+  // arrays are private, dense and touched only by bounded numeric loops.
+  const activeInvocationTimeouts = MATCHMAKING_OBJECT_CREATE(null);
+  let activeInvocationTimeoutCount = 0;
   let pending = null;
-  const usedRequestIds = new Set();
+  // Validated ASCII request IDs are dictionary keys on a null-prototype
+  // object. This keeps permanent request-identity de-duplication O(1) across
+  // long unattended sessions without ambient Map/Set methods or iteration.
+  const usedRequestIds = MATCHMAKING_OBJECT_CREATE(null);
+
+  function hasUsedRequestId(value) {
+    return matchmakingHasOwn(usedRequestIds, value) && usedRequestIds[value] === true;
+  }
+
+  function rememberRequestId(value) {
+    usedRequestIds[value] = true;
+  }
+
+  function addActiveInvocationTimeout(record) {
+    activeInvocationTimeouts[activeInvocationTimeoutCount] = record;
+    activeInvocationTimeoutCount += 1;
+  }
+
+  function removeActiveInvocationTimeout(record) {
+    let foundIndex = -1;
+    for (let index = 0; index < activeInvocationTimeoutCount; index += 1) {
+      if (activeInvocationTimeouts[index] === record) {
+        foundIndex = index;
+        break;
+      }
+    }
+    if (foundIndex < 0) return false;
+    for (let index = foundIndex; index < activeInvocationTimeoutCount - 1; index += 1) {
+      activeInvocationTimeouts[index] = activeInvocationTimeouts[index + 1];
+    }
+    delete activeInvocationTimeouts[activeInvocationTimeoutCount - 1];
+    activeInvocationTimeoutCount -= 1;
+    return true;
+  }
+
+  function cancelActiveInvocationTimeouts() {
+    for (let index = 0; index < activeInvocationTimeoutCount; index += 1) {
+      const invocation = activeInvocationTimeouts[index];
+      try { invocation.controller?.abort(); } catch (_) { /* generation invalidation remains authoritative */ }
+      try { invocation.resolve(MATCHMAKING_OBJECT_FREEZE({ kind: 'cancelled' })); } catch (_) {}
+    }
+  }
   let matchedMatchId = null;
   let status = adapterAvailable ? 'disabled' : 'adapter_unavailable';
   let queueState = 'not_observed';
@@ -91,7 +239,7 @@ export function createUnattendedMatchmakingController({
   let lastRequestOutcome = 'not_sent';
 
   function snapshot() {
-    return Object.freeze({
+    return MATCHMAKING_OBJECT_FREEZE({
       status,
       adapterAvailable,
       enabled,
@@ -123,10 +271,7 @@ export function createUnattendedMatchmakingController({
     generation += 1;
     cancelTimer();
     inFlightGeneration = null;
-    for (const invocation of activeInvocationTimeouts) {
-      try { invocation.controller?.abort(); } catch (_) { /* generation invalidation remains authoritative */ }
-      try { invocation.resolve(Object.freeze({ kind: 'cancelled' })); } catch (_) {}
-    }
+    cancelActiveInvocationTimeouts();
     const controller = abortController;
     abortController = null;
     if (controller && controller.signal?.aborted !== true) {
@@ -155,21 +300,23 @@ export function createUnattendedMatchmakingController({
   function makeRequestId() {
     let value;
     try { value = createRequestId(); } catch (_) { value = null; }
-    if (typeof value !== 'string' || !REQUEST_ID_PATTERN.test(value) || usedRequestIds.has(value)) {
+    if (typeof value !== 'string'
+        || !matchmakingIdIsValid(value)
+        || hasUsedRequestId(value)) {
       return null;
     }
-    usedRequestIds.add(value);
+    rememberRequestId(value);
     return value;
   }
 
   function readAdapterResult(value, { requireMatchId = false } = {}) {
     const resultStatus = ownData(value, 'status');
-    if (typeof resultStatus !== 'string' || !ADAPTER_STATUSES.has(resultStatus)) return null;
+    if (typeof resultStatus !== 'string' || !isAdapterStatus(resultStatus)) return null;
     const rawMatchId = ownData(value, 'matchId');
-    const matchId = typeof rawMatchId === 'string' && MATCH_ID_PATTERN.test(rawMatchId)
+    const matchId = matchmakingIdIsValid(rawMatchId)
       ? rawMatchId : null;
     if (requireMatchId && resultStatus === 'matched' && matchId === null) return null;
-    return Object.freeze({ status: resultStatus, matchId });
+    return MATCHMAKING_OBJECT_FREEZE({ status: resultStatus, matchId });
   }
 
   async function invoke(name, args, expectedGeneration) {
@@ -191,7 +338,7 @@ export function createUnattendedMatchmakingController({
       // Record the request before crossing the adapter boundary. Stop or a
       // lost response can then only leave a pending operation to reconcile;
       // it can never silently erase a possibly-sent request.
-      pending = Object.freeze({
+      pending = MATCHMAKING_OBJECT_FREEZE({
         operation: actionOperation,
         requestId: args.requestId,
         matchId: typeof args.matchId === 'string' ? args.matchId : null
@@ -202,8 +349,8 @@ export function createUnattendedMatchmakingController({
     let timeoutHandle = null;
     let timeoutRecord = null;
     let resolveTimeout;
-    const timeoutToken = Object.freeze({ kind: 'timeout' });
-    const timeoutPromise = new Promise(resolve => { resolveTimeout = resolve; });
+    const timeoutToken = MATCHMAKING_OBJECT_FREEZE({ kind: 'timeout' });
+    const timeoutPromise = new MATCHMAKING_PROMISE(resolve => { resolveTimeout = resolve; });
     try {
       timeoutHandle = setTimeoutImpl(() => {
         try { operationController.abort(); } catch (_) { /* timeout still releases invoke */ }
@@ -211,7 +358,7 @@ export function createUnattendedMatchmakingController({
       }, requestTimeoutMs);
       if (timeoutHandle == null) throw new Error('request timeout scheduler returned no handle');
       timeoutRecord = { handle: timeoutHandle, resolve: resolveTimeout, controller: operationController };
-      activeInvocationTimeouts.add(timeoutRecord);
+      addActiveInvocationTimeout(timeoutRecord);
     } catch (_) {
       try { operationController.abort(); } catch (_) { /* no adapter call was made */ }
       // No adapter method has been called yet, so a new action request is
@@ -224,13 +371,29 @@ export function createUnattendedMatchmakingController({
     }
 
     try {
-      const operationPromise = Promise.resolve(
-        reflectApplyImpl(method, adapter, [{ ...args, signal: operationController.signal }])
-      ).then(
+      const operationPromise = matchmakingPromiseThen(
+        matchmakingPromiseResolve(
+          reflectApplyImpl(method, adapter, [{ ...args, signal: operationController.signal }])
+        ),
         value => ({ kind: 'value', value }),
         () => ({ kind: 'error' })
       );
-      const outcome = await Promise.race([operationPromise, timeoutPromise]);
+      // Promise.race(iterable) consumes its input through the mutable
+      // same-realm Array iterator. A page that poisons that iterator must not
+      // prevent the bounded adapter call from settling. Attach both outcomes
+      // directly and let the first callback win instead.
+      const outcome = await new MATCHMAKING_PROMISE(resolve => {
+        let settled = false;
+        const settleOnce = value => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
+        matchmakingPromiseThen(operationPromise, settleOnce,
+          () => settleOnce({ kind: 'error' }));
+        matchmakingPromiseThen(timeoutPromise, settleOnce,
+          () => settleOnce({ kind: 'error' }));
+      });
       if (!enabled || generation !== expectedGeneration) return null;
       if (outcome === timeoutToken) {
         status = pending ? 'ambiguous_reconciliation_required' : 'adapter_error';
@@ -259,7 +422,7 @@ export function createUnattendedMatchmakingController({
       if (pending) lastRequestOutcome = 'ambiguous';
       return null;
     } finally {
-      if (timeoutRecord) activeInvocationTimeouts.delete(timeoutRecord);
+      if (timeoutRecord) removeActiveInvocationTimeout(timeoutRecord);
       if (timeoutHandle != null) {
         try { clearTimeoutImpl(timeoutHandle); } catch (_) { /* timeout cleanup must not block recovery */ }
       }
@@ -273,7 +436,7 @@ export function createUnattendedMatchmakingController({
 
     if (result.status === 'unavailable') {
       if (operation === 'join' || operation === 'start') {
-        pending = Object.freeze({ operation, requestId, matchId });
+        pending = MATCHMAKING_OBJECT_FREEZE({ operation, requestId, matchId });
         status = 'ambiguous_reconciliation_required';
         lastRequestOutcome = 'ambiguous';
       } else {
@@ -293,7 +456,7 @@ export function createUnattendedMatchmakingController({
     if (result.status === 'ambiguous') {
       const pendingOperation = operation === 'reconcile'
         ? pending?.operation || 'reconcile' : operation;
-      pending = Object.freeze({ operation: pendingOperation, requestId, matchId });
+      pending = MATCHMAKING_OBJECT_FREEZE({ operation: pendingOperation, requestId, matchId });
       status = 'ambiguous_reconciliation_required';
       lastRequestOutcome = 'ambiguous';
       return;
@@ -422,7 +585,7 @@ export function createUnattendedMatchmakingController({
   async function tick(expectedGeneration) {
     if (!enabled || generation !== expectedGeneration) return false;
     if (inFlightGeneration != null) {
-      schedule(expectedGeneration, Math.min(250, pollIntervalMs));
+      schedule(expectedGeneration, pollIntervalMs < 250 ? pollIntervalMs : 250);
       return false;
     }
     inFlightGeneration = expectedGeneration;
@@ -504,10 +667,7 @@ export function createUnattendedMatchmakingController({
     // Free this generation's in-flight slot immediately; any possibly-sent
     // request identity remains pending and must be reconciled before a new write.
     inFlightGeneration = null;
-    for (const invocation of activeInvocationTimeouts) {
-      try { invocation.controller?.abort(); } catch (_) { /* cancellation still releases invoke */ }
-      try { invocation.resolve(Object.freeze({ kind: 'cancelled' })); } catch (_) {}
-    }
+    cancelActiveInvocationTimeouts();
     const controller = abortController;
     abortController = null;
     if (controller && controller.signal?.aborted !== true) {
@@ -526,7 +686,7 @@ export function createUnattendedMatchmakingController({
     return true;
   }
 
-  return Object.freeze({
+  return MATCHMAKING_OBJECT_FREEZE({
     start,
     stop,
     tickNow,
