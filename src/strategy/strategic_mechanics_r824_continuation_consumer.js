@@ -104,7 +104,6 @@ const R824_GUARDED_INTRINSIC_SLOTS = [
   [Number, 'isInteger'],
   [Number, 'parseInt'],
   [Number, 'parseFloat'],
-  [Number, 'isInteger'],
   [String.prototype, 'trim'],
   [String.prototype, 'toLowerCase'],
   [String.prototype, 'includes'],
