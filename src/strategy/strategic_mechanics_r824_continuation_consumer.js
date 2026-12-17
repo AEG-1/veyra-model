@@ -656,7 +656,7 @@ function snapshotPolicyInstance(value, label) {
             fail('R824_POLICY_SELECTION_RESULT_INVALID',
               label + '.selectAction must return a primitive candidate-handle string');
           }
-          return key === 'snapshotState' || key === 'describe'
+          return key === 'snapshotState' || key === 'restoreState' || key === 'describe'
             ? snapshotPlainDataTree(result, label + '.' + key + ' result')
             : result;
         };

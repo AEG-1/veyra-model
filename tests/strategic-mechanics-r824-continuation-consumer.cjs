@@ -2287,4 +2287,53 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
     'the continuation poison regression must restore the exact original descriptor');
 }
 
+// Stateful policy restoration is a synchronous callback too. Returning a
+// Promise must not escape through the Engine's restoreState hook, where it
+// would otherwise be ignored while its async continuation can still run.
+{
+  const base = lowTargetPolicy.createPolicy();
+  let restoreCalls = 0;
+  let selectionCalls = 0;
+  const context = makeR824IntrinsicGuardContext({
+    opponentPolicies: [{
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      createPolicy() {
+        return {
+          id: base.id,
+          version: base.version,
+          configSha256: base.configSha256,
+          selectAction(input) {
+            selectionCalls += 1;
+            return base.selectAction(input);
+          },
+          snapshotState() {
+            return base.snapshotState();
+          },
+          restoreState(snapshot) {
+            restoreCalls += 1;
+            base.restoreState(snapshot);
+            return Promise.resolve({ restored: true });
+          }
+        };
+      }
+    }, highTargetPolicy]
+  });
+  const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() { return context; }
+  });
+  assert.ok(result && Array.isArray(result.worldCells),
+    'an invalid synchronous restore result should be recorded in the matrix diagnostics');
+  assert.ok(restoreCalls > 0,
+    'the Engine must exercise the custom stateful policy restore callback');
+  assert.equal(selectionCalls, 0,
+    'the policy must not proceed to selection after an asynchronous restore result');
+  assert.ok(result.worldCells.some(cell => cell.status === 'omitted'),
+    'the asynchronous restore result must fail its policy cell closed');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
