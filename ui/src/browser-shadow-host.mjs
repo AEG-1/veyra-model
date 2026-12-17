@@ -241,6 +241,17 @@ function responseFailure(code, message) {
   return error;
 }
 
+function safeThrownErrorMessage(error) {
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
+  try {
+    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'message');
+    if (!descriptor || !hostHasOwn(descriptor, 'value') || typeof descriptor.value !== 'string') return undefined;
+    return hostApply(HOST_STRING_SLICE, descriptor.value, [0, 200]);
+  } catch (_) {
+    return undefined;
+  }
+}
+
 function safeThrownErrorCode(error) {
   const trustedCode = hostWeakMapGet(BROWSER_ERROR_CODES, error);
   if (typeof trustedCode === 'string') return trustedCode;
@@ -1328,7 +1339,7 @@ export function createVeyraBrowserShadowHost({
       code: safeRuntimeErrorCode(safeThrownErrorCode(error))
     });
     lastError = summary;
-    try { onError(summary, diagnosticPhase, safeThrownErrorName(error)); }
+    try { onError(summary, diagnosticPhase, safeThrownErrorName(error), safeThrownErrorMessage(error)); }
     catch (_) { /* observer callbacks cannot alter the loop */ }
   }
 
