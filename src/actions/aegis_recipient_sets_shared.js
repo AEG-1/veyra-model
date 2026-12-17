@@ -32,7 +32,8 @@ function listAegisRecipientSets(roster, actor) {
   // simulator-created units; other callers must also supply an own data-array.
   // Do not let a missing, inherited, accessor-backed or null ledger masquerade
   // as "no active protection" during candidate enumeration.
-  for (const unit of roster) {
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    const unit = roster[rosterIndex];
     if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
       const error = new TypeError('Aegis roster entries must be combatant records');
       error.code = 'STRATEGY_AEGIS_STATE_INVALID';
