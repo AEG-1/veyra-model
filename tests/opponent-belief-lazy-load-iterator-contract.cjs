@@ -445,6 +445,50 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   assert.ok(observationAdapter && typeof observationAdapter === 'object');
   assert.equal(typeof observationAdapter.extractLiveCombatStatObservationsResearch246, 'function');
 }
+
+{
+  const featureModule = 'src/strategy/strategic_value_features.js';
+  const featureSource = fs.readFileSync(path.join(ROOT, featureModule), 'utf8');
+  const featureContext = vm.createContext({});
+  const featureFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + featureSource + '\\n})',
+    featureContext,
+    { timeout: 30000 }
+  );
+  const featureFactories = Object.create(null);
+  featureFactories[featureModule] = featureFactory;
+  featureContext.__VEYRA_TEST_FACTORIES__ = featureFactories;
+  featureContext.__VEYRA_TEST_CACHE__ = Object.create(null);
+  const featureLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during strategic value feature lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_FEATURES__ = __require('" + featureModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(featureLoadSource, featureContext, { timeout: 30000 });
+  assert.equal(featureContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual strategic value feature module must initialize while the page iterator is poisoned');
+  assert.equal(featureContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'strategic event/result/phase lookup sets must not consume the page Array iterator');
+  const strategicFeatures = featureContext.__VEYRA_TEST_FEATURES__;
+  assert.ok(strategicFeatures && typeof strategicFeatures === 'object');
+  assert.equal(typeof strategicFeatures.buildStrategicValueFeatures, 'function');
+  assert.equal(strategicFeatures.FEATURE_SCHEMA, 'veyra_strategic_value_features_v5');
+}
+
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
