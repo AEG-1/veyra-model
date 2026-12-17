@@ -1220,7 +1220,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
 // Conditional availability requires a source/provider-bound Native empty-set
 // receipt, not merely an empty array and a caller-supplied complete boolean.
 {
-  const [slash] = legalActions;
+  const [slash, powerSlash] = legalActions;
   let scoredWorldCount = 0;
   function nativeMetadata(worldIndex, includeSlash, unresolvedSkillName = null, includePowerSlash = false) {
     const decisionBinding = {
