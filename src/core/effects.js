@@ -729,7 +729,7 @@ function cloneAegisProtectionLinks(ledger) {
 function createEngineOwnedAegisProtectionLedger(ledger) {
   if (ledger == null) return ledger;
   const owned = cloneAegisProtectionLinks(ledger);
-  for (const link of owned) Object.freeze(link);
+  for (let index = 0; index < owned.length; index += 1) Object.freeze(owned[index]);
   Object.freeze(owned);
   ENGINE_OWNED_AEGIS_LEDGERS.add(owned);
   return owned;
@@ -1123,7 +1123,16 @@ function applyAegisProtection(recipient, protector, options = {}) {
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
-  const unitList = Array.from(units || []);
+  const unitList = [];
+  if (Array.isArray(units)) {
+    // The Engine's roster is an Array that may share a poisoned page realm.
+    // Copy by index rather than consuming Array.prototype[Symbol.iterator].
+    for (let index = 0; index < units.length; index += 1) unitList[index] = units[index];
+  } else if (units != null) {
+    // Preserve the standalone helper's existing non-Array iterable contract.
+    const iterableUnits = Array.from(units);
+    for (let index = 0; index < iterableUnits.length; index += 1) unitList[index] = iterableUnits[index];
+  }
   const protectorKey = (typeof protectorId === 'string'
       || (typeof protectorId === 'number' && Number.isFinite(protectorId))
       || typeof protectorId === 'bigint')
@@ -1141,7 +1150,8 @@ function advanceAegisProtectionAction(units, protectorId) {
   // Stage and preflight every recipient ledger before replacing any of them.
   // A read-only or malformed later recipient must not leave earlier clocks
   // decremented by a partially completed protector action.
-  for (const recipient of unitList) {
+  for (let recipientIndex = 0; recipientIndex < unitList.length; recipientIndex += 1) {
+    const recipient = unitList[recipientIndex];
     if (!recipient || typeof recipient !== 'object') continue;
     // Preflight destination writability before ledger ownership: this preserves
     // the stable state-invalid contract for read-only slots, while a writable
@@ -1159,7 +1169,8 @@ function advanceAegisProtectionAction(units, protectorId) {
     const sourceLinks = validateAegisProtectionState(recipient);
     const links = cloneAegisProtectionLinks(sourceLinks);
     let changed = false;
-    for (const link of links) {
+    for (let linkIndex = 0; linkIndex < links.length; linkIndex += 1) {
+      const link = links[linkIndex];
       if (link.actionsRemaining > 0 && String(link.protectorId) === protectorKey) {
         link.actionsRemaining -= 1;
         changed = true;
@@ -1179,8 +1190,10 @@ function advanceAegisProtectionAction(units, protectorId) {
     const retained = links.filter(link => link.actionsRemaining > 0);
     if (changed) pendingWrites.push(prepareAegisProtectionStateWrite(recipient, retained));
   }
-  for (const write of pendingWrites) write.validate();
-  for (const write of pendingWrites) write();
+  for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) {
+    pendingWrites[writeIndex].validate();
+  }
+  for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) pendingWrites[writeIndex]();
   return expired;
 }
 
@@ -6286,7 +6299,17 @@ function advanceApplierAction(units, applierId, {
   if (typeof advanceAegis !== 'boolean') {
     throw new TypeError('advanceAegis must be boolean');
   }
-  const unitList = Array.from(units || []);
+  const unitList = [];
+  const sourceUnits = units || [];
+  if (Array.isArray(sourceUnits)) {
+    // resolveAttack() supplies an Array from the page realm. Copy it without
+    // consulting that realm's potentially poisoned Array iterator.
+    for (let index = 0; index < sourceUnits.length; index += 1) unitList[index] = sourceUnits[index];
+  } else {
+    // Preserve compatibility for callers that supply a non-Array iterable.
+    const iterableUnits = Array.from(sourceUnits);
+    for (let index = 0; index < iterableUnits.length; index += 1) unitList[index] = iterableUnits[index];
+  }
   const expired = [];
   const plans = [];
   const applierKey = String(applierId);
@@ -6394,26 +6417,42 @@ function advanceApplierAction(units, applierId, {
   // resolveAttack() runs this consumer once on its detached preview graph
   // before committing the real exchange, so malformed persisted timers fail
   // before live participant mutation as well.
-  for (const plan of plans) {
-    for (const update of plan.counterUpdates) update.effect.turns = update.nextTurns;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
+      const update = plan.counterUpdates[updateIndex];
+      update.effect.turns = update.nextTurns;
+    }
   }
-  for (const plan of plans) plan.unit.effects = plan.nextEffects;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    plan.unit.effects = plan.nextEffects;
+  }
 
   // Only the Aegis-aware preview graph is privately branded. Ordinary
   // detached previews with no Engine-owned Aegis participants keep the
   // legacy no-Aegis path without having to masquerade as trusted participants.
   // Once any branded participant is present, advanceAegisProtectionAction()
   // requires the complete roster to be branded before touching a ledger.
-  const aegisOwnedParticipants = unitList.filter(unit => unit
-    && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit));
+  const aegisOwnedParticipants = [];
+  for (let unitIndex = 0; unitIndex < unitList.length; unitIndex += 1) {
+    const unit = unitList[unitIndex];
+    if (unit && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit)) {
+      aegisOwnedParticipants.push(unit);
+    }
+  }
   if (advanceAegis && aegisOwnedParticipants.length) {
     // Only Engine-owned participants can carry a valid Aegis ledger: grant
     // creation rejects caller-owned identities. Keep ordinary non-Aegis
     // roster objects out of the Aegis transaction rather than requiring every
     // unrelated teammate/enemy to share the private Aegis capability.
-    expired.push(...advanceAegisProtectionAction(aegisOwnedParticipants, applierId).map(link => ({
-      targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
-    })));
+    const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
+    for (let index = 0; index < aegisExpired.length; index += 1) {
+      const link = aegisExpired[index];
+      expired.push({
+        targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
+      });
+    }
   }
   return expired;
 }
