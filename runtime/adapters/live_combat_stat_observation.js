@@ -170,23 +170,36 @@ const TARGET_DEFENSE_FIELDS = Object.freeze({
 });
 
 function flattenExchangeComponentFields(mapping, prefix = []) {
-  return Object.entries(mapping).flatMap(([component, source]) => {
+  const entries = Object.entries(mapping);
+  const fields = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const component = entry[0];
+    const source = entry[1];
     const path = prefix.concat([component]);
-    return typeof source === 'string'
-      ? [{ componentPath: path.join('.'), sourceField: source }]
-      : flattenExchangeComponentFields(source, path);
-  });
+    if (typeof source === 'string') {
+      fields.push({ componentPath: path.join('.'), sourceField: source });
+    } else {
+      const nested = flattenExchangeComponentFields(source, path);
+      for (let nestedIndex = 0; nestedIndex < nested.length; nestedIndex += 1) {
+        fields.push(nested[nestedIndex]);
+      }
+    }
+  }
+  return fields;
 }
 
 const EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS = Object.freeze({
-  actor: Object.freeze([
-    ...flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row))),
-  target: Object.freeze([
-    ...flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row)))
+  actor: Object.freeze(
+    flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack'])
+      .concat(flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense']))
+      .map(row => Object.freeze(row))
+  ),
+  target: Object.freeze(
+    flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack'])
+      .concat(flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense']))
+      .map(row => Object.freeze(row))
+  )
 });
 
 const EXCHANGE_FIELDS = Object.freeze({
