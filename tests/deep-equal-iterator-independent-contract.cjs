@@ -83,4 +83,49 @@ assert.deepEqual(results, {
   arrayEqual: true
 }, 'strict equality and unordered collection semantics remain unchanged');
 
+
+// Same-realm hostile numeric setters must not intercept the comparator's
+// internal key/value match tables after a caller descriptor trap.
+{
+  const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let setterCalls = 0;
+  let failure = null;
+  const cases = [
+    { left: leftObject, right: rightObject, expected: true },
+    { left: leftObject, right: unequalObject, expected: false },
+    { left: leftMap, right: rightMap, expected: true },
+    { left: leftMap, right: unequalMap, expected: false },
+    { left: leftSet, right: rightSet, expected: true },
+    { left: leftSet, right: unequalSet, expected: false },
+    { left: [{ nested: [1, 2] }], right: [{ nested: [1, 2] }], expected: true }
+  ];
+  const observed = [];
+  try {
+    Object.defineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      get() { return undefined; },
+      set() { setterCalls += 1; }
+    });
+    for (let index = 0; index < cases.length; index += 1) {
+      Object.defineProperty(observed, String(index), {
+        value: isDeepStrictEqual(cases[index].left, cases[index].right),
+        configurable: true,
+        enumerable: true,
+        writable: true
+      });
+    }
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
+    else delete Array.prototype[0];
+  }
+  assert.equal(failure, null, 'deep equality must survive inherited numeric setters');
+  assert.equal(setterCalls, 0, 'all internal match-table writes must be own data properties');
+  assert.deepEqual(observed, cases.map(testCase => testCase.expected));
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
+    'the inherited numeric descriptor is restored exactly');
+}
+
 process.stdout.write('Deep equality is independent of a poisoned page Array iterator\n');
