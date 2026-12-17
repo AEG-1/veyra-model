@@ -1561,4 +1561,61 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'material scoring must preserve the baseline score while Function.prototype.call is poisoned');
 }
 
+// Roster identity and side-completeness checks run after combatant own
+// descriptor traps. They must not trust mutable Set.prototype membership or
+// insertion methods to enforce duplicate-ID rejection.
+{
+  const originalHasDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'has');
+  const originalAddDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'add');
+  assert.ok(originalHasDescriptor && originalAddDescriptor);
+  let poisonInstalled = false;
+  let failure = null;
+  const first = new Proxy(materialUnit('duplicate-actor', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Set.prototype, 'has', {
+          value() { throw new Error('roster validation must not use caller-poisoned Set.prototype.has'); },
+          writable: originalHasDescriptor.writable,
+          enumerable: originalHasDescriptor.enumerable,
+          configurable: originalHasDescriptor.configurable
+        });
+        Object.defineProperty(Set.prototype, 'add', {
+          value() { throw new Error('roster validation must not use caller-poisoned Set.prototype.add'); },
+          writable: originalAddDescriptor.writable,
+          enumerable: originalAddDescriptor.enumerable,
+          configurable: originalAddDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    StrategicPolicy.chooseStrategicMove({
+      state: {
+        combatants: [
+          first,
+          materialUnit('duplicate-actor', 'enemy')
+        ]
+      },
+      actorId: 'duplicate-actor',
+      legalActions: []
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Set.prototype, 'has', originalHasDescriptor);
+    Object.defineProperty(Set.prototype, 'add', originalAddDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source combatant descriptor trap must poison Set methods during roster validation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), originalHasDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'add'), originalAddDescriptor);
+  assert.ok(failure);
+  assert.match(failure.message, /duplicate combatant id: duplicate-actor/,
+    'duplicate identity must be detected using the own-data roster snapshot, not a mutable Set');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
