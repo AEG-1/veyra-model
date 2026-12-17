@@ -2204,7 +2204,33 @@ async function runGameClientEngineTurn({
             && left.every((value, index) => value === right[index]);
           const conditionalScore = recommendation.conditionalMinimumScore
             ?? recommendation.conditionalModeledScore;
+          const actionSkillName = worldAction
+            ? (typeof worldAction.skill === 'string' ? worldAction.skill : worldAction.skill?.name)
+            : null;
+          const actionDecisionBinding = worldAction?.legalityEvidence?.runtimeDecisionBinding;
+          const absentWorldDispositionsValid = Boolean(candidateRow
+            && Array.isArray(candidateRow.availabilityByWorld)
+            && candidateRow.availabilityByWorld.length === rankedAnalysis.worldCount
+            && candidateRow.availability.absentWorldIndexes.every(index => {
+              const world = candidateRow.availabilityByWorld[index];
+              const emptySet = world?.nativeEmptySetDisposition;
+              return world?.worldIndex === index
+                && world.status === 'not_available'
+                && Array.isArray(world.unresolvedInputs) && world.unresolvedInputs.length === 0
+                && world.candidateDisposition?.status === 'not_available'
+                && world.candidateDisposition?.providerDispositionStatus
+                  === 'current_viewer_provider_excluded_or_unavailable'
+                && emptySet?.status === 'explicit_complete_native_empty_set'
+                && emptySet.actorId === String(actorId)
+                && emptySet.providerId === actionDecisionBinding?.providerId
+                && emptySet.providerConfigSha256 === actionDecisionBinding?.providerConfigSha256
+                && Array.isArray(emptySet.excludedSkillNames)
+                && emptySet.excludedSkillNames.includes(String(actionSkillName))
+                && emptySet.excludedSkillNames.length === emptySet.runtimeSkillCount
+                && emptySet.unresolvedSkillCount === 0;
+            }));
           const conditionalCandidateValid = isConditionalWorldSubsetRecommendation
+            && absentWorldDispositionsValid
             && candidateRow?.status === 'conditionally_available_or_unscored'
             && candidateRow.conditionalRankingEligible === true
             && candidateRow.uniquelyBestInEveryAvailableWorld === true
