@@ -170,8 +170,10 @@ async function testTransportEndpointOverrideBoundary() {
 }
 
 async function testHostCapturesPageIntrinsicsBeforeInstall() {
+  const pageURLCtor = globalThis.URL;
+  const pageURLSearchParamsCtor = globalThis.URLSearchParams;
   const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
-  const requestUrl = new URL('pvp_battle_state.php', pageHref);
+  const requestUrl = new pageURLCtor('pvp_battle_state.php', pageHref);
   requestUrl.searchParams.set('match_id', '7001');
   requestUrl.searchParams.set('since_log_id', '12');
   requestUrl.searchParams.set('fresh', '1');
@@ -223,17 +225,17 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
     [Math, 'round'],
     [Promise, 'resolve'],
     [Date, 'now'],
-    [URL.prototype, 'href'],
-    [URL.prototype, 'protocol'],
-    [URL.prototype, 'username'],
-    [URL.prototype, 'password'],
-    [URL.prototype, 'hash'],
-    [URL.prototype, 'pathname'],
-    [URL.prototype, 'origin'],
-    [URL.prototype, 'search'],
-    [URL.prototype, 'searchParams'],
-    [URLSearchParams.prototype, 'getAll'],
-    [URLSearchParams.prototype, 'forEach']
+    [pageURLCtor.prototype, 'href'],
+    [pageURLCtor.prototype, 'protocol'],
+    [pageURLCtor.prototype, 'username'],
+    [pageURLCtor.prototype, 'password'],
+    [pageURLCtor.prototype, 'hash'],
+    [pageURLCtor.prototype, 'pathname'],
+    [pageURLCtor.prototype, 'origin'],
+    [pageURLCtor.prototype, 'search'],
+    [pageURLCtor.prototype, 'searchParams'],
+    [pageURLSearchParamsCtor.prototype, 'getAll'],
+    [pageURLSearchParamsCtor.prototype, 'forEach']
   ];
   const saved = [];
   let poisonCalls = 0;
@@ -261,7 +263,7 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
     const guardedFetch = createSameOriginStateFetch({
       pageHref,
       matchId: 7001,
-      URLCtor: URL,
+      URLCtor: pageURLCtor,
       fetchImpl: async (url, options) => {
         fetchCalls += 1;
         fetchUrl = url;
@@ -291,8 +293,8 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
     const host = createVeyraBrowserShadowHost({
       engineApi: noOpEngineApi,
       locationRef: { href: pageHref },
-      URLCtor: URL,
-      URLSearchParamsCtor: URLSearchParams,
+      URLCtor: pageURLCtor,
+      URLSearchParamsCtor: pageURLSearchParamsCtor,
       getStartContext: () => inheritedContext,
       fetchImpl: async () => { throw new Error('rejected context cannot fetch'); },
       setTimeoutImpl: () => 1,
