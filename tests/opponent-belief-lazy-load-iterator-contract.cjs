@@ -120,7 +120,11 @@ function makeProjectionBelief() {
     season_match: { id: 7001 },
     match: { turn_no: 7, ended: false },
     me: {
-      user_id: 'controlled-user', in_match: true, alive: true, skills: [],
+      user_id: 'controlled-user', in_match: true, alive: true,
+      skills: [{
+        id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0,
+        resource_cost: 0, requires_full_resource: false, advanced_skill_id: 0
+      }],
       tokens: 0, advanced_resource: 20, advanced_resource_max: 100
     },
     turn: { user_id: 'controlled-user', side: 'ally', key: 'ally-key-1' },
@@ -175,6 +179,15 @@ assert.equal(poisonedProjection.decisionPointReady, false);
 assert.ok(poisonedProjection.features.some(row =>
   row.actorRef === 'enemy:1' && row.field === 'private_skill_inventory.status'
     && row.knownness === 'not_observed_private_opponent_inventory'));
+assert.ok(poisonedProjection.features.some(row =>
+  row.actorRef === 'ally:1' && row.field === 'actor_skill.0.tokenCost' && row.value === 0),
+'the iterator-safe projection must preserve observed zero token costs');
+assert.ok(poisonedProjection.features.some(row =>
+  row.actorRef === 'ally:1' && row.field === 'actor_skill.0.requiresFullResource' && row.value === false),
+'the iterator-safe projection must preserve explicit false skill requirements');
+assert.ok(poisonedProjection.features.some(row =>
+  row.actorRef === 'ally:1' && row.field === 'actor_skill.0.advancedSkillId' && row.value === 0),
+'the iterator-safe projection must preserve explicit zero skill identities');
 
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
