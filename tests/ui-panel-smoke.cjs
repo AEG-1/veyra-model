@@ -964,32 +964,59 @@ assert.equal(recoveryPanel.destroy(), false);
 }
 
 // A source-backed match-ended flag is not a win/loss/draw attribution.
-// The panel preserves the explicit unknown and avoids rendering stale decision
-// candidates as though another action were evaluated after the match ended.
-status = {
-  ...status,
-  lastResult: {
-    status: 'not_ready',
-    actorTurnStatus: 'not_eligible',
-    eligibilityReasons: ['match_ended'],
-    turnNo: 5,
-    terminalOutcome: {
-      status: 'ended_outcome_unmapped',
-      outcomeKnown: false,
-      winnerSide: null,
-      draw: null
-    },
-    selectedAction: {
-      status: 'not_selected',
-      actionType: 'not_observed',
-      selectionBasis: 'not_observed',
-      targetCount: 0
-    },
-    requestOutcome: { status: 'not_attempted', requestSent: false }
-  }
+// Mount a fresh panel so this contract tests the terminal projection itself,
+// independent of earlier teardown and malformed-status recovery fixtures.
+const terminalResult = {
+  status: 'not_ready',
+  actorTurnStatus: 'not_eligible',
+  eligibilityReasons: ['match_ended'],
+  turnNo: 5,
+  terminalOutcome: {
+    status: 'ended_outcome_unmapped',
+    outcomeKnown: false,
+    winnerSide: null,
+    draw: null
+  },
+  selectedAction: {
+    status: 'not_selected',
+    actionType: 'not_observed',
+    selectionBasis: 'not_observed',
+    targetCount: 0
+  },
+  requestOutcome: { status: 'not_attempted', requestSent: false }
 };
-panel.refresh();
-const terminalDiagnostic = JSON.parse(host.children[3].textContent).lastResult;
+const terminalPanelRoot = new Element('root');
+const terminalPanel = context.mountVeyraStatusPanel({
+  root: terminalPanelRoot,
+  client: {
+    getStatus: () => ({
+      status: 'shadow_stopped',
+      mode: 'shadow_only',
+      shadowAvailable: true,
+      shadowRunning: false,
+      productionSubmissionEnabled: false,
+      modelAccepted: false,
+      killSwitchEngaged: true,
+      requestSent: false,
+      matchmaking: {
+        status: 'disabled',
+        adapterAvailable: true,
+        enabled: false,
+        queueState: 'not_observed',
+        pendingOperation: null,
+        requestOutcome: 'not_sent',
+        lastErrorCode: null
+      },
+      lastResult: terminalResult
+    })
+  },
+  documentRef: doc,
+  setIntervalImpl: null,
+  clearIntervalImpl: null
+});
+const terminalHost = terminalPanelRoot.children[0];
+const terminalPreviewText = terminalHost.children[2].children[3].children[1];
+const terminalDiagnostic = JSON.parse(terminalHost.children[3].textContent).lastResult;
 assert.equal(terminalDiagnostic.status, 'not_ready');
 assert.deepEqual(terminalDiagnostic.eligibilityReasons, ['match_ended']);
 assert.deepEqual(terminalDiagnostic.terminalOutcome, {
@@ -999,12 +1026,13 @@ assert.deepEqual(terminalDiagnostic.terminalOutcome, {
   draw: null
 });
 assert.equal(terminalDiagnostic.requestOutcome.requestSent, false);
-assert.match(decisionPreviewText.textContent,
+assert.match(terminalPreviewText.textContent,
   /Match ended\. Winner\/draw attribution remains unknown; no action was evaluated\./,
   'the human preview reports the terminal fact without inventing a match result');
-assert.match(decisionPreviewText.textContent, /Gameplay action request: not sent\./);
-assert.doesNotMatch(decisionPreviewText.textContent, /Engine candidates:|Preview selection:/,
+assert.match(terminalPreviewText.textContent, /Gameplay action request: not sent\./);
+assert.doesNotMatch(terminalPreviewText.textContent, /Engine candidates:|Preview selection:/,
   'terminal responses do not retain a stale candidate preview');
 assert.equal(JSON.stringify(terminalDiagnostic).includes('PRIVATE_UNMAPPED_WINNER_VALUE'), false);
+assert.equal(terminalPanel.destroy(), true);
 
 console.log('UI panel smoke passed; live status refresh cleans up on destroy; terminal outcome remains explicitly unmapped; production remains locked');
