@@ -851,6 +851,94 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     'compact policy info must retain its detached feature-name array');
 }
 
+{
+  const captureModule = 'research/capture/capture_observation_adapter.js';
+  const captureSource = fs.readFileSync(path.join(ROOT, captureModule), 'utf8');
+  const captureContext = vm.createContext({});
+  const captureFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + captureSource + '\n})',
+    captureContext,
+    { timeout: 30000 }
+  );
+  const captureFactories = Object.create(null);
+  captureFactories[captureModule] = captureFactory;
+  const captureCache = Object.create(null);
+  captureCache['runtime/adapters/game_client_log_observation.js'] = {
+    exports: {
+      extractGameClientLogObservationsResearch246() { return []; }
+    }
+  };
+  captureContext.__VEYRA_TEST_FACTORIES__ = captureFactories;
+  captureContext.__VEYRA_TEST_CACHE__ = captureCache;
+  captureContext.__VEYRA_TEST_CAPTURE_INPUT__ = {
+    s: 'matches',
+    d: {
+      matchId: 'r247-page-iterator',
+      firstSeen: 1730000000123,
+      sessionId: 'synthetic-session',
+      mode: 'pvp',
+      mySide: 'ally',
+      myKey: 'ally:1',
+      roster: {
+        'ally:1': {
+          side: 'ally',
+          slot: 1,
+          name: 'Alpha',
+          cls: 'Mage',
+          raw: { role: 'Mage', hp_max: 1000 },
+          loadout: {
+            atkBase: 120,
+            eqAtk: 24,
+            petAtk: 0,
+            defBase: 90,
+            eqDef: 12,
+            petDef: 6,
+            critChance: 0
+          }
+        }
+      }
+    },
+    _source: { archiveMember: 'synthetic/matches.ndjson' }
+  };
+  const captureLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during R247 capture manifest normalization');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_CAPTURE_ADAPTER__ = __require('" + captureModule + "');",
+    '  globalThis.__VEYRA_TEST_CAPTURE_RESULT__ =',
+    '    globalThis.__VEYRA_TEST_CAPTURE_ADAPTER__.normalizeCaptureMatchResearch247(',
+    '      globalThis.__VEYRA_TEST_CAPTURE_INPUT__',
+    '    );',
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(captureLoadSource, captureContext, { timeout: 30000 });
+  assert.equal(captureContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the real R247 capture adapter and manifest normalizer must run while the page iterator is poisoned');
+  assert.equal(captureContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'R247 LOADOUT_FIELD_SPECS and collector-summary projection must not consume the page Array iterator');
+  const captureAdapter = captureContext.__VEYRA_TEST_CAPTURE_ADAPTER__;
+  assert.ok(captureAdapter && typeof captureAdapter === 'object');
+  assert.equal(typeof captureAdapter.normalizeCaptureMatchResearch247, 'function');
+  const captureResult = captureContext.__VEYRA_TEST_CAPTURE_RESULT__;
+  assert.equal(captureResult.roster.length, 1);
+  assert.equal(captureResult.roster[0].unitKey, 'ally:1');
+  assert.equal(captureResult.roster[0].loadout.attack.base, 120);
+  assert.equal(captureResult.roster[0].loadout.defense.pet, 6);
+  assert.equal(captureResult.roster[0].loadoutCoverage.complete, true);
+}
+
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
