@@ -1,6 +1,20 @@
 
 'use strict';
 
+// The current-viewer adapter is imported during lazy page-realm bootstrap.
+// Set(iterable) dispatches through the page-owned Array iterator, which can
+// remain poisoned after userscript removal and same-realm reinjection.
+const CLIENT_STATE_SET = Set;
+const CLIENT_STATE_SET_ADD = Set.prototype.add;
+const CLIENT_STATE_REFLECT_APPLY = Reflect.apply;
+function clientStateSetFromArray(values) {
+  const result = new CLIENT_STATE_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    CLIENT_STATE_REFLECT_APPLY(CLIENT_STATE_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
@@ -11,8 +25,8 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
  * charges, seven-gate outcomes, or opponent-private skill inventories.
  */
 
-const SIDES = new Set(['ally', 'enemy']);
-const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
+const SIDES = clientStateSetFromArray(['ally', 'enemy']);
+const TARGET_KINDS = clientStateSetFromArray(['enemy', 'self', 'ally_alive', 'ally_dead']);
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
   'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
@@ -25,7 +39,7 @@ const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
 ]);
-const NATIVE_TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const NATIVE_TAUNT_SOURCES = clientStateSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
