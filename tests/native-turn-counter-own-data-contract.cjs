@@ -113,6 +113,37 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   assertRejectedWithoutOwnerStartMutation(actor, 'oathShieldCooldown', 'invalid_value');
 }
 
+// Exercise the final Burn tick through the maintained Native owner-turn
+// consumer, not just the lower-level Effects helper. The penalty must remain
+// active for the selected action and clear only at this actor's owner-end.
+{
+  const actor = makeActor('native-burn-final-action', {
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
+  const prepared = lifecycle.prepareActorTurn([actor], actor.id);
+  const burnTick = prepared.events.find(event => event.tag === 'burn_tick');
+  assert.ok(burnTick, 'the final active Burn turn resolves its owner-start damage tick');
+  assert.equal(burnTick.outgoingDamagePenaltyActive, true);
+  assert.equal(actor.burnTurns, 1, 'the clock remains active through the selected action');
+  assert.equal(actor.burnActionPending, true,
+    'Native preparation marks the outgoing penalty for the final action');
+  assert.equal(effects.activeOutgoingDamageModifier(actor), 0.9,
+    'the actual decision-time outgoing modifier includes the pending final-turn penalty');
+  assert.equal(prepared.ownerTurnEndRequired, true);
+
+  const finalized = lifecycle.finalizeActorTurn([actor], actor.id);
+  assert.equal(finalized.finalized, true);
+  assert.equal(actor.burnTurns, 0);
+  assert.equal(actor.burnDamagePenaltyActive, false);
+  assert.equal(actor.burnActionPending, false,
+    'Native owner-end consumes the final-action latch together with the Burn clock');
+  assert.equal(effects.activeOutgoingDamageModifier(actor), 1,
+    'the outgoing-damage penalty does not leak into the next decision');
+}
+
 // The DoT owner-phase marker is an own Boolean data field, not an inherited
 // or accessor-backed switch that can forge whether durations are consumed.
 function assertPhaseMarkerError(error, code, reason) {
