@@ -1015,7 +1015,8 @@ function validateNativeMechanicState(roster) {
     // Only fields consumed by this validator are reflected, exactly once.
     // The rest of the detached combatant record is handled by the Engine's
     // ordinary clone/semantic boundaries after this bounded preflight.
-    for (const field of NATIVE_COMBATANT_MECHANIC_FIELDS) {
+    for (let fieldIndex = 0; fieldIndex < NATIVE_COMBATANT_MECHANIC_FIELDS.length; fieldIndex += 1) {
+      const field = NATIVE_COMBATANT_MECHANIC_FIELDS[fieldIndex];
       if (!ownKeySet.has(field)) continue;
       let descriptor;
       try {
@@ -1086,8 +1087,10 @@ function validateNativeMechanicState(roster) {
     // Older simulator fixtures may omit these optional mechanics. Missing
     // values remain absent (never filled with zero/false); any supplied value
     // must be own, enumerable, data-only and correctly typed.
-    for (const [field, valueType] of Object.entries(NATIVE_MECHANIC_STATE_FIELDS)) {
-      validateMechanicField(field, valueType, descriptors[field]);
+    const mechanicStateEntries = Object.entries(NATIVE_MECHANIC_STATE_FIELDS);
+    for (let fieldIndex = 0; fieldIndex < mechanicStateEntries.length; fieldIndex += 1) {
+      const fieldEntry = mechanicStateEntries[fieldIndex];
+      validateMechanicField(fieldEntry[0], fieldEntry[1], descriptors[fieldEntry[0]]);
     }
     // chaosMarks is still required only by the existing acting-unit contract,
     // but if present it must be own safe data and its R246 sidecar must agree.
@@ -1130,7 +1133,8 @@ function validateNativeMechanicState(roster) {
       // Object.getOwnPropertyDescriptors here: it fetches every descriptor
       // before the caller-reported key count can be bounded.
       const sourceDescriptors = Object.create(null);
-      for (const key of sourceKeys) {
+      for (let sourceKeyIndex = 0; sourceKeyIndex < sourceKeys.length; sourceKeyIndex += 1) {
+        const key = sourceKeys[sourceKeyIndex];
         if (key.length > 128) {
           nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
         }
@@ -1147,7 +1151,8 @@ function validateNativeMechanicState(roster) {
         }
         sourceDescriptors[key] = descriptor;
       }
-      for (const field of NATIVE_R246_MECHANIC_FIELDS) {
+      for (let fieldIndex = 0; fieldIndex < NATIVE_R246_MECHANIC_FIELDS.length; fieldIndex += 1) {
+        const field = NATIVE_R246_MECHANIC_FIELDS[fieldIndex];
         const stateDescriptor = sourceDescriptors[field];
         if (!stateDescriptor) nativeMechanicStateFailure(field, 'source_state_missing');
         if (knownness[field]) {
@@ -1184,7 +1189,9 @@ function validateNativeMechanicState(roster) {
         nativeMechanicStateFailure('burnActionPending', 'inconsistent_burn_lifecycle_tuple');
       }
     } else if (sourceStates) {
-      for (const field of ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']) {
+      const burnFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+      for (let fieldIndex = 0; fieldIndex < burnFields.length; fieldIndex += 1) {
+        const field = burnFields[fieldIndex];
         if (missing.has(field)) {
           uncertainty.push('native_mechanic_state_unknown:' + field);
         }
