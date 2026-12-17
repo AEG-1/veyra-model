@@ -673,7 +673,7 @@ function getR557V4GitHubOidcJwks() {
   return jwks;
 }
 
-function verifyR557V4GitHubOidcToken(token, expectedAudience) {
+function verifyR557V4GitHubOidcTokenWithJwks(token, expectedAudience, jwks) {
   const parts = typeof token === 'string' ? token.split('.') : [];
   if (parts.length !== 3 || parts.some(part => !part)
       || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) {
@@ -695,7 +695,10 @@ function verifyR557V4GitHubOidcToken(token, expectedAudience) {
     fail('GitHub Actions OIDC JWT uses an unsupported signing header',
       'R557_CURRENT_WORKFLOW_OIDC_INVALID');
   }
-  const jwks = getR557V4GitHubOidcJwks();
+  if (!jwks || !Array.isArray(jwks.keys) || jwks.keys.length === 0) {
+    fail('GitHub Actions OIDC verifier received an empty or malformed JWKS',
+      'R557_CURRENT_WORKFLOW_OIDC_JWKS_INVALID');
+  }
   const jwk = jwks.keys.find(key => key && key.kid === header.kid);
   if (!jwk || jwk.kty !== 'RSA'
       || (jwk.use != null && jwk.use !== 'sig')
@@ -727,6 +730,13 @@ function verifyR557V4GitHubOidcToken(token, expectedAudience) {
       'R557_CURRENT_WORKFLOW_OIDC_AUDIENCE_INVALID');
   }
   return claims;
+}
+
+function verifyR557V4GitHubOidcToken(token, expectedAudience) {
+  // The production path always obtains JWKS from the pinned issuer metadata URL.
+  return verifyR557V4GitHubOidcTokenWithJwks(
+    token, expectedAudience, getR557V4GitHubOidcJwks()
+  );
 }
 
 function requireR557V4CurrentRunAuthorization(scope) {
@@ -2841,6 +2851,7 @@ module.exports=Object.freeze({
   getSeedManifest,getSeedManifestSha256,
   getTrainingSeedInventory,getModelSelectionSeedInventory,authorizeR557V4ModelSelection,
   validateR557V4CurrentRunClaims,verifyR557V4CurrentRunAuthorization,
+  verifyR557V4GitHubOidcTokenWithJwks,
   authorizeR557V4Calibration,authorizeR557V4FinalTest,
   validateR557V4FinalTestAuthorizationBindings,
   validateR557V4SelectionReceipt,getCalibrationSeedInventory,getFinalTestSeedInventory,

@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 
 global.nativeRequire = require;
 global.__nativeRequire = require;
@@ -52,6 +53,84 @@ assert.equal(typeof RootSource.validateR557V4FinalTestAuthorizationBindings, 'fu
   'the final-test capability exposes a pure exact-binding contract');
 assert.equal(typeof RootSource.verifyR557V4CurrentRunAuthorization, 'function',
   'the protected workflow has a non-minting current-run OIDC preflight');
+
+const oidcNow = Math.floor(Date.now() / 1000);
+const oidcRuntime = {
+  GITHUB_REF: 'refs/heads/main',
+  GITHUB_SHA: 'a'.repeat(40),
+  GITHUB_RUN_ID: '123456789',
+  GITHUB_RUN_ATTEMPT: '2'
+};
+const fixtureKeys = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const fixtureJwk = {
+  ...fixtureKeys.publicKey.export({ format: 'jwk' }),
+  kid: 'r557-final-test-fixture-key',
+  use: 'sig',
+  alg: 'RS256'
+};
+const fixtureClaims = {
+  iss: 'https://token.actions.githubusercontent.com',
+  aud: 'urn:veyra:stage-d:r557-v4:final-test',
+  repository: 'AEG-1/veyra-model',
+  repository_id: '1483939816',
+  repository_owner: 'AEG-1',
+  ref: 'refs/heads/main',
+  ref_type: 'branch',
+  workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-final-test-r557-v4.yml@refs/heads/main',
+  workflow_sha: oidcRuntime.GITHUB_SHA,
+  event_name: 'workflow_run',
+  run_id: oidcRuntime.GITHUB_RUN_ID,
+  run_attempt: oidcRuntime.GITHUB_RUN_ATTEMPT,
+  runner_environment: 'github-hosted',
+  jti: 'r557-final-test-fixture-jti',
+  iat: oidcNow,
+  nbf: oidcNow - 1,
+  exp: oidcNow + 240
+};
+function signFixtureClaims(claims, keyPair = fixtureKeys, kid = fixtureJwk.kid) {
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const header = encode({ alg: 'RS256', typ: 'JWT', kid });
+  const payload = encode(claims);
+  const signingInput = header + '.' + payload;
+  const signature = crypto.sign('RSA-SHA256', Buffer.from(signingInput), keyPair.privateKey);
+  return signingInput + '.' + signature.toString('base64url');
+}
+const fixtureToken = signFixtureClaims(fixtureClaims);
+const verifiedFixtureClaims = RootSource.verifyR557V4GitHubOidcTokenWithJwks(
+  fixtureToken, fixtureClaims.aud, { keys: [fixtureJwk] }
+);
+assert.deepEqual(verifiedFixtureClaims, fixtureClaims,
+  'a correctly signed RS256 final-test JWT verifies against its pinned fixture JWKS');
+assert.equal(RootSource.validateR557V4CurrentRunClaims(
+  verifiedFixtureClaims, 'final_test', oidcRuntime
+).scope, 'final_test');
+
+const otherKeyPair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const badSignatureToken = signFixtureClaims(fixtureClaims, otherKeyPair);
+assert.throws(() => RootSource.verifyR557V4GitHubOidcTokenWithJwks(
+  badSignatureToken, fixtureClaims.aud, { keys: [fixtureJwk] }
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_SIGNATURE_INVALID',
+'a valid-looking claim set signed by an untrusted key cannot pass the signature verifier');
+const unknownKeyToken = signFixtureClaims(fixtureClaims, fixtureKeys, 'unknown-key-id');
+assert.throws(() => RootSource.verifyR557V4GitHubOidcTokenWithJwks(
+  unknownKeyToken, fixtureClaims.aud, { keys: [fixtureJwk] }
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_INVALID',
+'an OIDC JWT key ID outside the issuer JWKS is rejected');
+const wrongAudienceClaims = { ...fixtureClaims, aud: 'urn:veyra:stage-d:r557-v4:model-selection' };
+assert.throws(() => RootSource.verifyR557V4GitHubOidcTokenWithJwks(
+  signFixtureClaims(wrongAudienceClaims), fixtureClaims.aud, { keys: [fixtureJwk] }
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_AUDIENCE_INVALID',
+'a correctly signed token for another split audience is rejected');
+const wrongWorkflowClaims = {
+  ...fixtureClaims,
+  workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-calibration-r557-v4.yml@refs/heads/main'
+};
+assert.throws(() => RootSource.validateR557V4CurrentRunClaims(
+  RootSource.verifyR557V4GitHubOidcTokenWithJwks(
+    signFixtureClaims(wrongWorkflowClaims), fixtureClaims.aud, { keys: [fixtureJwk] }
+  ), 'final_test', oidcRuntime
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID',
+'a correctly signed token for the calibration workflow cannot authorize final-test');
 
 const bindingSelectionReceipt = {
   receiptSha256: '9'.repeat(64),
