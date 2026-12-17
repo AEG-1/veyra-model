@@ -550,7 +550,9 @@ assert.equal(scenariosByPolicy.size, 4);
 // snapshot must merge distinct allow-listed keys from separate hypothesis
 // trace rows without accepting duplicate keys or caller-authored objects.
 {
-  const partyGroup = PartyAp.buildPartyApReapplicationHypothesisGroup();
+  const partyGroup = PartyAp.buildPartyApReapplicationHypothesisGroup({
+    evidenceRef: 'live-response:818:turn:2:roster'
+  });
   const aegisGroup = {
     id: 'aegis-redirect-overkill-allocation',
     rationale: 'The allocation policy remains a simulator assumption.',
