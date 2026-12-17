@@ -12,6 +12,8 @@ const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules
 // Capture the operations used by source-field completeness checks before page
 // code can poison same-realm built-ins between bootstrap and lazy provider use.
 const ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const ACTION_ENVELOPE_DEFINE_PROPERTY = Object.defineProperty;
+const ACTION_ENVELOPE_ARRAY_IS_ARRAY = Array.isArray;
 const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
 const Shared = (() => {
@@ -20,12 +22,68 @@ const Shared = (() => {
 const CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
 
 /** Shared, side-effect-free contracts for the current-viewer action adapters. */
+function sortedUniqueUnresolvedInputs(inputs) {
+  if (!ACTION_ENVELOPE_ARRAY_IS_ARRAY(inputs)) {
+    throw new TypeError('unresolved action-envelope inputs must be an array');
+  }
+  const lengthDescriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(inputs, 'length');
+  if (!lengthDescriptor
+      || !ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !Number.isSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 128) {
+    throw new TypeError('unresolved action-envelope inputs must have a bounded own-data length');
+  }
+
+  // Build a detached sorted string list without Set(iterable), spread, sort,
+  // or Array iterators. This short path is reached specifically when a live
+  // descriptor forces an unresolved result, including after page code has
+  // poisoned same-realm Array intrinsics.
+  const output = [];
+  let outputLength = 0;
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const valueDescriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(inputs, `${index}`);
+    if (!valueDescriptor || valueDescriptor.enumerable !== true
+        || !ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
+        || typeof valueDescriptor.value !== 'string' || !valueDescriptor.value.trim()) {
+      throw new TypeError('unresolved action-envelope inputs must be dense own nonempty strings');
+    }
+    const value = valueDescriptor.value;
+    let duplicate = false;
+    for (let existing = 0; existing < outputLength; existing += 1) {
+      if (output[existing] === value) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (duplicate) continue;
+
+    let insertionIndex = outputLength;
+    while (insertionIndex > 0 && output[insertionIndex - 1] > value) {
+      ACTION_ENVELOPE_DEFINE_PROPERTY(output, `${insertionIndex}`, {
+        value: output[insertionIndex - 1],
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+      insertionIndex -= 1;
+    }
+    ACTION_ENVELOPE_DEFINE_PROPERTY(output, `${insertionIndex}`, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    outputLength += 1;
+  }
+  return output;
+}
+
 function unresolved(binding, inputs, evidence) {
   return {
     decisionBinding: structuredClone(binding),
     status: 'unresolved',
     reasonCode: 'action_envelope_input_unknown',
-    unresolvedInputs: [...new Set(inputs)].sort(),
+    unresolvedInputs: sortedUniqueUnresolvedInputs(inputs),
     evidence
   };
 }
@@ -62,7 +120,7 @@ function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = nul
   const requiresLiveDescriptor = liveDecisionBinding?.providerId === CURRENT_VIEWER_SKILL_PROVIDER_ID;
   const boundDescriptorUnknown = (requiresLiveDescriptor && currentViewerSkillDescriptor == null)
     || (currentViewerSkillDescriptor != null
-      && (!rawDescriptor || typeof rawDescriptor !== 'object' || Array.isArray(rawDescriptor)));
+      && (!rawDescriptor || typeof rawDescriptor !== 'object' || ACTION_ENVELOPE_ARRAY_IS_ARRAY(rawDescriptor)));
   if (boundDescriptorUnknown) return true;
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
