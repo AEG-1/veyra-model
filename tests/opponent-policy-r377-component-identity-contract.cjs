@@ -1109,8 +1109,8 @@ function compose(enginePolicy, gameManagedPolicy) {
   const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
     cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
   );
-  assert.equal(receipts.length, 8,
-    'only the eight producer-issued continuations are validated as receipts');
+  assert.equal(receipts.length, 12,
+    'all twelve producer-issued continuations are validated as receipts');
   for (const receipt of receipts) {
     assert.ok(r824Ensemble.isSimulatorCreatedContinuationReceipt(receipt));
     assert.strictEqual(r824Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
@@ -1218,7 +1218,7 @@ function compose(enginePolicy, gameManagedPolicy) {
     'a mismatched resume cursor must fail before any Recovery callback executes');
 
   process.stdout.write(
-    'R824 response-policy Engine integration passed: 2 paired opponent-state worlds × R377 hybrid, R376 all-game-managed control and R378 synthetic timeout-inferred policy; actor routing, evidence-classified rotation replay, 6 complete cells, 12 candidate outcomes (8 branded receipts + 4 explicit unavailable), reason counts '
+    'R824 response-policy Engine integration passed: 2 paired opponent-state worlds × R377 hybrid, R376 all-game-managed control and R378 synthetic timeout-inferred policy; actor routing, evidence-classified rotation replay, 6 complete cells, 12 candidate outcomes (12 branded receipts, 0 unavailable), reason counts '
       + JSON.stringify(reasonCounts) + '; synthetic-only.\n'
   );
 }
