@@ -9,6 +9,123 @@ const LiveHypothesis = __require('src/strategy/live_hypothesis_decision.js');
 const Ensemble = __require('src/strategy/opponent_policy_ensemble.js');
 const Runner = __require('src/strategy/strategic_counterfactual_runner.js');
 
+// The R824 consumer crosses caller-owned Proxy descriptor traps while
+// detaching world/context data. A same-realm caller can mutate built-in
+// methods from those traps; fail closed before any post-snapshot Array,
+// Map/Set, reflection, numeric or serialization operation can observe them.
+const R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS = Object.getOwnPropertyDescriptors;
+const R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const R824_CAPTURED_OBJECT_CREATE = Object.create;
+const R824_CAPTURED_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const R824_CAPTURED_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const R824_CAPTURED_ARRAY_IS_ARRAY = Array.isArray;
+const R824_CAPTURED_ARRAY = Array;
+const R824_CAPTURED_REFLECT_APPLY = Reflect.apply;
+const R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const R824_INTRINSIC_GLOBAL = globalThis;
+
+function r824CaptureOwnDescriptorSet(target) {
+  const keys = R824_CAPTURED_REFLECT_OWN_KEYS(target);
+  const descriptors = new R824_CAPTURED_ARRAY(keys.length);
+  for (let index = 0; index < keys.length; index += 1) {
+    R824_CAPTURED_OBJECT_DEFINE_PROPERTY(descriptors, `${index}`, {
+      value: R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, keys[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  return { target, keys, descriptors };
+}
+
+const R824_GUARDED_PROTOTYPES = [
+  Object.prototype, Array.prototype, String.prototype, RegExp.prototype,
+  Function.prototype, Map.prototype, Set.prototype
+];
+const R824_GUARDED_CONSTRUCTORS = [
+  Object, Array, String, RegExp, Function, Number, Map, Set, Math, JSON, Reflect, Symbol
+];
+const R824_GUARDED_GLOBAL_BINDING_NAMES = [
+  'Object', 'Array', 'String', 'RegExp', 'Function', 'Number',
+  'Map', 'Set', 'Math', 'JSON', 'Reflect', 'Symbol'
+];
+const R824_GUARDED_PROTOTYPE_SNAPSHOTS = new R824_CAPTURED_ARRAY(R824_GUARDED_PROTOTYPES.length);
+for (let index = 0; index < R824_GUARDED_PROTOTYPES.length; index += 1) {
+  R824_CAPTURED_OBJECT_DEFINE_PROPERTY(R824_GUARDED_PROTOTYPE_SNAPSHOTS, `${index}`, {
+    value: r824CaptureOwnDescriptorSet(R824_GUARDED_PROTOTYPES[index]),
+    enumerable: true, configurable: true, writable: true
+  });
+}
+const R824_GUARDED_CONSTRUCTOR_SNAPSHOTS = new R824_CAPTURED_ARRAY(R824_GUARDED_CONSTRUCTORS.length);
+for (let index = 0; index < R824_GUARDED_CONSTRUCTORS.length; index += 1) {
+  R824_CAPTURED_OBJECT_DEFINE_PROPERTY(R824_GUARDED_CONSTRUCTOR_SNAPSHOTS, `${index}`, {
+    value: r824CaptureOwnDescriptorSet(R824_GUARDED_CONSTRUCTORS[index]),
+    enumerable: true, configurable: true, writable: true
+  });
+}
+const R824_GUARDED_GLOBAL_DESCRIPTORS = new R824_CAPTURED_ARRAY(R824_GUARDED_GLOBAL_BINDING_NAMES.length);
+for (let index = 0; index < R824_GUARDED_GLOBAL_BINDING_NAMES.length; index += 1) {
+  R824_CAPTURED_OBJECT_DEFINE_PROPERTY(R824_GUARDED_GLOBAL_DESCRIPTORS, `${index}`, {
+    value: R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+      R824_INTRINSIC_GLOBAL, R824_GUARDED_GLOBAL_BINDING_NAMES[index]
+    ),
+    enumerable: true, configurable: true, writable: true
+  });
+}
+
+function r824SameOwnDescriptor(left, right) {
+  if (!left || !right
+      || left.configurable !== right.configurable
+      || left.enumerable !== right.enumerable) return false;
+  const leftIsData = R824_CAPTURED_REFLECT_APPLY(
+    R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, left, ['value']
+  );
+  const rightIsData = R824_CAPTURED_REFLECT_APPLY(
+    R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, right, ['value']
+  );
+  if (leftIsData !== rightIsData) return false;
+  if (leftIsData) return left.value === right.value && left.writable === right.writable;
+  return left.get === right.get && left.set === right.set;
+}
+
+function r824AssertDescriptorSetUnchanged(snapshot) {
+  const currentKeys = R824_CAPTURED_REFLECT_OWN_KEYS(snapshot.target);
+  if (currentKeys.length !== snapshot.keys.length) return false;
+  for (let index = 0; index < snapshot.keys.length; index += 1) {
+    const key = snapshot.keys[index];
+    let present = false;
+    for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+      if (currentKeys[currentIndex] === key) { present = true; break; }
+    }
+    if (!present) return false;
+    const current = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
+    if (!r824SameOwnDescriptor(current, snapshot.descriptors[index])) return false;
+  }
+  return true;
+}
+
+function assertR824CallerIntrinsicsIntact() {
+  for (let index = 0; index < R824_GUARDED_PROTOTYPE_SNAPSHOTS.length; index += 1) {
+    if (!r824AssertDescriptorSetUnchanged(R824_GUARDED_PROTOTYPE_SNAPSHOTS[index])) {
+      fail('STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+        'a caller Proxy trap changed a shared built-in prototype during R824 input snapshotting');
+    }
+  }
+  for (let index = 0; index < R824_GUARDED_CONSTRUCTOR_SNAPSHOTS.length; index += 1) {
+    if (!r824AssertDescriptorSetUnchanged(R824_GUARDED_CONSTRUCTOR_SNAPSHOTS[index])) {
+      fail('STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+        'a caller Proxy trap changed a built-in constructor during R824 input snapshotting');
+    }
+  }
+  for (let index = 0; index < R824_GUARDED_GLOBAL_BINDING_NAMES.length; index += 1) {
+    const name = R824_GUARDED_GLOBAL_BINDING_NAMES[index];
+    const current = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(R824_INTRINSIC_GLOBAL, name);
+    if (!r824SameOwnDescriptor(current, R824_GUARDED_GLOBAL_DESCRIPTORS[index])) {
+      fail('STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+        'a caller Proxy trap replaced the global ' + name + ' binding during R824 input snapshotting');
+    }
+  }
+}
+
 const RESULT_SCHEMA = 'veyra.strategic_move.mechanics_actor_state_policy_continuation.r824.v1';
 const ROLLOUT_OPTION_KEYS = new Set([
   'continuationPolicy',
