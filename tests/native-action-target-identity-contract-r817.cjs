@@ -1734,6 +1734,106 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   exercise('unit', true);
 }
 
+// Revive-clock snapshotting is the next consumer after token/identity
+// preflight. A Proxy descriptor trap can poison the page iterator and reflection
+// helpers there; the detached roster and early Stun gate must remain usable.
+{
+  const fixture = baseRoster();
+  fixture.roster[0].stunTurns = 1;
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const globalDescriptors = {
+    iterator: nativeGetOwn(Array.prototype, Symbol.iterator),
+    map: nativeGetOwn(Array.prototype, 'map'),
+    objectKeys: nativeGetOwn(Object, 'keys'),
+    getOwn: nativeGetOwn(Object, 'getOwnPropertyDescriptor'),
+    define: nativeGetOwn(Object, 'defineProperty'),
+    ownKeys: nativeGetOwn(Reflect, 'ownKeys'),
+    getPrototype: nativeGetOwn(Object, 'getPrototypeOf')
+  };
+  let hostileCalls = 0;
+  let poisoned = false;
+  function hostile(name) {
+    return function hostileIntrinsic() {
+      hostileCalls += 1;
+      throw new Error(name + ' must not execute after the Revive descriptor trap');
+    };
+  }
+  function poisonSnapshotIntrinsics() {
+    if (poisoned) return;
+    poisoned = true;
+    nativeDefine(Array.prototype, Symbol.iterator, {
+      ...globalDescriptors.iterator,
+      value: hostile('Array.prototype[Symbol.iterator]')
+    });
+    nativeDefine(Array.prototype, 'map', {
+      ...globalDescriptors.map,
+      value: hostile('Array.prototype.map')
+    });
+    nativeDefine(Object, 'keys', {
+      ...globalDescriptors.objectKeys,
+      value: hostile('Object.keys')
+    });
+    nativeDefine(Object, 'getOwnPropertyDescriptor', {
+      ...globalDescriptors.getOwn,
+      value: hostile('Object.getOwnPropertyDescriptor')
+    });
+    nativeDefine(Object, 'defineProperty', {
+      ...globalDescriptors.define,
+      value: hostile('Object.defineProperty')
+    });
+    nativeDefine(Reflect, 'ownKeys', {
+      ...globalDescriptors.ownKeys,
+      value: hostile('Reflect.ownKeys')
+    });
+    nativeDefine(Object, 'getPrototypeOf', {
+      ...globalDescriptors.getPrototype,
+      value: hostile('Object.getPrototypeOf')
+    });
+  }
+  const proxiedActor = new Proxy(fixture.roster[0], {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'reviveShieldTurns') poisonSnapshotIntrinsics();
+      return nativeGetOwn(target, field);
+    }
+  });
+  fixture.roster[0] = proxiedActor;
+  let failure = null;
+  try {
+    makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+      callbackCounts
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefine(Array.prototype, Symbol.iterator, globalDescriptors.iterator);
+    nativeDefine(Array.prototype, 'map', globalDescriptors.map);
+    nativeDefine(Object, 'keys', globalDescriptors.objectKeys);
+    nativeDefine(Object, 'getOwnPropertyDescriptor', globalDescriptors.getOwn);
+    nativeDefine(Object, 'defineProperty', globalDescriptors.define);
+    nativeDefine(Reflect, 'ownKeys', globalDescriptors.ownKeys);
+    nativeDefine(Object, 'getPrototypeOf', globalDescriptors.getPrototype);
+  }
+  assert.equal(failure?.code, 'STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
+    'detached Revive snapshot must reach the pre-provider Stun gate; got '
+      + (failure ? failure.name + ': ' + failure.message + ' [code=' + failure.code + ']' : 'no error'));
+  assert.equal(hostileCalls, 0,
+    'captured indexed snapshot operations must not call the poisoned page intrinsics');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'owner-start Stun rejection must still happen before providers after snapshotting');
+  assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), globalDescriptors.iterator);
+  assert.deepEqual(nativeGetOwn(Array.prototype, 'map'), globalDescriptors.map);
+  assert.deepEqual(nativeGetOwn(Object, 'keys'), globalDescriptors.objectKeys);
+  assert.deepEqual(nativeGetOwn(Object, 'getOwnPropertyDescriptor'), globalDescriptors.getOwn);
+  assert.deepEqual(nativeGetOwn(Object, 'defineProperty'), globalDescriptors.define);
+  assert.deepEqual(nativeGetOwn(Reflect, 'ownKeys'), globalDescriptors.ownKeys);
+  assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), globalDescriptors.getPrototype);
+}
+
 // Legacy offline Native fixtures retain safe-integer identity compatibility,
 // but the resulting actor and target keys are canonical strings.
 {
