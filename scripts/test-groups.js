@@ -78,6 +78,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/current-viewer-provider-composition-boundary.cjs',
     'tests/current-viewer-token-cost-evidence.cjs',
     'tests/current-viewer-conditional-rider-outcome-contract.cjs',
+    'tests/sha256-stable-iterator-contract.cjs',
     'tests/native-action-target-identity-contract-r817.cjs',
     'tests/current-viewer-judgment-bash-solo-r552.cjs',
     'tests/live-combat-stat-observation-r246-contract.cjs',

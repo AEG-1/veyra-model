@@ -3,7 +3,17 @@
 function stableValue(x) {
   if (Array.isArray(x)) return x.map(stableValue);
   if (x && typeof x === 'object') {
-    return Object.fromEntries(Object.keys(x).sort().map(key => [key, stableValue(x[key])]));
+    const keys = Object.keys(x).sort();
+    const normalized = Object.create(null);
+    // Do not hand an Array to Object.fromEntries here: browser pages can
+    // replace Array.prototype[Symbol.iterator] before lazy Engine loading.
+    // Indexed insertion keeps this deterministic canonicalizer usable in
+    // that same-realm environment without changing sorted-key JSON output.
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      normalized[key] = stableValue(x[key]);
+    }
+    return normalized;
   }
   return x;
 }
