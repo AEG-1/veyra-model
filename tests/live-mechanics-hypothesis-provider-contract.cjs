@@ -2312,23 +2312,106 @@ for (const invalid of [
 }
 
 
-// An ambiguous alias with a fully bound source actor and recipient keeps
-// the established fail-closed typed-event contract.
+// Ambiguous classification/duration aliases block only the known recipient's
+// status sensitivity. Unrelated recipients keep their independent hypotheses.
 {
-  const ambiguousStatusEvidence = {
-    ...judgmentSealCompetingStatusEvidence,
-    effectObservations: [{
-      ...bleedObservation,
-      logId: 43,
-      actor: { key: 'enemy:1', side: 'enemy' },
-      target: { key: 'ally:2', side: 'ally' },
-      effectSource: { status: 'ambiguous_multiple_fields' }
-    }]
+  const ambiguousPoisonObservation = {
+    ...poisonObservation,
+    logId: 43,
+    effect: null,
+    effectSource: { status: 'ambiguous_multiple_fields' }
+  };
+  const sameRecipientEvidence = {
+    ...poisonEvidence,
+    cursor: { ...poisonEvidence.cursor, lastLogId: 43 },
+    logRows: [41, 43].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [poisonObservation, ambiguousPoisonObservation]
+  };
+  const sameRecipient = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: sameRecipientEvidence
+  });
+  assert.ok(sameRecipient);
+  assert.equal(sameRecipient.coverage.hypothesisGroupCount, 0,
+    'an ambiguous status on warrior-2 suppresses its otherwise eligible one-row Poison sensitivity');
+  assert.equal(sameRecipient.coverage.generatedScenarioCount, 1);
+  assert.ok(sameRecipient.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'source_status_classification_ambiguous'
+      && row.eventLogIds.includes(43)),
+  'the ambiguous event remains unclassified and target-scoped');
+
+  const otherRecipientObservation = {
+    ...ambiguousPoisonObservation,
+    target: { key: 'ally:1', side: 'ally' }
+  };
+  const otherRecipientEvidence = {
+    ...sameRecipientEvidence,
+    effectObservations: [poisonObservation, otherRecipientObservation]
+  };
+  const independent = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: otherRecipientEvidence
+  });
+  assert.ok(independent);
+  assert.equal(independent.coverage.hypothesisGroupCount, 1,
+    'an ambiguous status on paladin-1 does not suppress warrior-2 Poison worlds');
+  assert.equal(independent.coverage.generatedScenarioCount, 2);
+  assert.ok(independent.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'paladin-1'
+      && row.disposition === 'source_status_classification_ambiguous'
+      && row.eventLogIds.includes(43)));
+}
+
+// Ambiguous duration aliases have the same recipient-scoped suppression rule;
+// never select one clock merely because the status name is known.
+{
+  const ambiguousDurationObservation = {
+    ...poisonObservation,
+    logId: 43,
+    durationFullTurnsSource: { status: 'ambiguous_multiple_fields' }
+  };
+  const evidence = {
+    ...poisonEvidence,
+    cursor: { ...poisonEvidence.cursor, lastLogId: 43 },
+    logRows: [41, 43].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [poisonObservation, ambiguousDurationObservation]
+  };
+  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: evidence });
+  assert.ok(result);
+  assert.equal(result.coverage.hypothesisGroupCount, 0);
+  assert.equal(result.coverage.generatedScenarioCount, 1);
+  assert.ok(result.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'source_status_duration_ambiguous'
+      && row.eventLogIds.includes(43)));
+}
+
+// An ambiguous status whose recipient cannot be mapped cannot be scoped safely.
+{
+  const unmapped = {
+    ...poisonObservation,
+    logId: 43,
+    effect: null,
+    target: { key: 'unmapped:target', side: 'ally' },
+    effectSource: { status: 'ambiguous_multiple_fields' }
+  };
+  const evidence = {
+    ...poisonEvidence,
+    cursor: { ...poisonEvidence.cursor, lastLogId: 43 },
+    logRows: [41, 43].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [poisonObservation, unmapped]
   };
   assert.equal(buildLiveMechanicsHypothesisSet({
-    ...input, eventEvidence: ambiguousStatusEvidence
-  }), null,
-  'a fully identified status with ambiguous aliases must not produce a partial hypothesis set');
+    ...input, eventEvidence: evidence
+  }), null, 'an unscoped status ambiguity fails the full candidate set closed');
 }
 
 // When actor identity is incomplete, the same ambiguous alias is retained as
