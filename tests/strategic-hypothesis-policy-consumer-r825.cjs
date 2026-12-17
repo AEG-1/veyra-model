@@ -11,6 +11,7 @@ global.nativeRequire = require;
 
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const PolicyRuntime = require('../src/strategy/policy_runtime.js');
 const Consumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
 const SourceEffects = require('../src/core/effects.js');
 const { getSkill } = require('../src/core/skill_rules.js');
@@ -140,6 +141,41 @@ function materialScore(units, weights = {}) {
     && error.field === 'shield' && error.reason === 'accessor');
   assert.equal(shieldGetterCalls, 0,
     'weighted material inputs are inspected as own data without invoking source getters');
+
+  const proxyShield = new Proxy(materialUnit('material-ally', 'ally'), {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'shield') throw new Error('shield descriptor trap must fail closed');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => materialScore([
+    proxyShield, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_SHIELD_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'reflection_failure');
+
+  const incompleteDecision = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: [
+      (() => { const row = materialUnit('material-actor', 'ally'); delete row.shield; return row; })(),
+      materialUnit('material-opponent', 'enemy')
+    ] },
+    actorId: 'material-actor',
+    legalActions: [{
+      actionId: 'material-slash',
+      actorId: 'material-actor',
+      targetId: 'material-opponent',
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }]
+  });
+  assert.equal(incompleteDecision.selectionStatus, 'abstain_incomplete_mechanic_state');
+  assert.equal(incompleteDecision.chosenAction, null);
+  assert.equal(incompleteDecision.selectionBlockers.some(row => row.field === 'shield'
+    && row.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && row.reason === 'missing_own_data'), true,
+  'unknown weighted material input becomes an explicit no-choice blocker at the maintained policy boundary');
+  assert.equal(incompleteDecision.rankedActions.length, 1);
+  assert.equal(incompleteDecision.rankedActions[0].rankingEligible, false);
 
   const shieldOptional = materialUnit('material-ally', 'ally');
   delete shieldOptional.shield;
