@@ -101,14 +101,17 @@ function effectsHasInheritedOwnDescriptor(target, key) {
 
 
 function assertRealCombatantTarget(target, operation = 'effect') {
-  if (operation === 'Poison' || operation === 'Bleed') {
+  if (operation === 'Poison' || operation === 'Bleed' || operation === 'Burn') {
     if (!target || typeof target !== 'object') return;
     const fail = (reason, message) => {
       if (operation === 'Poison') {
         poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID', message,
           { field: 'slotVacant', reason });
       }
-      bleedStatusFailure(reason, 'slotVacant', message);
+      if (operation === 'Bleed') {
+        bleedStatusFailure(reason, 'slotVacant', message);
+      }
+      burnStatusFailure(reason, 'slotVacant');
     };
     let descriptor;
     try {
@@ -117,6 +120,9 @@ function assertRealCombatantTarget(target, operation = 'effect') {
       fail('reflection_failure', `${operation} slotVacant descriptor inspection failed`);
     }
     if (!descriptor) {
+      // A reported prototype is not proof of vacancy absence for a Proxy.
+      // Only an exact Engine-owned combatant may use the bounded prototype
+      // walk; a Proxy wrapper and a caller-created record fail closed first.
       if (!effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, target)) {
         fail('untrusted_missing_own_data',
           `${operation} slotVacant must be an own data property on a non-Engine-owned target`);
@@ -138,7 +144,7 @@ function assertRealCombatantTarget(target, operation = 'effect') {
     return;
   }
   if (target && typeof target === 'object' && target.slotVacant === true) {
-    const error = new Error(`${operation} cannot target a vacant initiative slot`);
+    const error = new EFFECTS_ERROR_CONSTRUCTOR(`${operation} cannot target a vacant initiative slot`);
     error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
     error.unitId = target.id == null ? null : String(target.id);
     throw error;
@@ -2460,6 +2466,8 @@ const BURN_STATUS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const BURN_STATUS_OBJECT_IS = Object.is;
 const BURN_STATUS_ARRAY_INCLUDES = Array.prototype.includes;
 const BURN_STATUS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const BURN_STATUS_ERROR_CONSTRUCTOR = Error;
+const BURN_STATUS_TYPE_ERROR_CONSTRUCTOR = TypeError;
 const BURN_STATUS_REFLECT_APPLY = Reflect.apply;
 const BURN_STATUS_REFLECT_SET = Reflect.set;
 const BURN_STATUS_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
@@ -2472,7 +2480,7 @@ function burnStatusArrayIncludes(values, value) {
 }
 
 function burnStatusFailure(reason, field) {
-  const error = new TypeError('Burn state requires own writable data fields and a safe-integer owner-turn clock');
+  const error = new BURN_STATUS_TYPE_ERROR_CONSTRUCTOR('Burn state requires own writable data fields and a safe-integer owner-turn clock');
   error.code = 'STRATEGY_BURN_STATUS_STATE_INVALID';
   error.field = field;
   error.reason = reason;
@@ -2670,7 +2678,7 @@ function burnCleanseStatusFailure(reason, field) {
     // preserves the long-standing cleanse-specific error contract.
     burnStatusFailure(reason, field);
   }
-  const error = new Error(
+  const error = new BURN_STATUS_ERROR_CONSTRUCTOR(
     'Burn damage-penalty cleanse requires an explicit nonnegative burnTurns counter'
   );
   error.code = 'STRATEGY_BURN_CLEANSE_STATE_INVALID';
@@ -2682,7 +2690,7 @@ function burnCleanseStatusFailure(reason, field) {
 function addBurn(target, turns) {
   assertRealCombatantTarget(target, 'Burn');
   if (!BURN_STATUS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
-    throw new TypeError('Burn duration must be explicitly supplied');
+    throw new BURN_STATUS_TYPE_ERROR_CONSTRUCTOR('Burn duration must be explicitly supplied');
   }
   const current = inspectBurnStatus(target);
   const nextTurns = current.turns > turns ? current.turns : turns;
@@ -2699,7 +2707,7 @@ function addBurn(target, turns) {
 }
 
 function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
-  if (!target || typeof target !== 'object') throw new TypeError('Burn damage-penalty cleanse requires a combatant');
+  if (!target || typeof target !== 'object') throw new BURN_STATUS_TYPE_ERROR_CONSTRUCTOR('Burn damage-penalty cleanse requires a combatant');
   const current = inspectBurnStatus(target, {
     failure: burnCleanseStatusFailure,
     writableFields: ['burnDamagePenaltyActive', 'burnActionPending']
