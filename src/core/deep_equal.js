@@ -55,6 +55,15 @@ const DEEP_EQUAL_SET = Set;
 const DEEP_EQUAL_SET_FOR_EACH = DEEP_EQUAL_SET.prototype.forEach;
 const DEEP_EQUAL_MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(DEEP_EQUAL_MAP.prototype, 'size').get;
 const DEEP_EQUAL_SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(DEEP_EQUAL_SET.prototype, 'size').get;
+const DEEP_EQUAL_SPECIAL_PROTOTYPES = [
+  Date.prototype,
+  RegExp.prototype,
+  DEEP_EQUAL_ARRAY_BUFFER.prototype,
+  DEEP_EQUAL_DATA_VIEW.prototype,
+  DEEP_EQUAL_TYPED_ARRAY_PROTOTYPE,
+  DEEP_EQUAL_MAP.prototype,
+  DEEP_EQUAL_SET.prototype
+];
 
 function getDeepEqualMapSize(value) {
   try {
@@ -154,6 +163,26 @@ function getDeepEqualTypedArrayInfo(value) {
   } catch (_brandError) {
     return null;
   }
+}
+
+function hasDeepEqualSpecialPrototype(value) {
+  let prototype;
+  try {
+    prototype = DEEP_EQUAL_OBJECT_GET_PROTOTYPE_OF(value);
+  } catch (_reflectionError) {
+    return true;
+  }
+  for (let depth = 0; prototype !== null && depth < 64; depth += 1) {
+    for (let specialIndex = 0; specialIndex < DEEP_EQUAL_SPECIAL_PROTOTYPES.length; specialIndex += 1) {
+      if (prototype === DEEP_EQUAL_SPECIAL_PROTOTYPES[specialIndex]) return true;
+    }
+    try {
+      prototype = DEEP_EQUAL_OBJECT_GET_PROTOTYPE_OF(prototype);
+    } catch (_reflectionError) {
+      return true;
+    }
+  }
+  return prototype !== null;
 }
 
 function equalDeepEqualViewBytes(leftInfo, rightInfo) {
@@ -318,6 +347,11 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
     }
     return true;
   }
+
+  // Do not reinterpret a Proxy or prototype impostor that claims one of the
+  // supported special-object prototypes as an ordinary empty record when its
+  // captured internal-slot brand check failed.
+  if (hasDeepEqualSpecialPrototype(left) || hasDeepEqualSpecialPrototype(right)) return false;
 
   const reflectedLeftKeys = DEEP_EQUAL_REFLECT_OWN_KEYS(left);
   const reflectedRightKeys = DEEP_EQUAL_REFLECT_OWN_KEYS(right);
