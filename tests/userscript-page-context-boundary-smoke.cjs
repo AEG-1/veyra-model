@@ -80,7 +80,24 @@ class Element {
 
 function exerciseInvalidStart({ label, href, code }) {
   const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
+  const globalListeners = [];
+  const documentListeners = [];
+  const addTrackedListener = (collection, name, callback) => {
+    collection.push({ name, callback });
+  };
+  const removeTrackedListener = (collection, name, callback) => {
+    for (let index = collection.length - 1; index >= 0; index -= 1) {
+      if (collection[index].name === name && collection[index].callback === callback) {
+        collection.splice(index, 1);
+      }
+    }
+  };
+  const documentRef = {
+    body,
+    createElement: tag => new Element(tag),
+    addEventListener: (name, callback) => addTrackedListener(documentListeners, name, callback),
+    removeEventListener: (name, callback) => removeTrackedListener(documentListeners, name, callback)
+  };
   const locationRef = { href };
   const fetchCalls = [];
   let nextTimer = 0;
@@ -92,6 +109,8 @@ function exerciseInvalidStart({ label, href, code }) {
     TextEncoder,
     AbortController,
     performance: { now: () => 1000 },
+    addEventListener: (name, callback) => addTrackedListener(globalListeners, name, callback),
+    removeEventListener: (name, callback) => removeTrackedListener(globalListeners, name, callback),
     fetch: async (url, options = {}) => {
       fetchCalls.push({ url: String(url), method: options.method || 'GET' });
       throw new Error('unexpected state request for rejected page context');
@@ -105,6 +124,11 @@ function exerciseInvalidStart({ label, href, code }) {
   vm.runInContext(bundle, context, { timeout: 30000 });
   assert.equal(body.children.length, 1, label + ': the userscript mounted one panel');
   const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(body.children.length, 1,
+    label + ': reinjection in the same page realm does not mount a duplicate panel');
+  assert.strictEqual(context.__VEYRA_SHADOW_CONTROLLER_R508__, installed,
+    label + ': the active installation marker remains authoritative until teardown');
   assert.ok(installed, label + ': the real userscript bootstrap installed its controller');
   assert.equal(installed.getStatus().shadowAvailable, true);
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
@@ -118,7 +142,11 @@ function exerciseInvalidStart({ label, href, code }) {
   const sideSelect = pinControls.children[1].children[0];
   const controls = panelHost.children[4];
   const startShadow = controls.children.find(button => button.textContent === 'Start shadow');
+  const removeFromPage = controls.children.find(button => button.textContent === 'Remove from this page');
   assert.ok(startShadow, label + ': explicit Start shadow control is present');
+  assert.ok(removeFromPage, label + ': page-scoped teardown is visible in the installed panel');
+  assert.equal(removeFromPage.disabled, false,
+    label + ': page-scoped teardown remains available when Start validation fails');
 
   accountInput.value = 'synthetic-account-123';
   sideSelect.value = 'ally';
@@ -141,8 +169,51 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.equal(JSON.stringify(status).includes('synthetic-account-123'), false,
     label + ': the account pin is not copied into diagnostics');
 
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0, label + ': the failed-start controller can be torn down');
+  assert.ok(globalListeners.length > 0,
+    label + ': global page/route lifecycle listeners are registered before removal');
+  assert.ok(documentListeners.length > 0,
+    label + ': document visibility listener is registered before removal');
+  const originalHasOwnProperty = vm.runInContext('Object.prototype.hasOwnProperty', context);
+  const originalArrayIterator = vm.runInContext('Array.prototype[Symbol.iterator]', context);
+  vm.runInContext(`
+    Object.prototype.hasOwnProperty = function () {
+      throw new Error('page replaced hasOwnProperty after install');
+    };
+    Array.prototype[Symbol.iterator] = function () {
+      throw new Error('page replaced Array.prototype iterator after install');
+    };
+  `, context);
+  removeFromPage.click();
+  assert.equal(body.children.length, 0,
+    label + ': hostile page intrinsics do not prevent panel/mount cleanup');
+  assert.equal(installed.destroy(), false,
+    label + ': global teardown remains idempotent after page removal');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    label + ': page removal releases the versioned install marker');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
+    label + ': page removal releases the stable install marker');
+  assert.equal(globalListeners.length, 0,
+    label + ': page removal unregisters every global lifecycle listener');
+  assert.equal(documentListeners.length, 0,
+    label + ': page removal unregisters the document visibility listener');
+
+  context.__VEYRA_TEST_ORIGINAL_HAS_OWN__ = originalHasOwnProperty;
+  context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__ = originalArrayIterator;
+  vm.runInContext(`
+    Object.prototype.hasOwnProperty = globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
+    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+    delete globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
+    delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+  `, context);
+
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(reinstalled, label + ': a fresh artifact injection can install after page removal');
+  assert.notStrictEqual(reinstalled, installed,
+    label + ': reinstall creates a new controller instance');
+  assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
+  assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly');
+  assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
 }
 
 const invalidContexts = [
