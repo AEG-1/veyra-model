@@ -1880,6 +1880,17 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       'typed-array views must keep their indexed element comparison');
     assert.equal(isDeepStrictEqual(leftTyped, unequalTyped), false,
       'unequal typed-array views must still be rejected after ArrayBuffer.isView is poisoned');
+
+    assert.equal(isDeepStrictEqual(new Proxy(new Date(7), {}), new Proxy(new Date(7), {})), false,
+      'Date proxies without internal slots must not be treated as matching empty Dates');
+    assert.equal(isDeepStrictEqual(new Proxy(/native/g, {}), new Proxy(/native/g, {})), false,
+      'RegExp proxies without internal slots must not be treated as matching empty regexps');
+    assert.equal(isDeepStrictEqual(new Proxy(makeBuffer(2, 3), {}), new Proxy(makeBuffer(2, 3), {})), false,
+      'ArrayBuffer proxies without internal slots must not be treated as matching empty buffers');
+    assert.equal(isDeepStrictEqual(new Proxy(makeDataView(2, 3), {}), new Proxy(makeDataView(2, 3), {})), false,
+      'DataView proxies without internal slots must not be treated as matching empty views');
+    assert.equal(isDeepStrictEqual(new Proxy(new Uint16Array([1, 2]), {}), new Proxy(new Uint16Array([1, 2]), {})), false,
+      'typed-array proxies without internal slots must not be treated as matching empty views');
   } catch (error) {
     failure = error;
   } finally {
