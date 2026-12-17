@@ -1064,7 +1064,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     return descriptor.value;
   };
-  for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
+  const oathshieldProcRows = Array.isArray(procConfig) ? procConfig : [];
+  for (let procIndex = 0; procIndex < oathshieldProcRows.length; procIndex += 1) {
+    const proc = oathshieldProcRows[procIndex];
     if (!proc || typeof proc !== 'object' || proc.effect !== 'stun') continue;
     const invalidStunFields = STATUS_PROC_INVALID_FIELDS.get(proc) || [];
     const durationDescriptor = Object.getOwnPropertyDescriptor(proc, 'duration');
@@ -1212,7 +1214,58 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     error.code = 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED';
     throw error;
   }
-  const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
+  // This attack path can run during same-realm userscript reinjection after
+  // page code has replaced Array.prototype[Symbol.iterator]. Keep roster
+  // construction and subsequent traversal indexed.
+  const allCombatants = [];
+  const appendUniqueCombatant = unit => {
+    for (let index = 0; index < allCombatants.length; index += 1) {
+      if (allCombatants[index] === unit) return;
+    }
+    allCombatants[allCombatants.length] = unit;
+  };
+  if (Array.isArray(combatants)) {
+    for (let combatantIndex = 0; combatantIndex < combatants.length; combatantIndex += 1) {
+      appendUniqueCombatant(combatants[combatantIndex]);
+    }
+    appendUniqueCombatant(attacker);
+    appendUniqueCombatant(defender);
+  } else {
+    allCombatants[0] = attacker;
+    allCombatants[1] = defender;
+  }
+  const countDistinctIndexed = values => {
+    const distinct = new Array(values.length);
+    let distinctCount = 0;
+    for (let valueIndex = 0; valueIndex < values.length; valueIndex += 1) {
+      const value = values[valueIndex];
+      let found = false;
+      for (let distinctIndex = 0; distinctIndex < distinctCount; distinctIndex += 1) {
+        if (distinct[distinctIndex] === value
+            || (distinct[distinctIndex] !== distinct[distinctIndex] && value !== value)) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) { distinct[distinctCount] = value; distinctCount += 1; }
+    }
+    return distinctCount;
+  };
+  const summarizeFiveBySide = roster => {
+    const counts = Object.create(null);
+    let size = 0;
+    for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+      const side = String(roster[rosterIndex]?.side);
+      if (!Object.prototype.hasOwnProperty.call(counts, side)) size += 1;
+      counts[side] = (counts[side] || 0) + 1;
+    }
+    const keys = Object.keys(counts);
+    let allFive = keys.length === 2;
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      if (counts[keys[keyIndex]] !== 5) allFive = false;
+    }
+    return { size, allFive };
+  };
   const hasMirrorAegisCounterOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'mirrorAegisCounter');
   const mirrorAegisCounterOutcome = hasMirrorAegisCounterOutcome
     ? riderOutcomes.mirrorAegisCounter : null;
@@ -1277,14 +1330,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const healIds = Array.isArray(healRows) ? healRows.map(row => String(row?.recipientId ?? '')) : [];
     const rosterShapeValid = Array.isArray(combatants) && allCombatants.length === combatants.length
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(allCombatants.map(unit => String(unit.id))).size === allCombatants.length
-      && new Set(allCombatants.map(unit => String(unit.side))).size === 2
+      && countDistinctIndexed(allCombatants.map(unit => String(unit.id))) === allCombatants.length
+      && countDistinctIndexed(allCombatants.map(unit => String(unit.side))) === 2
       && String(attackerRead.side) !== String(defender.side)
       && (allCombatants.length === 2
         || (allCombatants.length === 10
           && ['ally', 'enemy'].every(side => allCombatants.filter(unit => String(unit.side) === side).length === 5)));
     const healRowsValid = Array.isArray(healRows) && healRows.length <= 5
-      && new Set(healIds).size === healIds.length
+      && countDistinctIndexed(healIds) === healIds.length
       && healRows.every(row => row && typeof row === 'object' && !Array.isArray(row)
         && Object.keys(row).sort().join('|') === 'appliedAmount|recipientId'
         && typeof row.recipientId === 'string' && row.recipientId.trim().length > 0
@@ -1302,10 +1355,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const cleanseRecipients = typeof cleanse?.recipientId === 'string'
         ? allCombatants.filter(unit => String(unit.id) === cleanse.recipientId) : [];
       cleanseRecipient = cleanseRecipients.length === 1 ? cleanseRecipients[0] : null;
-      const sideCounts = new Map();
-      for (const unit of allCombatants) sideCounts.set(String(unit.side), (sideCounts.get(String(unit.side)) || 0) + 1);
-      const fullFiveRoster = allCombatants.length === 10 && sideCounts.size === 2
-        && [...sideCounts.values()].every(count => count === 5);
+      const sideSummary = summarizeFiveBySide(allCombatants);
+      const fullFiveRoster = allCombatants.length === 10 && sideSummary.size === 2
+        && sideSummary.allFive;
       cleanseValid = cleanseKeys.join('|') === 'effectName|recipientId'
         && typeof cleanse.recipientId === 'string' && !!cleanse.recipientId.trim()
         && ['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(cleanse.effectName)
@@ -1360,12 +1412,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const outcomeKeys = blessedRecoveryCleanse && typeof blessedRecoveryCleanse === 'object' && !Array.isArray(blessedRecoveryCleanse)
       ? Object.keys(blessedRecoveryCleanse).sort() : [];
     const rosterIds = allCombatants.map(unit => String(unit?.id));
-    const sideCounts = new Map();
-    for (const unit of allCombatants) sideCounts.set(String(unit?.side), (sideCounts.get(String(unit?.side)) || 0) + 1);
+    const sideSummary = summarizeFiveBySide(allCombatants);
     const fullFiveRoster = Array.isArray(combatants) && combatants.length === 10 && allCombatants.length === 10
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(rosterIds).size === 10 && sideCounts.size === 2
-      && [...sideCounts.values()].every(count => count === 5)
+      && countDistinctIndexed(rosterIds) === 10 && sideSummary.size === 2
+      && sideSummary.allFive
       && String(attackerRead.side) !== String(defender.side);
     const recipientId = blessedRecoveryCleanse?.recipientId;
     const recipients = typeof recipientId === 'string'
@@ -1400,15 +1451,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       ? heavenMercyOutcome.recipientHeals : [];
     const rosterShapeValid = Array.isArray(combatants) && allCombatants.length === combatants.length
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(allCombatants.map(unit => String(unit.id))).size === allCombatants.length
-      && new Set(allCombatants.map(unit => String(unit.side))).size === 2
+      && countDistinctIndexed(allCombatants.map(unit => String(unit.id))) === allCombatants.length
+      && countDistinctIndexed(allCombatants.map(unit => String(unit.side))) === 2
       && String(attackerRead.side) !== String(defender.side)
       && (allCombatants.length === 2
         || (allCombatants.length === 10
           && ['ally', 'enemy'].every(side => allCombatants.filter(unit => String(unit.side) === side).length === 5)));
     const recipientIds = recipientRows.map(row => String(row?.recipientId ?? ''));
     const recipientRowsValid = recipientRows.length <= 5
-      && new Set(recipientIds).size === recipientIds.length
+      && countDistinctIndexed(recipientIds) === recipientIds.length
       && recipientRows.every(row => row && typeof row === 'object' && !Array.isArray(row)
         && Object.keys(row).sort().join('|') === 'appliedAmount|recipientId'
         && typeof row.recipientId === 'string' && row.recipientId.trim().length > 0
@@ -1475,15 +1526,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const ids = allCombatants.map(unit => String(unit?.id));
     const exactSoloRoster = Array.isArray(combatants) && combatants.length === 2 && allCombatants.length === 2
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(ids).size === 2 && new Set(allCombatants.map(unit => String(unit?.side))).size === 2
+      && new Set(ids).size === 2 && countDistinctIndexed(allCombatants.map(unit => String(unit?.side))) === 2
       && String(attackerRead.side) !== String(defender.side);
     const rosterIds = Array.isArray(combatants) ? combatants.map(unit => String(unit?.id)) : [];
-    const sideCounts = new Map();
-    for (const unit of allCombatants) sideCounts.set(String(unit.side), (sideCounts.get(String(unit.side)) || 0) + 1);
+    const sideSummary = summarizeFiveBySide(allCombatants);
     const exactFiveRoster = Array.isArray(combatants) && combatants.length === 10 && allCombatants.length === 10
       && allCombatants.includes(attacker) && allCombatants.includes(defender)
-      && new Set(ids).size === 10 && new Set(rosterIds).size === 10
-      && sideCounts.size === 2 && [...sideCounts.values()].every(count => count === 5)
+      && countDistinctIndexed(ids) === 10 && countDistinctIndexed(rosterIds) === 10
+      && sideSummary.size === 2 && sideSummary.allFive
       && String(attackerRead.side) !== String(defender.side);
     const isSoloOutcome = keys.length === 1 && keys[0] === 'recipientId'
       && String(divineBarrierShield?.recipientId) === String(attackerRead.id);
@@ -1500,11 +1550,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     divineBarrierTeamOutcome = isTeamOutcome;
     if (divineBarrierTeamOutcome) {
       const recipientIds = divineBarrierShield.recipientIds.map(id => String(id));
-      if (recipientIds.some(id => !id || id === 'undefined') || new Set(recipientIds).size !== recipientIds.length) {
+      if (recipientIds.some(id => !id || id === 'undefined') || countDistinctIndexed(recipientIds) !== recipientIds.length) {
         const error = new Error('Divine Barrier recipientIds must be unique, nonempty combatant IDs');
         error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
       }
-      const byId = new Map(allCombatants.map(unit => [String(unit.id), unit]));
+      const byId = new Map();
+      for (let combatantIndex = 0; combatantIndex < allCombatants.length; combatantIndex += 1) {
+        const unit = allCombatants[combatantIndex];
+        byId.set(String(unit.id), unit);
+      }
       divineBarrierRecipients = recipientIds.map(id => byId.get(id));
       if (divineBarrierRecipients.some(unit => !unit || String(unit.side) !== String(attackerRead.side)
           || unit.alive !== true || !(unit.hp > 0) || !Number.isFinite(unit.hp))) {
@@ -1514,12 +1568,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     } else {
       divineBarrierRecipients = [attacker];
     }
-    for (const recipient of divineBarrierRecipients) assertDivineBarrierGrantReady(recipient);
+    for (let recipientIndex = 0; recipientIndex < divineBarrierRecipients.length; recipientIndex += 1) {
+      assertDivineBarrierGrantReady(divineBarrierRecipients[recipientIndex]);
+    }
     if (!Number.isFinite(attackerRead.hp) || !(attackerRead.hp > 0) || attackerRead.alive !== true) {
       const error = new Error('Divine Barrier caster must be alive with explicit HP');
       error.code = 'STRATEGY_DIVINE_BARRIER_OUTCOME_UNRESOLVED'; throw error;
     }
-    const recipientIds = new Set(divineBarrierRecipients.map(unit => String(unit.id)));
+    const recipientIds = new Set();
+    for (let recipientIndex = 0; recipientIndex < divineBarrierRecipients.length; recipientIndex += 1) {
+      recipientIds.add(String(divineBarrierRecipients[recipientIndex].id));
+    }
     divineBarrierRecipientIds = recipientIds;
     const mayAddCompetingShield = (procConfig || []).some(proc => proc
       && proc.effect === 'mana_shield' && proc.recipient === 'attacker'
@@ -1530,10 +1589,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.code = 'STRATEGY_DIVINE_BARRIER_SHIELD_OVERLAP_UNRESOLVED'; throw error;
     }
   }
-  for (const [outcomeName, outcome, skillRequired, expectedCode] of [
+  const shieldOutcomeSpecs = [
     ['radiantGuardShield', radiantGuardShield, 'Radiant Guard', 'STRATEGY_RADIANT_GUARD_SHIELD_OUTCOME_UNRESOLVED'],
     ['sacredOathShield', sacredOathShield, null, 'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED']
-  ]) {
+  ];
+  for (let outcomeIndex = 0; outcomeIndex < shieldOutcomeSpecs.length; outcomeIndex += 1) {
+    const spec = shieldOutcomeSpecs[outcomeIndex];
+    const outcomeName = spec[0];
+    const outcome = spec[1];
+    const skillRequired = spec[2];
+    const expectedCode = spec[3];
     if (outcome == null) continue;
     const keys = outcome && typeof outcome === 'object' && !Array.isArray(outcome)
       ? Object.keys(outcome).sort() : [];
@@ -1563,11 +1628,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     const recipientIds = aegisProtection.recipientIds.map(id => String(id));
     if (recipientIds.some(id => !id || id === 'undefined' || id === String(attackerRead.id))
-        || new Set(recipientIds).size !== recipientIds.length) {
+        || countDistinctIndexed(recipientIds) !== recipientIds.length) {
       const error = new Error('Aegis recipientIds must be unique, nonempty IDs and cannot include the protector');
       error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'; throw error;
     }
-    const rosterById = new Map(allCombatants.map(unit => [String(unit.id), unit]));
+    const rosterById = new Map();
+    for (let combatantIndex = 0; combatantIndex < allCombatants.length; combatantIndex += 1) {
+      const unit = allCombatants[combatantIndex];
+      rosterById.set(String(unit.id), unit);
+    }
     aegisRecipients = recipientIds.map(id => rosterById.get(id));
     if (aegisRecipients.some(unit => !unit || String(unit.side) !== String(attackerRead.side)
         || unit.alive !== true || !(Number(unit.hp) > 0))) {
@@ -1783,7 +1852,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // fork label and probability as the later proc consumer; no parent-stream
   // draw is added, and the exact cached result is reused below.
   const stunProcTriggerOutcomes = new Map();
-  for (const proc of procConfig) {
+  for (let procIndex = 0; procIndex < procConfig.length; procIndex += 1) {
+    const proc = procConfig[procIndex];
     if (!stunProcInputs.has(proc) || stunProcTriggerOutcomes.has(proc)) continue;
     stunProcTriggerOutcomes.set(proc,
       trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name));
@@ -2058,7 +2128,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const previewCombatants = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
     : cloneCombatantSnapshot(allCombatants);
-  const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
+  const previewIndexById = new Map();
+  for (let previewIndex = 0; previewIndex < previewCombatants.length; previewIndex += 1) {
+    previewIndexById.set(String(previewCombatants[previewIndex].id), previewIndex);
+  }
   const replacePreviewUnit = (unit, replacement) => {
     const index = previewIndexById.get(String(unit.id));
     if (index !== undefined) previewCombatants[index] = replacement;
@@ -2068,7 +2141,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (incomingAegis?.protector && previewProtector) {
     replacePreviewUnit(incomingAegis.protector, previewProtector);
   }
-  const previewById = new Map(previewCombatants.map(unit => [String(unit.id), unit]));
+  const previewById = new Map();
+  for (let previewIndex = 0; previewIndex < previewCombatants.length; previewIndex += 1) {
+    const unit = previewCombatants[previewIndex];
+    previewById.set(String(unit.id), unit);
+  }
   if (riders.hpCostRate && previewAttackerAfterExchange.maxHP > 0) {
     const beforeCost = Number(previewAttackerAfterExchange.hp || 0);
     const afterCost = Math.max(1, beforeCost
@@ -2188,7 +2265,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const recipient = previewById.get(String(cleanse.recipientId));
       applyBlessedRecoveryCleanseOutcome(previewAttackerAfterExchange, recipient, cleanse.effectName);
     }
-    for (const row of blessedRecoveryOutcome.recipientHeals) {
+    for (let healIndex = 0; healIndex < blessedRecoveryOutcome.recipientHeals.length; healIndex += 1) {
+      const row = blessedRecoveryOutcome.recipientHeals[healIndex];
       const recipient = previewById.get(String(row.recipientId));
       if (recipient === defender) applyLoggedHeal(previewDefender, {
         healed: row.appliedAmount,
@@ -2310,9 +2388,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       effectiveStunOathshieldProcs.add(proc);
     }
   }
+  let hasCompetingEffectiveOathshieldRecipient = false;
+  effectiveStunOathshieldProcs.forEach(proc => {
+    if (divineBarrierRecipientIds
+        && divineBarrierRecipientIds.has(stunProcInputs.get(proc)?.recipientId)) {
+      hasCompetingEffectiveOathshieldRecipient = true;
+    }
+  });
   if (divineBarrierRecipientIds && !divineBarrierTeamOutcome
-      && [...effectiveStunOathshieldProcs].some(proc =>
-        divineBarrierRecipientIds.has(stunProcInputs.get(proc)?.recipientId))) {
+      && hasCompetingEffectiveOathshieldRecipient) {
     const error = new Error('Divine Barrier cannot be combined with a same-exchange proc inventory that could alter a named recipient or its shield state');
     error.code = 'STRATEGY_DIVINE_BARRIER_SHIELD_OVERLAP_UNRESOLVED';
     throw error;
@@ -2446,7 +2530,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       healed: heavenMercyOutcome.casterHealApplied,
       source: 'Heaven Mercy caster heal preflight'
     });
-    for (const row of heavenMercyOutcome.recipientHeals) {
+    for (let healIndex = 0; healIndex < heavenMercyOutcome.recipientHeals.length; healIndex += 1) {
+      const row = heavenMercyOutcome.recipientHeals[healIndex];
       applyLoggedHeal(previewById.get(String(row.recipientId)), {
         healed: row.appliedAmount,
         source: 'Heaven Mercy team heal preflight'
@@ -2576,7 +2661,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const applied = applyBlessedRecoveryCleanseOutcome(attacker, recipient, cleanse.effectName);
       riderEvents.push({ ...applied, effect: 'blessed_recovery_cleanse', timing: 'post_exchange' });
     }
-    for (const row of blessedRecoveryOutcome.recipientHeals) {
+    for (let healIndex = 0; healIndex < blessedRecoveryOutcome.recipientHeals.length; healIndex += 1) {
+      const row = blessedRecoveryOutcome.recipientHeals[healIndex];
       const recipient = allCombatants.find(unit => String(unit.id) === String(row.recipientId));
       const applied = applyLoggedHeal(recipient, {
         healed: row.appliedAmount,
@@ -2681,11 +2767,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   if (splashRateDescriptor && !evaded && targetCritDamage > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
-    riderEvents.push(...fireballSplash(targetCritDamage, secondary, configuredSplashRate));
+    const splashEvents = fireballSplash(targetCritDamage, secondary, configuredSplashRate);
+    for (let eventIndex = 0; eventIndex < splashEvents.length; eventIndex += 1) {
+      riderEvents[riderEvents.length] = splashEvents[eventIndex];
+    }
   }
   if (riders.splashSkillDamageMultiplier && !evaded && damage.stages.afterSkill > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
-    for (const u of secondary) {
+    for (let secondaryIndex = 0; secondaryIndex < secondary.length; secondaryIndex += 1) {
+      const u = secondary[secondaryIndex];
       // Capture rule: stun alone is not an Astral splash debuff. Count explicit
       // debuff state, poison/bleed/burn, vulnerability and negative live modifiers.
       const liveMods = u.effects || [];
@@ -2706,10 +2796,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
   }
   if (riders.poisonAllEnemiesTurns) {
-    for (const u of allCombatants.filter(x => x.side !== attacker.side && x.alive)) { addPoison(u, riders.poisonAllEnemiesTurns); riderEvents.push({ effect: 'poison_bloom', targetId: u.id, turns: u.poisonTurns }); }
+    const poisonTargets = allCombatants.filter(x => x.side !== attacker.side && x.alive);
+    for (let targetIndex = 0; targetIndex < poisonTargets.length; targetIndex += 1) {
+      const u = poisonTargets[targetIndex];
+      addPoison(u, riders.poisonAllEnemiesTurns);
+      riderEvents.push({ effect: 'poison_bloom', targetId: u.id, turns: u.poisonTurns });
+    }
   }
   if (riders.rainRate) {
-    for (const u of allCombatants.filter(x => x.side !== attacker.side && x.alive)) {
+    const rainTargets = allCombatants.filter(x => x.side !== attacker.side && x.alive);
+    for (let targetIndex = 0; targetIndex < rainTargets.length; targetIndex += 1) {
+      const u = rainTargets[targetIndex];
       const rain = addRain(attacker, u, damage.stages.preCritTarget * riders.rainRate, { turns: riders.rainOwnerTurns || 2,
         poisonedMultiplier: riders.poisonedTargetRainMultiplier || 1.5, applyImmediately: true });
       riderEvents.push({ effect: 'black_sky_rain', targetId: u.id, ...rain });
@@ -2728,9 +2825,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (aegisProtectionBatchPlan && attacker.alive === true) {
     // advanceApplierAction() consumes the protector's prior Aegis link first.
     // Rebuild from that post-clock state, retaining the early destination check.
-    riderEvents.push(...aegisProtectionBatchPlan.reprepare().commit());
+    const aegisEvents = aegisProtectionBatchPlan.reprepare().commit();
+    for (let eventIndex = 0; eventIndex < aegisEvents.length; eventIndex += 1) {
+      riderEvents[riderEvents.length] = aegisEvents[eventIndex];
+    }
   }
-  for (const u of allCombatants) if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
+  for (let combatantIndex = 0; combatantIndex < allCombatants.length; combatantIndex += 1) {
+    const u = allCombatants[combatantIndex];
+    if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
+  }
   const applyNextActionEffect = (unit, key, multiplier, turns, source = sk.name) => applyTimedModifier(unit, key, multiplier, turns, source, attacker.id);
   switch (sk.name) {
     case 'Taunt': {
@@ -2792,7 +2895,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         if (divineBarrierTeamOutcome) {
           const applied = applyDivineBarrierShieldToRecipients(divineBarrierRecipients, targetEvent.dealt,
             { applier: attacker, minimumOne: true, zeroDamageBlocked: divineBarrierZeroDamageBlocked });
-          for (const grant of applied.recipients) riderEvents.push({
+          for (let grantIndex = 0; grantIndex < applied.recipients.length; grantIndex += 1) {
+            const grant = applied.recipients[grantIndex];
+            riderEvents.push({
             effect: 'divine_barrier_shield_grant', recipientId: grant.recipientId,
             applierId: attacker.id, amount: applied.shieldAdded, rate: applied.rate,
             base: targetEvent.dealt, minimumOne: true,
@@ -2818,7 +2923,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       source: 'Heaven Mercy caster heal'
     });
     riderEvents.push({ effect: 'heaven_mercy_caster_heal', recipientId: String(attacker.id), ...casterHeal });
-    for (const row of heavenMercyOutcome.recipientHeals) {
+    for (let healIndex = 0; healIndex < heavenMercyOutcome.recipientHeals.length; healIndex += 1) {
+      const row = heavenMercyOutcome.recipientHeals[healIndex];
       const recipient = allCombatants.find(unit => String(unit.id) === String(row.recipientId));
       const teamHeal = applyLoggedHeal(recipient, {
         healed: row.appliedAmount,
@@ -2839,7 +2945,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Only caller-supplied, observed unit-specific proc parameters are sampled.
   // Unregistered effects are not given a default chance.
   const procs = [];
-  for (const proc of procConfig) {
+  for (let procIndex = 0; procIndex < procConfig.length; procIndex += 1) {
+    const proc = procConfig[procIndex];
     const nonSampledReason = Object.prototype.hasOwnProperty.call(NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS, proc.effect)
       ? NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS[proc.effect] : null;
     // Only effects with a maintained trigger/consumer contract may sample.
