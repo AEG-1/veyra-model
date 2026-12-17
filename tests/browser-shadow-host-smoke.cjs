@@ -169,7 +169,163 @@ async function testTransportEndpointOverrideBoundary() {
   assert.match(source, /redirect: 'error'/);
 }
 
+async function testHostCapturesPageIntrinsicsBeforeInstall() {
+  const pageURLCtor = globalThis.URL;
+  const pageURLSearchParamsCtor = globalThis.URLSearchParams;
+  const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
+  const requestUrl = new pageURLCtor('pvp_battle_state.php', pageHref);
+  requestUrl.searchParams.set('match_id', '7001');
+  requestUrl.searchParams.set('since_log_id', '12');
+  requestUrl.searchParams.set('fresh', '1');
+  const stateRequestHref = requestUrl.href;
+
+  // Build a context whose required match identity is inherited. The host
+  // must reject it using its captured descriptor/prototype operations.
+  const inheritedContext = Object.create({ matchId: 7001 });
+  Object.defineProperties(inheritedContext, {
+    pageUserId: { value: 'u-1', enumerable: true },
+    myBattleSide: { value: 'ally', enumerable: true }
+  });
+
+  const restoreGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const restoreDefineProperty = Object.defineProperty;
+  const targets = [
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object, 'getPrototypeOf'],
+    [Object, 'defineProperty'],
+    [Object, 'create'],
+    [Object, 'freeze'],
+    [Object, 'assign'],
+    [Object, 'fromEntries'],
+    [Object, 'values'],
+    [Object.prototype, 'hasOwnProperty'],
+    [Reflect, 'apply'],
+    [Reflect, 'ownKeys'],
+    [Array, 'isArray'],
+    [Array.prototype, 'slice'],
+    [Array.prototype, 'map'],
+    [Array.prototype, 'filter'],
+    [Array.prototype, 'some'],
+    [Array.prototype, 'includes'],
+    [Array.prototype, Symbol.iterator],
+    [Set.prototype, 'has'],
+    [Set.prototype, 'add'],
+    [Set.prototype, 'delete'],
+    [WeakMap.prototype, 'get'],
+    [WeakMap.prototype, 'set'],
+    [WeakSet.prototype, 'has'],
+    [WeakSet.prototype, 'add'],
+    [Number, 'isSafeInteger'],
+    [Number, 'isInteger'],
+    [Number, 'isFinite'],
+    [String.prototype, 'trim'],
+    [String.prototype, 'toUpperCase'],
+    [RegExp.prototype, 'test'],
+    [Math, 'max'],
+    [Math, 'min'],
+    [Math, 'round'],
+    [Promise, 'resolve'],
+    [Date, 'now'],
+    [pageURLCtor.prototype, 'href'],
+    [pageURLCtor.prototype, 'protocol'],
+    [pageURLCtor.prototype, 'username'],
+    [pageURLCtor.prototype, 'password'],
+    [pageURLCtor.prototype, 'hash'],
+    [pageURLCtor.prototype, 'pathname'],
+    [pageURLCtor.prototype, 'origin'],
+    [pageURLCtor.prototype, 'search'],
+    [pageURLCtor.prototype, 'searchParams'],
+    [pageURLSearchParamsCtor.prototype, 'getAll'],
+    [pageURLSearchParamsCtor.prototype, 'forEach']
+  ];
+  const saved = [];
+  let poisonCalls = 0;
+  let fetchCalls = 0;
+  let fetchUrl = null;
+  let fetchMethod = null;
+  let response = null;
+  let hostStartResult = null;
+  let hostStatus = null;
+  const poison = function pagePoisonedIntrinsic() {
+    poisonCalls += 1;
+    throw new Error('page-mutated intrinsic was consulted after module load');
+  };
+  try {
+    for (let index = 0; index < targets.length; index += 1) {
+      const target = targets[index][0];
+      const key = targets[index][1];
+      const descriptor = restoreGetOwnPropertyDescriptor(target, key);
+      saved[index] = descriptor;
+      restoreDefineProperty(target, key, typeof descriptor.get === 'function' || typeof descriptor.set === 'function'
+        ? { configurable: descriptor.configurable, enumerable: descriptor.enumerable, writable: true, value: poison }
+        : { ...descriptor, value: poison });
+    }
+
+    const guardedFetch = createSameOriginStateFetch({
+      pageHref,
+      matchId: 7001,
+      URLCtor: pageURLCtor,
+      fetchImpl: async (url, options) => {
+        fetchCalls += 1;
+        fetchUrl = url;
+        fetchMethod = options.method;
+        return {
+          ok: true,
+          status: 200,
+          redirected: false,
+          type: 'basic',
+          url,
+          json: async () => battlePayload()
+        };
+      }
+    });
+    response = await guardedFetch(stateRequestHref, { method: 'GET' });
+
+    const noOpEngineApi = {
+      createGameClientActionTransport() { throw new Error('inherited context must reject before transport construction'); },
+      createGameClientAutoPlayer() { throw new Error('inherited context must reject before auto-player construction'); },
+      createCurrentViewerNativeLegalActionProvider() { return () => []; },
+      productionSubmissionStatus: {
+        enabled: false,
+        code: 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'
+      },
+      production: { submissionEnabled: false, modelAccepted: false }
+    };
+    const host = createVeyraBrowserShadowHost({
+      engineApi: noOpEngineApi,
+      locationRef: { href: pageHref },
+      URLCtor: pageURLCtor,
+      URLSearchParamsCtor: pageURLSearchParamsCtor,
+      getStartContext: () => inheritedContext,
+      fetchImpl: async () => { throw new Error('rejected context cannot fetch'); },
+      setTimeoutImpl: () => 1,
+      clearTimeoutImpl: () => {},
+      nowImpl: () => 1000,
+      onError: () => {}
+    });
+    hostStartResult = host.startShadow();
+    hostStatus = host.getStatus();
+  } finally {
+    for (let index = 0; index < targets.length; index += 1) {
+      restoreDefineProperty(targets[index][0], targets[index][1], saved[index]);
+    }
+  }
+  assert.equal(poisonCalls, 0,
+    'host page/match validation and diagnostics do not dispatch any page-mutated intrinsic after module initialization');
+  assert.equal(response?.ok, true);
+  assert.equal(fetchCalls, 1,
+    'captured URL and query operations preserve one valid same-origin GET');
+  assert.equal(fetchUrl, stateRequestHref);
+  assert.equal(fetchMethod, 'GET');
+  assert.equal(hostStartResult, false,
+    'captured descriptor/prototype operations reject inherited match identity without throwing');
+  assert.equal(hostStatus?.lastError?.code, 'VEYRA_BROWSER_MATCH_ID_INVALID');
+  assert.equal(hostStatus?.requestSent, false,
+    'inherited match identity rejection does not dispatch an action or state read');
+}
+
 async function main() {
+  await testHostCapturesPageIntrinsicsBeforeInstall();
   await testTransportEndpointOverrideBoundary();
   const fetchRequests = [];
   const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
@@ -2202,18 +2358,27 @@ async function main() {
 
   // The same page binding is checked after an asynchronous page adapter as
   // well; an adapter result cannot be applied to the newly displayed match.
-  const navigationProviderStarted = deferred();
   const navigationProviderResult = deferred();
   const navigationProviderLocation = { href: pageHref };
   const navigationProviderErrors = [];
-  let navigationProviderReads = 0;
   let navigationInputProviderCalls = 0;
   let navigationProviderLegalEvaluations = 0;
-  const navigationProviderEngineApi = Object.assign({}, engineApi, {
-    createCurrentViewerNativeLegalActionProvider() {
-      return () => {
-        navigationProviderLegalEvaluations += 1;
-        return [];
+  let pendingNavigationProvider = null;
+  const navigationProviderEngineApi = Object.create(engineApi);
+  Object.defineProperty(navigationProviderEngineApi, 'createGameClientAutoPlayer', {
+    value(options) {
+      return {
+        start() {
+          pendingNavigationProvider = options.engineInputProvider({
+            payload: battlePayload(),
+            pageUserId: 'u-1',
+            myBattleSide: 'ally'
+          });
+          return true;
+        },
+        stop() { return true; },
+        tickNow() { return false; },
+        getStatus() { return { running: true, inFlight: false }; }
       };
     }
   });
@@ -2222,18 +2387,11 @@ async function main() {
     locationRef: navigationProviderLocation,
     URLCtor: URL,
     URLSearchParamsCtor: URLSearchParams,
-    fetchImpl: async (url, options) => {
-      navigationProviderReads += 1;
-      return {
-        ok: true, status: 200, redirected: false, type: 'basic', url,
-        json: async () => battlePayload()
-      };
-    },
+    fetchImpl: async () => { throw new Error('the promise continuation fixture does not poll'); },
     getStartContext: () => ({
       matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
       engineInputProvider: () => {
         navigationInputProviderCalls += 1;
-        navigationProviderStarted.resolve();
         return navigationProviderResult.promise;
       }
     }),
@@ -2241,13 +2399,33 @@ async function main() {
     clearTimeoutImpl: clearTimer,
     onError: error => navigationProviderErrors.push(error)
   });
-  assert.equal(navigationProviderHost.startShadow(), true);
-  await navigationProviderStarted.promise;
+  const originalPromiseThen = Object.getOwnPropertyDescriptor(Promise.prototype, 'then');
+  let poisonedPromiseThenCalls = 0;
+  Object.defineProperty(Promise.prototype, 'then', {
+    ...originalPromiseThen,
+    value() {
+      poisonedPromiseThenCalls += 1;
+      throw new Error('page-mutated Promise.prototype.then was consulted after host initialization');
+    }
+  });
+  try {
+    assert.equal(navigationProviderHost.startShadow(), true);
+    assert.equal(navigationInputProviderCalls, 1,
+      'the fake auto-player synchronously enters the host Engine-input promise boundary');
+    assert.ok(pendingNavigationProvider && typeof pendingNavigationProvider === 'object',
+      'the host returns its own continuation promise');
+  } finally {
+    Object.defineProperty(Promise.prototype, 'then', originalPromiseThen);
+  }
+  assert.equal(poisonedPromiseThenCalls, 0,
+    'the host attaches the Engine-input continuation through its captured Promise.prototype.then');
   navigationProviderLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
   navigationProviderResult.resolve({ roster: [] });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(navigationProviderReads, 1, 'no further polling survives page navigation');
-  assert.equal(navigationInputProviderCalls, 1);
+  await assert.rejects(
+    () => pendingNavigationProvider,
+    error => error?.code === 'VEYRA_BROWSER_RUN_STOPPED',
+    'a resolved stale adapter result is rejected after the page/match binding changes'
+  );
   assert.equal(navigationProviderLegalEvaluations, 0,
     'the resolved stale adapter result cannot advance to legal-action evaluation');
   assert.equal(navigationProviderHost.getStatus().shadowRunning, false);
@@ -2432,6 +2610,24 @@ async function main() {
         });
       }
     });
+    // Drive the decorated transport directly so this contract isolates the
+    // host's terminal-result publication from the poller's normal post-read
+    // lifecycle (which correctly aborts its decision path after session Stop).
+    Object.defineProperty(terminalEngineApi, 'createGameClientAutoPlayer', {
+      value(options) {
+        return {
+          start() {
+            options.transport.readBattleState(7001, 12).catch(error => {
+              terminalErrors.push({ error, phase: 'terminal_transport_read' });
+            });
+            return true;
+          },
+          stop() { return true; },
+          tickNow() { return false; },
+          getStatus() { return { running: true, inFlight: false }; }
+        };
+      }
+    });
     const terminalMatchmakingApi = {
       createUnattendedMatchmakingController() {
         return {
@@ -2510,8 +2706,10 @@ async function main() {
       'the terminal payload is not sent through turn reconciliation');
     assert.equal(engineInputCalls, 0,
       'the terminal payload is not sent through Engine input construction');
-    assert.equal(terminalErrors.length, 0);
-    assert.equal(terminalResults.length, 1);
+    assert.equal(terminalErrors.length, 0,
+      'terminal stop must not report expected cancellation errors');
+    assert.equal(terminalResults.length, 1,
+      'terminal result callback must publish exactly once');
     assert.equal(terminalResults[0].status, 'not_ready');
     assert.deepEqual(terminalResults[0].eligibilityReasons, ['match_ended']);
     assert.deepEqual(terminalResults[0].terminalOutcome, {
