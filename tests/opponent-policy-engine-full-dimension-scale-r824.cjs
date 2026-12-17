@@ -307,6 +307,57 @@ function percentile(values, fraction) {
   return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)];
 }
 
+// Horizon settings are part of the receipt/configuration identity, but a cap
+// above a branch's natural terminal ply count must not change its simulated
+// result. Exclude only the configured horizon and top-level rollout digest;
+// retain the exact world, candidate, trajectory, terminal and continuation data.
+function terminalSemanticsSha256(cells) {
+  return Runner.hashJson(cells.map(cell => ({
+    worldId: cell.worldId,
+    worldStateSha256: cell.worldStateSha256,
+    knownnessSha256: cell.knownnessSha256,
+    evidenceClass: cell.evidenceClass,
+    evidenceRef: cell.evidenceRef,
+    evidenceSha256: cell.evidenceSha256,
+    decisionCursor: cell.decisionCursor,
+    opponentPolicyIdentity: cell.opponentPolicyIdentity,
+    simulatorIdentity: cell.simulatorIdentity,
+    utilityEvaluatorIdentity: cell.utilityEvaluatorIdentity,
+    rootCandidateSetBindingSha256: cell.rootCandidateSetBindingSha256 ?? null,
+    rootCandidateSetSha256: cell.rootCandidateSetSha256 ?? null,
+    rootCandidateCount: cell.rootCandidateCount ?? null,
+    candidateOutcomes: cell.candidateOutcomes.map(row => ({
+      candidateHandle: row.candidateHandle,
+      utility: row.utility,
+      complete: row.complete,
+      completedPlies: row.completedPlies,
+      terminal: row.terminal,
+      finalStateSha256: row.finalStateSha256,
+      trajectorySha256: row.trajectorySha256,
+      terminalOutcome: row.terminalOutcome,
+      candidateExecutionKey: row.candidateExecutionKey ?? null,
+      candidateContractIdentity: row.candidateContractIdentity ?? null,
+      candidateOrigin: row.candidateOrigin ?? null,
+      candidateDerivedFromHypothesis: row.candidateDerivedFromHypothesis ?? null,
+      candidateSetBindingSha256: row.candidateSetBindingSha256 ?? null,
+      hypothesisEvidenceClasses: row.hypothesisEvidenceClasses ?? null,
+      continuationReceiptStatus: row.continuationReceiptStatus,
+      continuationReceipt: row.continuationReceipt ? {
+        rootDecisionPointIdentity: row.continuationReceipt.rootDecisionPointIdentity,
+        rootCandidateSetIdentity: row.continuationReceipt.rootCandidateSetIdentity,
+        rootCandidate: row.continuationReceipt.rootCandidate,
+        sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
+        opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
+        simulatorIdentity: row.continuationReceipt.simulatorIdentity,
+        trajectorySha256: row.continuationReceipt.trajectorySha256,
+        terminalStateSha256: row.continuationReceipt.terminalStateSha256,
+        terminalOutcome: row.continuationReceipt.terminalOutcome,
+        continuation: row.continuationReceipt.continuation
+      } : null
+    }))
+  })));
+}
+
 function runWorkload({
   label,
   selectedWorlds,
@@ -477,6 +528,7 @@ function runWorkload({
   const totalCpuSystemMs = pageStats.reduce((total, row) => total + row.cpuSystemMs, 0);
   const maxPerPageRssDeltaBytes = Math.max(...pageStats.map(row => row.rssDeltaBytes));
   const totalBranchBudgetUsed = pageStats.reduce((total, row) => total + row.branchBudgetUsed, 0);
+  const semanticOutcomeSha256 = terminalSemanticsSha256(allCells);
   assert.ok(cellDurations.every(value => Number.isFinite(value) && value >= 0));
   assert.ok(Number.isFinite(elapsedMs) && elapsedMs > 0);
   assert.equal(totalBranchBudgetUsed, expectedCandidateOutcomes,
@@ -498,6 +550,7 @@ function runWorkload({
       powerSlashHypothesis: 6
     },
     candidateOutcomeCount,
+    terminalSemanticsSha256: semanticOutcomeSha256,
     completedPlies: {
       min: Math.min(...completedPlies),
       p50: percentile(completedPlies, 0.50),
@@ -638,6 +691,8 @@ assert.equal(typicalFullHorizon.rolloutHorizonPlies, 32);
 assert.equal(typicalFullHorizon.expectedCellCount, typical.expectedCellCount);
 assert.equal(typicalFullHorizon.completedCellCount, typical.completedCellCount);
 assert.equal(typicalFullHorizon.candidateOutcomeCount, typical.candidateOutcomeCount);
+assert.equal(typicalFullHorizon.terminalSemanticsSha256, typical.terminalSemanticsSha256,
+  'raising the cap from 16 to 32 plies must not alter completed branches that terminalize by ply 8');
 assert.equal(typicalFullHorizon.issuedContinuationReceiptCount, typical.issuedContinuationReceiptCount);
 
 const stress = runWorkload({
