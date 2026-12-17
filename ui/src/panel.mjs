@@ -71,6 +71,11 @@ export function mountVeyraStatusPanel({
   decisionPreview.append(decisionPreviewTitle, decisionPreviewText, decisionPreviewNote);
   pinControls.append(accountLabel, sideLabel, readOnlyNote, decisionPreview);
 
+  // A candidate's rank is local to one mechanics world's ranking. The
+  // current-viewer provider caps each world's actions at 10,000; the union
+  // across worlds can be larger, but it does not expand an individual rank.
+  const MAX_DISPLAY_CANDIDATE_RANK = 10000;
+
   function ownDataValue(record, key) {
     if (!record || typeof record !== 'object') return undefined;
     try {
@@ -139,8 +144,8 @@ export function mountVeyraStatusPanel({
       return result;
     }
     const rankRange = ownDataValue(row, 'rankRange');
-    const best = boundedDisplayInteger(ownDataValue(rankRange, 'best'), 1, 512);
-    const worst = boundedDisplayInteger(ownDataValue(rankRange, 'worst'), 1, 512);
+    const best = boundedDisplayInteger(ownDataValue(rankRange, 'best'), 1, MAX_DISPLAY_CANDIDATE_RANK);
+    const worst = boundedDisplayInteger(ownDataValue(rankRange, 'worst'), 1, MAX_DISPLAY_CANDIDATE_RANK);
     result.rankRange = best !== null && worst !== null && best <= worst
       ? { best, worst } : null;
     const scoreRange = ownDataValue(row, 'scoreRange');
@@ -426,8 +431,8 @@ export function mountVeyraStatusPanel({
               }
 
               const rankRange = ownDataValue(row, 'rankRange');
-              const bestRank = boundedDisplayInteger(ownDataValue(rankRange, 'best'), 1, 512);
-              const worstRank = boundedDisplayInteger(ownDataValue(rankRange, 'worst'), 1, 512);
+              const bestRank = boundedDisplayInteger(ownDataValue(rankRange, 'best'), 1, MAX_DISPLAY_CANDIDATE_RANK);
+              const worstRank = boundedDisplayInteger(ownDataValue(rankRange, 'worst'), 1, MAX_DISPLAY_CANDIDATE_RANK);
               const rankLabel = bestRank !== null && worstRank !== null && bestRank <= worstRank
                 ? 'rank ' + String(bestRank) + '–' + String(worstRank)
                 : 'rank range unavailable';
