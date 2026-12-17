@@ -503,7 +503,7 @@ function compose(enginePolicy, gameManagedPolicy) {
   const FIXTURE_EVIDENCE =
     'TEST-ONLY synthetic R824 R377 hybrid response fixture; not R509 source coverage or observed opponent policy';
   const scenario = (scenarioId, responseAttackCore) => {
-    const fighter = ({ id, side, position, hp, attackCore, defenseCore }) => {
+    const fighter = ({ id, side, position, hp, attackCore, defenseCore, chaosMarks = 0 }) => {
       const unit = r824Api.effects.makeCombatant({
         id,
         side,
@@ -535,6 +535,7 @@ function compose(enginePolicy, gameManagedPolicy) {
         petDefenseContribution: 0,
         petDefenseRaw: 0
       });
+      unit.chaosMarks = chaosMarks;
       unit.position = position;
       return unit;
     };
@@ -557,7 +558,10 @@ function compose(enginePolicy, gameManagedPolicy) {
           // Both first-cycle responses are at most 42k base attack each.
           // 200k preserves the complete first response cycle while allowing
           // the slower all-game-managed control to terminalize inside 32 plies.
+          // One mark below threshold: the first controlled attack reaches nine,
+          // and the next natural owner-start exercises the forwarded providers.
           hp: 200000,
+          chaosMarks: 8,
           attackCore: 12000,
           defenseCore: 1000
         }),
