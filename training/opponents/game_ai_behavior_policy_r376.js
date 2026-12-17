@@ -1314,6 +1314,12 @@ function createGameAiBehaviorPolicy(options = {}) {
       && typeof configuration.poisonedTargetSynergyPreference !== 'boolean') {
     throw new TypeError('configuration.poisonedTargetSynergyPreference must be boolean when supplied');
   }
+  const poisonedTargetSynergyEnabled = configuration.poisonedTargetSynergyPreference === true;
+  const isR384PoisonSynergyVersion = version === R384_POISON_SYNERGY_POLICY_VERSION;
+  if (poisonedTargetSynergyEnabled !== isR384PoisonSynergyVersion) {
+    r384ConfigurationError('R384_POLICY_VERSION_MISMATCH',
+      'the poisoned-target synergy preference requires the exact R384 policy version and cannot be disabled under that version');
+  }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
     throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
