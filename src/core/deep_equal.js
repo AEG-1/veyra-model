@@ -10,6 +10,7 @@ const DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const DEEP_EQUAL_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const DEEP_EQUAL_REFLECT_APPLY = Reflect.apply;
 const DEEP_EQUAL_PROPERTY_IS_ENUMERABLE = Object.prototype.propertyIsEnumerable;
+const DEEP_EQUAL_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 
 const DEEP_EQUAL_DATE_GET_TIME = Date.prototype.getTime;
 const DEEP_EQUAL_REGEXP_SOURCE_GETTER =
@@ -88,7 +89,9 @@ function getDeepEqualRegExpInfo(value) {
   }
   let flags = '';
   for (let index = 0; index < DEEP_EQUAL_REGEXP_FLAG_ACCESSORS.length; index += 1) {
-    const [flag, getter] = DEEP_EQUAL_REGEXP_FLAG_ACCESSORS[index];
+    const accessor = DEEP_EQUAL_REGEXP_FLAG_ACCESSORS[index];
+    const flag = accessor[0];
+    const getter = accessor[1];
     if (!getter) continue;
     let enabled;
     try {
@@ -105,7 +108,7 @@ function getDeepEqualRegExpInfo(value) {
     return null;
   }
   if (!lastIndexDescriptor || !DEEP_EQUAL_REFLECT_APPLY(
-    Object.prototype.hasOwnProperty, lastIndexDescriptor, ['value']
+    DEEP_EQUAL_HAS_OWN_PROPERTY, lastIndexDescriptor, ['value']
   )) {
     return null;
   }
