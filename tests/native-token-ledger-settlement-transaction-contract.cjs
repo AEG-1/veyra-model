@@ -2104,16 +2104,32 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   };
   const before = structuredClone(roster);
   const originalTarget = roster[1];
-  const originalIterator = Array.prototype[Symbol.iterator];
+  const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  const originalObjectKeys = Object.getOwnPropertyDescriptor(Object, 'keys');
   let ownKeysCalls = 0;
+  let objectKeysCalls = 0;
   let resolverCalls = 0;
   let failure = null;
   roster[1] = new Proxy(originalTarget, {
     ownKeys(target) {
       ownKeysCalls += 1;
-      Array.prototype[Symbol.iterator] = function () {
-        throw new Error('poisoned Array iterator during unequal Native deep comparison');
-      };
+      Object.defineProperty(Array.prototype, Symbol.iterator, {
+        configurable: true,
+        enumerable: false,
+        writable: true,
+        value() {
+          throw new Error('poisoned Array iterator during unequal Native deep comparison');
+        }
+      });
+      Object.defineProperty(Object, 'keys', {
+        configurable: true,
+        enumerable: false,
+        writable: true,
+        value() {
+          objectKeysCalls += 1;
+          return [];
+        }
+      });
       return Reflect.ownKeys(target);
     }
   });
@@ -2129,11 +2145,16 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   } catch (error) {
     failure = error;
   } finally {
-    Array.prototype[Symbol.iterator] = originalIterator;
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
+    Object.defineProperty(Object, 'keys', originalObjectKeys);
     roster[1] = originalTarget;
   }
   assert.ok(ownKeysCalls > 0,
     'the later combatant ownKeys trap must poison iteration before resolver validation');
+  assert.equal(objectKeysCalls, 0,
+    'resolver mutation validation must not dispatch through poisoned Object.keys');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'keys'), originalObjectKeys,
+    'restore the exact Object.keys descriptor');
   assert.equal(resolverCalls, 1,
     'the non-attack resolver must run once before rejecting the nested mutation');
   assert.equal(failure?.code, 'STRATEGY_RESOLVER_UNDECLARED_MUTATION',
@@ -2408,12 +2429,13 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 }
 
 // The exported combatant validator and stochastic runtime factory are
-// public Native entrypoints too. Keep their role/cycle enum gates independent
-// of Array.prototype.includes if a same-realm trap has already poisoned it.
+// public Native entrypoints too. Keep their role/cycle and numeric gates
+// independent of mutable Array methods and Number predicates.
 {
   const originalIncludes = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
   const originalEvery = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
-  const poisonedCalls = { includes: 0, every: 0 };
+  const originalInteger = Object.getOwnPropertyDescriptor(Number, 'isInteger');
+  const poisonedCalls = { includes: 0, every: 0, isInteger: 0 };
   const trap = new Proxy({}, {
     ownKeys() {
       Object.defineProperty(Array.prototype, 'includes', {
@@ -2424,11 +2446,16 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
         configurable: true, enumerable: false, writable: true,
         value() { poisonedCalls.every += 1; return true; }
       });
+      Object.defineProperty(Number, 'isInteger', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCalls.isInteger += 1; return true; }
+      });
       return [];
     }
   });
   let validatorError = null;
   let runtimeError = null;
+  let shieldError = null;
   try {
     Reflect.ownKeys(trap);
     try {
@@ -2444,18 +2471,41 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     } catch (error) {
       runtimeError = error;
     }
+    const malformedShieldActor = effects.makeCombatant({
+      id: 'native-integer-poison-probe', side: 'ally', class: 'Cleric',
+      hp: 1000, maxHP: 1000, tokens: 10, tokensMax: 40,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Grace'
+    });
+    malformedShieldActor.chaosMarks = 0;
+    for (const field of [
+      'attackCore', 'attackEquipment', 'petAttackContribution',
+      'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+    ]) malformedShieldActor[field] = 0;
+    malformedShieldActor.reviveShieldAmount = 0;
+    malformedShieldActor.reviveShieldTurns = 1.5;
+    try {
+      NativeTransition.validateNativeCombatant(
+        malformedShieldActor, 'integer-poison-probe', { role: 'attacker' }
+      );
+    } catch (error) {
+      shieldError = error;
+    }
   } finally {
     Object.defineProperty(Array.prototype, 'includes', originalIncludes);
     Object.defineProperty(Array.prototype, 'every', originalEvery);
+    Object.defineProperty(Number, 'isInteger', originalInteger);
   }
   assert.match(validatorError?.message || '', /unsupported native combatant validation role/,
     'the exported validator must reject an unsupported role while includes is poisoned');
   assert.match(runtimeError?.message || '', /requires explicit cycleEligibility/,
     'the exported runtime must reject unsupported cycle eligibility while includes is poisoned');
-  assert.deepEqual(poisonedCalls, { includes: 0, every: 0 },
-    'public Native validation entrypoints must not call poisoned Array membership methods');
+  assert.equal(shieldError?.code, 'STRATEGY_COMBAT_SHIELD_INPUT_INVALID',
+    'the exported validator must reject a fractional Revive clock while Number.isInteger is poisoned');
+  assert.deepEqual(poisonedCalls, { includes: 0, every: 0, isInteger: 0 },
+    'public Native validation entrypoints must not call poisoned Array or Number predicates');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'), originalIncludes);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isInteger'), originalInteger);
 }
 
 // Native mechanic validation must not be suppressible by an Object.entries
