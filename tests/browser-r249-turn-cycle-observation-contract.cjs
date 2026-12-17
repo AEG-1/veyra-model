@@ -2,7 +2,6 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { setImmediate: nextTurn } = require('node:timers/promises');
 
 const root = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(root, id));
@@ -161,7 +160,9 @@ async function waitForObservation(host) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const value = host.getStatus().turnCycleObservation;
     if (value?.status === 'accepted' || value?.status === 'rejected_observation_only') return value;
-    await nextTurn();
+    // Yield through the response Promise chain without scheduling Node's
+    // processImmediate callback while the page Array iterator is poisoned.
+    await Promise.resolve();
   }
   return host.getStatus().turnCycleObservation;
 }
