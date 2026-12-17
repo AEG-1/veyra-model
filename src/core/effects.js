@@ -5379,8 +5379,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
     });
   }
 
-  if (appliedById != null && !ids.has(String(appliedById))) {
-    const error = new Error(`Party armor penetration applier ${appliedById} must be one of the recipients`);
+  if (appliedByIdString !== null && !ids.has(appliedByIdString)) {
+    const error = new Error(`Party armor penetration applier ${appliedByIdString} must be one of the recipients`);
     error.code = 'STRATEGY_PARTY_AP_APPLIER_NOT_RECIPIENT';
     throw error;
   }
