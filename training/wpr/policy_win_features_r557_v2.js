@@ -84,6 +84,7 @@ const GUARDED_INTRINSIC_SLOTS = [
   [Reflect, 'ownKeys'],
   [Reflect, 'apply'],
   [Array, 'isArray'],
+  [Array.prototype, Symbol.iterator],
   [Array.prototype, 'push'],
   [Array.prototype, 'pop'],
   [Array.prototype, 'shift'],
