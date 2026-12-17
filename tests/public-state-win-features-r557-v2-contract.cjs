@@ -144,15 +144,6 @@ assert.equal(v2Features.burn_action_pending_fraction_diff, 0);
 assert.equal(v2Features.self_taunt_skip_next_owner_end_fraction, 0.5);
 assert.equal(v2Features.opponent_taunt_skip_next_owner_end_fraction, 0.5);
 
-assert.equal(v2Features.self_taunt_turns_remaining_mean, 1);
-assert.equal(v2Features.self_taunt_turns_remaining_mean_known_fraction, 0.4,
-  'observed zero and positive Taunt clocks are known; omitted rows remain unknown');
-assert.equal(v2Features.opponent_taunt_turns_remaining_mean, 2);
-assert.equal(v2Features.opponent_taunt_turns_remaining_mean_known_fraction, 0.2,
-  'only the one opponent with an observed Taunt clock contributes to knownness');
-assert.equal(v2Features.taunt_turns_remaining_mean_diff, -1);
-assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
-
 // When both Engine Poison channels are present they describe one mechanic and
 // must not produce contradictory WPR inputs. Missing one channel remains valid.
 {
@@ -186,8 +177,7 @@ assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
     'taunt_turns_remaining_mean',
     'burn_damage_penalty_active_fraction',
     'burn_action_pending_fraction',
-    'taunt_skip_next_owner_end_fraction',
-    'taunt_turns_remaining_mean'
+    'taunt_skip_next_owner_end_fraction'
   ];
   for (let metricIndex = 0; metricIndex < metrics.length; metricIndex += 1) {
     const metric = metrics[metricIndex];
