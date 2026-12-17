@@ -504,7 +504,9 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'scripts/run_stage_d_calibration_r557_v4.js',
   'tests/plan07-stage-d-calibration-runner-r557-v4.cjs',
   'src/core/native_turn_preparation.js',
+  'src/core/advanced_resource.js',
   'tests/native-turn-counter-own-data-contract.cjs',
+  'tests/advanced-resource-alias-consistency.cjs',
   'scripts/audit_model_selection_readiness.js',
   'tests/plan07-model-selection-readiness-r494.cjs'
 ]);
