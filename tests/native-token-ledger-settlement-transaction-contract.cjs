@@ -2106,6 +2106,18 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   const originalTarget = roster[1];
   const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
   const originalObjectKeys = Object.getOwnPropertyDescriptor(Object, 'keys');
+  const mapDescriptors = {
+    has: Object.getOwnPropertyDescriptor(Map.prototype, 'has'),
+    get: Object.getOwnPropertyDescriptor(Map.prototype, 'get'),
+    set: Object.getOwnPropertyDescriptor(Map.prototype, 'set')
+  };
+  const setDescriptors = {
+    has: Object.getOwnPropertyDescriptor(Set.prototype, 'has'),
+    add: Object.getOwnPropertyDescriptor(Set.prototype, 'add')
+  };
+  const poisonedCollectionCalls = {
+    mapHas: 0, mapGet: 0, mapSet: 0, setHas: 0, setAdd: 0
+  };
   let ownKeysCalls = 0;
   let objectKeysCalls = 0;
   let resolverCalls = 0;
@@ -2130,6 +2142,26 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
           return [];
         }
       });
+      Object.defineProperty(Map.prototype, 'has', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCollectionCalls.mapHas += 1; return false; }
+      });
+      Object.defineProperty(Map.prototype, 'get', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCollectionCalls.mapGet += 1; return undefined; }
+      });
+      Object.defineProperty(Map.prototype, 'set', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCollectionCalls.mapSet += 1; return this; }
+      });
+      Object.defineProperty(Set.prototype, 'has', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCollectionCalls.setHas += 1; return false; }
+      });
+      Object.defineProperty(Set.prototype, 'add', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCollectionCalls.setAdd += 1; return this; }
+      });
       return Reflect.ownKeys(target);
     }
   });
@@ -2147,14 +2179,27 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   } finally {
     Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
     Object.defineProperty(Object, 'keys', originalObjectKeys);
+    Object.defineProperty(Map.prototype, 'has', mapDescriptors.has);
+    Object.defineProperty(Map.prototype, 'get', mapDescriptors.get);
+    Object.defineProperty(Map.prototype, 'set', mapDescriptors.set);
+    Object.defineProperty(Set.prototype, 'has', setDescriptors.has);
+    Object.defineProperty(Set.prototype, 'add', setDescriptors.add);
     roster[1] = originalTarget;
   }
   assert.ok(ownKeysCalls > 0,
     'the later combatant ownKeys trap must poison iteration before resolver validation');
   assert.equal(objectKeysCalls, 0,
     'resolver mutation validation must not dispatch through poisoned Object.keys');
+  assert.deepEqual(poisonedCollectionCalls,
+    { mapHas: 0, mapGet: 0, mapSet: 0, setHas: 0, setAdd: 0 },
+    'resolver identity and mutation tracking must use captured collection constructors and methods');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'keys'), originalObjectKeys,
     'restore the exact Object.keys descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'has'), mapDescriptors.has);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'get'), mapDescriptors.get);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'set'), mapDescriptors.set);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), setDescriptors.has);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'add'), setDescriptors.add);
   assert.equal(resolverCalls, 1,
     'the non-attack resolver must run once before rejecting the nested mutation');
   assert.equal(failure?.code, 'STRATEGY_RESOLVER_UNDECLARED_MUTATION',
