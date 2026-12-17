@@ -6130,7 +6130,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       nextTurns = turns.value - 1;
       stage('partyArmorPenTurns', 0, nextTurns);
       if (nextTurns === 0) {
-        nextArmorPenBuff = Math.max(0, armorPenBuff.value - partyBuff.value);
+        const remainingArmorPenBuff = armorPenBuff.value - partyBuff.value;
+        nextArmorPenBuff = remainingArmorPenBuff > 0 ? remainingArmorPenBuff : 0;
         nextPartyBuff = 0;
         nextApplierId = null;
         stage('armorPenBuff', 0, nextArmorPenBuff);

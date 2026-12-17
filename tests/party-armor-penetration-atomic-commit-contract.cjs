@@ -1001,6 +1001,54 @@ function applyPartyGrant(units, options = {}) {
   }
 }
 
+// The owner-turn expiry planner runs after descriptor inspection traps. It
+// must not resolve Math.max dynamically after the first Party AP source read.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  assert.equal(recipient.armorPenBuff, 0.13);
+  assert.equal(recipient.partyArmorPenTurns, 1);
+
+  const originalMax = Math.max;
+  let poisoned = false;
+  let result = null;
+  let failure = null;
+  const proxy = new Proxy(recipient, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'partyArmorPenTurns' && !poisoned) {
+        poisoned = true;
+        Math.max = function () {
+          throw new Error('poisoned Math.max during Party AP owner-turn expiry');
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    result = effects.advanceOwnerTurn(proxy);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Math.max = originalMax;
+  }
+
+  assert.equal(poisoned, true,
+    'the first Party AP owner-turn descriptor trap must poison Math.max');
+  assert.equal(failure, null,
+    'the captured Party AP expiry path must not use a mutable Math.max after descriptor traps');
+  assert.equal(result.partyArmorPenTurns, 0);
+  assert.equal(result.partyArmorPenApplierId, null);
+  assert.equal(result.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(recipient.partyArmorPenTurns, 0);
+  assert.equal(recipient.partyArmorPenBuff, 0);
+  assert.equal(recipient.partyArmorPenApplierId, null);
+  assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(recipient.armorPenBuff, 0.03,
+    'the primitive clamp must preserve the pre-existing armor penetration after Party AP expiry');
+}
+
 // Recipient-owner-end expiry is a separate real consumer of the Party AP
 // ledger. A descriptor trap can poison shared Array intrinsics while the
 // coupled expiry transaction is committing; the Engine must still finish the
