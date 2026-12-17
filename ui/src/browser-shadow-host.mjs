@@ -1064,6 +1064,14 @@ export function createVeyraBrowserShadowHost({
       partyLeadershipStatus,
       turnNo: Number.isSafeInteger(result?.turnNo) ? result.turnNo : null,
       stateReadTurnNo: lastStateReadTurnNo,
+      ...(reasons.includes('match_ended') ? {
+        terminalOutcome: Object.freeze({
+          status: 'ended_outcome_unmapped',
+          outcomeKnown: false,
+          winnerSide: null,
+          draw: null
+        })
+      } : {}),
       localStateReadAgeMs: localStateReadAgeMs(),
       candidateAvailability: legalActionCount == null ? 'not_observed'
         : legalActionCount > 0 ? 'available' : 'none',
@@ -1220,6 +1228,22 @@ export function createVeyraBrowserShadowHost({
           lastStateReadAtMs = localNow();
           lastStateReadTurnNo = Number.isSafeInteger(payload?.match?.turn_no)
             ? payload.match.turn_no : null;
+
+          // An explicit same-response terminal flag ends this observation
+          // session. Stop before R245 reconciliation or candidate evaluation:
+          // the terminal response may no longer carry a usable turn, and a
+          // later GET is not needed to establish that this match has ended.
+          // Do not inspect winner fields or infer a win/loss/draw; the accepted
+          // source contract does not map their values to canonical sides.
+          const sourceMatch = ownDataValue(payload, 'match');
+          if (ownDataValue(sourceMatch, 'ended') === true) {
+            reportResult({
+              status: 'not_ready',
+              reasons: ['match_ended'],
+              turnNo: lastStateReadTurnNo
+            });
+            stopShadow();
+          }
           return payload;
         },
         reconcileFreshState: (...args) => {
