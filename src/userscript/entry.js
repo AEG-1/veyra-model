@@ -375,6 +375,9 @@
   let destroyed = false;
   let pageHideListener = null;
   let pageHideRemoveEventListener = null;
+  let routeNavigationListener = null;
+  let routeNavigationRemoveEventListener = null;
+  const routeNavigationEvents = [];
   let visibilityChangeListener = null;
   let visibilityChangeRemoveEventListener = null;
   try {
@@ -452,6 +455,39 @@
     pageHideRemoveEventListener = null;
   }
 
+  // Back/forward traversal and fragment navigation can change the browser
+  // context without unloading this document, so pagehide alone is not enough.
+  // Stop both controllers immediately on those signals; the event payload is
+  // never inspected and the user must explicitly restart in the new context.
+  try {
+    const addPageNavigationListener = readPageLifecycleMethod('addEventListener');
+    const removePageNavigationListener = readPageLifecycleMethod('removeEventListener');
+    if (addPageNavigationListener && removePageNavigationListener) {
+      routeNavigationRemoveEventListener = removePageNavigationListener;
+      routeNavigationListener = () => {
+        if (destroyed) return;
+        try { host.stop(); } catch (_) { /* navigation cancellation must not leak host errors */ }
+        try { panel.refresh(); } catch (_) { /* status refresh is best-effort */ }
+      };
+      for (const eventName of ['popstate', 'hashchange']) {
+        reflectApplyImpl(addPageNavigationListener, root, [eventName, routeNavigationListener]);
+        routeNavigationEvents.push(eventName);
+      }
+    }
+  } catch (_) {
+    if (routeNavigationListener && routeNavigationRemoveEventListener) {
+      for (const eventName of routeNavigationEvents) {
+        try {
+          reflectApplyImpl(routeNavigationRemoveEventListener, root,
+            [eventName, routeNavigationListener]);
+        } catch (_) {}
+      }
+    }
+    routeNavigationEvents.length = 0;
+    routeNavigationListener = null;
+    routeNavigationRemoveEventListener = null;
+  }
+
   // A visibility transition means the page is no longer in the same
   // foreground interaction context. Stop rather than polling in the
   // background or trying to inspect a page-controlled visibility getter.
@@ -494,6 +530,17 @@
     }
     pageHideListener = null;
     pageHideRemoveEventListener = null;
+    if (routeNavigationListener && routeNavigationRemoveEventListener) {
+      for (const eventName of routeNavigationEvents) {
+        try {
+          reflectApplyImpl(routeNavigationRemoveEventListener, root,
+            [eventName, routeNavigationListener]);
+        } catch (_) {}
+      }
+    }
+    routeNavigationEvents.length = 0;
+    routeNavigationListener = null;
+    routeNavigationRemoveEventListener = null;
     if (visibilityChangeListener && visibilityChangeRemoveEventListener) {
       try {
         reflectApplyImpl(visibilityChangeRemoveEventListener, doc,

@@ -2929,9 +2929,49 @@ function validateWitchHuntMarkState(target) {
   return { marks: counter.value, descriptor: counter.descriptor };
 }
 
+const WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS = Object.freeze([
+  'id', 'side', 'maxHP', 'shield',
+  'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+  'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+  'radiantGuardSacredOathBundle',
+  'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns',
+  'miracleThreadUsed',
+  'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
+]);
+const WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS = new Set([
+  'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
+]);
+
+function snapshotWitchHuntDamagePreconditions(target) {
+  return WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS.map(field => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(target, field);
+    } catch (_reflectionError) {
+      witchHuntFieldError(field, 'reflection_failure');
+    }
+    if (!descriptor && !WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS.has(field)) {
+      witchHuntFieldError(field, 'missing_own_data');
+    }
+    if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      witchHuntFieldError(field, 'accessor');
+    }
+    return {
+      target,
+      field,
+      beforeDescriptor: descriptor ? { ...descriptor } : null,
+      expectedValue: descriptor ? descriptor.value : null,
+      preconditionOnly: true
+    };
+  });
+}
+
 function preflightWitchHuntDamage(target, damage, targetId) {
-  const alive = readWitchHuntOwnData(target, 'alive', { writable: true }).value;
-  const hp = readWitchHuntOwnData(target, 'hp', { writable: true }).value;
+  const aliveState = readWitchHuntOwnData(target, 'alive', { writable: true });
+  const hpState = readWitchHuntOwnData(target, 'hp', { writable: true });
+  const alive = aliveState.value;
+  const hp = hpState.value;
   const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
   readWitchHuntOwnData(target, 'shield');
   if (alive !== true || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
@@ -2987,7 +3027,114 @@ function preflightWitchHuntDamage(target, damage, targetId) {
   }
   // applyDamage writes HP and alive even when the hit is fully absorbed.
   // Their destinations were checked above before any counter is advanced.
-  return { damage, targetId };
+  return {
+    damage, targetId, hpBefore: hp, aliveBefore: alive,
+    hpDescriptor: hpState.descriptor, aliveDescriptor: aliveState.descriptor,
+    preconditionWrites: snapshotWitchHuntDamagePreconditions(target)
+  };
+}
+
+function sameWitchHuntOwnDataDescriptor(left, right) {
+  // Object.getOwnPropertyDescriptor() returns undefined for an absent field,
+  // while transaction snapshots normalize absence to null. Both represent
+  // the same no-own-descriptor state and must compare equal during rollback.
+  if (left == null || right == null) return left == null && right == null;
+  return Object.prototype.hasOwnProperty.call(left, 'value')
+    && Object.prototype.hasOwnProperty.call(right, 'value')
+    && Object.is(left.value, right.value)
+    && left.writable === right.writable
+    && left.enumerable === right.enumerable
+    && left.configurable === right.configurable;
+}
+
+function inspectWitchHuntExpectedWrite(write) {
+  let after;
+  try {
+    after = Object.getOwnPropertyDescriptor(write.target, write.field);
+  } catch (_reflectionError) {
+    return { field: write.field, reason: 'reflection_failure' };
+  }
+  if (write.beforeDescriptor === null) {
+    return after == null ? null : { field: write.field, reason: 'write_failure' };
+  }
+  if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
+      || !Object.is(after.value, write.expectedValue)
+      || after.writable !== write.beforeDescriptor.writable
+      || after.enumerable !== write.beforeDescriptor.enumerable
+      || after.configurable !== write.beforeDescriptor.configurable) {
+    return { field: write.field, reason: 'write_failure' };
+  }
+  return null;
+}
+
+function findWitchHuntWriteFailure(writes) {
+  for (const write of writes) {
+    const failure = inspectWitchHuntExpectedWrite(write);
+    if (failure) return failure;
+  }
+  return null;
+}
+
+function restoreWitchHuntWriteSet(writes) {
+  let rollbackFailed = false;
+  for (const write of writes.slice().reverse()) {
+    let beforeIsRestored = false;
+    try {
+      beforeIsRestored = sameWitchHuntOwnDataDescriptor(
+        Object.getOwnPropertyDescriptor(write.target, write.field),
+        write.beforeDescriptor
+      );
+    } catch (_reflectionError) {
+      // Still attempt the exact descriptor restore; the final complete-set
+      // verification below determines whether rollback actually succeeded.
+    }
+    if (beforeIsRestored) continue;
+
+    let restored = false;
+    try {
+      restored = write.beforeDescriptor === null
+        ? Reflect.deleteProperty(write.target, write.field)
+        : Reflect.defineProperty(write.target, write.field, write.beforeDescriptor);
+    } catch (_rollbackError) {
+      restored = false;
+    }
+    if (!restored) rollbackFailed = true;
+
+    let after;
+    try {
+      after = Object.getOwnPropertyDescriptor(write.target, write.field);
+    } catch (_reflectionError) {
+      rollbackFailed = true;
+      continue;
+    }
+    if (!sameWitchHuntOwnDataDescriptor(after, write.beforeDescriptor)) {
+      rollbackFailed = true;
+    }
+  }
+
+  // A later Proxy defineProperty trap can mutate a field whose rollback
+  // postcondition was already checked. Verify the entire original write set
+  // only after every restoration trap has completed.
+  for (const write of writes) {
+    let after;
+    try {
+      after = Object.getOwnPropertyDescriptor(write.target, write.field);
+    } catch (_reflectionError) {
+      rollbackFailed = true;
+      continue;
+    }
+    if (!sameWitchHuntOwnDataDescriptor(after, write.beforeDescriptor)) {
+      rollbackFailed = true;
+    }
+  }
+  return !rollbackFailed;
+}
+
+function failWitchHuntTransition(writes, field, reason) {
+  if (!restoreWitchHuntWriteSet(writes)) {
+    witchHuntFieldError('witchMarks', 'rollback_failure');
+  }
+  witchHuntFieldError(field, reason);
 }
 
 // Each enemy receives its own ten-turn mark counter; the wielder's turn start
@@ -3008,6 +3155,15 @@ function witchHuntOwnerTurn(owner, enemies) {
     witchHuntFieldError('side', 'invalid_value');
   }
   const ownerId = readWitchHuntOwnData(owner, 'id').value;
+  // Event identity is part of the transaction result. Validate it before
+  // damage/mark writes so event construction never coerces a caller object
+  // after a threshold hit has already mutated the recipient.
+  if (ownerId == null || ownerId === ''
+      || (typeof ownerId !== 'string' && typeof ownerId !== 'number')
+      || (typeof ownerId === 'number' && !Number.isFinite(ownerId))) {
+    witchHuntFieldError('id', 'invalid_value');
+  }
+  const ownerEventId = String(ownerId);
 
   const eligible = [];
   for (const target of enemies) {
@@ -3026,44 +3182,167 @@ function witchHuntOwnerTurn(owner, enemies) {
 
   // Stage every counter and every threshold-hit precondition before the first
   // write. A malformed/read-only later target cannot leave earlier marks
-  // advanced, and damage is applied before its counter is reset.
+  // advanced, and damage is applied before its counter is reset. The public
+  // helper also rejects duplicate target identities so one owner-start cannot
+  // create multiple plans from the same original counter snapshot.
+  const plannedTargetIds = new Set();
   const plans = eligible.map(target => {
     const counter = validateWitchHuntMarkState(target);
     const id = readWitchHuntOwnData(target, 'id').value;
-    const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
     if (id == null || id === '' || (typeof id !== 'string' && typeof id !== 'number')
         || (typeof id === 'number' && !Number.isFinite(id))) {
       witchHuntFieldError('id', 'invalid_value');
     }
+    const targetKey = String(id);
+    if (plannedTargetIds.has(targetKey)) witchHuntFieldError('id', 'duplicate');
+    plannedTargetIds.add(targetKey);
+    const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
     if (typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0) {
       witchHuntFieldError('maxHP', 'invalid_value');
     }
     const marksBefore = counter.marks;
     const triggered = marksBefore === 9;
     const damage = triggered ? jsRound(maxHP * 0.30) : 0;
-    if (triggered) preflightWitchHuntDamage(target, damage, String(id));
-    return { target, id, marksBefore, triggered, damage, markDescriptor: counter.descriptor };
+    const damagePreflight = triggered
+      ? preflightWitchHuntDamage(target, damage, String(id)) : null;
+    const hpAfter = triggered ? Math.max(0, damagePreflight.hpBefore - damage) : null;
+    return {
+      target, id, marksBefore, triggered, damage,
+      markDescriptor: counter.descriptor,
+      hpBefore: damagePreflight?.hpBefore ?? null,
+      hpDescriptor: damagePreflight?.hpDescriptor ?? null,
+      aliveDescriptor: damagePreflight?.aliveDescriptor ?? null,
+      preconditionWrites: damagePreflight?.preconditionWrites ?? [],
+      hpAfter,
+      aliveAfter: triggered ? hpAfter > 0 : null
+    };
+  });
+
+  // The mark counter and (on the tenth mark) the damage result form one Engine
+  // transition. Capture the original descriptors for every field that may
+  // change, then verify the complete intended state after all Proxy traps run.
+  const transactionWrites = plans.flatMap(plan => {
+    const writes = [...plan.preconditionWrites];
+    if (plan.triggered) {
+      writes.push({
+        target: plan.target, field: 'hp',
+        beforeDescriptor: plan.hpDescriptor, expectedValue: plan.hpAfter
+      });
+      writes.push({
+        target: plan.target, field: 'alive',
+        beforeDescriptor: plan.aliveDescriptor, expectedValue: plan.aliveAfter
+      });
+    }
+    writes.push({
+      target: plan.target, field: 'witchMarks',
+      beforeDescriptor: plan.markDescriptor,
+      expectedValue: plan.triggered ? 0 : plan.marksBefore + 1
+    });
+    return writes;
   });
 
   const events = [], marks = [];
-  for (const plan of plans) {
-    let damageEvent = null;
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
     if (plan.triggered) {
-      // Do not reset the mark until the damage transaction succeeds.
-      damageEvent = applyDamage(plan.target, plan.damage, {
-        source: 'Witch Hunt', tag: 'execution'
+      let damageEvent;
+      try {
+        damageEvent = applyDamage(plan.target, plan.damage, {
+          source: 'Witch Hunt', tag: 'execution'
+        });
+      } catch (_damageError) {
+        failWitchHuntTransition(transactionWrites, 'hp', 'write_failure');
+      }
+      // applyDamage() can invoke Proxy/setter traps on the current target.
+      // Revalidate every damage precondition and the current mark snapshot
+      // before committing the tenth-mark reset; a same-target HP setter must
+      // not change the decision from which this threshold execution was made.
+      const damageFailure = findWitchHuntWriteFailure([
+        ...plan.preconditionWrites,
+        ...transactionWrites.filter(write => write.target === plan.target
+          && (write.field === 'hp' || write.field === 'alive'))
+      ]) || inspectWitchHuntExpectedWrite({
+        target: plan.target,
+        field: 'witchMarks',
+        beforeDescriptor: plan.markDescriptor,
+        expectedValue: plan.marksBefore
       });
-      Object.defineProperty(plan.target, 'witchMarks', {
-        ...plan.markDescriptor, value: 0
+      const expectedDamage = Math.min(plan.hpBefore, plan.damage);
+      if (damageFailure
+          || !damageEvent
+          || damageEvent.hpBefore !== plan.hpBefore
+          || damageEvent.hpAfter !== plan.hpAfter
+          || damageEvent.hpDelta !== plan.hpAfter - plan.hpBefore
+          || damageEvent.dealt !== expectedDamage
+          || damageEvent.blocked !== 0
+          || damageEvent.postShieldDamage !== plan.damage
+          || damageEvent.killed !== !plan.aliveAfter
+          || damageEvent.revived !== false) {
+        failWitchHuntTransition(
+          transactionWrites,
+          damageFailure?.field || 'hp',
+          damageFailure?.reason || 'write_failure'
+        );
+      }
+      events.push({ ...damageEvent, actorId: ownerEventId, targetId: String(plan.id) });
+    }
+
+    const markWrite = transactionWrites.find(write =>
+      write.target === plan.target && write.field === 'witchMarks');
+    let committed = false;
+    try {
+      committed = Reflect.defineProperty(plan.target, 'witchMarks', {
+        ...plan.markDescriptor, value: markWrite.expectedValue
       });
-      events.push({ ...damageEvent, actorId: String(ownerId), targetId: String(plan.id) });
-    } else {
-      Object.defineProperty(plan.target, 'witchMarks', {
-        ...plan.markDescriptor, value: plan.marksBefore + 1
-      });
+    } catch (_writeError) {
+      failWitchHuntTransition(transactionWrites, 'witchMarks', 'write_failure');
+    }
+    if (!committed) {
+      failWitchHuntTransition(transactionWrites, 'witchMarks', 'write_failure');
+    }
+    const markFailure = inspectWitchHuntExpectedWrite(markWrite);
+    if (markFailure) {
+      failWitchHuntTransition(
+        transactionWrites, markFailure.field, markFailure.reason
+      );
     }
     marks.push({ targetId: plan.id, marksBefore: plan.marksBefore,
       marks: plan.triggered ? 0 : plan.marksBefore + 1, triggered: plan.triggered });
+
+    // Revalidate all threshold targets' damage preconditions after each
+    // recipient's Proxy traps. A prior target must not silently turn a later
+    // unshielded target into an unsupported shielded target after preflight.
+    const preconditionFailure = findWitchHuntWriteFailure(
+      plans.flatMap(candidate => candidate.preconditionWrites)
+    );
+    if (preconditionFailure) {
+      failWitchHuntTransition(
+        transactionWrites, preconditionFailure.field, preconditionFailure.reason
+      );
+    }
+
+    // A plan's original mark counter remains a precondition until that plan
+    // is reached. An earlier recipient's Proxy must not change a later
+    // target from (or to) a threshold count after planning, otherwise the
+    // stale `triggered` decision could apply or skip the 30% execution.
+    const futureMarkFailure = plans.slice(planIndex + 1).map(candidate => ({
+      target: candidate.target,
+      field: 'witchMarks',
+      beforeDescriptor: candidate.markDescriptor,
+      expectedValue: candidate.marksBefore
+    })).map(inspectWitchHuntExpectedWrite).find(Boolean);
+    if (futureMarkFailure) {
+      failWitchHuntTransition(
+        transactionWrites, futureMarkFailure.field, futureMarkFailure.reason
+      );
+    }
+  }
+
+  const finalFailure = findWitchHuntWriteFailure(transactionWrites);
+  if (finalFailure) {
+    failWitchHuntTransition(
+      transactionWrites, finalFailure.field, finalFailure.reason
+    );
   }
   return { events, marks };
 }
