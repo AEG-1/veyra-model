@@ -1943,7 +1943,7 @@ function sameBurnOwnDataDescriptor(actual, expected) {
     && actual.configurable === expected.configurable;
 }
 
-function writeBurnStatusFields(target, updates, status) {
+function writeBurnStatusFields(target, updates, status, failure = status.failure) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   const expected = Object.create(null);
   for (const field of fields) {
@@ -2022,9 +2022,9 @@ function writeBurnStatusFields(target, updates, status) {
     }
 
     if (rollbackFailureField !== null) {
-      status.failure('rollback_failure', rollbackFailureField);
+      failure('rollback_failure', rollbackFailureField);
     }
-    status.failure(failureReason || 'write_failure', failureField || fields[0]);
+    failure(failureReason || 'write_failure', failureField || fields[0]);
   };
 
   // Recheck the complete source tuple twice before the first write. Descriptor
@@ -2099,7 +2099,7 @@ function addBurn(target, turns) {
     burnTurns: nextTurns,
     burnDamagePenaltyActive: true,
     burnActionPending: false
-  }, current);
+  }, current, burnStatusFailure);
   return { turns: nextTurns, outgoingDamagePenaltyActive: true };
 }
 
@@ -2119,7 +2119,7 @@ function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   writeBurnStatusFields(target, {
     burnDamagePenaltyActive: false,
     burnActionPending: false
-  }, current);
+  }, current, burnStatusFailure);
   return {
     type: 'cleanse', source, effect: 'burn_outgoing_damage_penalty',
     recipientId: target.id == null ? null : String(target.id),
