@@ -1,5 +1,7 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
@@ -349,3 +351,103 @@ for (const [index, defender, source] of [
 }
 
 console.log('Cleric Passive context contract passed: explicit typed mirror/damage gates, no implicit activation, no mutation on invalid context, and preserved class/Poison behavior');
+
+
+// Exercise the maintained Engine path, not only the standalone effect helper.
+// The passive receives the actual primary-hit amount and commits after damage;
+// the preflight path uses the same effect on isolated damaged clones.
+const sourceEffects = global.__require('src/core/effects.js');
+const Engine = global.__require('src/core/engine.js');
+const { RandomStream: EngineRandomStream } = global.__require('src/core/random_triggers.js');
+
+function makeEngineCombatant(id, side, className, overrides = {}) {
+  return sourceEffects.makeCombatant({
+    id, side, class: className,
+    hp: 50000, maxHP: 100000, shield: 0,
+    resource: 0, resourceMax: 100,
+    attackCore: 100, attackEquipment: 20, petAttackContribution: 0,
+    defenseCore: 50, defenseEquipment: 10, petDefenseContribution: 0, petDefenseRaw: 0,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0, tokens: 100, tokensMax: 100,
+    ...overrides
+  });
+}
+
+function resolveEngineSlash(attacker, defender, combatants, eventKey) {
+  return Engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey,
+    rng: new EngineRandomStream(81051),
+    procConfig: [],
+    combatants,
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+}
+
+// A supported passive recipient heals 1.5% max HP after a positive primary
+// attack. The event retains both the damage trigger and the actual heal result.
+{
+  const attacker = makeEngineCombatant('engine-cleric-attacker', 'enemy', 'Warrior');
+  const defender = makeEngineCombatant('engine-cleric-defender', 'ally', 'Cleric');
+  const hpBefore = defender.hp;
+  const result = resolveEngineSlash(attacker, defender, [attacker, defender], 'cleric-passive-engine-direct');
+  const events = result.riderEvents.filter(row => row.effect === 'cleric_passive_heal');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].ownerId, 'engine-cleric-defender');
+  assert.equal(events[0].recipientId, 'engine-cleric-defender');
+  assert.equal(events[0].sourceActorId, 'engine-cleric-attacker');
+  assert.equal(events[0].phase, 'after_primary_hit');
+  assert.deepEqual(events[0].trigger, {
+    event: 'primary_attack',
+    mirror: false,
+    incomingDamage: result.damage.target.input
+  });
+  assert.equal(events[0].input, 1500);
+  assert.equal(events[0].healed, 1500);
+  assert.equal(events[0].poisonedBeforeHeal, false);
+  assert.equal(events[0].poisonHealingMultiplier, 1);
+  assert.equal(defender.hp, hpBefore - result.damage.target.dealt + events[0].healed);
+}
+
+// Poison changes the applied passive heal, not the deterministic trigger or
+// its 1.5%-max-HP base. The Engine reports the pre-heal recipient state.
+{
+  const attacker = makeEngineCombatant('engine-poisoned-cleric-attacker', 'enemy', 'Warrior');
+  const defender = makeEngineCombatant('engine-poisoned-cleric', 'ally', 'Saint', {
+    poisonTurns: 1
+  });
+  const result = resolveEngineSlash(attacker, defender, [attacker, defender], 'cleric-passive-engine-poisoned');
+  const events = result.riderEvents.filter(row => row.effect === 'cleric_passive_heal');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].poisonedBeforeHeal, true);
+  assert.equal(events[0].poisonHealingMultiplier, 0.5);
+  assert.equal(events[0].input, 1500);
+  assert.equal(events[0].healed, 750);
+}
+
+// Aegis splits a primary hit into two recipient transactions. Each living
+// Cleric-line recipient gets its own passive result based on its own share.
+{
+  const attacker = makeEngineCombatant('engine-aegis-attacker', 'enemy', 'Warrior');
+  const defender = makeEngineCombatant('engine-aegis-recipient', 'ally', 'Cleric');
+  const protector = makeEngineCombatant('engine-aegis-protector', 'ally', 'Inquisitor');
+  sourceEffects.applyAegisProtection(defender, protector);
+  const result = resolveEngineSlash(
+    attacker, defender, [attacker, defender, protector], 'cleric-passive-engine-aegis'
+  );
+  const events = result.riderEvents.filter(row => row.effect === 'cleric_passive_heal');
+  assert.equal(events.length, 2);
+  assert.deepEqual(events.map(row => row.recipientId), [
+    'engine-aegis-recipient',
+    'engine-aegis-protector'
+  ]);
+  assert.equal(events[0].trigger.incomingDamage, result.damage.target.aegisRedirect.recipientShare);
+  assert.equal(events[1].trigger.incomingDamage, result.damage.target.aegisRedirect.protectorShare);
+  assert.ok(events.every(row => row.healed === 1500));
+}
+
+console.log('Cleric Passive Engine integration passed: direct and Aegis recipient healing, explicit non-Mirror primary-hit context, Poison scaling, and event provenance');
