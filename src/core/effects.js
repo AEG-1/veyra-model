@@ -61,6 +61,17 @@ function createSetFromValues(...values) {
   return result;
 }
 
+// Snapshot array members with indexed reads rather than the iterable-array
+// constructor. Runtime Engine actions may still run while the page iterator is
+// poisoned after userscript reinjection.
+function createSetFromArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) {
+    result.add(values[index]);
+  }
+  return result;
+}
+
 function resolveCombatClass(unit) {
   return unit && (unit.advanced_class_name || unit.advancedClassName || unit.class || unit.role) || null;
 }
@@ -2281,7 +2292,7 @@ function addFrostfire(target, totalDamage, turns = 2) {
     // authoritative even when imported legacy state contains duplicate active
     // records. Preserve inactive historical bookkeeping in its original order.
     const firstActiveIndex = activeIndexes[0];
-    const activeSet = new Set(activeIndexes);
+    const activeSet = createSetFromArray(activeIndexes);
     const next = [];
     for (let index = 0; index < effectRecords.length; index += 1) {
       if (index === firstActiveIndex) next.push(effect);
@@ -2405,7 +2416,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       const removed = active.map(effect => ({
         remainingDamage: effect.remainingDamage, turnsRemaining: effect.turnsRemaining
       }));
-      const activeSet = new Set(active);
+      const activeSet = createSetFromArray(active);
       recipient.frostfireEffects = recipient.frostfireEffects.filter(effect => !activeSet.has(effect));
       return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
         recipientId, effectName, removed, stateAfter: recipient.frostfireEffects.length };
@@ -4419,7 +4430,7 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   const snapshots = recipientStates.map(state => state.sourceSnapshot);
   const recipientIds = snapshots.map(snapshot => normalizeShieldGrantIdentity(snapshot.id, 'id'));
   const applierId = normalizeShieldGrantIdentity(applierSnapshot.id, 'applierId');
-  if (recipientIds.some(id => !id || id === 'undefined') || new Set(recipientIds).size !== recipients.length) {
+  if (recipientIds.some(id => !id || id === 'undefined') || createSetFromArray(recipientIds).size !== recipients.length) {
     const error = new Error('Divine Barrier recipient set must contain unique, identified combatants');
     error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
   }
@@ -6615,7 +6626,11 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
 function tickBlackSkyRainWhenDue(owner, combatants) {
   if (!owner || !Array.isArray(owner.blackSkyRainQueue) || !owner.blackSkyRainQueue.length) return [];
   if (!Array.isArray(combatants)) throw new TypeError('Black Sky rain requires the current combatant list');
-  const byId = new Map(combatants.map(unit => [String(unit.id), unit]));
+  const byId = new Map();
+  for (let index = 0; index < combatants.length; index += 1) {
+    const unit = combatants[index];
+    byId.set(String(unit.id), unit);
+  }
   const events = [];
   for (const effect of owner.blackSkyRainQueue) {
     if (!(effect.turnsRemaining > 0)) continue;
