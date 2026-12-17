@@ -11,6 +11,18 @@ const MATCHMAKING_OBJECT_CREATE = Object.create;
 const MATCHMAKING_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const MATCHMAKING_REGEXP_TEST = RegExp.prototype.test;
 const MATCHMAKING_REFLECT_APPLY = Reflect.apply;
+const MATCHMAKING_PROMISE = Promise;
+const MATCHMAKING_PROMISE_RESOLVE = MATCHMAKING_PROMISE.resolve;
+const MATCHMAKING_PROMISE_THEN = MATCHMAKING_PROMISE.prototype.then;
+
+function matchmakingPromiseResolve(value) {
+  return MATCHMAKING_REFLECT_APPLY(MATCHMAKING_PROMISE_RESOLVE, MATCHMAKING_PROMISE, [value]);
+}
+
+function matchmakingPromiseThen(promise, onFulfilled, onRejected) {
+  return MATCHMAKING_REFLECT_APPLY(
+    MATCHMAKING_PROMISE_THEN, promise, [onFulfilled, onRejected]);
+}
 
 function matchmakingHasOwn(value, key) {
   return MATCHMAKING_REFLECT_APPLY(MATCHMAKING_HAS_OWN_PROPERTY, value, [key]);
@@ -284,7 +296,7 @@ export function createUnattendedMatchmakingController({
     let timeoutRecord = null;
     let resolveTimeout;
     const timeoutToken = MATCHMAKING_OBJECT_FREEZE({ kind: 'timeout' });
-    const timeoutPromise = new Promise(resolve => { resolveTimeout = resolve; });
+    const timeoutPromise = new MATCHMAKING_PROMISE(resolve => { resolveTimeout = resolve; });
     try {
       timeoutHandle = setTimeoutImpl(() => {
         try { operationController.abort(); } catch (_) { /* timeout still releases invoke */ }
@@ -305,9 +317,10 @@ export function createUnattendedMatchmakingController({
     }
 
     try {
-      const operationPromise = Promise.resolve(
-        reflectApplyImpl(method, adapter, [{ ...args, signal: operationController.signal }])
-      ).then(
+      const operationPromise = matchmakingPromiseThen(
+        matchmakingPromiseResolve(
+          reflectApplyImpl(method, adapter, [{ ...args, signal: operationController.signal }])
+        ),
         value => ({ kind: 'value', value }),
         () => ({ kind: 'error' })
       );
@@ -315,15 +328,17 @@ export function createUnattendedMatchmakingController({
       // same-realm Array iterator. A page that poisons that iterator must not
       // prevent the bounded adapter call from settling. Attach both outcomes
       // directly and let the first callback win instead.
-      const outcome = await new Promise(resolve => {
+      const outcome = await new MATCHMAKING_PROMISE(resolve => {
         let settled = false;
         const settleOnce = value => {
           if (settled) return;
           settled = true;
           resolve(value);
         };
-        operationPromise.then(settleOnce, () => settleOnce({ kind: 'error' }));
-        timeoutPromise.then(settleOnce, () => settleOnce({ kind: 'error' }));
+        matchmakingPromiseThen(operationPromise, settleOnce,
+          () => settleOnce({ kind: 'error' }));
+        matchmakingPromiseThen(timeoutPromise, settleOnce,
+          () => settleOnce({ kind: 'error' }));
       });
       if (!enabled || generation !== expectedGeneration) return null;
       if (outcome === timeoutToken) {
@@ -516,7 +531,7 @@ export function createUnattendedMatchmakingController({
   async function tick(expectedGeneration) {
     if (!enabled || generation !== expectedGeneration) return false;
     if (inFlightGeneration != null) {
-      schedule(expectedGeneration, Math.min(250, pollIntervalMs));
+      schedule(expectedGeneration, pollIntervalMs < 250 ? pollIntervalMs : 250);
       return false;
     }
     inFlightGeneration = expectedGeneration;
