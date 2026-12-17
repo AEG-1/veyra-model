@@ -54,6 +54,7 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   arraySort: Array.prototype.sort,
   arraySome: Array.prototype.some,
   arrayFind: Array.prototype.find,
+  arrayEvery: Array.prototype.every,
   max: Math.max,
   min: Math.min,
   round: Math.round
@@ -102,6 +103,14 @@ function materialArraySome(array, callback) {
 function materialArrayFind(array, callback) {
   return MATERIAL_STATE_INTRINSICS.reflectApply(
     MATERIAL_STATE_INTRINSICS.arrayFind,
+    array,
+    [callback]
+  );
+}
+
+function materialArrayEvery(array, callback) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.arrayEvery,
     array,
     [callback]
   );
@@ -947,7 +956,7 @@ function normalizeAction(action, expectedActorId = null) {
     throw new TypeError(`legal action actor ${actorId} does not match requested actor ${expectedActorId}`);
   }
   const targetId = action.targetId == null ? null : idKey(action.targetId);
-  const targetIds = action.targetIds == null ? [] : action.targetIds.map(id => idKey(id));
+  const targetIds = action.targetIds == null ? [] : materialArrayMap(action.targetIds, id => idKey(id));
   const skillInput = typeof action.skill === 'string' ? { name: action.skill } : action.skill;
   if (!skillInput || typeof skillInput !== 'object' || typeof skillInput.name !== 'string' || !skillInput.name.trim()) {
     throw new TypeError(`action ${actorId} requires skill.name`);
@@ -1248,7 +1257,8 @@ function knownLuckContract(action, roster) {
     ? (defender.evadeChance != null || MATERIAL_STATE_INTRINSICS.isFinite(defender.resource))
     : (resolvedClass != null || defender.evadeChance != null);
   const procKnown = action.procCatalogComplete === true
-    && action.procConfig.every(proc => proc && typeof proc === 'object' && proc.chance != null && MATERIAL_STATE_INTRINSICS.isFinite(Number(proc.chance)));
+    && materialArrayEvery(action.procConfig, proc => proc && typeof proc === 'object'
+    && proc.chance != null && MATERIAL_STATE_INTRINSICS.isFinite(Number(proc.chance)));
   return {
     complete: critKnown && retaliationCritKnown && evadeKnown && procKnown,
     channels: { critical: critKnown, retaliationCritical: retaliationCritKnown, evasion: evadeKnown, procInventory: procKnown },
@@ -1560,8 +1570,13 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
       evaluator: after.evaluator,
       classMatchup: {
         actorClass: resolveCombatClass(actorBefore) || actorBefore.class || null,
-        targetClasses: (action.targetIds.length ? action.targetIds : (action.targetId == null ? [] : [action.targetId]))
-          .map(id => findUnit(roster, id, 'target')).map(unit => resolveCombatClass(unit) || unit.class || null),
+        targetClasses: materialArrayMap(
+          materialArrayMap(
+            action.targetIds.length ? action.targetIds : (action.targetId == null ? [] : [action.targetId]),
+            id => findUnit(roster, id, 'target')
+          ),
+          unit => resolveCombatClass(unit) || unit.class || null
+        ),
         actionKind: action.skill.kind,
         interpretation: 'Resolved by the caller-supplied action resolver; no attack-class formula is assumed.'
       },
