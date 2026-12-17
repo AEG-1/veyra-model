@@ -244,6 +244,42 @@ function observeProviderSkills(skills) {
     turnObservation: null
   });
 }
+{
+  assert.equal(observeProviderSkills(undefined).actorKnownSkillsObserved, false);
+  assert.equal(observeProviderSkills(null).actorKnownSkillsObserved, false);
+  assert.equal(observeProviderSkills([]).actorKnownSkillsObserved, true);
+
+  const defaultProvider = createVeyraObservationKeyProvider();
+  const base = {
+    roster: makeRoster(),
+    actorId: 'ally-1',
+    legalActions: [{
+      actionId: 'slash-1', actorId: 'ally-1', targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+    }],
+    turnObservation: null
+  };
+  assert.equal(defaultProvider(base).actorKnownSkillsObserved, false,
+    'absent runtimeKnownSkills does not become observed-empty');
+  const emptyRoster = makeRoster();
+  emptyRoster[0].runtimeKnownSkills = [];
+  assert.equal(defaultProvider({ ...base, roster: emptyRoster }).actorKnownSkillsObserved, true,
+    'own-data empty runtimeKnownSkills is observed-empty');
+
+  let getterCalls = 0;
+  const accessorRoster = makeRoster();
+  Object.defineProperty(accessorRoster[0], 'runtimeKnownSkills', {
+    enumerable: true, get() { getterCalls += 1; return []; }
+  });
+  assert.equal(defaultProvider({ ...base, roster: accessorRoster }).actorKnownSkillsObserved, false);
+  assert.equal(getterCalls, 0, 'runtimeKnownSkills accessors are not invoked');
+
+  const inheritedRoster = makeRoster();
+  inheritedRoster[0] = Object.assign(Object.create({ runtimeKnownSkills: [] }), inheritedRoster[0]);
+  assert.equal(defaultProvider({ ...base, roster: inheritedRoster }).actorKnownSkillsObserved, false,
+    'inherited runtimeKnownSkills is not response evidence');
+}
+
 
 {
   let getterCalls = 0;

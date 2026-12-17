@@ -300,36 +300,46 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     return unavailable('opponent_action_set_excluded');
   }
   if (context.legalActions.length > 256) throw new RangeError('public legal action set exceeds 256 candidates');
-  // Inventory presence is independent of the legal-action set. Snapshot the
-  // optional containing field exactly once through its own descriptor: a
-  // getter must not execute and an inherited array must not become evidence.
-  // A present empty array is a known-empty inventory; missing/null/unset stays
-  // unobserved. A supplied accessor or failed reflection fails closed.
+  // Snapshot the inventory and its optional R266 knownness sidecar exactly
+  // once. The compatibility [] output is not evidence when its sidecar is false.
   let actorKnownSkillsDescriptor;
+  let actorKnownSkillsObservedDescriptor;
   try {
     actorKnownSkillsDescriptor = Object.getOwnPropertyDescriptor(context, 'actorKnownSkills');
+    actorKnownSkillsObservedDescriptor = Object.getOwnPropertyDescriptor(context, 'actorKnownSkillsObserved');
   } catch (_) {
-    throw new TypeError('actorKnownSkills descriptor could not be inspected');
+    throw new TypeError('actor-known skill context could not be descriptor-snapshotted');
   }
-  let actorKnownSkills = [];
-  let actorKnownSkillsObserved = false;
-  if (actorKnownSkillsDescriptor) {
-    if (!Object.prototype.hasOwnProperty.call(actorKnownSkillsDescriptor, 'value')) {
-      throw new TypeError('actorKnownSkills must be an own data property');
-    }
-    const suppliedActorKnownSkills = actorKnownSkillsDescriptor.value;
-    if (suppliedActorKnownSkills != null) {
-      let suppliedValueIsArray = false;
-      try {
-        suppliedValueIsArray = Array.isArray(suppliedActorKnownSkills);
-      } catch (_) {
-        throw new TypeError('actorKnownSkills could not be inspected');
-      }
-      if (!suppliedValueIsArray) throw new TypeError('actorKnownSkills must be an array');
-      actorKnownSkillsObserved = true;
-      actorKnownSkills = suppliedActorKnownSkills;
-    }
+  if (actorKnownSkillsDescriptor
+      && !Object.prototype.hasOwnProperty.call(actorKnownSkillsDescriptor, 'value')) {
+    throw new TypeError('actorKnownSkills must be an own data property');
   }
+  if (actorKnownSkillsObservedDescriptor
+      && !Object.prototype.hasOwnProperty.call(actorKnownSkillsObservedDescriptor, 'value')) {
+    throw new TypeError('actorKnownSkillsObserved must be an own data property');
+  }
+  const suppliedActorKnownSkills = actorKnownSkillsDescriptor
+    ? actorKnownSkillsDescriptor.value : undefined;
+  let suppliedValueIsArray = false;
+  try {
+    suppliedValueIsArray = Array.isArray(suppliedActorKnownSkills);
+  } catch (_) {
+    throw new TypeError('actorKnownSkills could not be inspected');
+  }
+  if (suppliedActorKnownSkills != null && !suppliedValueIsArray) {
+    throw new TypeError('actorKnownSkills must be an array');
+  }
+  let actorKnownSkillsObserved;
+  if (actorKnownSkillsObservedDescriptor) {
+    const sidecar = actorKnownSkillsObservedDescriptor.value;
+    if (typeof sidecar !== 'boolean') {
+      throw new TypeError('actorKnownSkillsObserved must be boolean');
+    }
+    actorKnownSkillsObserved = sidecar === true && suppliedValueIsArray;
+  } else {
+    actorKnownSkillsObserved = suppliedValueIsArray;
+  }
+  const actorKnownSkills = actorKnownSkillsObserved ? suppliedActorKnownSkills : [];
   const rosterIds = new Set(roster.map(unit => String(unit.id)));
   for (let index = 0; index < context.legalActions.length; index++) {
     const action = context.legalActions[index];
@@ -360,7 +370,7 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     roster,
     actorId: context.actorId,
     legalActions: context.legalActions,
-    actorKnownSkills
+    actorKnownSkills: actorKnownSkillsObserved ? actorKnownSkills : null
   });
   const rawActorRef = projected.perspective.actorRef;
   const actorRef = rawToPublicRef.get(rawActorRef);

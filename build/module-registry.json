@@ -431,8 +431,8 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 44575,
-      "sha256": "6dff56982b303f3da8d9ca4037a8b0f4b531a6eec129a06f93643a271f5c496a"
+      "bytes": 45605,
+      "sha256": "a59a4b07ba24bad39b9d76aca02548d6e0fa27a424e1d93ced48731b36e0632f"
     },
     {
       "id": "src/strategy/strategic_policy.js",
@@ -459,8 +459,8 @@
       "id": "src/strategy/strategic_value_observation.js",
       "oldId": "src/strategic_value_observation.js",
       "type": "js",
-      "bytes": 26364,
-      "sha256": "2d5f9a88899609ef7e660adc0e87670e947af001d6ecc889c5f6730ea05a86b0"
+      "bytes": 26902,
+      "sha256": "6f85960763dc1aaf23947ff05bf59ebbaec786e86dd2309bb905e4d29b1e53ae"
     },
     {
       "id": "src/strategy/wpr_model_inference.js",

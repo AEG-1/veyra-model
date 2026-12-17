@@ -262,6 +262,39 @@ assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), fal
   assert.equal(inheritedFeatures['decision.actor_known_ability_inventory_observed'], 0);
   assert.equal(inheritedFeatures['decision.actor_known_ability_count'], 0);
 
+  const defaultObservationProvider = api.strategicObservation.createVeyraObservationKeyProvider();
+  const unknownProjection = defaultObservationProvider({
+    roster, actorId, legalActions, turnObservation: null
+  });
+  const unknownFromR266 = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, {
+      ...baseDecisionContext,
+      actorKnownSkills: unknownProjection.actorKnownSkills,
+      actorKnownSkillsObserved: unknownProjection.actorKnownSkillsObserved
+    }
+  );
+  assert.deepEqual(unknownProjection.actorKnownSkills, []);
+  assert.equal(unknownProjection.actorKnownSkillsObserved, false);
+  assert.equal(unknownFromR266.decision.actorKnownSkillsObserved, false);
+  assert.equal(api.strategicValueFeatures.buildStrategicValueFeatures(unknownFromR266)
+    ['decision.actor_known_ability_inventory_observed'], 0);
+
+  const explicitEmptyProjection = api.strategicObservation.createVeyraObservationKeyProvider({
+    actorKnownSkillsProvider: () => []
+  })({ roster, actorId, legalActions, turnObservation: null });
+  const emptyFromR266 = api.strategicValueObservation.buildPublicStateValueObservation(
+    roster, 'ally', null, {
+      ...baseDecisionContext,
+      actorKnownSkills: explicitEmptyProjection.actorKnownSkills,
+      actorKnownSkillsObserved: explicitEmptyProjection.actorKnownSkillsObserved
+    }
+  );
+  assert.deepEqual(explicitEmptyProjection.actorKnownSkills, []);
+  assert.equal(explicitEmptyProjection.actorKnownSkillsObserved, true);
+  assert.equal(emptyFromR266.decision.actorKnownSkillsObserved, true);
+  assert.equal(api.strategicValueFeatures.buildStrategicValueFeatures(emptyFromR266)
+    ['decision.actor_known_ability_inventory_observed'], 1);
+
   let descriptorTrapCalls = 0;
   const reflectionContext = new Proxy({ ...baseDecisionContext, actorKnownSkills: [] }, {
     getOwnPropertyDescriptor(target, key) {
