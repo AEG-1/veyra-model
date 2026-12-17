@@ -5647,6 +5647,7 @@ function partyArmorPenTransactionError(code, write, reason, cause = null) {
 }
 
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {}) {
+  const descriptorOps = createPartyArmorPenDescriptorOps();
   // Snapshot the small identity-list primitives before any recipient
   // descriptor trap can poison their shared prototypes.
   const normalizePartyArmorPenId = PARTY_AP_STRING;
