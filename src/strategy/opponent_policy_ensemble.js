@@ -1286,6 +1286,37 @@ function createR383StunAvoidancePolicyDescriptor(options = {}) {
   });
 }
 
+const R384_POISON_SYNERGY_POLICY_VERSION = GameAI.R384_POISON_SYNERGY_POLICY_VERSION;
+
+function createR384PoisonSynergyPolicyDescriptor(options = {}) {
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(
+    options, new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']), 'R384');
+  const id = requiredText(supplied.id, 'R384 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R384 descriptor id must be a short stable identifier');
+  }
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {
+    rotationSlots: ['Slash'],
+    targetType: 'st_low'
+  };
+  const configuration = supplied.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R384 profiles, defaultProfile and configuration must be objects');
+  }
+  // The underlying GameAI descriptor pins the version and the required
+  // poisonedTargetSynergyPreference=true rule. This public Ensemble factory
+  // supplies the same bounded option snapshot and stable defaults as R382/R383.
+  return GameAI.createR384PoisonSynergyPolicyDescriptor({
+    id,
+    version: R384_POISON_SYNERGY_POLICY_VERSION,
+    seed: supplied.seed ?? 38401,
+    profiles,
+    defaultProfile,
+    configuration
+  });
+}
+
 const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_behavior_policy_set.v3';
 const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v5';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
@@ -3833,6 +3864,7 @@ module.exports = Object.freeze({
   createR381TokenConservationPolicyDescriptor,
   createR382StunFocusPolicyDescriptor,
   createR383StunAvoidancePolicyDescriptor,
+  createR384PoisonSynergyPolicyDescriptor,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
   CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
   runOpponentPolicyEnsembleWithCandidateSetBinding,
