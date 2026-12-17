@@ -1190,9 +1190,11 @@ function applyLoggedDamage(target, options = {}) {
   return applyDamage(target, amount, { ignoreShield: false, source, tag });
 }
 
-function poisonStatusFailure(code, message) {
+function poisonStatusFailure(code, message, { field, reason } = {}) {
   const error = new TypeError(message);
   error.code = code;
+  if (field !== undefined) error.field = field;
+  if (reason !== undefined) error.reason = reason;
   throw error;
 }
 
@@ -1206,17 +1208,34 @@ function inspectPoisonStatus(unit) {
       'Poison status requires a combatant object');
   }
   const readOwnData = field => {
-    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_reflectionError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        `Poison ${field} descriptor inspection failed`,
+        { field, reason: 'reflection_failure' });
+    }
     if (!descriptor) {
-      if (field in unit) {
+      let inherited;
+      try {
+        inherited = field in unit;
+      } catch (_reflectionError) {
         poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-          `Poison ${field} must be an own data property; inherited status is not accepted`);
+          `Poison ${field} inherited-property inspection failed`,
+          { field, reason: 'reflection_failure' });
+      }
+      if (inherited) {
+        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+          `Poison ${field} must be an own data property; inherited status is not accepted`,
+          { field, reason: 'inherited_property' });
       }
       return null;
     }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-        `Poison ${field} must be an own data property; accessors are not accepted`);
+        `Poison ${field} must be an own data property; accessors are not accepted`,
+        { field, reason: 'accessor' });
     }
     return descriptor;
   };
@@ -1255,9 +1274,20 @@ function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison turn counter must be writable for an Engine status transition');
   }
-  if (!status.turnsDescriptor && !Object.isExtensible(unit)) {
-    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-      'Poison turn counter cannot be added to a non-extensible combatant');
+  if (!status.turnsDescriptor) {
+    let extensible;
+    try {
+      extensible = Object.isExtensible(unit);
+    } catch (_reflectionError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison turn counter extensibility inspection failed',
+        { field: 'poisonTurns', reason: 'reflection_failure' });
+    }
+    if (!extensible) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison turn counter cannot be added to a non-extensible combatant',
+        { field: 'poisonTurns', reason: 'not_extensible' });
+    }
   }
   if (status.poisonedDescriptor && status.poisonedDescriptor.writable !== true) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
