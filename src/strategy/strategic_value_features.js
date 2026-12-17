@@ -217,6 +217,13 @@ function summarizeSide(units, prefix) {
   const tauntTurnsKnown = units.filter(unit => unit.tauntTurnsRemainingKnown);
   const tauntSkipKnown = units.filter(unit => unit.tauntSkipNextOwnerEndKnown);
   const tauntSourceKnown = units.filter(unit => unit.tauntSourceKnown);
+  const poisonStatusKnown = units.filter(unit => unit.poisonStatusKnown);
+  const poisonTurnsKnown = units.filter(unit => unit.poisonTurnsKnown);
+  const bleedStackTurnsKnown = units.filter(unit => unit.bleedStackTurnsKnown);
+  const bleedStacksKnown = units.filter(unit => unit.bleedStacksKnown);
+  const bleedTurnsKnown = units.filter(unit => unit.bleedTurnsKnown);
+  const burnTurnsKnown = units.filter(unit => unit.burnTurnsKnown);
+  const stunTurnsKnown = units.filter(unit => unit.stunTurnsKnown);
   const count = predicate => units.filter(predicate).length;
   const features = {
     [`${prefix}.roster_count`]: total,
@@ -269,16 +276,23 @@ function summarizeSide(units, prefix) {
     [`${prefix}.damage_dealt_sum`]: damageKnown.reduce((sum, unit) => sum + unit.damageDealt, 0),
     [`${prefix}.damage_dealt_mean`]: damageKnown.length
       ? damageKnown.reduce((sum, unit) => sum + unit.damageDealt, 0) / damageKnown.length : 0,
-    [`${prefix}.poison_turns_sum`]: units.reduce((sum, unit) => sum + unit.poisonTurns, 0),
-    [`${prefix}.bleed_stack_turns_sum`]: units.reduce((sum, unit) => sum + unit.bleedStackTurns, 0),
-    [`${prefix}.burn_turns_sum`]: units.reduce((sum, unit) => sum + unit.burnTurns, 0),
-    [`${prefix}.stun_turns_sum`]: units.reduce((sum, unit) => sum + unit.stunTurns, 0),
+    [`${prefix}.poison_status_known_count`]: poisonStatusKnown.length,
+    [`${prefix}.poison_turns_known_count`]: poisonTurnsKnown.length,
+    [`${prefix}.poison_turns_sum`]: poisonTurnsKnown.reduce((sum, unit) => sum + unit.poisonTurns, 0),
+    [`${prefix}.bleed_status_known_count`]: bleedStackTurnsKnown.length,
+    [`${prefix}.bleed_stacks_known_count`]: bleedStacksKnown.length,
+    [`${prefix}.bleed_turns_known_count`]: bleedTurnsKnown.length,
+    [`${prefix}.bleed_stack_turns_sum`]: bleedStackTurnsKnown.reduce((sum, unit) => sum + unit.bleedStackTurns, 0),
+    [`${prefix}.burn_turns_known_count`]: burnTurnsKnown.length,
+    [`${prefix}.burn_turns_sum`]: burnTurnsKnown.reduce((sum, unit) => sum + unit.burnTurns, 0),
+    [`${prefix}.stun_turns_known_count`]: stunTurnsKnown.length,
+    [`${prefix}.stun_turns_sum`]: stunTurnsKnown.reduce((sum, unit) => sum + unit.stunTurns, 0),
     [`${prefix}.debuff_count_sum`]: units.reduce((sum, unit) => sum + unit.debuffCount, 0),
     [`${prefix}.frostfire_remaining_sum`]: units.reduce((sum, unit) => sum + unit.frostfireRemaining, 0),
-    [`${prefix}.units_with_poison`]: count(unit => unit.poisonActive),
-    [`${prefix}.units_with_bleed`]: count(unit => unit.bleedStackTurns > 0),
-    [`${prefix}.units_with_burn`]: count(unit => unit.burnTurns > 0),
-    [`${prefix}.units_with_stun`]: count(unit => unit.stunTurns > 0),
+    [`${prefix}.units_with_poison`]: count(unit => unit.poisonStatusKnown && unit.poisonActive),
+    [`${prefix}.units_with_bleed`]: count(unit => unit.bleedStackTurnsKnown && unit.bleedStackTurns > 0),
+    [`${prefix}.units_with_burn`]: count(unit => unit.burnTurnsKnown && unit.burnTurns > 0),
+    [`${prefix}.units_with_stun`]: count(unit => unit.stunTurnsKnown && unit.stunTurns > 0),
     [`${prefix}.units_with_debuffs`]: count(unit => unit.debuffCount > 0),
     [`${prefix}.units_with_frostfire`]: count(unit => unit.frostfireRemaining > 0)
   };
@@ -367,6 +381,7 @@ function normalizeUnit(unit, index) {
     runtimeStateFailure('poisoned', 'counter_boolean_conflict', 'STRATEGIC_VALUE_POISON_STATE_CONFLICT');
   }
   const poisonActive = hasPoisonTurns ? poisonTurns > 0 : hasPoisonedFlag && poisoned;
+  const poisonStatusKnown = hasPoisonTurns || hasPoisonedFlag;
 
   const bleedStacksState = readOptionalOwnRuntimeState(unit, 'bleedStacks',
     value => Number.isSafeInteger(value) && value >= 0 && value <= 3);
@@ -378,6 +393,8 @@ function normalizeUnit(unit, index) {
     value => Number.isSafeInteger(value) && value >= 0);
   const bleedStacks = bleedStacksState.known ? bleedStacksState.value : 0;
   const bleedTurns = bleedTurnsState.known ? bleedTurnsState.value : 0;
+  const bleedStatusKnown = bleedStacksState.known && bleedTurnsState.known
+    && ((bleedStacks === 0) === (bleedTurns === 0));
   const burnTurns = burnTurnsState.known ? burnTurnsState.value : 0;
   const stunTurns = stunTurnsState.known ? stunTurnsState.value : 0;
   const debuffCount = finiteNonnegative(unit.debuffCount ?? 0, `observation.units[${index}].debuffCount`);
@@ -428,10 +445,17 @@ function normalizeUnit(unit, index) {
     tokens,
     damageDealt,
     poisonTurns,
+    poisonTurnsKnown: hasPoisonTurns,
     poisonActive,
-    bleedStackTurns: bleedStacks * bleedTurns,
+    poisonStatusKnown,
+    bleedStackTurns: bleedStatusKnown ? bleedStacks * bleedTurns : 0,
+    bleedStackTurnsKnown: bleedStatusKnown,
+    bleedStacksKnown: bleedStacksState.known,
+    bleedTurnsKnown: bleedTurnsState.known,
     burnTurns,
+    burnTurnsKnown: burnTurnsState.known,
     stunTurns,
+    stunTurnsKnown: stunTurnsState.known,
     debuffCount,
     frostfireRemaining,
     reviveShieldAmountKnown: reviveShieldAmount.known,
