@@ -732,17 +732,10 @@ const seenAegisLogIds = new Set();
     // The source projection intentionally omits ambiguous raw aliases. If a
     // row could be either Poison or Bleed, fail closed rather than classifying
     // it as an unrelated status and scoring a partial response.
-    if (effectSource?.status === 'ambiguous_multiple_fields') {
-      if (row.kind === 'status') {
-        recordIncompleteStatusObservation(
-          row,
-          'source_status_classification_ambiguous',
-          'The source status log is joined, but its effect/curse/status aliases are ambiguous. Retain a target-scoped/global unclassified status blocker rather than dropping independent recipients.'
-        );
-        continue;
-      }
-      return null;
-    }
+    // A fully joined ambiguous typed event still makes the candidate set
+    // incomplete. Only the earlier participant-identity guard may downgrade
+    // an incomplete status row to target-scoped/global coverage.
+    if (effectSource?.status === 'ambiguous_multiple_fields') return null;
     if (row.effect === 'Judgment Seal') {
       if (effectSource?.status !== 'single_field'
           || !['effect', 'curse', 'status'].includes(effectSource.field)

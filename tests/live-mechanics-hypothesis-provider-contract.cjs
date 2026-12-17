@@ -2312,9 +2312,8 @@ for (const invalid of [
 }
 
 
-// Ambiguous effect/curse/status aliases stay as target-scoped unclassified
-// coverage. They must not be promoted into Poison/Bleed or discard an
-// independent recipient's baseline worlds.
+// An ambiguous alias with a fully bound source actor and recipient keeps
+// the established fail-closed typed-event contract.
 {
   const ambiguousStatusEvidence = {
     ...judgmentSealCompetingStatusEvidence,
@@ -2326,16 +2325,35 @@ for (const invalid of [
       effectSource: { status: 'ambiguous_multiple_fields' }
     }]
   };
-  const ambiguousStatus = buildLiveMechanicsHypothesisSet({
+  assert.equal(buildLiveMechanicsHypothesisSet({
     ...input, eventEvidence: ambiguousStatusEvidence
+  }), null,
+  'a fully identified status with ambiguous aliases must not produce a partial hypothesis set');
+}
+
+// When actor identity is incomplete, the same ambiguous alias is retained as
+// an unclassified recipient-scoped blocker rather than discarding other worlds.
+{
+  const incompleteAmbiguousStatusEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...bleedObservation,
+      logId: 43,
+      actor: undefined,
+      target: { key: 'ally:2', side: 'ally' },
+      effectSource: { status: 'ambiguous_multiple_fields' }
+    }]
+  };
+  const incompleteAmbiguousStatus = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: incompleteAmbiguousStatusEvidence
   });
-  assert.ok(ambiguousStatus);
-  assert.equal(ambiguousStatus.coverage.hypothesisGroupCount, 0);
-  assert.equal(ambiguousStatus.coverage.generatedScenarioCount, 1);
-  assert.ok(ambiguousStatus.coverage.unmodeledMechanics.some(row =>
+  assert.ok(incompleteAmbiguousStatus);
+  assert.equal(incompleteAmbiguousStatus.coverage.hypothesisGroupCount, 0);
+  assert.equal(incompleteAmbiguousStatus.coverage.generatedScenarioCount, 1);
+  assert.ok(incompleteAmbiguousStatus.coverage.unmodeledMechanics.some(row =>
     row.mechanic === 'Unclassified status'
       && row.recipientId === 'warrior-2'
-      && row.disposition === 'source_status_classification_ambiguous'
+      && row.disposition === 'participant_identity_incomplete'
       && row.eventLogIds.includes(43)));
 }
 
