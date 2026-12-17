@@ -1884,6 +1884,25 @@ function addBleed(target, stacks = 1, turns = 2) {
     { field: 'bleedTurns', value: nextTurns, beforeDescriptor: current.turnsDescriptor }
   ]);
 }
+// Capture Burn transaction primitives before any caller-owned status Proxy can run a trap.
+const BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const BURN_STATUS_DEFINE_PROPERTY = Object.defineProperty;
+const BURN_STATUS_CREATE = Object.create;
+const BURN_STATUS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const BURN_STATUS_OBJECT_IS = Object.is;
+const BURN_STATUS_ARRAY_INCLUDES = Array.prototype.includes;
+const BURN_STATUS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const BURN_STATUS_REFLECT_APPLY = Reflect.apply;
+const BURN_STATUS_REFLECT_SET = Reflect.set;
+const BURN_STATUS_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
+
+function burnStatusHasOwn(value, key) {
+  return BURN_STATUS_REFLECT_APPLY(BURN_STATUS_HAS_OWN_PROPERTY, value, [key]);
+}
+function burnStatusArrayIncludes(values, value) {
+  return BURN_STATUS_REFLECT_APPLY(BURN_STATUS_ARRAY_INCLUDES, values, [value]);
+}
+
 function burnStatusFailure(reason, field) {
   const error = new TypeError('Burn state requires own writable data fields and a safe-integer owner-turn clock');
   error.code = 'STRATEGY_BURN_STATUS_STATE_INVALID';
@@ -1897,27 +1916,27 @@ function inspectBurnStatus(target, {
   writableFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
 } = {}) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
-  const descriptors = Object.create(null);
+  const descriptors = BURN_STATUS_CREATE(null);
   for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
     const field = fields[fieldIndex];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(target, field);
+      descriptor = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
     } catch (_reflectionError) {
       failure('reflection_failure', field);
     }
     if (!descriptor) failure('missing_own_data', field);
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!burnStatusHasOwn(descriptor, 'value')) {
       failure('accessor', field);
     }
-    if (writableFields.includes(field) && descriptor.writable !== true) {
+    if (burnStatusArrayIncludes(writableFields, field) && descriptor.writable !== true) {
       failure('not_writable', field);
     }
     descriptors[field] = descriptor;
   }
 
   const turns = descriptors.burnTurns.value;
-  if (!Number.isSafeInteger(turns) || turns < 0) {
+  if (!BURN_STATUS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
     failure('invalid_value', 'burnTurns');
   }
   for (let fieldIndex = 1; fieldIndex < fields.length; fieldIndex += 1) {
@@ -1937,9 +1956,9 @@ function inspectBurnStatus(target, {
 
 function sameBurnOwnDataDescriptor(actual, expected) {
   if (actual == null || expected == null) return actual == null && expected == null;
-  return Object.prototype.hasOwnProperty.call(actual, 'value')
-    && Object.prototype.hasOwnProperty.call(expected, 'value')
-    && Object.is(actual.value, expected.value)
+  return burnStatusHasOwn(actual, 'value')
+    && burnStatusHasOwn(expected, 'value')
+    && BURN_STATUS_OBJECT_IS(actual.value, expected.value)
     && actual.writable === expected.writable
     && actual.enumerable === expected.enumerable
     && actual.configurable === expected.configurable;
@@ -1947,11 +1966,11 @@ function sameBurnOwnDataDescriptor(actual, expected) {
 
 function writeBurnStatusFields(target, updates, status, failure = status.failure) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
-  const expected = Object.create(null);
+  const expected = BURN_STATUS_CREATE(null);
   for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
     const field = fields[fieldIndex];
     const before = status.descriptors[field];
-    expected[field] = Object.prototype.hasOwnProperty.call(updates, field)
+    expected[field] = burnStatusHasOwn(updates, field)
       ? { ...before, value: updates[field] }
       : before;
   }
@@ -1967,7 +1986,7 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
   const matchesDescriptor = (field, descriptor) => {
     let actual;
     try {
-      actual = Object.getOwnPropertyDescriptor(target, field);
+      actual = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
     } catch (_reflectionError) {
       markFailure(field, 'reflection_failure');
       return false;
@@ -1984,7 +2003,7 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
     for (let index = fields.length - 1; index >= 0; index -= 1) {
       const field = fields[index];
       try {
-        Reflect.defineProperty(target, field, status.descriptors[field]);
+        BURN_STATUS_REFLECT_DEFINE_PROPERTY(target, field, status.descriptors[field]);
       } catch (_rollbackError) {
         // The descriptor postcondition below is authoritative.
       }
@@ -1993,7 +2012,7 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
       // result, decides whether this field was actually restored.
       let actual;
       try {
-        actual = Object.getOwnPropertyDescriptor(target, field);
+        actual = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
       } catch (_reflectionError) {
         if (rollbackFailureField === null) rollbackFailureField = field;
         continue;
@@ -2012,7 +2031,7 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
         const field = fields[fieldIndex];
         let actual;
         try {
-          actual = Object.getOwnPropertyDescriptor(target, field);
+          actual = BURN_STATUS_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
         } catch (_reflectionError) {
           if (rollbackFailureField === null) rollbackFailureField = field;
           continue;
@@ -2047,10 +2066,10 @@ function writeBurnStatusFields(target, updates, status, failure = status.failure
   for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
 
     const field = fields[fieldIndex];
-    if (!Object.prototype.hasOwnProperty.call(updates, field)) continue;
+    if (!burnStatusHasOwn(updates, field)) continue;
     let accepted = false;
     try {
-      accepted = Reflect.set(target, field, updates[field]);
+      accepted = BURN_STATUS_REFLECT_SET(target, field, updates[field]);
     } catch (_writeError) {
       markFailure(field, 'write_failure');
       rollbackAndFail();
@@ -2094,7 +2113,7 @@ function burnCleanseStatusFailure(reason, field) {
 
 function addBurn(target, turns) {
   assertRealCombatantTarget(target, 'Burn');
-  if (!Number.isSafeInteger(turns) || turns < 1) {
+  if (!BURN_STATUS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
     throw new TypeError('Burn duration must be explicitly supplied');
   }
   const current = inspectBurnStatus(target);

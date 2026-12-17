@@ -697,4 +697,148 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     'a partial Burn cleanse must restore both latches and the unchanged clock');
 }
 
+// A hostile status descriptor trap can replace shared Object/Reflect/Array
+// methods after Burn preflight begins. The source captures all transaction
+// primitives at module initialization, so the grant must still commit real
+// descriptors instead of trusting a poisoned ambient reader or writer.
+{
+  const raw = makeTarget('burn-captured-intrinsics-success', {
+    burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const originals = {
+    getOwn: Object.getOwnPropertyDescriptor,
+    define: Object.defineProperty,
+    create: Object.create,
+    hasOwn: Object.prototype.hasOwnProperty,
+    objectIs: Object.is,
+    includes: Array.prototype.includes,
+    safeInteger: Number.isSafeInteger,
+    reflectApply: Reflect.apply,
+    reflectSet: Reflect.set,
+    reflectDefine: Reflect.defineProperty
+  };
+  const before = snapshotBurnDescriptors(raw);
+  let poisoned = false;
+  let result = null;
+  let failure = null;
+  const proxy = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'burnTurns' && !poisoned) {
+        poisoned = true;
+        Object.getOwnPropertyDescriptor = function () { throw new Error('poisoned Object.getOwnPropertyDescriptor'); };
+        Object.defineProperty = function () { throw new Error('poisoned Object.defineProperty'); };
+        Object.create = function () { throw new Error('poisoned Object.create'); };
+        Object.prototype.hasOwnProperty = function () { return false; };
+        Object.is = function () { return false; };
+        Array.prototype.includes = function () { return false; };
+        Number.isSafeInteger = function () { return false; };
+        Reflect.apply = function () { throw new Error('poisoned Reflect.apply'); };
+        Reflect.set = function () { return true; };
+        Reflect.defineProperty = function () { return true; };
+      }
+      return originals.getOwn(target, field);
+    }
+  });
+  try {
+    result = effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originals.getOwn;
+    Object.defineProperty = originals.define;
+    Object.create = originals.create;
+    Object.prototype.hasOwnProperty = originals.hasOwn;
+    Object.is = originals.objectIs;
+    Array.prototype.includes = originals.includes;
+    Number.isSafeInteger = originals.safeInteger;
+    Reflect.apply = originals.reflectApply;
+    Reflect.set = originals.reflectSet;
+    Reflect.defineProperty = originals.reflectDefine;
+  }
+  assert.equal(poisoned, true,
+    'the first Burn descriptor trap must poison ambient transaction intrinsics');
+  assert.equal(failure, null,
+    'captured Burn transaction methods must complete a real grant under ambient poisoning');
+  assert.deepEqual(result, { turns: 3, outgoingDamagePenaltyActive: true });
+  assert.deepEqual(snapshotBurnDescriptors(raw), {
+    burnTurns: { ...before.burnTurns, value: 3 },
+    burnDamagePenaltyActive: { ...before.burnDamagePenaltyActive, value: true },
+    burnActionPending: { ...before.burnActionPending, value: false }
+  }, 'captured methods must commit the exact intended Burn tuple');
+}
+
+// The failure path also needs captured setter/rollback methods. A swallowed
+// final-latch setter must be detected and every original descriptor restored,
+// even after the first descriptor trap poisons ambient inspection and write APIs.
+{
+  const raw = makeTarget('burn-captured-intrinsics-rollback', {
+    burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  const originals = {
+    getOwn: Object.getOwnPropertyDescriptor,
+    define: Object.defineProperty,
+    create: Object.create,
+    hasOwn: Object.prototype.hasOwnProperty,
+    objectIs: Object.is,
+    includes: Array.prototype.includes,
+    safeInteger: Number.isSafeInteger,
+    reflectApply: Reflect.apply,
+    reflectSet: Reflect.set,
+    reflectDefine: Reflect.defineProperty
+  };
+  const before = snapshotBurnDescriptors(raw);
+  let poisoned = false;
+  let writeNoOp = false;
+  let failure = null;
+  const proxy = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'burnTurns' && !poisoned) {
+        poisoned = true;
+        Object.getOwnPropertyDescriptor = function () { throw new Error('poisoned descriptor read'); };
+        Object.defineProperty = function () { throw new Error('poisoned descriptor write'); };
+        Object.create = function () { throw new Error('poisoned Object.create'); };
+        Object.prototype.hasOwnProperty = function () { return false; };
+        Object.is = function () { return false; };
+        Array.prototype.includes = function () { return false; };
+        Number.isSafeInteger = function () { return false; };
+        Reflect.apply = function () { throw new Error('poisoned Reflect.apply'); };
+        Reflect.set = function () { return true; };
+        Reflect.defineProperty = function () { return true; };
+      }
+      return originals.getOwn(target, field);
+    },
+    set(target, field, value) {
+      if (field === 'burnActionPending' && value === false) {
+        writeNoOp = true;
+        return true;
+      }
+      return originals.reflectSet(target, field, value, target);
+    }
+  });
+  try {
+    effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originals.getOwn;
+    Object.defineProperty = originals.define;
+    Object.create = originals.create;
+    Object.prototype.hasOwnProperty = originals.hasOwn;
+    Object.is = originals.objectIs;
+    Array.prototype.includes = originals.includes;
+    Number.isSafeInteger = originals.safeInteger;
+    Reflect.apply = originals.reflectApply;
+    Reflect.set = originals.reflectSet;
+    Reflect.defineProperty = originals.reflectDefine;
+  }
+  assert.equal(poisoned, true);
+  assert.equal(writeNoOp, true,
+    'the final Burn latch must exercise a swallowed write before rollback');
+  assert.equal(failure?.code, 'STRATEGY_BURN_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'burnActionPending');
+  assert.equal(failure?.reason, 'write_failure');
+  assert.deepEqual(snapshotBurnDescriptors(raw), before,
+    'captured descriptor and Reflect rollback methods must restore the exact original Burn tuple');
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
