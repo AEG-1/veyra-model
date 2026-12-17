@@ -104,6 +104,7 @@ function makeRoster(config, variant) {
       alive: true,
       hp: 100 - variant * 2 - (side === 'enemy' ? index % 5 : 0),
       maxHP: 100,
+      slotVacant: false,
       shield: (variant + index) % 3,
       tokens: 100,
       tokensMax: 100,
