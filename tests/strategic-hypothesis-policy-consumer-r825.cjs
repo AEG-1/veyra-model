@@ -632,6 +632,159 @@ function materialScore(units, weights = {}) {
   assert.equal(optionalDebuffGetterCalls, 0);
 }
 
+// If source-row ownKeys fails, the bounded fallback must still preserve every
+// Engine attacker probe/formula operand. Otherwise missing armor penetration,
+// outgoing multipliers, exploit trait or Runic resource identity silently fall
+// back to different combat formulas. Nested sourceFieldStates is detached by
+// its own bounded descriptor snapshot; no caller [[Get]] is allowed at either
+// level.
+{
+  const sourceStateReads = [];
+  let nestedGetCalls = 0;
+  const sourceFieldStates = new Proxy({
+    advanced_resource: 'number_positive',
+    advanced_resource_max: 'number_positive'
+  }, {
+    get(_target, field) {
+      nestedGetCalls += 1;
+      throw new Error('nested sourceFieldStates [[Get]] must not execute: ' + String(field));
+    },
+    getOwnPropertyDescriptor(target, field) {
+      sourceStateReads.push(String(field));
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  function makeAttackActor({ includeFormulaInputs = true, nestedStates = sourceFieldStates } = {}) {
+    const unit = SourceEffects.makeCombatant({
+      id: 'material-fallback-attacker',
+      side: 'ally',
+      class: 'Magic Knight',
+      hp: 1000,
+      maxHP: 1000,
+      shield: 0,
+      resource: 100,
+      resourceMax: 100,
+      advancedResourceName: 'Runic Energy',
+      attackCore: 600,
+      attackEquipment: 100,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      sourceFieldStates: nestedStates
+    });
+    if (includeFormulaInputs) {
+      unit.armorPenBuff = 40;
+      unit.backStabPenetration = 25;
+      unit.outgoingMultiplier = 1.35;
+      unit.exploitTrait = true;
+    }
+    return unit;
+  }
+
+  function makeAttackTarget() {
+    return SourceEffects.makeCombatant({
+      id: 'material-fallback-target',
+      side: 'enemy',
+      class: 'Warrior',
+      hp: 10000,
+      maxHP: 10000,
+      shield: 0,
+      attackCore: 100,
+      defenseCore: 450,
+      defenseEquipment: 100,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      debuffCount: 2
+    });
+  }
+
+  function forecast(attacker) {
+    return StrategicPolicy.chooseStrategicMove({
+      state: { combatants: [attacker, makeAttackTarget()] },
+      actorId: 'material-fallback-attacker',
+      legalActions: [{
+        actionId: 'material-ownkeys-fallback-attack',
+        actorId: 'material-fallback-attacker',
+        targetId: 'material-fallback-target',
+        skill: { name: 'Slash' },
+        resourceTransition: {
+          gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+        }
+      }],
+      luckSamples: 0
+    });
+  }
+
+  const ordinary = forecast(makeAttackActor());
+  const ordinaryReport = ordinary.rankedActions[0].deterministic;
+  assert.equal(ordinary.selectionStatus, 'ranked');
+  assert.ok(ordinaryReport.statMatchup.armorPenetration > 0,
+    'the baseline forecast consumes the nonzero armor/backstab penetration inputs');
+  assert.ok(ordinaryReport.targetDamage > 0);
+  assert.equal(ordinaryReport.stateDelta.riderEvents.some(row =>
+    row.effect === 'runic_momentum_shield'), true,
+    'the baseline consumes the full Runic Energy meter and emits its Runic Momentum rider');
+
+  const descriptorReads = [];
+  let topLevelGetCalls = 0;
+  const source = makeAttackActor();
+  const hostile = new Proxy(source, {
+    ownKeys() {
+      throw new Error('synthetic combatant ownKeys failure');
+    },
+    get(_target, field) {
+      topLevelGetCalls += 1;
+      throw new Error('combatant [[Get]] must not execute: ' + String(field));
+    },
+    getOwnPropertyDescriptor(target, field) {
+      descriptorReads.push(String(field));
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const fallback = forecast(hostile);
+  const fallbackReport = fallback.rankedActions[0].deterministic;
+  assert.equal(fallback.selectionStatus, ordinary.selectionStatus);
+  assert.equal(fallbackReport.targetDamage, ordinaryReport.targetDamage,
+    'bounded fallback preserves the actual attack damage formula');
+  assert.deepEqual(fallbackReport.statMatchup, ordinaryReport.statMatchup,
+    'bounded fallback preserves both armor-penetration channels and clash inputs');
+  assert.deepEqual(fallbackReport.stateDelta, ordinaryReport.stateDelta,
+    'bounded fallback preserves the complete attack/rider/resource result');
+  assert.equal(topLevelGetCalls, 0,
+    'the outer combatant Proxy is consumed exclusively through descriptors');
+  assert.equal(nestedGetCalls, 0,
+    'nested sourceFieldStates is detached without invoking its [[Get]] trap');
+  for (const field of [
+    'armorPenBuff', 'backStabPenetration', 'advancedResourceName',
+    'sourceFieldStates', 'outgoingMultiplier', 'exploitTrait'
+  ]) {
+    assert.ok(descriptorReads.includes(field),
+      'bounded fallback must inspect Engine-consumed field ' + field);
+  }
+  assert.ok(sourceStateReads.includes('advanced_resource'));
+  assert.ok(sourceStateReads.includes('advanced_resource_max'));
+
+  // Prove the inputs materially affect the forecast rather than merely being
+  // copied into an unused row: without the four formula operands and Runic
+  // identity, the same action must have a different damage/rider result.
+  const control = forecast(makeAttackActor({
+    includeFormulaInputs: false,
+    nestedStates: { advanced_resource: 'number_positive', advanced_resource_max: 'number_positive' }
+  }));
+  const controlReport = control.rankedActions[0].deterministic;
+  assert.notEqual(controlReport.targetDamage, ordinaryReport.targetDamage,
+    'the attacker formula fields affect the deterministic attack output');
+  assert.equal(controlReport.stateDelta.riderEvents.some(row =>
+    row.effect === 'runic_momentum_shield'), false,
+    'advancedResourceName controls whether the Runic Momentum lifecycle applies');
+}
+
 const healActor = {
   actionId: 'heal-actor',
   actorId: 'actor',
