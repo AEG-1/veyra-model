@@ -954,10 +954,9 @@ const seenAegisLogIds = new Set();
   ];
   const partyApRosterRef = liveRosterRef(matchId, turnNo);
   let partyApGroup = null;
-  let partyApBaseline = null;
   let partyApBaselineFailure = null;
   try {
-    partyApBaseline = PartyApHypothesis.validateReapplicationBaseline(currentRoster, actorId);
+    PartyApHypothesis.validateReapplicationBaseline(currentRoster, actorId);
     partyApGroup = PartyApHypothesis.buildPartyApReapplicationHypothesisGroup();
     partyApGroup = {
       ...partyApGroup,
