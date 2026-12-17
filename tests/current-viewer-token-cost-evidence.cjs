@@ -190,6 +190,7 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       maxHP: 100,
       tokens: 40,
       tokensMax: 40,
+      sourceFieldStates: { tokens: 'number_positive', tokens_max: 'number_positive' },
       resource: 0,
       resourceMax: 100,
       advancedResourceName: actorClass === 'Cleric' ? 'Grace' : 'Rage'
