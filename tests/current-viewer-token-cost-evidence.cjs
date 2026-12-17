@@ -720,6 +720,80 @@ for (const field of ['rate', 'cost_scaled']) {
   assert.equal(getTrapCalls, 0, field + ': Proxy coercion get trap must not execute');
 }
 
+// R420 rejection metadata must be constructed from module-captured
+// primitives after a caller-owned descriptor trap poisons Error.prototype.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const originalCode = nativeGetOwn(NativeError.prototype, 'code');
+  const originalField = nativeGetOwn(NativeError.prototype, 'field');
+  const setterCalls = { code: 0, field: 0 };
+  let descriptorTrapCalls = 0;
+  let failure = null;
+  const raw = new Proxy({ id: 'r420-error-metadata', name: 'Revive' }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'skill_numeric_id') {
+        descriptorTrapCalls += 1;
+        nativeDefine(NativeError.prototype, 'code', {
+          configurable: true,
+          set() {
+            setterCalls.code += 1;
+            throw new NativeError('Error.prototype.code setter must not run');
+          }
+        });
+        nativeDefine(NativeError.prototype, 'field', {
+          configurable: true,
+          set() {
+            setterCalls.field += 1;
+            throw new NativeError('Error.prototype.field setter must not run');
+          }
+        });
+        return {
+          get() { return 7; },
+          enumerable: true,
+          configurable: true
+        };
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    R420DescriptorMetadata.normalizeDescriptorMetadata(raw, 7);
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalCode) nativeDefine(NativeError.prototype, 'code', originalCode);
+    else delete NativeError.prototype.code;
+    if (originalField) nativeDefine(NativeError.prototype, 'field', originalField);
+    else delete NativeError.prototype.field;
+  }
+  assert.equal(descriptorTrapCalls, 1,
+    'the supported skill_numeric_id descriptor trap must poison inherited error setters');
+  assert.ok(failure instanceof NativeError,
+    'R420 accessor rejection must remain a native Error after the caller trap');
+  assert.equal(failure.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
+  assert.equal(failure.field, 'me.skills[7].skill_numeric_id');
+  assert.deepEqual(nativeGetOwn(failure, 'code'), {
+    value: 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  assert.deepEqual(nativeGetOwn(failure, 'field'), {
+    value: 'me.skills[7].skill_numeric_id',
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  assert.deepEqual(setterCalls, { code: 0, field: 0 },
+    'R420 error normalization must define own metadata without inherited setters');
+  assert.deepEqual(nativeGetOwn(NativeError.prototype, 'code'), originalCode,
+    'Error.prototype.code descriptor must be restored exactly');
+  assert.deepEqual(nativeGetOwn(NativeError.prototype, 'field'), originalField,
+    'Error.prototype.field descriptor must be restored exactly');
+}
+
 // A JSON-parser-owned current-viewer descriptor may cross a caller Proxy
 // ownKeys trap while R420 snapshots its raw descriptor. Capture the property
 // writer before that trap so the cloned evidence does not dispatch a page
