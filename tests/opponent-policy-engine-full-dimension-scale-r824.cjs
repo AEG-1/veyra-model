@@ -782,9 +782,9 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
 
 
 
-// A failed scheduled cell must remain pending in the digest-bound resume
-// cursor. Retrying the exact cursor is deterministic, returns the same
-// candidate-specific receipts, and cannot be replayed against another schedule.
+// Unvisited world/policy cells must receive a first attempt before persistent
+// failures are retried. Otherwise maxCells: 1 can retry the same failing cell
+// forever and never cover the remainder of the grid.
 {
   const resumeWorlds = worlds.slice(0, 2);
   const resumeCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 2);
@@ -808,31 +808,34 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
     maxTotalBranches: 6,
     enableCellResultCache: false
   };
-  let failureInjected = false;
+  let holdFirstWorldFailures = true;
+  let firstWorldFailureCount = 0;
   let providerCalls = 0;
   const retryableProvider = (roster, currentActorId, context = {}) => {
     providerCalls += 1;
-    if (!failureInjected && context.scenarioId === resumeWorlds[0].scenario.scenarioId) {
-      failureInjected = true;
-      throw new Error('R824 synthetic transient schedule-cell failure');
+    if (holdFirstWorldFailures && context.scenarioId === resumeWorlds[0].scenario.scenarioId) {
+      firstWorldFailureCount += 1;
+      throw new Error('R824 synthetic persistent schedule-cell failure');
     }
     return legalActionsProvider(roster, currentActorId, context);
   };
   const settings = { ...resumeSettings, legalActionsProvider: retryableProvider };
   const failedPage = Ensemble.runOpponentPolicyEnsemble(settings);
-  assert.equal(failureInjected, true,
-    'the first selected world-policy cell must encounter the one-shot transient provider failure');
+  assert.equal(firstWorldFailureCount, 1,
+    'the first world/policy cell must encounter the persistent provider failure');
   assert.equal(failedPage.evaluation.worldCells.length, 0);
   assert.equal(failedPage.diagnostics.cells.length, 1);
   assert.equal(failedPage.diagnostics.cells[0].status, 'omitted');
   assert.equal(failedPage.evaluation.continuationReceiptCoverage.issuedReceiptCount, 0);
   assert.equal(failedPage.evaluation.continuationReceiptCoverage.omittedCellReceiptCount,
     resumeCandidateSets[0].legalActions.length);
+  const failedCellKey = failedPage.diagnostics.cells[0].cellKey;
   const failedCursor = failedPage.diagnostics.performance.schedule.nextCursor;
-  assert.ok(failedCursor, 'a transiently failed cell must produce a resumable cursor');
+  assert.ok(failedCursor, 'a failed cell must produce a resumable cursor');
   assert.equal(failedCursor.nextIndex, 1);
-  assert.deepEqual(failedCursor.pendingCellKeys, [failedPage.diagnostics.cells[0].cellKey]);
+  assert.deepEqual(failedCursor.pendingCellKeys, [failedCellKey]);
   assert.equal(failedPage.diagnostics.performance.schedule.retryCellCount, 0);
+  assert.equal(failedPage.diagnostics.performance.schedule.newCellCount, 1);
 
   const badCheckpoint = { ...failedCursor, checkpointSha256: DIGEST('f') };
   const callsBeforeRejectedCursors = providerCalls;
@@ -880,30 +883,34 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(providerCalls, callsBeforeRejectedCursors,
     'invalid or foreign resume cursors must be rejected before invoking the response provider');
 
-  function resumePage() {
+  function resumePage(resumeCursor = failedCursor) {
     return Ensemble.runOpponentPolicyEnsemble({
       ...settings,
-      resumeCursor: failedCursor
+      resumeCursor
     });
   }
-  const retryPageA = resumePage();
-  const retryPageB = resumePage();
-  for (const page of [retryPageA, retryPageB]) {
-    assert.equal(page.diagnostics.performance.schedule.retryCellCount, 1);
+
+  const advancePageA = resumePage();
+  const advancePageB = resumePage();
+  for (const page of [advancePageA, advancePageB]) {
+    assert.equal(page.diagnostics.performance.schedule.retryCellCount, 0,
+      'fresh unvisited work must take the page before the persistently failing retry');
+    assert.equal(page.diagnostics.performance.schedule.newCellCount, 1);
     assert.equal(page.evaluation.worldCells.length, 1);
     assert.equal(page.diagnostics.cells[0].status, 'complete');
-    assert.equal(page.evaluation.continuationReceiptCoverage.scheduledReceiptCount,
-      resumeCandidateSets[0].legalActions.length);
-    assert.equal(page.evaluation.continuationReceiptCoverage.issuedReceiptCount,
-      resumeCandidateSets[0].legalActions.length);
-    assert.equal(page.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
     const cell = page.evaluation.worldCells[0];
-    assert.equal(cell.candidateOutcomes.length,
-      resumeCandidateSets.find(row => row.worldId === cell.worldId).legalActions.length);
+    const cellCandidateSet = resumeCandidateSets.find(row => row.worldId === cell.worldId);
+    assert.ok(cellCandidateSet);
+    assert.equal(page.evaluation.continuationReceiptCoverage.scheduledReceiptCount,
+      cellCandidateSet.legalActions.length);
+    assert.equal(page.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+      cellCandidateSet.legalActions.length);
+    assert.equal(page.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+    assert.equal(cell.candidateOutcomes.length, cellCandidateSet.legalActions.length);
     for (const row of cell.candidateOutcomes) {
       const receipt = row.continuationReceipt;
       assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(receipt),
-        'every retried candidate must receive a fresh branded continuation receipt');
+        'every fresh-cell candidate must receive a branded continuation receipt');
       assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
         rootDecisionPointSha256: Runner.hashJson(receipt.rootDecisionPointIdentity),
         sourceWorldIdentity: receipt.sourceWorldIdentity,
@@ -920,37 +927,112 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
       }), receipt);
     }
   }
-  assert.deepEqual(retryPageA.evaluation.worldCells, retryPageB.evaluation.worldCells,
-    'replaying the same valid cursor with the same immutable inputs must reproduce identical cell and receipt identities');
-  assert.deepEqual(retryPageA.diagnostics.performance.schedule.nextCursor,
-    retryPageB.diagnostics.performance.schedule.nextCursor,
+  assert.deepEqual(advancePageA.evaluation.worldCells, advancePageB.evaluation.worldCells,
+    'replaying the same valid cursor must reproduce identical cell and receipt identities');
+  assert.deepEqual(advancePageA.diagnostics.performance.schedule.nextCursor,
+    advancePageB.diagnostics.performance.schedule.nextCursor,
     'deterministic cursor replay must yield the same next checkpoint');
+  assert.equal(advancePageA.diagnostics.performance.schedule.nextCursor.nextIndex, 2);
+  assert.deepEqual(advancePageA.diagnostics.performance.schedule.nextCursor.pendingCellKeys,
+    [failedCellKey],
+    'the old failed cell remains pending while a later world/policy cell is attempted');
 
-  const resumedCells = [...retryPageA.evaluation.worldCells];
-  let nextCursor = retryPageA.diagnostics.performance.schedule.nextCursor;
+  const resumedCells = [...advancePageA.evaluation.worldCells];
+  let nextCursor = advancePageA.diagnostics.performance.schedule.nextCursor;
   let resumedPageCount = 1;
+  let secondFailedCellKey = null;
+  const expectedCellCount = resumeWorlds.length * resumePolicies.length;
+  while (nextCursor && nextCursor.nextIndex < expectedCellCount) {
+    const page = resumePage(nextCursor);
+    assert.equal(page.diagnostics.performance.schedule.retryCellCount, 0,
+      'unvisited schedule entries must continue to advance ahead of pending retries');
+    assert.equal(page.diagnostics.performance.schedule.newCellCount, 1);
+    assert.equal(page.diagnostics.cells.length, 1);
+    if (page.diagnostics.cells[0].status === 'omitted') {
+      assert.equal(page.diagnostics.cells[0].errorCode, 'R824_CELL_FAILED');
+      assert.equal(JSON.parse(page.diagnostics.cells[0].cellKey)[0], resumeWorlds[0].worldId,
+        'the second policy cell in the persistently failing world must also remain explicitly pending');
+      secondFailedCellKey = page.diagnostics.cells[0].cellKey;
+    } else {
+      assert.equal(page.diagnostics.cells[0].status, 'complete');
+      assert.equal(page.evaluation.worldCells.length, 1);
+      resumedCells.push(...page.evaluation.worldCells);
+    }
+    nextCursor = page.diagnostics.performance.schedule.nextCursor;
+    resumedPageCount += 1;
+    assert.ok(resumedPageCount < 9,
+      'a persistent pending failure must not prevent first attempts of later world-policy cells');
+  }
+
+  assert.ok(nextCursor, 'the two persistent failures must remain pending after the first full schedule pass');
+  assert.equal(nextCursor.nextIndex, expectedCellCount);
+  assert.equal(nextCursor.pendingCellKeys.length, 2);
+  assert.equal(firstWorldFailureCount, 2);
+  assert.equal(secondFailedCellKey !== null, true);
+  assert.deepEqual(nextCursor.pendingCellKeys, [failedCellKey, secondFailedCellKey]);
+  const pendingQueueBeforeTamper = providerCalls;
+  const reorderedQueue = {
+    ...nextCursor,
+    pendingCellKeys: nextCursor.pendingCellKeys.slice().reverse()
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    ...settings,
+    resumeCursor: reorderedQueue
+  }), error => error?.code === 'R824_SCHEDULE_CURSOR_INVALID',
+  'pending retry order is checkpoint-bound and cannot be reordered without a matching digest');
+  assert.equal(providerCalls, pendingQueueBeforeTamper,
+    'a reordered retry queue must be rejected before invoking the response provider');
+  assert.equal(resumedCells.length, 2,
+    'both cells in the healthy world must complete before either persistent failure is retried');
+
+  // Repeated failures rotate behind other pending work instead of owning every
+  // retry page. Both failed cells must receive another attempt in turn.
+  const persistentRetryPageA = resumePage(nextCursor);
+  assert.equal(persistentRetryPageA.diagnostics.performance.schedule.retryCellCount, 1);
+  assert.equal(persistentRetryPageA.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(persistentRetryPageA.diagnostics.cells[0].status, 'omitted');
+  assert.equal(firstWorldFailureCount, 3);
+  resumedPageCount += 1;
+  nextCursor = persistentRetryPageA.diagnostics.performance.schedule.nextCursor;
+  assert.deepEqual(nextCursor.pendingCellKeys, [secondFailedCellKey, failedCellKey],
+    'the failed head entry must rotate behind other pending cells');
+
+  const persistentRetryPageB = resumePage(nextCursor);
+  assert.equal(persistentRetryPageB.diagnostics.performance.schedule.retryCellCount, 1);
+  assert.equal(persistentRetryPageB.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(persistentRetryPageB.diagnostics.cells[0].status, 'omitted');
+  assert.equal(firstWorldFailureCount, 4);
+  resumedPageCount += 1;
+  nextCursor = persistentRetryPageB.diagnostics.performance.schedule.nextCursor;
+  assert.deepEqual(nextCursor.pendingCellKeys, [failedCellKey, secondFailedCellKey],
+    'the retry queue must continue rotating after every failed attempt');
+
+  // Once the provider recovers, the exact pending entries are retried with
+  // their original identities and can complete without restarting the grid.
+  holdFirstWorldFailures = false;
   while (nextCursor) {
-    const page = Ensemble.runOpponentPolicyEnsemble({
-      ...settings,
-      resumeCursor: nextCursor
-    });
-    assert.equal(page.diagnostics.cells.every(cell => cell.status === 'complete'), true);
+    const page = resumePage(nextCursor);
+    assert.equal(page.diagnostics.performance.schedule.retryCellCount, 1);
+    assert.equal(page.diagnostics.performance.schedule.newCellCount, 0);
+    assert.equal(page.diagnostics.cells.length, 1);
+    assert.equal(page.diagnostics.cells[0].status, 'complete');
+    assert.equal(page.evaluation.worldCells.length, 1);
     resumedCells.push(...page.evaluation.worldCells);
     nextCursor = page.diagnostics.performance.schedule.nextCursor;
     resumedPageCount += 1;
-    assert.ok(resumedPageCount < 6, 'pending-cell retries must not starve later world-policy cells');
+    assert.ok(resumedPageCount < 9, 'each pending cell must be retried exactly once after recovery');
   }
-  assert.equal(resumedPageCount, 4,
-    'the transiently failed cell plus the three remaining scheduled cells must finish in four cursor pages');
+  assert.equal(resumedPageCount, 7,
+    'the first sweep covers four world/policy cells, two failed retry turns rotate, and recovery completes both');
   assert.equal(resumedCells.length, 4);
   assert.equal(new Set(resumedCells.map(cell => cell.worldId + '|' + cell.opponentPolicyIdentity.id)).size, 4,
-    'resuming after the failed page must produce every world-policy cell exactly once');
+    'resuming after persistent failures must produce every world-policy cell exactly once');
   const resumedReceiptRows = resumedCells.flatMap(cell => cell.candidateOutcomes);
   assert.equal(resumedReceiptRows.length, 18);
   assert.ok(resumedReceiptRows.every(row => row.complete && row.terminal
     && row.continuationReceiptStatus === 'issued'
     && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)),
-  'the complete resumed schedule must preserve every candidate-specific continuation receipt');
+  'the recovered schedule must preserve every candidate-specific continuation receipt');
   for (const row of resumedReceiptRows) {
     const receipt = row.continuationReceipt;
     assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
@@ -968,6 +1050,173 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
       postDecisionOutcomeIncluded: false
     }), receipt,
     'every candidate across all resumed pages must pass the producer-owned receipt validator');
+  }
+}
+
+// Fresh cells that cannot fit after an earlier whole-cell reservation remain
+// ahead of older failures. A complete schedule requires at least two distinct
+// response policies; the fixture covers the diagonal and remainder cell order.
+{
+  const fairWorlds = worlds.slice(0, 3);
+  const fairCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 3);
+  const fairPolicies = policies.slice(0, 2);
+  let holdFairFailure = true;
+  let fairFirstWorldFailureCount = 0;
+  const fairProvider = (roster, currentActorId, context = {}) => {
+    if (holdFairFailure
+        && context.scenarioId === fairWorlds[0].scenario.scenarioId) {
+      fairFirstWorldFailureCount += 1;
+      throw new Error('R824 synthetic fair-queue persistent failure');
+    }
+    return legalActionsProvider(roster, currentActorId, context);
+  };
+  const fairSettings = {
+    worlds: fairWorlds,
+    opponentPolicies: fairPolicies,
+    legalActionsProvider: fairProvider,
+    verifiedRootLegalActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: fairCandidateSets,
+    baselineWorldId: worlds[0].worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells: 2,
+    maxTotalBranches: 6,
+    enableCellResultCache: false
+  };
+  const firstPage = Ensemble.runOpponentPolicyEnsemble(fairSettings);
+  assert.equal(firstPage.diagnostics.performance.schedule.newCellCount, 2);
+  assert.equal(firstPage.diagnostics.performance.schedule.retryCellCount, 0);
+  assert.equal(firstPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
+  assert.equal(firstPage.diagnostics.cells.length, 1);
+  assert.equal(firstPage.diagnostics.cells[0].status, 'omitted');
+  assert.equal(JSON.parse(firstPage.diagnostics.cells[0].cellKey)[0], fairWorlds[0].worldId);
+  assert.equal(fairFirstWorldFailureCount, 1);
+  const firstCursor = firstPage.diagnostics.performance.schedule.nextCursor;
+  assert.ok(firstCursor);
+  const failedKey = firstPage.diagnostics.cells[0].cellKey;
+  const firstDeferredKey = firstCursor.pendingCellKeys[0];
+  assert.equal(JSON.parse(firstDeferredKey)[0], fairWorlds[1].worldId);
+  assert.deepEqual(firstCursor.pendingCellKeys, [firstDeferredKey, failedKey],
+    'the first unattempted branch-budget deferral takes priority over the older failure');
+
+  // The diagonal schedule's third world gets both policy first attempts before
+  // either the unattempted six-candidate cell or the old failed cell is retried.
+  const secondPage = Ensemble.runOpponentPolicyEnsemble({
+    ...fairSettings,
+    resumeCursor: firstCursor
+  });
+  assert.equal(secondPage.diagnostics.performance.schedule.newCellCount, 2);
+  assert.equal(secondPage.diagnostics.performance.schedule.retryCellCount, 0);
+  assert.equal(secondPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 0);
+  assert.equal(secondPage.evaluation.worldCells.length, 2);
+  assert.ok(secondPage.evaluation.worldCells.every(cell => cell.worldId === fairWorlds[2].worldId));
+  assert.equal(new Set(secondPage.evaluation.worldCells.map(cell =>
+    cell.opponentPolicyIdentity.id)).size, 2);
+  const secondCursor = secondPage.diagnostics.performance.schedule.nextCursor;
+  assert.ok(secondCursor);
+  assert.deepEqual(secondCursor.pendingCellKeys, [firstDeferredKey, failedKey]);
+
+  // The remainder introduces another fresh six-candidate deferral and a
+  // second failed policy cell. The never-executed deferral is again put first.
+  const thirdPage = Ensemble.runOpponentPolicyEnsemble({
+    ...fairSettings,
+    resumeCursor: secondCursor
+  });
+  assert.equal(thirdPage.diagnostics.performance.schedule.newCellCount, 2);
+  assert.equal(thirdPage.diagnostics.performance.schedule.retryCellCount, 0);
+  assert.equal(thirdPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
+  assert.equal(thirdPage.diagnostics.cells.length, 1);
+  assert.equal(thirdPage.diagnostics.cells[0].status, 'omitted');
+  assert.equal(JSON.parse(thirdPage.diagnostics.cells[0].cellKey)[0], fairWorlds[0].worldId);
+  assert.equal(fairFirstWorldFailureCount, 2);
+  const secondFailedKey = thirdPage.diagnostics.cells[0].cellKey;
+  const secondDeferredKey = thirdPage.diagnostics.performance.schedule.nextCursor.pendingCellKeys[0];
+  assert.equal(JSON.parse(secondDeferredKey)[0], fairWorlds[1].worldId);
+  const thirdCursor = thirdPage.diagnostics.performance.schedule.nextCursor;
+  assert.ok(thirdCursor);
+  assert.deepEqual(thirdCursor.pendingCellKeys,
+    [secondDeferredKey, firstDeferredKey, failedKey, secondFailedKey],
+    'new budget deferrals stay ahead of earlier deferrals and attempted failures');
+
+  // After the first sweep, pending deferrals are retried before failed cells.
+  // A whole six-candidate cell owns the page budget, so the next deferral stays
+  // at the queue head rather than being partially evaluated or silently dropped.
+  const fourthPage = Ensemble.runOpponentPolicyEnsemble({
+    ...fairSettings,
+    resumeCursor: thirdCursor
+  });
+  assert.equal(fourthPage.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(fourthPage.diagnostics.performance.schedule.retryCellCount, 2);
+  assert.equal(fourthPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
+  assert.equal(fourthPage.evaluation.worldCells.length, 1);
+  assert.equal(fourthPage.evaluation.worldCells[0].worldId, fairWorlds[1].worldId);
+  const fourthCursor = fourthPage.diagnostics.performance.schedule.nextCursor;
+  assert.ok(fourthCursor);
+  assert.deepEqual(fourthCursor.pendingCellKeys, [firstDeferredKey, failedKey, secondFailedKey]);
+
+  const fifthPage = Ensemble.runOpponentPolicyEnsemble({
+    ...fairSettings,
+    resumeCursor: fourthCursor
+  });
+  assert.equal(fifthPage.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(fifthPage.diagnostics.performance.schedule.retryCellCount, 2);
+  assert.equal(fifthPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 1);
+  assert.equal(fifthPage.evaluation.worldCells.length, 1);
+  assert.equal(fifthPage.evaluation.worldCells[0].worldId, fairWorlds[1].worldId);
+  const fifthCursor = fifthPage.diagnostics.performance.schedule.nextCursor;
+  assert.ok(fifthCursor);
+  assert.deepEqual(fifthCursor.pendingCellKeys, [failedKey, secondFailedKey],
+    'the older attempted failures remain pending after both unattempted deferrals complete');
+
+  // Recovery clears both original failures without restarting the grid.
+  holdFairFailure = false;
+  const recoveredPage = Ensemble.runOpponentPolicyEnsemble({
+    ...fairSettings,
+    resumeCursor: fifthCursor
+  });
+  assert.equal(recoveredPage.diagnostics.performance.schedule.retryCellCount, 2);
+  assert.equal(recoveredPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount, 0);
+  assert.equal(recoveredPage.evaluation.worldCells.length, 2);
+  assert.ok(recoveredPage.evaluation.worldCells.every(cell => cell.worldId === fairWorlds[0].worldId));
+  assert.equal(recoveredPage.diagnostics.performance.schedule.nextCursor, null);
+  assert.equal(fairFirstWorldFailureCount, 2,
+    'both policy cells in the failing world receive one attempt before their recovery');
+
+  const completedFairCells = [
+    ...secondPage.evaluation.worldCells,
+    ...fourthPage.evaluation.worldCells,
+    ...fifthPage.evaluation.worldCells,
+    ...recoveredPage.evaluation.worldCells
+  ];
+  assert.equal(completedFairCells.length, 6);
+  const fairCellIdentities = completedFairCells.map(cell =>
+    cell.worldId + '|' + cell.opponentPolicyIdentity.id);
+  assert.equal(new Set(fairCellIdentities).size, 6,
+    'all six world-policy cells complete exactly once');
+  const expectedFairCandidateOutcomes = fairCandidateSets.reduce(
+    (total, row) => total + row.legalActions.length * fairPolicies.length, 0
+  );
+  assert.equal(completedFairCells.reduce(
+    (total, cell) => total + cell.candidateOutcomes.length, 0
+  ), expectedFairCandidateOutcomes);
+  for (let worldIndex = 0; worldIndex < fairCandidateSets.length; worldIndex += 1) {
+    const expected = fairCandidateSets[worldIndex];
+    for (let policyIndex = 0; policyIndex < fairPolicies.length; policyIndex += 1) {
+      const policy = fairPolicies[policyIndex];
+      const cell = completedFairCells.find(row => row.worldId === expected.worldId
+        && row.opponentPolicyIdentity.id === policy.id);
+      assert.ok(cell, 'each exact world-policy pair must complete');
+      assert.equal(cell.candidateOutcomes.length, expected.legalActions.length);
+      assert.ok(cell.candidateOutcomes.every(row => row.complete && row.terminal
+        && row.continuationReceiptStatus === 'issued'
+        && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)));
+    }
   }
 }
 
