@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -37,10 +38,25 @@ for (const file of [
   'scripts/run_stage_d_model_selection.js',
   'scripts/run_stage_d_model_selection_r557_v4.js',
   'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
-  'tests/plan07-stage-d-r557-v4-selection-contract.cjs'
+  'tests/plan07-stage-d-r557-v4-selection-contract.cjs',
+  'src/strategy/strategic_observation.js',
+  'src/strategy/strategic_value_observation.js',
+  'training/wpr/policy_win_features_r557_v2.js',
+  'tests/public-state-win-features-r557-v2-contract.cjs'
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
+assert.equal(lock.providers.rolloutFeatures.id, 'veyra-public-state-win-features-v2');
+assert.equal(lock.providers.rolloutFeatures.version, '2.0.0');
+const v2ProviderSource = fs.readFileSync(
+  path.join(ROOT, 'training/wpr/policy_win_features_r557_v2.js')
+);
+const v2ProviderSha256 = crypto.createHash('sha256').update(v2ProviderSource).digest('hex');
+assert.equal(lock.providers.rolloutFeatures.sourceSha256, v2ProviderSha256,
+  'the v4 model lock must bind the exact v2 WPR provider bytes');
+assert.equal(lock.sourceSha256['training/wpr/policy_win_features_r557_v2.js'], v2ProviderSha256);
+assert.match(lock.sourceSha256['src/strategy/strategic_observation.js'], /^[a-f0-9]{64}$/);
+assert.match(lock.sourceSha256['src/strategy/strategic_value_observation.js'], /^[a-f0-9]{64}$/);
 const second = runner.createTrainingRunLock(api);
 assert.equal(second.lockSha256, lock.lockSha256,
   'v4 preregistration is deterministic for an unchanged source tree');
