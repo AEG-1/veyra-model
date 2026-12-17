@@ -234,7 +234,7 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
       }),
       makeR386Combatant({
         id: ENEMY_ID, side: 'enemy', className: 'Grand Mage', position: 1,
-        hp: 42000, maxHP: 42000, shield: 0,
+        hp: 20000, maxHP: 20000, shield: 0,
         attackCore: 100, attackEquipment: enemyAttackEquipment
       }),
       makeR386Combatant({
