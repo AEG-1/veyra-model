@@ -430,7 +430,7 @@ function normalizeContext(value, label) {
       const suppliedCreatePolicy = descriptor.createPolicy;
       descriptor.createPolicy = function (...args) {
         assertR824CallerIntrinsicsIntact();
-        const created = R824_CAPTURED_REFLECT_APPLY(suppliedCreatePolicy, undefined, args);
+        const created = R824_CAPTURED_REFLECT_APPLY(suppliedCreatePolicy, this, args);
         assertR824CallerIntrinsicsIntact();
         return created;
       };
