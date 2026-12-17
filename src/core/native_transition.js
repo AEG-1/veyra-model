@@ -1120,11 +1120,12 @@ const NATIVE_COMBATANT_MECHANIC_FIELDS = Object.freeze([
   'chaosMarks', 'sourceFieldStates'
 ]);
 
-function nativeMechanicStateFailure(field, reason) {
+function nativeMechanicStateFailure(field, reason, cause = null) {
   const error = new TypeError('Native combatants require coherent own-data Stun/Burn mechanic state');
   error.code = 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID';
   error.field = field;
   error.reason = reason;
+  if (cause) error.cause = cause;
   throw error;
 }
 
@@ -2215,7 +2216,13 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
   const resolverTable = composeCaptureBackedActionResolvers(actionResolvers);
 
   return function nativeActionTransition(rosterInput, action, context = {}) {
-    if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(rosterInput)) throw new TypeError('native action transition requires a roster array');
+    let rosterIsArray;
+    try {
+      rosterIsArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(rosterInput);
+    } catch (error) {
+      nativeMechanicStateFailure('roster', 'reflection_failure', error);
+    }
+    if (!rosterIsArray) throw new TypeError('native action transition requires a roster array');
     if (!(context.rng instanceof RandomStream)) throw new TypeError('native action transition requires the search RandomStream');
     // Snapshot the entire caller-owned graph once at the Native boundary.
     // The exact Engine-branded value drives both Aegis participant selection
