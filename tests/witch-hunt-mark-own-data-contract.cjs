@@ -758,6 +758,39 @@ for (const role of ['owner', 'target']) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
 }
 
+// The current target's own HP setter runs inside applyDamage(). It must not
+// be able to change the ninth-mark precondition after planning and have that
+// mutation silently overwritten by the stale tenth-mark reset.
+{
+  const owner = makeOwner('witch-mark-current-plan-mark-mutation-owner');
+  const target = makeTarget('witch-mark-current-plan-mark-mutation-target', {
+    hp: 500, maxHP: 1000, witchMarks: 9
+  });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
+  let hpSetCalls = 0;
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'hp') {
+        hpSetCalls += 1;
+        Reflect.set(inner, 'witchMarks', 8, inner);
+      }
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [proxy]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+      && error.field === 'witchMarks' && error.reason === 'write_failure');
+  assert.equal(hpSetCalls, 1,
+    'the HP setter trap must be reached exactly once before the stale mark is detected');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
+  assert.equal(target.hp, 500,
+    'a same-target mark mutation during damage must roll the threshold HP write back');
+}
+
 // A later recipient's mark Proxy may mutate an earlier recipient after that
 // earlier local postcondition passed. The final batch postcondition must detect
 // it and roll both recipients back to their exact original descriptors.

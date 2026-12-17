@@ -3253,10 +3253,20 @@ function witchHuntOwnerTurn(owner, enemies) {
       } catch (_damageError) {
         failWitchHuntTransition(transactionWrites, 'hp', 'write_failure');
       }
-      const damageFailure = findWitchHuntWriteFailure(
-        transactionWrites.filter(write => write.target === plan.target
+      // applyDamage() can invoke Proxy/setter traps on the current target.
+      // Revalidate every damage precondition and the current mark snapshot
+      // before committing the tenth-mark reset; a same-target HP setter must
+      // not change the decision from which this threshold execution was made.
+      const damageFailure = findWitchHuntWriteFailure([
+        ...plan.preconditionWrites,
+        ...transactionWrites.filter(write => write.target === plan.target
           && (write.field === 'hp' || write.field === 'alive'))
-      );
+      ]) || inspectWitchHuntExpectedWrite({
+        target: plan.target,
+        field: 'witchMarks',
+        beforeDescriptor: plan.markDescriptor,
+        expectedValue: plan.marksBefore
+      });
       const expectedDamage = Math.min(plan.hpBefore, plan.damage);
       if (damageFailure
           || !damageEvent
