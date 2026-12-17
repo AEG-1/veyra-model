@@ -302,4 +302,88 @@ assert.equal(Object.prototype.hasOwnProperty.call(
   liveResult.snapshot.roster[0], 'className'), false,
   'R439 live roster projection remains limited to its live identity schema');
 
+// The capture adapter is imported by the browser's lazy turn-cycle observer.
+// Its manifest and raw-snapshot projections must remain callable when the page
+// realm has replaced Array iteration; array algorithms may run, but no Array
+// iterator, Set(array), pair destructuring or Object.fromEntries(array) is used.
+{
+  const originalArrayIterator = Array.prototype[Symbol.iterator];
+  let iteratorCalls = 0;
+  let poisonedManifest = null;
+  let poisonedTurn = null;
+  let poisonedRawSnapshot = null;
+  let failure = null;
+  try {
+    Array.prototype[Symbol.iterator] = function () {
+      iteratorCalls += 1;
+      throw new Error('capture observation adapter consumed the poisoned page Array iterator');
+    };
+    poisonedManifest = CaptureObservationAdapter.normalizeCaptureMatchResearch247(envelope);
+    poisonedTurn = CaptureObservationAdapter.normalizeCaptureTurnResearch247({
+      s: 'turns',
+      d: {
+        matchId: '777001',
+        id: 'turn-1',
+        turnNo: 1,
+        t: 1730000000456,
+        units: [{
+          key: 'ally:1', side: 'ally', slot: 1, name: 'Alpha',
+          cls: 'Mage', hp: 90, hpMax: 100, tok: 0, fx: []
+        }]
+      }
+    });
+    poisonedRawSnapshot = CaptureObservationAdapter.normalizeRawSnapshotResearch247({
+      s: 'raw',
+      d: {
+        matchId: '777001',
+        kind: 'first',
+        t: 1730000000789,
+        state: {
+          match: { turn_no: 1, ended: false },
+          viewer: { side: 'ally', is_spectator: false, can_act: true },
+          me: { in_match: true },
+          last_log_id: 0,
+          new_logs: [],
+          teams: {
+            ally: {
+              players_by_num: {
+                1: {
+                  key: 'ally:1', username: 'Alpha', tokens: 0,
+                  hp: 90, hp_max: 100, effects: []
+                }
+              }
+            },
+            enemy: {
+              players_by_num: {
+                1: {
+                  key: 'enemy:1', username: 'Beta', tokens: 5,
+                  hp: 80, hp_max: 100, effects: []
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalArrayIterator;
+  }
+  assert.equal(failure, null,
+    'capture manifest, turn and raw-snapshot projections complete under a poisoned page iterator: '
+      + (failure?.message || ''));
+  assert.equal(iteratorCalls, 0,
+    'capture adapter projections do not invoke the page Array iterator');
+  assert.deepEqual(poisonedManifest.roster, manifest.roster,
+    'manifest actor/loadout projection is unchanged under a poisoned iterator');
+  assert.equal(poisonedTurn.units.length, 1);
+  assert.equal(poisonedTurn.units[0].tokens, 0,
+    'zero token balance remains an observed value under a poisoned iterator');
+  assert.deepEqual(poisonedRawSnapshot.units.map(row => row.unitKey), ['ally:1', 'enemy:1']);
+  assert.equal(poisonedRawSnapshot.controlContextObservation.viewer.can_act.value, true);
+  assert.equal(poisonedRawSnapshot.units[0].tokens, 0);
+  assert.equal(poisonedRawSnapshot.units[1].tokens, 5);
+}
+
 console.log('R247/R430/R439 historical actor loadout evidence contract passed: typed source states, actor binding, offline-only manifest bridge and live-path isolation');
