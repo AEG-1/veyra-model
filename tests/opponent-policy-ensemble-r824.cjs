@@ -2442,6 +2442,35 @@ try {
     maxCells: 4
   });
   const result = bindingEnvelope.output;
+  let worldInventoryGetterCalls = 0;
+  const accessorWorldInventory = {};
+  Object.defineProperty(accessorWorldInventory, 'complete', {
+    enumerable: true,
+    get() {
+      worldInventoryGetterCalls += 1;
+      return false;
+    }
+  });
+  const providerInvocationsBeforeInvalidInventory = invocation;
+  assert.throws(() => Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: accessorWorldInventory,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 4
+  }), /worldInventory.complete must be an enumerable own-data property/);
+  assert.equal(worldInventoryGetterCalls, 0,
+    'normalizing the world-inventory envelope must not invoke caller-owned getters');
+  assert.equal(invocation, providerInvocationsBeforeInvalidInventory,
+    'invalid inventory descriptors must fail before any rollout work starts');
   assert.equal(bindingEnvelope.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
   assert.equal(bindingEnvelope.receipt.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
   assert.equal(bindingEnvelope.receipt.worldInventorySha256,
