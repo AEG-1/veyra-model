@@ -103,7 +103,7 @@ for (let index = 0; index < expectedEngineProfileFields.length; index += 1) {
 // Exercise the real public projection with a genuine normalizer-bound,
 // builder-issued belief. Module-import safety alone is insufficient: the browser
 // continues using the provider after its page Array iterator is hostile.
-function makeProjectionBelief() {
+function makeProjectionInputs() {
   const ally = {
     key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
     shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
