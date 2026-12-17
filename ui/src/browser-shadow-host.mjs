@@ -867,7 +867,12 @@ export function createVeyraBrowserShadowHost({
     const ledger = cycle?.ledger;
     if (!cycle || typeof cycle !== 'object' || !ledger || typeof ledger !== 'object') return null;
     const ownerTurns = Array.isArray(ledger.ownerTurns) ? ledger.ownerTurns : [];
-    const classificationCounts = Object.fromEntries(TURN_CYCLE_CLASSIFICATIONS.map(code => [code, 0]));
+    const classificationCounts = {};
+    for (let classificationIndex = 0;
+      classificationIndex < TURN_CYCLE_CLASSIFICATIONS.length;
+      classificationIndex += 1) {
+      classificationCounts[TURN_CYCLE_CLASSIFICATIONS[classificationIndex]] = 0;
+    }
     let actionCount = 0;
     let timeoutMarkerCount = 0;
     let explicitSkipCount = 0;
