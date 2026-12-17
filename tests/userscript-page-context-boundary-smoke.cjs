@@ -869,6 +869,9 @@ function exerciseHistoryApiMutationsStopControllers() {
     Array.prototype.reverse = function () {
       throw new Error('page replaced Array.prototype.reverse after install');
     };
+    Array.prototype[Symbol.iterator] = function () {
+      throw new Error('page replaced Array.prototype[Symbol.iterator] after install');
+    };
   `, context);
 
   assert.equal(installed.destroy(), true,
@@ -881,6 +884,8 @@ function exerciseHistoryApiMutationsStopControllers() {
     'teardown removes the versioned install marker through captured descriptor APIs');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
     'teardown removes the stable install marker through captured descriptor APIs');
+  assert.equal(body.children.length, 0,
+    'teardown removes the userscript mount after page code poisons the array iterator');
   assert.equal(panelDestroyCalls, 1,
     'panel cleanup still completes after page code changes the shared intrinsic');
   assert.equal(stopCalls, 4,
