@@ -22,6 +22,15 @@ const {
 
 const SCHEMA_VERSION = '1.0.0';
 
+function objectFromIndexedEntries(entries) {
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    result[entry[0]] = entry[1];
+  }
+  return result;
+}
+
 function setFromIndexedValues(values) {
   const result = new Set();
   for (let index = 0; index < values.length; index += 1) result.add(values[index]);
@@ -473,7 +482,7 @@ function normalizeRawSnapshotResearch247(envelope, { archiveMember = null } = {}
   const viewer = isRecord(state.viewer) ? state.viewer : {};
   const me = isRecord(state.me) ? state.me : {};
   const teams = isRecord(state.teams) ? state.teams : {};
-  const observedFields = (record, fieldNames) => Object.fromEntries(fieldNames.map(fieldName => {
+  const observedFields = (record, fieldNames) => objectFromIndexedEntries(fieldNames.map(fieldName => {
     const present = Object.prototype.hasOwnProperty.call(record, fieldName);
     return [fieldName, { present, value: present ? record[fieldName] : null }];
   }));
