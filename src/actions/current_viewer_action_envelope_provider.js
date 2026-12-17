@@ -334,10 +334,15 @@ const R190 = __require('data/nonultimate_advanced_resource_readiness_rules_resea
 const { readAdvancedResource } = __require('src/core/advanced_resource.js');
 
 const SCHEMA = 'veyra.current_viewer_native_action_envelope_provider.r447.v1';
-const FULL_METER_ULTIMATES = new Set([
-  'Astral Cataclysm', 'Eclipse Sever', 'Final Sentence', 'Final Wish',
-  'Piercing Starshot', 'Ragnarok Cleave', 'Sanctified Verdict', 'Heaven Mercy'
-]);
+const FULL_METER_ULTIMATES = (() => {
+  const values = [
+    'Astral Cataclysm', 'Eclipse Sever', 'Final Sentence', 'Final Wish',
+    'Piercing Starshot', 'Ragnarok Cleave', 'Sanctified Verdict', 'Heaven Mercy'
+  ];
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+})();
 // All remaining conditional class-kit riders use explicit per-skill schemas
 // below; this map is reserved for future genuinely unsupported outcomes.
 const UNKNOWN_ATTACK_OUTCOMES = Object.freeze({});
