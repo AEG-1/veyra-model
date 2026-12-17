@@ -312,7 +312,8 @@ function runWorkload({
   selectedWorlds,
   selectedCandidateSets,
   selectedPolicies,
-  maxCells
+  maxCells,
+  horizonPlies
 }) {
   const selectedWorldIds = selectedWorlds.map(world => world.worldId);
   const selectedWorldIdSet = new Set(selectedWorldIds);
@@ -341,7 +342,7 @@ function runWorkload({
     decisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
-    horizonPlies: 32,
+    horizonPlies,
     maxCandidates: 32,
     maxCells,
     maxTotalBranches: 800,
@@ -493,7 +494,7 @@ function runWorkload({
     expectedContinuationReceiptCount: expectedCandidateOutcomes,
     issuedContinuationReceiptCount: issuedReceipts.length,
     unavailableContinuationReceiptCount: unavailableReceipts.length,
-    rolloutHorizonPlies: 32,
+    rolloutHorizonPlies: horizonPlies,
     pageCount,
     maxCellsPerPage: maxCells,
     maxBranchesPerPage: settings.maxTotalBranches,
@@ -529,22 +530,43 @@ const typical = runWorkload({
   selectedWorlds: typicalWorlds,
   selectedCandidateSets: typicalCandidateSets,
   selectedPolicies: policies.slice(0, 4),
-  maxCells: 64
+  maxCells: 64,
+  horizonPlies: 16
 });
 assert.equal(typical.mechanicsWorldCount, 2);
+assert.equal(typical.rolloutHorizonPlies, 16);
 assert.equal(typical.actorStateWorldCountPerMechanics, 8);
 assert.equal(typical.opponentPolicyCount, 4);
 assert.equal(typical.expectedCellCount, 64);
 assert.equal(typical.candidateOutcomeCount, 288);
+
+// Compare the same typical workload at the full 32-ply horizon. Keeping the
+// worlds, candidate sets, policy identities and paging limit fixed isolates
+// the rollout-horizon dimension without changing scenario semantics.
+const typicalFullHorizon = runWorkload({
+  label: 'typical-full-horizon',
+  selectedWorlds: typicalWorlds,
+  selectedCandidateSets: typicalCandidateSets,
+  selectedPolicies: policies.slice(0, 4),
+  maxCells: 64,
+  horizonPlies: 32
+});
+assert.equal(typicalFullHorizon.rolloutHorizonPlies, 32);
+assert.equal(typicalFullHorizon.expectedCellCount, typical.expectedCellCount);
+assert.equal(typicalFullHorizon.completedCellCount, typical.completedCellCount);
+assert.equal(typicalFullHorizon.candidateOutcomeCount, typical.candidateOutcomeCount);
+assert.equal(typicalFullHorizon.issuedContinuationReceiptCount, typical.issuedContinuationReceiptCount);
 
 const stress = runWorkload({
   label: 'stress',
   selectedWorlds: worlds,
   selectedCandidateSets: verifiedRootCandidateSetsByWorld,
   selectedPolicies: policies,
-  maxCells: 128
+  maxCells: 128,
+  horizonPlies: 32
 });
 assert.equal(stress.mechanicsWorldCount, 2);
+assert.equal(stress.rolloutHorizonPlies, 32);
 assert.equal(stress.actorStateWorldCountPerMechanics, 32);
 assert.equal(stress.opponentPolicyCount, 8);
 assert.equal(stress.expectedCellCount, 512);
