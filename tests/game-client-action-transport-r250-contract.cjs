@@ -6326,7 +6326,8 @@ async function main() {
         availability: row.availability, contractStable: row.contractStable
       }))
     }));
-    assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
+    assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
+      JSON.stringify(liveResult.decision.liveHypothesisAnalysisStatus));
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 240,
       'the real R250 consumer evaluates the complete 3 × 2 × 2 × 4 × 5 Aegis/Poison/Bleed/Burn product');
     const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
