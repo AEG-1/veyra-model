@@ -13,10 +13,52 @@ assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.calibrationRunnerSha256));
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.implementationSha256));
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.identitySha256));
 assert.ok(evaluatorIdentity.dependencyFiles.length >= 15);
-const manifest = Stack.RootSource.getSeedManifest('r557.4');
-const partition = name => manifest.seeds.filter(row => row.splitPartition === name);
-const trainingSeeds = partition('training');
-const selectionSeeds = partition('model_selection');
+const trainingInventory = Stack.RootSource.getTrainingSeedInventory('r557.4');
+const trainingSeeds = trainingInventory.seeds;
+const rootConfig = Stack.RootSource.getRootGeneratorConfig('r557.4');
+const preselectionCells = [
+  'engine_vs_defense_ai::1v1',
+  'engine_vs_defense_ai::5v5',
+  'engine_plus_game_ai_teammates_vs_defense_ai::1v1',
+  'engine_plus_game_ai_teammates_vs_defense_ai::5v5',
+  'engine_vs_engine::1v1',
+  'engine_vs_engine::5v5'
+].map((cellKey, index) => ({
+  cellKey,
+  policyDispositions: [
+    { policyKey: 'ready-' + index, policyRole: 'primary', disposition: index === 0 ? 'READY_FOR_MODEL_SELECTION' : 'NOT_QUALIFIED' },
+    { policyKey: 'not-ready-' + index, policyRole: 'baseline', disposition: 'NOT_QUALIFIED' }
+  ]
+}));
+const preselectionGateCore = {
+  schema: 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1',
+  status: 'passed_with_explicit_policy_dispositions',
+  protocolVersion: 'r557.4',
+  rootGeneratorId: rootConfig.rootGeneratorId,
+  rootGeneratorVersion: 'r557.4',
+  seedManifestSha256: Stack.RootSource.getSeedManifestSha256('r557.4'),
+  trainingRootCount: 20,
+  minimumIndependentSourceClustersPerPolicy: 12,
+  cellCount: 6,
+  cells: preselectionCells,
+  policyDispositionCount: 12,
+  readyPolicyCount: 1,
+  notQualifiedPolicyCount: 11,
+  notRunPolicyCount: 0,
+  selectionPartitionRead: false,
+  selectionRootsGenerated: false,
+  attemptReserved: false,
+  calibrationPartitionRead: false,
+  finalTestPartitionRead: false,
+  modelQualification: 'not_qualified'
+};
+const preselectionGate = {
+  ...preselectionGateCore,
+  gateSha256: Stack.Learning.digest(preselectionGateCore)
+};
+const selectionInventory = Stack.RootSource.getModelSelectionSeedInventory('r557.4', preselectionGate);
+const selectionSeeds = selectionInventory.seeds;
+
 
 assert.equal(Runner.PLAN_SCHEMA, 'veyra.plan07.stage_d.calibration_plan.r495_v4.v1');
 assert.equal(Runner.ATTEMPT_SCHEMA, 'veyra.plan07.stage_d.calibration_attempt.r495_v4.v1');
@@ -56,13 +98,60 @@ const splitSelection = {
   calibrationClusters: [],
   finalTestClusters: []
 };
-const selectionReceipt = {
-  modelSelectionSeedCount: 12,
-  modelSelectionPartitionAccessed: true,
-  calibrationPartitionAccessed: false,
-  finalTestPartitionAccessed: false,
-  rootClusterManifest: sealRootManifest('model_selection', splitSelection)
-};
+function sealSelectionReceipt(splitValues, overrides = {}) {
+  const splitCore = {
+    trainingClusters: splitValues.trainingClusters,
+    modelSelectionClusters: splitValues.modelSelectionClusters,
+    calibrationClusters: splitValues.calibrationClusters,
+    finalTestClusters: splitValues.finalTestClusters
+  };
+  const splitManifest = { ...splitCore, sha256: Stack.Learning.digest(splitCore) };
+  const source = {
+    simulatorVersion: rootConfig.simulatorVersion,
+    rootGeneratorId: rootConfig.rootGeneratorId,
+    rootGeneratorVersion: 'r557.4',
+    rootGeneratorConfigSha256: Stack.RootSource.getRootGeneratorConfigSha256('r557.4'),
+    seedManifestSha256: Stack.RootSource.getSeedManifestSha256('r557.4'),
+    sourceRootRegistrySha256: 'a'.repeat(64),
+    splitPartitionScope: 'model_selection'
+  };
+  const manifestCore = {
+    schema: Stack.RootSource.ROOT_CLUSTER_MANIFEST_SCHEMA,
+    source,
+    populationMatrixSha256: 'b'.repeat(64),
+    cells: [],
+    splitManifest,
+    splitPartitionScope: 'model_selection'
+  };
+  const rootClusterManifest = {
+    ...manifestCore,
+    sha256: Stack.Learning.digest(manifestCore)
+  };
+  const receiptCore = {
+    schema: 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1',
+    planSha256: 'c'.repeat(64),
+    candidateManifestSha256: 'd'.repeat(64),
+    trainingReceiptSha256: 'e'.repeat(64),
+    trainingLockSha256: 'f'.repeat(64),
+    trainingLockIdentitySha256: '0'.repeat(64),
+    trainingSourceCommit: '1'.repeat(40),
+    selectionRunnerCommit: '2'.repeat(40),
+    modelSelectionSeedCount: 12,
+    modelSelectionPartitionAccessed: true,
+    calibrationPartitionAccessed: false,
+    finalTestPartitionAccessed: false,
+    qualificationEligible: false,
+    actionSelectionQualified: false,
+    actionSubmissionEnabled: false,
+    rootClusterManifest,
+    ...overrides
+  };
+  return {
+    ...receiptCore,
+    receiptSha256: Stack.Learning.digest(receiptCore)
+  };
+}
+const selectionReceipt = sealSelectionReceipt(splitSelection);
 const upstream = Runner.validateUpstreamRootClusterPartitions(training, selectionReceipt, Stack);
 assert.equal(upstream.trainingClusters.length, 20);
 assert.equal(upstream.selectionClusters.length, 12);
@@ -72,14 +161,23 @@ const overlappingSelection = {
   ...splitSelection,
   modelSelectionClusters: [trainingClusters[0], ...selectionClusters.slice(1)]
 };
-assert.throws(() => Runner.validateUpstreamRootClusterPartitions(training, {
-  ...selectionReceipt,
-  rootClusterManifest: sealRootManifest('model_selection', overlappingSelection)
-}, Stack), error => error.code === 'R495_V4_ROOT_PARTITION_OVERLAP');
+assert.throws(() => Runner.validateUpstreamRootClusterPartitions(training,
+  sealSelectionReceipt(overlappingSelection), Stack),
+  error => error.code === 'R495_V4_ROOT_PARTITION_OVERLAP');
 
 let generationCalls = 0;
+let fullManifestReads = 0;
+let calibrationInventoryReads = 0;
 const guardedRootSource = {
   ...Stack.RootSource,
+  getSeedManifest() {
+    fullManifestReads += 1;
+    throw new Error('R557.4 calibration must not request the full manifest or final-test seed identities');
+  },
+  getCalibrationSeedInventory(...args) {
+    calibrationInventoryReads += 1;
+    return Stack.RootSource.getCalibrationSeedInventory(...args);
+  },
   generateSourceRoot() { generationCalls += 1; throw new Error('calibration source root must not be generated in preflight'); },
   generatePopulationRoot() { generationCalls += 1; throw new Error('calibration population root must not be generated in preflight'); }
 };
@@ -147,16 +245,38 @@ const lock = {
 const selectionPlan = {
   modelSelectionSeeds: selectionSeeds.map(row => ({ seedId: row.seedId, seed: row.seed }))
 };
-const calibrationSeeds = Runner.validateCalibrationSeedInventory(
-  manifest, lock, training, selectionPlan, selectionReceipt, guardedStack
+const calibrationInventory = Stack.RootSource.getCalibrationSeedInventory('r557.4', selectionReceipt);
+assert.equal(calibrationInventory.schema,
+  'veyra.plan07.simulator_root_seed_inventory.r557.v4.calibration.v1');
+assert.equal(calibrationInventory.splitPartitionScope, 'calibration');
+assert.equal(calibrationInventory.seedManifestSha256, lock.r557.seedManifestSha256);
+assert.equal(calibrationInventory.selectionReceiptSha256, selectionReceipt.receiptSha256);
+assert.equal(calibrationInventory.seeds.length, 12);
+assert.ok(calibrationInventory.seeds.every(row => row.splitPartition === 'calibration'));
+assert.equal(Object.hasOwn(calibrationInventory, 'finalTestSeedIds'), false);
+assert.equal(Object.hasOwn(calibrationInventory, 'finalTestSeeds'), false);
+assert.throws(() => Stack.RootSource.getCalibrationSeedInventory('r557.4'),
+  error => error.code === 'R557_CALIBRATION_SEED_INVENTORY_GATE_INVALID');
+const prematurelyOpenedReceipt = sealSelectionReceipt(splitSelection, {
+  finalTestPartitionAccessed: true
+});
+assert.throws(() => Stack.RootSource.getCalibrationSeedInventory('r557.4', prematurelyOpenedReceipt),
+  error => error.code === 'R557_CALIBRATION_SEED_INVENTORY_GATE_INVALID');
+
+const calibrationSeeds = Runner.loadCalibrationSeedInventory(
+  lock, training, selectionPlan, selectionReceipt, guardedStack
 );
 assert.equal(calibrationSeeds.length, 12);
 assert.ok(calibrationSeeds.every(row => row.splitPartition === 'calibration'));
 assert.deepEqual(calibrationSeeds.map(row => row.seedId),
-  partition('calibration').map(row => row.seedId).sort());
+  calibrationInventory.seeds.map(row => row.seedId).sort());
+assert.equal(calibrationInventoryReads, 1,
+  'calibration pre-read consumes the gated inventory rather than the full manifest');
+assert.equal(fullManifestReads, 0,
+  'R495 calibration must not read the full manifest or final-test seed identities');
 assert.equal(generationCalls, 0, 'pre-read validation cannot invoke either root generator');
 
-assert.throws(() => Runner.validateCalibrationSeedInventory(manifest, lock, training,
+assert.throws(() => Runner.validateCalibrationSeedInventory(calibrationInventory, lock, training,
   { modelSelectionSeeds: selectionPlan.modelSelectionSeeds.slice(1) }, selectionReceipt, guardedStack),
   error => error.code === 'R495_V4_SELECTION_SEED_MISMATCH');
 assert.equal(generationCalls, 0);
