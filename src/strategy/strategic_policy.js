@@ -92,6 +92,11 @@ const MATERIAL_STATE_COMBATANT_SNAPSHOT_FIELDS = Object.freeze([
   'aegisProtections', 'oathShieldCooldown', 'miracleThreadUsed',
   'miracleThreadHealCut', 'partyArmorPenBuff', 'partyArmorPenTurns',
   'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId',
+  // Keep the bounded roster snapshot aligned with Engine's attacker probes
+  // and formula projection. Omitting any of these on an ownKeys failure would
+  // silently turn a captured formula operand into an Engine default.
+  'armorPenBuff', 'backStabPenetration', 'advancedResourceName',
+  'sourceFieldStates', 'outgoingMultiplier', 'exploitTrait',
   'exchangeDamageMultiplier', 'damageTakenMultiplier', 'combatOutgoingMultiplier',
   'blackSkyRainQueue', 'meteorQueue'
 ]);
@@ -432,6 +437,40 @@ function copyMaterialArray(array) {
   return copy;
 }
 
+function snapshotMaterialResourceSourceStates(value, combatantIndex) {
+  if (value == null || (typeof value !== 'object' && typeof value !== 'function')) {
+    return value;
+  }
+
+  // The Engine consumes only these two source-state members. Copy them by own
+  // descriptor now so a nested caller Proxy/accessor cannot cross into the
+  // later Engine/structuredClone boundary after the outer roster was detached.
+  const snapshot = MATERIAL_STATE_INTRINSICS.objectCreate(null);
+  const fields = ['advanced_resource', 'advanced_resource_max'];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(value, field);
+    } catch (_reflectionError) {
+      failMaterialInput('combatants[' + combatantIndex + '].sourceFieldStates.' + field,
+        'reflection_failure', 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
+    }
+    if (!descriptor) continue;
+    if (!materialHasOwn(descriptor, 'value')) {
+      failMaterialInput('combatants[' + combatantIndex + '].sourceFieldStates.' + field,
+        'accessor', 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, field, {
+      configurable: true,
+      enumerable: true,
+      writable: false,
+      value: descriptor.value
+    });
+  }
+  return snapshot;
+}
+
 function snapshotMaterialCombatant(unit, index) {
   if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
     throw new TypeError('state.combatants[' + index + '] must be a combatant record');
@@ -457,6 +496,10 @@ function snapshotMaterialCombatant(unit, index) {
     try {
       descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(unit, key);
     } catch (_reflectionError) {
+      if (key === 'sourceFieldStates') {
+        failMaterialInput('combatants[' + index + '].sourceFieldStates',
+          'reflection_failure', 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
+      }
       // Preserve field-level evidence; downstream typed readers abstain only
       // when the affected material input is required by a candidate.
       recordMaterialSnapshotFieldFailure(snapshot, key, 'reflection_failure');
@@ -467,14 +510,21 @@ function snapshotMaterialCombatant(unit, index) {
       continue;
     }
     if (!materialHasOwn(descriptor, 'value')) {
+      if (key === 'sourceFieldStates') {
+        failMaterialInput('combatants[' + index + '].sourceFieldStates',
+          'accessor', 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
+      }
       recordMaterialSnapshotFieldFailure(snapshot, key, 'accessor');
       continue;
     }
+    const value = key === 'sourceFieldStates'
+      ? snapshotMaterialResourceSourceStates(descriptor.value, index)
+      : descriptor.value;
     MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, key, {
       configurable: true,
       enumerable: descriptor.enumerable,
       writable: true,
-      value: descriptor.value
+      value
     });
   }
   return snapshot;
