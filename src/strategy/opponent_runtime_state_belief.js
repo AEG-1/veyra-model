@@ -980,7 +980,7 @@ function normalizeActorResourceTransitionObservations({
 }
 
 function resourceTransitionKnownnessForDigest(observations) {
-  arrayMap(return (Array.isArray(observations) ? observations : []), row => ({
+  return arrayMap((Array.isArray(observations) ? observations : []), row => ({
     logId: row.logId,
     actorRef: row.actorRef,
     temporalScope: row.temporalScope,
@@ -1126,7 +1126,7 @@ function projectExchangeCombatStatBreakdown(observation, role, unitRef) {
 }
 
 function exchangeStatBreakdownKnownnessForDigest(observations) {
-  arrayMap(return (observations || []), observation => ({
+  return arrayMap((observations || []), observation => ({
     unitRef: observation.unitRef,
     logId: observation.logId,
     role: observation.role,
