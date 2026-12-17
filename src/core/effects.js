@@ -2,6 +2,41 @@
 'use strict';
 
 function assertRealCombatantTarget(target, operation = 'effect') {
+  if (operation === 'Poison') {
+    if (!target || typeof target !== 'object') return;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(target, 'slotVacant');
+    } catch (_reflectionError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison slotVacant descriptor inspection failed',
+        { field: 'slotVacant', reason: 'reflection_failure' });
+    }
+    if (!descriptor) {
+      let inherited;
+      try {
+        inherited = 'slotVacant' in target;
+      } catch (_reflectionError) {
+        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+          'Poison slotVacant inherited-property inspection failed',
+          { field: 'slotVacant', reason: 'reflection_failure' });
+      }
+      if (inherited) {
+        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+          'Poison slotVacant must be an own data property',
+          { field: 'slotVacant', reason: 'inherited_property' });
+      }
+    } else if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison slotVacant must be an own data property; accessors are not accepted',
+        { field: 'slotVacant', reason: 'accessor' });
+    } else if (descriptor.value === true) {
+      const error = new Error('Poison cannot target a vacant initiative slot');
+      error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
+      throw error;
+    }
+    return;
+  }
   if (target && typeof target === 'object' && target.slotVacant === true) {
     const error = new Error(`${operation} cannot target a vacant initiative slot`);
     error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
@@ -1190,9 +1225,11 @@ function applyLoggedDamage(target, options = {}) {
   return applyDamage(target, amount, { ignoreShield: false, source, tag });
 }
 
-function poisonStatusFailure(code, message) {
+function poisonStatusFailure(code, message, { field, reason } = {}) {
   const error = new TypeError(message);
   error.code = code;
+  if (field !== undefined) error.field = field;
+  if (reason !== undefined) error.reason = reason;
   throw error;
 }
 
@@ -1201,22 +1238,49 @@ function poisonStatusFailure(code, message) {
 // Engine does own a duration counter, the boolean is a compatibility
 // projection of that counter and must move with it.
 function inspectPoisonStatus(unit) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  let isArray = false;
+  if (unit && typeof unit === 'object') {
+    try {
+      isArray = Array.isArray(unit);
+    } catch (_reflectionError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison status type inspection failed',
+        { field: 'unit', reason: 'reflection_failure' });
+    }
+  }
+  if (!unit || typeof unit !== 'object' || isArray) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison status requires a combatant object');
   }
   const readOwnData = field => {
-    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_reflectionError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        `Poison ${field} descriptor inspection failed`,
+        { field, reason: 'reflection_failure' });
+    }
     if (!descriptor) {
-      if (field in unit) {
+      let inherited;
+      try {
+        inherited = field in unit;
+      } catch (_reflectionError) {
         poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-          `Poison ${field} must be an own data property; inherited status is not accepted`);
+          `Poison ${field} inherited-property inspection failed`,
+          { field, reason: 'reflection_failure' });
+      }
+      if (inherited) {
+        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+          `Poison ${field} must be an own data property; inherited status is not accepted`,
+          { field, reason: 'inherited_property' });
       }
       return null;
     }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-        `Poison ${field} must be an own data property; accessors are not accepted`);
+        `Poison ${field} must be an own data property; accessors are not accepted`,
+        { field, reason: 'accessor' });
     }
     return descriptor;
   };
@@ -1246,6 +1310,145 @@ function inspectPoisonStatus(unit) {
   };
 }
 
+function samePoisonOwnDataDescriptor(left, right) {
+  if (left == null || right == null) return left === right;
+  return Object.prototype.hasOwnProperty.call(left, 'value')
+    && Object.prototype.hasOwnProperty.call(right, 'value')
+    && Object.is(left.value, right.value)
+    && left.writable === right.writable
+    && left.enumerable === right.enumerable
+    && left.configurable === right.configurable;
+}
+
+function restorePoisonWrite(unit, write) {
+  let restored = false;
+  try {
+    restored = write.beforeDescriptor
+      ? Reflect.defineProperty(unit, write.field, write.beforeDescriptor)
+      : Reflect.deleteProperty(unit, write.field);
+  } catch (_rollbackError) {
+    return false;
+  }
+  if (!restored) return false;
+
+  // A Proxy may claim define/delete succeeded without restoring the
+  // observable own-data state. Confirm the rollback through descriptors.
+  let after;
+  try {
+    after = Object.getOwnPropertyDescriptor(unit, write.field);
+  } catch (_reflectionError) {
+    return false;
+  }
+  return samePoisonOwnDataDescriptor(after, write.beforeDescriptor);
+}
+
+function writePoisonDataFields(unit, writes) {
+  const attemptedWrites = [];
+  let failedWrite = null;
+  let failureReason = 'write_failure';
+  for (const write of writes) {
+    attemptedWrites.push(write);
+    let committed = false;
+    try {
+      committed = Reflect.set(unit, write.field, write.value);
+    } catch (_writeError) {
+      failedWrite = write;
+      break;
+    }
+    if (!committed) {
+      failedWrite = write;
+      break;
+    }
+
+    // A Proxy can return true from its set trap without storing the requested
+    // value. Do not accept the transition until an own data descriptor proves
+    // that the field now contains the requested value.
+    let after;
+    try {
+      after = Object.getOwnPropertyDescriptor(unit, write.field);
+    } catch (_reflectionError) {
+      failedWrite = write;
+      failureReason = 'reflection_failure';
+      break;
+    }
+    const attributesMatch = write.beforeDescriptor
+      ? after
+        && after.writable === write.beforeDescriptor.writable
+        && after.enumerable === write.beforeDescriptor.enumerable
+        && after.configurable === write.beforeDescriptor.configurable
+      : after && after.writable === true
+        && after.enumerable === true && after.configurable === true;
+    if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
+        || !Object.is(after.value, write.value) || !attributesMatch) {
+      failedWrite = write;
+      break;
+    }
+  }
+
+  // A later Proxy set trap can mutate a field that passed its individual
+  // postcondition earlier in the loop. Revalidate the complete intended
+  // transaction after every setter has run before reporting success.
+  if (!failedWrite) {
+    for (const write of writes) {
+      let after;
+      try {
+        after = Object.getOwnPropertyDescriptor(unit, write.field);
+      } catch (_reflectionError) {
+        failedWrite = write;
+        failureReason = 'reflection_failure';
+        break;
+      }
+      const attributesMatch = write.beforeDescriptor
+        ? after
+          && after.writable === write.beforeDescriptor.writable
+          && after.enumerable === write.beforeDescriptor.enumerable
+          && after.configurable === write.beforeDescriptor.configurable
+        : after && after.writable === true
+          && after.enumerable === true && after.configurable === true;
+      if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
+          || !Object.is(after.value, write.value) || !attributesMatch) {
+        failedWrite = write;
+        break;
+      }
+    }
+  }
+
+  if (failedWrite) {
+    let rollbackFailureField = null;
+    for (const write of attemptedWrites.reverse()) {
+      if (!restorePoisonWrite(unit, write) && rollbackFailureField === null) {
+        rollbackFailureField = write.field;
+      }
+    }
+    // Proxy defineProperty traps used by a later rollback can mutate a field
+    // that an earlier rollback already restored and individually verified.
+    // Re-read the complete original descriptor set only after every rollback
+    // operation has finished so the final disposition reflects the state that
+    // will actually escape this transaction.
+    for (const write of writes) {
+      let after;
+      try {
+        after = Object.getOwnPropertyDescriptor(unit, write.field);
+      } catch {
+        if (rollbackFailureField === null) rollbackFailureField = write.field;
+        continue;
+      }
+      if (!samePoisonOwnDataDescriptor(after, write.beforeDescriptor)
+          && rollbackFailureField === null) {
+        rollbackFailureField = write.field;
+      }
+    }
+    if (rollbackFailureField !== null) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        `Poison ${failedWrite.field} write failed and rollback of ${rollbackFailureField} failed`,
+        { field: rollbackFailureField, reason: 'rollback_failure' });
+    }
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      `Poison ${failedWrite.field} write failed`,
+      { field: failedWrite.field, reason: failureReason });
+  }
+}
+
 function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
   if (!Number.isSafeInteger(turns) || turns < 0) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
@@ -1255,17 +1458,54 @@ function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison turn counter must be writable for an Engine status transition');
   }
-  if (!status.turnsDescriptor && !Object.isExtensible(unit)) {
-    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
-      'Poison turn counter cannot be added to a non-extensible combatant');
+  if (!status.turnsDescriptor) {
+    let extensible;
+    try {
+      extensible = Object.isExtensible(unit);
+    } catch (_reflectionError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison turn counter extensibility inspection failed',
+        { field: 'poisonTurns', reason: 'reflection_failure' });
+    }
+    if (!extensible) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison turn counter cannot be added to a non-extensible combatant',
+        { field: 'poisonTurns', reason: 'not_extensible' });
+    }
   }
   if (status.poisonedDescriptor && status.poisonedDescriptor.writable !== true) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Legacy poisoned status must be writable when its Engine clock changes');
   }
-  unit.poisonTurns = turns;
-  if (status.hasLegacyFlag) unit.poisoned = turns > 0;
+  const writes = [{
+    field: 'poisonTurns',
+    value: turns,
+    beforeDescriptor: status.turnsDescriptor
+  }];
+  if (status.hasLegacyFlag) {
+    writes.push({
+      field: 'poisoned',
+      value: turns > 0,
+      beforeDescriptor: status.poisonedDescriptor
+    });
+  }
+  writePoisonDataFields(unit, writes);
   return turns;
+}
+
+function writePoisonLegacyFlag(unit, poisoned, status = inspectPoisonStatus(unit)) {
+  if (typeof poisoned !== 'boolean' || !status.poisonedDescriptor
+      || status.poisonedDescriptor.writable !== true) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Legacy poisoned status must be an own writable boolean for an Engine cleanse',
+      { field: 'poisoned', reason: 'not_writable' });
+  }
+  writePoisonDataFields(unit, [{
+    field: 'poisoned',
+    value: poisoned,
+    beforeDescriptor: status.poisonedDescriptor
+  }]);
+  return poisoned;
 }
 
 function isPoisonActive(unit) {
@@ -1506,7 +1746,124 @@ function inspectBleedStatus(target) {
   if (turnsDescriptor.writable !== true) {
     bleedStatusFailure('not_writable', 'bleedTurns');
   }
-  return { stacks, turns };
+  return {
+    stacks, turns,
+    stacksDescriptor, turnsDescriptor
+  };
+}
+
+function sameBleedOwnDataDescriptor(actual, expected) {
+  return !!actual && !!expected
+    && Object.prototype.hasOwnProperty.call(actual, 'value')
+    && Object.prototype.hasOwnProperty.call(expected, 'value')
+    && Object.is(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function restoreBleedWrite(target, write) {
+  let restored = false;
+  try {
+    restored = Reflect.defineProperty(target, write.field, write.beforeDescriptor);
+  } catch (_rollbackError) {
+    return false;
+  }
+  if (!restored) return false;
+  let after;
+  try {
+    after = Object.getOwnPropertyDescriptor(target, write.field);
+  } catch (_reflectionError) {
+    return false;
+  }
+  return sameBleedOwnDataDescriptor(after, write.beforeDescriptor);
+}
+
+function writeBleedDataFields(target, writes) {
+  const attemptedWrites = [];
+  let failedWrite = null;
+  let failureReason = 'write_failure';
+
+  function postconditionFailure(write) {
+    let after;
+    try {
+      after = Object.getOwnPropertyDescriptor(target, write.field);
+    } catch (_reflectionError) {
+      return 'reflection_failure';
+    }
+    const expected = {
+      value: write.value,
+      writable: write.beforeDescriptor.writable,
+      enumerable: write.beforeDescriptor.enumerable,
+      configurable: write.beforeDescriptor.configurable
+    };
+    return sameBleedOwnDataDescriptor(after, expected) ? null : 'write_failure';
+  }
+
+  for (const write of writes) {
+    attemptedWrites.push(write);
+    let committed = false;
+    try {
+      committed = Reflect.set(target, write.field, write.value);
+    } catch (_writeError) {
+      failedWrite = write;
+      break;
+    }
+    if (!committed) {
+      failedWrite = write;
+      break;
+    }
+    const postcondition = postconditionFailure(write);
+    if (postcondition !== null) {
+      failedWrite = write;
+      failureReason = postcondition;
+      break;
+    }
+  }
+
+  // A later Proxy setter can alter an earlier counter after its local check.
+  // Validate the entire paired write set once every setter has completed.
+  if (!failedWrite) {
+    for (const write of writes) {
+      const postcondition = postconditionFailure(write);
+      if (postcondition !== null) {
+        failedWrite = write;
+        failureReason = postcondition;
+        break;
+      }
+    }
+  }
+
+  if (failedWrite) {
+    for (const write of attemptedWrites.reverse()) {
+      restoreBleedWrite(target, write);
+    }
+
+    // A later rollback trap can mutate a field that an earlier rollback
+    // already verified. Only the complete original pair at the end of the
+    // rollback sequence proves that the transaction was restored.
+    let rollbackFailureField = null;
+    for (const write of writes) {
+      let after;
+      try {
+        after = Object.getOwnPropertyDescriptor(target, write.field);
+      } catch (_reflectionError) {
+        rollbackFailureField = write.field;
+        break;
+      }
+      if (!sameBleedOwnDataDescriptor(after, write.beforeDescriptor)) {
+        rollbackFailureField = write.field;
+        break;
+      }
+    }
+
+    if (rollbackFailureField !== null) {
+      bleedStatusFailure('rollback_failure', rollbackFailureField,
+        `Bleed ${failedWrite.field} write failed and rollback of ${rollbackFailureField} failed`);
+    }
+    bleedStatusFailure(failureReason, failedWrite.field,
+      `Bleed ${failedWrite.field} write failed`);
+  }
 }
 
 function addBleed(target, stacks = 1, turns = 2) {
@@ -1519,11 +1876,13 @@ function addBleed(target, stacks = 1, turns = 2) {
   const nextStacks = clamp(current.stacks + stacks, 0, 3);
   const nextTurns = Math.max(current.turns, turns);
 
-  // Validate both counter descriptors and compute the complete next pair
-  // before writing either property; an invalid duration cannot leave stacks
-  // partially incremented.
-  target.bleedStacks = nextStacks;
-  target.bleedTurns = nextTurns;
+  // Commit the paired counters as one verified transition. A successful
+  // Proxy set trap is not proof that the requested state was stored, and a
+  // later setter must not be allowed to invalidate the earlier counter.
+  writeBleedDataFields(target, [
+    { field: 'bleedStacks', value: nextStacks, beforeDescriptor: current.stacksDescriptor },
+    { field: 'bleedTurns', value: nextTurns, beforeDescriptor: current.turnsDescriptor }
+  ]);
 }
 function burnStatusFailure(reason, field) {
   const error = new TypeError('Burn state requires own writable data fields and a safe-integer owner-turn clock');
@@ -1964,7 +2323,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         if (!poisonStatus.hasLegacyFlag) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
             `${recipient.id} requires explicit Poison state for a cleanse`, {
-              recipientId, effectName, value: recipient.poisoned
+              recipientId, effectName, value: poisonStatus.poisoned
             });
         }
         if (poisonStatus.poisoned !== true) {
@@ -1982,7 +2341,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         // The caller names a status cleanse, not a duration. Clear the
         // explicit legacy flag but never synthesize poisonTurns or an
         // invented "turns removed" count.
-        recipient.poisoned = false;
+        writePoisonLegacyFlag(recipient, false, poisonStatus);
         return {
           type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
           recipientId, effectName,
