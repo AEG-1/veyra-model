@@ -15,8 +15,13 @@ const BUILD_SCRIPT = fs.readFileSync(
 
 // Keep this regression tied to the maintained R508 loader contract. The
 // production builder must keep its module cache and factory invocation shape.
-assert.match(BUILD_SCRIPT, /function __require\(id\) \{ if \(cache\[id\]\) return cache\[id\]\.exports;/);
-assert.match(BUILD_SCRIPT, /factories\[id\]\(module, module\.exports, __require\)/);
+const productionLoaderLine = BUILD_SCRIPT.split('\\n').find(line =>
+  line.trim().startsWith('"  function __require(id) {')
+);
+assert.ok(productionLoaderLine, 'the R508 build must expose its generated module-loader body');
+const productionLoader = JSON.parse(productionLoaderLine.trim().replace(/,$/, ''));
+assert.match(productionLoader, /^  function __require\\(id\\)/);
+assert.match(productionLoader, /factories\\[id\\]\\(module, module\\.exports, __require\\)/);
 
 const context = vm.createContext({});
 const factory = vm.runInContext(
@@ -38,35 +43,26 @@ cache['runtime/adapters/live_combat_stat_observation.js'] = { exports: {} };
 context.__VEYRA_TEST_FACTORIES__ = factories;
 context.__VEYRA_TEST_CACHE__ = cache;
 
-const loadSource = `
-  var factories = globalThis.__VEYRA_TEST_FACTORIES__;
-  var cache = globalThis.__VEYRA_TEST_CACHE__;
-  function __require(id) {
-    if (cache[id]) return cache[id].exports;
-    if (!Object.prototype.hasOwnProperty.call(factories, id)) {
-      throw new Error('VEYRA module not found: ' + id);
-    }
-    var module = { exports: {} };
-    cache[id] = module;
-    factories[id](module, module.exports, __require);
-    return module.exports;
-  }
-  globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];
-  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;
-  Array.prototype[Symbol.iterator] = function () {
-    globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;
-    throw new Error('page Array iterator consumed during opponent belief lazy import');
-  };
-  try {
-    globalThis.__VEYRA_TEST_PROVIDER__ = __require('${BELIEF_MODULE}');
-    globalThis.__VEYRA_TEST_PROVIDER_SECOND_LOAD__ = __require('${BELIEF_MODULE}');
-  } catch (error) {
-    globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;
-  } finally {
-    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;
-    delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;
-  }
-`;
+const loadSource = [
+  'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+  'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+  productionLoader,
+  'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+  'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+  'Array.prototype[Symbol.iterator] = function () {',
+  '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+  "  throw new Error('page Array iterator consumed during opponent belief lazy import');",
+  '};',
+  'try {',
+  "  globalThis.__VEYRA_TEST_PROVIDER__ = __require('" + BELIEF_MODULE + "');",
+  "  globalThis.__VEYRA_TEST_PROVIDER_SECOND_LOAD__ = __require('" + BELIEF_MODULE + "');",
+  '} catch (error) {',
+  '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+  '} finally {',
+  '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+  '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+  '}'
+].join('\\n');
 vm.runInContext(loadSource, context, { timeout: 30000 });
 
 const provider = context.__VEYRA_TEST_PROVIDER__;
