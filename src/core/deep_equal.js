@@ -5,9 +5,46 @@
 // transition. Capture collection/reflection operations at module load so a
 // page cannot replace the Array iterator before equality validation runs.
 const DEEP_EQUAL_OBJECT_IS = Object.is;
+const DEEP_EQUAL_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const DEEP_EQUAL_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const DEEP_EQUAL_REFLECT_APPLY = Reflect.apply;
 const DEEP_EQUAL_PROPERTY_IS_ENUMERABLE = Object.prototype.propertyIsEnumerable;
+
+const DEEP_EQUAL_DATE_GET_TIME = Date.prototype.getTime;
+const DEEP_EQUAL_REGEXP_SOURCE_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'source').get;
+const DEEP_EQUAL_REGEXP_FLAG_ACCESSORS = [
+  ['d', DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'hasIndices')?.get || null],
+  ['g', DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'global')?.get || null],
+  ['i', DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'ignoreCase')?.get || null],
+  ['m', DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'multiline')?.get || null],
+  ['s', DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'dotAll')?.get || null],
+  ['u', DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'unicode')?.get || null],
+  ['v', DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'unicodeSets')?.get || null],
+  ['y', DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'sticky')?.get || null]
+];
+const DEEP_EQUAL_ARRAY_BUFFER = ArrayBuffer;
+const DEEP_EQUAL_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(DEEP_EQUAL_ARRAY_BUFFER.prototype, 'byteLength').get;
+const DEEP_EQUAL_ARRAY_BUFFER_IS_VIEW = DEEP_EQUAL_ARRAY_BUFFER.isView;
+const DEEP_EQUAL_UINT8_ARRAY = Uint8Array;
+const DEEP_EQUAL_DATA_VIEW = DataView;
+const DEEP_EQUAL_DATA_VIEW_BYTE_LENGTH_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(DEEP_EQUAL_DATA_VIEW.prototype, 'byteLength').get;
+const DEEP_EQUAL_DATA_VIEW_BYTE_OFFSET_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(DEEP_EQUAL_DATA_VIEW.prototype, 'byteOffset').get;
+const DEEP_EQUAL_DATA_VIEW_BUFFER_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(DEEP_EQUAL_DATA_VIEW.prototype, 'buffer').get;
+const DEEP_EQUAL_TYPED_ARRAY_PROTOTYPE = DEEP_EQUAL_OBJECT_GET_PROTOTYPE_OF(DEEP_EQUAL_UINT8_ARRAY.prototype);
+const DEEP_EQUAL_TYPED_ARRAY_LENGTH_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(DEEP_EQUAL_TYPED_ARRAY_PROTOTYPE, 'length').get;
+const DEEP_EQUAL_TYPED_ARRAY_BYTE_LENGTH_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(DEEP_EQUAL_TYPED_ARRAY_PROTOTYPE, 'byteLength').get;
+const DEEP_EQUAL_TYPED_ARRAY_BYTE_OFFSET_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(DEEP_EQUAL_TYPED_ARRAY_PROTOTYPE, 'byteOffset').get;
+const DEEP_EQUAL_TYPED_ARRAY_BUFFER_GETTER =
+  DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(DEEP_EQUAL_TYPED_ARRAY_PROTOTYPE, 'buffer').get;
 const DEEP_EQUAL_WEAKMAP = WeakMap;
 const DEEP_EQUAL_WEAKMAP_GET = DEEP_EQUAL_WEAKMAP.prototype.get;
 const DEEP_EQUAL_WEAKMAP_SET = DEEP_EQUAL_WEAKMAP.prototype.set;
@@ -34,6 +71,102 @@ function getDeepEqualSetSize(value) {
   }
 }
 
+function getDeepEqualDateTime(value) {
+  try {
+    return DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_DATE_GET_TIME, value, []);
+  } catch (_brandError) {
+    return null;
+  }
+}
+
+function getDeepEqualRegExpInfo(value) {
+  let source;
+  try {
+    source = DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_REGEXP_SOURCE_GETTER, value, []);
+  } catch (_brandError) {
+    return null;
+  }
+  let flags = '';
+  for (let index = 0; index < DEEP_EQUAL_REGEXP_FLAG_ACCESSORS.length; index += 1) {
+    const [flag, getter] = DEEP_EQUAL_REGEXP_FLAG_ACCESSORS[index];
+    if (!getter) continue;
+    let enabled;
+    try {
+      enabled = DEEP_EQUAL_REFLECT_APPLY(getter, value, []);
+    } catch (_brandError) {
+      return null;
+    }
+    if (enabled) flags += flag;
+  }
+  let lastIndexDescriptor;
+  try {
+    lastIndexDescriptor = DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR(value, 'lastIndex');
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (!lastIndexDescriptor || !DEEP_EQUAL_REFLECT_APPLY(
+    Object.prototype.hasOwnProperty, lastIndexDescriptor, ['value']
+  )) {
+    return null;
+  }
+  return { source, flags, lastIndex: lastIndexDescriptor.value };
+}
+
+function getDeepEqualArrayBufferByteLength(value) {
+  try {
+    return DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_ARRAY_BUFFER_BYTE_LENGTH_GETTER, value, []);
+  } catch (_brandError) {
+    return null;
+  }
+}
+
+function isDeepEqualArrayBufferView(value) {
+  try {
+    return DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_ARRAY_BUFFER_IS_VIEW, DEEP_EQUAL_ARRAY_BUFFER, [value]);
+  } catch (_brandError) {
+    return false;
+  }
+}
+
+function getDeepEqualDataViewInfo(value) {
+  try {
+    return {
+      buffer: DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_DATA_VIEW_BUFFER_GETTER, value, []),
+      byteOffset: DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_DATA_VIEW_BYTE_OFFSET_GETTER, value, []),
+      byteLength: DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_DATA_VIEW_BYTE_LENGTH_GETTER, value, [])
+    };
+  } catch (_brandError) {
+    return null;
+  }
+}
+
+function getDeepEqualTypedArrayInfo(value) {
+  try {
+    return {
+      buffer: DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_TYPED_ARRAY_BUFFER_GETTER, value, []),
+      byteOffset: DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_TYPED_ARRAY_BYTE_OFFSET_GETTER, value, []),
+      byteLength: DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_TYPED_ARRAY_BYTE_LENGTH_GETTER, value, []),
+      length: DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_TYPED_ARRAY_LENGTH_GETTER, value, [])
+    };
+  } catch (_brandError) {
+    return null;
+  }
+}
+
+function equalDeepEqualViewBytes(leftInfo, rightInfo) {
+  if (!leftInfo || !rightInfo || leftInfo.byteLength !== rightInfo.byteLength) return false;
+  const leftBytes = new DEEP_EQUAL_UINT8_ARRAY(
+    leftInfo.buffer, leftInfo.byteOffset, leftInfo.byteLength
+  );
+  const rightBytes = new DEEP_EQUAL_UINT8_ARRAY(
+    rightInfo.buffer, rightInfo.byteOffset, rightInfo.byteLength
+  );
+  for (let index = 0; index < leftBytes.length; index += 1) {
+    if (leftBytes[index] !== rightBytes[index]) return false;
+  }
+  return true;
+}
+
 /**
  * Browser-safe strict deep equality for the JSON-like native transition state.
  * It preserves Object.is primitive semantics, prototype identity, enumerable
@@ -49,37 +182,68 @@ function getDeepEqualSetSize(value) {
 function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
   if (DEEP_EQUAL_OBJECT_IS(left, right)) return true;
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
-  if (left.constructor !== right.constructor) return false;
+  let leftPrototype;
+  let rightPrototype;
+  try {
+    leftPrototype = DEEP_EQUAL_OBJECT_GET_PROTOTYPE_OF(left);
+    rightPrototype = DEEP_EQUAL_OBJECT_GET_PROTOTYPE_OF(right);
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (leftPrototype !== rightPrototype) return false;
 
   const previous = DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_WEAKMAP_GET, seen, [left]);
   if (previous !== undefined) return previous === right;
   DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_WEAKMAP_SET, seen, [left, right]);
 
-  if (left instanceof Date) return DEEP_EQUAL_OBJECT_IS(left.getTime(), right.getTime());
-  if (left instanceof RegExp) return left.source === right.source && left.flags === right.flags && left.lastIndex === right.lastIndex;
+  // Special-object dispatch uses captured intrinsic operations that validate
+  // each object's internal slot. A page cannot redirect these branches by
+  // replacing constructor @@hasInstance or ArrayBuffer.isView after a Proxy trap.
+  const leftDateTime = getDeepEqualDateTime(left);
+  const rightDateTime = getDeepEqualDateTime(right);
+  if (leftDateTime !== null || rightDateTime !== null) {
+    return leftDateTime !== null && rightDateTime !== null
+      && DEEP_EQUAL_OBJECT_IS(leftDateTime, rightDateTime);
+  }
 
-  if (left instanceof ArrayBuffer) {
-    if (left.byteLength !== right.byteLength) return false;
-    const a = new Uint8Array(left);
-    const b = new Uint8Array(right);
-    for (let index = 0; index < a.length; index += 1) {
-      if (a[index] !== b[index]) return false;
+  const leftRegExp = getDeepEqualRegExpInfo(left);
+  const rightRegExp = getDeepEqualRegExpInfo(right);
+  if (leftRegExp !== null || rightRegExp !== null) {
+    return leftRegExp !== null && rightRegExp !== null
+      && leftRegExp.source === rightRegExp.source
+      && leftRegExp.flags === rightRegExp.flags
+      && DEEP_EQUAL_OBJECT_IS(leftRegExp.lastIndex, rightRegExp.lastIndex);
+  }
+
+  const leftArrayBufferLength = getDeepEqualArrayBufferByteLength(left);
+  const rightArrayBufferLength = getDeepEqualArrayBufferByteLength(right);
+  if (leftArrayBufferLength !== null || rightArrayBufferLength !== null) {
+    if (leftArrayBufferLength === null || rightArrayBufferLength === null
+        || leftArrayBufferLength !== rightArrayBufferLength) return false;
+    const leftBytes = new DEEP_EQUAL_UINT8_ARRAY(left);
+    const rightBytes = new DEEP_EQUAL_UINT8_ARRAY(right);
+    for (let index = 0; index < leftBytes.length; index += 1) {
+      if (leftBytes[index] !== rightBytes[index]) return false;
     }
     return true;
   }
 
-  if (ArrayBuffer.isView(left)) {
-    if (left.constructor !== right.constructor || left.byteLength !== right.byteLength) return false;
-    if (left instanceof DataView) {
-      const a = new Uint8Array(left.buffer, left.byteOffset, left.byteLength);
-      const b = new Uint8Array(right.buffer, right.byteOffset, right.byteLength);
-      for (let index = 0; index < a.length; index += 1) {
-        if (a[index] !== b[index]) return false;
-      }
-      return true;
+  const leftIsView = isDeepEqualArrayBufferView(left);
+  const rightIsView = isDeepEqualArrayBufferView(right);
+  if (leftIsView || rightIsView) {
+    if (!leftIsView || !rightIsView) return false;
+    const leftDataView = getDeepEqualDataViewInfo(left);
+    const rightDataView = getDeepEqualDataViewInfo(right);
+    if (leftDataView !== null || rightDataView !== null) {
+      return leftDataView !== null && rightDataView !== null
+        && equalDeepEqualViewBytes(leftDataView, rightDataView);
     }
-    if (left.length !== right.length) return false;
-    for (let index = 0; index < left.length; index += 1) {
+    const leftTypedArray = getDeepEqualTypedArrayInfo(left);
+    const rightTypedArray = getDeepEqualTypedArrayInfo(right);
+    if (!leftTypedArray || !rightTypedArray
+        || leftTypedArray.length !== rightTypedArray.length
+        || leftTypedArray.byteLength !== rightTypedArray.byteLength) return false;
+    for (let index = 0; index < leftTypedArray.length; index += 1) {
       if (!isDeepStrictEqual(left[index], right[index], seen)) return false;
     }
     return true;
