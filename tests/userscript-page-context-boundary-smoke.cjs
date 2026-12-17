@@ -289,6 +289,7 @@ const invalidContexts = [
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
   let getterCalls = 0;
+  let getterStack = null;
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
@@ -386,13 +387,14 @@ function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
     configurable: true,
     get() {
       getterCalls += 1;
+      getterStack = new Error('unexpected page URL accessor read').stack;
       throw new Error(globalName + ' accessor must not execute during bootstrap');
     }
   });
   const context = vm.createContext(sandbox);
   vm.runInContext(bundle, context, { timeout: 30000 });
   assert.equal(getterCalls, 0,
-    globalName + ': bootstrap rejects the accessor by inspecting its descriptor');
+    globalName + ': bootstrap rejects the accessor by inspecting its descriptor. Read stack: ' + (getterStack || 'none'));
   assert.equal(body.children.length, 1,
     globalName + ': unsupported URL API produces one static bootstrap diagnostic');
   assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
