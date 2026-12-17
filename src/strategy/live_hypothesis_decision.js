@@ -265,13 +265,18 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
     const output = LIVE_PROVIDER_OBJECT_CREATE(prototype);
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index];
-      if (typeof key !== 'string') {
-        throw new LIVE_PROVIDER_TYPE_ERROR(label + ' contains a symbol member');
-      }
       const tableEntry = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(descriptors, key);
       const descriptor = tableEntry
         && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, tableEntry, ['value'])
         ? tableEntry.value : null;
+      if (typeof key !== 'string') {
+        // Native transport metadata carries non-enumerable symbol sidecars
+        // for its already-validated action array/count. They are transport
+        // capabilities, not scorer input. Preserve the public string-key
+        // metadata while rejecting any enumerable symbol payload.
+        if (typeof key === 'symbol' && descriptor && descriptor.enumerable === false) continue;
+        throw new LIVE_PROVIDER_TYPE_ERROR(label + ' contains an enumerable or malformed symbol member');
+      }
       if (!descriptor
           || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
         throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + key + ' must be an own-data property');
