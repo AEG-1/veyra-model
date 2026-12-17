@@ -1,9 +1,14 @@
 'use strict';
 
 const Effects = __require('src/core/effects.js');
+const PartyApHypothesis = __require('src/strategy/party_ap_reapplication_hypothesis_provider.js');
 
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
+}
+
+function liveRosterRef(matchId, turnNo) {
+  return `live-response:${String(matchId)}:turn:${String(turnNo)}:roster`;
 }
 
 
@@ -942,7 +947,68 @@ const seenAegisLogIds = new Set();
       || a.recipientId.localeCompare(b.recipientId)
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
-  const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups, ...statusHypothesisGroups];
+  const hypothesisGroups = [
+    ...aegisHypothesisGroups,
+    ...aegisOverkillPolicyGroups,
+    ...statusHypothesisGroups
+  ];
+  const partyApRosterRef = liveRosterRef(matchId, turnNo);
+  let partyApGroup = null;
+  let partyApBaseline = null;
+  let partyApBaselineFailure = null;
+  try {
+    partyApBaseline = PartyApHypothesis.validateReapplicationBaseline(currentRoster, actorId);
+    partyApGroup = PartyApHypothesis.buildPartyApReapplicationHypothesisGroup();
+    partyApGroup = {
+      ...partyApGroup,
+      rationale: partyApGroup.rationale
+        + ' The complete five-recipient own-data ledger is read from the current same-response roster snapshot.',
+      evidenceRefs: [...new Set([...(partyApGroup.evidenceRefs || []), partyApRosterRef])].sort(),
+      options: partyApGroup.options.map(option => ({
+        ...option,
+        evidenceRefs: [...new Set([...(option.evidenceRefs || partyApGroup.evidenceRefs || []),
+          partyApRosterRef])].sort()
+      }))
+    };
+  } catch (error) {
+    if (error?.code !== 'PARTY_AP_HYPOTHESIS_NO_ACTIVE_RECIPIENT') {
+      partyApBaselineFailure = {
+        mechanic: 'Party AP reapplication',
+        recipientId: actorId,
+        sourceActorId: actorId,
+        disposition: 'current_roster_baseline_unresolved',
+        rationale: 'The current five-recipient Party AP ledger is incomplete, malformed or not descriptor-safe. Unknown fields are not treated as inactive, and no reapplication alternatives are emitted.',
+        eventLogIds: [],
+        baselineSourcePaths: PartyApHypothesis.PARTY_AP_BASELINE_SOURCE_PATHS,
+        evidenceRefs: [partyApRosterRef]
+      };
+    }
+  }
+
+  if (partyApGroup) {
+    const existingWorldCount = hypothesisGroups.reduce(
+      (count, group) => count * group.options.length, 1
+    );
+    const expandedWorldCount = existingWorldCount * partyApGroup.options.length;
+    if (expandedWorldCount <= 256) {
+      hypothesisGroups.push(partyApGroup);
+    } else {
+      partyApBaselineFailure = {
+        mechanic: 'Party AP reapplication',
+        recipientId: actorId,
+        sourceActorId: actorId,
+        disposition: 'scenario_product_limit_exceeded',
+        rationale: 'The current Party AP ledger is complete and active, but its four unweighted policies would expand the existing mechanics product beyond the 256-world bound. Existing worlds are preserved; no prefix is truncated and no probabilities are assigned.',
+        eventLogIds: [],
+        baselineSourcePaths: PartyApHypothesis.PARTY_AP_BASELINE_SOURCE_PATHS,
+        evidenceRefs: [...new Set([...(partyApGroup.evidenceRefs || []), partyApRosterRef])].sort()
+      };
+    }
+  }
+  if (partyApBaselineFailure) unmodeledMechanics.push(partyApBaselineFailure);
+  unmodeledMechanics.sort((a, b) => a.mechanic.localeCompare(b.mechanic)
+    || a.recipientId.localeCompare(b.recipientId)
+    || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
