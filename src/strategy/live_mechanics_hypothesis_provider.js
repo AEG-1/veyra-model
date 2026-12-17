@@ -2,6 +2,7 @@
 
 const Effects = __require('src/core/effects.js');
 const PartyApHypothesis = __require('src/strategy/party_ap_reapplication_hypothesis_provider.js');
+const { classesForSkill } = __require('src/core/skill_rules.js');
 
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
@@ -955,35 +956,64 @@ const seenAegisLogIds = new Set();
   const partyApRosterRef = liveRosterRef(matchId, turnNo);
   let partyApGroup = null;
   let partyApBaselineFailure = null;
-  try {
-    PartyApHypothesis.validateReapplicationBaseline(currentRoster, actorId);
-    partyApGroup = PartyApHypothesis.buildPartyApReapplicationHypothesisGroup();
-    partyApGroup = {
-      ...partyApGroup,
-      rationale: partyApGroup.rationale
-        + ' The complete five-recipient own-data ledger is read from the current same-response roster snapshot.',
-      evidenceRefs: [...new Set([...(partyApGroup.evidenceRefs || []), partyApRosterRef])].sort(),
-      options: partyApGroup.options.map(option => ({
-        ...option,
-        evidenceRefs: [...new Set([...(option.evidenceRefs || partyApGroup.evidenceRefs || []),
-          partyApRosterRef])].sort()
-      }))
-    };
-  } catch (error) {
-    if (error?.code !== 'PARTY_AP_HYPOTHESIS_NO_ACTIVE_RECIPIENT') {
-      partyApBaselineFailure = {
-        mechanic: 'Party AP reapplication',
-        recipientId: actorId,
-        sourceActorId: actorId,
-        disposition: 'current_roster_baseline_unresolved',
-        rationale: 'The current five-recipient Party AP ledger is incomplete, malformed or not descriptor-safe. Unknown fields are not treated as inactive, and no reapplication alternatives are emitted.',
-        eventLogIds: [],
-        baselineSourcePaths: PartyApHypothesis.PARTY_AP_BASELINE_SOURCE_PATHS,
-        evidenceRefs: [partyApRosterRef]
+  const actorUnit = currentRoster.find(unit => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      && descriptor.value === actorId;
+  });
+  const actorClass = actorUnit ? readProjectedCombatClass(actorUnit) : null;
+  const partyApClasses = new Set(classesForSkill('Sanctified Breach'));
+  const partyApApplicable = typeof actorClass === 'string' && partyApClasses.has(actorClass);
+  const actorSideDescriptor = actorUnit && Object.getOwnPropertyDescriptor(actorUnit, 'side');
+  const actorSide = actorSideDescriptor
+    && Object.prototype.hasOwnProperty.call(actorSideDescriptor, 'value')
+    ? actorSideDescriptor.value : null;
+  const livingSameSideCount = actorSide === 'ally' || actorSide === 'enemy'
+    ? currentRoster.filter(unit => {
+      const side = Object.getOwnPropertyDescriptor(unit, 'side');
+      const alive = Object.getOwnPropertyDescriptor(unit, 'alive');
+      const hp = Object.getOwnPropertyDescriptor(unit, 'hp');
+      return side && alive && hp
+        && Object.prototype.hasOwnProperty.call(side, 'value')
+        && Object.prototype.hasOwnProperty.call(alive, 'value')
+        && Object.prototype.hasOwnProperty.call(hp, 'value')
+        && side.value === actorSide && alive.value === true
+        && typeof hp.value === 'number' && Number.isFinite(hp.value) && hp.value > 0;
+    }).length : 0;
+
+  // The source cohort applies to a full five-recipient Sanctified Breach
+  // baseline only. Partial/small test rosters and non-caster turns do not
+  // acquire a speculative Party AP axis.
+  if (partyApApplicable && livingSameSideCount === 5) {
+    try {
+      PartyApHypothesis.validateReapplicationBaseline(currentRoster, actorId);
+      partyApGroup = PartyApHypothesis.buildPartyApReapplicationHypothesisGroup();
+      partyApGroup = {
+        ...partyApGroup,
+        rationale: partyApGroup.rationale
+          + ' The complete five-recipient own-data ledger is read from the current same-response roster snapshot.',
+        evidenceRefs: [...new Set([...(partyApGroup.evidenceRefs || []), partyApRosterRef])].sort(),
+        options: partyApGroup.options.map(option => ({
+          ...option,
+          evidenceRefs: [...new Set([...(option.evidenceRefs || partyApGroup.evidenceRefs || []),
+            partyApRosterRef])].sort()
+        }))
       };
+    } catch (error) {
+      if (error?.code !== 'PARTY_AP_HYPOTHESIS_NO_ACTIVE_RECIPIENT') {
+        partyApBaselineFailure = {
+          mechanic: 'Party AP reapplication',
+          recipientId: actorId,
+          sourceActorId: actorId,
+          disposition: 'current_roster_baseline_unresolved',
+          rationale: 'The current five-recipient Party AP ledger lacks a complete source-state sidecar or contains malformed own-data state. Engine defaults are not treated as observed inactivity; no reapplication alternatives are emitted.',
+          eventLogIds: [],
+          baselineSourcePaths: PartyApHypothesis.PARTY_AP_BASELINE_SOURCE_PATHS,
+          evidenceRefs: [partyApRosterRef]
+        };
+      }
     }
   }
-
   if (partyApGroup) {
     const existingWorldCount = hypothesisGroups.reduce(
       (count, group) => count * group.options.length, 1
