@@ -1985,9 +1985,8 @@ const unknownTargetStatusEvidence = {
 const unknownTargetStatus = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: unknownTargetStatusEvidence
 });
-assert.equal(unknownTargetStatus.coverage.hypothesisGroupCount, 0,
-  'an unclassified same-response status with no usable target suppresses Seal sensitivity globally');
-assert.equal(unknownTargetStatus.coverage.generatedScenarioCount, 1);
+assert.equal(unknownTargetStatus, null,
+  'an unclassified same-response status with no usable target invalidates the full candidate set');
 
 // A status observation for a different pair must not suppress the independent
 // candidate attack sensitivity. The source/target pair is ally:1 <-> enemy:1;
