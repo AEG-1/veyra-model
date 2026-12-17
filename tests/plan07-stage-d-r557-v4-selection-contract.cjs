@@ -1505,33 +1505,13 @@ try {
     substitutedLegalProviderTraining, lock
   ), error => error.code === 'R557_PRESELECTION_AUTHORIZATION_TRAINING_PROVIDER_IDENTITY_MISMATCH',
   'the top-level training receipt cannot declare a legal-action provider outside its lock');
-  const trainingOnlyRootSeedIds = new Set(trainingSeedInventoryForRootTest.seeds.map(row => row.seedId));
-  const fixedFixtureReads = { sourceRoots: 0, populationScenarios: 0 };
-  // The selection validator consumes fixture lookups with the same return
-  // shape as RootSource, but these functions only retrieve fixed records. They
-  // never call or proxy through either production root generator.
-  const trainingOnlyRootSource = {
-    ...rootSource,
-    generateSourceRoot(seedId) {
-      assert.ok(trainingOnlyRootSeedIds.has(seedId),
-        'selection fixture lookup is restricted to the 20 pinned training seed identities');
-      const sourceRoot = sourceRootsBySeedId.get(seedId);
-      if (!sourceRoot) throw new Error('fixed source-root fixture missing for ' + seedId);
-      fixedFixtureReads.sourceRoots += 1;
-      return sourceRoot;
-    },
-    generatePopulationRoot(options) {
-      assert.ok(trainingOnlyRootSeedIds.has(options.seedId),
-        'selection fixture lookup is restricted to training seed identities');
-      const contract = options.populationContract.contract;
-      const cellKey = contract.populationId + '::' + contract.matchMode;
-      const scenario = populationScenariosByCellAndSeedId.get(cellKey + '::' + options.seedId);
-      if (!scenario) throw new Error('fixed population fixture missing for ' + cellKey + '::' + options.seedId);
-      fixedFixtureReads.populationScenarios += 1;
-      return scenario;
-    }
-  };
-  const trainingOnlyRuntime = { ...runtime, RootSource: trainingOnlyRootSource };
+  // The production shortlist now validates the attested receipt graph
+  // without regenerating training roots. Keep the same throwing Proxy used
+  // by the outer test guard so any accidental call to a root generator is
+  // detected even inside the actual candidate-shortlist consumer.
+  const trainingOnlyRuntime = { ...runtime, RootSource: rootSource };
+  const sourceGeneratorCallsBeforeSelection = sourceRootGeneratorCalls.count;
+  const populationGeneratorCallsBeforeSelection = populationRootGeneratorCalls.count;
   const readinessShortlist = selectionRunner.buildCandidateShortlist(
     readinessTraining, lock, trainingOnlyRuntime
   );
@@ -1577,8 +1557,10 @@ try {
   const readinessValidation = rootSource.validateR557V4PreselectionForTest(
     readinessTraining, lock, readinessGate, readinessShortlist, rootFixtureResolver
   );
-  assert.ok(fixedFixtureReads.sourceRoots > 0 && fixedFixtureReads.populationScenarios > 0,
-    'shortlist/readiness validation consumes the fixed non-authoritative fixture lookup tables');
+  assert.equal(sourceRootGeneratorCalls.count, sourceGeneratorCallsBeforeSelection,
+    'production shortlist validation must not invoke the source-root generator');
+  assert.equal(populationRootGeneratorCalls.count, populationGeneratorCallsBeforeSelection,
+    'production shortlist validation must not invoke the population-root generator');
   assert.equal(readinessValidation.policyContext.readyPolicyCount, 1);
   assert.equal(readinessValidation.policyContext.notRunPolicyCount, 11);
   assert.equal(readinessValidation.policyContext.notQualifiedPolicyCount, 0);
