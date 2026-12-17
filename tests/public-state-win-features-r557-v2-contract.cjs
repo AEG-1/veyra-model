@@ -54,7 +54,7 @@ function baseRows() {
   const opponent = [
     unit('opponent', 1, {
       chaosMarks: 2, poisoned: false, reviveShieldAmount: 0, reviveShieldTurns: 0,
-      tauntTurnsRemaining: 3,
+      tauntTurnsRemaining: 2,
       burnDamagePenaltyActive: false, burnActionPending: false, tauntSkipNextOwnerEnd: false
     }),
     unit('opponent', 2, {
@@ -120,9 +120,9 @@ assert.equal(v2Features.opponent_revive_shield_turns_mean, 1);
 assert.equal(v2Features.self_taunt_turns_remaining_mean, 1);
 assert.equal(v2Features.self_taunt_turns_remaining_mean_known_fraction, 0.4,
   'explicit zero and positive Taunt clocks are known; absent actors remain unknown');
-assert.equal(v2Features.opponent_taunt_turns_remaining_mean, 3);
+assert.equal(v2Features.opponent_taunt_turns_remaining_mean, 2);
 assert.equal(v2Features.opponent_taunt_turns_remaining_mean_known_fraction, 0.2);
-assert.equal(v2Features.taunt_turns_remaining_mean_diff, -2);
+assert.equal(v2Features.taunt_turns_remaining_mean_diff, -1);
 assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
 
 assert.equal(v2Features.self_burn_damage_penalty_active_fraction, 0.5);
@@ -346,6 +346,7 @@ assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
     ['reviveShieldTurns', 1.5],
     ['tauntTurnsRemaining', -1],
     ['tauntTurnsRemaining', 1.5],
+    ['tauntTurnsRemaining', 3],
     ['burnDamagePenaltyActive', 0],
     ['burnActionPending', 'true'],
     ['tauntSkipNextOwnerEnd', null]
