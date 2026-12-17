@@ -1280,6 +1280,10 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const originalReflectOwnKeys = Reflect.ownKeys;
   const originalDeleteProperty = Reflect.deleteProperty;
+  const originalSetPrototypeOf = Object.setPrototypeOf;
+  const originalGetPrototypeOf = Object.getPrototypeOf;
+  const originalObjectCreate = Object.create;
+  const originalObjectPrototypeParent = originalGetPrototypeOf(Object.prototype);
   const originalError = Error;
   const originalArrayIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
   const protectedSlots = [
@@ -1509,6 +1513,49 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   }
   assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, '0'), originalArrayIndexZero,
     'the malformed Proxy path must restore the inherited numeric Array descriptor exactly');
+
+  // Prototype links are part of the intrinsic boundary too: a Proxy trap can
+  // change [[Prototype]] without changing any own property descriptor.
+  poisonCalls = 0;
+  contextProviderCalls = 0;
+  legalActionProviderCalls = 0;
+  policyFactoryCalls = 0;
+  let prototypeMutationInstalled = false;
+  let prototypeFailure = null;
+  const inheritedPoisonParent = originalObjectCreate(null);
+  const prototypeMutationContext = new Proxy(context, {
+    ownKeys(target) {
+      originalSetPrototypeOf(Object.prototype, inheritedPoisonParent);
+      prototypeMutationInstalled = true;
+      return originalReflectOwnKeys(target);
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return prototypeMutationContext;
+      }
+    });
+  } catch (error) {
+    prototypeFailure = error;
+  } finally {
+    originalSetPrototypeOf(Object.prototype, originalObjectPrototypeParent);
+  }
+  assert.equal(prototypeMutationInstalled, true,
+    'the Proxy trap must change Object.prototype [[Prototype]] before returning descriptors');
+  assert.equal(prototypeFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the R824 guard must reject prototype-chain changes even when all own descriptors are intact');
+  assert.equal(contextProviderCalls, 1);
+  assert.equal(legalActionProviderCalls, 0,
+    'no legal-action provider may run after a built-in prototype-chain mutation');
+  assert.equal(policyFactoryCalls, 0,
+    'no policy factory may run after a built-in prototype-chain mutation');
+  assert.equal(originalGetPrototypeOf(Object.prototype), originalObjectPrototypeParent,
+    'the test must restore the exact original Object.prototype parent');
 }
 
 
