@@ -211,6 +211,53 @@ function applyPartyGrant(units, options = {}) {
   assert.deepEqual(descriptors(second), beforeSecond);
 }
 
+// Options descriptor/prototype reflection failures must also be normalized
+// before the recipient batch is touched.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  const options = new Proxy({}, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'appliedById') throw new Error('opaque options descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.unitId === 'options'
+      && error.field === 'appliedById'
+      && error.reason === 'reflection_failure'
+      && !error.message.includes('opaque options descriptor trap'));
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeSecond = descriptors(second);
+  const options = new Proxy({}, {
+    has(target, field) {
+      if (field === 'appliedById') throw new Error('opaque options has trap');
+      return Reflect.has(target, field);
+    }
+  });
+  assert.throws(() => effects.partyArmorPenetration(
+    [first, second], 0.10, 1, options
+  ), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.unitId === 'options'
+      && error.field === 'appliedById'
+      && error.reason === 'reflection_failure'
+      && !error.message.includes('opaque options has trap'));
+  assert.deepEqual(descriptors(first), beforeFirst);
+  assert.deepEqual(descriptors(second), beforeSecond);
+}
+
 // An inherited option is not equivalent to a captured caller-supplied own
 // value; it is rejected without running the inherited getter.
 {
