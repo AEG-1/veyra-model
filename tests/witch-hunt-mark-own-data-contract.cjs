@@ -716,7 +716,9 @@ for (const role of ['owner', 'target']) {
 // write rather than return a successful turn with an unchanged mark counter.
 {
   const owner = makeZealOwner('witch-native-noop-increment-owner');
-  const target = makeTarget('witch-native-noop-increment', { witchMarks: 3 });
+  const target = makeTarget('witch-native-noop-increment', {
+    class: 'Paladin', witchMarks: 3
+  });
   const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
   const proxy = new Proxy(target, {
     defineProperty(inner, field, descriptor) {
@@ -735,7 +737,7 @@ for (const role of ['owner', 'target']) {
 {
   const owner = makeZealOwner('witch-native-noop-reset-owner');
   const target = makeTarget('witch-native-noop-reset', {
-    hp: 500, maxHP: 1000, witchMarks: 9
+    class: 'Paladin', hp: 500, maxHP: 1000, witchMarks: 9
   });
   const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
   const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
