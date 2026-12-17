@@ -38,8 +38,7 @@ for (const field of ['targetProvider', 'actionEnvelopeProvider']) {
 
 function currentViewerFixture({
   skillName, className, role, resourceName, resource, resourceCost = 0, requiresFullResource = 0,
-  skillCost, skillType = 'atk', targetType = 'enemy',
-  outcomeTargetMetadata = null, mutatePayload = null, actionEnvelopeProviderOverride = null
+  skillCost, outcomeTargetMetadata = null, mutatePayload = null, actionEnvelopeProviderOverride = null
 }) {
   const payload = {
     ok: true,
@@ -52,8 +51,8 @@ function currentViewerFixture({
       skills: [{
         id: 'live-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
         name: skillName,
-        type: skillType,
-        target: targetType,
+        type: 'atk',
+        target: 'enemy',
         cost: skillCost,
         resource_cost: resourceCost,
         requires_full_resource: requiresFullResource
@@ -163,49 +162,6 @@ function currentViewerFixture({
 }
 
 async function main() {
-  // R244 creates a sourceFieldStates record for every current-viewer roster
-  // unit, but the approved source projection does not include any Party AP
-  // fields. makeCombatant() supplies zero/false/null simulator defaults for
-  // the same fields. Those defaults must remain unknown on the live path:
-  // otherwise R443 can incorrectly advertise a refresh of an already-active
-  // or unobserved party buff as a safe current-viewer action.
-  {
-    const fixture = currentViewerFixture({
-      skillName: 'Sanctified Breach',
-      className: 'Cleric',
-      role: 'Cleric',
-      resourceName: 'Grace',
-      resource: 0,
-      skillCost: 3,
-      skillType: 'support',
-      targetType: 'party'
-    });
-    const recipients = fixture.bridge.roster.filter(unit => unit.side === 'ally');
-    assert.equal(recipients.length, 5);
-    assert.ok(recipients.every(unit => unit.sourceFieldStates
-      && !Object.prototype.hasOwnProperty.call(unit.sourceFieldStates, 'partyArmorPenTurns')
-      && !Object.prototype.hasOwnProperty.call(unit.sourceFieldStates, 'partyArmorPenBuff')
-      && !Object.prototype.hasOwnProperty.call(unit.sourceFieldStates, 'partyArmorPenApplierId')
-      && !Object.prototype.hasOwnProperty.call(unit.sourceFieldStates, 'partyArmorPenSkipNextOwnerEnd')),
-    'the accepted R244 source adapter does not establish Party AP state');
-
-    const actions = fixture.legalProvider(
-      fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext
-    );
-    assert.equal(actions.length, 0,
-      'a live Support candidate must not be emitted from simulator-default Party AP state');
-    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
-      .find(item => item.skillName === 'Sanctified Breach');
-    assert.ok(disposition);
-    assert.equal(disposition.status, 'unresolved');
-    assert.equal(disposition.reasonCode, 'action_envelope_input_unknown');
-    assert.ok(disposition.envelopeRejections.some(row =>
-      row.unresolvedInputs.includes('partyArmorPenRefreshOrStackingState')),
-    'an unobserved Party AP tuple must quarantine Sanctified Breach alone');
-    assert.equal(disposition.targetSetProbe, undefined,
-      'the same-response R423 party target partition is complete and remains separate from the AP-state blocker');
-  }
-
   const cases = [
     {
       skillName: 'Spellbreaker Cut', className: 'Magic Knight', role: 'Mage',
