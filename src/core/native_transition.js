@@ -30,6 +30,13 @@ const NATIVE_SNAPSHOT_REFLECT_APPLY = Reflect.apply;
 const NATIVE_SNAPSHOT_WEAKSET_HAS = NATIVE_SNAPSHOT_WEAKSET.prototype.has;
 const NATIVE_SNAPSHOT_WEAKSET_ADD = NATIVE_SNAPSHOT_WEAKSET.prototype.add;
 const NATIVE_SNAPSHOT_WEAKSET_DELETE = NATIVE_SNAPSHOT_WEAKSET.prototype.delete;
+const NATIVE_SNAPSHOT_MAP = Map;
+const NATIVE_SNAPSHOT_SET = Set;
+const NATIVE_SNAPSHOT_MAP_HAS = NATIVE_SNAPSHOT_MAP.prototype.has;
+const NATIVE_SNAPSHOT_MAP_GET = NATIVE_SNAPSHOT_MAP.prototype.get;
+const NATIVE_SNAPSHOT_MAP_SET = NATIVE_SNAPSHOT_MAP.prototype.set;
+const NATIVE_SNAPSHOT_SET_HAS = NATIVE_SNAPSHOT_SET.prototype.has;
+const NATIVE_SNAPSHOT_SET_ADD = NATIVE_SNAPSHOT_SET.prototype.add;
 
  // Keep the Native input snapshot independent of mutable same-realm intrinsics.
  // Caller-owned Proxy reflection (ownKeys/getPrototypeOf/descriptor traps) may
@@ -57,6 +64,26 @@ const NATIVE_SNAPSHOT_OBJECT_IS = Object.is;
 const NATIVE_SNAPSHOT_NUMBER = Number;
 const NATIVE_SNAPSHOT_REGEXP_TEST = RegExp.prototype.test;
 const NATIVE_SNAPSHOT_ARRAY_INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
+
+function nativeSnapshotMapHas(map, key) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_MAP_HAS, map, [key]);
+}
+
+function nativeSnapshotMapGet(map, key) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_MAP_GET, map, [key]);
+}
+
+function nativeSnapshotMapSet(map, key, value) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_MAP_SET, map, [key, value]);
+}
+
+function nativeSnapshotSetHas(set, value) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_SET_HAS, set, [value]);
+}
+
+function nativeSnapshotSetAdd(set, value) {
+  return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_SET_ADD, set, [value]);
+}
 
 function nativeSnapshotHasOwn(value, key) {
   return NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY, value, [key]);
@@ -488,14 +515,14 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
   };
 }
 
-const IMMUTABLE_RESOLVER_FIELDS = new Set();
+const IMMUTABLE_RESOLVER_FIELDS = new NATIVE_SNAPSHOT_SET();
 const IMMUTABLE_RESOLVER_FIELD_VALUES = [
   'id', 'side', 'class', 'maxHP', 'tokens', 'tokensMax',
   'resource', 'advancedResource', 'advanced_resource',
   'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
 ];
 for (let fieldIndex = 0; fieldIndex < IMMUTABLE_RESOLVER_FIELD_VALUES.length; fieldIndex += 1) {
-  IMMUTABLE_RESOLVER_FIELDS.add(IMMUTABLE_RESOLVER_FIELD_VALUES[fieldIndex]);
+  nativeSnapshotSetAdd(IMMUTABLE_RESOLVER_FIELDS, IMMUTABLE_RESOLVER_FIELD_VALUES[fieldIndex]);
 }
 
 function tokenLedgerError(code, field, reason, cause = null) {
@@ -596,27 +623,27 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     throw error;
   }
 
-  const beforeById = new Map();
-  const afterById = new Map();
+  const beforeById = new NATIVE_SNAPSHOT_MAP();
+  const afterById = new NATIVE_SNAPSHOT_MAP();
   const beforeIds = [];
   for (let index = 0; index < beforeRoster.length; index += 1) {
     const unit = beforeRoster[index];
     if (!unit || typeof unit !== 'object' || unit.id == null) throw new TypeError(`pre-resolver roster unit ${index} requires id`);
     const key = String(unit.id);
-    if (beforeById.has(key)) throw new TypeError(`duplicate pre-resolver combatant id ${key}`);
-    beforeById.set(key, unit);
+    if (nativeSnapshotMapHas(beforeById, key)) throw new TypeError(`duplicate pre-resolver combatant id ${key}`);
+    nativeSnapshotMapSet(beforeById, key, unit);
     nativeSnapshotAppendArrayValue(beforeIds, key);
   }
   for (let index = 0; index < afterRoster.length; index += 1) {
     const unit = afterRoster[index];
     if (!unit || typeof unit !== 'object' || unit.id == null) throw new TypeError(`post-resolver roster unit ${index} requires id`);
     const key = String(unit.id);
-    if (afterById.has(key)) throw new TypeError(`duplicate post-resolver combatant id ${key}`);
-    afterById.set(key, unit);
+    if (nativeSnapshotMapHas(afterById, key)) throw new TypeError(`duplicate post-resolver combatant id ${key}`);
+    nativeSnapshotMapSet(afterById, key, unit);
   }
   let identityMismatch = beforeById.size !== afterById.size;
   for (let index = 0; index < beforeIds.length && !identityMismatch; index += 1) {
-    if (!afterById.has(beforeIds[index])) identityMismatch = true;
+    if (!nativeSnapshotMapHas(afterById, beforeIds[index])) identityMismatch = true;
   }
   if (identityMismatch) {
     const error = new Error(`resolver for ${action.skill.name} changed the roster identity set`);
@@ -624,37 +651,37 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     throw error;
   }
 
-  const allowed = new Map();
+  const allowed = new NATIVE_SNAPSHOT_MAP();
   for (let mutationIndex = 0; mutationIndex < output.mutations.length; mutationIndex += 1) {
     const row = output.mutations[mutationIndex];
     if (!row || typeof row !== 'object' || row.unitId == null || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(row.fields) || row.fields.length === 0) {
       throw new TypeError(`resolver mutation entries require unitId and non-empty fields`);
     }
     const id = String(row.unitId);
-    if (!beforeById.has(id)) throw new TypeError(`resolver mutation references unknown combatant ${id}`);
-    if (allowed.has(id)) throw new TypeError(`resolver mutation manifest repeats combatant ${id}`);
-    const fields = new Set();
+    if (!nativeSnapshotMapHas(beforeById, id)) throw new TypeError(`resolver mutation references unknown combatant ${id}`);
+    if (nativeSnapshotMapHas(allowed, id)) throw new TypeError(`resolver mutation manifest repeats combatant ${id}`);
+    const fields = new NATIVE_SNAPSHOT_SET();
     for (let fieldIndex = 0; fieldIndex < row.fields.length; fieldIndex += 1) {
       const field = row.fields[fieldIndex];
       if (typeof field !== 'string' || !field.trim()) throw new TypeError(`resolver mutation for ${id} contains an invalid field`);
-      if (IMMUTABLE_RESOLVER_FIELDS.has(field)) {
+      if (nativeSnapshotSetHas(IMMUTABLE_RESOLVER_FIELDS, field)) {
         const error = new Error(`resolver for ${action.skill.name} cannot mutate bridge-managed/identity field ${field}`);
         error.code = 'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION';
         error.unitId = id;
         error.field = field;
         throw error;
       }
-      if (fields.has(field)) throw new TypeError(`resolver mutation repeats ${id}.${field}`);
-      fields.add(field);
+      if (nativeSnapshotSetHas(fields, field)) throw new TypeError(`resolver mutation repeats ${id}.${field}`);
+      nativeSnapshotSetAdd(fields, field);
     }
-    allowed.set(id, fields);
+    nativeSnapshotMapSet(allowed, id, fields);
   }
 
-  const tokenLedgerSnapshotsById = new Map();
+  const tokenLedgerSnapshotsById = new NATIVE_SNAPSHOT_MAP();
   for (let beforeIndex = 0; beforeIndex < beforeIds.length; beforeIndex += 1) {
     const id = beforeIds[beforeIndex];
-    const before = beforeById.get(id);
-    const after = afterById.get(id);
+    const before = nativeSnapshotMapGet(beforeById, id);
+    const after = nativeSnapshotMapGet(afterById, id);
     const immutableFields = ['side', 'class', 'maxHP'];
     for (let immutableIndex = 0; immutableIndex < immutableFields.length; immutableIndex += 1) {
       const field = immutableFields[immutableIndex];
@@ -687,7 +714,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     const afterTokens = readTokenLedgerDescriptor(after, 'tokens');
     const beforeTokensMax = readTokenLedgerDescriptor(before, 'tokensMax', { required: false });
     const afterTokensMax = readTokenLedgerDescriptor(after, 'tokensMax', { required: false });
-    tokenLedgerSnapshotsById.set(id, {
+    nativeSnapshotMapSet(tokenLedgerSnapshotsById, id, {
       beforeTokens, afterTokens, beforeTokensMax, afterTokensMax
     });
     // A resolver must preserve the complete token-ledger descriptors, not
@@ -739,7 +766,7 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       }
       if (!present) nativeSnapshotAppendArrayValue(fields, candidate);
     }
-    const declared = allowed.get(id) || new Set();
+    const declared = nativeSnapshotMapGet(allowed, id) || new NATIVE_SNAPSHOT_SET();
     for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
       const field = fields[fieldIndex];
       let beforeHas = false;
@@ -758,14 +785,14 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
         : field === 'tokensMax' ? afterTokensMax?.value : after[field];
       const changed = beforeHas !== afterHas || !isDeepStrictEqual(beforeValue, afterValue);
       if (!changed) continue;
-      if (IMMUTABLE_RESOLVER_FIELDS.has(field)) {
+      if (nativeSnapshotSetHas(IMMUTABLE_RESOLVER_FIELDS, field)) {
         const error = new Error(`resolver for ${action.skill.name} changed protected field ${id}.${field}`);
         error.code = 'STRATEGY_RESOLVER_PROTECTED_FIELD_MUTATION';
         error.unitId = id;
         error.field = field;
         throw error;
       }
-      if (!declared.has(field)) {
+      if (!nativeSnapshotSetHas(declared, field)) {
         const error = new Error(`resolver for ${action.skill.name} changed undeclared field ${id}.${field}`);
         error.code = 'STRATEGY_RESOLVER_UNDECLARED_MUTATION';
         error.unitId = id;
@@ -775,8 +802,8 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
     }
   }
 
-  const afterActor = afterById.get(String(action.actorId));
-  const actorTokenSnapshot = tokenLedgerSnapshotsById.get(String(action.actorId));
+  const afterActor = nativeSnapshotMapGet(afterById, String(action.actorId));
+  const actorTokenSnapshot = nativeSnapshotMapGet(tokenLedgerSnapshotsById, String(action.actorId));
   const expectedTokens = token.costPhase === 'before_action' ? token.afterCost : token.before;
   const actualActorTokens = actorTokenSnapshot?.afterTokens.value;
   if (!actorTokenSnapshot || !NATIVE_SNAPSHOT_OBJECT_IS(actualActorTokens, expectedTokens)) {
@@ -2348,7 +2375,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // Unrelated teammates, enemies and vacant slots stay on the ordinary
     // detached-data path; the Engine expiry hook receives only the branded
     // participant subset.
-    const aegisParticipantIds = new Set();
+    const aegisParticipantIds = new NATIVE_SNAPSHOT_SET();
     for (let unitIndex = 0; unitIndex < detachedRoster.length; unitIndex += 1) {
       const unit = detachedRoster[unitIndex];
       const ledger = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections');
@@ -2362,10 +2389,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         validateAegisProtectionState(unit);
         continue;
       }
-      if (ledger.value.length > 0) aegisParticipantIds.add(String(unit.id));
+      if (ledger.value.length > 0) nativeSnapshotSetAdd(aegisParticipantIds, String(unit.id));
     }
     if (action.skill?.name === 'Aegis Intervention') {
-      aegisParticipantIds.add(String(action.actorId));
+      nativeSnapshotSetAdd(aegisParticipantIds, String(action.actorId));
       const aegisDescriptor = riderOutcomes && typeof riderOutcomes === 'object'
         ? NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(riderOutcomes, 'aegisProtection') : null;
       const aegisOutcome = aegisDescriptor
@@ -2378,7 +2405,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         ? recipientsDescriptor.value : null;
       if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(recipientIds)) {
         for (let recipientIndex = 0; recipientIndex < recipientIds.length; recipientIndex += 1) {
-          aegisParticipantIds.add(String(recipientIds[recipientIndex]));
+          nativeSnapshotSetAdd(aegisParticipantIds, String(recipientIds[recipientIndex]));
         }
       }
     }
@@ -2389,23 +2416,23 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       const participants = [];
       for (let participantIndex = 0; participantIndex < detachedRoster.length; participantIndex += 1) {
         const unit = detachedRoster[participantIndex];
-        if (aegisParticipantIds.has(String(unit.id))) {
+        if (nativeSnapshotSetHas(aegisParticipantIds, String(unit.id))) {
           nativeSnapshotAppendArrayValue(participants, unit);
         }
       }
       const brandedParticipants = cloneAegisEngineOwnedCombatants(participants);
       // Populate the lookup directly: Map(arrayOfPairs) consumes the page's
       // potentially poisoned Array iterator in this same-realm transition.
-      const brandedById = new Map();
+      const brandedById = new NATIVE_SNAPSHOT_MAP();
       for (let participantIndex = 0; participantIndex < brandedParticipants.length; participantIndex += 1) {
         const participant = brandedParticipants[participantIndex];
-        brandedById.set(String(participant.id), participant);
+        nativeSnapshotMapSet(brandedById, String(participant.id), participant);
       }
       const substitutedRoster = new NATIVE_SNAPSHOT_ARRAY(detachedRoster.length);
       for (let unitIndex = 0; unitIndex < detachedRoster.length; unitIndex += 1) {
         const unit = detachedRoster[unitIndex];
         nativeSnapshotWriteArrayIndex(
-          substitutedRoster, unitIndex, brandedById.get(String(unit.id)) || unit
+          substitutedRoster, unitIndex, nativeSnapshotMapGet(brandedById, String(unit.id)) || unit
         );
       }
       roster = substitutedRoster;
@@ -2615,7 +2642,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
             throw error;
           }
           for (let matchIndex = 0; matchIndex < matches.length; matchIndex += 1) {
-            eligibleEffectRows.add(matches[matchIndex]);
+            nativeSnapshotSetAdd(eligibleEffectRows, matches[matchIndex]);
           }
         }
       }
