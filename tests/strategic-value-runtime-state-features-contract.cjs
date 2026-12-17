@@ -84,6 +84,56 @@ const features = buildStrategicValueFeatures(observation);
 assert.equal(FEATURE_SCHEMA, 'veyra_strategic_value_features_v5');
 assert.equal(features.schema, 'veyra_strategic_value_features_v5');
 
+assert.equal(features['self.shield_fraction_known_count'], 3);
+assert.equal(features['self.shield_fraction_sum'], 0);
+assert.equal(features['self.shielded_count'], 0);
+assert.equal(features['opponent.shield_fraction_known_count'], 2);
+assert.equal(features['opponent.shield_fraction_sum'], 0);
+assert.equal(features['opponent.shielded_count'], 0);
+
+// Missing and explicit-null shield inputs are excluded from the aggregate,
+// while an observed zero remains in its known denominator.
+{
+  const partialShieldObservation = {
+    ...observation,
+    units: observation.units.map((row, index) => {
+      if (index === 1) return { ...row, shield: 5 };
+      if (index === 2) {
+        const copy = { ...row };
+        delete copy.shield;
+        return copy;
+      }
+      if (index === 3) return { ...row, shield: 3 };
+      if (index === 4) return { ...row, shield: null };
+      return row;
+    })
+  };
+  const partialShieldFeatures = buildStrategicValueFeatures(partialShieldObservation);
+  assert.equal(partialShieldFeatures['self.shield_fraction_known_count'], 2);
+  assert.equal(partialShieldFeatures['self.shield_fraction_sum'], 0.05);
+  assert.equal(partialShieldFeatures['self.shielded_count'], 1);
+  assert.equal(partialShieldFeatures['opponent.shield_fraction_known_count'], 1);
+  assert.equal(partialShieldFeatures['opponent.shield_fraction_sum'], 0.03);
+  assert.equal(partialShieldFeatures['opponent.shielded_count'], 1);
+}
+
+// Accessor-backed shield inputs fail at the same public feature boundary
+// without invoking the caller's getter.
+{
+  let getterCalls = 0;
+  const accessorUnit = { ...observation.units[0] };
+  Object.defineProperty(accessorUnit, 'shield', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  assert.throws(() => buildStrategicValueFeatures({
+    ...observation, units: [accessorUnit, ...observation.units.slice(1)]
+  }), error => error?.code === 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID'
+    && error.field === 'shield' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'an accessor-backed shield value is rejected without invoking its getter');
+}
+
 // Known zero/false/null are included in the known denominator, but absent
 // fields from the rest of each roster remain unknown rather than zero.
 assert.equal(features['self.revive_shield_amount_known_count'], 2);
