@@ -2397,20 +2397,35 @@ async function main() {
     clearTimeoutImpl: clearTimer,
     onError: error => navigationProviderErrors.push(error)
   });
-  assert.equal(navigationProviderHost.startShadow(), true);
-  await navigationProviderStarted.promise;
-  navigationProviderLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
-  navigationProviderResult.resolve({ roster: [] });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(navigationProviderReads, 1, 'no further polling survives page navigation');
-  assert.equal(navigationInputProviderCalls, 1);
-  assert.equal(navigationProviderLegalEvaluations, 0,
-    'the resolved stale adapter result cannot advance to legal-action evaluation');
-  assert.equal(navigationProviderHost.getStatus().shadowRunning, false);
-  assert.equal(navigationProviderHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
-  assert.equal(navigationProviderErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
-  assert.equal(navigationProviderHost.getStatus().requestSent, false);
-  assert.equal(navigationProviderHost.stop(), false);
+  const originalPromiseThen = Object.getOwnPropertyDescriptor(Promise.prototype, 'then');
+  let poisonedPromiseThenCalls = 0;
+  Object.defineProperty(Promise.prototype, 'then', {
+    ...originalPromiseThen,
+    value() {
+      poisonedPromiseThenCalls += 1;
+      throw new Error('page-mutated Promise.prototype.then was consulted after host initialization');
+    }
+  });
+  try {
+    assert.equal(navigationProviderHost.startShadow(), true);
+    await navigationProviderStarted.promise;
+    navigationProviderLocation.href = 'https://game.example/pvp_battle.php?match_id=7002';
+    navigationProviderResult.resolve({ roster: [] });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(navigationProviderReads, 1, 'no further polling survives page navigation');
+    assert.equal(navigationInputProviderCalls, 1);
+    assert.equal(navigationProviderLegalEvaluations, 0,
+      'the resolved stale adapter result cannot advance to legal-action evaluation');
+    assert.equal(navigationProviderHost.getStatus().shadowRunning, false);
+    assert.equal(navigationProviderHost.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.equal(navigationProviderErrors.at(-1)?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+    assert.equal(navigationProviderHost.getStatus().requestSent, false);
+    assert.equal(navigationProviderHost.stop(), false);
+  } finally {
+    Object.defineProperty(Promise.prototype, 'then', originalPromiseThen);
+  }
+  assert.equal(poisonedPromiseThenCalls, 0,
+    'the asynchronous Engine-input provider uses the captured Promise continuation under a poisoned page realm');
 
   // The host revalidates its exact page/match pin at the transport boundary,
   // independently of the poller's Stop generation and R245's own-turn checks.
