@@ -1783,6 +1783,70 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     'an invalid nested token ledger descriptor must not mutate the source roster');
 }
 
+// A Proxy [[Get]] trap on the top-level envelope must also stay out of
+// tokenTransition validation and downstream action construction. The
+// descriptor-captured slot is the only value used after preflight.
+{
+  const fixture = baseRoster();
+  let getTrapCalls = 0;
+  const actions = makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      return new Proxy(envelope, {
+        get(target, key, receiver) {
+          if (key === 'tokenTransition') {
+            getTrapCalls += 1;
+            throw new Error('envelope tokenTransition [[Get]] must not execute');
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      });
+    }
+  });
+  assert.equal(getTrapCalls, 0,
+    'top-level tokenTransition validation and action construction must not invoke Proxy [[Get]]');
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].tokenTransition.cost, 0);
+  assert.equal(actions[0].tokenTransition.max, 100);
+}
+
+// A Proxy reflection trap can run as part of descriptor inspection, but a
+// thrown trap must normalize to a fixed invalid-token-ledger result before
+// any candidate or roster mutation. Ordinary [[Get]] is still never used.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let ownKeysCalls = 0;
+  let getTrapCalls = 0;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      envelope.tokenTransition = new Proxy(envelope.tokenTransition, {
+        ownKeys() {
+          ownKeysCalls += 1;
+          throw new Error('tokenTransition ownKeys trap rejected');
+        },
+        get(target, key, receiver) {
+          getTrapCalls += 1;
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      return envelope;
+    }
+  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
+  'a failing token ledger reflection trap must fail closed');
+  assert.equal(ownKeysCalls, 1,
+    'the failing own-key inventory is inspected only once');
+  assert.equal(getTrapCalls, 0,
+    'the invalid Proxy ledger must not fall back to ordinary property reads');
+  assert.deepEqual(fixture.roster, before,
+    'a failing ledger reflection trap must not mutate the source roster');
+}
+
 // A Proxy [[Get]] trap on the nested ledger is never needed. The native
 // descriptor reader snapshots the data values once, then downstream action
 // construction consumes only that detached plain-data snapshot.
