@@ -286,11 +286,6 @@ const directNativeEmptySummary = LiveHypothesis.summarizeExplicitNativeEmptyCand
   directNativeEmptyProvided.actions._nativeDecisionMetadata,
   actorId
 );
-const directNativeProofRow = directNativeEmptyProvided.actions._nativeDecisionMetadata.skillDispositionReport.find(row =>
-  row.skillName === (typeof baselineLegalActions[0].skill === 'string'
-    ? baselineLegalActions[0].skill : baselineLegalActions[0].skill?.name));
-assert.equal(directNativeProofRow?.reasonCode, 'test_native_empty_set_no_legal_candidate',
-  'the issuer proof report must retain its Native-specific exclusion reason');
 const directNativeMetadata = directNativeEmptyProvided.actions._nativeDecisionMetadata;
 const directNativeInventory = directNativeMetadata?.runtimeInventory;
 const directNativeDecisionBinding = directNativeMetadata?.decisionBinding;
@@ -325,6 +320,12 @@ const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   continuationPolicy: 'material_baseline',
   maxCandidates: 16
 }).legalActions;
+
+const directNativeProofRow = directNativeEmptyProvided.actions._nativeDecisionMetadata.skillDispositionReport.find(row =>
+  row.skillName === (typeof baselineLegalActions[0].skill === 'string'
+    ? baselineLegalActions[0].skill : baselineLegalActions[0].skill?.name));
+assert.equal(directNativeProofRow?.reasonCode, 'test_native_empty_set_no_legal_candidate',
+  'the issuer proof report must retain its Native-specific exclusion reason');
 
 const lowTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-mechanics-join-low-target',
