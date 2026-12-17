@@ -528,8 +528,21 @@ function snapshotReviveShieldClockBeforeRosterClone(rosterInput) {
           { unitIndex, field: key });
       }
       if (!propertyDescriptor || propertyDescriptor.enumerable !== true) continue;
+      // Do not carry accessors onto the detached roster. structuredClone reads
+      // enumerable getters, so descriptor-copying an accessor would defer a
+      // caller-controlled read until after this boundary appears complete.
+      if (!tokenBoundaryHasOwn(propertyDescriptor, 'value')) {
+        fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+          'native roster enumerable properties must be own data properties before cloning',
+          { unitIndex, field: key });
+      }
       try {
-        TOKEN_BOUNDARY_DEFINE_PROPERTY(safeUnit, key, propertyDescriptor);
+        TOKEN_BOUNDARY_DEFINE_PROPERTY(safeUnit, key, {
+          value: propertyDescriptor.value,
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
       } catch (_reflectionError) {
         fail('STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
           'native roster unit property could not be copied while snapshotting Revive clock state',
