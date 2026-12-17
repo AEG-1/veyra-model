@@ -1843,6 +1843,45 @@ function aegisBoundaryCombatant(overrides = {}) {
     'direct validation must not consult the caller Proxy has trap either');
 }
 
+// External ledgers must distinguish omitted source from an explicit null.
+// Omission cannot be upgraded into a privately trusted snapshot; null is a
+// deliberate own-data assertion that the source is unknown.
+{
+  const missingSourceLink = {
+    protectorId: 'aegis-boundary-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false
+  };
+  const missingSourceRecipient = {
+    id: 'aegis-missing-source-recipient',
+    aegisProtections: [missingSourceLink]
+  };
+  assert.throws(() => SourceEffects.validateAegisProtectionState(missingSourceRecipient),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'an external Aegis link cannot omit its own source disposition');
+  assert.throws(() => SourceEffects.makeCombatant(missingSourceRecipient),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'Engine construction cannot brand an external Aegis link with an omitted source');
+
+  const explicitNullRecipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-explicit-null-source-recipient',
+    aegisProtections: [{
+      protectorId: 'aegis-boundary-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: null
+    }]
+  }));
+  assert.doesNotThrow(() => SourceEffects.validateAegisProtectionState(explicitNullRecipient),
+    'explicit own null remains a valid unknown-source disposition');
+  const copiedSourceDescriptor = Object.getOwnPropertyDescriptor(
+    explicitNullRecipient.aegisProtections[0], 'source'
+  );
+  assert.ok(copiedSourceDescriptor && Object.prototype.hasOwnProperty.call(copiedSourceDescriptor, 'value'));
+  assert.equal(copiedSourceDescriptor.value, null,
+    'Engine-owned snapshot preserves explicit null instead of collapsing it to absence');
+}
+
 for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
   let getterCalls = 0;
   const link = {
