@@ -344,7 +344,7 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 // exists. A non-extensible actor must reject before changing its current meter.
 {
   const unit = Object.preventExtensions({ resource: 50 });
-  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+  assert.throws(() => applyAdvancedResourceAction(unit, { max: 100 }), error =>
     error instanceof TypeError && /non-extensible record/.test(error.message));
   assert.equal(unit.resource, 50, 'non-extensible actor resource remains unchanged');
   assert.equal(Object.prototype.hasOwnProperty.call(unit, 'resourceMax'), false,
