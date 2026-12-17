@@ -29,7 +29,9 @@ const POPULATIONS = Object.freeze([
   'engine_vs_engine'
 ]);
 const MODES = Object.freeze(['1v1', '5v5']);
-const WPR_FEATURE_PROVIDER_ID = 'veyra-public-state-win-features';
+const WPR_FEATURE_PROVIDER_ID = IS_R557_V4
+  ? 'veyra-public-state-win-features-v2'
+  : 'veyra-public-state-win-features';
 const GAME_AI_VERSION = 'stage-d-game-ai-r376-rotation-with-legal-fallback-v1';
 const ENGINE_FIRST_VERSION = 'stage-d-engine-first-legal-baseline-v1';
 const ENGINE_LAST_VERSION = 'stage-d-engine-last-legal-baseline-v1';
@@ -476,7 +478,12 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
   'scripts/run_stage_d_model_selection.js',
   'scripts/run_stage_d_model_selection_r557_v4.js',
-  'tests/plan07-stage-d-r557-v4-selection-contract.cjs'
+  'tests/plan07-stage-d-r557-v4-selection-contract.cjs',
+  'src/strategy/strategic_observation.js',
+  'src/strategy/strategic_value_observation.js',
+  'training/wpr/policy_win_features_r557_v2.js',
+  'tests/public-state-win-features-r557-v2-contract.cjs',
+  'tests/strategic-observation-source-snapshot-contract.cjs'
 ]);
 function lockedSourcePathsForProtocol() {
   return IS_R557_V4 ? LOCKED_SOURCE_PATHS_V4 : LOCKED_SOURCE_PATHS;

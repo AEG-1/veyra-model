@@ -3,6 +3,15 @@
 
 const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } = __require("src/strategy/opponent_runtime_state_belief.js");
 
+const ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+
+function appendActorObservationArrayValue(array, value) {
+  ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(array, String(array.length), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+  return array;
+}
+
 // Veyra decision-time information projection for partial-observation search.
 // This module deliberately does not estimate hidden builds or use stale
 // player-profile data. Current legal actions and explicitly supplied actor-known
@@ -355,6 +364,86 @@ function snapshotActorObservableRosterUnit(unit, index) {
     configurable: true, enumerable: true, writable: true, value: safeSourceFieldStates
   });
   return safeUnit;
+}
+
+function snapshotActorObservablePublicRosterUnit(unit, index) {
+  if (unit == null || typeof unit !== 'object') {
+    throw new TypeError('public-value roster row ' + index + ' must be an object');
+  }
+  let array;
+  let prototype;
+  let descriptors;
+  try {
+    array = Array.isArray(unit);
+    prototype = Object.getPrototypeOf(unit);
+    descriptors = Object.getOwnPropertyDescriptors(unit);
+  } catch (_reflectionError) {
+    throw new TypeError('public-value roster row ' + index + ' could not be descriptor-snapshotted');
+  }
+  if (array) throw new TypeError('public-value roster row ' + index + ' must not be an array');
+
+  // Restrict the intermediate snapshot to structural and explicitly public
+  // fields. Preserve original property descriptors (including accessors) so
+  // the shared actor-observable validator can classify them without invocation.
+  const allowedFields = Object.create(null);
+  for (let fieldIndex = 0; fieldIndex < PUBLIC_UNIT_FIELDS.length; fieldIndex += 1) {
+    allowedFields[PUBLIC_UNIT_FIELDS[fieldIndex]] = true;
+  }
+  const structuralFields = ['id', 'side', 'position', 'slot', 'sourceFieldStates'];
+  for (let fieldIndex = 0; fieldIndex < structuralFields.length; fieldIndex += 1) {
+    allowedFields[structuralFields[fieldIndex]] = true;
+  }
+  const safeSource = Object.create(prototype);
+  const keys = Reflect.ownKeys(descriptors);
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
+    if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(allowedFields, key)) continue;
+    const entry = Object.getOwnPropertyDescriptor(descriptors, key);
+    if (!entry) continue;
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeSource, key, entry.value);
+  }
+  const safeUnit = snapshotActorObservableRosterUnit(safeSource, index);
+  if (safeUnit.id == null || safeUnit.side == null) {
+    throw new TypeError('public-value roster row ' + index + ' requires own data id and side');
+  }
+  return safeUnit;
+}
+
+function snapshotActorObservablePublicRoster(roster) {
+  let array;
+  let prototype;
+  let descriptors;
+  try {
+    array = Array.isArray(roster);
+    prototype = Object.getPrototypeOf(roster);
+    descriptors = array ? Object.getOwnPropertyDescriptors(roster) : null;
+  } catch (_reflectionError) {
+    throw new TypeError('public-value roster could not be descriptor-snapshotted');
+  }
+  if (!array || prototype !== Array.prototype || !descriptors) {
+    throw new TypeError('public-value roster must be an ordinary dense array');
+  }
+  const lengthEntry = Object.getOwnPropertyDescriptor(descriptors, 'length');
+  const lengthDescriptor = lengthEntry && lengthEntry.value;
+  const lengthValue = lengthDescriptor && Object.getOwnPropertyDescriptor(lengthDescriptor, 'value');
+  const length = lengthValue && lengthValue.value;
+  const keys = Reflect.ownKeys(descriptors);
+  if (!lengthEntry || !lengthValue || !Number.isSafeInteger(length)
+      || length < 2 || length > 100 || keys.length !== length + 1) {
+    throw new TypeError('public-value roster must be a bounded dense array with at least two combatants');
+  }
+  const output = [];
+  for (let index = 0; index < length; index += 1) {
+    const slotEntry = Object.getOwnPropertyDescriptor(descriptors, String(index));
+    const slotDescriptor = slotEntry && slotEntry.value;
+    const enumerable = slotDescriptor && Object.getOwnPropertyDescriptor(slotDescriptor, 'enumerable');
+    const value = slotDescriptor && Object.getOwnPropertyDescriptor(slotDescriptor, 'value');
+    if (!slotEntry || !enumerable || enumerable.value !== true || !value) {
+      throw new TypeError('public-value roster[' + index + '] must be a dense own-data entry');
+    }
+    appendActorObservationArrayValue(output, snapshotActorObservablePublicRosterUnit(value.value, index));
+  }
+  return output;
 }
 
 function unitSlot(unit, index, roster = null) {
@@ -1111,6 +1200,7 @@ module.exports = {
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
+  snapshotActorObservablePublicRoster,
   createVeyraObservationKeyProvider,
   auditHiddenProfileDomainContract,
   buildOpponentRuntimeStateBelief,

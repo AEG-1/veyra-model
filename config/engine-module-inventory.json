@@ -440,6 +440,11 @@
       "id": "training/wpr/policy_win_features.js",
       "oldId": "src/policy_win_features.js",
       "type": "js"
+    },
+    {
+      "id": "training/wpr/policy_win_features_r557_v2.js",
+      "oldId": null,
+      "type": "js"
     }
   ]
 }
