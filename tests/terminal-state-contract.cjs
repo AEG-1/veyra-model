@@ -319,8 +319,8 @@ for (const incompleteRoster of [
   [{ id: 'fixture-ally', side: 'ally', alive: true, hp: 10 }],
   [{ id: 'fixture-enemy', side: 'enemy', alive: true, hp: 10 }],
   [
-    { id: 'fixture-ally', side: 'ally', alive: true, hp: 10 },
-    { id: 'fixture-ally', side: 'ally', alive: false, hp: 0 }
+    { id: 'fixture-ally-first', side: 'ally', alive: true, hp: 10 },
+    { id: 'fixture-ally-second', side: 'ally', alive: false, hp: 0 }
   ]
 ]) {
   assert.throws(

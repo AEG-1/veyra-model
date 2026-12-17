@@ -123,8 +123,8 @@ function snapshotTerminalCombatants(combatants) {
 
   // Terminal attribution depends on counting distinct actors, so every
   // combatant row (including explicit vacant initiative rows) must carry a
-  // valid own-data identity. Anonymous fixtures use synthetic IDs rather than
-  // opting out of the same uniqueness contract used by real Engine rosters.
+  // valid own-data identity. Validate directly by index: caller-owned Proxy
+  // descriptor traps above may replace Array prototype methods in this realm.
   const ids = new Set();
   for (let index = 0; index < snapshots.length; index += 1) {
     const id = snapshots[index].id;
