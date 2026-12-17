@@ -445,7 +445,14 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
         : 0;
       continue;
     }
-    const value = safeScalar(unit[field]);
+    const rawValue = unit[field];
+    // A null Taunt source is an observed member of the expired (0, false, null)
+    // tuple, not a missing scalar. Preserve that distinction in the public view.
+    if (field === 'tauntSource' && rawValue === null) {
+      output.public[field] = null;
+      continue;
+    }
+    const value = safeScalar(rawValue);
     if (value !== undefined) output.public[field] = value;
   }
   if (String(unit.id) === String(actorId)) {
