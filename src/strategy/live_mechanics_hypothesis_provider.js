@@ -378,14 +378,12 @@ function buildLiveMechanicsHypothesisSet({
   const judgmentSealSensitivityByRecipient = new Map();
   let judgmentSealAttackCandidateCount = 0;
   const judgmentSealStatusObservationPairs = (eventEvidence.effectObservations || []).flatMap(row => {
-    const effect = readOwnDataValue(row, 'effect');
     const source = readOwnDataValue(row, 'source');
     const kind = readOwnDataValue(row, 'kind');
     const rowMatchId = readOwnDataValue(row, 'matchId');
     const logId = readOwnDataValue(row, 'logId');
     const temporalScope = readOwnDataValue(row, 'temporalScope');
-    if (!(effect.valid && effect.value === 'Judgment Seal'
-        && source.valid && source.value === 'pvp_battle_state.php'
+    if (!(source.valid && source.value === 'pvp_battle_state.php'
         && kind.valid && kind.value === 'status'
         && rowMatchId.valid && rowMatchId.value === Number(matchId)
         && logId.valid && Number.isSafeInteger(logId.value)
@@ -1010,10 +1008,10 @@ const seenAegisLogIds = new Set();
       && recipient.alive === true && Number.isFinite(recipient.hp) && recipient.hp > 0;
   }
   // Exactly one same-response Judgment Seal attack row can support an
-  // application sensitivity only when no status observation for the same
-  // combatant pair competes for application/refresh identity, the client
-  // effects projection is missing, both participants remain alive, and the
-  // event is the final source cursor.
+  // application sensitivity only when no same-response status observation
+  // for the same combatant pair competes with the action/event sequence, the
+  // client effects projection is missing, both participants remain alive,
+  // and the event is the final source cursor.
   // The active world uses the Engine's exact one-action applier-owned record;
   // it is still a simulator assumption because the attack row does not prove
   // application. The source-death rule remains unmodeled.
@@ -1029,7 +1027,7 @@ const seenAegisLogIds = new Set();
     const evidenceRefs = [event.evidenceRef];
     judgmentSealHypothesisGroups.push({
       id: 'judgment-seal-recipient-' + sensitivity.recipientId + '-' + event.logId,
-      rationale: 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair but does not prove a landed modifier. No same-response status observation competes for the application/refresh identity. The client effects projection is missing (distinct from the Engine-owned empty effects ledger), so compare no active modifier against the Engine-shaped one-applier-action modifier. Application success and post-applier-death cleanup remain unresolved.',
+      rationale: 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair but does not prove a landed modifier. No same-response status observation on this combatant pair competes with the event/action sequence. The client effects projection is missing (distinct from the Engine-owned empty effects ledger), so compare no active modifier against the Engine-shaped one-applier-action modifier. Application success and post-applier-death cleanup remain unresolved.',
       evidenceRefs,
       options: [
         {
