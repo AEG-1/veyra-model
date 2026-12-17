@@ -359,7 +359,9 @@ function snapshotMaterialCombatant(unit, index) {
   try {
     keys = MATERIAL_STATE_INTRINSICS.ownKeys(unit);
   } catch (_reflectionError) {
-    throw new TypeError('state.combatants[' + index + '] own keys could not be read');
+    failMaterialInput('combatants[' + index + ']', 'reflection_failure',
+      'STRATEGY_MATERIAL_STATE_INVALID',
+      'state.combatants[' + index + '] own keys could not be read');
   }
 
   // Engine resolvers and structuredClone must never receive a caller Proxy.
@@ -372,10 +374,16 @@ function snapshotMaterialCombatant(unit, index) {
     try {
       descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(unit, key);
     } catch (_reflectionError) {
-      throw new TypeError('state.combatants[' + index + '] field descriptor could not be read');
+      failMaterialInput(key, 'reflection_failure', 'STRATEGY_MATERIAL_STATE_INVALID',
+        'state.combatants[' + index + '] field descriptor could not be read');
     }
-    if (!descriptor || !materialHasOwn(descriptor, 'value')) {
-      throw new TypeError('state.combatants[' + index + '] fields must be own data values');
+    if (!descriptor) {
+      failMaterialInput(key, 'missing_own_data', 'STRATEGY_MATERIAL_STATE_INVALID',
+        'state.combatants[' + index + '] field descriptor is missing');
+    }
+    if (!materialHasOwn(descriptor, 'value')) {
+      failMaterialInput(key, 'accessor', 'STRATEGY_MATERIAL_STATE_INVALID',
+        'state.combatants[' + index + '] fields must be own data values');
     }
     MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, key, {
       configurable: true,
@@ -394,7 +402,8 @@ function snapshotRosterReferences(roster) {
     isArray = MATERIAL_STATE_INTRINSICS.isArray(roster);
     lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, 'length');
   } catch (_reflectionError) {
-    throw new TypeError('state.combatants must contain a dense own-data roster array');
+    failMaterialInput('combatants', 'reflection_failure', 'STRATEGY_MATERIAL_STATE_INVALID',
+      'state.combatants must contain a dense own-data roster array');
   }
   const length = lengthDescriptor
     && materialHasOwn(lengthDescriptor, 'value')
@@ -413,11 +422,19 @@ function snapshotRosterReferences(roster) {
     try {
       descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, String(index));
     } catch (_reflectionError) {
-      throw new TypeError('state.combatants[' + index + '] descriptor could not be read');
+      failMaterialInput('combatants[' + index + ']', 'reflection_failure',
+        'STRATEGY_MATERIAL_STATE_INVALID',
+        'state.combatants[' + index + '] descriptor could not be read');
     }
-    if (!descriptor
-        || !materialHasOwn(descriptor, 'value')) {
-      throw new TypeError('each combatant must be an own-data roster entry');
+    if (!descriptor) {
+      failMaterialInput('combatants[' + index + ']', 'missing_own_data',
+        'STRATEGY_MATERIAL_STATE_INVALID',
+        'each combatant must be an own-data roster entry');
+    }
+    if (!materialHasOwn(descriptor, 'value')) {
+      failMaterialInput('combatants[' + index + ']', 'accessor',
+        'STRATEGY_MATERIAL_STATE_INVALID',
+        'each combatant must be an own-data roster entry');
     }
     MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
       configurable: true,
