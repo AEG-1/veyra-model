@@ -1306,7 +1306,9 @@ export function createVeyraBrowserShadowHost({
     // A caller-requested Stop is not a runtime failure and must not surface as
     // an error after the stopped session's pending provider promise settles.
     if (hostWeakSetHas(BROWSER_RUN_STOPPED_ERRORS, error)) return;
-    const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(safeThrownErrorCode(error)) });
+    const thrownCode = safeThrownErrorCode(error);
+    if (!running && thrownCode === 'GAME_CLIENT_ACTION_REQUEST_ABORTED') return;
+    const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(thrownCode) });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
