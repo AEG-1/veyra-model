@@ -1068,6 +1068,16 @@ function createNativeTurnLifecycle({
       requireWritable: true,
       errorCode: 'NATIVE_TURN_DOT_PHASE_STATE_INVALID'
     }).value;
+    try {
+      effects.validateTauntState(actor);
+    } catch (error) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID',
+        'Native Taunt clock requires an explicit, valid own-data tuple', {
+          field: typeof error.field === 'string' ? error.field : 'tauntTurnsRemaining',
+          reason: typeof error.reason === 'string' ? error.reason : 'invalid_value',
+          causeCode: error.code || null
+        });
+    }
     if (typeof actor.alive !== 'boolean'
         || typeof actor.hp !== 'number' || !Number.isFinite(actor.hp)
         || typeof actor.maxHP !== 'number' || !Number.isFinite(actor.maxHP) || actor.maxHP <= 0

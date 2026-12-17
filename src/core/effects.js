@@ -21,6 +21,7 @@ const EFFECTS_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const EFFECTS_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const EFFECTS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const EFFECTS_TYPE_ERROR_CONSTRUCTOR = TypeError;
 const EFFECTS_NUMBER_IS_INTEGER = Number.isInteger;
 const EFFECTS_NUMBER_IS_FINITE = Number.isFinite;
 const EFFECTS_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
@@ -391,22 +392,72 @@ function cloneAegisEngineOwnedCombatants(value) {
   return cloned;
 }
 function validateTauntState(unit, label = 'combatant') {
-  const turns = unit.tauntTurnsRemaining ?? 0;
-  const skip = unit.tauntSkipNextOwnerEnd ?? false;
-  const source = unit.tauntSource ?? null;
-  if (!Number.isSafeInteger(turns) || turns < 0 || turns > 2) {
-    throw new TypeError(`${label}.tauntTurnsRemaining must be an integer from 0 through 2`);
+  function fail(field, reason, message) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(message);
+    error.code = 'STRATEGY_TAUNT_STATE_INVALID';
+    error.field = field;
+    error.reason = reason;
+    throw error;
   }
-  if (typeof skip !== 'boolean') throw new TypeError(`${label}.tauntSkipNextOwnerEnd must be boolean`);
-  if (source != null && !TAUNT_SOURCES.has(source)) throw new TypeError(`${label}.tauntSource is unsupported`);
-  if (turns === 0 && (skip || source != null)) throw new TypeError(`${label} has stale Taunt source/clock state after expiry`);
+  function readOwnData(field) {
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+    } catch (_reflectionError) {
+      fail(field, 'reflection_failure',
+        label + '.' + field + ' descriptor inspection failed');
+    }
+    if (!descriptor) {
+      fail(field, 'missing_own_data',
+        label + '.' + field + ' must be an explicit own data property');
+    }
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
+      fail(field, 'accessor',
+        label + '.' + field + ' must be an own data property');
+    }
+    if (descriptor.enumerable !== true) {
+      fail(field, 'non_enumerable',
+        label + '.' + field + ' must be an enumerable own data property');
+    }
+    return descriptor.value;
+  }
+
+  if (!unit || (typeof unit !== 'object' && typeof unit !== 'function')) {
+    fail('tauntTurnsRemaining', 'invalid_unit', label + ' must be a combatant record');
+  }
+  const turns = readOwnData('tauntTurnsRemaining');
+  const skip = readOwnData('tauntSkipNextOwnerEnd');
+  const source = readOwnData('tauntSource');
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0 || turns > 2) {
+    fail('tauntTurnsRemaining', 'invalid_value',
+      label + '.tauntTurnsRemaining must be an integer from 0 through 2');
+  }
+  if (typeof skip !== 'boolean') {
+    fail('tauntSkipNextOwnerEnd', 'invalid_value',
+      label + '.tauntSkipNextOwnerEnd must be boolean');
+  }
+  if (source !== null && source !== 'Taunt' && source !== 'Rampage Howl' && source !== 'Observed') {
+    fail('tauntSource', 'invalid_value', label + '.tauntSource is unsupported');
+  }
+  if (turns === 0 && (skip || source !== null)) {
+    fail('tauntTurnsRemaining', 'inconsistent_state',
+      label + ' has stale Taunt source/clock state after expiry');
+  }
   return { turns, skip, source };
 }
 function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   assertRealCombatantTarget(unit, 'Taunt');
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) throw new TypeError('Taunt requires a combatant object');
-  if (!['Taunt', 'Rampage Howl'].includes(source)) throw new TypeError('Taunt source must be Taunt or Rampage Howl');
-  if (!Number.isSafeInteger(turns) || turns < 1 || turns > 2) throw new TypeError('Taunt duration must be one or two owner actions');
+  if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt requires a combatant object');
+  }
+  // The target preflight may execute a caller Proxy getter. Do not consult
+  // mutable Array statics or prototype methods after that boundary.
+  if (source !== 'Taunt' && source !== 'Rampage Howl') {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt source must be Taunt or Rampage Howl');
+  }
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1 || turns > 2) {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt duration must be one or two owner actions');
+  }
   unit.tauntTurnsRemaining = turns;
   unit.tauntSkipNextOwnerEnd = true;
   unit.tauntSource = source;
@@ -6988,6 +7039,20 @@ function advanceOwnerTurn(unit) {
   const bleedStacksAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0 && bleedTurnsAfter === 0
     ? 0 : bleedStacksBefore;
   const tauntStateBefore = validateTauntState(unit, `combatant ${unit.id || 'unknown'}`);
+  const tauntStateAfter = {
+    turns: tauntStateBefore.turns,
+    skip: tauntStateBefore.skip,
+    source: tauntStateBefore.source
+  };
+  if (tauntStateBefore.turns > 0) {
+    if (tauntStateBefore.skip) {
+      // Preserve the freshly applied aura through the casting action's end.
+      tauntStateAfter.skip = false;
+    } else {
+      tauntStateAfter.turns = Math.max(0, tauntStateBefore.turns - 1);
+      if (tauntStateAfter.turns === 0) tauntStateAfter.source = null;
+    }
+  }
   // Recipient-owned timed modifiers (including direct curse rows) expire at
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
@@ -7003,10 +7068,10 @@ function advanceOwnerTurn(unit) {
   if (tauntStateBefore.turns > 0) {
     if (tauntStateBefore.skip) {
       // Preserve the freshly applied aura through the casting action's end.
-      unit.tauntSkipNextOwnerEnd = false;
+      unit.tauntSkipNextOwnerEnd = tauntStateAfter.skip;
     } else {
-      unit.tauntTurnsRemaining = Math.max(0, tauntStateBefore.turns - 1);
-      if (unit.tauntTurnsRemaining === 0) unit.tauntSource = null;
+      unit.tauntTurnsRemaining = tauntStateAfter.turns;
+      if (tauntStateAfter.turns === 0) unit.tauntSource = null;
     }
   }
   if (dotOwnerTurnWasPrepared) {
@@ -7076,9 +7141,9 @@ function advanceOwnerTurn(unit) {
     partyArmorPenTurns: unit.partyArmorPenTurns || 0,
     partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd === true,
     partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
-    tauntTurnsRemaining: unit.tauntTurnsRemaining || 0,
-    tauntSkipNextOwnerEnd: unit.tauntSkipNextOwnerEnd === true,
-    tauntSource: unit.tauntSource ?? null,
+    tauntTurnsRemaining: tauntStateAfter.turns,
+    tauntSkipNextOwnerEnd: tauntStateAfter.skip,
+    tauntSource: tauntStateAfter.source,
     effects: recipientTimedEffectPlan ? recipientTimedEffectPlan.nextEffects.length : 0 };
 }
 function applyTimedModifier(unit, key, multiplier, turns, source = 'unknown', applierId = null) {
