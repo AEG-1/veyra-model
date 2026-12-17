@@ -441,6 +441,87 @@ assert.equal(analysis.candidateSetUnchangedAcrossWorlds, true);
 assert.equal(analysis.liveSubmissionAuthorized, false);
 assert.equal(scenariosByPolicy.size, 4);
 
+// Aegis allocation and Party AP reapplication are independent Engine
+// assumptions and may coexist in one composed world. The private capability
+// snapshot must merge distinct allow-listed keys from separate hypothesis
+// trace rows without accepting duplicate keys or caller-authored objects.
+{
+  const partyGroup = PartyAp.buildPartyApReapplicationHypothesisGroup();
+  const aegisGroup = {
+    id: 'aegis-redirect-overkill-allocation',
+    rationale: 'The allocation policy remains a simulator assumption.',
+    evidenceRefs: ['live-response:818:log:41'],
+    options: [{
+      id: 'cap-each-participant',
+      assumption: 'Simulator assumption: cap each participant share at available HP.',
+      evidenceClass: 'simulator_assumption',
+      patches: [],
+      engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+    }, {
+      id: 'redistribute-overflow',
+      assumption: 'Simulator assumption: redistribute overflow to the other participant.',
+      evidenceClass: 'simulator_assumption',
+      patches: [],
+      engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+    }]
+  };
+  const combinedSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 818,
+    turnNo: 2,
+    actorId: 'ally-2',
+    baselineState: structuredClone(baseline),
+    sourceCursor,
+    hypothesisGroups: [aegisGroup, partyGroup],
+    maxScenarioCount: 8
+  });
+  assert.equal(combinedSet.coverage.generatedScenarioCount, 8);
+  const combinedScenarios = [];
+  let combinedStrategicProbeCount = 0;
+  const combinedResult = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: combinedSet,
+    actorId: 'ally-2',
+    legalActions: [makeLegalAction()],
+    scoreScenario({ scenario, legalActions }) {
+      const assumptions = EngineAssumptions
+        .readTrustedHypothesisScenarioEngineAssumptions(scenario);
+      assert.ok(assumptions);
+      assert.ok([
+        'cap_at_each_participant_hp',
+        'redistribute_overflow_to_other_participant'
+      ].includes(assumptions.aegisOverkillPolicy));
+      assert.ok(PartyAp.PARTY_AP_REAPPLICATION_POLICIES.includes(
+        assumptions.partyApReapplicationPolicy
+      ));
+      assert.deepEqual(Object.keys(assumptions).sort(),
+        ['aegisOverkillPolicy', 'partyApReapplicationPolicy']);
+      combinedScenarios.push(scenario);
+      if (combinedStrategicProbeCount++ === 0) {
+        const combinedDecision = StrategicPolicy.chooseStrategicMove({
+          state: { combatants: structuredClone(baseline) },
+          actorId: 'ally-2',
+          legalActions,
+          actionResolvers: NativeTransition.createCaptureBackedActionResolvers(),
+          hypothesisScenario: scenario,
+          luckSamples: 0
+        });
+        assert.equal(combinedDecision.chosenAction.actionId, 'sanctified-breach');
+        assert.equal(combinedDecision.rankedActions[0].deterministic.tokenTransition.after, 0);
+        assert.equal(
+          combinedDecision.rankedActions[0]._afterState.find(unit => unit.id === 'ally-1').partyArmorPenBuff,
+          0.10
+        );
+      }
+      return {
+        rankedActions: legalActions.map(action => ({ action, decisionScore: 0.5 }))
+      };
+    }
+  });
+  assert.equal(combinedResult.worldPolicyEvaluations.length, 8);
+  assert.equal(combinedResult.liveSubmissionAuthorized, false);
+  assert.equal(combinedScenarios.length, 8);
+  assert.equal(combinedStrategicProbeCount, 8);
+}
+
 const expectedPolicies = {
   reject_reapplication: {
     partyBuff: 0.10,
@@ -502,7 +583,7 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
   const activeRecipient = state.find(unit => unit.id === 'ally-1');
   assert.equal(activeRecipient.partyArmorPenBuff, expected.partyBuff);
   assert.equal(activeRecipient.armorPenBuff, expected.armorBuff);
-  assert.equal(activeRecipient.partyArmorPenTurns, policy === 'reject_reapplication' ? 1 : 1);
+  assert.equal(activeRecipient.partyArmorPenTurns, 1);
   assert.equal(activeRecipient.partyArmorPenApplierId, expected.applierId);
   assert.equal(activeRecipient.partyArmorPenSkipNextOwnerEnd, expected.skip);
 
