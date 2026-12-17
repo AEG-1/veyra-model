@@ -5,6 +5,19 @@
 // transition. Capture collection/reflection operations at module load so a
 // page cannot replace the Array iterator before equality validation runs.
 const DEEP_EQUAL_OBJECT_IS = Object.is;
+const DEEP_EQUAL_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+
+function deepEqualWriteArrayIndex(array, index, value) {
+  DEEP_EQUAL_OBJECT_DEFINE_PROPERTY(array, String(index), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+  return value;
+}
+
+function deepEqualAppendArrayValue(array, value) {
+  deepEqualWriteArrayIndex(array, array.length, value);
+  return array;
+}
 const DEEP_EQUAL_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const DEEP_EQUAL_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const DEEP_EQUAL_REFLECT_OWN_KEYS = Reflect.ownKeys;
@@ -292,13 +305,13 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
     const leftEntries = [];
     const rightEntries = [];
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_FOR_EACH, left, [
-      (value, key) => { leftEntries[leftEntries.length] = { key, value }; }
+      (value, key) => { deepEqualAppendArrayValue(leftEntries, { key, value }); }
     ]);
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_MAP_FOR_EACH, right, [
-      (value, key) => { rightEntries[rightEntries.length] = { key, value }; }
+      (value, key) => { deepEqualAppendArrayValue(rightEntries, { key, value }); }
     ]);
     const matched = new Array(rightEntries.length);
-    for (let index = 0; index < rightEntries.length; index += 1) matched[index] = false;
+    for (let index = 0; index < rightEntries.length; index += 1) deepEqualWriteArrayIndex(matched, index, false);
     for (let leftIndex = 0; leftIndex < leftEntries.length; leftIndex += 1) {
       const leftEntry = leftEntries[leftIndex];
       let found = false;
@@ -309,7 +322,7 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
         DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_WEAKMAP_SET, candidateSeen, [left, right]);
         if (!isDeepStrictEqual(leftEntry.key, rightEntry.key, candidateSeen)) continue;
         if (!isDeepStrictEqual(leftEntry.value, rightEntry.value, candidateSeen)) continue;
-        matched[rightIndex] = true;
+        deepEqualWriteArrayIndex(matched, rightIndex, true);
         found = true;
         break;
       }
@@ -325,13 +338,13 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
     const leftValues = [];
     const rightValues = [];
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_FOR_EACH, left, [
-      value => { leftValues[leftValues.length] = value; }
+      value => { deepEqualAppendArrayValue(leftValues, value); }
     ]);
     DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_SET_FOR_EACH, right, [
-      value => { rightValues[rightValues.length] = value; }
+      value => { deepEqualAppendArrayValue(rightValues, value); }
     ]);
     const matched = new Array(rightValues.length);
-    for (let index = 0; index < rightValues.length; index += 1) matched[index] = false;
+    for (let index = 0; index < rightValues.length; index += 1) deepEqualWriteArrayIndex(matched, index, false);
     for (let leftIndex = 0; leftIndex < leftValues.length; leftIndex += 1) {
       let found = false;
       for (let rightIndex = 0; rightIndex < rightValues.length; rightIndex += 1) {
@@ -360,13 +373,13 @@ function isDeepStrictEqual(left, right, seen = new DEEP_EQUAL_WEAKMAP()) {
   for (let index = 0; index < reflectedLeftKeys.length; index += 1) {
     const key = reflectedLeftKeys[index];
     if (DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_PROPERTY_IS_ENUMERABLE, left, [key])) {
-      leftKeys[leftKeys.length] = key;
+      deepEqualAppendArrayValue(leftKeys, key);
     }
   }
   for (let index = 0; index < reflectedRightKeys.length; index += 1) {
     const key = reflectedRightKeys[index];
     if (DEEP_EQUAL_REFLECT_APPLY(DEEP_EQUAL_PROPERTY_IS_ENUMERABLE, right, [key])) {
-      rightKeys[rightKeys.length] = key;
+      deepEqualAppendArrayValue(rightKeys, key);
     }
   }
   if (leftKeys.length !== rightKeys.length) return false;
