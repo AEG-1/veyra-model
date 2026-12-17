@@ -91,6 +91,11 @@ permissions:
   contents: read
   issues: read
 
+concurrency:
+  # Superseded read-only PR validation can be cancelled; main events are isolated.
+  group: ${{ github.event_name == 'pull_request' && format('veyra-stage-d-training-pr-{0}', github.event.pull_request.number) || 'veyra-stage-d-training-main-once' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   training-evaluation-validation:
     name: R550/R273/R369 training-evaluation and preregistration contracts
