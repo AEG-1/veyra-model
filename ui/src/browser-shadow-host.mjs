@@ -261,7 +261,7 @@ export function createSameOriginStateFetch({
   } catch {
     fail('VEYRA_BROWSER_PAGE_URL_INVALID', 'the pinned page URL must be valid');
   }
-  if (!['http:', 'https:'].includes(hostUrlField(pageUrl, 'protocol', URLCtor)) || hostUrlField(pageUrl, 'username', URLCtor) || hostUrlField(pageUrl, 'password', URLCtor) || hostUrlField(pageUrl, 'hash', URLCtor)
+  if (!(hostUrlField(pageUrl, 'protocol', URLCtor) === 'http:' || hostUrlField(pageUrl, 'protocol', URLCtor) === 'https:') || hostUrlField(pageUrl, 'username', URLCtor) || hostUrlField(pageUrl, 'password', URLCtor) || hostUrlField(pageUrl, 'hash', URLCtor)
       || !/\/pvp_battle\.php$/.test(hostUrlField(pageUrl, 'pathname', URLCtor))) {
     fail('VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED', 'only credential-free HTTP(S) pvp_battle.php pages are supported');
   }
@@ -286,10 +286,10 @@ export function createSameOriginStateFetch({
         || hostUrlField(requestUrl, 'pathname', URLCtor) !== hostUrlField(stateUrl, 'pathname', URLCtor)) {
       throw responseFailure('VEYRA_BROWSER_ENDPOINT_BLOCKED', 'browser shadow host permits only the same-origin battle-state endpoint');
     }
-    const matchIds = hostUrlField(requestUrl, 'search', URLCtor)Params.getAll('match_id');
-    const cursors = hostUrlField(requestUrl, 'search', URLCtor)Params.getAll('since_log_id');
-    const freshFlags = hostUrlField(requestUrl, 'search', URLCtor)Params.getAll('fresh');
-    const queryKeys = [...hostUrlField(requestUrl, 'search', URLCtor)Params.keys()];
+    const matchIds = hostUrlParamValues(requestUrl, URLCtor, 'match_id');
+    const cursors = hostUrlParamValues(requestUrl, URLCtor, 'since_log_id');
+    const freshFlags = hostUrlParamValues(requestUrl, URLCtor, 'fresh');
+    const queryKeySummary = hostUrlParamKeySummary(requestUrl, URLCtor);
     if (matchIds.length !== 1 || matchIds[0] !== String(expectedMatchId)
         || cursors.length !== 1 || safeCursor(cursors[0]) == null
         || freshFlags.length !== 1 || freshFlags[0] !== '1'
@@ -448,7 +448,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
     }
     for (const key of keys) {
       if (key === 'length') continue;
-      const numericIndex = typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)
+      const numericIndex = typeof key === 'string' && hostRegExpTest(/^(0|[1-9][0-9]*)$/, key)
         ? Number(key) : -1;
       if (numericIndex >= 0 && numericIndex < length) continue;
       let descriptor;
@@ -843,7 +843,7 @@ export function createVeyraBrowserShadowHost({
       for (let index = 0; index < worldKnownnessLength; index += 1) {
         const row = ownDataValue(rawWorldKnownness, String(index));
         const digest = ownDataValue(row, 'knownnessSha256');
-        if (typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)) {
+        if (typeof digest === 'string' && hostRegExpTest(/^[a-f0-9]{64}$/, digest)) {
           knownnessDigestWorldCount += 1;
         }
       }
@@ -1107,7 +1107,7 @@ export function createVeyraBrowserShadowHost({
       'inventorySkillCount', 'legalSkillCount', 'excludedSkillCount',
       'legalActionCount', 'evaluatedTargetEntries', 'eligibleTargetEntries', 'excludedTargetEntries'
     ];
-    if (fields.some(field => !hostNumberIsSafeInteger(value[field]) || value[field] < 0)
+    if (hasInvalidNonnegativeIntegerFields(fields, value)
         || value.inventorySkillCount < 1
         || value.legalSkillCount < 1
         || value.legalSkillCount + value.excludedSkillCount !== value.inventorySkillCount
@@ -1158,12 +1158,12 @@ export function createVeyraBrowserShadowHost({
         recommendation: HOST_OBJECT_FREEZE({
           status: safeDiagnosticCode(rawHypothesis.recommendation?.status, 'not_observed'),
           candidateHandle: typeof rawHypothesis.recommendation?.candidateHandle === 'string'
-            && /^candidate:[0-9]+$/.test(rawHypothesis.recommendation.candidateHandle)
+            && hostRegExpTest(/^candidate:[0-9]+$/, rawHypothesis.recommendation.candidateHandle)
             ? rawHypothesis.recommendation.candidateHandle : null,
           liveSubmissionAuthorized: rawHypothesis.recommendation?.liveSubmissionAuthorized === true
         }),
         rankedCandidates: HOST_OBJECT_FREEZE((hostArrayIsArray(rawHypothesis.rankedCandidates)
-          ? rawHypothesis.rankedCandidates.slice(0, 5) : []).map(row => {
+          ? hostApply(HOST_ARRAY_SLICE, rawHypothesis.rankedCandidates, [0, 5]) : []).map(row => {
           const outcomeUnresolved = row?.status === 'outcome_unresolved';
           return HOST_OBJECT_FREEZE({
             candidateHandle: typeof row?.candidateHandle === 'string' && hostRegExpTest(/^candidate:[0-9]+$/, row.candidateHandle)
@@ -1214,8 +1214,7 @@ export function createVeyraBrowserShadowHost({
       && result?.decision?.selectionStatus === 'abstain_unresolved_action_outcomes'
       && hostArrayIsArray(result?.decision?.selectionBlockers)
       && result.decision.selectionBlockers.length > 0;
-    const reasons = hostArrayIsArray(result?.reasons)
-      ? [...new HOST_SET(result.reasons.filter(reason => hostSetHas(TURN_REASON_CODES, reason)))] : [];
+    const reasons = collectAllowedUniqueReasons(result?.reasons);
     const partyLeadershipStatus = hostSetHas(PARTY_LEADERSHIP_CODES, result?.partyLeadershipStatus)
       ? result.partyLeadershipStatus : 'not_observed';
     return HOST_OBJECT_FREEZE({
@@ -1302,8 +1301,8 @@ export function createVeyraBrowserShadowHost({
           fail('VEYRA_BROWSER_PAGE_CONTEXT_CHANGED', 'the browser page is no longer the pinned battle page');
         }
         const currentMatchIds = hostUrlParamValues(currentPageUrl, URLCtor, 'match_id');
-        if (hostUrlField(currentPageUrl, 'origin', URLCtor) !== startPageUrl.origin
-            || hostUrlField(currentPageUrl, 'pathname', URLCtor) !== startPageUrl.pathname
+        if (hostUrlField(currentPageUrl, 'origin', URLCtor) !== hostUrlField(startPageUrl, 'origin', URLCtor)
+            || hostUrlField(currentPageUrl, 'pathname', URLCtor) !== hostUrlField(startPageUrl, 'pathname', URLCtor)
             || hostUrlField(currentPageUrl, 'username', URLCtor) || hostUrlField(currentPageUrl, 'password', URLCtor) || hostUrlField(currentPageUrl, 'hash', URLCtor)
             || currentMatchIds.length !== startPageMatchIds.length
             || !arraysEqual(currentMatchIds, startPageMatchIds)
