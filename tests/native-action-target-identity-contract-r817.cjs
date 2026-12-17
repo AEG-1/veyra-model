@@ -1574,6 +1574,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
 // module-captured descriptor/number/string operations and indexed traversal.
 {
   const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const NativeError = Error;
   const nativeDefine = Object.defineProperty;
   const globalStringDescriptor = nativeGetOwn(globalThis, 'String');
   const objectDescriptorDescriptor = nativeGetOwn(Object, 'getOwnPropertyDescriptor');
@@ -1581,6 +1582,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   const hasOwnDescriptor = nativeGetOwn(Object.prototype, 'hasOwnProperty');
   const safeIntegerDescriptor = nativeGetOwn(Number, 'isSafeInteger');
   const iteratorDescriptor = nativeGetOwn(Array.prototype, Symbol.iterator);
+  const errorDescriptor = nativeGetOwn(globalThis, 'Error');
+  const objectAssignDescriptor = nativeGetOwn(Object, 'assign');
+  const reflectApplyDescriptor = nativeGetOwn(Reflect, 'apply');
 
   function exercise(poisonOn, inheritedBalance = false) {
     const fixture = baseRoster();
@@ -1617,7 +1621,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     function hostile(name) {
       return function hostileIntrinsic() {
         hostileCalls += 1;
-        throw new Error(name + ' must not execute after a roster Proxy trap');
+        throw new NativeError(name + ' must not execute after a roster Proxy trap');
       };
     }
     function poisonIntrinsics() {
@@ -1646,6 +1650,18 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       nativeDefine(globalThis, 'String', {
         ...globalStringDescriptor,
         value: hostile('String')
+      });
+      nativeDefine(globalThis, 'Error', {
+        ...errorDescriptor,
+        value: hostile('Error')
+      });
+      nativeDefine(Object, 'assign', {
+        ...objectAssignDescriptor,
+        value: hostile('Object.assign')
+      });
+      nativeDefine(Reflect, 'apply', {
+        ...reflectApplyDescriptor,
+        value: hostile('Reflect.apply')
       });
     }
 
@@ -1685,6 +1701,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       nativeDefine(Object.prototype, 'hasOwnProperty', hasOwnDescriptor);
       nativeDefine(Number, 'isSafeInteger', safeIntegerDescriptor);
       nativeDefine(globalThis, 'String', globalStringDescriptor);
+      nativeDefine(globalThis, 'Error', errorDescriptor);
+      nativeDefine(Object, 'assign', objectAssignDescriptor);
+      nativeDefine(Reflect, 'apply', reflectApplyDescriptor);
     }
     assert.equal(failure?.code, 'STRATEGY_TOKEN_STATE_INVALID',
       'poisoned roster/token descriptors must fail at the explicit token boundary');
@@ -1700,6 +1719,9 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     assert.deepEqual(nativeGetOwn(Object.prototype, 'hasOwnProperty'), hasOwnDescriptor);
     assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), safeIntegerDescriptor);
     assert.deepEqual(nativeGetOwn(globalThis, 'String'), globalStringDescriptor);
+    assert.deepEqual(nativeGetOwn(globalThis, 'Error'), errorDescriptor);
+    assert.deepEqual(nativeGetOwn(Object, 'assign'), objectAssignDescriptor);
+    assert.deepEqual(nativeGetOwn(Reflect, 'apply'), reflectApplyDescriptor);
   }
 
   exercise('length', false);

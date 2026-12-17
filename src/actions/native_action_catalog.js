@@ -12,6 +12,8 @@ const TOKEN_BOUNDARY_NUMBER = Number;
 const TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const TOKEN_BOUNDARY_STRING = String;
 const TOKEN_BOUNDARY_STRING_TRIM = String.prototype.trim;
+const TOKEN_BOUNDARY_ERROR = Error;
+const TOKEN_BOUNDARY_OBJECT_ASSIGN = Object.assign;
 
 function tokenBoundaryHasOwn(target, key) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_HAS_OWN_PROPERTY, target, [key]);
@@ -170,9 +172,9 @@ const RESERVED_ENVELOPE_FIELDS = new Set([
 ]);
 
 function fail(code, message, details = {}) {
-  const error = new Error(message);
+  const error = new TOKEN_BOUNDARY_ERROR(message);
   error.code = code;
-  Object.assign(error, details);
+  TOKEN_BOUNDARY_OBJECT_ASSIGN(error, details);
   throw error;
 }
 
@@ -978,120 +980,6 @@ function validateNativeRosterIdentitiesBeforeClone(roster, options = {}) {
       fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} ID descriptor could not be inspected before cloning`);
     }
     if (!idDescriptor || !tokenBoundaryHasOwn(idDescriptor, 'value')
-        || idDescriptor.enumerable !== true || idDescriptor.value == null) {
-      fail('STRATEGY_ROSTER_ID_INVALID',
-        `roster unit ${index} requires an own enumerable data ID before cloning`);
-    }
-    normalizeNativeTargetIdentity(
-      idDescriptor.value, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
-  }
-}
-
-function validateNativeRosterIdentitiesBeforeClone(roster, options = {}) {
-  const requirePlainUnitRecords = options.requirePlainUnitRecords !== false;
-  let isArray;
-  try {
-    isArray = Array.isArray(roster);
-  } catch (_) {
-    fail('STRATEGY_ROSTER_ID_INVALID', 'roster array identity could not be inspected before cloning');
-  }
-  if (!isArray) fail('STRATEGY_ROSTER_ID_INVALID', 'roster must be an array before cloning');
-
-  let lengthDescriptor;
-  try {
-    lengthDescriptor = Object.getOwnPropertyDescriptor(roster, 'length');
-  } catch (_) {
-    fail('STRATEGY_ROSTER_ID_INVALID', 'roster length descriptor could not be inspected before cloning');
-  }
-  if (!lengthDescriptor
-      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value)
-      || lengthDescriptor.value < 0
-      || lengthDescriptor.value > 10000
-      || lengthDescriptor.enumerable !== false
-      || lengthDescriptor.configurable !== false) {
-    fail('STRATEGY_ROSTER_ID_INVALID', 'roster must have a bounded own array length before cloning');
-  }
-  const length = lengthDescriptor.value;
-
-  let prototype;
-  let keys;
-  try {
-    prototype = Object.getPrototypeOf(roster);
-    keys = Reflect.ownKeys(roster);
-  } catch (_) {
-    fail('STRATEGY_ROSTER_ID_INVALID', 'roster prototype or own keys could not be inspected before cloning');
-  }
-  if (prototype !== Array.prototype || keys.length !== length + 1) {
-    fail('STRATEGY_ROSTER_ID_INVALID', 'roster must be a dense ordinary array before cloning');
-  }
-  for (const key of keys) {
-    if (key === 'length') continue;
-    if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)
-        || !Number.isSafeInteger(Number(key)) || Number(key) >= length) {
-      fail('STRATEGY_ROSTER_ID_INVALID', 'roster must contain only dense in-range indexes before cloning');
-    }
-  }
-
-  for (let index = 0; index < length; index += 1) {
-    let unitDescriptor;
-    try {
-      unitDescriptor = Object.getOwnPropertyDescriptor(roster, String(index));
-    } catch (_) {
-      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} descriptor could not be inspected before cloning`);
-    }
-    if (!unitDescriptor || !Object.prototype.hasOwnProperty.call(unitDescriptor, 'value')
-        || unitDescriptor.enumerable !== true) {
-      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be an own enumerable data element before cloning`);
-    }
-    const unit = unitDescriptor.value;
-    if (!unit || typeof unit !== 'object') {
-      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be a combatant record before cloning`);
-    }
-    if (requirePlainUnitRecords) {
-      let isPlainRecord = false;
-      try {
-        const unitIsArray = Array.isArray(unit);
-        if (!unitIsArray) {
-          const unitPrototype = Object.getPrototypeOf(unit);
-          if (unitPrototype === null) {
-            isPlainRecord = true;
-          } else {
-            // Accept ordinary records from another JavaScript realm (for
-            // example, an isolated userscript host) without accepting class
-            // instances or records with arbitrary custom prototypes. Compare
-            // the prototype's root and its own constructor/prototype pair,
-            // not this realm's Object.prototype identity.
-            const prototypeParent = Object.getPrototypeOf(unitPrototype);
-            const constructorDescriptor = Object.getOwnPropertyDescriptor(unitPrototype, 'constructor');
-            if (prototypeParent === null
-                && constructorDescriptor
-                && Object.prototype.hasOwnProperty.call(constructorDescriptor, 'value')
-                && typeof constructorDescriptor.value === 'function') {
-              const constructorPrototypeDescriptor = Object.getOwnPropertyDescriptor(
-                constructorDescriptor.value, 'prototype');
-              isPlainRecord = Boolean(constructorPrototypeDescriptor
-                && Object.prototype.hasOwnProperty.call(constructorPrototypeDescriptor, 'value')
-                && constructorPrototypeDescriptor.value === unitPrototype);
-            }
-          }
-        }
-      } catch (_) {
-        fail('STRATEGY_ROSTER_ID_INVALID',
-          `roster unit ${index} record identity could not be inspected before cloning`);
-      }
-      if (!isPlainRecord) {
-        fail('STRATEGY_ROSTER_ID_INVALID',
-          `roster unit ${index} must be a plain combatant record before cloning`);
-      }
-    }
-    let idDescriptor;
-    try {
-      idDescriptor = Object.getOwnPropertyDescriptor(unit, 'id');
-    } catch (_) {
-      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} ID descriptor could not be inspected before cloning`);
-    }
-    if (!idDescriptor || !Object.prototype.hasOwnProperty.call(idDescriptor, 'value')
         || idDescriptor.enumerable !== true || idDescriptor.value == null) {
       fail('STRATEGY_ROSTER_ID_INVALID',
         `roster unit ${index} requires an own enumerable data ID before cloning`);
