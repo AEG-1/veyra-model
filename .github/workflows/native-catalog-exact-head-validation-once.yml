@@ -1,0 +1,40 @@
+name: One-shot Native catalog exact-head validation
+
+on:
+  push:
+    branches:
+      - fix/native-token-transition-safe-integers-20261217
+    paths:
+      - ".github/workflows/native-catalog-exact-head-validation-once.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact locked dependency graph
+        run: npm ci
+      - name: Verify committed Engine source provenance
+        run: npm run verify:source
+      - name: Verify the Native token admission contract
+        run: node tests/native-action-target-identity-contract-r817.cjs
+      - name: Generate deterministic Engine build outputs
+        run: npm run build:refresh
+      - name: Verify deterministic Engine build outputs
+        run: npm run build:verify
+      - name: Run all retained Engine and mechanics contracts
+        run: npm run test:smoke
+      - name: Run training-evaluation and Stage-D preregistration contracts
+        run: npm run test:training-evaluation
+      - name: Run browser userscript and embedded UI contracts
+        run: npm run test:browser-userscript
