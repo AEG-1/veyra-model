@@ -520,7 +520,7 @@ function compose(enginePolicy, gameManagedPolicy) {
         // Chaos Eruption may create a Recovery chain on a natural Engine turn.
         // Keep this synthetic actor stat explicit so every policy branch can
         // resolve the same pending Recovery lifecycle without unknown rates.
-        chaosRecoveryRate: 0.1,
+        chaosRecoveryRate: 0.01,
         armorPenBuff: 0,
         critChance: 0,
         critMultiplier: 1,
