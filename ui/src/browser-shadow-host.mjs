@@ -46,6 +46,7 @@ const HOST_MATH_MIN = Math.min;
 const HOST_MATH_ROUND = Math.round;
 const HOST_DATE_NOW = Date.now;
 const HOST_PROMISE_RESOLVE = Promise.resolve;
+const HOST_PROMISE_THEN = Promise.prototype.then;
 const HOST_URL = globalThis.URL;
 const HOST_URL_SEARCH_PARAMS = globalThis.URLSearchParams;
 const HOST_FETCH = globalThis.fetch;
@@ -1467,7 +1468,7 @@ export function createVeyraBrowserShadowHost({
                 turnNo: lastStateReadTurnNo
               });
             } finally {
-              stopShadowAgent(stoppedAgent);
+              stopShadowAgent(stoppedAgent.stoppedAgent);
             }
           }
           return payload;
@@ -1518,13 +1519,17 @@ export function createVeyraBrowserShadowHost({
           throw error;
         }
         if (provided && typeof provided.then === 'function') {
-          return hostApply(HOST_PROMISE_RESOLVE, HOST_PROMISE, [provided]).then(value => {
-            enforceCurrentPageContext();
-            return value;
-          }, error => {
-            enforceCurrentPageContext();
-            throw error;
-          });
+          const resolved = hostApply(HOST_PROMISE_RESOLVE, HOST_PROMISE, [provided]);
+          return hostApply(HOST_PROMISE_THEN, resolved, [
+            value => {
+              enforceCurrentPageContext();
+              return value;
+            },
+            error => {
+              enforceCurrentPageContext();
+              throw error;
+            }
+          ]);
         }
         enforceCurrentPageContext();
         return provided;
