@@ -1649,7 +1649,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
 // and selection blockers. Those operations must use the module-captured
 // intrinsics so the caller cannot suppress or reorder candidate outcomes.
 {
-  const names = ['map', 'filter', 'sort', 'some', 'find'];
+  const names = ['map', 'filter', 'sort', 'some', 'find', 'every'];
   const originals = {};
   for (let index = 0; index < names.length; index += 1) {
     originals[names[index]] = Object.getOwnPropertyDescriptor(Array.prototype, names[index]);
