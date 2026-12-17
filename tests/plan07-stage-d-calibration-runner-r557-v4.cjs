@@ -114,6 +114,7 @@ const selectionSeeds = Array.from({ length: 12 }, (_, index) => ({
 const selectionReceiptCore = {
   schema: 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1',
   planSha256: '1'.repeat(64),
+  selectionWorkflowCommit: 'c'.repeat(40),
   trainingReceiptSha256: training.receiptSha256,
   trainingLockSha256: lock.lockSha256,
   trainingLockIdentitySha256: lock.identitySha256,
