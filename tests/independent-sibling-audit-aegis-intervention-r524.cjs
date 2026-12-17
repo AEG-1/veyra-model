@@ -260,8 +260,10 @@ function assertAegisLedgerFailure(roster, actor, label) {
   ];
   assert.ok(simulatorRoster.every(unit =>
     Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')
-    && Array.isArray(unit.aegisProtections) && unit.aegisProtections.length === 0),
-  'Effects.makeCombatant must keep its implicit empty Aegis ledger explicit');
+    && Array.isArray(unit.aegisProtections) && unit.aegisProtections.length === 0
+    && Object.prototype.hasOwnProperty.call(unit, 'slotVacant')
+    && unit.slotVacant === false),
+  'Effects.makeCombatant must emit explicit own empty-Aegis and non-vacant slot state');
   assert.deepEqual(
     listAegisRecipientSets(simulatorRoster, simulatorRoster[0]),
     [['sim-ally-2'], ['sim-ally-3'], ['sim-ally-2', 'sim-ally-3']]
