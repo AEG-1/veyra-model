@@ -402,4 +402,88 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   }
 }
 
+
+// Resource source validation must use the module-captured Array brand
+// predicate after a sourceFieldStates descriptor trap. Otherwise a hostile
+// page can make a plain state record masquerade as an Array and bypass the
+// allowed JSON-number source-state check.
+{
+  const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  assert.ok(originalArrayIsArray && typeof originalArrayIsArray.value === 'function');
+  let poisoned = false;
+  let failure = null;
+  const backing = {
+    resource: 25,
+    resourceMax: 100,
+    sourceFieldStates: { advanced_resource: 'string' }
+  };
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'sourceFieldStates' && !poisoned) {
+        poisoned = true;
+        Object.defineProperty(Array, 'isArray', {
+          value() { return true; },
+          writable: originalArrayIsArray.writable,
+          enumerable: originalArrayIsArray.enumerable,
+          configurable: originalArrayIsArray.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    readAdvancedResource(unit);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+  }
+  assert.equal(poisoned, true,
+    'the source descriptor trap must poison Array.isArray after module initialization');
+  assert.ok(failure, 'an invalid resource source-state tag must still be rejected');
+  assert.equal(failure.code, 'RESOURCE_STATE_UNKNOWN');
+  assert.deepEqual(failure.unknownFields, ['resource']);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), originalArrayIsArray,
+    'the exact original Array.isArray descriptor is restored');
+}
+
+// Numeric validation happens after own descriptor inspection. Capture the
+// finite predicate before that trap so Infinity cannot become a source value
+// or a maximum merely because the page replaces Number.isFinite.
+{
+  const originalIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
+  assert.ok(originalIsFinite && typeof originalIsFinite.value === 'function');
+  let poisoned = false;
+  let failure = null;
+  const backing = { resource: Infinity, resourceMax: Infinity };
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'sourceFieldStates' && !poisoned) {
+        poisoned = true;
+        Object.defineProperty(Number, 'isFinite', {
+          value() { return true; },
+          writable: originalIsFinite.writable,
+          enumerable: originalIsFinite.enumerable,
+          configurable: originalIsFinite.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    readAdvancedResource(unit);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Number, 'isFinite', originalIsFinite);
+  }
+  assert.equal(poisoned, true,
+    'the source descriptor trap must poison Number.isFinite after module initialization');
+  assert.ok(failure, 'non-finite resource and maximum aliases must not produce a state');
+  assert.ok(failure instanceof TypeError);
+  assert.match(failure.message, /finite nonnegative number/);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isFinite'), originalIsFinite,
+    'the exact original Number.isFinite descriptor is restored');
+}
+
 console.log('advanced-resource alias and source-wire-type consistency guard passed');
