@@ -1173,7 +1173,7 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
         hypothesisTrace: structuredClone(scenario.hypothesisTrace || []),
         hypothesisOnly: scenario.hypothesisOnly === true
       });
-      const supplied = invokeR824CallerCallback(options.rolloutContextProvider, undefined, [{
+      const supplied = invokeR824CallerCallback(options.rolloutContextProvider, options, [{
         actorId,
         initialState: structuredClone(initialState),
         scenario: scenarioContext,
