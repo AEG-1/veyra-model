@@ -194,7 +194,8 @@ function collectProcResolutionUncertainty(procResults) {
     if (effect.kind === 'value' && typeof effect.value === 'string' && effect.value.trim()) return effect.value;
     return 'unnamed';
   };
-  for (const procResult of procResults) {
+  for (let procIndex = 0; procIndex < procResults.length; procIndex += 1) {
+    const procResult = procResults[procIndex];
     const label = safeLabel(procResult);
     // trigger() and forcedTrigger() produce an explicit boolean. A false
     // result is a known non-trigger, not missing applied-outcome evidence.
@@ -645,7 +646,11 @@ function snapshotSkillRiders(value) {
     throw error;
   }
   const snapshot = Object.create(null);
-  for (const [field, expectedType] of Object.entries(SKILL_RIDER_FIELD_TYPES)) {
+  const skillRiderFieldEntries = Object.entries(SKILL_RIDER_FIELD_TYPES);
+  for (let entryIndex = 0; entryIndex < skillRiderFieldEntries.length; entryIndex += 1) {
+    const entry = skillRiderFieldEntries[entryIndex];
+    const field = entry[0];
+    const expectedType = entry[1];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -764,7 +769,8 @@ function snapshotAttackModifiers(modifiers) {
   // unchanged; records and functions retain their own descriptor semantics.
   const source = Object(modifiers);
   const snapshot = Object.create(null);
-  for (const field of ATTACK_MODIFIER_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < ATTACK_MODIFIER_FIELDS.length; fieldIndex += 1) {
+    const field = ATTACK_MODIFIER_FIELDS[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(source, field);
@@ -803,21 +809,30 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
   'sourceFieldStates'
 ]);
 
-const ATTACKER_FORMULA_FIELDS = Object.freeze([
-  ...ATTACKER_PROBE_FIELDS,
-  'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
-  'petAttackContribution', 'defenseCore', 'defenseEquipment',
-  'petDefenseContribution', 'petDefenseRaw', 'backStabPenetration',
-  'armorPenBuff', 'critChance', 'critMultiplier', 'outgoingMultiplier',
-  'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
-  'poisonTurns', 'poisoned', 'burnTurns',
-  'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
-  'effects', 'targetMarks',
-  'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
-  'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
-  'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
-  'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
-]);
+const ATTACKER_FORMULA_FIELDS = Object.freeze((() => {
+  const fields = [];
+  for (let index = 0; index < ATTACKER_PROBE_FIELDS.length; index += 1) {
+    fields[fields.length] = ATTACKER_PROBE_FIELDS[index];
+  }
+  const additionalFields = [
+    'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
+    'petAttackContribution', 'defenseCore', 'defenseEquipment',
+    'petDefenseContribution', 'petDefenseRaw', 'backStabPenetration',
+    'armorPenBuff', 'critChance', 'critMultiplier', 'outgoingMultiplier',
+    'exchangeDamageMultiplier', 'damageTakenMultiplier', 'exploitTrait',
+    'poisonTurns', 'poisoned', 'burnTurns',
+    'burnDamagePenaltyActive', 'burnActionPending', 'combatOutgoingMultiplier',
+    'effects', 'targetMarks',
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+    'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+    'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+  ];
+  for (let index = 0; index < additionalFields.length; index += 1) {
+    fields[fields.length] = additionalFields[index];
+  }
+  return fields;
+})());
 
 function attackCombatantSnapshotFailure(field, reason, unitId = null) {
   const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
@@ -860,7 +875,8 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
       continue;
     }
     const detached = Object.create(null);
-    for (const name of effectFields) {
+      for (let fieldIndex = 0; fieldIndex < effectFields.length; fieldIndex += 1) {
+      const name = effectFields[fieldIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(row, name);
@@ -883,7 +899,9 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
 function snapshotAttackResourceSourceStates(value, unitId = null) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
   const snapshot = Object.create(null);
-  for (const field of ['advanced_resource', 'advanced_resource_max']) {
+  const resourceSourceFields = ['advanced_resource', 'advanced_resource_max'];
+  for (let fieldIndex = 0; fieldIndex < resourceSourceFields.length; fieldIndex += 1) {
+    const field = resourceSourceFields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -907,7 +925,8 @@ function snapshotAttackCombatantFields(unit, fields) {
   }
   const snapshot = Object.create(null);
   let unitId = null;
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(unit, field);
@@ -950,7 +969,9 @@ function cloneCombatantSnapshot(value) {
     }
     const safe = {};
     safeCopies.set(unit, safe);
-    for (const key of Reflect.ownKeys(unit)) {
+    const ownKeys = Reflect.ownKeys(unit);
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(unit, key);
@@ -2364,16 +2385,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const attackerSurvivesPreProc = previewAttackerAfterExchange.alive === true;
 
   const effectiveStunOathshieldProcs = new Set();
-  for (const [proc, input] of stunProcInputs) {
+  stunProcInputs.forEach((input, proc) => {
     // Validate the Stun destination only when the event is known to have
     // triggered, was not evaded and its target survives the exchange. This
     // prevents partial live commits without turning a missing/false trigger
     // into a zero-effect or action-wide failure.
-    if (stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
+    if (stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) return;
     const targetsAttacker = proc.recipient === 'attacker';
     const procTargetAlive = targetsAttacker
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
-    if (!procTargetAlive) continue;
+    if (!procTargetAlive) return;
     const stunCounter = targetsAttacker ? inspectStunCounter(attacker) : defenderStunCounter;
     if (!stunCounter.valid || !stunCounter.writable) {
       const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
@@ -2383,12 +2404,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.unitRole = targetsAttacker ? 'attacker' : 'defender';
       throw error;
     }
-    if (input.oathshieldRate == null || input.recipientId == null) continue;
+    if (input.oathshieldRate == null || input.recipientId == null) return;
     const recipient = previewById.get(input.recipientId);
     if (recipient && recipient.side === attackerRead.side) {
       effectiveStunOathshieldProcs.add(proc);
     }
-  }
+  });
   let hasCompetingEffectiveOathshieldRecipient = false;
   effectiveStunOathshieldProcs.forEach(proc => {
     if (divineBarrierRecipientIds
@@ -3191,7 +3212,8 @@ function snapshotRiderOutcomeNode(value, state, depth) {
 
       const keys = Reflect.ownKeys(value);
       const items = new Map();
-      for (const key of keys) {
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
         if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
         state.stringUnits += key.length;
         if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
@@ -3223,7 +3245,8 @@ function snapshotRiderOutcomeNode(value, state, depth) {
     const keys = Reflect.ownKeys(value);
     if (keys.length > 32) rejectRiderOutcomeSnapshot();
     const copy = Object.create(null);
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
       state.stringUnits += key.length;
       if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
