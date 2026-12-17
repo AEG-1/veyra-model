@@ -3152,6 +3152,14 @@ function witchHuntOwnerTurn(owner, enemies) {
     witchHuntFieldError('side', 'invalid_value');
   }
   const ownerId = readWitchHuntOwnData(owner, 'id').value;
+  // Event identity is part of the transaction result. Validate it before
+  // damage/mark writes so event construction never coerces a caller object
+  // after a threshold hit has already mutated the recipient.
+  if (ownerId == null || ownerId === ''
+      || (typeof ownerId !== 'string' && typeof ownerId !== 'number')
+      || (typeof ownerId === 'number' && !Number.isFinite(ownerId))) {
+    witchHuntFieldError('id', 'invalid_value');
+  }
 
   const eligible = [];
   for (const target of enemies) {

@@ -827,4 +827,35 @@ for (const role of ['owner', 'target']) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
 }
 
+// Owner identity is validated before the tenth-mark damage path. A
+// caller-controlled conversion method must never run after HP has changed or
+// escape the atomic transition while leaving the mark unconsumed.
+{
+  const owner = makeOwner('witch-mark-invalid-owner-id-owner');
+  const target = makeTarget('witch-mark-invalid-owner-id-target', {
+    hp: 500, maxHP: 1000, witchMarks: 9
+  });
+  let coercionCalls = 0;
+  owner.id = {
+    toString() {
+      coercionCalls += 1;
+      target.hp = 1;
+      throw new Error('owner id coercion must never run');
+    }
+  };
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [target]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID'
+      && error.field === 'id' && error.reason === 'invalid_value');
+  assert.equal(coercionCalls, 0,
+    'an object-valued owner ID must be rejected without invoking conversion hooks');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
+  assert.equal(target.hp, 500,
+    'invalid owner identity must be rejected before threshold damage begins');
+}
+
 console.log('Witch Hunt own-data contract passed: direct helper batches and native owner-turn preflight reject accessor/inherited state before mutation.');
