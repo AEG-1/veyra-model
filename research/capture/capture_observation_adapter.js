@@ -21,6 +21,13 @@ const {
 } = __require("runtime/adapters/game_client_log_observation.js");
 
 const SCHEMA_VERSION = '1.0.0';
+
+function setFromIndexedValues(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
 const LOADOUT_FIELDS = Object.freeze({
   attack: {
     base: 'atkBase',
@@ -428,7 +435,7 @@ function normalizeCaptureTurnResearch247(envelope, { archiveMember = null } = {}
   if (!Array.isArray(data.units)) fail('R247_TURN_UNITS_REQUIRED', 'turns.d.units must be an array');
   const units = data.units.map((unit, index) => normalizeTurnUnit(unit, index, matchId));
   const unitKeys = units.map(unit => unit.unitKey);
-  if (new Set(unitKeys).size !== unitKeys.length) {
+  if (setFromIndexedValues(unitKeys).size !== unitKeys.length) {
     fail('R247_TURN_DUPLICATE_UNIT', 'a turn snapshot contains duplicate unit keys', { matchId, turnNo: data.turnNo });
   }
   return {
@@ -665,7 +672,7 @@ function buildCaptureObservationBundleResearch247(records, {
     return id != null && (wanted == null || String(id) === wanted);
   });
   if (!selected.length) fail('R247_MATCH_RECORDS_NOT_FOUND', 'no capture records matched the requested match', { matchId: wanted });
-  const ids = new Set(selected.map(envelope => String(envelope.d.matchId)));
+  const ids = setFromIndexedValues(selected.map(envelope => String(envelope.d.matchId)));
   if (ids.size !== 1) fail('R247_MULTIPLE_MATCHES', 'one bundle may contain records for exactly one match', { matchIds: [...ids] });
   const matchId = [...ids][0];
 
