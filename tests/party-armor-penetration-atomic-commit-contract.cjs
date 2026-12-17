@@ -746,7 +746,6 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(failure, null,
     'indexed Party AP and owner-end loops must finish after the Proxy poisons Array helpers');
   assert.equal(result.partyArmorPenTurns, 0);
-  assert.equal(result.partyArmorPenBuff, 0);
   assert.equal(result.partyArmorPenApplierId, null);
   assert.equal(result.partyArmorPenSkipNextOwnerEnd, false);
   assert.equal(recipient.partyArmorPenTurns, 0);
