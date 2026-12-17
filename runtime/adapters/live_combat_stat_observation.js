@@ -42,6 +42,18 @@ function freezeObservationSnapshot(value, seen = new WeakSet()) {
   return Object.freeze(value);
 }
 
+function appendOwnArrayValue(array, value) {
+  Object.defineProperty(array, String(array.length), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+}
+
+function setFromIndexedValues(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
 function readIssuedObservationR246Batch(observationBatch, normalizedR244State = null) {
   if (observationBatch === null || typeof observationBatch !== 'object') return null;
   const issued = issuedObservationBatches.get(observationBatch);
@@ -543,7 +555,7 @@ const MECHANIC_STATE_FIELDS = Object.freeze([
   { field: 'tauntSkipNextOwnerEnd', valueType: 'boolean' },
   { field: 'tauntSource', valueType: 'nullable_taunt_source' }
 ]);
-const TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const TAUNT_SOURCE_VALUES = setFromIndexedValues(['Taunt', 'Rampage Howl', 'Observed']);
 
 const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   username: 'username',
@@ -562,15 +574,32 @@ const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   effects: 'effects'
 });
 
-const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
-  ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
-  ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
-  ...MECHANIC_STATE_FIELDS.map(spec => spec.field),
-  ...CURRENT_COMBAT_STAT_FIELDS,
+const ROSTER_ROW_SOURCE_FIELDS = (() => {
+  const result = [];
+  const seen = new Set();
+  function appendUnique(value) {
+    if (seen.has(value)) return;
+    seen.add(value);
+    appendOwnArrayValue(result, value);
+  }
+  const publicFields = Object.keys(PUBLIC_ROSTER_FIELD_MAP);
+  for (let index = 0; index < publicFields.length; index += 1) {
+    appendUnique(PUBLIC_ROSTER_FIELD_MAP[publicFields[index]]);
+  }
+  for (let index = 0; index < CURRENT_STATUS_FIELDS.length; index += 1) {
+    appendUnique(CURRENT_STATUS_FIELDS[index].field);
+  }
+  for (let index = 0; index < MECHANIC_STATE_FIELDS.length; index += 1) {
+    appendUnique(MECHANIC_STATE_FIELDS[index].field);
+  }
+  for (let index = 0; index < CURRENT_COMBAT_STAT_FIELDS.length; index += 1) {
+    appendUnique(CURRENT_COMBAT_STAT_FIELDS[index]);
+  }
   // Actor identity is intentionally captured last. A hostile key descriptor
   // trap cannot mutate any public/status/combat field that remains to be read.
-  'key'
-])]);
+  appendUnique('key');
+  return Object.freeze(result);
+})();
 
 // Capture the row's own descriptors once, before deriving any actor, public,
 // status, token or combat-stat projection. Proxy descriptor/prototype traps may

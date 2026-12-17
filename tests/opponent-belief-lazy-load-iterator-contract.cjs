@@ -397,6 +397,54 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   'the full ordered public feature projection is unchanged under Array-method poisoning');
 
 
+
+{
+  const observationModule = 'runtime/adapters/live_combat_stat_observation.js';
+  const observationSource = fs.readFileSync(path.join(ROOT, observationModule), 'utf8');
+  const observationContext = vm.createContext({});
+  const observationFactory = vm.runInContext(
+    '(function(module, exports, __require) {\\n' + observationSource + '\\n})',
+    observationContext,
+    { timeout: 30000 }
+  );
+  const observationFactories = Object.create(null);
+  observationFactories[observationModule] = observationFactory;
+  const observationCache = Object.create(null);
+  observationCache['runtime/adapters/source_field_state.js'] = {
+    exports: { classifySourceFieldState() { return 'absent'; } }
+  };
+  observationCache['runtime/adapters/source_response_identity.js'] = { exports: {} };
+  observationContext.__VEYRA_TEST_FACTORIES__ = observationFactories;
+  observationContext.__VEYRA_TEST_CACHE__ = observationCache;
+
+  const observationLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during R246 observation adapter lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_R246_ADAPTER__ = __require('" + observationModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\\n');
+  vm.runInContext(observationLoadSource, observationContext, { timeout: 30000 });
+  assert.equal(observationContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual R246 observation adapter must initialize while the page iterator is poisoned');
+  assert.equal(observationContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'R246 module-scope flattening and roster allowlists must not consume the page Array iterator');
+  const observationAdapter = observationContext.__VEYRA_TEST_R246_ADAPTER__;
+  assert.ok(observationAdapter && typeof observationAdapter === 'object');
+  assert.equal(typeof observationAdapter.extractLiveCombatStatObservationsResearch246, 'function');
+}
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'
 );
