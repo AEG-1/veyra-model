@@ -1756,9 +1756,17 @@ const judgmentSealSameRecipientPoisonEvidence = {
 const sameRecipientPoisonKeepsSealSensitivity = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: judgmentSealSameRecipientPoisonEvidence
 });
-assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.hypothesisGroupCount, 1,
-  'a classified Poison event for the same recipient does not suppress a separate Seal sensitivity');
-assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.generatedScenarioCount, 2);
+assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.hypothesisGroupCount, 2,
+  'a classified Poison event may retain its own group without suppressing a separate Seal sensitivity');
+assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.generatedScenarioCount, 4,
+  'the independent Poison and Seal groups must be fully enumerated rather than suppressing either mechanic');
+assert.deepEqual(
+  sameRecipientPoisonKeepsSealSensitivity.coverage.optionCoverageByGroup[
+    'judgment-seal-recipient-warrior-2-44'
+  ],
+  ['no-active-modifier-at-current-cursor', 'active-applier-owned-one-action-clock'],
+  'both Judgment Seal alternatives remain present alongside the distinct Poison alternatives'
+);
 assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.some(row =>
   row.mechanic === 'Poison' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(43)),
 'a known Poison observation remains visible as its own unmodeled mechanic');
