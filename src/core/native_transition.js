@@ -2345,7 +2345,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // replace the resolver's actual output: Engine-owned Aegis participants
       // and any private state brands remain attached to the returned graph.
       const resolverAfterStateForComparison =
-        snapshotNativeActionValue(output.afterState, 'resolverAfterStateForComparison');
+        snapshotNativeCombatantRoster(output.afterState).detachedRoster;
       validateResolverMutation(resolverBefore, resolverAfterStateForComparison, output, action, token);
       // Match the attack resolver's source-action clock at the post-action
       // boundary. Restrict it to pre-existing rows so an effect granted by
