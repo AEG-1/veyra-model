@@ -1464,26 +1464,21 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     poisonInstalled = true;
     for (const row of originals) {
       const original = row.descriptor;
-      originalDefineProperty(row.target, row.key, {
+      const poisonedDescriptor = {
         configurable: original.configurable,
-        enumerable: original.enumerable,
-        writable: Object.prototype.hasOwnProperty.call(original, 'writable')
-          ? original.writable : undefined,
-        get: Object.prototype.hasOwnProperty.call(original, 'get') ? original.get : undefined,
-        set: Object.prototype.hasOwnProperty.call(original, 'set') ? original.set : undefined,
-        value: Object.prototype.hasOwnProperty.call(original, 'value')
-          ? function PoisonedIntrinsic(..._args) {
-            poisonedCalls += 1;
-            if (row.key === 'Set') return function PoisonedSet() {
-              poisonedCalls += 1;
-              return {};
-            };
-            if (row.key === Symbol.iterator) return function* poisonedIterator() {
-              poisonedCalls += 1;
-            };
-            return false;
-          } : undefined
-      });
+        enumerable: original.enumerable
+      };
+      if (Object.prototype.hasOwnProperty.call(original, 'value')) {
+        poisonedDescriptor.writable = original.writable;
+        poisonedDescriptor.value = function PoisonedIntrinsic() {
+          poisonedCalls += 1;
+          throw new Error('Native empty-set proof must not use poisoned collection intrinsics');
+        };
+      } else {
+        poisonedDescriptor.get = original.get;
+        poisonedDescriptor.set = original.set;
+      }
+      originalDefineProperty(row.target, row.key, poisonedDescriptor);
     }
   };
   const hostileSkillNames = new Proxy(hostileMetadata.runtimeInventory.skillNames, {
