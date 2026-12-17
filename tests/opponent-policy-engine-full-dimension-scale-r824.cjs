@@ -951,6 +951,33 @@ assert.equal(enabledReplay.diagnostics.performance.cellResultCache.misses, 0);
 assert.equal(enabledReplay.diagnostics.performance.workload.cachedCellCount, 8);
 assert.equal(enabledReplayAudit.calls.rootPreflight, 0);
 assert.equal(enabledReplayAudit.calls.forcedRootSimulation, 0);
+
+// The same cell key under a different horizon is a different computation.
+// Reusing a prepared-root mode must not let the 32-ply cache answer a 31-ply
+// request merely because the world, policy and candidate identities match.
+const changedHorizonAudit = createReuseAuditProvider();
+const changedHorizonSettings = {
+  ...makeReuseSettings(changedHorizonAudit.provider, true),
+  horizonPlies: 31
+};
+const changedHorizonResult = Ensemble.runOpponentPolicyEnsemble(changedHorizonSettings);
+assert.equal(changedHorizonResult.diagnostics.rolloutConfiguration.horizonPlies, 31);
+assert.equal(changedHorizonResult.diagnostics.performance.cellResultCache.hits, 0,
+  'a 31-ply schedule must not reuse 32-ply world-policy cells');
+assert.equal(changedHorizonResult.diagnostics.performance.cellResultCache.misses, 8);
+assert.equal(changedHorizonResult.evaluation.worldCells.length, 8);
+assert.ok(changedHorizonResult.evaluation.worldCells.every(cell =>
+  cell.horizonPlies === 31
+    && cell.candidateOutcomes.every(row =>
+      Number.isSafeInteger(row.completedPlies) && row.completedPlies <= 31)
+));
+assert.equal(changedHorizonResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+  expectedReuseCandidateOutcomes);
+assert.equal(changedHorizonAudit.calls.rootPreflight, 8,
+  'different-horizon cache misses must rerun exact root preflight');
+assert.equal(changedHorizonAudit.calls.forcedRootSimulation, 0,
+  'prepared-root reuse remains independent of full-cell cache identity');
+
 const invalidReuseAudit = createReuseAuditProvider();
 assert.throws(() => Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(invalidReuseAudit.provider, 'true')),
   error => error instanceof TypeError && error.message.includes('reusePrevalidatedRootActionSet must be a boolean'));
