@@ -41,7 +41,10 @@ assert.doesNotMatch(rootSourceCode, /execFileSync\(['"]gh['"]/,
 const oidcNow = Math.floor(Date.now() / 1000);
 const oidcRuntime = {
   GITHUB_REF: 'refs/heads/main',
-  GITHUB_SHA: 'a'.repeat(40),
+  // workflow_run GITHUB_SHA is the default-branch head and can differ
+  // from the commit that last changed this workflow file.
+  GITHUB_SHA: 'b'.repeat(40),
+  GITHUB_WORKFLOW_SHA: 'a'.repeat(40),
   GITHUB_RUN_ID: '123456789',
   GITHUB_RUN_ATTEMPT: '2'
 };
@@ -54,7 +57,7 @@ const selectionClaims = {
   ref: 'refs/heads/main',
   ref_type: 'branch',
   workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-model-selection.yml@refs/heads/main',
-  workflow_sha: oidcRuntime.GITHUB_SHA,
+  workflow_sha: oidcRuntime.GITHUB_WORKFLOW_SHA,
   event_name: 'workflow_run',
   run_id: oidcRuntime.GITHUB_RUN_ID,
   run_attempt: oidcRuntime.GITHUB_RUN_ATTEMPT,
@@ -70,6 +73,11 @@ const selectionClaimProof = rootSource.validateR557V4CurrentRunClaims(
 assert.equal(selectionClaimProof.scope, 'model_selection');
 assert.equal(selectionClaimProof.runId, oidcRuntime.GITHUB_RUN_ID);
 assert.equal(selectionClaimProof.runAttempt, oidcRuntime.GITHUB_RUN_ATTEMPT);
+assert.throws(() => rootSource.validateR557V4CurrentRunClaims(
+  selectionClaims, 'model_selection',
+  { ...oidcRuntime, GITHUB_WORKFLOW_SHA: 'c'.repeat(40) }
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID',
+'workflow-file SHA is bound to GITHUB_WORKFLOW_SHA, not the workflow_run default-branch GITHUB_SHA');
 const invalidSelectionClaims = [
   ['wrong repository', { repository: 'attacker/veyra-model' }],
   ['wrong repository ID', { repository_id: '1' }],

@@ -495,7 +495,7 @@ function validateR557V4CurrentRunClaims(claims, scope, environment = process.env
     + policy.workflowPath + '@refs/heads/main';
   const expectedRunId = String(environment.GITHUB_RUN_ID || '');
   const expectedRunAttempt = String(environment.GITHUB_RUN_ATTEMPT || '');
-  const expectedWorkflowSha = String(environment.GITHUB_SHA || '').toLowerCase();
+  const expectedWorkflowSha = String(environment.GITHUB_WORKFLOW_SHA || '').toLowerCase();
   const validTimeClaims = Number.isSafeInteger(claims?.iat)
     && Number.isSafeInteger(claims?.nbf)
     && Number.isSafeInteger(claims?.exp)
