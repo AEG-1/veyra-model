@@ -5560,6 +5560,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   const PartyArmorPenArray = Array;
   const partyArmorPenArrayFill = Array.prototype.fill;
   const partyArmorPenReflectApply = Reflect.apply;
+  const partyArmorPenTrim = String.prototype.trim;
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (options === null || (typeof options !== 'object' && typeof options !== 'function')) {
     throw partyArmorPenStateError('options', 'appliedById', 'invalid_options');
@@ -5578,7 +5579,8 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     throw new TypeError('Party armor penetration duration must be a positive safe integer');
   }
   const isValidPartyArmorPenId = value =>
-    (typeof value === 'string' && value.trim() !== '')
+    (typeof value === 'string'
+      && partyArmorPenReflectApply(partyArmorPenTrim, value, []) !== '')
     || (typeof value === 'number' && Number.isFinite(value))
     || typeof value === 'bigint';
   if (appliedById != null && !isValidPartyArmorPenId(appliedById)) {
