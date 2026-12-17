@@ -240,8 +240,9 @@ function snapshotRosterReferences(roster) {
   const length = lengthDescriptor
     && MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(lengthDescriptor, 'value')
     ? lengthDescriptor.value : null;
-  if (!isArray || !MATERIAL_STATE_INTRINSICS.isSafeInteger(length) || length < 2) {
-    throw new TypeError('state.combatants must contain at least two combatants');
+  if (!isArray || !MATERIAL_STATE_INTRINSICS.isSafeInteger(length)
+      || length < 2 || length > 100) {
+    throw new TypeError('state.combatants must contain between 2 and 100 combatants');
   }
 
   // Copy only the roster container, preserving the original combatant
