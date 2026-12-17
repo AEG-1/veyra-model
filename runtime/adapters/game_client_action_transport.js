@@ -1766,6 +1766,7 @@ function hasExplicitNativeEmptyWorldDispositions({
     const excludedSkillNames = denseValues(value(emptySet, 'excludedSkillNames'), 512);
     const excludedSkillDispositions = denseValues(value(emptySet, 'excludedSkillDispositions'), 512);
     const runtimeSkillCount = value(emptySet, 'runtimeSkillCount');
+    const dispositionCount = value(emptySet, 'dispositionCount');
     if (!isRecord(world) || !isRecord(candidateDisposition) || !isRecord(emptySet)
         || value(world, 'worldIndex') !== worldIndex
         || value(world, 'status') !== 'not_available'
@@ -1782,8 +1783,10 @@ function hasExplicitNativeEmptyWorldDispositions({
         || !excludedSkillNames || !excludedSkillDispositions
         || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(runtimeSkillCount)
         || runtimeSkillCount < 1
-        || excludedSkillNames.length !== runtimeSkillCount
-        || excludedSkillDispositions.length !== runtimeSkillCount
+        || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(dispositionCount)
+        || dispositionCount < runtimeSkillCount
+        || excludedSkillNames.length !== dispositionCount
+        || excludedSkillDispositions.length !== dispositionCount
         || value(emptySet, 'unresolvedSkillCount') !== 0) {
       return false;
     }
