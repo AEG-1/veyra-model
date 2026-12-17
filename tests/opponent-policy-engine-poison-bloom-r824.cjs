@@ -1080,3 +1080,56 @@ assert.equal(
 console.log(
   'R824 Poison Bloom Engine integration passed: 2 opponent-state worlds × 2 R376 response policies × 5 unchanged own candidates; all five enemies receive three owner-start Poison ticks, two owner-end countdowns (3→2→1), and a lethal third-tick skip; synthetic-only.'
 );
+
+
+// A later rollback defineProperty trap can mutate a field whose own rollback
+// has already been verified. The transaction must revalidate the full original
+// descriptor set after every reverse-order restore has completed.
+(function verifyPoisonRollbackPostflightDescriptorSet() {
+  const poisonAssert = require('node:assert/strict');
+  const poisonRuntime = require('../dist/veyra-headless-runtime-r508.cjs');
+  const { makeCombatant, addPoison } = poisonRuntime.effects;
+  const target = makeCombatant('poison-rollback-postflight-cross-field', 'ally', 1000, 1000);
+  Object.defineProperty(target, 'poisoned', {
+    value: false, enumerable: true, configurable: true, writable: true
+  });
+  const beforePoisonTurns = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const beforePoisoned = Object.getOwnPropertyDescriptor(target, 'poisoned');
+  let poisonTurnsRollbackInvoked = false;
+  const proxy = new Proxy(target, {
+    set(inner, key, value) {
+      if (key === 'poisoned') return false;
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      if (key === 'poisonTurns' && !poisonTurnsRollbackInvoked) {
+        poisonTurnsRollbackInvoked = true;
+        const changed = Reflect.defineProperty(inner, 'poisoned', {
+          ...beforePoisoned,
+          value: true
+        });
+        if (!changed) throw new Error('cross-field rollback mutation fixture failed');
+      }
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+
+  poisonAssert.throws(
+    () => addPoison(proxy, 2),
+    error => error?.code === 'STRATEGY_POISON_STATUS_STATE_INVALID'
+      && error.field === 'poisoned'
+      && error.reason === 'rollback_failure'
+  );
+  poisonAssert.equal(poisonTurnsRollbackInvoked, true,
+    'the final reverse-order poisonTurns restore must run the cross-field mutation trap');
+  poisonAssert.deepEqual(
+    Object.getOwnPropertyDescriptor(target, 'poisonTurns'),
+    beforePoisonTurns,
+    'the first counter descriptor remains restored exactly'
+  );
+  poisonAssert.deepEqual(
+    Object.getOwnPropertyDescriptor(target, 'poisoned'),
+    { ...beforePoisoned, value: true },
+    'the late defineProperty trap intentionally mutates the previously restored mirror'
+  );
+})();
