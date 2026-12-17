@@ -9,9 +9,12 @@ const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } =
 // skills are the only skill knowledge included for the acting unit.
 
 const PUBLIC_UNIT_FIELDS = Object.freeze([
-  'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'tokens', 'tokensMax', 'resource',
-  'resourceMax', 'damageDealt', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
-  'burnTurns', 'stunTurns', 'tauntTurnsRemaining', 'debuffCount', 'effects', 'frostfireEffects'
+  'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+  'tokens', 'tokensMax', 'resource',
+  'resourceMax', 'damageDealt', 'chaosMarks', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending', 'stunTurns',
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+  'debuffCount', 'effects', 'frostfireEffects'
 ]);
 
 const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
@@ -97,13 +100,26 @@ function safeScalar(value) {
   return undefined;
 }
 
-const ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES = Object.freeze({
+const ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES = Object.freeze({
+  poisonTurns: 'nonnegative_safe_integer',
+  poisoned: 'boolean',
+  bleedStacks: 'nonnegative_safe_integer',
+  bleedTurns: 'nonnegative_safe_integer',
+  reviveShieldAmount: 'nonnegative_finite_number',
+  reviveShieldTurns: 'nonnegative_safe_integer',
   chaosMarks: 'nonnegative_safe_integer',
   stunTurns: 'nonnegative_safe_integer',
   burnTurns: 'nonnegative_safe_integer',
   burnDamagePenaltyActive: 'boolean',
   burnActionPending: 'boolean',
-  tauntTurnsRemaining: 'taunt_turns'
+  tauntTurnsRemaining: 'taunt_turns',
+  tauntSkipNextOwnerEnd: 'boolean',
+  tauntSource: 'nullable_taunt_source'
+});
+const ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES = Object.freeze({
+  Taunt: true,
+  'Rampage Howl': true,
+  Observed: true
 });
 const OMIT_ACTOR_OBSERVABLE_VALUE = Symbol('omit_actor_observable_value');
 
@@ -190,7 +206,20 @@ function actorObservableInheritedFieldState(unit, field) {
 }
 
 function actorObservableMechanicKnownness(field, value) {
-  const valueType = ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES[field];
+  const valueType = ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES[field];
+  if (valueType === 'nonnegative_finite_number') {
+    if (typeof value !== 'number') return 'malformed_type';
+    if (!Number.isFinite(value)) return 'non_finite_number';
+    if (value < 0) return 'number_negative';
+    return value === 0 ? 'number_zero' : 'number_positive';
+  }
+  if (valueType === 'nullable_taunt_source') {
+    if (value === null) return 'null';
+    if (typeof value === 'string' && Object.hasOwn(ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES, value)) {
+      return 'nonempty_string';
+    }
+    return 'malformed_type';
+  }
   if (valueType === 'boolean') {
     if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
   } else if (typeof value === 'number') {
@@ -262,11 +291,11 @@ function snapshotActorObservableRosterUnit(unit, index) {
   }
 
   const safeUnit = {};
-  const mechanicFields = new Set(Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES));
+  const runtimeStateFields = new Set(Object.keys(ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES));
   const sourceStates = actorObservableSourceStateDescriptors(descriptors);
   ACTOR_OBSERVABLE_SOURCE_LEDGER_STATUS.set(safeUnit, sourceStates.status);
   for (const field of Object.keys(descriptors)) {
-    if (mechanicFields.has(field) || field === 'sourceFieldStates') continue;
+    if (runtimeStateFields.has(field) || field === 'sourceFieldStates') continue;
     const descriptor = descriptors[field];
     if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
     const value = cloneActorObservableDataGraph(descriptor.value);
@@ -282,7 +311,7 @@ function snapshotActorObservableRosterUnit(unit, index) {
       configurable: true, enumerable: true, writable: true, value: state
     });
   }
-  for (const field of Object.keys(ACTOR_OBSERVABLE_MECHANIC_FIELD_TYPES)) {
+  for (const field of Object.keys(ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES)) {
     const descriptor = descriptors[field];
     let observedState;
     let value;
@@ -307,8 +336,11 @@ function snapshotActorObservableRosterUnit(unit, index) {
       present = false;
     }
 
-    if (present && (observedState === 'number_zero' || observedState === 'number_positive'
-        || observedState === 'boolean_true' || observedState === 'boolean_false')) {
+    const validRuntimeState = observedState === 'number_zero' || observedState === 'number_positive'
+      || observedState === 'boolean_true' || observedState === 'boolean_false'
+      || (field === 'tauntSource'
+        && (observedState === 'null' || observedState === 'nonempty_string'));
+    if (present && validRuntimeState) {
       Object.defineProperty(safeUnit, field, {
         configurable: true, enumerable: true, writable: true, value
       });
@@ -430,7 +462,14 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
         : 0;
       continue;
     }
-    const value = safeScalar(unit[field]);
+    const rawValue = unit[field];
+    // A null Taunt source is an observed member of the expired (0, false, null)
+    // tuple, not a missing scalar. Preserve that distinction in the public view.
+    if (field === 'tauntSource' && rawValue === null) {
+      output.public[field] = null;
+      continue;
+    }
+    const value = safeScalar(rawValue);
     if (value !== undefined) output.public[field] = value;
   }
   if (String(unit.id) === String(actorId)) {
