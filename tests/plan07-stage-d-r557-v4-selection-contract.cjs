@@ -308,48 +308,305 @@ assert.equal(populationRootGeneratorCalls.count, 0,
 assert.equal(indirectRootGeneratorCalls, 0,
   'untrusted inventory and receipt probes must make zero indirect root-generation calls');
 
-// Rebuild and validate the exact training-only root receipt through the
-// maintained R557.4 root validator. This fixture is bounded by the training
-// inventory capability (20 roots); no model-selection, calibration or
-// final-test seed is generated or read.
-const previousRootSourceExport = require.cache[rootSourceModulePath].exports;
-const trainingSeedInventoryForRootTest = rootSourceModule.getTrainingSeedInventory('r557.4');
-let trainingOnlyRootBundle;
-try {
-  require.cache[rootSourceModulePath].exports = rootSourceModule;
-  trainingRunner.resetTrainingModulesForTest();
-  trainingOnlyRootBundle = trainingRunner.buildTrainingOnlyRootBundleForTest(
-    lock.cells.map(cell => ({
-      contract: cell.populationContract,
-      sha256: cell.populationContractSha256
-    })),
-    {
-      seeds: trainingSeedInventoryForRootTest.seeds,
-      seedInventory: trainingSeedInventoryForRootTest
+// PR validation consumes fixed, non-authoritative receipt fixtures. The
+// pinned inventory provides only the 20 training seed identities; this test
+// does not invoke either production root generator or construct a production
+// R557.4 source/population root.
+const trainingSeedInventoryForRootTest = rootSource.getTrainingSeedInventory('r557.4');
+const fixtureDigest = runtime.Learning.digest;
+const fixtureConfig = rootSource.getRootGeneratorConfig('r557.4');
+const fixtureConfigSha256 = rootSource.getRootGeneratorConfigSha256('r557.4');
+const fixtureSeedManifestSha256 = rootSource.getSeedManifestSha256('r557.4');
+const fixtureSimulatorVersion = runtime.Counterfactual.SIMULATION_VERSION;
+const fixtureSchemas = {
+  sourceIdentity: 'veyra.plan07.simulator_source_root_identity.r557.v4',
+  sourceReceipt: 'veyra.plan07.simulator_source_root_receipt.r557.v4',
+  clusterIdentity: 'veyra.plan07.simulator_root_cluster.r557.v4',
+  populationReceipt: 'veyra.plan07.simulator_population_root_receipt.r557.v4'
+};
+const sourceRootsBySeedId = new Map();
+const populationScenariosByCellAndSeedId = new Map();
+const fixturePopulationReceiptRegistry = [];
+const fixtureCells = [];
+const fixtureSourceRegistry = [];
+const makeFixtureUnit = (id, side, position, seed, className = 'warrior') => ({
+  id, side, position, maxHP: 1000,
+  hp: 700 + (seed % 200), shield: 0, resource: 50, resourceMax: 100,
+  armorPenBuff: 0, critChance: 0, critMultiplier: 1,
+  retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
+  class: className, tokens: 40, tokensMax: 40, advancedResourceName: 'Oath',
+  chaosMarks: 0, attackCore: 100 + position, attackEquipment: 0,
+  petAttackContribution: 0, defenseCore: 100 + position,
+  defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+  alive: true, effects: [], aegisProtections: []
+});
+for (const seedEntry of trainingSeedInventoryForRootTest.seeds) {
+  const sourceInitialState = [];
+  for (const side of ['ally', 'enemy']) {
+    for (let position = 1; position <= 5; position += 1) {
+      sourceInitialState.push(makeFixtureUnit(
+        side + '-' + position, side, position, seedEntry.seed + position
+      ));
     }
-  );
-} finally {
-  require.cache[rootSourceModulePath].exports = previousRootSourceExport;
-  trainingRunner.resetTrainingModulesForTest();
+  }
+  const initialStateSha256 = fixtureDigest(sourceInitialState);
+  const initialActorSide = seedEntry.seed % 2 === 0 ? 'ally' : 'enemy';
+  const initialActorId = initialActorSide + '-1';
+  const initiativeOrder = initialActorSide === 'ally'
+    ? sourceInitialState.map(unit => unit.id)
+    : [
+      ...sourceInitialState.filter(unit => unit.side === 'enemy'),
+      ...sourceInitialState.filter(unit => unit.side === 'ally')
+    ].map(unit => unit.id);
+  const identity = {
+    schema: fixtureSchemas.sourceIdentity,
+    rootGeneratorId: fixtureConfig.rootGeneratorId,
+    rootGeneratorVersion: fixtureConfig.rootGeneratorVersion,
+    rootGeneratorConfigSha256: fixtureConfigSha256,
+    seedManifestSha256: fixtureSeedManifestSha256,
+    seedId: seedEntry.seedId,
+    seed: seedEntry.seed,
+    splitPartition: 'training',
+    simulatorVersion: fixtureSimulatorVersion,
+    initialStateSha256,
+    initialActorId,
+    initiativeOrderSha256: fixtureDigest(initiativeOrder)
+  };
+  const sourceRootIdentitySha256 = fixtureDigest(identity);
+  const clusterId = fixtureDigest({
+    schema: fixtureSchemas.clusterIdentity,
+    sourceRootIdentitySha256
+  });
+  const sourceRootReceiptCore = {
+    schema: fixtureSchemas.sourceReceipt,
+    identity,
+    sourceRootIdentitySha256,
+    clusterId
+  };
+  const sourceRootReceipt = {
+    ...sourceRootReceiptCore,
+    sha256: fixtureDigest(sourceRootReceiptCore)
+  };
+  sourceRootsBySeedId.set(seedEntry.seedId, {
+    seedEntry,
+    initialState: sourceInitialState,
+    initialActorId,
+    initiativeOrder,
+    initialStateSha256,
+    sourceRootIdentitySha256,
+    clusterId,
+    sourceRootReceipt
+  });
+  fixtureSourceRegistry.push({
+    sourceRootIdentitySha256,
+    clusterId,
+    sourceRootReceiptSha256: sourceRootReceipt.sha256
+  });
 }
-assert.equal(trainingOnlyRootBundle.trainingSeeds.length, 20);
-assert.ok(trainingOnlyRootBundle.trainingSeeds.every(row =>
-  trainingSeedInventoryForRootTest.seeds.some(seed => seed.seedId === row.seedId
-    && seed.splitPartition === 'training')),
-'root fixture generation is strictly restricted to the pinned training partition');
+fixtureSourceRegistry.sort((left, right) =>
+  left.sourceRootIdentitySha256.localeCompare(right.sourceRootIdentitySha256));
+
+for (const lockCell of lock.cells) {
+  const contract = lockCell.populationContract;
+  const slots = contract.matchMode === '1v1' ? 1 : 5;
+  const roots = [];
+  for (const seedEntry of trainingSeedInventoryForRootTest.seeds) {
+    const sourceRoot = sourceRootsBySeedId.get(seedEntry.seedId);
+    const idMap = new Map();
+    const initialState = [];
+    for (const side of ['ally', 'enemy']) {
+      const counts = contract.controllerCounts[side];
+      for (let position = 1; position <= slots; position += 1) {
+        const controller = position <= counts.engine ? 'engine'
+          : position <= counts.engine + counts.gameAi ? 'game_ai' : 'player';
+        const sourceId = side + '-' + position;
+        const sourceUnit = sourceRoot.initialState.find(unit => unit.id === sourceId);
+        const unit = { ...sourceUnit };
+        unit.id = side + ':' + contract.populationId + ':' + controller + ':' + position;
+        unit.position = position;
+        if (position > contract.startingAliveCounts[side]) {
+          unit.hp = 0;
+          unit.alive = false;
+        }
+        idMap.set(sourceId, unit.id);
+        initialState.push(unit);
+      }
+    }
+    const initialActorId = idMap.get(sourceRoot.initialActorId);
+    const initiativeOrder = sourceRoot.initiativeOrder
+      .filter(id => idMap.has(id)).map(id => idMap.get(id));
+    const populationInitialStateSha256 = fixtureDigest(initialState);
+    const populationReceiptCore = {
+      schema: fixtureSchemas.populationReceipt,
+      sourceRootIdentitySha256: sourceRoot.sourceRootIdentitySha256,
+      sourceRootReceiptSha256: sourceRoot.sourceRootReceipt.sha256,
+      clusterId: sourceRoot.clusterId,
+      rootGeneratorId: fixtureConfig.rootGeneratorId,
+      rootGeneratorVersion: fixtureConfig.rootGeneratorVersion,
+      rootGeneratorConfigSha256: fixtureConfigSha256,
+      seedManifestSha256: fixtureSeedManifestSha256,
+      seedId: seedEntry.seedId,
+      seed: seedEntry.seed,
+      splitPartition: 'training',
+      simulatorVersion: fixtureSimulatorVersion,
+      populationId: contract.populationId,
+      matchMode: contract.matchMode,
+      populationContractSha256: lockCell.populationContractSha256,
+      controllerCounts: contract.controllerCounts,
+      startingAliveCounts: contract.startingAliveCounts,
+      initialStateSha256: populationInitialStateSha256,
+      initialActorId
+    };
+    const populationRootReceipt = {
+      ...populationReceiptCore,
+      sha256: fixtureDigest(populationReceiptCore)
+    };
+    const populationRootReceiptSha256 = populationRootReceipt.sha256;
+    const scenarioId = 'fixed-pr-root-fixture:' + seedEntry.seedId + ':'
+      + contract.populationId + ':' + contract.matchMode;
+    const scenario = {
+      schema: 'veyra.test.non_authoritative_population_root.r557.v4',
+      scenarioId,
+      initialState,
+      initialActorId,
+      initiativeOrder,
+      randomSeed: seedEntry.seed,
+      rootGenerationSeed: seedEntry.seed,
+      syntheticOnly: true,
+      initialStateCluster: sourceRoot.clusterId,
+      initialStateSha256: populationInitialStateSha256,
+      simulatorVersion: fixtureSimulatorVersion,
+      populationId: contract.populationId,
+      matchMode: contract.matchMode,
+      populationContractSha256: lockCell.populationContractSha256,
+      populationContract: contract,
+      controllerCounts: contract.controllerCounts,
+      startingAliveCounts: contract.startingAliveCounts,
+      splitPartition: 'training',
+      seedManifestSha256: fixtureSeedManifestSha256,
+      rootGeneratorId: fixtureConfig.rootGeneratorId,
+      rootGeneratorVersion: fixtureConfig.rootGeneratorVersion,
+      rootGeneratorConfigSha256: fixtureConfigSha256,
+      sourceRootIdentitySha256: sourceRoot.sourceRootIdentitySha256,
+      sourceRootReceipt: sourceRoot.sourceRootReceipt,
+      sourceRootReceiptSha256: sourceRoot.sourceRootReceipt.sha256,
+      populationRootReceipt,
+      populationRootReceiptSha256,
+      rootProvenanceStatus: 'test_fixture_only',
+      qualificationEligible: false
+    };
+    populationScenariosByCellAndSeedId.set(
+      lockCell.cellKey + '::' + seedEntry.seedId, scenario
+    );
+    roots.push({
+      sourceRootIdentitySha256: sourceRoot.sourceRootIdentitySha256,
+      clusterId: sourceRoot.clusterId,
+      initialStateSha256: populationInitialStateSha256,
+      sourceRootReceiptSha256: sourceRoot.sourceRootReceipt.sha256,
+      populationRootReceiptSha256,
+      sourceRootReceipt: sourceRoot.sourceRootReceipt,
+      populationRootReceipt
+    });
+    fixturePopulationReceiptRegistry.push({
+      cellKey: lockCell.cellKey,
+      sourceRootIdentitySha256: sourceRoot.sourceRootIdentitySha256,
+      populationRootReceiptSha256,
+      initialStateSha256: populationInitialStateSha256
+    });
+  }
+  roots.sort((left, right) =>
+    left.sourceRootIdentitySha256.localeCompare(right.sourceRootIdentitySha256));
+  fixtureCells.push({
+    populationId: contract.populationId,
+    matchMode: contract.matchMode,
+    populationContractSha256: lockCell.populationContractSha256,
+    roots
+  });
+}
+fixturePopulationReceiptRegistry.sort((left, right) =>
+  (left.cellKey + '::' + left.sourceRootIdentitySha256)
+    .localeCompare(right.cellKey + '::' + right.sourceRootIdentitySha256));
+const fixtureSplitCore = {
+  trainingClusters: [...sourceRootsBySeedId.values()].map(root => root.clusterId).sort(),
+  modelSelectionClusters: [],
+  calibrationClusters: [],
+  finalTestClusters: []
+};
+const fixtureSplitManifest = {
+  ...fixtureSplitCore,
+  sha256: fixtureDigest(fixtureSplitCore)
+};
+const fixturePopulationMatrixSha256 = fixtureDigest(fixtureCells.map(cell => ({
+  populationId: cell.populationId,
+  matchMode: cell.matchMode,
+  populationContractSha256: cell.populationContractSha256
+})).sort((left, right) =>
+  (left.populationId + '::' + left.matchMode)
+    .localeCompare(right.populationId + '::' + right.matchMode)));
+const fixtureSourceRootRegistrySha256 = fixtureDigest(fixtureSourceRegistry);
+const fixturePopulationRootReceiptRegistrySha256 = fixtureDigest(fixturePopulationReceiptRegistry);
+const fixtureManifestCore = {
+  schema: rootSourceModule.ROOT_CLUSTER_MANIFEST_SCHEMA,
+  splitPartitionScope: 'training',
+  source: {
+    simulatorVersion: fixtureSimulatorVersion,
+    rootGeneratorId: fixtureConfig.rootGeneratorId,
+    rootGeneratorVersion: fixtureConfig.rootGeneratorVersion,
+    rootGeneratorConfigSha256: fixtureConfigSha256,
+    seedManifestSha256: fixtureSeedManifestSha256,
+    sourceRootRegistrySha256: fixtureSourceRootRegistrySha256,
+    splitPartitionScope: 'training'
+  },
+  populationMatrixSha256: fixturePopulationMatrixSha256,
+  cells: fixtureCells,
+  splitManifest: fixtureSplitManifest
+};
+const fixtureRootClusterManifest = {
+  ...fixtureManifestCore,
+  sha256: fixtureDigest(fixtureManifestCore)
+};
+const trainingOnlyRootBundle = {
+  trainingSeeds: trainingSeedInventoryForRootTest.seeds.map(row => ({
+    seedId: row.seedId, seed: row.seed
+  })),
+  seedManifestSha256: fixtureSeedManifestSha256,
+  rootClusterManifest: fixtureRootClusterManifest,
+  sourceRootReceiptRegistrySha256: fixtureSourceRootRegistrySha256,
+  populationRootReceiptRegistrySha256: fixturePopulationRootReceiptRegistrySha256
+};
 const trainingRootReceiptFixture = {
   source: {
-    rootClusterManifest: trainingOnlyRootBundle.rootClusterManifest,
-    seedManifestSha256: trainingOnlyRootBundle.seedManifestSha256,
-    sourceRootRegistrySha256: trainingOnlyRootBundle.sourceRootReceiptRegistrySha256,
-    populationRootReceiptRegistrySha256: trainingOnlyRootBundle.populationRootReceiptRegistrySha256
+    rootClusterManifest: fixtureRootClusterManifest,
+    seedManifestSha256: fixtureSeedManifestSha256,
+    sourceRootRegistrySha256: fixtureSourceRootRegistrySha256,
+    populationRootReceiptRegistrySha256: fixturePopulationRootReceiptRegistrySha256
   }
 };
-const validatedTrainingRootInventory = rootSourceModule.validateR557V4TrainingRootReceiptsForTest(
+const rootFixtureResolver = {
+  sourceRootsBySeedId,
+  populationScenariosByCellAndSeedId
+};
+const fixtureRootSource = {
+  ...rootSource,
+  generateSourceRoot(seedId) {
+    const sourceRoot = sourceRootsBySeedId.get(seedId);
+    if (!sourceRoot) throw new Error('fixed source-root fixture missing for ' + seedId);
+    return sourceRoot;
+  },
+  generatePopulationRoot({ seedId, populationContract }) {
+    const contract = populationContract.contract;
+    const key = contract.populationId + '::' + contract.matchMode + '::' + seedId;
+    const scenario = populationScenariosByCellAndSeedId.get(key);
+    if (!scenario) throw new Error('fixed population fixture missing for ' + key);
+    return scenario;
+  }
+};
+const validatedTrainingRootInventory = rootSource.validateR557V4TrainingRootReceiptsForTest(
   trainingRootReceiptFixture,
   lock,
   trainingSeedInventoryForRootTest,
-  new Map(lock.cells.map(cell => [cell.cellKey, cell]))
+  new Map(lock.cells.map(cell => [cell.cellKey, cell])),
+  rootFixtureResolver
 );
 assert.equal(validatedTrainingRootInventory.trainingClusters.length, 20);
 assert.equal(validatedTrainingRootInventory.rootsByCell.size, 6);
