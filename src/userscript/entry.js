@@ -113,7 +113,10 @@
   }
 
   function removeInstallMarkers(installed) {
-    for (const key of INSTALL_MARKER_KEYS) {
+    // This runs during teardown after arbitrary page code has executed.
+    // Avoid page-mutable Array.prototype iteration methods.
+    for (let keyIndex = 0; keyIndex < INSTALL_MARKER_KEYS.length; keyIndex += 1) {
+      const key = INSTALL_MARKER_KEYS[keyIndex];
       try {
         const descriptor = objectGetOwnPropertyDescriptorImpl
           ? objectGetOwnPropertyDescriptorImpl(root, key) : null;
@@ -508,7 +511,9 @@
     }
   } catch (_) {
     if (routeNavigationListener && routeNavigationRemoveEventListener) {
-      for (const eventName of routeNavigationEvents) {
+      // Do not acquire Array.prototype[Symbol.iterator] at teardown time.
+      for (let eventIndex = 0; eventIndex < routeNavigationEvents.length; eventIndex += 1) {
+        const eventName = routeNavigationEvents[eventIndex];
         try {
           reflectApplyImpl(routeNavigationRemoveEventListener, root,
             [eventName, routeNavigationListener]);
