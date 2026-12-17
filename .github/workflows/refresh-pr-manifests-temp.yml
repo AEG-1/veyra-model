@@ -1,0 +1,66 @@
+name: Temporary exact source-manifest generation for PR 1336
+
+on:
+  push:
+    branches:
+      - feat/judgment-seal-applier-death-hypotheses-20261217
+    paths:
+      - .github/workflows/refresh-pr-manifests-temp.yml
+
+permissions:
+  contents: read
+
+jobs:
+  registry-first:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run maintained generator and print registry lines 1-317
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/refresh-source-manifests.js
+          echo "BEGIN_GENERATED_REGISTRY_PART_1"
+          sed -n '1,317p' build/module-registry.json
+          echo "END_GENERATED_REGISTRY_PART_1"
+
+  registry-second:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run maintained generator and print registry lines 318-634
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/refresh-source-manifests.js
+          echo "BEGIN_GENERATED_REGISTRY_PART_2"
+          sed -n '318,634p' build/module-registry.json
+          echo "END_GENERATED_REGISTRY_PART_2"
+
+  source-checksum:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run maintained generator and print source checksum file
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/refresh-source-manifests.js
+          echo "BEGIN_GENERATED_SOURCE_CHECKSUMS"
+          cat SHA256SUMS_SOURCE.txt
+          echo "END_GENERATED_SOURCE_CHECKSUMS"
