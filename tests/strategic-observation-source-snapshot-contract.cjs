@@ -824,15 +824,19 @@ function observeProviderSkills(skills) {
       }
     });
 
+    let snapshotFailure = null;
     try {
-      assert.throws(
-        () => snapshotActorObservablePublicRoster([makeRoster()[0], hostile]),
-        /could not be descriptor-snapshotted/,
-        trapKind + ' trap must not forge or suppress public values'
-      );
+      snapshotActorObservablePublicRoster([makeRoster()[0], hostile]);
+    } catch (error) {
+      snapshotFailure = error;
     } finally {
       restoreReflectionGlobals();
     }
+    assert.ok(
+      snapshotFailure instanceof TypeError
+        && /could not be descriptor-snapshotted/.test(snapshotFailure.message),
+      trapKind + ' trap must not forge or suppress public values'
+    );
 
     assert.deepEqual(
       originalGetOwnPropertyDescriptor(Reflect, 'ownKeys'),
