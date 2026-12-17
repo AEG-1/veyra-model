@@ -1723,6 +1723,11 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   const originalIterator = Array.prototype[Symbol.iterator];
   const originalMapHasInstance = Object.getOwnPropertyDescriptor(Map, Symbol.hasInstance);
   const originalSetHasInstance = Object.getOwnPropertyDescriptor(Set, Symbol.hasInstance);
+  const originalDateHasInstance = Object.getOwnPropertyDescriptor(Date, Symbol.hasInstance);
+  const originalRegExpHasInstance = Object.getOwnPropertyDescriptor(RegExp, Symbol.hasInstance);
+  const originalArrayBufferHasInstance = Object.getOwnPropertyDescriptor(ArrayBuffer, Symbol.hasInstance);
+  const originalDataViewHasInstance = Object.getOwnPropertyDescriptor(DataView, Symbol.hasInstance);
+  const originalArrayBufferIsView = Object.getOwnPropertyDescriptor(ArrayBuffer, 'isView');
   roster[1] = new Proxy(originalTarget, {
     ownKeys(target) {
       ownKeysCalls += 1;
@@ -1734,6 +1739,21 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       });
       Object.defineProperty(Set, Symbol.hasInstance, {
         value: () => false, configurable: true
+      });
+      Object.defineProperty(Date, Symbol.hasInstance, {
+        value: () => false, configurable: true
+      });
+      Object.defineProperty(RegExp, Symbol.hasInstance, {
+        value: () => false, configurable: true
+      });
+      Object.defineProperty(ArrayBuffer, Symbol.hasInstance, {
+        value: () => false, configurable: true
+      });
+      Object.defineProperty(DataView, Symbol.hasInstance, {
+        value: () => false, configurable: true
+      });
+      Object.defineProperty(ArrayBuffer, 'isView', {
+        value: () => false, configurable: true, writable: true
       });
       return Reflect.ownKeys(target);
     }
@@ -1812,6 +1832,54 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       'a Map-prototype impostor without a Map internal slot must not compare equal to a real Map');
     assert.equal(isDeepStrictEqual(Object.create(Set.prototype), new Set()), false,
       'a Set-prototype impostor without a Set internal slot must not compare equal to a real Set');
+
+    assert.equal(isDeepStrictEqual(new Date(123), new Date(123)), true,
+      'Date brand/equality must use its captured internal-slot operation');
+    assert.equal(isDeepStrictEqual(new Date(123), new Date(124)), false,
+      'unequal Dates must not fall through to empty-record equality');
+
+    assert.equal(isDeepStrictEqual(/native/gi, /native/gi), true,
+      'RegExp equality must use captured source and flag accessors');
+    assert.equal(isDeepStrictEqual(/native/g, /native/i), false,
+      'unequal RegExp flags must not be hidden by poisoned @@hasInstance');
+
+    const makeBuffer = (first, second) => {
+      const buffer = new ArrayBuffer(2);
+      const bytes = new Uint8Array(buffer);
+      bytes[0] = first;
+      bytes[1] = second;
+      return buffer;
+    };
+    assert.equal(isDeepStrictEqual(makeBuffer(1, 2), makeBuffer(1, 2)), true,
+      'ArrayBuffer equality must use its captured byteLength brand accessor');
+    assert.equal(isDeepStrictEqual(makeBuffer(1, 2), makeBuffer(1, 3)), false,
+      'unequal ArrayBuffers must not fall through to empty-record equality');
+
+    const makeDataView = (first, second) => {
+      const buffer = new ArrayBuffer(2);
+      const view = new DataView(buffer);
+      view.setUint8(0, first);
+      view.setUint8(1, second);
+      return view;
+    };
+    assert.equal(isDeepStrictEqual(makeDataView(4, 5), makeDataView(4, 5)), true,
+      'DataView equality must use its captured internal-slot getters');
+    assert.equal(isDeepStrictEqual(makeDataView(4, 5), makeDataView(4, 6)), false,
+      'unequal DataViews must not be mistaken for empty records');
+
+    const leftTyped = new Uint16Array(2);
+    leftTyped[0] = 7;
+    leftTyped[1] = 8;
+    const rightTyped = new Uint16Array(2);
+    rightTyped[0] = 7;
+    rightTyped[1] = 8;
+    const unequalTyped = new Uint16Array(2);
+    unequalTyped[0] = 7;
+    unequalTyped[1] = 9;
+    assert.equal(isDeepStrictEqual(leftTyped, rightTyped), true,
+      'typed-array views must keep their indexed element comparison');
+    assert.equal(isDeepStrictEqual(leftTyped, unequalTyped), false,
+      'unequal typed-array views must still be rejected after ArrayBuffer.isView is poisoned');
   } catch (error) {
     failure = error;
   } finally {
@@ -1820,6 +1888,16 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     else delete Map[Symbol.hasInstance];
     if (originalSetHasInstance) Object.defineProperty(Set, Symbol.hasInstance, originalSetHasInstance);
     else delete Set[Symbol.hasInstance];
+    if (originalDateHasInstance) Object.defineProperty(Date, Symbol.hasInstance, originalDateHasInstance);
+    else delete Date[Symbol.hasInstance];
+    if (originalRegExpHasInstance) Object.defineProperty(RegExp, Symbol.hasInstance, originalRegExpHasInstance);
+    else delete RegExp[Symbol.hasInstance];
+    if (originalArrayBufferHasInstance) Object.defineProperty(ArrayBuffer, Symbol.hasInstance, originalArrayBufferHasInstance);
+    else delete ArrayBuffer[Symbol.hasInstance];
+    if (originalDataViewHasInstance) Object.defineProperty(DataView, Symbol.hasInstance, originalDataViewHasInstance);
+    else delete DataView[Symbol.hasInstance];
+    if (originalArrayBufferIsView) Object.defineProperty(ArrayBuffer, 'isView', originalArrayBufferIsView);
+    else delete ArrayBuffer.isView;
     roster[1] = originalTarget;
   }
   assert.ok(ownKeysCalls > 0,
