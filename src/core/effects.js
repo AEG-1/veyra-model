@@ -7355,8 +7355,8 @@ function advanceOwnerTurn(unit) {
     partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd === true,
     partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
     tauntTurnsRemaining: tauntStateAfter.turns,
-    tauntSkipNextOwnerEnd: unit.tauntSkipNextOwnerEnd === true,
-    tauntSource: unit.tauntSource ?? null,
+    tauntSkipNextOwnerEnd: tauntStateAfter.skip,
+    tauntSource: tauntStateAfter.source,
     effects: recipientTimedEffectPlan ? recipientTimedEffectPlan.nextEffects.length : 0 };
 }
 function applyTimedModifier(unit, key, multiplier, turns, source = 'unknown', applierId = null) {
