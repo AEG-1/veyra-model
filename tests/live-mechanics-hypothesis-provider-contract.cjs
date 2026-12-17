@@ -1730,7 +1730,7 @@ const judgmentSealCompetingStatusEvidence = {
   effectObservations: [{
     ...poisonObservation,
     logId: 43,
-    actor: { key: 'ally:1', side: 'ally' },
+    actor: { key: 'ally:2', side: 'ally' },
     target: { key: 'enemy:1', side: 'enemy' },
     effect: 'Judgment Seal'
   }]
