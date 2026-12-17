@@ -50,26 +50,38 @@ const HOST_PROMISE_THEN = Promise.prototype.then;
 // Read ambient APIs only through own data descriptors. An accessor installed
 // on the page global before userscript bootstrap is untrusted code; reject it
 // as an unavailable API without executing its getter.
-function captureHostGlobalData(key) {
-  try {
-    const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(globalThis, key);
-    return descriptor && HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, descriptor, ['value'])
-      ? descriptor.value : undefined;
-  } catch (_reflectionError) {
-    return undefined;
+function captureHostDataField(target, key) {
+  let current = target;
+  // Browser APIs may be inherited from WindowOrWorkerGlobalScope. Bound the
+  // descriptor walk and reject an accessor at the first matching key.
+  for (let depth = 0; current !== null && depth < 64; depth += 1) {
+    let descriptor;
+    try { descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, key); }
+    catch (_reflectionError) { return undefined; }
+    if (descriptor) {
+      return HOST_REFLECT_APPLY(HOST_OBJECT_HAS_OWN, descriptor, ['value'])
+        ? descriptor.value : undefined;
+    }
+    try { current = HOST_OBJECT_GET_PROTOTYPE_OF(current); }
+    catch (_reflectionError) { return undefined; }
   }
+  return undefined;
+}
+function captureHostGlobalData(key) {
+  return captureHostDataField(globalThis, key);
 }
 const HOST_URL = captureHostGlobalData('URL');
 const HOST_URL_SEARCH_PARAMS = captureHostGlobalData('URLSearchParams');
-const HOST_FETCH = globalThis.fetch;
-const HOST_LOCATION = globalThis.location;
-const HOST_ABORT_CONTROLLER = globalThis.AbortController;
-const HOST_SET_TIMEOUT = globalThis.setTimeout;
-const HOST_CLEAR_TIMEOUT = globalThis.clearTimeout;
-const HOST_PERFORMANCE = globalThis.performance;
-const HOST_PERFORMANCE_NOW = HOST_PERFORMANCE?.now;
-const HOST_URL_SEARCH_PARAMS_GET_ALL = HOST_URL_SEARCH_PARAMS?.prototype?.getAll;
-const HOST_URL_SEARCH_PARAMS_FOR_EACH = HOST_URL_SEARCH_PARAMS?.prototype?.forEach;
+const HOST_FETCH = captureHostGlobalData('fetch');
+const HOST_LOCATION = captureHostGlobalData('location');
+const HOST_ABORT_CONTROLLER = captureHostGlobalData('AbortController');
+const HOST_SET_TIMEOUT = captureHostGlobalData('setTimeout');
+const HOST_CLEAR_TIMEOUT = captureHostGlobalData('clearTimeout');
+const HOST_PERFORMANCE = captureHostGlobalData('performance');
+const HOST_PERFORMANCE_NOW = captureHostDataField(HOST_PERFORMANCE, 'now');
+const HOST_URL_SEARCH_PARAMS_PROTOTYPE = captureHostDataField(HOST_URL_SEARCH_PARAMS, 'prototype');
+const HOST_URL_SEARCH_PARAMS_GET_ALL = captureHostDataField(HOST_URL_SEARCH_PARAMS_PROTOTYPE, 'getAll');
+const HOST_URL_SEARCH_PARAMS_FOR_EACH = captureHostDataField(HOST_URL_SEARCH_PARAMS_PROTOTYPE, 'forEach');
 const HOST_URL_GETTERS = (() => {
   const result = HOST_OBJECT_CREATE(null);
   const fields = ['href', 'protocol', 'username', 'password', 'hash', 'pathname', 'origin', 'searchParams', 'search'];
