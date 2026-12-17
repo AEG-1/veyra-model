@@ -25,7 +25,8 @@ const roster = [
   makeUnit('ally-3', 'ally', [{
     protectorId: 'ally-4',
     actionsRemaining: 1,
-    sacredOathExtended: false
+    sacredOathExtended: false,
+    source: null
   }]),
   makeUnit('ally-4', 'ally'),
   makeUnit('enemy-1', 'enemy')
@@ -148,6 +149,40 @@ for (const item of originals) {
       && error.field === 'slotVacant'
       && error.reason === 'missing_own_data',
   'a Proxy-reported null prototype must not hide inherited slotVacant=true');
+}
+
+// Sparse recipient identity slots and inherited link sources are missing
+// evidence, never empty strings/absent metadata inferred through a Proxy proto.
+{
+  const sparseIds = new Array(1);
+  assert.throws(() => aegisRecipientSetKey(sparseIds), error =>
+    error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.field === 'recipientIds'
+      && error.reason === 'missing_own_data',
+  'recipient-key construction rejects sparse own-index evidence');
+}
+
+{
+  const inheritedSource = Object.assign(Object.create({ source: 'Aegis Intervention' }), {
+    protectorId: 'ally-4',
+    actionsRemaining: 1,
+    sacredOathExtended: false
+  });
+  let getPrototypeOfCalls = 0;
+  const sourceProxy = new Proxy(inheritedSource, {
+    getPrototypeOf() {
+      getPrototypeOfCalls += 1;
+      return null;
+    }
+  });
+  const target = makeUnit('ally-hidden-link-source', 'ally', [sourceProxy]);
+  assert.throws(() => listAegisRecipientSets([actor, target], actor), error =>
+    error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.field === 'source'
+      && error.reason === 'untrusted_missing_own_data',
+  'an untrusted link Proxy cannot make an inherited source field appear absent');
+  assert.equal(getPrototypeOfCalls, 0,
+    'untrusted link-source absence is rejected before prototype inspection');
 }
 
 // Canonical ordering must match code-unit Array#sort behavior, not the
