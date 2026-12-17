@@ -442,6 +442,7 @@ function semanticCandidateBindingReceipt(receipt) {
     schema: receipt.schema,
     evaluationSchema: receipt.evaluationSchema,
     decisionPointSha256: receipt.decisionPointSha256,
+    worldInventorySha256: receipt.worldInventorySha256,
     candidateSetBinding: receipt.candidateSetBinding,
     cells: receipt.cells.map(cell => ({
       worldId: cell.worldId,
@@ -571,6 +572,18 @@ assert.ok(
 );
 
 for (const mechanicsWorld of result.worldPolicyEvaluations) {
+  assert.deepEqual(mechanicsWorld.matrix.worldInventoryCoverage, {
+    complete: false,
+    scope: 'declared_subset_only',
+    completenessEvidenceRef: null,
+    completenessEvidenceSha256: null
+  }, 'a complete declared cell grid must not erase the incomplete actor-state world inventory');
+  assert.deepEqual(mechanicsWorld.coverageScope, {
+    actorStateWorldInventory: 'declared_subset_only',
+    worldPolicyCellGrid: 'complete_declared_grid',
+    continuationReceipts: 'complete_for_declared_grid'
+  });
+  assert.deepEqual(mechanicsWorld.worldInventoryCoverage, mechanicsWorld.matrix.worldInventoryCoverage);
   assert.equal(mechanicsWorld.matrix.gridComplete, true);
   assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.stateWorldCount, 2);
   assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.worldIdCount, 2);
@@ -594,6 +607,9 @@ for (const mechanicsWorld of result.worldPolicyEvaluations) {
       && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt))));
   assert.equal(mechanicsWorld.candidateSetBindingReceipt.schema,
     Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
+  assert.equal(mechanicsWorld.candidateSetBindingReceipt.worldInventorySha256,
+    Runner.hashJson({ complete: false }),
+    'the strategic consumer must retain the producer receipt binding for its declared-subset inventory');
 }
 
 const candidateIdentityParts = row => JSON.parse(row.executionKey);
@@ -639,6 +655,11 @@ const aliasedWorldResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAn
   baselineLegalActions,
   rolloutContextProvider(args) {
     const context = rolloutContextProvider(args);
+    context.worldInventory = {
+      complete: true,
+      completenessEvidenceRef: 'fixture://r824/complete-actor-state-world-inventory',
+      completenessEvidenceSha256: DIGEST('c')
+    };
     context.worlds[1].scenario.initialState =
       structuredClone(context.worlds[0].scenario.initialState);
     return context;
@@ -647,6 +668,14 @@ const aliasedWorldResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAn
 assert.equal(aliasedWorldResult.ranking.candidateSetCoverage.complete, true,
   'candidate-set enumeration remains complete for the explicitly enumerated conditional subset');
 for (const mechanicsWorld of aliasedWorldResult.worldPolicyEvaluations) {
+  assert.deepEqual(mechanicsWorld.matrix.worldInventoryCoverage, {
+    complete: true,
+    scope: 'declared_complete_inventory',
+    completenessEvidenceRef: 'fixture://r824/complete-actor-state-world-inventory',
+    completenessEvidenceSha256: DIGEST('c')
+  });
+  assert.equal(mechanicsWorld.coverageScope.actorStateWorldInventory,
+    'declared_complete_inventory');
   assert.equal(mechanicsWorld.matrix.gridComplete, true);
   assert.equal(mechanicsWorld.matrix.receiptGridComplete, true);
   assert.equal(mechanicsWorld.matrix.worldPolicyDiversity.worldIdCount, 2);
