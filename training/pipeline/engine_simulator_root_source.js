@@ -75,6 +75,7 @@ const ROOT_GENERATOR_CONFIG_V4 = Object.freeze({
 const ROOT_GENERATOR_CONFIG_V4_SHA256 = Learning.digest(ROOT_GENERATOR_CONFIG_V4);
 const R557_V4_TRAINING_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1';
 const R557_V4_MODEL_SELECTION_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1';
+const R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.calibration.v1';
 const R557_V4_PRESELECTION_GATE_SCHEMA = 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1';
 const ROOT_GENERATOR_CONFIGS = Object.freeze({
   [ROOT_GENERATOR_VERSION_V1]: ROOT_GENERATOR_CONFIG,
@@ -414,6 +415,106 @@ function getModelSelectionSeedInventory(
     seeds: selection
   });
 }
+
+function validateR557V4SelectionReceiptForCalibration(selectionReceipt) {
+  const receiptCore = isRecord(selectionReceipt) ? { ...selectionReceipt } : null;
+  if (receiptCore) delete receiptCore.receiptSha256;
+  const manifest = selectionReceipt?.rootClusterManifest;
+  const manifestCore = isRecord(manifest) ? { ...manifest } : null;
+  if (manifestCore) delete manifestCore.sha256;
+  const split = manifest?.splitManifest;
+  const splitCore = isRecord(split) ? {
+    trainingClusters: split.trainingClusters,
+    modelSelectionClusters: split.modelSelectionClusters,
+    calibrationClusters: split.calibrationClusters,
+    finalTestClusters: split.finalTestClusters
+  } : null;
+  const config = ROOT_GENERATOR_CONFIG_V4;
+  const manifestSha256 = getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4);
+  const source = manifest?.source;
+  const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
+  const validCommit = value => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value);
+  const validSelectionClusters = Array.isArray(splitCore?.modelSelectionClusters)
+    && splitCore.modelSelectionClusters.length === config.splitAllocation.model_selection
+    && splitCore.modelSelectionClusters.every(value => typeof value === 'string' && value.trim())
+    && new Set(splitCore.modelSelectionClusters).size === config.splitAllocation.model_selection;
+  if (!isRecord(selectionReceipt)
+      || selectionReceipt.schema !== 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1'
+      || !validDigest(selectionReceipt.receiptSha256)
+      || !receiptCore || Learning.digest(receiptCore) !== selectionReceipt.receiptSha256.toLowerCase()
+      || !validDigest(selectionReceipt.planSha256)
+      || !validDigest(selectionReceipt.trainingReceiptSha256)
+      || !validDigest(selectionReceipt.trainingLockSha256)
+      || !validDigest(selectionReceipt.trainingLockIdentitySha256)
+      || !validDigest(selectionReceipt.candidateManifestSha256)
+      || !validCommit(selectionReceipt.trainingSourceCommit)
+      || !validCommit(selectionReceipt.selectionRunnerCommit)
+      || selectionReceipt.modelSelectionSeedCount !== config.splitAllocation.model_selection
+      || selectionReceipt.modelSelectionPartitionAccessed !== true
+      || selectionReceipt.calibrationPartitionAccessed !== false
+      || selectionReceipt.finalTestPartitionAccessed !== false
+      || selectionReceipt.qualificationEligible !== false
+      || selectionReceipt.actionSelectionQualified !== false
+      || selectionReceipt.actionSubmissionEnabled !== false
+      || !isRecord(manifest) || manifest.schema !== ROOT_CLUSTER_MANIFEST_SCHEMA
+      || manifest.splitPartitionScope !== 'model_selection'
+      || !isRecord(source) || source.splitPartitionScope !== 'model_selection'
+      || source.rootGeneratorId !== config.rootGeneratorId
+      || source.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || source.rootGeneratorConfigSha256 !== getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION_V4)
+      || source.seedManifestSha256 !== manifestSha256
+      || source.simulatorVersion !== config.simulatorVersion
+      || !validDigest(source.sourceRootRegistrySha256)
+      || !validDigest(manifest.populationMatrixSha256)
+      || !isRecord(split) || !Array.isArray(splitCore.trainingClusters)
+      || splitCore.trainingClusters.length !== 0
+      || !validSelectionClusters
+      || !Array.isArray(splitCore.calibrationClusters) || splitCore.calibrationClusters.length !== 0
+      || !Array.isArray(splitCore.finalTestClusters) || splitCore.finalTestClusters.length !== 0
+      || !validDigest(split.sha256)
+      || Learning.digest(splitCore) !== split.sha256.toLowerCase()
+      || !validDigest(manifest.sha256)
+      || Learning.digest(manifestCore) !== manifest.sha256.toLowerCase()) {
+    fail('R557.4 calibration inventory requires a digest-valid, selection-only R494 receipt with final-test access still false',
+      'R557_CALIBRATION_SEED_INVENTORY_GATE_INVALID');
+  }
+  return selectionReceipt;
+}
+function getCalibrationSeedInventory(
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4,
+  selectionReceipt
+) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version !== ROOT_GENERATOR_VERSION_V4) {
+    fail('the calibration-only inventory API is reserved for the R557.4 split protocol',
+      'R557_CALIBRATION_SEED_INVENTORY_VERSION_MISMATCH');
+  }
+  validateR557V4SelectionReceiptForCalibration(selectionReceipt);
+  const pinned = SEED_MANIFESTS[version];
+  const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
+  if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
+    fail('R557.4 pinned seed source has an unexpected total cardinality',
+      'R557_SEED_MANIFEST_INVALID');
+  }
+  const calibrationOffset = allocation.training + allocation.model_selection;
+  const seeds = validateV4SeedRows(
+    pinned.seeds.slice(calibrationOffset, calibrationOffset + allocation.calibration),
+    'calibration', 'R557.4 calibration-only seed inventory', allocation.calibration
+  );
+  return freeze({
+    schema: R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,
+    rootGeneratorId: pinned.rootGeneratorId,
+    rootGeneratorVersion: pinned.rootGeneratorVersion,
+    simulatorVersion: pinned.simulatorVersion,
+    seedProtocol: pinned.seedProtocol,
+    splitProtocol: pinned.splitProtocol,
+    splitPartitionScope: 'calibration',
+    seedManifestSha256: getSeedManifestSha256(version),
+    selectionReceiptSha256: selectionReceipt.receiptSha256,
+    seeds
+  });
+}
+
 function seedEntryForId(seedId,rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
   const id = nonempty(seedId,'seedId');
   const row = getSeedManifest(rootGeneratorVersion).seeds.find(item=>item.seedId===id);
@@ -780,7 +881,8 @@ module.exports=Object.freeze({
   ROOT_GENERATOR_CONFIG_V4,ROOT_GENERATOR_CONFIG_V4_SHA256,
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
-  getTrainingSeedInventory,getModelSelectionSeedInventory,
+  getTrainingSeedInventory,getModelSelectionSeedInventory,getCalibrationSeedInventory,
+  R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   createDeterministicNoLuckBranchesR557,
   buildRootClusterManifest,createWprCellRunReceipt,validateWprCellRunReceipt
