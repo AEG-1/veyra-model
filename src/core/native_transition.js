@@ -1282,6 +1282,133 @@ function snapshotNativeTokenTransition(transition) {
   return snapshot;
 }
 
+const NATIVE_ACTION_SNAPSHOT_MAX_DEPTH = 16;
+const NATIVE_ACTION_SNAPSHOT_MAX_NODES = 2048;
+const NATIVE_ACTION_SNAPSHOT_MAX_MEMBERS = 128;
+const NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH = 256;
+
+/**
+ * Detach caller-owned nested action records using descriptors only. The Native
+ * bridge subsequently structured-clones this private graph; leaving even one
+ * nested object by reference would let structuredClone invoke its getters.
+ * Only JSON-shaped records and arrays are accepted at this boundary. Skill,
+ * modifier and proc metadata are ordinary data records, not class instances.
+ */
+function snapshotNativeActionValue(value, field, context = null, depth = 0) {
+  const type = typeof value;
+  if (value === null || type === 'undefined' || type === 'string'
+      || type === 'number' || type === 'boolean' || type === 'bigint') {
+    return value;
+  }
+  if (type !== 'object') nativeActionInputFailure(field, 'unsupported_value_type');
+  if (depth > NATIVE_ACTION_SNAPSHOT_MAX_DEPTH) {
+    nativeActionInputFailure(field, 'nested_depth_exceeded');
+  }
+
+  const state = context || { active: new WeakSet(), nodes: 0 };
+  state.nodes += 1;
+  if (state.nodes > NATIVE_ACTION_SNAPSHOT_MAX_NODES) {
+    nativeActionInputFailure(field, 'nested_graph_too_large');
+  }
+  if (state.active.has(value)) nativeActionInputFailure(field, 'cyclic_record');
+
+  let array;
+  let prototype;
+  try {
+    array = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+  } catch (error) {
+    nativeActionInputFailure(field, 'prototype_reflection_failed', error);
+  }
+
+  // Accept ordinary records across realms (their Object.prototype has a null
+  // prototype), but do not silently serialize class instances or host objects.
+  if (!array && prototype !== null) {
+    let ordinaryPrototype = false;
+    try {
+      ordinaryPrototype = prototype && Object.getPrototypeOf(prototype) === null;
+    } catch (error) {
+      nativeActionInputFailure(field, 'prototype_reflection_failed', error);
+    }
+    if (!ordinaryPrototype) nativeActionInputFailure(field, 'unsupported_record_type');
+  }
+
+  let ownKeys;
+  try {
+    ownKeys = Reflect.ownKeys(value);
+  } catch (error) {
+    nativeActionInputFailure(field, 'own_keys_reflection_failed', error);
+  }
+  if (ownKeys.length > NATIVE_ACTION_SNAPSHOT_MAX_MEMBERS + (array ? 1 : 0)) {
+    nativeActionInputFailure(field, 'too_many_members');
+  }
+
+  let output;
+  let arrayLength = null;
+  if (array) {
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    } catch (error) {
+      nativeActionInputFailure(field, 'descriptor_reflection_failed', error);
+    }
+    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+        || lengthDescriptor.value > NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH) {
+      nativeActionInputFailure(field, 'array_length_invalid');
+    }
+    arrayLength = lengthDescriptor.value;
+    output = new Array(arrayLength);
+  } else {
+    output = Object.create(null);
+  }
+
+  state.active.add(value);
+  try {
+    for (const key of ownKeys) {
+      if (array && key === 'length') continue;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key);
+      } catch (error) {
+        nativeActionInputFailure(field, 'descriptor_reflection_failed', error);
+      }
+      if (!descriptor) nativeActionInputFailure(field, 'descriptor_missing');
+
+      if (typeof key !== 'string') {
+        if (descriptor.enumerable) nativeActionInputFailure(field, 'symbol_member');
+        continue;
+      }
+
+      if (array) {
+        const index = /^(0|[1-9][0-9]*)$/.test(key) ? Number(key) : -1;
+        if (!Number.isSafeInteger(index) || index < 0 || index >= arrayLength) {
+          if (descriptor.enumerable) nativeActionInputFailure(field + '.' + key, 'array_extra_member');
+          continue;
+        }
+        // Structured clone reads array indices even when they are non-enumerable.
+        // Capture every own index and reject accessors before the clone can [[Get]] it.
+      } else if (!descriptor.enumerable) {
+        continue;
+      }
+
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        nativeActionInputFailure(field + '.' + key, 'accessor');
+      }
+      const nested = snapshotNativeActionValue(descriptor.value, field + '.' + key, state, depth + 1);
+      Object.defineProperty(output, key, {
+        value: nested,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+  } finally {
+    state.active.delete(value);
+  }
+  return output;
+}
+
 function snapshotNativeActionData(action) {
   if (!action || typeof action !== 'object' || Array.isArray(action)) {
     nativeActionInputFailure('action', 'not_record');
@@ -1339,7 +1466,9 @@ function snapshotNativeActionData(action) {
       nativeActionInputFailure('action.' + key, 'accessor');
     }
     Object.defineProperty(snapshot, key, {
-      value: key === 'resourceTransition' ? resourceTransition : descriptor.value,
+      value: key === 'resourceTransition'
+        ? resourceTransition
+        : snapshotNativeActionValue(descriptor.value, 'action.' + key),
       writable: true,
       enumerable: true,
       configurable: true
