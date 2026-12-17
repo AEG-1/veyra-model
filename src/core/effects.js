@@ -1203,7 +1203,17 @@ function poisonStatusFailure(code, message, { field, reason } = {}) {
 // Engine does own a duration counter, the boolean is a compatibility
 // projection of that counter and must move with it.
 function inspectPoisonStatus(unit) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  let isArray = false;
+  if (unit && typeof unit === 'object') {
+    try {
+      isArray = Array.isArray(unit);
+    } catch (_reflectionError) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        'Poison status type inspection failed',
+        { field: 'unit', reason: 'reflection_failure' });
+    }
+  }
+  if (!unit || typeof unit !== 'object' || isArray) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison status requires a combatant object');
   }
