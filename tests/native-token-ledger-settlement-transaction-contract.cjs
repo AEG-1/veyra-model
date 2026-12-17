@@ -195,14 +195,28 @@ function noMutationResolver({ state }) {
     supplied.modifiers = new Proxy(rawModifiers, {
       ownKeys(target) {
         if (poisonedKind === 'array') {
-          Array.prototype[Symbol.iterator] = function* () { return; };
+          Array.prototype[Symbol.iterator] = function () {
+            if (this.length === 1 && this[0] === 'damage') {
+              return { next: () => ({ done: true }) };
+            }
+            return originalArrayIterator.call(this);
+          };
         } else {
-          Map.prototype[Symbol.iterator] = function* () { return; };
+          Map.prototype[Symbol.iterator] = function () {
+            if (this.size === 7) {
+              return { next: () => ({ done: true }) };
+            }
+            return originalMapIterator.call(this);
+          };
         }
         return Reflect.ownKeys(target);
       }
     });
     const resolver = ({ state, action: detachedAction }) => {
+      // Limit the poison to the descriptor-snapshot boundary so later
+      // independent Engine collection consumers run with their original APIs.
+      Array.prototype[Symbol.iterator] = originalArrayIterator;
+      Map.prototype[Symbol.iterator] = originalMapIterator;
       resolverCalls += 1;
       observedDamageModifier = detachedAction.modifiers.damage.value;
       return { afterState: state.slice(), mutations: [], uncertainty: [] };

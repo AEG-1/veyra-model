@@ -1386,7 +1386,8 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
       nativeActionInputFailure(field, 'array_length_invalid');
     }
     arrayLength = lengthDescriptor.value;
-    output = new Array(arrayLength);
+    output = [];
+    output.length = arrayLength;
   } else {
     output = Object.create(null);
   }
@@ -1468,7 +1469,7 @@ function snapshotNativeActionData(action) {
   // Retain the caller's key order in an indexed descriptor table. Do not
   // iterate a Map or a caller-produced key array after any nested Proxy trap
   // has had an opportunity to replace shared collection iterators.
-  const descriptorRecords = new Array(ownKeys.length);
+  const descriptorRecords = [];
   let tokenDescriptor = null;
   let resourceDescriptor = null;
   for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
