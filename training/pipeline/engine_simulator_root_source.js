@@ -1247,12 +1247,48 @@ function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, l
         fail('R557.4 population-root initial actor is not the projection of its source-root actor: ' + key,
           'R557_PRESELECTION_AUTHORIZATION_ROOT_ACTOR_INVALID');
       }
-      if (rootsByCluster.has(clusterId)) {
-        fail('R557.4 training cell duplicates an independent source-root cluster: ' + key,
-          'R557_PRESELECTION_AUTHORIZATION_ROOT_CLUSTER_DUPLICATE');
-      }
 
-      let fixtureScenario = null;
+      // The training receipt must carry the exact projected state and scenario
+      // identity needed by the later pair ledger. The selection workflow may
+      // validate these attested values, but it must never regenerate the root.
+      const teamSize = contract.matchMode === '1v1' ? 1 : 5;
+      const expectedInitiativeOrder = [];
+      for (const side of actorSide === 'ally' ? ['ally', 'enemy'] : ['enemy', 'ally']) {
+        const counts = contract.controllerCounts[side];
+        for (let position = 1; position <= teamSize; position += 1) {
+          const controller = position <= counts.engine ? 'engine'
+            : position <= counts.engine + counts.gameAi ? 'game_ai'
+              : position <= counts.engine + counts.gameAi + counts.player ? 'player' : null;
+          if (!controller) {
+            fail('R557.4 population initiative order has an uncovered controller slot: ' + key,
+              'R557_PRESELECTION_AUTHORIZATION_ROOT_ACTOR_INVALID');
+          }
+          expectedInitiativeOrder.push(
+            side + ':' + contract.populationId + ':' + controller + ':' + position
+          );
+        }
+      }
+      const initialStateSnapshot = rawRoot.initialStateSnapshot;
+      const snapshotIds = Array.isArray(initialStateSnapshot)
+        ? initialStateSnapshot.map(unit => unit && typeof unit.id === 'string' ? unit.id : null).sort()
+        : [];
+      const expectedSnapshotIds = expectedInitiativeOrder.slice().sort();
+      const expectedScenarioId = 'r557:' + seed.seedId + ':' + contract.populationId + ':' + contract.matchMode;
+      if (rawRoot.scenarioId !== expectedScenarioId
+          || rawRoot.initialActorId !== expectedPopulationActorId
+          || rawRoot.randomSeed !== seed.seed
+          || !Array.isArray(rawRoot.initiativeOrder)
+          || !same(rawRoot.initiativeOrder, expectedInitiativeOrder)
+          || rawRoot.initiativeOrderSha256 !== digest(expectedInitiativeOrder)
+          || !Array.isArray(initialStateSnapshot)
+          || initialStateSnapshot.length !== teamSize * 2
+          || !same(snapshotIds, expectedSnapshotIds)
+          || digest(initialStateSnapshot) !== populationReceipt.initialStateSha256
+          || rawRoot.syntheticOnly !== true
+          || rawRoot.sourceEvidenceSha256 !== null) {
+        fail('R557.4 training root manifest must preserve the attested synthetic population snapshot and scenario identity: ' + key,
+          'R557_PRESELECTION_AUTHORIZATION_ROOT_SNAPSHOT_INVALID');
+      }
       if (fixtureResolver !== null) {
         if (!(fixtureResolver.sourceRootsBySeedId instanceof Map)
             || !(fixtureResolver.populationScenariosByCellAndSeedId instanceof Map)) {
@@ -1260,15 +1296,24 @@ function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, l
             'R557_PRESELECTION_AUTHORIZATION_TEST_FIXTURE_INVALID');
         }
         const fixtureSourceRoot = fixtureResolver.sourceRootsBySeedId.get(seed.seedId);
-        fixtureScenario = fixtureResolver.populationScenariosByCellAndSeedId.get(key + '::' + seed.seedId);
+        const fixtureScenario = fixtureResolver.populationScenariosByCellAndSeedId.get(key + '::' + seed.seedId);
         if (!fixtureSourceRoot || !fixtureScenario
             || !same(fixtureSourceRoot.sourceRootReceipt, sourceReceipt)
             || !same(fixtureScenario.populationRootReceipt, populationReceipt)
-            || fixtureScenario.initialStateSha256 !== populationReceipt.initialStateSha256) {
+            || !same(fixtureScenario.initialState, initialStateSnapshot)
+            || fixtureScenario.scenarioId !== expectedScenarioId
+            || fixtureScenario.initialActorId !== expectedPopulationActorId
+            || fixtureScenario.randomSeed !== seed.seed
+            || !same(fixtureScenario.initiativeOrder, expectedInitiativeOrder)) {
           fail('R557.4 fixed test fixture does not match its receipt graph: ' + key,
             'R557_PRESELECTION_AUTHORIZATION_TEST_FIXTURE_MISMATCH');
         }
       }
+      if (rootsByCluster.has(clusterId)) {
+        fail('R557.4 training cell duplicates an independent source-root cluster: ' + key,
+          'R557_PRESELECTION_AUTHORIZATION_ROOT_CLUSTER_DUPLICATE');
+      }
+
       rootsByCluster.set(clusterId, {
         clusterId,
         sourceRootIdentitySha256,
@@ -1277,14 +1322,12 @@ function validateR557V4TrainingRootReceipts(training, lock, trainingInventory, l
         populationRootReceiptSha256: populationReceipt.sha256,
         populationRootReceipt: populationReceipt,
         initialStateSha256: populationReceipt.initialStateSha256,
-        initialStateSnapshot: fixtureScenario ? fixtureScenario.initialState : null,
-        scenarioId: fixtureScenario ? fixtureScenario.scenarioId
-          : 'r557:' + seed.seedId + ':' + contract.populationId + ':' + contract.matchMode,
-        initialActorId: populationReceipt.initialActorId,
-        initiativeOrder: fixtureScenario ? fixtureScenario.initiativeOrder : null,
+        initialStateSnapshot,
+        scenarioId: expectedScenarioId,
+        initialActorId: expectedPopulationActorId,
+        initiativeOrder: expectedInitiativeOrder,
         randomSeed: seed.seed,
-        syntheticOnly: contract.sourceKind === 'engine_simulator'
-          && contract.labelSource === 'engine_terminal_outcome'
+        syntheticOnly: true
       });
       populationRootReceiptRegistry.push({
         cellKey: key,
