@@ -1058,10 +1058,23 @@ function normalizeWorldInventoryCoverage(value) {
     fail('STRATEGIC_R824_WORLD_INVENTORY_INVALID',
       'evaluation.worldInventory.complete must be an explicit Boolean');
   }
-  const expectedKeys = inventory.complete
-    ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256']
-    : ['complete'];
-  if (Object.keys(inventory).sort().join('|') !== expectedKeys.sort().join('|')) {
+  const keys = R824_CAPTURED_REFLECT_OWN_KEYS(inventory);
+  let hasComplete = false;
+  let hasCompletenessEvidenceRef = false;
+  let hasCompletenessEvidenceSha256 = false;
+  let unsupportedKey = false;
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (key === 'complete') hasComplete = true;
+    else if (key === 'completenessEvidenceRef') hasCompletenessEvidenceRef = true;
+    else if (key === 'completenessEvidenceSha256') hasCompletenessEvidenceSha256 = true;
+    else unsupportedKey = true;
+  }
+  const exactKeys = !unsupportedKey && hasComplete
+    && (inventory.complete
+      ? keys.length === 3 && hasCompletenessEvidenceRef && hasCompletenessEvidenceSha256
+      : keys.length === 1 && !hasCompletenessEvidenceRef && !hasCompletenessEvidenceSha256);
+  if (!exactKeys) {
     fail('STRATEGIC_R824_WORLD_INVENTORY_INVALID',
       'evaluation.worldInventory must retain exactly the fields for its declared completeness state');
   }
