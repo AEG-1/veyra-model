@@ -64,6 +64,38 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   round: Math.round
 });
 
+// If hostile ownKeys reflection prevents enumerating a combatant, read only this
+// bounded set of fields that the maintained policy/Engine may consume. Each
+// value is still obtained via its own property descriptor; accessors are never
+// invoked. Fields outside this set remain explicitly unknown on the snapshot.
+const MATERIAL_STATE_RECORD_ENUMERATION_FAILURE = Symbol('material_state_record_enumeration_failure');
+const MATERIAL_STATE_COMBATANT_SNAPSHOT_FIELDS = Object.freeze([
+  'id', 'side', 'position', 'slot', 'slotVacant', 'class', 'role',
+  'advanced_class_name', 'advancedClassName', 'advanced_resource',
+  'advanced_resource_max', 'advanced_resource_name', 'advancedResource',
+  'advancedResourceMax', 'resource_max', 'maxHP', 'hp', 'alive', 'shield',
+  'resource', 'resourceMax', 'tokens', 'tokensMax', 'tokens_max',
+  'attack', 'attackCore', 'attackEquipment', 'petAttackContribution', 'petAttackRaw',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw',
+  'critChance', 'critMultiplier', 'retaliationCritChance', 'retaliationCritMultiplier',
+  'evadeChance', 'accuracy', 'damageDealt', 'damage_dealt', 'dealt',
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns', 'burnTurns',
+  'dotOwnerStartTicksApplied', 'burnDamagePenaltyActive', 'burnActionPending',
+  'stunTurns', 'frostfireEffects', 'tauntTurnsRemaining',
+  'tauntSkipNextOwnerEnd', 'tauntSource', 'witchMarks', 'witchHuntEnabled',
+  'chaosMarks', 'chaosRecoveryTurns', 'chaosRecoveryRate', 'chaosRecoveryChains',
+  'reviveShieldAmount', 'reviveShieldTurns', 'targetMarks', 'debuffCount',
+  'debuffs', 'effects', 'buffs', 'hasBuff', 'cooldowns', 'skills', 'equippedSkills',
+  'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+  'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle',
+  'aegisProtections', 'oathShieldCooldown', 'miracleThreadUsed',
+  'miracleThreadHealCut', 'partyArmorPenBuff', 'partyArmorPenTurns',
+  'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId',
+  'exchangeDamageMultiplier', 'damageTakenMultiplier', 'combatOutgoingMultiplier',
+  'blackSkyRainQueue', 'meteorQueue'
+]);
+
 const MATERIAL_STATE_FIELD_FAILURES = new MATERIAL_STATE_INTRINSICS.weakMapConstructor();
 
 function recordMaterialSnapshotFieldFailure(record, field, state) {
@@ -87,7 +119,14 @@ function readMaterialSnapshotFieldFailure(record, field) {
   );
   if (!failures) return null;
   const descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(failures, field);
-  return descriptor && materialHasOwn(descriptor, 'value') ? descriptor.value : null;
+  if (descriptor && materialHasOwn(descriptor, 'value')) return descriptor.value;
+  // An ownKeys failure means only the fixed allowlist above was inspected.
+  // Do not silently relabel every other field as absent on that partial row.
+  const enumerationFailure = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(
+    failures, MATERIAL_STATE_RECORD_ENUMERATION_FAILURE
+  );
+  return enumerationFailure && materialHasOwn(enumerationFailure, 'value')
+    ? enumerationFailure.value : null;
 }
 
 function materialHasOwn(record, field) {
@@ -387,19 +426,21 @@ function snapshotMaterialCombatant(unit, index) {
   if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
     throw new TypeError('state.combatants[' + index + '] must be a combatant record');
   }
+
+  // Engine resolvers and structuredClone must never receive a caller Proxy.
+  // If enumeration is hostile, switch to bounded descriptor reads and record
+  // that the resulting detached row is only a partial view.
+  const snapshot = {};
   let keys;
   try {
     keys = MATERIAL_STATE_INTRINSICS.ownKeys(unit);
   } catch (_reflectionError) {
-    failMaterialInput('combatants[' + index + ']', 'reflection_failure',
-      'STRATEGY_MATERIAL_STATE_INVALID',
-      'state.combatants[' + index + '] own keys could not be read');
+    keys = MATERIAL_STATE_COMBATANT_SNAPSHOT_FIELDS;
+    recordMaterialSnapshotFieldFailure(
+      snapshot, MATERIAL_STATE_RECORD_ENUMERATION_FAILURE, 'reflection_failure'
+    );
   }
 
-  // Engine resolvers and structuredClone must never receive a caller Proxy.
-  // Copy every own data field to a plain record using captured reflection;
-  // reject accessors rather than silently losing hidden runtime inputs.
-  const snapshot = {};
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
     const key = keys[keyIndex];
     let descriptor;
@@ -428,7 +469,6 @@ function snapshotMaterialCombatant(unit, index) {
   }
   return snapshot;
 }
-
 function snapshotRosterReferences(roster) {
   let isArray;
   let lengthDescriptor;

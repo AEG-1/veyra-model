@@ -394,13 +394,14 @@ function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label, 
 }
 {
   const fixture = makeStunPreflightFixture('stun-proxy-ownkeys-trap');
+  let getterCalls = 0;
   const targetProxy = new Proxy(fixture.target, {
     getOwnPropertyDescriptor(target, key) {
       if (key === 'stunTurns') {
         return {
           configurable: true,
           enumerable: true,
-          get() { return 0; }
+          get() { getterCalls += 1; return 0; }
         };
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
@@ -408,7 +409,8 @@ function assertProxyStunCandidateUnavailable(owner, target, targetProxy, label, 
     ownKeys() { throw new Error('synthetic ownKeys trap'); }
   });
   assertProxyStunCandidateUnavailable(fixture.owner, fixture.target, targetProxy, 'throwing Stun ownKeys trap');
-}
+  assert.equal(getterCalls, 0,
+    'bounded descriptor fallback must not invoke the Stun accessor');
 {
   const fixture = makeStunPreflightFixture('stun-proxy-uncloneable');
   const targetProxy = new Proxy(fixture.target, {});
