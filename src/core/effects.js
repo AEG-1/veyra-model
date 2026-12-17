@@ -1134,7 +1134,8 @@ function advanceAegisProtectionAction(units, protectorId) {
   // Stage and preflight every recipient ledger before replacing any of them.
   // A read-only or malformed later recipient must not leave earlier clocks
   // decremented by a partially completed protector action.
-  for (const recipient of unitList) {
+  for (let recipientIndex = 0; recipientIndex < unitList.length; recipientIndex += 1) {
+    const recipient = unitList[recipientIndex];
     if (!recipient || typeof recipient !== 'object') continue;
     // Preflight destination writability before ledger ownership: this preserves
     // the stable state-invalid contract for read-only slots, while a writable
@@ -1152,7 +1153,8 @@ function advanceAegisProtectionAction(units, protectorId) {
     const sourceLinks = validateAegisProtectionState(recipient);
     const links = cloneAegisProtectionLinks(sourceLinks);
     let changed = false;
-    for (const link of links) {
+    for (let linkIndex = 0; linkIndex < links.length; linkIndex += 1) {
+      const link = links[linkIndex];
       if (link.actionsRemaining > 0 && String(link.protectorId) === protectorKey) {
         link.actionsRemaining -= 1;
         changed = true;
@@ -1172,8 +1174,12 @@ function advanceAegisProtectionAction(units, protectorId) {
     const retained = links.filter(link => link.actionsRemaining > 0);
     if (changed) pendingWrites.push(prepareAegisProtectionStateWrite(recipient, retained));
   }
-  for (const write of pendingWrites) write.validate();
-  for (const write of pendingWrites) write();
+  for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) {
+    pendingWrites[writeIndex].validate();
+  }
+  for (let writeIndex = 0; writeIndex < pendingWrites.length; writeIndex += 1) {
+    pendingWrites[writeIndex]();
+  }
   return expired;
 }
 
@@ -6941,9 +6947,16 @@ function advanceApplierAction(units, applierId, {
     // creation rejects caller-owned identities. Keep ordinary non-Aegis
     // roster objects out of the Aegis transaction rather than requiring every
     // unrelated teammate/enemy to share the private Aegis capability.
-    expired.push(...advanceAegisProtectionAction(aegisOwnedParticipants, applierId).map(link => ({
-      targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
-    })));
+    const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
+    for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
+      const link = aegisExpired[aegisIndex];
+      expired.push({
+        targetId: link.recipientId,
+        source: link.source,
+        key: 'aegis_protection',
+        protectorId: link.protectorId
+      });
+    }
   }
   return expired;
 }
