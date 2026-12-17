@@ -68,11 +68,11 @@ for (const ruleSet of NON_ULTIMATE_RESOURCE_RULE_SETS) {
       const scopes = current.scopesByResource.get(resourceName) || [];
       scopes.push({
         evidence: ruleSet.evidence,
-        modes: Array.isArray(rule.modes) ? rule.modes.slice()
+        modes: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rule.modes) ? rule.modes.slice()
           : (rule.mode ? [rule.mode] : (defaultFiveVFiveScope ? ['team', '5v5'] : null)),
         rosterCombatantsPerSide: rule.rosterCombatantsPerSide
           || (defaultFiveVFiveScope ? 5 : null),
-        supportedCurrentResourceValues: Array.isArray(rule.supportedCurrentResourceValues)
+        supportedCurrentResourceValues: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rule.supportedCurrentResourceValues)
           ? rule.supportedCurrentResourceValues.slice() : null,
         explicitCurrentResourceRequired: rule.explicitCurrentResourceRequired === true,
         explicitResourceMaxRequired: rule.explicitResourceMaxRequired === true,
@@ -143,7 +143,7 @@ function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context =
   for (const scope of scopes) {
     if (scope.modes && !scope.modes.includes(context.mode)) continue;
     if (scope.rosterCombatantsPerSide != null) {
-      if (!Array.isArray(roster) || roster.length !== scope.rosterCombatantsPerSide * 2) continue;
+      if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(roster) || roster.length !== scope.rosterCombatantsPerSide * 2) continue;
       const sideCounts = new Map();
       for (const unit of roster) {
         if (!unit || unit.side == null) { sideCounts.clear(); break; }
@@ -222,7 +222,7 @@ function sourceNumericStateAllows(unit, field, allowedStates) {
   // sourceFieldStates object for a different contract, such as offline token
   // provenance; do not mistake that for browser wire-type evidence.
   const states = unit?.sourceFieldStates;
-  if (!states || typeof states !== 'object' || Array.isArray(states)
+  if (!states || typeof states !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(states)
       || !Object.prototype.hasOwnProperty.call(states, 'hp')) return true;
   return Object.prototype.hasOwnProperty.call(states, field)
     && allowedStates.includes(states[field]);
@@ -282,7 +282,7 @@ function snapshotActionEnvelopeEvidence(envelope) {
     return empty('non_data');
   }
   const source = evidenceDescriptor.value;
-  if (!source || typeof source !== 'object' || Array.isArray(source)) return empty('malformed');
+  if (!source || typeof source !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(source)) return empty('malformed');
 
   const value = {};
   let keys;
@@ -1875,7 +1875,7 @@ function validateResourceTransition(transition, skillName) {
   const invalid = (message, details = {}) => fail(
     'STRATEGY_RESOURCE_TRANSITION_INVALID', `${skillName} resourceTransition ${message}`, details
   );
-  if (typeof transition !== 'object' || Array.isArray(transition)) {
+  if (typeof transition !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(transition)) {
     invalid('must be null or an object');
   }
 
@@ -1885,7 +1885,7 @@ function validateResourceTransition(transition, skillName) {
       invalid('cannot mix a captured formula with action-gain fields or unknown fields', { fields: keys });
     }
     const formula = transition.formula;
-    if (!formula || typeof formula !== 'object' || Array.isArray(formula)) {
+    if (!formula || typeof formula !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(formula)) {
       invalid('formula must be an object');
     }
     const required = ['after', 'before', 'consumed_before_gain', 'max'];
@@ -1942,7 +1942,7 @@ function validateResourceTransition(transition, skillName) {
 }
 
 function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
-  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+  if (!envelope || typeof envelope !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope)) {
     fail('STRATEGY_ACTION_ENVELOPE_MISSING', `action envelope missing for ${actor.id}:${skill.name}`);
   }
   for (const field of RESERVED_ENVELOPE_FIELDS) {
@@ -1973,7 +1973,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       `${skill.name} tokenTransition must be an own data property`);
   }
   const ledgerRaw = tokenTransitionDescriptor.value;
-  if (!ledgerRaw || typeof ledgerRaw !== 'object' || Array.isArray(ledgerRaw)) {
+  if (!ledgerRaw || typeof ledgerRaw !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(ledgerRaw)) {
     fail('STRATEGY_TOKEN_TRANSITION_MISSING', `${skill.name} requires an explicit tokenTransition`);
   }
   // Normalize nested values from own descriptors once. This rejects nested
@@ -2032,7 +2032,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
         'Aegis Intervention candidate requires an own-data riderOutcomes record');
     }
     const outcomesRaw = outcomesDescriptor.value;
-    if (!outcomesRaw || typeof outcomesRaw !== 'object' || Array.isArray(outcomesRaw)) {
+    if (!outcomesRaw || typeof outcomesRaw !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(outcomesRaw)) {
       fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
         'Aegis Intervention candidate requires envelope.riderOutcomes.aegisProtection.recipientIds with 1–2 explicit allies');
     }
@@ -2046,7 +2046,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
         'Aegis Intervention riderOutcomes may contain only aegisProtection and optional sacredOathShield');
     }
     const aegisRaw = outcomes.aegisProtection;
-    if (!aegisRaw || typeof aegisRaw !== 'object' || Array.isArray(aegisRaw)) {
+    if (!aegisRaw || typeof aegisRaw !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(aegisRaw)) {
       fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
         'Aegis Intervention candidate requires envelope.riderOutcomes.aegisProtection.recipientIds with 1–2 explicit allies');
     }
@@ -2107,7 +2107,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     }
   }
   if (skill.kind === 'atk') {
-    if (envelope.procCatalogComplete !== true || !Array.isArray(envelope.procConfig)) {
+    if (envelope.procCatalogComplete !== true || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope.procConfig)) {
       fail('STRATEGY_PROC_CATALOG_INCOMPLETE', `${skill.name} attack must declare a complete proc catalog and procConfig array`);
     }
   } else {
@@ -2147,13 +2147,13 @@ function stableDecisionValue(value, active = new WeakSet()) {
       'runtime roster and decision context cannot contain circular references');
   }
   const prototype = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value) && prototype !== Object.prototype && prototype !== null) {
     fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
       'runtime roster and decision context must use plain objects and arrays');
   }
   active.add(value);
   let normalized;
-  if (Array.isArray(value)) {
+  if (TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value)) {
     normalized = value.map(item => stableDecisionValue(item, active));
   } else {
     normalized = Object.fromEntries(Object.keys(value).sort().map(key => [key, stableDecisionValue(value[key], active)]));
@@ -2246,13 +2246,13 @@ function decisionBindingDiagnosticSummary(supplied) {
 }
 
 function assertDecisionBindingEcho(result, expected, providerName, actorId, skillName) {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+  if (!result || typeof result !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result)) {
     fail('STRATEGY_PROVIDER_DECISION_BINDING_RESULT_INVALID',
       `${providerName} must return an object carrying the current decision binding`,
       { providerName, actorId: String(actorId), skillName: skillName || null });
   }
   const supplied = result.decisionBinding;
-  if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied)) {
+  if (!supplied || typeof supplied !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(supplied)) {
     fail('STRATEGY_PROVIDER_DECISION_BINDING_MISSING',
       `${providerName} must echo context.runtimeDecisionBinding when strict decision binding is enabled`,
       { providerName, actorId: String(actorId), skillName: skillName || null });
@@ -2290,7 +2290,7 @@ const MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH = 4096;
 function snapshotRuntimeSkillInventoryNames(value) {
   let isArray;
   try {
-    isArray = Array.isArray(value);
+    isArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value);
   } catch (_error) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames must be an inspectable ordinary array');
@@ -2390,7 +2390,7 @@ function validateRuntimeSkillInventoryReaderResult(result) {
   }
   let isArray;
   try {
-    isArray = Array.isArray(result);
+    isArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result);
   } catch (_error) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
       'runtimeSkillInventoryProvider result must be an inspectable own-data record');
@@ -2480,10 +2480,10 @@ function validateRuntimeSkillInventoryReaderResult(result) {
 }
 
 function actorKnownSkillNames(skills) {
-  if (!Array.isArray(skills)) throw new TypeError('actorKnownSkills must be an array');
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(skills)) throw new TypeError('actorKnownSkills must be an array');
   return skills.map((skill, index) => {
     if (typeof skill === 'string') return skill.trim();
-    if (!skill || typeof skill !== 'object' || Array.isArray(skill)) {
+    if (!skill || typeof skill !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(skill)) {
       throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
     }
     const name = typeof skill.name === 'string' ? skill.name : skill.skillName;
@@ -2641,7 +2641,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
     'targetSide', 'targetSideSourcePath', 'targetCount', 'unresolvedFields', 'recipients', 'evidence'
   ].sort();
   const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-  if (!projection || typeof projection !== 'object' || Array.isArray(projection)
+  if (!projection || typeof projection !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection)
       || Object.keys(projection).sort().join('|') !== projectionFields.join('|')
       || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2'
       || !['complete', 'incomplete'].includes(projection.completeness)
@@ -2655,9 +2655,9 @@ function validateReviveRecipientStateProjection(projection, skill) {
       || projection.actorSideSourcePath !== 'turn.side'
       || projection.targetSide !== projection.actorSide
       || projection.targetSideSourcePath !== 'teams.' + projection.targetSide + '.players_by_num'
-      || !Array.isArray(projection.recipients) || projection.recipients.length === 0
+      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection.recipients) || projection.recipients.length === 0
       || projection.targetCount !== projection.recipients.length
-      || !Array.isArray(projection.unresolvedFields)) {
+      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection.unresolvedFields)) {
     invalid();
   }
   const recipientFields = [
@@ -2674,7 +2674,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
     shieldSourceState: new Set(['number_zero', 'number_positive'])
   };
   for (const row of projection.recipients) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)
+    if (!row || typeof row !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row)
         || Object.keys(row).sort().join('|') !== recipientFields.join('|')
         || !isDigest(row.targetKey) || keys.has(row.targetKey)
         || row.targetSide !== projection.actorSide
@@ -2716,8 +2716,8 @@ function validateReviveRecipientStateProjection(projection, skill) {
 
 function createReviveRecipientStateCoverageR489(projection) {
   if (!projection || projection.completeness !== 'complete'
-      || !Array.isArray(projection.unresolvedFields) || projection.unresolvedFields.length !== 0
-      || !Array.isArray(projection.recipients) || projection.recipients.length === 0
+      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection.unresolvedFields) || projection.unresolvedFields.length !== 0
+      || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection.recipients) || projection.recipients.length === 0
       || !projection.recipients.some(row => row && row.sameSideAsActor === true
         && ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
         && row.hpSourceState === 'number_zero')) return null;
@@ -3523,7 +3523,7 @@ function createNativeLegalActionProvider({
           });
         }
         const envelope = requireDecisionBindingEcho ? withoutDecisionBinding(envelopeResult) : envelopeResult;
-        if (envelope && typeof envelope === 'object' && !Array.isArray(envelope)
+        if (envelope && typeof envelope === 'object' && !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope)
             && Object.prototype.hasOwnProperty.call(envelope, 'status')) {
           const expectedFields = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
           const fields = Object.keys(envelope).sort();
@@ -3531,7 +3531,7 @@ function createNativeLegalActionProvider({
           const unknown = fields.filter(key => !expectedFields.includes(key));
           if (missing.length || unknown.length || envelope.status !== 'unresolved'
               || envelope.reasonCode !== 'action_envelope_input_unknown'
-              || !Array.isArray(envelope.unresolvedInputs) || envelope.unresolvedInputs.length === 0
+              || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope.unresolvedInputs) || envelope.unresolvedInputs.length === 0
               || envelope.unresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
               || new Set(envelope.unresolvedInputs).size !== envelope.unresolvedInputs.length
               || typeof envelope.evidence !== 'string' || !envelope.evidence.trim()) {
@@ -3556,12 +3556,12 @@ function createNativeLegalActionProvider({
         if (skillName === 'Aegis Intervention') {
           const specRecipients = (spec.targetMetadata?.aegisRecipientIds || []).map(String).sort();
           const envelopeRecipients = envelope.riderOutcomes?.aegisProtection?.recipientIds;
-          if (!Array.isArray(envelopeRecipients)
+          if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelopeRecipients)
               || envelopeRecipients.map(String).sort().join('|') !== specRecipients.join('|')) {
             fail('STRATEGY_AEGIS_ENVELOPE_RECIPIENT_MISMATCH',
               'Aegis action envelope recipients must exactly match the enumerated target-spec recipient alternative', {
                 targetId: spec.targetId, specRecipients,
-                envelopeRecipients: Array.isArray(envelopeRecipients) ? envelopeRecipients.map(String).sort() : null
+                envelopeRecipients: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelopeRecipients) ? envelopeRecipients.map(String).sort() : null
               });
           }
         }
@@ -3599,7 +3599,7 @@ function createNativeLegalActionProvider({
               'healMultiplierStagePrePoison'
             ]);
             if (envelope.outcomeReasonCode !== 'heal_multiplier_incomplete'
-                || !Array.isArray(outcomeInputs) || outcomeInputs.length === 0
+                || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(outcomeInputs) || outcomeInputs.length === 0
                 || outcomeInputs.some(value => typeof value !== 'string' || !allowedOutcomeInputs.has(value))
                 || new Set(outcomeInputs).size !== outcomeInputs.length
                 || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()
@@ -3657,7 +3657,7 @@ function createNativeLegalActionProvider({
           const unresolvedInputs = envelope.outcomeUnresolvedInputs;
           if (!contract || envelope.outcomeStatus !== 'unresolved'
               || envelope.outcomeReasonCode !== contract.reasonCode
-              || !Array.isArray(unresolvedInputs)
+              || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(unresolvedInputs)
               || unresolvedInputs.length !== contract.inputs.length
               || contract.inputs.some(value => !unresolvedInputs.includes(value))
               || unresolvedInputs.some(value => !contract.inputs.includes(value))
@@ -3671,19 +3671,19 @@ function createNativeLegalActionProvider({
               || hypotheses.hypothesisId !== contract.hypothesisId
               || hypotheses.status !== contract.hypothesisStatus
               || hypotheses.probabilitiesAssigned !== false
-              || !Array.isArray(hypotheses.options)
+              || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(hypotheses.options)
               || hypotheses.options.length !== contract.hypothesisOptions.length
               || contract.hypothesisOptions.some((expected, index) => {
                 const option = hypotheses.options[index];
-                return !option || typeof option !== 'object' || Array.isArray(option)
+                return !option || typeof option !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(option)
                   || Object.keys(option).sort().join('|') !== Object.keys(expected).sort().join('|')
-                  || Object.keys(expected).some(key => Array.isArray(expected[key])
+                  || Object.keys(expected).some(key => TOKEN_BOUNDARY_ARRAY_IS_ARRAY(expected[key])
                     ? JSON.stringify(option[key]) !== JSON.stringify(expected[key])
                     : option[key] !== expected[key]);
               })
               || Object.keys(hypotheses).sort().join('|')
                 !== 'hypothesisId|options|probabilitiesAssigned|schema|status|unresolvedInputs'
-              || !Array.isArray(hypotheses.unresolvedInputs)
+              || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(hypotheses.unresolvedInputs)
               || JSON.stringify(hypotheses.unresolvedInputs.slice().sort())
                 !== JSON.stringify(contract.inputs.slice().sort())) {
             fail('STRATEGY_ACTION_OUTCOME_HYPOTHESIS_SCHEMA_INVALID',
@@ -3910,11 +3910,11 @@ function createNativeLegalActionProvider({
     configurable: false,
     writable: false,
     value(rosterInput, actorId, perspectiveSide, context = {}, actorKnownSkills = []) {
-      if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
+      if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rosterInput)) throw new TypeError('roster must be an array');
       if (perspectiveSide == null || String(perspectiveSide).trim() === '') {
         throw new TypeError('perspectiveSide is required for a public value observation');
       }
-      if (!Array.isArray(actorKnownSkills)) throw new TypeError('actorKnownSkills must be an array');
+      if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actorKnownSkills)) throw new TypeError('actorKnownSkills must be an array');
       const actor = rosterInput.find(unit => unit && String(unit.id) === String(actorId));
       if (!actor) throw new RangeError(`actor ${actorId} is not in roster`);
       if (String(actor.side) !== String(perspectiveSide)) {
@@ -3953,9 +3953,9 @@ function createNativeLegalActionProvider({
         // recipient count but intentionally no single targetId. Their already
         // validated exhaustive eligible set is the appropriate public target
         // set. Single-target candidates always retain their explicit targetId.
-        const targetIds = Array.isArray(action.targetIds) && action.targetIds.length
+        const targetIds = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(action.targetIds) && action.targetIds.length
           ? action.targetIds.map(String)
-          : (action.targetId == null && Number(action.targetCount) > 1 && Array.isArray(coverageEligible)
+          : (action.targetId == null && Number(action.targetCount) > 1 && TOKEN_BOUNDARY_ARRAY_IS_ARRAY(coverageEligible)
               ? coverageEligible.map(String) : undefined);
         const projected = {
           actorId: String(action.actorId),
@@ -3971,7 +3971,7 @@ function createNativeLegalActionProvider({
           ...(action.outcomeStatus === 'unresolved' ? {
             outcomeStatus: 'unresolved',
             outcomeReasonCode: typeof action.outcomeReasonCode === 'string' ? action.outcomeReasonCode : null,
-            outcomeUnresolvedInputs: Array.isArray(action.outcomeUnresolvedInputs)
+            outcomeUnresolvedInputs: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(action.outcomeUnresolvedInputs)
               ? action.outcomeUnresolvedInputs.slice() : []
           } : {})
         };
@@ -4008,8 +4008,8 @@ function createNativeLegalActionProvider({
         unresolvedActionDispositions: Object.freeze(unresolvedActionDispositions.map(row => ({
           skillName: row.skillName, status: row.status, reasonCode: row.reasonCode || null,
           reason: row.reason || null,
-          ...(Array.isArray(row.unresolvedInputs) ? { unresolvedInputs: Object.freeze(row.unresolvedInputs.slice()) } : {}),
-          ...(Array.isArray(row.unresolvedTargetIds) ? { unresolvedTargetIds: Object.freeze(row.unresolvedTargetIds.slice()) } : {}),
+          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedInputs) ? { unresolvedInputs: Object.freeze(row.unresolvedInputs.slice()) } : {}),
+          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedTargetIds) ? { unresolvedTargetIds: Object.freeze(row.unresolvedTargetIds.slice()) } : {}),
           ...(Number.isSafeInteger(row.targetCandidateCount) ? { targetCandidateCount: row.targetCandidateCount } : {})
         }))),
         unrecognizedRuntimeSkillDispositions: Object.freeze(tokenBoundaryClone(unrecognizedRuntimeSkillDispositions)),
@@ -4068,7 +4068,7 @@ function createNativeCatalogStochasticSearchRuntime({
   const searchLegalActionsProvider = (roster, actorId, context, resolverOverride) => {
     const actions = legalActionsProvider(roster, actorId, context, resolverOverride);
     const inventory = actions?._nativeDecisionMetadata?.runtimeInventory;
-    const unrecognizedSkillNames = Array.isArray(inventory?.unrecognizedSkillNames)
+    const unrecognizedSkillNames = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(inventory?.unrecognizedSkillNames)
       ? inventory.unrecognizedSkillNames.slice() : [];
     if (unrecognizedSkillNames.length) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
