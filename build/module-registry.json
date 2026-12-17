@@ -354,8 +354,8 @@
       "id": "src/core/turn_scheduler.js",
       "oldId": "src/turn_scheduler.js",
       "type": "js",
-      "bytes": 38131,
-      "sha256": "bfc769c851a8197875d1c81cedb16c27234d677104e07817db934f852d5eef35"
+      "bytes": 41229,
+      "sha256": "201e2e2a06fe4a9e6cd437efa4a82674f6af60dc89363d3a2b7d7a5cd6fa816f"
     },
     {
       "id": "src/entry/headless_automator_entry.js",
