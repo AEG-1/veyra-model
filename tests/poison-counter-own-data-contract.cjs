@@ -377,12 +377,13 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     'a failed poisonTurns descriptor read must not change either status descriptor');
 }
 
-// Missing own counters are checked with the captured prototype-descriptor
-// walk. The Proxy [[HasProperty]] trap is irrelevant to that decision and
-// must not run; a truly absent counter can still be initialized normally.
+// Only a raw Engine-owned identity may use the prototype walk to prove a
+// missing counter absent. A Proxy wrapper is not promoted by a lying/throwing
+// [[HasProperty]] trap, while the original raw identity remains initializable.
 {
   const target = makeTarget('poison-poison-turns-has-trap');
   delete target.poisonTurns;
+  const before = descriptorPair(target);
   let hasCalls = 0;
   const proxy = new Proxy(target, {
     has(inner, key) {
@@ -393,16 +394,25 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
       return Reflect.has(inner, key);
     }
   });
-  assert.doesNotThrow(
+  const proxyFailure = capturePoisonFailure(
     () => api.effects.addPoison(proxy, 2),
-    'an absent own counter with no inherited descriptor remains initializable'
+    'poisonTurns',
+    'untrusted_missing_own_data'
   );
+  assert.match(proxyFailure.message, /own data property on a non-Engine-owned target/);
   assert.equal(hasCalls, 0,
-    'the missing-counter path must not consult Proxy [[HasProperty]]');
+    'the untrusted missing-counter path must not consult Proxy [[HasProperty]]');
+  assertPair(target, before,
+    'an untrusted Proxy cannot create an own counter over an unverified prototype chain');
+
+  assert.doesNotThrow(
+    () => api.effects.addPoison(target, 2),
+    'the exact raw Engine-owned identity may initialize a genuinely absent counter'
+  );
   assertPair(target, {
     poisonTurns: { value: 2, writable: true, enumerable: true, configurable: true },
     poisoned: { value: true, writable: true, enumerable: true, configurable: true }
-  }, 'a genuinely absent counter is initialized with the paired own-data Poison state');
+  }, 'the raw Engine-owned counter is initialized with the paired own-data Poison state');
 }
 
 // Creating a missing owner-turn counter requires an explicit extensibility
