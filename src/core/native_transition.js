@@ -1256,10 +1256,17 @@ function nativeActionInputFailure(field, reason, cause = null) {
   throw error;
 }
 
-function snapshotNativeTokenTransition(transition) {
-  if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
-    return transition;
+function snapshotNativeTokenTransition(transition, state) {
+  if (transition == null || typeof transition !== 'object') {
+    return snapshotNativeActionValue(transition, 'tokenTransition', state);
   }
+  let isArray;
+  try {
+    isArray = Array.isArray(transition);
+  } catch (error) {
+    nativeActionInputFailure('tokenTransition', 'record_reflection_failed', error);
+  }
+  if (isArray) return snapshotNativeActionValue(transition, 'tokenTransition', state);
   const snapshot = {};
   for (const field of NATIVE_TOKEN_TRANSITION_FIELDS) {
     let descriptor;
@@ -1273,7 +1280,9 @@ function snapshotNativeTokenTransition(transition) {
       nativeActionInputFailure('tokenTransition.' + field, 'accessor');
     }
     Object.defineProperty(snapshot, field, {
-      value: descriptor.value,
+      value: snapshotNativeActionValue(
+        descriptor.value, 'tokenTransition.' + field, state
+      ),
       writable: true,
       enumerable: true,
       configurable: true
@@ -1286,6 +1295,9 @@ const NATIVE_ACTION_SNAPSHOT_MAX_DEPTH = 16;
 const NATIVE_ACTION_SNAPSHOT_MAX_NODES = 2048;
 const NATIVE_ACTION_SNAPSHOT_MAX_MEMBERS = 128;
 const NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH = 256;
+const NATIVE_ACTION_SNAPSHOT_MAX_KEY_LENGTH = 256;
+const NATIVE_ACTION_SNAPSHOT_MAX_STRING_LENGTH = 16384;
+const NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS = 65536;
 
 /**
  * Detach caller-owned nested action records using descriptors only. The Native
@@ -1295,9 +1307,20 @@ const NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH = 256;
  * modifier and proc metadata are ordinary data records, not class instances.
  */
 function snapshotNativeActionValue(value, field, context = null, depth = 0) {
+  const state = context || { active: new WeakSet(), nodes: 0, stringUnits: 0 };
   const type = typeof value;
-  if (value === null || type === 'undefined' || type === 'string'
-      || type === 'number' || type === 'boolean' || type === 'bigint') {
+  if (type === 'string') {
+    if (value.length > NATIVE_ACTION_SNAPSHOT_MAX_STRING_LENGTH) {
+      nativeActionInputFailure(field, 'string_limit_exceeded');
+    }
+    state.stringUnits += value.length;
+    if (state.stringUnits > NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS) {
+      nativeActionInputFailure(field, 'string_budget_exceeded');
+    }
+    return value;
+  }
+  if (value === null || type === 'undefined' || type === 'number'
+      || type === 'boolean' || type === 'bigint') {
     return value;
   }
   if (type !== 'object') nativeActionInputFailure(field, 'unsupported_value_type');
@@ -1305,7 +1328,6 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
     nativeActionInputFailure(field, 'nested_depth_exceeded');
   }
 
-  const state = context || { active: new WeakSet(), nodes: 0 };
   state.nodes += 1;
   if (state.nodes > NATIVE_ACTION_SNAPSHOT_MAX_NODES) {
     nativeActionInputFailure(field, 'nested_graph_too_large');
@@ -1391,6 +1413,13 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
       } else if (!descriptor.enumerable) {
         continue;
       }
+      if (key.length > NATIVE_ACTION_SNAPSHOT_MAX_KEY_LENGTH) {
+        nativeActionInputFailure(field, 'member_key_too_long');
+      }
+      state.stringUnits += key.length;
+      if (state.stringUnits > NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS) {
+        nativeActionInputFailure(field, 'string_budget_exceeded');
+      }
 
       if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
         nativeActionInputFailure(field + '.' + key, 'accessor');
@@ -1434,13 +1463,18 @@ function snapshotNativeActionData(action) {
     descriptors.set(key, descriptor);
   }
 
+  const nestedSnapshotState = {
+    active: new WeakSet(),
+    nodes: 1,
+    stringUnits: 0
+  };
   const tokenDescriptor = descriptors.get('tokenTransition');
   let tokenTransition = undefined;
   if (tokenDescriptor?.enumerable) {
     if (!Object.prototype.hasOwnProperty.call(tokenDescriptor, 'value')) {
       nativeActionInputFailure('tokenTransition', 'accessor');
     }
-    tokenTransition = snapshotNativeTokenTransition(tokenDescriptor.value);
+    tokenTransition = snapshotNativeTokenTransition(tokenDescriptor.value, nestedSnapshotState);
   }
 
   // resourceTransition is another nested caller-owned record. Capture only
@@ -1452,7 +1486,10 @@ function snapshotNativeActionData(action) {
     if (!Object.prototype.hasOwnProperty.call(resourceDescriptor, 'value')) {
       nativeActionInputFailure('resourceTransition', 'accessor');
     }
-    resourceTransition = snapshotResourceTransition(resourceDescriptor.value);
+    resourceTransition = snapshotNativeActionValue(
+      snapshotResourceTransition(resourceDescriptor.value),
+      'action.resourceTransition', nestedSnapshotState
+    );
   }
 
   // Match object-spread's enumerable-field semantics without invoking the
@@ -1462,13 +1499,20 @@ function snapshotNativeActionData(action) {
   for (const [key, descriptor] of descriptors) {
     if (key === 'tokenTransition' || key === 'riderOutcomes' || !descriptor.enumerable) continue;
     if (typeof key !== 'string') nativeActionInputFailure('action', 'symbol_member');
+    if (key.length > NATIVE_ACTION_SNAPSHOT_MAX_KEY_LENGTH) {
+      nativeActionInputFailure('action', 'member_key_too_long');
+    }
+    nestedSnapshotState.stringUnits += key.length;
+    if (nestedSnapshotState.stringUnits > NATIVE_ACTION_SNAPSHOT_MAX_STRING_UNITS) {
+      nativeActionInputFailure('action', 'string_budget_exceeded');
+    }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       nativeActionInputFailure('action.' + key, 'accessor');
     }
     Object.defineProperty(snapshot, key, {
       value: key === 'resourceTransition'
         ? resourceTransition
-        : snapshotNativeActionValue(descriptor.value, 'action.' + key),
+        : snapshotNativeActionValue(descriptor.value, 'action.' + key, nestedSnapshotState),
       writable: true,
       enumerable: true,
       configurable: true

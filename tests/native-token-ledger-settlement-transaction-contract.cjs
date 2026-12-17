@@ -147,6 +147,38 @@ function noMutationResolver({ state }) {
   }
 }
 
+// Nested action snapshot limits apply across the entire action graph,
+// not independently per top-level field, and individual strings are bounded.
+{
+  const roster = makeRoster();
+  const longStringAction = action();
+  longStringAction.skill = {
+    name: 'Heal',
+    kind: 'support',
+    description: 'x'.repeat(16385)
+  };
+  assert.throws(() => transitionWith(noMutationResolver)(roster, longStringAction, {
+    rng: new RandomStream(752), eventKey: 'native-action-string-limit'
+  }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+    && error.field === 'action.skill.description'
+    && error.reason === 'string_limit_exceeded');
+  assert.equal(roster[0].tokens, 10);
+  assert.equal(roster[0].resource, 0);
+
+  const aggregateAction = action();
+  aggregateAction.skill = { name: 'Heal', kind: 'support' };
+  aggregateAction.modifiers = {
+    payload: Array.from({ length: 6 }, () => 'y'.repeat(12000))
+  };
+  assert.throws(() => transitionWith(noMutationResolver)(roster, aggregateAction, {
+    rng: new RandomStream(753), eventKey: 'native-action-total-string-budget'
+  }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+    && error.field === 'action.modifiers.payload.5'
+    && error.reason === 'string_budget_exceeded');
+  assert.equal(roster[0].tokens, 10);
+  assert.equal(roster[0].resource, 0);
+}
+
 // A custom resolver may not replace the bridge-owned token balance with an
 // accessor which claims to be unchanged. The validator must reject by
 // descriptor before invoking either getter or setter.
