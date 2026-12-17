@@ -40,6 +40,9 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
   getPrototypeOf: Object.getPrototypeOf,
   ownKeys: Reflect.ownKeys,
+  defineProperty: Object.defineProperty,
+  arrayConstructor: Array,
+  arrayPrototype: Array.prototype,
   hasOwnProperty: Object.prototype.hasOwnProperty,
   isArray: Array.isArray
 });
@@ -208,7 +211,9 @@ function readMaterialArraySnapshot(unit, field, { required = false, code } = {})
       if (required) failMaterialInput(field + '[' + index + ']', materialFieldReason(item), code);
       return null;
     }
-    values.push(item.value);
+    MATERIAL_STATE_INTRINSICS.defineProperty(values, String(index), {
+      configurable: true, enumerable: true, writable: true, value: item.value
+    });
   }
   return values;
 }
@@ -552,10 +557,54 @@ function snapshotMaterialUnit(unit, weights) {
   };
 }
 
+function snapshotMaterialRoster(roster, weights) {
+  let array;
+  let prototype;
+  let lengthDescriptor;
+  try {
+    array = MATERIAL_STATE_INTRINSICS.isArray(roster);
+    prototype = MATERIAL_STATE_INTRINSICS.getPrototypeOf(roster);
+    lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError('material evaluator roster must be an ordinary dense own-data array');
+  }
+  const length = lengthDescriptor
+    && MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!array || prototype !== MATERIAL_STATE_INTRINSICS.arrayPrototype
+      || !Number.isSafeInteger(length) || length < 2 || length > 100) {
+    throw new TypeError('material evaluator roster must be an ordinary dense array of combatants');
+  }
+  const snapshots = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, String(index));
+    } catch (_reflectionError) {
+      throw new TypeError('material evaluator roster[' + index + '] descriptor could not be read');
+    }
+    if (!descriptor || !descriptor.enumerable
+        || !MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError('material evaluator roster[' + index + '] must be a dense own-data entry');
+    }
+    MATERIAL_STATE_INTRINSICS.defineProperty(snapshots, String(index), {
+      configurable: true, enumerable: true, writable: true,
+      value: snapshotMaterialUnit(descriptor.value, weights)
+    });
+  }
+  return snapshots;
+}
+
 function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
   const weights = validateMaterialWeights(weightOverrides);
-  const snapshots = roster.map(unit => snapshotMaterialUnit(unit, weights));
-  const rows = snapshots.map(snapshot => {
+  const snapshots = snapshotMaterialRoster(roster, weights);
+  const rows = new MATERIAL_STATE_INTRINSICS.arrayConstructor(snapshots.length);
+  let materialValue = 0;
+  let firstLivingSide = null;
+  let multipleLivingSides = false;
+
+  for (let index = 0; index < snapshots.length; index += 1) {
+    const snapshot = snapshots[index];
     const shieldFraction = snapshot.shield == null ? null : snapshot.shield / snapshot.maxHP;
     const resourceFraction = snapshot.rawResource == null || snapshot.resourceMax == null
       ? null : snapshot.rawResource / snapshot.resourceMax;
@@ -581,9 +630,10 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
         + (weights.dotDamageFraction > 0
           ? (status.dotDamagePotential / snapshot.maxHP) * weights.dotDamageFraction : 0)
     };
-    const value = components.hp + components.shield + components.alive + components.resource - components.statusPenalty;
+    const value = components.hp + components.shield + components.alive
+      + components.resource - components.statusPenalty;
     const sign = String(snapshot.side) === String(perspectiveSide) ? 1 : -1;
-    return {
+    const row = {
       id: snapshot.id,
       side: snapshot.side,
       class: snapshot.className,
@@ -595,19 +645,27 @@ function evaluateMaterialState(roster, perspectiveSide, weightOverrides = {}) {
       components,
       signedValue: sign * value
     };
-  });
-  const livingSides = new Set(snapshots.filter(snapshot => snapshot.alive && snapshot.hp > 0)
-    .map(snapshot => String(snapshot.side)));
+    MATERIAL_STATE_INTRINSICS.defineProperty(rows, String(index), {
+      configurable: true, enumerable: true, writable: true, value: row
+    });
+    materialValue += row.signedValue;
+
+    if (snapshot.alive && snapshot.hp > 0) {
+      const side = String(snapshot.side);
+      if (firstLivingSide === null) firstLivingSide = side;
+      else if (firstLivingSide !== side) multipleLivingSides = true;
+    }
+  }
+
   let terminal = null;
   let terminalValue = 0;
-  if (livingSides.size === 1) {
-    const winningSide = [...livingSides][0];
-    terminal = { status: 'side_eliminated', winningSide };
-    terminalValue = winningSide === String(perspectiveSide) ? weights.terminalWinBonus : -weights.terminalWinBonus;
-  } else if (livingSides.size === 0) {
+  if (firstLivingSide !== null && !multipleLivingSides) {
+    terminal = { status: 'side_eliminated', winningSide: firstLivingSide };
+    terminalValue = firstLivingSide === String(perspectiveSide)
+      ? weights.terminalWinBonus : -weights.terminalWinBonus;
+  } else if (firstLivingSide === null) {
     terminal = { status: 'simultaneous_elimination', winner: null };
   }
-  const materialValue = rows.reduce((sum, row) => sum + row.signedValue, 0);
   return { score: materialValue + terminalValue, materialValue, terminalValue, terminal, weights, units: rows };
 }
 
