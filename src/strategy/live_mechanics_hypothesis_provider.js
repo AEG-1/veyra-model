@@ -956,11 +956,7 @@ const seenAegisLogIds = new Set();
   const partyApRosterRef = liveRosterRef(matchId, turnNo);
   let partyApGroup = null;
   let partyApBaselineFailure = null;
-  const actorUnit = currentRoster.find(unit => {
-    const descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
-    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
-      && descriptor.value === actorId;
-  });
+  const actorUnit = unitsById.get(String(actorId)) || null;
   const actorClass = actorUnit ? readProjectedCombatClass(actorUnit) : null;
   const partyApClasses = new Set(classesForSkill('Sanctified Breach'));
   const partyApApplicable = typeof actorClass === 'string' && partyApClasses.has(actorClass);
