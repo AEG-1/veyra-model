@@ -391,13 +391,24 @@ function buildLiveMechanicsHypothesisSet({
         && logId.value <= eventEvidence.cursor.lastLogId
         && temporalScope.valid
         && temporalScope.value === 'event_application_or_refresh_requires_lifecycle_reducer')) return [];
+    const sourceLog = sourceLogById.get(logId.value);
+    if (!sourceLog || sourceLog.kind !== 'status'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true) return [];
+
+    // A missing actor does not make the recipient unknowable. Retain a
+    // target-only blocker when that target maps to a same-response roster
+    // participant; if no target can be established, retain a global blocker
+    // rather than allowing an unrelated actor/recipient guess to hide it.
     const actor = readOwnDataValue(row, 'actor');
     const target = readOwnDataValue(row, 'target');
-    if (!actor.valid || !target.valid) return [];
-    const actorKey = readObservationUnitKey(actor.value);
-    const targetKey = readObservationUnitKey(target.value);
+    const actorKey = actor.valid ? readObservationUnitKey(actor.value) : null;
+    const targetKey = target.valid ? readObservationUnitKey(target.value) : null;
     const actorId = actorKey ? nativeByBattleKey.get(actorKey) : null;
-    const targetId = targetKey ? nativeByBattleKey.get(targetKey) : null;
+    const mappedTargetId = targetKey ? nativeByBattleKey.get(targetKey) : null;
+    const recipient = mappedTargetId ? unitsById.get(mappedTargetId) : null;
+    const targetSide = target.valid ? readOwnDataValue(target.value, 'side') : { valid: false };
+    const targetId = recipient && targetSide.valid && targetSide.value === recipient.side
+      ? mappedTargetId : null;
 
     // Preserve the event's own classification and field provenance. A
     // positively identified Poison/Bleed/Burn/Taunt event has a separate
@@ -412,7 +423,7 @@ function buildLiveMechanicsHypothesisSet({
       ? readOwnDataValue(effectSource.value, 'field') : { valid: false };
     const effectSourceFieldState = effectSource.valid
       ? readOwnDataValue(effectSource.value, 'fieldState') : { valid: false };
-    return actorId && targetId ? [{
+    return [{
       actorId,
       targetId,
       effectName: effectName.valid && typeof effectName.value === 'string'
@@ -420,7 +431,7 @@ function buildLiveMechanicsHypothesisSet({
       effectSourceStatus: effectSourceStatus.valid ? effectSourceStatus.value : null,
       effectSourceField: effectSourceField.valid ? effectSourceField.value : null,
       effectSourceFieldState: effectSourceFieldState.valid ? effectSourceFieldState.value : null
-    }] : [];
+    }];
   });
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
