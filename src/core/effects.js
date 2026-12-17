@@ -5421,6 +5421,36 @@ function partyArmorPenStateError(unitId, field, reason) {
   return error;
 }
 
+// Capture the Party AP transaction's reflection and primitive helpers before
+// any caller-owned recipient/options Proxy can run a trap. These references
+// are shared by grant preflight, writes, postcondition sweeps and rollback.
+const PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const PARTY_AP_DEFINE_PROPERTY = Object.defineProperty;
+const PARTY_AP_IS_EXTENSIBLE = Object.isExtensible;
+const PARTY_AP_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const PARTY_AP_OBJECT_IS = Object.is;
+const PARTY_AP_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
+const PARTY_AP_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
+const PARTY_AP_REFLECT_APPLY = Reflect.apply;
+const PARTY_AP_ARRAY_IS_ARRAY = Array.isArray;
+const PARTY_AP_ARRAY = Array;
+const PARTY_AP_ARRAY_FILL = Array.prototype.fill;
+const PARTY_AP_OBJECT_ENTRIES = Object.entries;
+const PARTY_AP_OBJECT_KEYS = Object.keys;
+const PARTY_AP_STRING = String;
+const PARTY_AP_STRING_TRIM = String.prototype.trim;
+const PARTY_AP_NUMBER_IS_FINITE = Number.isFinite;
+const PARTY_AP_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+
+function partyApHasOwn(value, property) {
+  return PARTY_AP_REFLECT_APPLY(PARTY_AP_HAS_OWN_PROPERTY, value, [property]);
+}
+
+function partyApIsNonBlankString(value) {
+  return typeof value === 'string'
+    && PARTY_AP_REFLECT_APPLY(PARTY_AP_STRING_TRIM, value, []) !== '';
+}
+
 /**
  * Snapshot one party-AP destination without invoking getters or inherited
  * setters. Configurable fields can be normalized to writable own data fields;
@@ -5429,7 +5459,7 @@ function partyArmorPenStateError(unitId, field, reason) {
 function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    descriptor = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
   } catch (_reflectionError) {
     throw partyArmorPenStateError(unitId, field, 'reflection_failure');
   }
@@ -5439,7 +5469,7 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
     let extensible;
     try {
       inherited = field in unit;
-      extensible = Object.isExtensible(unit);
+      extensible = PARTY_AP_IS_EXTENSIBLE(unit);
     } catch (_reflectionError) {
       throw partyArmorPenStateError(unitId, field, 'reflection_failure');
     }
@@ -5454,9 +5484,9 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
         let inheritedNow;
         let extensibleNow;
         try {
-          current = Object.getOwnPropertyDescriptor(unit, field);
+          current = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
           inheritedNow = field in unit;
-          extensibleNow = Object.isExtensible(unit);
+          extensibleNow = PARTY_AP_IS_EXTENSIBLE(unit);
         } catch (_reflectionError) {
           throw partyArmorPenStateError(unitId, field, 'reflection_failure');
         }
@@ -5465,14 +5495,14 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
         }
       },
       write(value) {
-        Object.defineProperty(unit, field, {
+        PARTY_AP_DEFINE_PROPERTY(unit, field, {
           value, enumerable: true, configurable: true, writable: true
         });
       }
     };
   }
 
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!partyApHasOwn(descriptor, 'value')) {
     throw partyArmorPenStateError(unitId, field, 'accessor');
   }
   if (descriptor.writable !== true && descriptor.configurable !== true) {
@@ -5485,11 +5515,11 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
     validate() {
       let current;
       try {
-        current = Object.getOwnPropertyDescriptor(unit, field);
+        current = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
       } catch (_reflectionError) {
         throw partyArmorPenStateError(unitId, field, 'reflection_failure');
       }
-      if (!current || !Object.prototype.hasOwnProperty.call(current, 'value')
+      if (!current || !partyApHasOwn(current, 'value')
           || current.value !== descriptor.value
           || current.enumerable !== descriptor.enumerable
           || current.configurable !== descriptor.configurable
@@ -5499,26 +5529,26 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
     },
     write(value) {
       if (descriptor.configurable) {
-        Object.defineProperty(unit, field, {
+        PARTY_AP_DEFINE_PROPERTY(unit, field, {
           value, enumerable: descriptor.enumerable, configurable: true, writable: true
         });
       } else {
-        Object.defineProperty(unit, field, { value });
+        PARTY_AP_DEFINE_PROPERTY(unit, field, { value });
       }
     }
   };
 }
 
 function samePartyArmorPenDescriptor(actual, expected) {
-  // Object.getOwnPropertyDescriptor() reports an absent property as
+  // PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR() reports an absent property as
   // undefined, while transaction snapshots normalize absence to null.
   // Both represent the same missing descriptor; present data descriptors
   // still require exact value and flag equality below.
   if (actual == null && expected == null) return true;
   if (actual == null || expected == null) return false;
-  return Object.prototype.hasOwnProperty.call(actual, 'value')
-    && Object.prototype.hasOwnProperty.call(expected, 'value')
-    && Object.is(actual.value, expected.value)
+  return partyApHasOwn(actual, 'value')
+    && partyApHasOwn(expected, 'value')
+    && PARTY_AP_OBJECT_IS(actual.value, expected.value)
     && actual.writable === expected.writable
     && actual.enumerable === expected.enumerable
     && actual.configurable === expected.configurable;
@@ -5556,12 +5586,12 @@ function partyArmorPenTransactionError(code, write, reason, cause = null) {
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {}) {
   // Snapshot the small identity-list primitives before any recipient
   // descriptor trap can poison their shared prototypes.
-  const normalizePartyArmorPenId = String;
-  const PartyArmorPenArray = Array;
-  const partyArmorPenArrayFill = Array.prototype.fill;
-  const partyArmorPenReflectApply = Reflect.apply;
-  const partyArmorPenTrim = String.prototype.trim;
-  if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
+  const normalizePartyArmorPenId = PARTY_AP_STRING;
+  const PartyArmorPenArray = PARTY_AP_ARRAY;
+  const partyArmorPenArrayFill = PARTY_AP_ARRAY_FILL;
+  const partyArmorPenReflectApply = PARTY_AP_REFLECT_APPLY;
+  const partyArmorPenTrim = PARTY_AP_STRING_TRIM;
+  if (!PARTY_AP_ARRAY_IS_ARRAY(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (options === null || (typeof options !== 'object' && typeof options !== 'function')) {
     throw partyArmorPenStateError('options', 'appliedById', 'invalid_options');
   }
@@ -5572,16 +5602,16 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     options, 'options', 'appliedById', null
   );
   const appliedById = appliedByIdSnapshot.value;
-  if (typeof buffRate !== 'number' || !Number.isFinite(buffRate) || buffRate < 0) {
+  if (typeof buffRate !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(buffRate) || buffRate < 0) {
     throw new TypeError('Party armor penetration buffRate must be a primitive finite non-negative number');
   }
-  if (!Number.isSafeInteger(duration) || duration < 1) {
+  if (!PARTY_AP_NUMBER_IS_SAFE_INTEGER(duration) || duration < 1) {
     throw new TypeError('Party armor penetration duration must be a positive safe integer');
   }
   const isValidPartyArmorPenId = value =>
     (typeof value === 'string'
       && partyArmorPenReflectApply(partyArmorPenTrim, value, []) !== '')
-    || (typeof value === 'number' && Number.isFinite(value))
+    || (typeof value === 'number' && PARTY_AP_NUMBER_IS_FINITE(value))
     || typeof value === 'bigint';
   if (appliedById != null && !isValidPartyArmorPenId(appliedById)) {
     throw new TypeError('Party armor penetration applier id must be a primitive recipient id');
@@ -5603,11 +5633,11 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   let idCount = 0;
   const staged = [];
   let stagedCount = 0;
-  const fieldEntries = Object.entries(fields);
-  const fieldNames = Object.keys(fields);
+  const fieldEntries = PARTY_AP_OBJECT_ENTRIES(fields);
+  const fieldNames = PARTY_AP_OBJECT_KEYS(fields);
   for (let index = 0; index < units.length; index += 1) {
-    const slot = Object.getOwnPropertyDescriptor(units, normalizePartyArmorPenId(index));
-    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+    const slot = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(units, normalizePartyArmorPenId(index));
+    if (!slot || !partyApHasOwn(slot, 'value')) {
       throw new TypeError('Party armor penetration recipients must be a dense array of own data slots');
     }
     const unit = slot.value;
@@ -5616,12 +5646,12 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     }
     let idDescriptor;
     try {
-      idDescriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+      idDescriptor = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
     } catch (_reflectionError) {
       throw partyArmorPenStateError('unknown', 'id', 'reflection_failure');
     }
     if (!idDescriptor) throw partyArmorPenStateError('unknown', 'id', 'missing_own_data');
-    if (!Object.prototype.hasOwnProperty.call(idDescriptor, 'value')) {
+    if (!partyApHasOwn(idDescriptor, 'value')) {
       throw partyArmorPenStateError('unknown', 'id', 'accessor');
     }
     const rawId = idDescriptor.value;
@@ -5650,15 +5680,15 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     // Validate the captured own-data values before arithmetic. Do not coerce
     // malformed client state or invoke valueOf/Symbol.toPrimitive hooks.
     const currentTurns = prepared.partyArmorPenTurns.value;
-    if (typeof currentTurns !== 'number' || !Number.isSafeInteger(currentTurns) || currentTurns < 0) {
+    if (typeof currentTurns !== 'number' || !PARTY_AP_NUMBER_IS_SAFE_INTEGER(currentTurns) || currentTurns < 0) {
       throw partyArmorPenStateError(id, 'partyArmorPenTurns', 'invalid_value');
     }
     const currentPartyBuff = prepared.partyArmorPenBuff.value;
-    if (typeof currentPartyBuff !== 'number' || !Number.isFinite(currentPartyBuff) || currentPartyBuff < 0) {
+    if (typeof currentPartyBuff !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(currentPartyBuff) || currentPartyBuff < 0) {
       throw partyArmorPenStateError(id, 'partyArmorPenBuff', 'invalid_value');
     }
     const currentArmorBuff = prepared.armorPenBuff.value;
-    if (typeof currentArmorBuff !== 'number' || !Number.isFinite(currentArmorBuff)) {
+    if (typeof currentArmorBuff !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(currentArmorBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'invalid_value');
     }
     const currentApplierId = prepared.partyArmorPenApplierId.value;
@@ -5678,7 +5708,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
       throw error;
     }
     const nextArmorPenBuff = currentArmorBuff + buffRate;
-    if (!Number.isFinite(nextArmorPenBuff)) {
+    if (!PARTY_AP_NUMBER_IS_FINITE(nextArmorPenBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
     }
     staged[stagedCount] = {
@@ -5770,7 +5800,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
       const write = writeSet[writeIndex];
       let actual;
       try {
-        actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+        actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(write.unit, write.field);
       } catch (error) {
         writeFailure = { write, reason: 'post_write_reflection_failed', cause: error };
         break;
@@ -5790,7 +5820,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
       const write = writeSet[writeIndex];
       let actual;
       try {
-        actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+        actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(write.unit, write.field);
       } catch (error) {
         writeFailure = { write, reason: 'final_post_write_reflection_failed', cause: error };
         break;
@@ -5812,7 +5842,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
       let alreadyRestored = false;
       try {
         alreadyRestored = samePartyArmorPenDescriptor(
-          Object.getOwnPropertyDescriptor(write.unit, write.field),
+          PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(write.unit, write.field),
           write.beforeDescriptor
         );
       } catch (_reflectionError) {
@@ -5823,9 +5853,9 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
 
       try {
         if (write.beforeDescriptor === null) {
-          Reflect.deleteProperty(write.unit, write.field);
+          PARTY_AP_REFLECT_DELETE_PROPERTY(write.unit, write.field);
         } else {
-          Reflect.defineProperty(write.unit, write.field, write.beforeDescriptor);
+          PARTY_AP_REFLECT_DEFINE_PROPERTY(write.unit, write.field, write.beforeDescriptor);
         }
       } catch (_restoreError) {
         // The complete final descriptor pass is authoritative. A trap may
@@ -5846,7 +5876,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
         const write = writeSet[writeIndex];
         let actual;
         try {
-          actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+          actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(write.unit, write.field);
         } catch (error) {
           if (rollbackFailure === null) {
             rollbackFailure = { write, reason: 'final_restore_reflection_failed', cause: error };
@@ -5886,7 +5916,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
 function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    descriptor = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
   } catch (_reflectionError) {
     throw partyArmorPenStateError(unitId, field, 'reflection_failure');
   }
@@ -5900,7 +5930,7 @@ function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
     if (inherited) throw partyArmorPenStateError(unitId, field, 'inherited_property');
     return { value: fallback, descriptor: null };
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!partyApHasOwn(descriptor, 'value')) {
     throw partyArmorPenStateError(unitId, field, 'accessor');
   }
   return { value: descriptor.value, descriptor };
@@ -5913,14 +5943,14 @@ function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
  * advanceOwnerTurn().
  */
 function preparePartyArmorPenOwnerTurnPlan(unit) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  if (!unit || typeof unit !== 'object' || PARTY_AP_ARRAY_IS_ARRAY(unit)) {
     throw partyArmorPenStateError('unknown', 'partyArmorPenTurns', 'invalid_recipient');
   }
   const idSnapshot = readPartyArmorPenOwnerTurnField(unit, 'unknown', 'id', null);
   const idValue = idSnapshot.value;
   if (idValue !== null
-      && !((typeof idValue === 'string' && idValue.trim() !== '')
-        || (typeof idValue === 'number' && Number.isFinite(idValue))
+      && !((typeof idValue === 'string' && PARTY_AP_REFLECT_APPLY(PARTY_AP_STRING_TRIM, idValue, []) !== '')
+        || (typeof idValue === 'number' && PARTY_AP_NUMBER_IS_FINITE(idValue))
         || typeof idValue === 'bigint')) {
     throw partyArmorPenStateError('unknown', 'id', 'invalid_identity');
   }
@@ -5942,15 +5972,18 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   ];
   const validateSourceSnapshots = () => {
     for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
-      const [field, snapshot, fallback] = sourceSnapshots[snapshotIndex];
+      const sourceSnapshot = sourceSnapshots[snapshotIndex];
+      const field = sourceSnapshot[0];
+      const snapshot = sourceSnapshot[1];
+      const fallback = sourceSnapshot[2];
       const current = readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback);
       const expected = snapshot.descriptor;
       const actual = current.descriptor;
       const unchanged = expected === null || actual === null
         ? expected === actual
-        : Object.prototype.hasOwnProperty.call(expected, 'value')
-          && Object.prototype.hasOwnProperty.call(actual, 'value')
-          && Object.is(expected.value, actual.value)
+        : partyApHasOwn(expected, 'value')
+          && partyApHasOwn(actual, 'value')
+          && PARTY_AP_OBJECT_IS(expected.value, actual.value)
           && expected.enumerable === actual.enumerable
           && expected.configurable === actual.configurable
           && expected.writable === actual.writable;
@@ -5960,15 +5993,15 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     }
   };
 
-  if (typeof turns.value !== 'number' || !Number.isSafeInteger(turns.value) || turns.value < 0) {
+  if (typeof turns.value !== 'number' || !PARTY_AP_NUMBER_IS_SAFE_INTEGER(turns.value) || turns.value < 0) {
     throw partyArmorPenStateError(unitId, 'partyArmorPenTurns', 'invalid_value');
   }
-  if (typeof partyBuff.value !== 'number' || !Number.isFinite(partyBuff.value) || partyBuff.value < 0) {
+  if (typeof partyBuff.value !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(partyBuff.value) || partyBuff.value < 0) {
     throw partyArmorPenStateError(unitId, 'partyArmorPenBuff', 'invalid_value');
   }
   if (applierId.value !== null
-      && !((typeof applierId.value === 'string' && applierId.value.trim() !== '')
-        || (typeof applierId.value === 'number' && Number.isFinite(applierId.value))
+      && !((typeof applierId.value === 'string' && PARTY_AP_REFLECT_APPLY(PARTY_AP_STRING_TRIM, applierId.value, []) !== '')
+        || (typeof applierId.value === 'number' && PARTY_AP_NUMBER_IS_FINITE(applierId.value))
         || typeof applierId.value === 'bigint')) {
     throw partyArmorPenStateError(unitId, 'partyArmorPenApplierId', 'invalid_value');
   }
@@ -5987,7 +6020,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       );
     }
   }
-  if (typeof armorPenBuff.value !== 'number' || !Number.isFinite(armorPenBuff.value)) {
+  if (typeof armorPenBuff.value !== 'number' || !PARTY_AP_NUMBER_IS_FINITE(armorPenBuff.value)) {
     throw partyArmorPenStateError(unitId, 'armorPenBuff', 'invalid_value');
   }
 
@@ -6004,7 +6037,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
         : field === 'partyArmorPenApplierId' ? applierId
           : field === 'partyArmorPenSkipNextOwnerEnd' ? skipNextOwnerEnd
             : armorPenBuff;
-    if (force || !Object.is(current.value, nextValue)) {
+    if (force || !PARTY_AP_OBJECT_IS(current.value, nextValue)) {
       writes[writeCount] = {
         field,
         destination: preparePartyArmorPenField(unit, unitId, field, fallback),
@@ -6102,7 +6135,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
           const row = transactionSet[transactionIndex];
           let actual;
           try {
-            actual = Object.getOwnPropertyDescriptor(unit, row.field);
+            actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, row.field);
           } catch (error) {
             return { write: row, reason: 'post_write_reflection_failed', cause: error };
           }
@@ -6128,7 +6161,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
           let alreadyRestored = false;
           try {
             alreadyRestored = samePartyArmorPenDescriptor(
-              Object.getOwnPropertyDescriptor(unit, row.field),
+              PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, row.field),
               row.beforeDescriptor
             );
           } catch (_reflectionError) {
@@ -6139,9 +6172,9 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
 
           try {
             if (row.beforeDescriptor === null) {
-              Reflect.deleteProperty(unit, row.field);
+              PARTY_AP_REFLECT_DELETE_PROPERTY(unit, row.field);
             } else {
-              Reflect.defineProperty(unit, row.field, row.beforeDescriptor);
+              PARTY_AP_REFLECT_DEFINE_PROPERTY(unit, row.field, row.beforeDescriptor);
             }
           } catch (_restoreError) {
             // The complete post-rollback sweeps are authoritative.
@@ -6156,7 +6189,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
             const row = transactionSet[transactionIndex];
             let actual;
             try {
-              actual = Object.getOwnPropertyDescriptor(unit, row.field);
+              actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, row.field);
             } catch (error) {
               if (rollbackFailure === null) {
                 rollbackFailure = { write: row, reason: 'final_restore_reflection_failed', cause: error };
