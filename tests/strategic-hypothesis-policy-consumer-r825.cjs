@@ -639,10 +639,19 @@ function materialScore(units, weights = {}) {
 // its own bounded descriptor snapshot; no caller [[Get]] is allowed at either
 // level.
 {
-  function makeSourceStates(values = {
-    advanced_resource: 'number_positive',
-    advanced_resource_max: 'number_positive'
-  }, counters = null) {
+  function defaultSourceStateMap() {
+    return {
+      chaosMarks: 'number_zero',
+      stunTurns: 'number_zero',
+      burnTurns: 'number_zero',
+      burnDamagePenaltyActive: 'boolean_false',
+      burnActionPending: 'boolean_false',
+      advanced_resource: 'number_positive',
+      advanced_resource_max: 'number_positive'
+    };
+  }
+
+  function makeSourceStates(values = defaultSourceStateMap(), counters = null) {
     return new Proxy(values, {
       get(_target, field) {
         if (counters) counters.get += 1;
@@ -657,10 +666,7 @@ function materialScore(units, weights = {}) {
 
   function makeAttackActor({
     includeFormulaInputs = true,
-    nestedStates = {
-      advanced_resource: 'number_positive',
-      advanced_resource_max: 'number_positive'
-    }
+    nestedStates = defaultSourceStateMap()
   } = {}) {
     const unit = SourceEffects.makeCombatant({
       id: 'material-fallback-attacker',
@@ -739,10 +745,9 @@ function materialScore(units, weights = {}) {
 
   const descriptorReads = [];
   const sourceStateCounters = { descriptors: [], get: 0 };
-  const sourceStatesRevocable = Proxy.revocable(makeSourceStates({
-    advanced_resource: 'number_positive',
-    advanced_resource_max: 'number_positive'
-  }, sourceStateCounters), {});
+  const sourceStatesRevocable = Proxy.revocable(makeSourceStates(
+    defaultSourceStateMap(), sourceStateCounters
+  ), {});
   const source = makeAttackActor({ nestedStates: sourceStatesRevocable.proxy });
   let topLevelGetCalls = 0;
   let nestedStatesRevoked = false;
@@ -782,9 +787,14 @@ function materialScore(units, weights = {}) {
     'nested sourceFieldStates is detached without invoking its [[Get]] trap');
   assert.equal(nestedStatesRevoked, true,
     'the caller nested sourceFieldStates Proxy is revoked before Engine resolution');
-  assert.ok(sourceStateCounters.descriptors.includes('advanced_resource'));
-  assert.ok(sourceStateCounters.descriptors.includes('advanced_resource_max'),
-    'both Engine-consumed nested source-state fields are copied before revocation');
+  for (const field of [
+    'chaosMarks', 'stunTurns', 'burnTurns',
+    'burnDamagePenaltyActive', 'burnActionPending',
+    'advanced_resource', 'advanced_resource_max'
+  ]) {
+    assert.ok(sourceStateCounters.descriptors.includes(field),
+      'Engine-consumed nested source-state field is copied before revocation: ' + field);
+  }
   for (const field of [
     'armorPenBuff', 'backStabPenetration', 'advancedResourceName',
     'sourceFieldStates', 'outgoingMultiplier', 'exploitTrait'
@@ -797,7 +807,7 @@ function materialScore(units, weights = {}) {
   // Engine's ordinary "no provenance supplied" path. It remains an explicit
   // unavailable candidate, and the nested accessor is never executed.
   let sourceStateGetterCalls = 0;
-  const malformedSourceStates = {};
+  const malformedSourceStates = defaultSourceStateMap();
   Object.defineProperty(malformedSourceStates, 'advanced_resource', {
     enumerable: true,
     get() {
@@ -823,7 +833,7 @@ function materialScore(units, weights = {}) {
   // Prove the formula operands and Runic identity materially affect the attack.
   const control = forecast(makeAttackActor({
     includeFormulaInputs: false,
-    nestedStates: { advanced_resource: 'number_positive', advanced_resource_max: 'number_positive' }
+    nestedStates: defaultSourceStateMap()
   }));
   const controlReport = control.rankedActions[0].deterministic;
   assert.notEqual(controlReport.targetDamage, ordinaryReport.targetDamage,
