@@ -1598,6 +1598,7 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
     selectionPlanSha256: frozenPlan.selectionPlanSha256,
     selectionReceiptSha256: frozenPlan.selectionReceiptSha256,
     selectionRunnerCommit: frozenPlan.selectionRunnerCommit,
+    calibrationWorkflowCommit: frozenPlan.calibrationWorkflowCommit,
     calibrationRunnerSourceSha256: crypto.createHash('sha256')
       .update(fs.readFileSync(__filename)).digest('hex'),
     evidenceClassification: 'engine_self_play_cross_fitted_wpr_calibration_development',
