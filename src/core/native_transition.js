@@ -1344,12 +1344,18 @@ function validateNativeMechanicState(roster) {
       } catch (_reflectionError) {
         nativeMechanicStateFailure(field, 'prototype_reflection_failure');
       }
-      const visited = new Set();
+      const visited = [];
       for (let depth = 0; prototype !== null; depth += 1) {
-        if (depth >= 64 || visited.has(prototype)) {
-          nativeMechanicStateFailure(field, 'prototype_chain_invalid');
+        if (depth >= 64) nativeMechanicStateFailure(field, 'prototype_chain_invalid');
+        let alreadyVisited = false;
+        for (let visitedIndex = 0; visitedIndex < visited.length; visitedIndex += 1) {
+          if (visited[visitedIndex] === prototype) {
+            alreadyVisited = true;
+            break;
+          }
         }
-        visited.add(prototype);
+        if (alreadyVisited) nativeMechanicStateFailure(field, 'prototype_chain_invalid');
+        nativeSnapshotAppendArrayValue(visited, prototype);
         let inherited;
         try {
           inherited = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
@@ -1392,10 +1398,15 @@ function validateNativeMechanicState(roster) {
     // Older simulator fixtures may omit these optional mechanics. Missing
     // values remain absent (never filled with zero/false); any supplied value
     // must be own, enumerable, data-only and correctly typed.
-    const mechanicStateEntries = Object.entries(NATIVE_MECHANIC_STATE_FIELDS);
-    for (let fieldIndex = 0; fieldIndex < mechanicStateEntries.length; fieldIndex += 1) {
-      const fieldEntry = mechanicStateEntries[fieldIndex];
-      validateMechanicField(fieldEntry[0], fieldEntry[1], descriptors[fieldEntry[0]]);
+    for (let fieldIndex = 0; fieldIndex < NATIVE_MECHANIC_STATE_FIELD_NAMES.length; fieldIndex += 1) {
+      const field = NATIVE_MECHANIC_STATE_FIELD_NAMES[fieldIndex];
+      const typeDescriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        NATIVE_MECHANIC_STATE_FIELDS, field
+      );
+      if (!typeDescriptor || !nativeSnapshotHasOwn(typeDescriptor, 'value')) {
+        nativeMechanicStateFailure(field, 'internal_state_contract_invalid');
+      }
+      validateMechanicField(field, typeDescriptor.value, descriptors[field]);
     }
     // chaosMarks is still required only by the existing acting-unit contract,
     // but if present it must be own safe data and its R246 sidecar must agree.
