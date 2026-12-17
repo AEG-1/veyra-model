@@ -1063,7 +1063,7 @@ const seenAegisLogIds = new Set();
             op: 'set',
             value: { bleedStacks: 0, bleedTurns: 0 }
           }]
-        }, ...[1, 2, 3].map(stacks => ({
+        }].concat([1, 2, 3].map(stacks => ({
           id: 'active-' + stacks + '-stack-at-applied-duration',
           assumption: 'Simulator alternative: ' + stacks + ' Bleed stack(s) remain active at the event duration ('
             + event.durationFullTurns + ' turns), with no longer pre-existing clock or intervening owner-turn decrement.',
@@ -1076,7 +1076,7 @@ const seenAegisLogIds = new Set();
             op: 'set',
             value: { bleedStacks: stacks, bleedTurns: event.durationFullTurns }
           }]
-        }))];
+        })));
       } else if (sensitivity.mechanic === 'Burn') {
         const burnPatch = (burnTurns, burnDamagePenaltyActive, burnActionPending) => ({
           unitId: sensitivity.recipientId,
@@ -1101,8 +1101,10 @@ const seenAegisLogIds = new Set();
             confidenceBand: 'unrated',
             evidenceRefs,
             patches: [burnPatch(event.durationFullTurns, true, false)]
-          },
-          ...(event.durationFullTurns > 1 ? [{
+          }
+        ];
+        if (event.durationFullTurns > 1) {
+          options.push({
             id: 'one-recipient-owner-turn-already-consumed',
             assumption: 'Simulator alternative: one recipient owner-turn tick and action boundary has been consumed, leaving '
               + (event.durationFullTurns - 1) + ' active Burn turn(s), before the final owner-start tick.',
@@ -1110,7 +1112,9 @@ const seenAegisLogIds = new Set();
             confidenceBand: 'unrated',
             evidenceRefs,
             patches: [burnPatch(event.durationFullTurns - 1, true, false)]
-          }] : []),
+          });
+        }
+        options.push(
           {
             id: 'final-action-penalty-pending',
             assumption: 'Simulator alternative: the final recipient owner-start tick has occurred and the outgoing-damage penalty is pending for the action now being selected.',
@@ -1127,7 +1131,7 @@ const seenAegisLogIds = new Set();
             evidenceRefs,
             patches: [burnPatch(event.durationFullTurns, false, false)]
           }
-        ];
+        );
       } else {
         continue;
       }
