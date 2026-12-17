@@ -647,7 +647,13 @@ function projectVeyraDecisionObservation({
       side: String(actor.side)
     },
     units: roster.map((unit, index) => projectUnit(unit, index, actorId, safePublicFields, safeActorFields, refs)),
-    actorKnownSkillsObserved: Array.isArray(actorKnownSkills),
+    actorKnownSkillsObserved: (() => {
+      try {
+        return Array.isArray(actorKnownSkills);
+      } catch (_reflectionError) {
+        throw new TypeError('actorKnownSkills could not be descriptor-snapshotted');
+      }
+    })(),
     actorKnownSkills: projectActorKnownSkills(actorKnownSkills),
     legalActions: projectLegalActions(legalActions, refs, String(actor.side)),
     publicHistory: publicHistory.map(event => projectPublicEvent(event, refs)).filter(Boolean),

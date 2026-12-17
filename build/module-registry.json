@@ -431,8 +431,8 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 45605,
-      "sha256": "a59a4b07ba24bad39b9d76aca02548d6e0fa27a424e1d93ced48731b36e0632f"
+      "bytes": 45779,
+      "sha256": "49bf0259bf033541cf3755d77dda046944931cb817dae560c7056f50b95b261a"
     },
     {
       "id": "src/strategy/strategic_policy.js",
