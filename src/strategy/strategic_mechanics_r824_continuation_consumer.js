@@ -23,6 +23,28 @@ const R824_CAPTURED_ARRAY_IS_ARRAY = Array.isArray;
 const R824_CAPTURED_ARRAY = Array;
 const R824_CAPTURED_REFLECT_APPLY = Reflect.apply;
 const R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const R824_CAPTURED_MAP = Map;
+const R824_CAPTURED_SET = Set;
+
+// Array/Map/Set iterator objects have separate mutable prototypes. Guard
+// their next methods as well as the collection prototypes: changing an
+// iterator prototype does not change Array.prototype[Symbol.iterator] or
+// Map/Set.prototype descriptors.
+const R824_ARRAY_ITERATOR_PROTOTYPE = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(
+  R824_CAPTURED_REFLECT_APPLY(R824_CAPTURED_ARRAY.prototype[Symbol.iterator], [], [])
+);
+const R824_MAP_ITERATOR_PROTOTYPE = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(
+  R824_CAPTURED_REFLECT_APPLY(
+    R824_CAPTURED_MAP.prototype.entries, new R824_CAPTURED_MAP(), []
+  )
+);
+const R824_SET_ITERATOR_PROTOTYPE = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(
+  R824_CAPTURED_REFLECT_APPLY(
+    R824_CAPTURED_SET.prototype.values, new R824_CAPTURED_SET(), []
+  )
+);
+const R824_ITERATOR_BASE_PROTOTYPE =
+  R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(R824_ARRAY_ITERATOR_PROTOTYPE);
 const R824_CAPTURED_OBJECT_IS = Object.is;
 const R824_INTRINSIC_GLOBAL = globalThis;
 const R824_CAPTURED_ERROR = Error;
@@ -44,7 +66,10 @@ function r824CaptureOwnDescriptorSet(target, label) {
 }
 
 const R824_GUARDED_PROTOTYPES = [
-  Object.prototype, Array.prototype, String.prototype, RegExp.prototype,
+  Object.prototype, Array.prototype,
+  R824_ARRAY_ITERATOR_PROTOTYPE, R824_MAP_ITERATOR_PROTOTYPE,
+  R824_SET_ITERATOR_PROTOTYPE, R824_ITERATOR_BASE_PROTOTYPE,
+  String.prototype, RegExp.prototype,
   Function.prototype, Map.prototype, Set.prototype,
   Date.prototype, Promise.prototype, WeakMap.prototype, WeakSet.prototype,
   Error.prototype, TypeError.prototype, RangeError.prototype
