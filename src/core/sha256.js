@@ -1,44 +1,90 @@
 'use strict';
 
+// Capture the descriptor primitives before any caller-owned Proxy trap can
+// mutate same-realm intrinsics during canonicalization.
+const IS_ARRAY = Array.isArray;
+const OBJECT_KEYS = Object.keys;
+const OBJECT_CREATE = Object.create;
+const GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const DEFINE_OWN_PROPERTY = Object.defineProperty;
+const JSON_STRINGIFY = JSON.stringify;
+const NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const TYPE_ERROR = TypeError;
+const MAX_STABLE_ARRAY_LENGTH = 0xFFFFFFFF;
+
+function defineOwnArrayValue(array, index, value) {
+  DEFINE_OWN_PROPERTY(array, String(index), {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+}
+
+function hasOwnDataValue(descriptor) {
+  return descriptor !== undefined
+    && GET_OWN_PROPERTY_DESCRIPTOR(descriptor, 'value') !== undefined;
+}
+
+function readStableArrayLength(array) {
+  const descriptor = GET_OWN_PROPERTY_DESCRIPTOR(array, 'length');
+  if (!hasOwnDataValue(descriptor)
+      || !NUMBER_IS_SAFE_INTEGER(descriptor.value)
+      || descriptor.value < 0
+      || descriptor.value > MAX_STABLE_ARRAY_LENGTH) {
+    throw new TYPE_ERROR('Array length must be a bounded nonnegative own-data safe integer');
+  }
+  return descriptor.value;
+}
+
 function stableValue(x) {
-  if (Array.isArray(x)) {
+  if (IS_ARRAY(x)) {
     const normalized = [];
-    for (let index = 0; index < x.length; index += 1) {
-      const descriptor = Object.getOwnPropertyDescriptor(x, String(index));
-      const value = descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        ? stableValue(descriptor.value) : null;
-      // Explicit null slots preserve JSON's sparse-array output while avoiding
-      // inherited numeric getters on the normalized value.
-      Object.defineProperty(normalized, String(index), {
-        value,
-        enumerable: true,
-        writable: true,
-        configurable: true
-      });
+    const length = readStableArrayLength(x);
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = GET_OWN_PROPERTY_DESCRIPTOR(x, String(index));
+      // Preserve the existing own-data boundary: sparse, inherited and
+      // accessor-backed slots serialize as JSON null without invoking getters.
+      // Materialize every slot as own data. Leaving a hole here would make
+      // JSON.stringify read Array.prototype[index], allowing a page getter
+      // to rewrite canonical JSON after the descriptor snapshot.
+      defineOwnArrayValue(
+        normalized,
+        index,
+        hasOwnDataValue(descriptor) ? stableValue(descriptor.value) : null
+      );
     }
+    // Preserve the exact source length, including all/trailing holes, without
+    // consulting the potentially poisoned page Array prototype.
+    DEFINE_OWN_PROPERTY(normalized, 'length', {
+      value: length,
+      writable: true,
+      enumerable: false,
+      configurable: false
+    });
     return normalized;
   }
   if (x && typeof x === 'object') {
-    const keys = Object.keys(x);
+    const keys = OBJECT_KEYS(x);
     // Insertion-sort the dense own-key array without consulting page-owned
     // Array.prototype methods or invoking inherited numeric setters.
     for (let index = 1; index < keys.length; index += 1) {
-      const currentDescriptor = Object.getOwnPropertyDescriptor(keys, String(index));
+      const currentDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(keys, String(index));
       const current = currentDescriptor.value;
       let insertionIndex = index;
       while (insertionIndex > 0) {
-        const previousDescriptor = Object.getOwnPropertyDescriptor(keys, String(insertionIndex - 1));
+        const previousDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(keys, String(insertionIndex - 1));
         if (!(previousDescriptor.value > current)) break;
-        Object.defineProperty(keys, String(insertionIndex), {
+        DEFINE_OWN_PROPERTY(keys, String(insertionIndex), {
           value: previousDescriptor.value, enumerable: true, writable: true, configurable: true
         });
         insertionIndex -= 1;
       }
-      Object.defineProperty(keys, String(insertionIndex), {
+      DEFINE_OWN_PROPERTY(keys, String(insertionIndex), {
         value: current, enumerable: true, writable: true, configurable: true
       });
     }
-    const normalized = Object.create(null);
+    const normalized = OBJECT_CREATE(null);
     // Do not hand an Array to Object.fromEntries here: browser pages can
     // replace Array.prototype[Symbol.iterator] before lazy Engine loading.
     // Indexed insertion keeps this deterministic canonicalizer usable in
@@ -52,7 +98,7 @@ function stableValue(x) {
   return x;
 }
 
-function stable(x) { return JSON.stringify(stableValue(x)); }
+function stable(x) { return JSON_STRINGIFY(stableValue(x)); }
 
 function digest(value) {
   // Browser-safe SHA-256 so the learning contracts can be embedded in both
