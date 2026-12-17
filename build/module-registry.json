@@ -403,15 +403,15 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 58146,
-      "sha256": "64753facb65379cad87a9683c2f8e4bf69999b3af5aa37131ea4db65282fd7f7"
+      "bytes": 64334,
+      "sha256": "5421de153ca3035657b17289493a54b54e63f9b7745de269b34b374294009751"
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 64865,
-      "sha256": "2dbff2921f9577f6327f786ec5c8f02fb7de25c1af7eeaafd88a9dd4cea4443a"
+      "bytes": 80455,
+      "sha256": "7ca8319bc98dd709b0db0cd4cb215563c1653feee9402db98f6d9c5ac381a4e6"
     },
     {
       "id": "src/strategy/model_inference.js",
@@ -579,7 +579,7 @@
       "oldId": "training/pipeline/engine_selfplay_runner_research273.js",
       "type": "js",
       "bytes": 86961,
-      "sha256": "688b2c20b047cda3c7ac8b4b667d1cb5e900331a3464b96474538d514fa29a4e"
+      "sha256": "688b2c20b047cda3c7ac8b4b667d1cb5e900331a3464b96493538d514fa29a4e"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source.js",
