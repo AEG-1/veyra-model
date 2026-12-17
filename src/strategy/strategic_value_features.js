@@ -170,6 +170,17 @@ function summarizeSide(units, prefix) {
   const alive = units.filter(unit => unit.alive);
   const hp = units.map(unit => unit.hpFraction);
   const aliveHp = alive.map(unit => unit.hpFraction);
+  let minAliveHp = 0;
+  let maxAliveHp = 0;
+  if (aliveHp.length > 0) {
+    minAliveHp = aliveHp[0];
+    maxAliveHp = aliveHp[0];
+    for (let aliveHpIndex = 1; aliveHpIndex < aliveHp.length; aliveHpIndex += 1) {
+      const value = aliveHp[aliveHpIndex];
+      if (value < minAliveHp) minAliveHp = value;
+      if (value > maxAliveHp) maxAliveHp = value;
+    }
+  }
   const shields = units.map(unit => unit.shieldFraction);
   const resourceKnown = units.filter(unit => unit.resourceFraction != null);
   const tokensKnown = units.filter(unit => unit.tokens != null);
@@ -184,8 +195,8 @@ function summarizeSide(units, prefix) {
     [`${prefix}.hp_fraction_mean_all`]: total ? hp.reduce((sum, value) => sum + value, 0) / total : 0,
     [`${prefix}.hp_fraction_mean_alive`]: aliveHp.length ? aliveHp.reduce((sum, value) => sum + value, 0) / aliveHp.length : 0,
     [`${prefix}.hp_fraction_median_alive`]: median(aliveHp) ?? 0,
-    [`${prefix}.hp_fraction_min_alive`]: aliveHp.length ? aliveHp.reduce((minimum, value) => Math.min(minimum, value), Infinity) : 0,
-    [`${prefix}.hp_fraction_max_alive`]: aliveHp.length ? aliveHp.reduce((maximum, value) => Math.max(maximum, value), -Infinity) : 0,
+    [`${prefix}.hp_fraction_min_alive`]: minAliveHp,
+    [`${prefix}.hp_fraction_max_alive`]: maxAliveHp,
     [`${prefix}.hp_le_10pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.10),
     [`${prefix}.hp_le_25pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.25),
     [`${prefix}.hp_le_50pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.50),
