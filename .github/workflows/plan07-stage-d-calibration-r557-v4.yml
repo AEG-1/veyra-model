@@ -45,6 +45,15 @@ jobs:
           node scripts/refresh-source-manifests.js
           npm run build:refresh
           npm run build:verify
+      - name: Retain regenerated source manifests for exact-head provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-r557-v4-source-manifests-${{ github.sha }}
+          path: |
+            build/module-registry.json
+            SHA256SUMS_SOURCE.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Exercise R557.4 pre-read, split, fold, metric and bootstrap contracts
         run: node tests/plan07-stage-d-calibration-runner-r557-v4.cjs
 
