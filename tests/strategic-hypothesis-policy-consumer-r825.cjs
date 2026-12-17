@@ -1319,4 +1319,100 @@ assert.equal(accessorCalled, false);
     'actor identity must remain bound to the own-data roster snapshot after the trap');
 }
 
+// Numeric predicates are part of the scorer's trust boundary too. A caller
+// descriptor trap must not be able to replace ambient Number helpers after
+// module initialization and make Infinity or fractional status clocks valid.
+{
+  const originalFiniteDescriptor = Object.getOwnPropertyDescriptor(Number, 'isFinite');
+  assert.ok(originalFiniteDescriptor && typeof originalFiniteDescriptor.value === 'function');
+  let poisonInstalled = false;
+  let failure = null;
+  const source = materialUnit('material-ally', 'ally', {
+    hp: Infinity,
+    maxHP: Infinity
+  });
+  const poisoned = new Proxy(source, {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Number, 'isFinite', {
+          value() { return true; },
+          writable: originalFiniteDescriptor.writable,
+          enumerable: originalFiniteDescriptor.enumerable,
+          configurable: originalFiniteDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    materialScore([
+      poisoned,
+      materialUnit('material-enemy', 'enemy')
+    ]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Number, 'isFinite', originalFiniteDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source descriptor trap must poison Number.isFinite after module initialization');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Number, 'isFinite'),
+    originalFiniteDescriptor,
+    'restore the exact original Number.isFinite descriptor'
+  );
+  assert.ok(failure, 'non-finite own HP inputs must not produce a material score');
+  assert.equal(failure.field, 'maxHP');
+  assert.equal(failure.materialInputCode, 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID');
+  assert.equal(failure.reason, 'invalid_numeric_value');
+}
+
+{
+  const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+  assert.ok(originalSafeIntegerDescriptor && typeof originalSafeIntegerDescriptor.value === 'function');
+  let poisonInstalled = false;
+  let failure = null;
+  const source = materialUnit('material-ally', 'ally', { stunTurns: 1.5 });
+  const poisoned = new Proxy(source, {
+    getOwnPropertyDescriptor(target, field) {
+      if (!poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Number, 'isSafeInteger', {
+          value() { return true; },
+          writable: originalSafeIntegerDescriptor.writable,
+          enumerable: originalSafeIntegerDescriptor.enumerable,
+          configurable: originalSafeIntegerDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    materialScore([
+      poisoned,
+      materialUnit('material-enemy', 'enemy', { stunTurns: 0 })
+    ], { stunTurnPenalty: 0.1 });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Number, 'isSafeInteger', originalSafeIntegerDescriptor);
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the source descriptor trap must poison Number.isSafeInteger after module initialization');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    originalSafeIntegerDescriptor,
+    'restore the exact original Number.isSafeInteger descriptor'
+  );
+  assert.ok(failure, 'fractional weighted Stun clocks must not produce a material score');
+  assert.equal(failure.field, 'stunTurns');
+  assert.equal(failure.code, 'STRATEGY_STUN_STATUS_STATE_INVALID');
+  assert.equal(failure.reason, 'invalid_safe_integer');
+}
+
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
