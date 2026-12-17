@@ -609,6 +609,9 @@ for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']
   const second = makeTarget('witch-mark-invalid-shield-second', {
     witchMarks: 9, shield: 50
   });
+  // An aggregate-only generic remainder is valid; a positive Revive layer
+  // without its required owner-turn clock is the malformed ledger case.
+  second.reviveShieldAmount = 50;
   assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, second]));
   assert.equal(first.witchMarks, 2);
   assert.equal(second.witchMarks, 9);
