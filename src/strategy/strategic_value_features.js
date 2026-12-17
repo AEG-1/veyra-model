@@ -266,6 +266,7 @@ function summarizeSide(units, prefix) {
   let hpAliveSum = 0;
   let hpAliveMin = Infinity;
   let hpAliveMax = -Infinity;
+  let shieldKnownCount = 0;
   let shieldSum = 0;
   let shieldedCount = 0;
   let hpLe10 = 0;
@@ -298,7 +299,10 @@ function summarizeSide(units, prefix) {
   for (let unitIndex = 0; unitIndex < total; unitIndex += 1) {
     const unit = units[unitIndex];
     hpSum += unit.hpFraction;
-    shieldSum += unit.shieldFraction;
+    if (unit.shieldFraction != null) {
+      shieldKnownCount += 1;
+      shieldSum += unit.shieldFraction;
+      }
     if (unit.alive) {
       aliveCount += 1;
       hpAliveSum += unit.hpFraction;
@@ -440,6 +444,7 @@ function summarizeSide(units, prefix) {
     [`${prefix}.hp_le_10pct_count`]: hpLe10,
     [`${prefix}.hp_le_25pct_count`]: hpLe25,
     [`${prefix}.hp_le_50pct_count`]: hpLe50,
+    [`${prefix}.shield_fraction_known_count`]: shieldKnownCount,
     [`${prefix}.shield_fraction_sum`]: shieldSum,
     [`${prefix}.shielded_count`]: shieldedCount,
     [`${prefix}.revive_shield_amount_known_count`]: counts.reviveShieldAmount,
@@ -533,7 +538,7 @@ function normalizeUnit(unit, index) {
   const shieldState = readOptionalOwnRuntimeState(unit, 'shield',
     value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
   const shield = shieldState.known && typeof shieldState.value === 'number'
-    ? shieldState.value : 0;
+    ? shieldState.value : null;
   if (hp > maxHP || alive !== (hp > 0)) {
     throw new RangeError(`observation.units[${index}] has inconsistent HP/alive state`);
   }
@@ -642,7 +647,8 @@ function normalizeUnit(unit, index) {
     role: unitRole,
     alive,
     hpFraction: hp / maxHP,
-    shieldFraction: shield / maxHP,
+    // Missing and explicit-null shield values remain unknown, not empty.
+    shieldFraction: shield == null ? null : shield / maxHP,
     resourceFraction: resource == null ? null : resource / resourceMax,
     tokens,
     damageDealt,
