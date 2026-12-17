@@ -3025,7 +3025,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           readiness: teammate.engineRosterProjection.engineRosterReadiness,
           missingRequiredFields: teammate.engineRosterProjection.missingRequiredFields
         },
-        directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
+        directCombatStatFieldsPresent: teammate.directCombatStatFieldsPresent.slice().sort(),
         directCombatStats: teammate.directCombatStatObservations.map(item => ({
           field: item.field,
           knownness: fieldKnownnessForDigest(item.knownness),
@@ -3101,7 +3101,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               channel => fieldKnownnessForDigest(channel.knownness)),
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
             unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
-            directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
+            directCombatStatFieldsPresent: opponent.directCombatStatFieldsPresent.slice().sort(),
             directCombatStats: opponent.directCombatStatObservations.map(item => ({
               field: item.field,
               knownness: fieldKnownnessForDigest(item.knownness),
@@ -3161,7 +3161,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         slot: teammate.slot,
         publicState: stableValue(teammate.publicState),
         currentPrivateProfile: stableValue(teammate.currentPrivateProfile),
-        directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
+        directCombatStatFieldsPresent: teammate.directCombatStatFieldsPresent.slice().sort(),
         directCombatStatObservations: stableValue(teammate.directCombatStatObservations),
         exchangeStatBreakdownObservations: stableValue(teammate.exchangeStatBreakdownObservations),
         statusObservations: stableValue(teammate.statusObservations),
@@ -3180,7 +3180,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           slot: opponent.slot,
           publicState: stableValue(opponent.publicState),
           currentPrivateProfile: stableValue(opponent.currentPrivateProfile),
-          directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
+          directCombatStatFieldsPresent: opponent.directCombatStatFieldsPresent.slice().sort(),
           directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
           exchangeStatBreakdownObservations: stableValue(opponent.exchangeStatBreakdownObservations),
           statusObservations: stableValue(opponent.statusObservations),
