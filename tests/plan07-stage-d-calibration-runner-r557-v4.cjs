@@ -21,6 +21,24 @@ assert.equal(Object.hasOwn(Stack.RootSource, 'getSeedManifest'), false,
 assert.equal(Object.hasOwn(Stack.RootSource, 'getFinalTestSeedInventory'), false,
   'the calibration runner must not retain final-test inventory capability');
 
+
+const savedCalibrationOidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+const savedCalibrationOidcToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+try {
+  assert.throws(() => RootSource.authorizeR557V4Calibration({}, {}, null, {}, null),
+    error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_REQUIRED',
+    'a copied training/selection receipt chain cannot mint calibration inventory authority outside the current calibration job');
+  assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', {}, {}),
+    error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+    'the calibration path cannot expose final-test identities before #496 has a dedicated workflow');
+} finally {
+  if (savedCalibrationOidcUrl !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_URL = savedCalibrationOidcUrl;
+  if (savedCalibrationOidcToken !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = savedCalibrationOidcToken;
+}
+
+
 assert.equal(Runner.PLAN_SCHEMA, 'veyra.plan07.stage_d.calibration_plan.r495_v4.v1');
 assert.equal(Runner.ATTEMPT_SCHEMA, 'veyra.plan07.stage_d.calibration_attempt.r495_v4.v1');
 assert.equal(Runner.RECEIPT_SCHEMA, 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1');
