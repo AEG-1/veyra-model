@@ -993,11 +993,11 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       return Reflect.ownKeys(target);
     }
   });
+  let resolverCalls = 0;
   const resolver = ({ state }) => {
     resolverCalls += 1;
     return { afterState: state.slice(), mutations: [], uncertainty: [] };
   };
-  let resolverCalls = 0;
   let failure = null;
   try {
     transitionWith(resolver)(roster, hostileAction, {
