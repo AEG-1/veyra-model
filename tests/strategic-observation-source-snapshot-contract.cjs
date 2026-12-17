@@ -443,4 +443,96 @@ function observeProviderSkills(skills) {
     'revoked skill-array proxies must fail closed');
 }
 
+// Public value-feature import and projection must remain usable after the page
+// has replaced the shared Array iterator. This exercises the lazy module
+// initializer, Map/Set-backed aggregates, per-action target de-duplication,
+// class/effect features and bounded public history in one public observation.
+{
+  const valueObservation = {
+    schema: 'veyra_public_state_value_observation_v3',
+    perspectiveSide: 'self',
+    units: [
+      {
+        side: 'self', alive: true, hp: 72, maxHP: 100, shield: 12,
+        resource: 40, resourceMax: 100, tokens: 6, damageDealt: 15,
+        poisonTurns: 1, bleedStacks: 2, bleedTurns: 2, burnTurns: 1,
+        stunTurns: 0, debuffCount: 1, frostfireRemaining: 8,
+        class: 'Warrior', role: 'Warrior',
+        effects: [{ kind: 'Burn', stacks: 1, turns: 1 }, { kind: 'Poison', stacks: 1, turns: 2 }]
+      },
+      {
+        side: 'opponent', alive: true, hp: 35, maxHP: 100, shield: 3,
+        resource: 20, resourceMax: 80, tokens: 2, damageDealt: 25,
+        poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 2,
+        stunTurns: 1, debuffCount: 2, frostfireRemaining: 0,
+        class: 'Mage', role: 'Mage',
+        effects: [{ kind: 'Taunt', stacks: 1, turns: 2 }]
+      }
+    ],
+    turn: {
+      available: true, turnNo: 4, actionIndex: 1, eventOrder: 2,
+      remainingActions: 1, activeActorSide: 'self',
+      scheduledActors: [
+        { side: 'self', class: 'Warrior', role: 'Warrior' },
+        { side: 'opponent', class: 'Mage', role: 'Mage' }
+      ],
+      phase: 'before_action'
+    },
+    decision: {
+      available: true, complete: true, actorRef: 'self:1',
+      actorKnownSkillsObserved: true,
+      actorKnownSkills: [
+        { skillName: 'Slash', available: true, cooldownRemaining: 0, chargesRemaining: 2, tokenCost: 1, resourceCost: 0 },
+        { skillName: 'Mend', available: false, cooldownRemaining: 2, chargesRemaining: 0, tokenCost: 0, resourceCost: 3 }
+      ],
+      actions: [
+        { skill: 'Slash', kind: 'attack', mode: 'solo', variant: 'normal', targets: ['opponent:1'], target: 'opponent:1', tokenCost: 1, resourceCost: 0 },
+        { skill: 'Mend', kind: 'heal', mode: 'team', variant: 'enhanced', targets: ['self:1'], target: 'self:1', tokenCost: 0, resourceCost: 3 }
+      ]
+    },
+    history: {
+      available: true, complete: true, cursorAligned: true, truncated: false,
+      suppliedEventCount: 3, windowEvents: 8,
+      asOf: { turnNo: 4, actionIndex: 1, eventOrder: 2 },
+      events: [
+        { turnNo: 3, actionIndex: 1, eventOrder: 1, type: 'attack', actorSide: 'self', targetSide: 'opponent', actorRef: 'self:1', targetRef: 'opponent:1', actorClass: 'Warrior', targetClass: 'Mage', skillName: 'Slash', phase: 'action', resultType: 'hit', damage: 15 },
+        { turnNo: 3, actionIndex: 1, eventOrder: 2, type: 'status', actorSide: 'opponent', targetSide: 'self', actorRef: 'opponent:1', targetRef: 'self:1', actorClass: 'Mage', targetClass: 'Warrior', skillName: 'Fireball', phase: 'post_action', resultType: 'applied', effectName: 'burn', amount: 2, turns: 2 },
+        { turnNo: 3, actionIndex: 2, eventOrder: 1, type: 'heal', actorSide: 'self', targetSide: 'self', actorRef: 'self:1', targetRef: 'self:1', actorClass: 'Warrior', targetClass: 'Warrior', skillName: 'Mend', phase: 'action', resultType: 'healed', heal: 10 }
+      ]
+    }
+  };
+
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let iteratorCalls = 0;
+  let failure = null;
+  let poisonedFeatures;
+  try {
+    Array.prototype[Symbol.iterator] = function () {
+      iteratorCalls += 1;
+      throw new Error('strategic value features must not consume the page Array iterator');
+    };
+    const { buildStrategicValueFeatures, VALUE_OBSERVATION_SCHEMA } =
+      require('../src/strategy/strategic_value_features.js');
+    assert.equal(VALUE_OBSERVATION_SCHEMA, 'veyra_public_state_value_observation_v3');
+    poisonedFeatures = buildStrategicValueFeatures(valueObservation);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+  assert.equal(failure, null,
+    'lazy value-feature import and complete public feature extraction survive a poisoned Array iterator');
+  assert.equal(iteratorCalls, 0, 'public value-feature extraction must not invoke Array iteration');
+
+  const { buildStrategicValueFeatures } = require('../src/strategy/strategic_value_features.js');
+  const ordinaryFeatures = buildStrategicValueFeatures(valueObservation);
+  assert.deepEqual(poisonedFeatures, ordinaryFeatures,
+    'poisoned and ordinary public value-feature extraction must preserve identical output');
+  assert.equal(poisonedFeatures['decision.legal_action_count'], 2);
+  assert.equal(poisonedFeatures['history.event_count'], 3);
+  assert.equal(poisonedFeatures['decision.unique_eligible_target_count'], 2);
+  assert.equal(poisonedFeatures['self.effect_count'], 2);
+  assert.equal(poisonedFeatures['opponent.effect_count'], 1);
+}
+
 console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');
