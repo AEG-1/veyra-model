@@ -18,7 +18,8 @@ const roster = [
       poisonTurns: 'absent', poisoned: 'absent',
       bleedStacks: 'absent', bleedTurns: 'absent',
       burnTurns: 'absent', burnDamagePenaltyActive: 'absent', burnActionPending: 'absent'
-    }
+    },
+    effects: [], effectsFieldPresent: false, effectsFieldState: 'missing'
   },
   { id: 'rogue-1', side: 'enemy', position: 1, hp: 90, alive: true }
 ];
@@ -1637,6 +1638,460 @@ assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
 assert.equal(judgmentSealOnly.scenarios[0].hypothesisTrace.length, 0,
   'Judgment Seal event duration must not fabricate post-applier-death cleanup or a finite candidate state');
 
+// A single final-cursor candidate row supports only two explicitly unweighted
+// application sensitivities. The row does not prove a landed Seal, and source
+// death cleanup remains in the unmodeled-mechanics ledger.
+const judgmentSealSingleEvidence = {
+  ...judgmentSealEvidence,
+  cursor: { sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only' },
+  logRows: [{ logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }],
+  attackObservations: [{ ...judgmentSealAttackObservation, logId: 44 }]
+};
+const judgmentSealSensitivity = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealSingleEvidence
+});
+assert.equal(judgmentSealSensitivity.coverage.hypothesisGroupCount, 1);
+assert.equal(judgmentSealSensitivity.coverage.generatedScenarioCount, 2);
+assert.equal(judgmentSealSensitivity.coverage.optionCoverageComplete, true);
+assert.equal(judgmentSealSensitivity.coverage.mechanicCoverageComplete, false,
+  'application and post-applier-death uncertainty remain open even when the bounded clock sensitivity is emitted');
+assert.deepEqual(judgmentSealSensitivity.scenarios.map(scenario => ({
+  option: scenario.hypothesisTrace[0].optionId,
+  effects: scenario.initialState.find(unit => unit.id === 'warrior-2').effects,
+  evidenceClass: scenario.hypothesisTrace[0].evidenceClass,
+  evidenceRefs: scenario.hypothesisTrace[0].evidenceRefs
+})), [
+  {
+    option: 'no-active-modifier-at-current-cursor',
+    effects: [],
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['live-response:7001:log:44']
+  },
+  {
+    option: 'active-applier-owned-one-action-clock',
+    effects: [{
+      key: 'damage_taken', multiplier: 1.32, turns: 1,
+      source: 'Judgment Seal', applierId: 'rogue-1'
+    }],
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['live-response:7001:log:44']
+  }
+]);
+assert.deepEqual(judgmentSealSensitivity.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.sourceActorId, row.recipientId, row.disposition, row.eventLogIds
+]), [[
+  'Judgment Seal', 'rogue-1', 'warrior-2',
+  'application_and_source_owned_clock_unresolved', [44]
+]], 'the conditional worlds do not suppress the unresolved application/death-cleanup coverage');
+const activeSealState = structuredClone(judgmentSealSensitivity.scenarios[1].initialState);
+assert.deepEqual(effects.advanceApplierAction(activeSealState, 'warrior-2'), [],
+  'the recipient action must not consume the Judgment Seal applier-owned clock');
+assert.equal(activeSealState.find(unit => unit.id === 'warrior-2').effects.length, 1);
+assert.deepEqual(effects.advanceApplierAction(activeSealState, 'rogue-1'), [{
+  targetId: 'warrior-2', source: 'Judgment Seal', key: 'damage_taken'
+}], 'the source actor action must consume the Engine-shaped Judgment Seal clock');
+assert.deepEqual(activeSealState.find(unit => unit.id === 'warrior-2').effects, []);
+assert.deepEqual(roster[1].effects, [],
+  'provider hypotheses must not mutate the source Engine ledger');
+
+const judgmentSealLaterApplierAction = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+  logRows: [44, 45].map(logId => ({ logId, kind: 'attack', hasDetails: true, hasFormula: true })),
+  attackObservations: [
+    { ...judgmentSealAttackObservation, logId: 44 },
+    { ...judgmentSealAttackObservation, logId: 45, skill: { name: 'Slash' } }
+  ]
+};
+const sealAfterLaterAction = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealLaterApplierAction
+});
+assert.equal(sealAfterLaterAction.coverage.hypothesisGroupCount, 0,
+  'a later same-response event prevents treating the one-action source clock as unconsumed');
+assert.equal(sealAfterLaterAction.coverage.generatedScenarioCount, 1);
+
+const knownSealEffectsRoster = structuredClone(roster);
+knownSealEffectsRoster[1].effects = [];
+knownSealEffectsRoster[1].effectsFieldPresent = true;
+knownSealEffectsRoster[1].effectsFieldState = 'empty_array';
+const knownSealEffects = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: knownSealEffectsRoster, eventEvidence: judgmentSealSingleEvidence
+});
+assert.equal(knownSealEffects.coverage.hypothesisGroupCount, 0,
+  'an explicitly observed empty Engine effects array must not be overwritten by a sensitivity');
+
+const judgmentSealCompetingStatusEvidence = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 42, lastLogId: 44, status: 'contiguous_response_batch_only' },
+  logRows: [
+    { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' },
+    effect: 'Judgment Seal'
+  }]
+};
+const competingSealStatus = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealCompetingStatusEvidence
+});
+assert.equal(competingSealStatus.coverage.hypothesisGroupCount, 0,
+  'a prior status on the exact attack recipient makes the missing effects ledger ambiguous');
+assert.equal(competingSealStatus.coverage.generatedScenarioCount, 1);
+
+// A fully classified Poison status on the same recipient is a separate Engine
+// ledger and must not suppress an independent final Judgment Seal sensitivity.
+const sameRecipientPoisonRoster = structuredClone(roster);
+sameRecipientPoisonRoster[1].poisoned = true;
+sameRecipientPoisonRoster[1].sourceFieldStates.poisoned = 'boolean_true';
+const judgmentSealSameRecipientPoisonEvidence = {
+  ...judgmentSealCompetingStatusEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' }
+  }]
+};
+const sameRecipientPoisonKeepsSealSensitivity = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: sameRecipientPoisonRoster,
+  eventEvidence: judgmentSealSameRecipientPoisonEvidence
+});
+assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.hypothesisGroupCount, 1,
+  'known active Poison on the same recipient does not suppress the independent Seal group');
+assert.equal(sameRecipientPoisonKeepsSealSensitivity.coverage.generatedScenarioCount, 2);
+assert.deepEqual(
+  sameRecipientPoisonKeepsSealSensitivity.coverage.optionCoverageByGroup[
+    'judgment-seal-recipient-warrior-2-44'
+  ],
+  ['no-active-modifier-at-current-cursor', 'active-applier-owned-one-action-clock'],
+  'both Judgment Seal alternatives remain present alongside a known Poison state'
+);
+assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Poison' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(43)),
+'known active Poison remains visible because its remaining clock is not established');
+
+assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Poison' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(43)),
+'a known Poison observation remains visible as its own unmodeled mechanic');
+assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Judgment Seal' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(44)),
+'a distinct final Seal attack remains independently visible');
+
+// R246 can emit a detailed status observation even when the source log row
+// is absent or lacks a usable formula. A mechanic label on that observation
+// is not enough to exempt it from the competing-status gate: only a matching
+// status log with details and formula can establish the classification.
+for (const logRows of [
+  [
+    { logId: 43, kind: 'status', hasDetails: true, hasFormula: false },
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  [
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ]
+]) {
+  const unjoinedClassifiedStatusEvidence = {
+    ...judgmentSealSameRecipientPoisonEvidence,
+    logRows
+  };
+  const unjoinedClassifiedStatus = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: sameRecipientPoisonRoster,
+    eventEvidence: unjoinedClassifiedStatusEvidence
+  });
+  assert.equal(unjoinedClassifiedStatus.coverage.hypothesisGroupCount, 0,
+    'a status observation without a qualifying joined source formula row remains a blocker even when labelled Poison');
+  assert.equal(unjoinedClassifiedStatus.coverage.generatedScenarioCount, 1);
+}
+
+// When the unjoined status also has no usable target, its blocker is global,
+// not dropped or guessed onto a different candidate recipient.
+{
+  const unjoinedUnknownTargetEvidence = {
+    ...judgmentSealSameRecipientPoisonEvidence,
+    logRows: [
+      { logId: 43, kind: 'status', hasDetails: true, hasFormula: false },
+      { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Poison',
+      target: undefined
+    }]
+  };
+  const unjoinedUnknownTarget = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: sameRecipientPoisonRoster,
+    eventEvidence: unjoinedUnknownTargetEvidence
+  });
+  assert.equal(unjoinedUnknownTarget, null,
+    'an unjoined status with no usable target must fail the full candidate set closed');
+}
+
+const judgmentSealUnknownSameRecipientStatusEvidence = {
+  ...judgmentSealCompetingStatusEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    effect: 'Unclassified status',
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' }
+  }]
+};
+const unknownSameRecipientStatusSuppressesSeal = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealUnknownSameRecipientStatusEvidence
+});
+assert.equal(unknownSameRecipientStatusSuppressesSeal.coverage.hypothesisGroupCount, 0,
+  'an unclassified status on the same recipient remains fail-closed for Seal replacement');
+
+// A generic source status with a known recipient but absent/unmapped actor must
+// still block that recipient. The actor is not required to identify which
+// existing effect may have been refreshed on the target.
+for (const actor of [undefined, { key: 'unmapped:actor', side: 'enemy' }]) {
+  const incompleteActorStatusEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Unclassified status',
+      actor,
+      target: { key: 'ally:2', side: 'ally' }
+    }]
+  };
+  const incompleteActorStatus = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: incompleteActorStatusEvidence
+  });
+  assert.equal(incompleteActorStatus.coverage.hypothesisGroupCount, 0,
+    'a verified target with incomplete actor identity suppresses only that target Seal sensitivity');
+  assert.equal(incompleteActorStatus.coverage.generatedScenarioCount, 1);
+}
+
+// A recognized Judgment Seal status row with an incomplete actor identity
+// remains scoped to its verified recipient instead of rejecting every world.
+for (const actor of [undefined, { key: 'unmapped:actor', side: 'enemy' }]) {
+  const incompleteSealActorEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Judgment Seal',
+      actor,
+      target: { key: 'ally:2', side: 'ally' }
+    }]
+  };
+  const incompleteSealActor = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: incompleteSealActorEvidence
+  });
+  assert.equal(incompleteSealActor.coverage.hypothesisGroupCount, 0);
+  assert.equal(incompleteSealActor.coverage.generatedScenarioCount, 1);
+  assert.ok(incompleteSealActor.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Judgment Seal'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'participant_identity_incomplete'
+      && row.eventLogIds.includes(43)),
+  'the exact recipient retains a Judgment Seal blocker when actor identity is incomplete');
+}
+
+// A positively classified Poison event is a separate Engine mechanic even
+// when its source actor is unavailable. It remains visible as unresolved
+// coverage and must not suppress a Seal alternative for the same recipient.
+{
+  const incompletePoisonActorEvidence = {
+    ...judgmentSealSameRecipientPoisonEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      actor: undefined,
+      target: { key: 'ally:2', side: 'ally' }
+    }]
+  };
+  const incompletePoisonActor = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: sameRecipientPoisonRoster,
+    eventEvidence: incompletePoisonActorEvidence
+  });
+  assert.equal(incompletePoisonActor.coverage.hypothesisGroupCount, 1);
+  assert.equal(incompletePoisonActor.coverage.generatedScenarioCount, 2);
+  assert.ok(incompletePoisonActor.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Poison'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'participant_identity_incomplete'
+      && row.eventLogIds.includes(43)),
+  'the distinct Poison event remains covered without fabricating its source actor');
+}
+
+// An incomplete known Seal status on another recipient must not suppress an
+// independent final attack sensitivity for the candidate recipient.
+{
+  const independentIncompleteSealEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Judgment Seal',
+      actor: undefined,
+      target: { key: 'enemy:1', side: 'enemy' }
+    }]
+  };
+  const independentIncompleteSeal = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: independentIncompleteSealEvidence
+  });
+  assert.equal(independentIncompleteSeal.coverage.hypothesisGroupCount, 1);
+  assert.equal(independentIncompleteSeal.coverage.generatedScenarioCount, 2);
+  assert.ok(independentIncompleteSeal.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Judgment Seal'
+      && row.recipientId === 'rogue-1'
+      && row.disposition === 'participant_identity_incomplete'
+      && row.eventLogIds.includes(43)));
+}
+
+// A target-only blocker is recipient-scoped: an unclassified event targeting
+// another known roster participant must not hide this independent Seal option.
+const missingActorOtherRecipientEvidence = {
+  ...judgmentSealCompetingStatusEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    effect: 'Unclassified status',
+    actor: undefined,
+    target: { key: 'enemy:1', side: 'enemy' }
+  }]
+};
+const missingActorOtherRecipient = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: missingActorOtherRecipientEvidence
+});
+assert.equal(missingActorOtherRecipient.coverage.hypothesisGroupCount, 1,
+  'a target-only status blocker for another recipient preserves the independent Seal sensitivity');
+assert.equal(missingActorOtherRecipient.coverage.generatedScenarioCount, 2);
+
+// With no usable target, the response cannot establish which effects ledger
+// may have changed. Do not emit a Seal sensitivity for any recipient.
+const unknownTargetStatusEvidence = {
+  ...judgmentSealCompetingStatusEvidence,
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    effect: 'Unclassified status',
+    target: undefined
+  }]
+};
+const unknownTargetStatus = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: unknownTargetStatusEvidence
+});
+assert.equal(unknownTargetStatus, null,
+  'an unclassified same-response status with no usable target invalidates the full candidate set');
+
+// A status observation for a different pair must not suppress the independent
+// candidate attack sensitivity. The source/target pair is ally:1 <-> enemy:1;
+// the final attack pair is enemy:1 -> ally:2.
+const judgmentSealIndependentStatusPairEvidence = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 42, lastLogId: 44, status: 'contiguous_response_batch_only' },
+  logRows: [
+    { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    actor: { key: 'ally:1', side: 'ally' },
+    target: { key: 'enemy:1', side: 'enemy' },
+    effect: 'Judgment Seal'
+  }]
+};
+const independentSealStatusPair = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealIndependentStatusPairEvidence
+});
+assert.equal(independentSealStatusPair.coverage.hypothesisGroupCount, 1,
+  'a different source/recipient pair does not suppress an independent final attack sensitivity');
+assert.equal(independentSealStatusPair.coverage.generatedScenarioCount, 2);
+assert.equal(independentSealStatusPair.scenarios[0].initialState.find(unit => unit.id === 'warrior-2').effects.length, 0);
+assert.deepEqual(independentSealStatusPair.coverage.unmodeledMechanics.map(row => [row.recipientId,row.sourceActorId,row.eventLogIds]), [
+  ['rogue-1','paladin-1',[43]],
+  ['warrior-2','rogue-1',[44]]
+]);
+
+// The same two participants in the reverse direction describe a different
+// recipient: log 43 targets rogue-1, while the final Seal attack targets
+// paladin-1. The earlier status must not hide the independent recipient world.
+const crossedPairRecipientRoster = structuredClone(roster);
+crossedPairRecipientRoster[0].effects = [];
+crossedPairRecipientRoster[0].effectsFieldPresent = false;
+crossedPairRecipientRoster[0].effectsFieldState = 'missing';
+const judgmentSealCrossedPairEvidence = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 42, lastLogId: 44, status: 'contiguous_response_batch_only' },
+  logRows: [
+    { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  effectObservations: [{
+    ...poisonObservation,
+    logId: 43,
+    actor: { key: 'ally:1', side: 'ally' },
+    target: { key: 'enemy:1', side: 'enemy' },
+    effect: 'Judgment Seal'
+  }],
+  attackObservations: [{
+    ...judgmentSealAttackObservation,
+    logId: 44,
+    target: { unitKey: 'ally:1', side: 'ally' }
+  }]
+};
+const crossedPairSensitivity = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: crossedPairRecipientRoster,
+  eventEvidence: judgmentSealCrossedPairEvidence
+});
+assert.equal(crossedPairSensitivity.coverage.hypothesisGroupCount, 1,
+  'a reverse-direction status on another recipient must not suppress the final attack sensitivity');
+assert.equal(crossedPairSensitivity.coverage.generatedScenarioCount, 2);
+assert.deepEqual(crossedPairSensitivity.scenarios.map(scenario =>
+  scenario.initialState.find(unit => unit.id === 'paladin-1').effects), [
+  [],
+  [{
+    key: 'damage_taken', multiplier: 1.32, turns: 1,
+    source: 'Judgment Seal', applierId: 'rogue-1'
+  }]
+]);
+assert.deepEqual(crossedPairSensitivity.coverage.unmodeledMechanics.map(row =>
+  [row.recipientId, row.sourceActorId, row.eventLogIds]), [
+  ['paladin-1', 'rogue-1', [44]],
+  ['rogue-1', 'paladin-1', [43]]
+]);
+
+const judgmentSealMultipleRecipientsEvidence = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+  logRows: [44, 45].map(logId => ({
+    logId, kind: 'attack', hasDetails: true, hasFormula: true
+  })),
+  attackObservations: [
+    { ...judgmentSealAttackObservation, logId: 44 },
+    {
+      ...judgmentSealAttackObservation,
+      logId: 45,
+      target: { unitKey: 'ally:1', side: 'ally' }
+    }
+  ]
+};
+const multipleSealAttackRecipients = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealMultipleRecipientsEvidence
+});
+assert.equal(multipleSealAttackRecipients.coverage.hypothesisGroupCount, 0,
+  'distinct same-response Judgment Seal candidates must not independently create one-sided sensitivity groups');
+assert.equal(multipleSealAttackRecipients.coverage.generatedScenarioCount, 1);
+
+
+
+
 // R246 attack snapshots expose actor.unitKey/target.unitKey, not the event
 // actor.key/target.key shape used by support/status observations. The live
 // provider records candidate shield events without pretending the attack row
@@ -1840,7 +2295,6 @@ for (const invalid of [
   { ...poisonObservation, durationFullTurns: '2' },
   { ...poisonObservation, durationFullTurns: 0 },
   { ...poisonObservation, temporalScope: 'current_remaining_status' },
-  { ...bleedObservation, effectSource: { status: 'ambiguous_multiple_fields' } },
   { ...bleedObservation, target: { key: 'unmapped:target', side: 'ally' } }
 ]) {
   const result = buildLiveMechanicsHypothesisSet({
@@ -1855,6 +2309,134 @@ for (const invalid of [
   assert.equal(result, null, 'malformed or unbound status evidence must not create a hypothesis');
 }
 
+
+// Ambiguous classification/duration aliases block only the known recipient's
+// status sensitivity. Unrelated recipients keep their independent hypotheses.
+{
+  const ambiguousPoisonObservation = {
+    ...poisonObservation,
+    logId: 43,
+    effect: null,
+    effectSource: { status: 'ambiguous_multiple_fields' }
+  };
+  const sameRecipientEvidence = {
+    ...poisonEvidence,
+    cursor: { ...poisonEvidence.cursor, lastLogId: 43 },
+    logRows: [41, 43].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [poisonObservation, ambiguousPoisonObservation]
+  };
+  const sameRecipient = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: sameRecipientEvidence
+  });
+  assert.ok(sameRecipient);
+  assert.equal(sameRecipient.coverage.hypothesisGroupCount, 0,
+    'an ambiguous status on warrior-2 suppresses its otherwise eligible one-row Poison sensitivity');
+  assert.equal(sameRecipient.coverage.generatedScenarioCount, 1);
+  assert.ok(sameRecipient.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'source_status_classification_ambiguous'
+      && row.eventLogIds.includes(43)),
+  'the ambiguous event remains unclassified and target-scoped');
+
+  const otherRecipientObservation = {
+    ...ambiguousPoisonObservation,
+    target: { key: 'ally:1', side: 'ally' }
+  };
+  const otherRecipientEvidence = {
+    ...sameRecipientEvidence,
+    effectObservations: [poisonObservation, otherRecipientObservation]
+  };
+  const independent = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: otherRecipientEvidence
+  });
+  assert.ok(independent);
+  assert.equal(independent.coverage.hypothesisGroupCount, 1,
+    'an ambiguous status on paladin-1 does not suppress warrior-2 Poison worlds');
+  assert.equal(independent.coverage.generatedScenarioCount, 2);
+  assert.ok(independent.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'paladin-1'
+      && row.disposition === 'source_status_classification_ambiguous'
+      && row.eventLogIds.includes(43)));
+}
+
+// Ambiguous duration aliases have the same recipient-scoped suppression rule;
+// never select one clock merely because the status name is known.
+{
+  const ambiguousDurationObservation = {
+    ...poisonObservation,
+    logId: 43,
+    durationFullTurnsSource: { status: 'ambiguous_multiple_fields' }
+  };
+  const evidence = {
+    ...poisonEvidence,
+    cursor: { ...poisonEvidence.cursor, lastLogId: 43 },
+    logRows: [41, 43].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [poisonObservation, ambiguousDurationObservation]
+  };
+  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: evidence });
+  assert.ok(result);
+  assert.equal(result.coverage.hypothesisGroupCount, 0);
+  assert.equal(result.coverage.generatedScenarioCount, 1);
+  assert.ok(result.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'source_status_duration_ambiguous'
+      && row.eventLogIds.includes(43)));
+}
+
+// An ambiguous status whose recipient cannot be mapped cannot be scoped safely.
+{
+  const unmapped = {
+    ...poisonObservation,
+    logId: 43,
+    effect: null,
+    target: { key: 'unmapped:target', side: 'ally' },
+    effectSource: { status: 'ambiguous_multiple_fields' }
+  };
+  const evidence = {
+    ...poisonEvidence,
+    cursor: { ...poisonEvidence.cursor, lastLogId: 43 },
+    logRows: [41, 43].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [poisonObservation, unmapped]
+  };
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: evidence
+  }), null, 'an unscoped status ambiguity fails the full candidate set closed');
+}
+
+// When actor identity is incomplete, the same ambiguous alias is retained as
+// an unclassified recipient-scoped blocker rather than discarding other worlds.
+{
+  const incompleteAmbiguousStatusEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...bleedObservation,
+      logId: 43,
+      actor: undefined,
+      target: { key: 'ally:2', side: 'ally' },
+      effectSource: { status: 'ambiguous_multiple_fields' }
+    }]
+  };
+  const incompleteAmbiguousStatus = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: incompleteAmbiguousStatusEvidence
+  });
+  assert.ok(incompleteAmbiguousStatus);
+  assert.equal(incompleteAmbiguousStatus.coverage.hypothesisGroupCount, 0);
+  assert.equal(incompleteAmbiguousStatus.coverage.generatedScenarioCount, 1);
+  assert.ok(incompleteAmbiguousStatus.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'participant_identity_incomplete'
+      && row.eventLogIds.includes(43)));
+}
 
 // A source-marked accessor is not an absent field. Descriptor inspection must
 // reject it without invoking the getter, rather than synthesizing a status-only
@@ -2406,14 +2988,19 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       { ...judgmentSealAttackObservation, logId: 45 }
     ]
   };
+  const combinedRoster = structuredClone(input.currentRoster);
+  combinedRoster[1].poisoned = true;
+  combinedRoster[1].sourceFieldStates.poisoned = 'boolean_true';
   const combined = buildLiveMechanicsHypothesisSet({
     ...input,
+    currentRoster: combinedRoster,
     eventEvidence: combinedEvidence
   });
   assert.equal(combined.coverage.hypothesisGroupCount, 5,
-    'Aegis lifecycle/allocation plus Poison, Bleed and Burn remain independent source-linked groups');
+    'Aegis lifecycle/allocation, Bleed, Burn and Seal remain independent source-linked groups');
   assert.equal(combined.coverage.generatedScenarioCount, 240,
-    '3 Aegis lifecycle × 2 allocation × 2 Poison × 4 Bleed × 5 Burn alternatives are fully enumerated below the 256-world cap');
+    '3 Aegis lifecycle × 2 allocation × 2 Seal × 4 Bleed × 5 Burn alternatives are fully enumerated below the 256-world cap; active Poison remains known and unweighted');
+
   assert.equal(combined.coverage.optionCoverageComplete, true);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
   const combinedOptionCoverage = combined.coverage.optionCoverageByGroup;
@@ -2426,15 +3013,18 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(combined.coverage.probabilitiesAssigned, false,
     'the complete cross-product remains unweighted simulator assumptions');
   assert.equal(Object.keys(combinedOptionCoverage).length, 5);
-  const combinedPoisonGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
-    groupId.startsWith('poison-recipient-warrior-2-log-42'));
+  const combinedSealGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
+    groupId === 'judgment-seal-recipient-warrior-2-45');
   const combinedBleedGroup = Object.entries(combinedOptionCoverage).find(([groupId]) =>
     groupId.startsWith('bleed-recipient-warrior-2-log-43'));
-  assert.ok(combinedPoisonGroup, 'the combined response must retain the independent Poison alternatives');
-  assert.ok(combinedBleedGroup, 'the combined response must retain the independent Bleed alternatives');
-  assert.deepEqual(combinedPoisonGroup[1], [
-    'expired-before-decision-cursor', 'active-at-applied-duration'
+  assert.ok(!Object.keys(combinedOptionCoverage).some(groupId =>
+    groupId.startsWith('poison-recipient-warrior-2-log-42')),
+  'the known active Poison field remains in the baseline rather than creating speculative duration worlds');
+  assert.ok(combinedSealGroup, 'the final Seal attack retains its own independent sensitivity group');
+  assert.deepEqual(combinedSealGroup[1], [
+    'no-active-modifier-at-current-cursor', 'active-applier-owned-one-action-clock'
   ]);
+  assert.ok(combinedBleedGroup, 'the combined response must retain the independent Bleed alternatives');
   assert.deepEqual(combinedBleedGroup[1], [
     'expired-before-decision-cursor',
     'active-1-stack-at-applied-duration',
