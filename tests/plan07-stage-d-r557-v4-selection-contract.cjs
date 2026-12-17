@@ -310,7 +310,7 @@ assert.doesNotMatch(selectionWorkflow, /Exercise root-backed training lineage/,
   'the selection stage must not rerun the training-root producer as a test');
 assert.match(selectionWorkflow, /gh run download/,
   'the trusted selection job must consume the immutable upstream training artifact');
-assert.match(selectionWorkflow, /--prepare-plan[\\s\\S]*--execute/,
+assert.match(selectionWorkflow, /--prepare-plan[\s\S]*--reserve[\s\S]*--execute/,
   'the actual selection runner continues to freeze, reserve and execute the selection partition');
 
 process.stdout.write('R557 v4 read-only model-selection/OIDC contracts passed\\n');
