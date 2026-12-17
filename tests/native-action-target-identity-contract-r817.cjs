@@ -1665,22 +1665,20 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       })
       : fixture.roster;
 
+    let failure = null;
     try {
-      assertCode(() => makeProvider({
+      makeProvider({
         ...fixture,
         roster: rosterInput,
         targetSpec: { targetId: fixture.enemyId },
         coverage,
         callbackCounts
-      }), 'STRATEGY_TOKEN_STATE_INVALID',
-      'poisoned roster/token descriptors must fail at the explicit token boundary');
-      assert.equal(hostileCalls, 0,
-        'no replaced Array/Object/Number/String intrinsic may execute after the descriptor trap');
-      assert.equal(getterCalls, 0,
-        'own and inherited token accessors must not execute during pre-clone validation');
-      assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
-        'malformed token state must be rejected before all providers');
+      });
+    } catch (error) {
+      failure = error;
     } finally {
+      // Restore before calling Node assert helpers: assert.throws itself
+      // iterates expectation metadata using the live Array iterator.
       nativeDefine(Array.prototype, Symbol.iterator, iteratorDescriptor);
       nativeDefine(Object, 'getOwnPropertyDescriptor', objectDescriptorDescriptor);
       nativeDefine(Object, 'getPrototypeOf', objectPrototypeDescriptor);
@@ -1688,6 +1686,14 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       nativeDefine(Number, 'isSafeInteger', safeIntegerDescriptor);
       nativeDefine(globalThis, 'String', globalStringDescriptor);
     }
+    assert.equal(failure?.code, 'STRATEGY_TOKEN_STATE_INVALID',
+      'poisoned roster/token descriptors must fail at the explicit token boundary');
+    assert.equal(hostileCalls, 0,
+      'no replaced Array/Object/Number/String intrinsic may execute after the descriptor trap');
+    assert.equal(getterCalls, 0,
+      'own and inherited token accessors must not execute during pre-clone validation');
+    assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+      'malformed token state must be rejected before all providers');
     assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), iteratorDescriptor);
     assert.deepEqual(nativeGetOwn(Object, 'getOwnPropertyDescriptor'), objectDescriptorDescriptor);
     assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), objectPrototypeDescriptor);
