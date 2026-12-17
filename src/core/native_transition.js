@@ -1621,7 +1621,10 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
  * Only JSON-shaped records and arrays are accepted at this boundary. Skill,
  * modifier and proc metadata are ordinary data records, not class instances.
  */
-function snapshotNativeActionValue(value, field, context = null, depth = 0) {
+function snapshotNativeActionValue(
+  value, field, context = null, depth = 0,
+  recordPrototype = NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE
+) {
   const state = context || { active: new NATIVE_SNAPSHOT_WEAKSET(), nodes: 0, stringUnits: 0 };
   const type = typeof value;
   if (type === 'string') {
@@ -1706,7 +1709,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
     // Match structuredClone's ordinary plain-record prototype for resolver
     // payloads. Every member is still copied only from an own data descriptor;
     // accessors and caller-controlled prototype values are never traversed.
-    output = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE);
+    output = NATIVE_SNAPSHOT_OBJECT_CREATE(recordPrototype);
   }
 
   NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_ADD, state.active, [value]);
@@ -1749,7 +1752,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
       if (!nativeSnapshotHasOwn(descriptor, 'value')) {
         nativeActionInputFailure(field + '.' + key, 'accessor');
       }
-      const nested = snapshotNativeActionValue(descriptor.value, field + '.' + key, state, depth + 1);
+      const nested = snapshotNativeActionValue(descriptor.value, field + '.' + key, state, depth + 1, recordPrototype);
       const preserveTokenDescriptor = key === 'tokens' || key === 'tokensMax'
         || field.endsWith('.tokens') || field.endsWith('.tokensMax');
       NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(output, key, {
@@ -2185,7 +2188,8 @@ function snapshotNativeCombatantRoster(roster) {
   for (let unitIndex = 0; unitIndex < rosterLength; unitIndex += 1) {
     if (!sourceRows[unitIndex]) continue;
     detachedRoster[unitIndex] = snapshotNativeActionValue(
-      sourceRows[unitIndex], 'roster[' + unitIndex + ']', snapshotState, 1
+      sourceRows[unitIndex], 'roster[' + unitIndex + ']', snapshotState, 1,
+      NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE
     );
   }
 
@@ -2229,7 +2233,9 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     // Event projection retains the exact pre-action roster without passing the
     // original caller graph to structuredClone. A combatant Proxy may be valid
     // at this boundary even when the platform's structured clone rejects it.
-    const beforeStateSnapshot = snapshotNativeActionValue(detachedRoster, 'beforeStateSnapshot');
+    const beforeStateSnapshot = snapshotNativeActionValue(
+      detachedRoster, 'beforeStateSnapshot', null, 0, NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE
+    );
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
     // contains an Aegis link, plus the actor/recipients of a new Aegis cast.
@@ -2364,7 +2370,9 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // structuredClone normalizes null-prototype own-data snapshots to ordinary
       // objects, which would make unchanged nested Engine ledgers (for example
       // effects rows) compare as mutations after the Native pre-clone boundary.
-      const resolverBefore = snapshotNativeActionValue(roster, 'resolverBefore');
+      const resolverBefore = snapshotNativeActionValue(
+        roster, 'resolverBefore', null, 0, NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE
+      );
       // Snapshot source-owned effect rows by recipient and exact own-data
       // record. This survives resolvers that return a cloned state graph while
       // distinguishing a new grant, which has no pre-action snapshot.
