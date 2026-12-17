@@ -49,7 +49,11 @@ export function mountVeyraStatusPanel({
   const sideSelect = doc.createElement('select');
   sideSelect.setAttribute('aria-label', 'Your battle side');
   sideSelect.setAttribute('data-veyra-side-pin', 'true');
-  for (const [value, label] of [['', 'Choose your side'], ['ally', 'Ally'], ['enemy', 'Enemy']]) {
+  const sideOptions = [['', 'Choose your side'], ['ally', 'Ally'], ['enemy', 'Enemy']];
+  for (let optionIndex = 0; optionIndex < sideOptions.length; optionIndex += 1) {
+    const optionValues = sideOptions[optionIndex];
+    const value = optionValues[0];
+    const label = optionValues[1];
     const option = doc.createElement('option');
     option.value = value;
     option.textContent = label;
@@ -189,22 +193,31 @@ export function mountVeyraStatusPanel({
       'not_required', 'verified', 'not_verified', 'unresolved'
     ]);
     if (partyLeadershipStatus !== null) result.partyLeadershipStatus = partyLeadershipStatus;
-    for (const [key, min, max] of [
+    const boundedIntegerFields = [
       ['turnNo', 0, 1000000000],
       ['stateReadTurnNo', 0, 1000000000],
       ['localStateReadAgeMs', 0, 86400000],
       ['legalActionCount', 0, 100000]
-    ]) {
+    ];
+    for (let fieldIndex = 0; fieldIndex < boundedIntegerFields.length; fieldIndex += 1) {
+      const field = boundedIntegerFields[fieldIndex];
+      const key = field[0];
+      const min = field[1];
+      const max = field[2];
       const number = boundedDisplayInteger(ownDataValue(value, key), min, max);
       if (number !== null) result[key] = number;
     }
-    for (const [key, allowed] of [
+    const enumFields = [
       ['candidateAvailability', ['available', 'unavailable', 'unresolved']],
       ['candidateSetStatus', [
         'complete_for_current_viewer_inventory', 'completeness_unverified',
         'incomplete', 'unresolved'
       ]]
-    ]) {
+    ];
+    for (let enumIndex = 0; enumIndex < enumFields.length; enumIndex += 1) {
+      const field = enumFields[enumIndex];
+      const key = field[0];
+      const allowed = field[1];
       const item = displayEnum(value, key, allowed);
       if (item !== null) result[key] = item;
     }
@@ -602,7 +615,11 @@ export function mountVeyraStatusPanel({
     ['tick', 'Run one decision', 'tickNow']
   ];
   const controls = doc.createElement('div');
-  for (const [key, label, method] of actions) {
+  for (let actionIndex = 0; actionIndex < actions.length; actionIndex += 1) {
+    const action = actions[actionIndex];
+    const key = action[0];
+    const label = action[1];
+    const method = action[2];
     const button = doc.createElement('button');
     button.type = 'button';
     button.textContent = label;

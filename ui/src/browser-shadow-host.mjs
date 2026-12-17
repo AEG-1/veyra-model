@@ -284,7 +284,8 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
         descriptor.value, path + '[' + index + ']', errorCode, state, depth + 1
       );
     }
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       if (key === 'length') continue;
       const numericIndex = typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)
         ? Number(key) : -1;
@@ -320,7 +321,8 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
       fail(errorCode, path + ' must not inherit configuration fields', { field: path });
     }
     snapshot = Object.create(null);
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -482,8 +484,11 @@ function normalizeStartContext(value) {
   // Do not accept caller-supplied transport/fetch/endpoints: the host owns the
   // read-only transport and its one-route allowlist. Check the prototype chain
   // as well as own properties without invoking lookup or property access traps.
-  for (const forbidden of ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider']) {
-    assertStartContextFieldAbsent(context, forbidden);
+  const forbiddenStartContextFields = [
+    'transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider'
+  ];
+  for (let fieldIndex = 0; fieldIndex < forbiddenStartContextFields.length; fieldIndex += 1) {
+    assertStartContextFieldAbsent(context, forbiddenStartContextFields[fieldIndex]);
   }
 
   if (isSoloBattleValue != null && typeof isSoloBattleValue !== 'boolean') {
@@ -857,7 +862,8 @@ export function createVeyraBrowserShadowHost({
     let actionCount = 0;
     let timeoutMarkerCount = 0;
     let explicitSkipCount = 0;
-    for (const turn of ownerTurns) {
+    for (let turnIndex = 0; turnIndex < ownerTurns.length; turnIndex += 1) {
+      const turn = ownerTurns[turnIndex];
       if (Object.prototype.hasOwnProperty.call(classificationCounts, turn?.classification)) {
         classificationCounts[turn.classification] += 1;
       }

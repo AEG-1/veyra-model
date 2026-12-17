@@ -220,6 +220,8 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.notStrictEqual(reinstalled, installed,
     label + ': reinstall creates a new controller instance');
   assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
+  assert.doesNotThrow(() => reinstalled.refresh(),
+    label + ': the reinstalled panel renders while the page iterator remains poisoned');
   assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly while the page iterator remains poisoned');
   assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
   vm.runInContext(`
