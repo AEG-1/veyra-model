@@ -121,7 +121,9 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
     error.code = 'STRATEGY_COMBAT_HP_INPUT_INVALID';
     throw error;
   }
-  for (const field of ['shield', 'reviveShieldAmount', 'reviveShieldTurns', 'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle']) {
+  const shieldFields = ['shield', 'reviveShieldAmount', 'reviveShieldTurns', 'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'];
+  for (let shieldIndex = 0; shieldIndex < shieldFields.length; shieldIndex += 1) {
+    const field = shieldFields[shieldIndex];
     if (!nativeSnapshotHasOwn(unit, field)) {
       const error = new Error(`${label} requires explicit ${field} shield state`);
       error.code = 'STRATEGY_COMBAT_SHIELD_INPUT_MISSING'; error.unitId = unit.id; error.field = field; throw error;
@@ -927,7 +929,9 @@ function applyTokenGain(actor, token) {
   }
 
   if (!writeFailure) {
-    for (const field of ['tokens', 'tokensMax']) {
+    const writeFields = ['tokens', 'tokensMax'];
+    for (let writeIndex = 0; writeIndex < writeFields.length; writeIndex += 1) {
+      const field = writeFields[writeIndex];
       let actual;
       try {
         actual = readTokenLedgerDescriptor(actor, field, {
@@ -951,7 +955,9 @@ function applyTokenGain(actor, token) {
     // setter the bridge called. A Proxy setter for tokens may mutate tokensMax
     // as a side effect even when tokensMax was already equal to the declared
     // cap and therefore needed no direct forward write.
-    for (const field of ['tokensMax', 'tokens']) {
+    const rollbackFields = ['tokensMax', 'tokens'];
+    for (let rollbackIndex = 0; rollbackIndex < rollbackFields.length; rollbackIndex += 1) {
+      const field = rollbackFields[rollbackIndex];
       const original = originalDescriptors[field];
       let alreadyRestored = false;
       try {
@@ -980,7 +986,9 @@ function applyTokenGain(actor, token) {
     // Re-read the complete original ledger only after all reverse restores have
     // run. A later Proxy trap must not be able to silently corrupt an earlier
     // field whose individual restore had already appeared successful.
-    for (const field of ['tokens', 'tokensMax']) {
+    const finalTokenFields = ['tokens', 'tokensMax'];
+    for (let finalIndex = 0; finalIndex < finalTokenFields.length; finalIndex += 1) {
+      const field = finalTokenFields[finalIndex];
       try {
         const actual = readTokenLedgerDescriptor(actor, field, {
           required: originalDescriptors[field] !== null,
@@ -2231,13 +2239,15 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         resourceTransition: action.resourceTransition ?? null,
         riderOutcomes
       });
-      uncertainty = [...new Set([
-        ...mechanicStateUncertainty,
-        ...(NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.uncertainty) ? result.uncertainty : [])
-      ])];
+      uncertainty = mergeUniqueArrayValues(
+        mechanicStateUncertainty,
+        NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.uncertainty) ? result.uncertainty : []
+      );
       // Lifecycle-only Aegis uncertainty is event metadata, not a deterministic
       // action failure: the current hit is fully resolved and remains evaluable.
-      if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.lifecycleUncertainty)) lifecycleUncertainty.push(...result.lifecycleUncertainty);
+      if (NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(result.lifecycleUncertainty)) {
+        lifecycleUncertainty = mergeUniqueArrayValues(lifecycleUncertainty, result.lifecycleUncertainty);
+      }
       if (action.procCatalogComplete !== true) uncertainty.push('complete eligible-proc inventory/probabilities not declared');
       const procRows = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(action.procConfig) ? action.procConfig : [];
       for (let procIndex = 0; procIndex < procRows.length; procIndex += 1) {
@@ -2249,7 +2259,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // The same Engine-owned contract is used by direct deterministic policy
       // and Native stochastic search; unknown future proc outcomes cannot look
       // like resolved zero effects in either consumer.
-      uncertainty.push(...collectProcResolutionUncertainty(result.procs));
+      uncertainty = mergeUniqueArrayValues(uncertainty, collectProcResolutionUncertainty(result.procs));
     } else {
       // Explicit caller resolvers take precedence over built-in partial
       // capture-backed resolvers; callers may supply a more complete native
@@ -2394,7 +2404,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       }
       if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.uncertainty)) {
         uncertainty.push(`resolver uncertainty ledger missing:${action.skill.name}`);
-      } else uncertainty = [...new Set([...mechanicStateUncertainty, ...output.uncertainty])];
+      } else uncertainty = mergeUniqueArrayValues(mechanicStateUncertainty, output.uncertainty);
       // A dead Aegis protector can be revived while its source-action clock is
       // still pending. Captures establish the dead-protector no-redirect case,
       // but do not establish whether Revive restores interception. Continue the
@@ -2460,7 +2470,7 @@ function finish(afterState, action, result, token, uncertainty, beforeState, pub
   if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(events)) throw new TypeError('publicEventProjector must return an array');
   const projectedEvents = lifecycleUncertainty.length
     ? events.map(event => event && typeof event === 'object'
-      ? { ...event, lifecycleUncertainty: [...new Set([...(event.lifecycleUncertainty || []), ...lifecycleUncertainty])] }
+      ? { ...event, lifecycleUncertainty: mergeUniqueArrayValues(event.lifecycleUncertainty || [], lifecycleUncertainty) }
       : event)
     : events;
   return { afterState, events: projectedEvents, uncertainty };
