@@ -412,6 +412,62 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'trim'), originalTrim);
   }
 
+  // The descriptor trap can replace globalThis.structuredClone immediately
+  // before the maintained unresolved consumer copies its decision binding.
+  // Use only the module-captured primitive; never re-read the mutable global.
+  {
+    const originalClone = Object.getOwnPropertyDescriptor(globalThis, 'structuredClone');
+    const nativeDefine = Object.defineProperty;
+    let poisonedCalls = 0;
+    let trapCalls = 0;
+    let unresolved = null;
+    let failure = null;
+    const rawDescriptor = new Proxy({ id: 'proxy-clone-live-skill', name: 'Revive' }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'free_token_proc') {
+          trapCalls += 1;
+          nativeDefine(globalThis, 'structuredClone', {
+            ...originalClone,
+            value() {
+              poisonedCalls += 1;
+              throw new Error('R420 unresolved envelope must use its captured structuredClone');
+            }
+          });
+          return {
+            value: false,
+            enumerable: true,
+            configurable: true,
+            writable: true
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      unresolved = resolveEnvelope('Revive', 'Cleric', null, null, {
+        preboundDescriptor: {
+          descriptor: { descriptorMetadata: { rawDescriptor } }
+        }
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      nativeDefine(globalThis, 'structuredClone', originalClone);
+    }
+    assert.equal(failure, null,
+      'maintained unresolved current-viewer envelope must survive structuredClone replacement from a descriptor trap');
+    assert.ok(trapCalls > 0, 'the raw descriptor must replace structuredClone during lifecycle inspection');
+    assert.equal(unresolved?.status, 'unresolved');
+    assert.equal(unresolved?.reasonCode, 'action_envelope_input_unknown');
+    assert.ok(unresolved?.unresolvedInputs.includes('ReviveTokenGainRule'));
+    assert.equal(Object.prototype.hasOwnProperty.call(unresolved || {}, 'tokenTransition'), false,
+      'unmodeled token lifecycle must not create a token transition');
+    assert.equal(poisonedCalls, 0,
+      'the unresolved decision binding must use its module-captured structuredClone');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'structuredClone'), originalClone,
+      'the original global structuredClone descriptor must be restored exactly');
+  }
+
   const lifecycleFields = [
     ['free_token_proc', false],
     ['free_token_chance', 0],
