@@ -753,6 +753,8 @@ function observeProviderSkills(skills) {
   const originalChaosMarksDescriptor =
     originalGetOwnPropertyDescriptor(Object.prototype, 'chaosMarks');
   let getterCalls = 0;
+  let poisonedHasOwnCalls = 0;
+  let poisonedIteratorCalls = 0;
 
   function poisonReflectionGlobals() {
     originalDefineProperty(Reflect, 'ownKeys', {
@@ -769,11 +771,17 @@ function observeProviderSkills(skills) {
     });
     originalDefineProperty(Object, 'hasOwn', {
       ...originalObjectHasOwnDescriptor,
-      value() { return true; }
+      value() {
+        poisonedHasOwnCalls += 1;
+        return true;
+      }
     });
     originalDefineProperty(Array.prototype, Symbol.iterator, {
       ...originalArrayIteratorDescriptor,
-      value() { throw new Error('poisoned Array iterator must not run after Proxy trap'); }
+      value() {
+        poisonedIteratorCalls += 1;
+        throw new Error('poisoned Array iterator must not run after Proxy trap');
+      }
     });
     originalDefineProperty(Object.prototype, 'chaosMarks', {
       configurable: true, enumerable: false, writable: true, value: 999
@@ -808,6 +816,9 @@ function observeProviderSkills(skills) {
   assert.equal(snapshotActorObservablePublicRoster(baseline)[1].chaosMarks, 0);
   const baselineValue = ValueObservation.buildPublicStateValueObservation(baseline, 'ally');
   const baselineFeatures = FeatureV2.buildPublicStateWinFeaturesV2(baselineValue);
+  assert.equal(baselineFeatures.self_chaos_marks_mean, 0);
+  assert.equal(baselineFeatures.self_chaos_marks_mean_known_fraction, 1,
+    'the self own-data Chaos zero remains known through public projection');
   assert.equal(baselineFeatures.opponent_chaos_marks_mean, 0);
   assert.equal(baselineFeatures.opponent_chaos_marks_mean_known_fraction, 1,
     'the unpoisoned public-value → WPR v2 path retains the actual observed zero');
@@ -887,6 +898,10 @@ function observeProviderSkills(skills) {
     );
   }
   assert.equal(getterCalls, 0, 'hostile snapshots must not execute caller getters');
+  assert.equal(poisonedHasOwnCalls, 0,
+    'the public-value projection must not call the poisoned Object.hasOwn implementation');
+  assert.equal(poisonedIteratorCalls, 0,
+    'the public-value projection must not call the poisoned Array iterator');
 }
 
 console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');
