@@ -1594,6 +1594,64 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   );
 }
 
+// Global unmodeled mechanics are first-class evidence, not a fake recipient.
+// They retain one unchanged diagnostic world while withholding any candidate.
+{
+  const globalEntry = {
+    mechanic: 'Unclassified status',
+    targetScope: 'global',
+    recipientId: null,
+    sourceActorId: 'enemy',
+    disposition: 'source_status_join_unresolved',
+    rationale: 'The same-response status row has no safely identifiable recipient.',
+    eventLogIds: [43],
+    evidenceRefs: ['live-response:7001:log:43']
+  };
+  const globalCursor = { ...sourceCursor, lastLogId: 43 };
+  const globalSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor: globalCursor,
+    hypothesisGroups: [],
+    unmodeledMechanics: [globalEntry]
+  });
+  assert.equal(globalSet.coverage.hypothesisGroupCount, 0);
+  assert.equal(globalSet.coverage.generatedScenarioCount, 1);
+  assert.equal(globalSet.coverage.mechanicCoverageComplete, false);
+  assert.deepEqual(globalSet.coverage.unmodeledMechanics, [globalEntry]);
+  const globalResult = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: globalSet,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 0.5 })) };
+    }
+  });
+  assert.equal(globalResult.worldCount, 1);
+  assert.equal(globalResult.recommendation.status, 'baseline_diagnostic_only_unmodeled_mechanics');
+  assert.equal(globalResult.recommendation.candidateHandle, null);
+  assert.equal(globalResult.liveSubmissionAuthorized, false);
+
+  for (const invalidTarget of [
+    { targetScope: 'global', recipientId: 'recipient' },
+    { targetScope: 'recipient', recipientId: null },
+    { targetScope: 'team', recipientId: null },
+    { targetScope: undefined, recipientId: null }
+  ]) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState,
+      sourceCursor: globalCursor,
+      hypothesisGroups: [],
+      unmodeledMechanics: [{ ...globalEntry, ...invalidTarget }]
+    }), /unmodeled mechanic entries require a typed target scope/);
+  }
+}
+
 verifyStochasticUnresolvedOutcomeBoundary().then(() => {
   console.log('Live hypothesis decision contract passed: conditional candidate safety, unresolved-outcome scorer isolation, and stochastic fail-closed boundary.');
 }).catch(error => {

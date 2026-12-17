@@ -535,8 +535,13 @@ function buildLiveHypothesisSet({
   }
   const normalizedUnmodeledMechanics = unmodeledMechanics.map((item, index) => {
     record(item, 'unmodeledMechanics[' + index + ']');
+    const targetScope = item.targetScope ?? 'recipient';
+    const targetIdentityValid = targetScope === 'global'
+      ? item.recipientId === null
+      : targetScope === 'recipient'
+        && typeof item.recipientId === 'string' && item.recipientId.trim().length > 0;
     if (typeof item.mechanic !== 'string' || !item.mechanic.trim()
-        || typeof item.recipientId !== 'string' || !item.recipientId.trim()
+        || !targetIdentityValid
         || typeof item.disposition !== 'string' || !item.disposition.trim()
         || typeof item.rationale !== 'string' || !item.rationale.trim()
         || !Array.isArray(item.eventLogIds) || item.eventLogIds.length === 0
@@ -545,11 +550,13 @@ function buildLiveHypothesisSet({
         || !item.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())
         || (item.sourceActorId != null
           && (typeof item.sourceActorId !== 'string' || !item.sourceActorId.trim()))) {
-      throw new TypeError('unmodeled mechanic entries require a typed identity, disposition, rationale, event ids and evidence refs');
+      throw new TypeError('unmodeled mechanic entries require a typed target scope, disposition, rationale, event ids and evidence refs');
     }
     return {
       mechanic: item.mechanic,
-      recipientId: item.recipientId,
+      ...(targetScope === 'global'
+        ? { targetScope: 'global', recipientId: null }
+        : { recipientId: item.recipientId }),
       ...(item.sourceActorId == null ? {} : { sourceActorId: item.sourceActorId }),
       disposition: item.disposition,
       rationale: item.rationale,
