@@ -492,13 +492,15 @@ function validateR557V4SelectionReceipt(receipt) {
   return receipt;
 }
 function validateR557V4CalibrationRootManifest(manifest) {
+  const invalid = message => fail(message, 'R557_CALIBRATION_RECEIPT_INVALID');
   if (!isR557V4Record(manifest) || manifest.schema !== R557_V4_CALIBRATION_ROOT_MANIFEST_SCHEMA
       || manifest.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
       || !Array.isArray(manifest.generatedPartitions)
       || manifest.generatedPartitions.length !== 1 || manifest.generatedPartitions[0] !== 'calibration'
       || manifest.sourceRootCount !== 12 || !Array.isArray(manifest.sourceRootRegistry)
       || manifest.sourceRootRegistry.length !== 12
-      || !Array.isArray(manifest.cells)
+      || !Array.isArray(manifest.cells) || manifest.cells.length < 1
+      || manifest.cells.length > POPULATIONS.length * MATCH_MODES.length
       || manifest.populationRootCount !== manifest.cells.length * 12
       || !Array.isArray(manifest.populationRootReceiptRegistry)
       || manifest.populationRootReceiptRegistry.length !== manifest.populationRootCount
@@ -507,24 +509,108 @@ function validateR557V4CalibrationRootManifest(manifest) {
       || manifest.finalTest.generatedPopulationRootCount !== 0 || manifest.finalTest.accessed !== false
       || manifest.seedManifestSha256 !== getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4)
       || manifest.rootGeneratorConfigSha256 !== getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION_V4)) {
-    fail('R495 calibration root manifest is invalid or contains final-test access',
-      'R557_CALIBRATION_RECEIPT_INVALID');
+    invalid('R495 calibration root manifest is invalid or contains final-test access');
   }
+
+  const split = validateR557V4SplitManifest(manifest.splitManifest, {
+    trainingClusters: 20, modelSelectionClusters: 12, calibrationClusters: 12, finalTestClusters: 0
+  }, 'R495 calibration', 'R557_CALIBRATION_RECEIPT_INVALID');
+  sha(manifest.sourceRootRegistrySha256, 'R495 calibration source-root registry digest');
+  sha(manifest.populationRootReceiptRegistrySha256, 'R495 calibration population-root registry digest');
+  if (manifest.sourceRootRegistrySha256 !== digest(manifest.sourceRootRegistry)) {
+    invalid('R495 source-root registry digest does not match its complete registry');
+  }
+
+  // The root registry is the canonical 12-root identity set for this
+  // calibration execution. Cardinality alone is insufficient: a resealed
+  // receipt must not substitute a different cluster or duplicate an identity.
+  const sourceByCluster = new Map();
+  const sourceByIdentity = new Map();
+  for (const row of manifest.sourceRootRegistry) {
+    if (!isR557V4Record(row)) invalid('R495 source-root registry contains a malformed row');
+    const identity = sha(row.sourceRootIdentitySha256, 'R495 source-root identity');
+    const clusterId = sha(row.clusterId, 'R495 source-root cluster ID');
+    const receiptSha256 = sha(row.sourceRootReceiptSha256, 'R495 source-root receipt digest');
+    if (sourceByCluster.has(clusterId) || sourceByIdentity.has(identity)) {
+      invalid('R495 source-root registry repeats a source identity or cluster');
+    }
+    sourceByCluster.set(clusterId, {
+      sourceRootIdentitySha256: identity,
+      clusterId,
+      sourceRootReceiptSha256: receiptSha256
+    });
+    sourceByIdentity.set(identity, clusterId);
+  }
+  const calibrationClusters = split.calibrationClusters.slice().sort();
+  if (!same([...sourceByCluster.keys()].sort(), calibrationClusters)) {
+    invalid('R495 source-root registry does not equal the 12 calibration split clusters');
+  }
+  const sortedSourceRegistry = manifest.sourceRootRegistry.slice()
+    .sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  if (!same(manifest.sourceRootRegistry, sortedSourceRegistry)) {
+    invalid('R495 source-root registry ordering is not canonical');
+  }
+
+  // Every active population/mode cell must contain exactly the same 12
+  // calibration source roots. The separate population receipt registry must
+  // be precisely the sorted flattening of those cell records.
+  const cellKeys = new Set();
+  const expectedPopulationRegistry = [];
   for (const cell of manifest.cells) {
-    if (!isR557V4Record(cell) || !Array.isArray(cell.roots) || cell.roots.length !== 12
-        || cell.roots.some(row => !isR557V4Record(row) || typeof row.clusterId !== 'string')) {
-      fail('R495 calibration root manifest has an incomplete cell root inventory',
-        'R557_CALIBRATION_RECEIPT_INVALID');
+    if (!isR557V4Record(cell)
+        || !POPULATIONS.includes(cell.populationId)
+        || !MATCH_MODES.includes(cell.matchMode)
+        || cell.cellKey !== cell.populationId + '::' + cell.matchMode
+        || cellKeys.has(cell.cellKey)
+        || !Array.isArray(cell.roots) || cell.roots.length !== 12) {
+      invalid('R495 calibration root manifest has a malformed or duplicate population cell');
+    }
+    sha(cell.populationContractSha256, 'R495 population contract digest');
+    cellKeys.add(cell.cellKey);
+    const cellClusters = new Set();
+    const cellIdentities = new Set();
+    for (const row of cell.roots) {
+      if (!isR557V4Record(row)) invalid('R495 calibration cell has a malformed root row');
+      const identity = sha(row.sourceRootIdentitySha256, 'R495 cell source-root identity');
+      const clusterId = sha(row.clusterId, 'R495 cell source-root cluster ID');
+      const initialStateSha256 = sha(row.initialStateSha256, 'R495 cell initial-state digest');
+      const sourceReceiptSha256 = sha(row.sourceRootReceiptSha256, 'R495 cell source-root receipt digest');
+      const populationReceiptSha256 = sha(row.populationRootReceiptSha256, 'R495 cell population-root receipt digest');
+      const source = sourceByCluster.get(clusterId);
+      if (!source || source.sourceRootIdentitySha256 !== identity
+          || source.sourceRootReceiptSha256 !== sourceReceiptSha256
+          || cellClusters.has(clusterId) || cellIdentities.has(identity)) {
+        invalid('R495 calibration cell roots do not match the complete source-root registry');
+      }
+      cellClusters.add(clusterId);
+      cellIdentities.add(identity);
+      expectedPopulationRegistry.push({
+        cellKey: cell.cellKey,
+        clusterId,
+        sourceRootIdentitySha256: identity,
+        populationRootReceiptSha256: populationReceiptSha256,
+        initialStateSha256
+      });
+    }
+    if (!same([...cellClusters].sort(), calibrationClusters)
+        || !same([...cellIdentities].sort(), [...sourceByIdentity.keys()].sort())) {
+      invalid('R495 calibration cell does not contain the same complete 12-root source set');
     }
   }
+
+  expectedPopulationRegistry.sort((a, b) =>
+    (a.cellKey + '::' + a.clusterId).localeCompare(b.cellKey + '::' + b.clusterId));
+  if (expectedPopulationRegistry.length !== manifest.populationRootCount
+      || manifest.populationRootReceiptRegistrySha256 !== digest(manifest.populationRootReceiptRegistry)
+      || !same(manifest.populationRootReceiptRegistry, expectedPopulationRegistry)) {
+    invalid('R495 population-root receipt registry is not the exact flattening of the per-cell roots');
+  }
+
   const core = { ...manifest };
   delete core.rootClusterManifestSha256;
   if (sha(manifest.rootClusterManifestSha256, 'calibration root manifest digest') !== digest(core)) {
-    fail('R495 calibration root manifest digest is invalid', 'R557_CALIBRATION_RECEIPT_INVALID');
+    invalid('R495 calibration root manifest digest is invalid');
   }
-  validateR557V4SplitManifest(manifest.splitManifest, {
-    trainingClusters: 20, modelSelectionClusters: 12, calibrationClusters: 12, finalTestClusters: 0
-  }, 'R495 calibration', 'R557_CALIBRATION_RECEIPT_INVALID');
   return manifest;
 }
 function validateR557V4CalibrationReceipt(receipt) {
