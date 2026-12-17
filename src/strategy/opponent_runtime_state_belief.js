@@ -2804,6 +2804,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
         status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
+        mechanics: Object.fromEntries(teammate.mechanicStateObservations
+          .map(row => [row.field, rowKnownnessForDigest(row)])),
         resourceTransitions: resourceTransitionKnownnessForDigest(teammate.resourceTransitionObservations),
         engineRoster: {
           readiness: teammate.engineRosterProjection.engineRosterReadiness,
@@ -2828,6 +2830,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           worldContext.controlledActorRuntimeState.effectMemberObservations),
         controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
           .map(row => [row.field, rowKnownnessForDigest(row)])),
+        controlledActorMechanics: Object.fromEntries(
+          (worldContext.controlledActorMechanicStateObservations || [])
+            .map(row => [row.field, rowKnownnessForDigest(row)])),
         controlledActorResourceTransitions: resourceTransitionKnownnessForDigest(
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
         controlledActorEngineRoster: {
@@ -2891,6 +2896,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             exchangeStatBreakdown: exchangeStatBreakdownKnownnessForDigest(
               opponent.exchangeStatBreakdownObservations),
             status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
+            mechanics: Object.fromEntries(opponent.mechanicStateObservations
+              .map(row => [row.field, rowKnownnessForDigest(row)])),
             resourceTransitions: resourceTransitionKnownnessForDigest(opponent.resourceTransitionObservations),
             engineRoster: {
               readiness: opponent.engineRosterProjection.engineRosterReadiness,
@@ -2924,6 +2931,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         directCombatStatObservations: stableValue(
           worldContext.controlledActorDirectCombatStatObservations),
         statusObservations: stableValue(worldContext.controlledActorStatusObservations),
+        mechanicStateObservations: stableValue(
+          worldContext.controlledActorMechanicStateObservations),
         resourceTransitionObservations: stableValue(
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
         exchangeStatBreakdownObservations: stableValue(
@@ -2944,6 +2953,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         directCombatStatObservations: stableValue(teammate.directCombatStatObservations),
         exchangeStatBreakdownObservations: stableValue(teammate.exchangeStatBreakdownObservations),
         statusObservations: stableValue(teammate.statusObservations),
+        mechanicStateObservations: stableValue(teammate.mechanicStateObservations),
         resourceTransitionObservations: stableValue(teammate.resourceTransitionObservations),
         effectMemberObservations: stableValue(teammate.effectMemberObservations),
         engineRosterProjection: stableValue(teammate.engineRosterProjection),
@@ -2962,6 +2972,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
           exchangeStatBreakdownObservations: stableValue(opponent.exchangeStatBreakdownObservations),
           statusObservations: stableValue(opponent.statusObservations),
+          mechanicStateObservations: stableValue(opponent.mechanicStateObservations),
           resourceTransitionObservations: stableValue(opponent.resourceTransitionObservations),
           effectMemberObservations: stableValue(opponent.effectMemberObservations),
           engineRosterProjection: stableValue(opponent.engineRosterProjection),
@@ -3332,6 +3343,7 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
       statusObservations: controlledActor.statusObservations,
+      mechanicStateObservations: controlledActor.mechanicStateObservations,
       effectMemberObservations: controlledActor.effectMemberObservations,
       resourceTransitionEvidenceRevision: controlledActor.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: controlledActor.resourceTransitionObservations,
@@ -3369,6 +3381,8 @@ function buildOpponentRuntimeStateBelief({
           sourcePath: publicState[spec.name].sourcePath
         })),
         statusObservations: normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch),
+        mechanicStateObservations: normalizeCurrentMechanicStateObservations(
+          unit, identity, matchId, observationBatch),
         effectMemberObservations: normalizeCurrentEffectMemberObservations(
           effectMemberObservationSnapshot, identity, matchId, observationBatch),
         resourceTransitionEvidenceRevision: runtimeStateByRef.get(identity.ref)?.resourceTransitionEvidenceRevision || null,
@@ -3380,6 +3394,7 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
       statusObservations: unit.statusObservations,
+      mechanicStateObservations: unit.mechanicStateObservations,
       resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: unit.resourceTransitionObservations,
       effectMemberObservations: unit.effectMemberObservations,
@@ -3396,6 +3411,7 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
       statusObservations: unit.statusObservations,
+      mechanicStateObservations: unit.mechanicStateObservations,
       resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: unit.resourceTransitionObservations,
       effectMemberObservations: unit.effectMemberObservations,
@@ -3441,6 +3457,7 @@ function buildOpponentRuntimeStateBelief({
     controlledActorDirectCombatStatFieldsPresent: controlledActor.directCombatStatFieldsPresent,
     controlledActorDirectCombatStatObservations: controlledActor.directCombatStatObservations,
     controlledActorStatusObservations: controlledActor.statusObservations,
+    controlledActorMechanicStateObservations: controlledActor.mechanicStateObservations,
     controlledActorEngineRosterProjection: controlledActor.engineRosterProjection,
     controlledActorUnobservedPrivateDimensions: controlledActor.unobservedPrivateDimensions,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
@@ -3550,6 +3567,9 @@ function buildOpponentRuntimeStateBelief({
       privateProfileRevisionKnown: false,
       observedResourceTransitionCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.resourceTransitionObservations.length, 0),
+      observedCurrentMechanicStateCount: [controlledActor, ...teammates, ...opponents]
+        .reduce((sum, unit) => sum + unit.mechanicStateObservations.filter(row =>
+          row.evidenceClass === 'observed_context').length, 0),
       unobservedPrivateDimensionsPerOpponent: currentViewerBindingVerified ? PRIVATE_UNOBSERVED_DIMENSIONS.length : 0,
       worldCount: worldCoverage.worlds.length,
       theoreticalWorldCount: worldCoverage.theoreticalCount,
