@@ -243,12 +243,18 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   // Array.prototype.some and Object.prototype.hasOwnProperty. It must use only
   // the operations captured when the action-envelope module was initialized.
   {
+    const originalIterator = Array.prototype[Symbol.iterator];
     const originalSome = Array.prototype.some;
     const originalHasOwnProperty = Object.prototype.hasOwnProperty;
-    const poisonedCalls = { some: 0, hasOwnProperty: 0 };
+    const poisonedCalls = { iterator: 0, some: 0, hasOwnProperty: 0 };
     let detected = null;
     let clean = null;
+    let maintainedUnresolved = null;
     try {
+      Array.prototype[Symbol.iterator] = function poisonedIterator() {
+        poisonedCalls.iterator += 1;
+        throw new Error('Array iterator must not run while producing an unresolved token envelope');
+      };
       Array.prototype.some = function poisonedSome() {
         poisonedCalls.some += 1;
         throw new Error('Array.prototype.some must not run in token lifecycle detection');
@@ -264,7 +270,12 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       clean = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
         descriptor: { descriptorMetadata: { rawDescriptor: { id: 'clean', name: 'Revive' } } }
       }, { runtimeDecisionBinding: liveDecisionBinding });
+      // Exercise the maintained action-envelope consumer, not just its helper:
+      // this enters Shared.unresolved() with a real current-viewer decision and
+      // must still return a normal unresolved envelope after iterator poisoning.
+      maintainedUnresolved = resolveEnvelope('Revive', 'Cleric', 'free_token_proc', false);
     } finally {
+      Array.prototype[Symbol.iterator] = originalIterator;
       Array.prototype.some = originalSome;
       Object.prototype.hasOwnProperty = originalHasOwnProperty;
     }
@@ -272,8 +283,15 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       'a live token lifecycle field must still be detected while page intrinsics are poisoned');
     assert.equal(clean, false,
       'a complete clean live descriptor remains distinguishable under poisoned page intrinsics');
-    assert.deepEqual(poisonedCalls, { some: 0, hasOwnProperty: 0 },
-      'token lifecycle detection must not invoke either poisoned intrinsic');
+    assert.equal(maintainedUnresolved?.status, 'unresolved',
+      'the maintained current-viewer action-envelope provider must return its unresolved disposition under poisoned iterator/some/hasOwnProperty intrinsics');
+    assert.equal(maintainedUnresolved?.reasonCode, 'action_envelope_input_unknown');
+    assert.deepEqual(maintainedUnresolved?.unresolvedInputs, ['ReviveTokenGainRule'],
+      'the unresolved-input list remains deduplicated and lexically ordered');
+    assert.equal(Object.prototype.hasOwnProperty.call(maintainedUnresolved || {}, 'tokenTransition'), false,
+      'the maintained consumer must not emit a token transition when its live lifecycle rule is unmodeled');
+    assert.deepEqual(poisonedCalls, { iterator: 0, some: 0, hasOwnProperty: 0 },
+      'the maintained unresolved path must not invoke any of the poisoned intrinsics');
   }
 
   const lifecycleFields = [
