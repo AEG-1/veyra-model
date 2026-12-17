@@ -1,6 +1,24 @@
 'use strict';
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
 const model = __require("training/models/r455/model.json");
+
+function createSetFromIndexedArray(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
+function uniqueStringValues(values) {
+  const seen = new Set();
+  const result = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (seen.has(value)) continue;
+    seen.add(value);
+    result[result.length] = value;
+  }
+  return result;
+}
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
 if (!model || model.modelSha256 !== MODEL_SHA256 || model.featureNames?.length !== 66) {
@@ -14,14 +32,15 @@ const skillFeatures = model.featureNames.filter(name => name.startsWith('skill_'
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
 ]);
-const POSITIVE_ACTOR_FEATURE_MAXIMA = new Set(['maxHP', 'resourceMax', 'tokensMax']);
+const POSITIVE_ACTOR_FEATURE_MAXIMA = createSetFromIndexedArray(['maxHP', 'resourceMax', 'tokensMax']);
 
 function collectUnknownActorFeatureInputs(actor) {
   const unknownInputs = [];
   if (!actor || typeof actor !== 'object' || Array.isArray(actor)) {
     return [{ field: 'actor', state: 'missing_actor_profile' }];
   }
-  for (const field of REQUIRED_ACTOR_FEATURE_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < REQUIRED_ACTOR_FEATURE_FIELDS.length; fieldIndex += 1) {
+    const field = REQUIRED_ACTOR_FEATURE_FIELDS[fieldIndex];
     if (!Object.prototype.hasOwnProperty.call(actor, field)) {
       unknownInputs.push({ field, state: 'missing' });
       continue;
@@ -76,7 +95,8 @@ function buildActionValueFeatures(observation, candidate) {
   // Living fractions are learned features, so unknown life state must not be
   // collapsed into "dead". Every observed unit needs an explicit boolean;
   // false is a known defeated state and true is a known living state.
-  for (const unit of units) {
+  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+    const unit = units[unitIndex];
     if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
       unknownInputs.push({ field: 'alive', state: 'malformed_unit' });
       continue;
@@ -127,8 +147,14 @@ function buildActionValueFeatures(observation, candidate) {
     targetCount,
     is5v5: units.length === 10 ? 1 : 0
   };
-  for (const feature of actorClassFeatures) features[feature] = feature === 'actorClass_' + slug(actorPublic.class) ? 1 : 0;
-  for (const feature of skillFeatures) features[feature] = feature === skillFeature ? 1 : 0;
+  for (let featureIndex = 0; featureIndex < actorClassFeatures.length; featureIndex += 1) {
+    const feature = actorClassFeatures[featureIndex];
+    features[feature] = feature === 'actorClass_' + slug(actorPublic.class) ? 1 : 0;
+  }
+  for (let featureIndex = 0; featureIndex < skillFeatures.length; featureIndex += 1) {
+    const feature = skillFeatures[featureIndex];
+    features[feature] = feature === skillFeature ? 1 : 0;
+  }
   return features;
 }
 function assertActorFeatureKnownness(input) {
@@ -182,7 +208,7 @@ function incompleteEngineStateDecision(input, error) {
     ? 'unresolved_action_outcome'
     : mechanicStateFailure ? 'incomplete_mechanic_state_abstention' : 'incomplete_engine_input_abstention';
   const fields = Array.isArray(error.missingFields) && error.missingFields.length
-    ? [...new Set(error.missingFields.filter(field => typeof field === 'string'))]
+    ? uniqueStringValues(error.missingFields.filter(field => typeof field === 'string'))
     : [typeof error.field === 'string' ? error.field : 'unknown'];
   const mechanicBlockers = fields.map(field => ({
     field,
@@ -192,8 +218,14 @@ function incompleteEngineStateDecision(input, error) {
   // Keep the pre-existing action-outcome blockers primary, but never discard
   // the independent missing/malformed mechanic-state blockers that prevented
   // the sibling candidate from being scored.
-  const blockers = [...unresolvedOutcomes, ...mechanicBlockers];
-  const unresolvedOutcomeKeys = new Set(unresolvedOutcomes.map(row =>
+  const blockers = [];
+  for (let blockerIndex = 0; blockerIndex < unresolvedOutcomes.length; blockerIndex += 1) {
+    blockers[blockers.length] = unresolvedOutcomes[blockerIndex];
+  }
+  for (let blockerIndex = 0; blockerIndex < mechanicBlockers.length; blockerIndex += 1) {
+    blockers[blockers.length] = mechanicBlockers[blockerIndex];
+  }
+  const unresolvedOutcomeKeys = createSetFromIndexedArray(unresolvedOutcomes.map(row =>
     row.skillName + '::' + row.reasonCode));
   const rankedActions = actions.map((action, index) => {
     const skill = ownDataValue(action, 'skill');
@@ -366,7 +398,7 @@ function withPolicySelector(options = {}) {
 }
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
-    featureCount: model.featureNames.length, featureNames: [...model.featureNames], status: 'frozen_synthetic_research_policy',
+    featureCount: model.featureNames.length, featureNames: model.featureNames.slice(), status: 'frozen_synthetic_research_policy',
     sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
 }
 module.exports = Object.freeze({
