@@ -554,7 +554,9 @@ function compose(enginePolicy, gameManagedPolicy) {
           id: ROOT_ID,
           side: 'ally',
           position: 1,
-          hp: 800000,
+          // Keep the first response cycle survivable, but let the slower
+          // all-game-managed control reach a known terminal result inside 32 plies.
+          hp: 600000,
           attackCore: 12000,
           defenseCore: 1000
         }),
