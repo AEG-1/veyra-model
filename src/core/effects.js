@@ -49,13 +49,24 @@ const { clamp, jsRound, clashScore, exchangeBase } = __require("src/core/combat_
 const { trigger } = __require("src/core/random_triggers.js");
 const { inspectShieldLedger } = __require("src/core/shield_ledger.js");
 
+// Build fixed membership tables without passing page-realm arrays to Set's
+// iterable constructor. A page may leave Array.prototype[Symbol.iterator]
+// poisoned across userscript reinjection; indexed traversal keeps module
+// initialization and later outcome validation independent of that iterator.
+function createSetFromValues(...values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) {
+    result.add(values[index]);
+  }
+}
+
 function resolveCombatClass(unit) {
   return unit && (unit.advanced_class_name || unit.advancedClassName || unit.class || unit.role) || null;
 }
 
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
-const TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const TAUNT_SOURCES = createSetFromValues('Taunt', 'Rampage Howl', 'Observed');
 
 function assertEngineOwnedAegisParticipant(participant, label) {
   const reject = () => {
@@ -388,7 +399,7 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     } catch (_reflectionError) {
       reject(code, label + ' prototype chain could not be inspected');
     }
-    const visited = new Set([options]);
+    const visited = createSetFromValues(options);
     const maxPrototypeDepth = 64;
     let prototypeDepth = 0;
     while (prototype !== null) {
@@ -2939,9 +2950,9 @@ const WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS = Object.freeze([
   'miracleThreadUsed',
   'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
 ]);
-const WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS = new Set([
+const WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS = createSetFromValues(
   'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
-]);
+);
 
 function snapshotWitchHuntDamagePreconditions(target) {
   return WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS.map(field => {
@@ -3473,7 +3484,7 @@ function kaelanHealRetaliation(target, options = {}) {
       } catch (_reflectionError) {
         return { valid: false };
       }
-      const seen = new Set([options]);
+      const seen = createSetFromValues(options);
       const maxPrototypeDepth = 64;
       let depth = 0;
       let inherited = false;
@@ -6478,7 +6489,7 @@ function hasInheritedCriticalCurseOption(options, key) {
   // code. Walk the prototype chain through descriptors only, with a hard
   // bound and cycle detection so hostile getPrototypeOf traps cannot loop.
   const maxPrototypeDepth = 32;
-  const seenPrototypes = new Set([options]);
+  const seenPrototypes = createSetFromValues(options);
   let prototype;
   try {
     prototype = Object.getPrototypeOf(options);
@@ -6568,8 +6579,8 @@ function applyVarkhorynCurse(target, options = {}) {
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
   if (curse != null && typeof curse !== 'string') throw new TypeError('Varkhoryn curse outcome must be a string or nullish');
   if (source != null && typeof source !== 'string') throw new TypeError('Varkhoryn curse source must be a string or nullish');
-  const known = new Set(['attack_down', 'defense_down', 'final_damage_down',
-    'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn']);
+  const known = createSetFromValues('attack_down', 'defense_down', 'final_damage_down',
+    'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn');
   if (!known.has(curse)) return { applied: false, status: 'unknown_curse_outcome', curse: curse || null };
   switch (curse) {
     case 'attack_down': applyTimedModifier(target, 'attack_core', 0.80, turns, source); break;
