@@ -128,7 +128,11 @@ function readMaterialSnapshotFieldFailure(record, field) {
   // a successful row-level ownKeys fallback to erase an accessor or a
   // descriptor trap for the exact material field being consumed.
   const fieldFailure = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(failures, field);
-  if (fieldFailure && materialHasOwn(fieldFailure, 'value')) return fieldFailure.value;
+  if (fieldFailure && materialHasOwn(fieldFailure, 'value')) {
+    // A bounded descriptor read that confirms an optional field is absent is
+    // different from an uninspectable field or an accessor-backed value.
+    return fieldFailure.value === 'absent' ? null : fieldFailure.value;
+  }
 
   // Conversely, a successfully copied allowlisted own-data property must
   // remain usable even when enumeration of the source Proxy failed. Only
@@ -437,9 +441,9 @@ function copyMaterialArray(array) {
   return copy;
 }
 
-function snapshotMaterialResourceSourceStates(value, combatantIndex) {
+function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIndex) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) {
-    return value;
+    return { valid: true, value };
   }
 
   // The Engine consumes only these two source-state members. Copy them by own
@@ -453,13 +457,13 @@ function snapshotMaterialResourceSourceStates(value, combatantIndex) {
     try {
       descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(value, field);
     } catch (_reflectionError) {
-      failMaterialInput('combatants[' + combatantIndex + '].sourceFieldStates.' + field,
-        'reflection_failure', 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
+      recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'reflection_failure');
+      return { valid: false, value: undefined };
     }
     if (!descriptor) continue;
     if (!materialHasOwn(descriptor, 'value')) {
-      failMaterialInput('combatants[' + combatantIndex + '].sourceFieldStates.' + field,
-        'accessor', 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
+      recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'accessor');
+      return { valid: false, value: undefined };
     }
     MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, field, {
       configurable: true,
@@ -468,7 +472,7 @@ function snapshotMaterialResourceSourceStates(value, combatantIndex) {
       value: descriptor.value
     });
   }
-  return snapshot;
+  return { valid: true, value: snapshot };
 }
 
 function snapshotMaterialCombatant(unit, index) {
@@ -481,9 +485,11 @@ function snapshotMaterialCombatant(unit, index) {
   // that the resulting detached row is only a partial view.
   const snapshot = {};
   let keys;
+  let enumerationFailed = false;
   try {
     keys = MATERIAL_STATE_INTRINSICS.ownKeys(unit);
   } catch (_reflectionError) {
+    enumerationFailed = true;
     keys = MATERIAL_STATE_COMBATANT_SNAPSHOT_FIELDS;
     recordMaterialSnapshotFieldFailure(
       snapshot, MATERIAL_STATE_RECORD_ENUMERATION_FAILURE, 'reflection_failure'
@@ -506,20 +512,26 @@ function snapshotMaterialCombatant(unit, index) {
       continue;
     }
     if (!descriptor) {
-      recordMaterialSnapshotFieldFailure(snapshot, key, 'missing');
+      // In the bounded fallback, the direct descriptor read confirms absence
+      // of this optional source-provenance record. Do not inherit the row-level
+      // ownKeys failure for a field whose absence was individually observed.
+      if (key === 'sourceFieldStates' && enumerationFailed) {
+        recordMaterialSnapshotFieldFailure(snapshot, key, 'absent');
+      } else {
+        recordMaterialSnapshotFieldFailure(snapshot, key, 'missing');
+      }
       continue;
     }
     if (!materialHasOwn(descriptor, 'value')) {
-      if (key === 'sourceFieldStates') {
-        failMaterialInput('combatants[' + index + '].sourceFieldStates',
-          'accessor', 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID');
-      }
       recordMaterialSnapshotFieldFailure(snapshot, key, 'accessor');
       continue;
     }
-    const value = key === 'sourceFieldStates'
-      ? snapshotMaterialResourceSourceStates(descriptor.value, index)
-      : descriptor.value;
+    let value = descriptor.value;
+    if (key === 'sourceFieldStates') {
+      const nested = snapshotMaterialResourceSourceStates(value, snapshot, index);
+      if (!nested.valid) continue;
+      value = nested.value;
+    }
     MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, key, {
       configurable: true,
       enumerable: descriptor.enumerable,
@@ -1442,6 +1454,23 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
   if (!attacker.alive || attacker.hp <= 0) throw new RangeError(`actor ${action.actorId} is not alive`);
 
   if (action.skill.kind === 'atk') {
+    const sourceStateFailure = readMaterialSnapshotFieldFailure(attacker, 'sourceFieldStates');
+    if (sourceStateFailure === 'accessor' || sourceStateFailure === 'reflection_failure'
+        || sourceStateFailure === 'missing') {
+      const unavailable = new Error(
+        'deterministic attack forecast is unavailable because sourceFieldStates is not inspectable'
+      );
+      unavailable.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
+      unavailable.reasonCode = 'resource_source_state_unknown';
+      unavailable.unresolvedInputs = ['attacker.sourceFieldStates'];
+      unavailable.inputValidation = {
+        status: 'unavailable',
+        code: 'STRATEGY_MATERIAL_RESOURCE_STATE_INVALID',
+        field: 'sourceFieldStates',
+        reason: sourceStateFailure
+      };
+      throw unavailable;
+    }
     const defender = findUnit(executionRoster, action.targetId, 'target');
     if (!defender.alive || defender.hp <= 0) throw new RangeError(`target ${action.targetId} is not alive`);
     if (String(attacker.side) === String(defender.side)) throw new TypeError('attack target must be on the opposing side');
