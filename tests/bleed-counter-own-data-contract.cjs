@@ -467,4 +467,77 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   assert.equal(defender.bleedTurns, 2);
 }
 
+// Descriptor state and numeric knownness must remain bound to the real
+// target values even when a prior caller reflection trap poisons the ambient
+// Object/Number helpers before addBleed() reads and commits its paired clock.
+{
+  const target = makeTarget('bleed-post-trap-active', {
+    bleedStacks: 2, bleedTurns: 2
+  });
+  const readDescriptor = Object.getOwnPropertyDescriptor;
+  const owners = [
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object.prototype, 'hasOwnProperty'],
+    [Number, 'isInteger'],
+    [Number, 'isSafeInteger']
+  ];
+  const originalDescriptors = owners.map(([owner, key]) => readDescriptor(owner, key));
+  const calls = { descriptor: 0, hasOwn: 0, integer: 0, safeInteger: 0 };
+  const trigger = new Proxy({}, {
+    ownKeys() {
+      Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+        configurable: true, enumerable: false, writable: true,
+        value(subject, field) {
+          calls.descriptor += 1;
+          const actual = readDescriptor(subject, field);
+          if (subject === target && field === 'bleedStacks' && actual) {
+            return { ...actual, value: 0 };
+          }
+          if (subject === target && field === 'bleedTurns' && actual) {
+            return { ...actual, value: 0 };
+          }
+          return actual;
+        }
+      });
+      Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+        configurable: true, enumerable: false, writable: true,
+        value() { calls.hasOwn += 1; return true; }
+      });
+      Object.defineProperty(Number, 'isInteger', {
+        configurable: true, enumerable: false, writable: true,
+        value() { calls.integer += 1; return true; }
+      });
+      Object.defineProperty(Number, 'isSafeInteger', {
+        configurable: true, enumerable: false, writable: true,
+        value() { calls.safeInteger += 1; return true; }
+      });
+      return [];
+    }
+  });
+  let failure = null;
+  try {
+    Reflect.ownKeys(trigger);
+    api.effects.addBleed(target, 1, 3);
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < owners.length; index += 1) {
+      Object.defineProperty(owners[index][0], owners[index][1], originalDescriptors[index]);
+    }
+  }
+  assert.equal(failure, null,
+    'Bleed application must use the descriptor/numeric snapshot captured before the trap');
+  assert.equal(target.bleedStacks, 3,
+    'the real preexisting stack count must be incremented and capped, not the forged zero');
+  assert.equal(target.bleedTurns, 3,
+    'the real preexisting duration must be retained by the owner-clock maximum');
+  assert.deepEqual(calls, {
+    descriptor: 0, hasOwn: 0, integer: 0, safeInteger: 0
+  }, 'the post-trap Bleed read and write postconditions must not call ambient poisoned helpers');
+  for (let index = 0; index < owners.length; index += 1) {
+    assert.deepEqual(readDescriptor(owners[index][0], owners[index][1]), originalDescriptors[index],
+      'restore the exact original Bleed intrinsic descriptor');
+  }
+}
+
 console.log('Bleed paired-counter own-data contract passed: application/refresh and owner-turn ticking preserve pair semantics; own/inherited accessors, malformed pairs, unsafe clocks, Proxy reflection failures and non-writable ledgers reject before partial mutation.');
