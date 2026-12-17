@@ -2868,8 +2868,14 @@ function runOpponentPolicyEnsemble({
       && typeof chaosRecoveryHealMultiplierProvider !== 'function') {
     throw new TypeError('chaosRecoveryHealMultiplierProvider must be a function or null');
   }
-  const hasChaosOwnerStartProvider = chaosEruptionInputsProvider != null
-    || chaosRecoveryHealMultiplierProvider != null;
+  const hasChaosEruptionProvider = chaosEruptionInputsProvider != null;
+  const hasChaosRecoveryProvider = chaosRecoveryHealMultiplierProvider != null;
+  if (hasChaosEruptionProvider !== hasChaosRecoveryProvider) {
+    throw new TypeError(
+      'Chaos Eruption and Recovery owner-start providers must be supplied together'
+    );
+  }
+  const hasChaosOwnerStartProvider = hasChaosEruptionProvider && hasChaosRecoveryProvider;
   const chaosOwnerStartProviderIdentity = hasChaosOwnerStartProvider ? {
     id: requiredText(chaosOwnerStartProviderId, 'chaosOwnerStartProviderId'),
     configSha256: requiredDigest(
@@ -3064,7 +3070,8 @@ function runOpponentPolicyEnsemble({
     maxCells,
     maxTotalBranches,
     reusePrevalidatedRootActionSet,
-    chaosOwnerStartProviderIdentity,
+    ...(chaosOwnerStartProviderIdentity
+      ? { chaosOwnerStartProviderIdentity } : {}),
     weights
   };
   if (enableCellResultCache) {
