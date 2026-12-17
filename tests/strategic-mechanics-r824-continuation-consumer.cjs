@@ -2106,4 +2106,125 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
   }, 'R824 selectAction throw path');
 }
 
+// The context callback is a property of the normalized public input. Its
+// receiver is the detached, allowlisted own-data options record, not the
+// caller's mutable input object.
+{
+  let observedReceiver = null;
+  const originalInput = {
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() {
+      observedReceiver = this;
+      return null;
+    }
+  };
+  let failure = null;
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(originalInput);
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof TypeError,
+    'the receiver probe returns an invalid context after capturing this');
+  assert.ok(observedReceiver && observedReceiver !== originalInput,
+    'the callback receiver must be the detached options snapshot');
+  assert.equal(Object.getPrototypeOf(observedReceiver), null,
+    'the callback receiver must not inherit caller-controlled configuration');
+  assert.equal(observedReceiver.actorId, actorId);
+  assert.equal(observedReceiver.hypothesisSet, hypothesisSet);
+  assert.equal(observedReceiver.baselineLegalActions, baselineLegalActions);
+  assert.equal(typeof observedReceiver.rolloutContextProvider, 'function');
+  assert.deepEqual(Object.keys(observedReceiver).sort(),
+    ['actorId', 'baselineLegalActions', 'hypothesisSet', 'rolloutContextProvider'].sort());
+}
+
+// Thrown values are normalized through own data descriptors. A Proxy get trap
+// must not run when downstream Engine code reads the normalized error.
+{
+  let propertyGetCalls = 0;
+  let descriptorTrapCalls = 0;
+  const thrown = new Proxy({
+    message: 'safe callback failure',
+    code: 'TEST_R824_CALLER_FAILURE'
+  }, {
+    get() {
+      propertyGetCalls += 1;
+      throw new Error('thrown-error get trap must not be used');
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTrapCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let failure = null;
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { throw thrown; }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof Error,
+    'a caller-thrown Proxy must be converted to a captured Error instance');
+  assert.equal(failure.code, 'TEST_R824_CALLER_FAILURE',
+    'safe own-data callback error codes must remain available to diagnostics');
+  assert.equal(failure.message, 'safe callback failure');
+  assert.equal(propertyGetCalls, 0,
+    'downstream catch blocks must never invoke a caller-thrown Proxy get trap');
+  assert.ok(descriptorTrapCalls >= 2,
+    'the normalizer should inspect only the message and code own descriptors');
+}
+
+// The reserved integrity error code cannot be forged by a callback exception.
+// If inspecting the thrown Proxy itself poisons an intrinsic, the guard wins.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalIncludes = originalGetOwnPropertyDescriptor(Array.prototype, 'includes');
+  let poisonInstalled = false;
+  let failure = null;
+  const thrown = new Proxy({
+    message: 'forged integrity error',
+    code: 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED'
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (!poisonInstalled) {
+        originalDefineProperty(Array.prototype, 'includes', {
+          configurable: originalIncludes.configurable,
+          enumerable: originalIncludes.enumerable,
+          writable: true,
+          value() { throw new Error('poisoned includes must not be reached'); }
+        });
+        poisonInstalled = true;
+      }
+      return originalGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { throw thrown; }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) {
+      originalDefineProperty(Array.prototype, 'includes', originalIncludes);
+    }
+  }
+  assert.equal(poisonInstalled, true,
+    'the thrown Proxy must poison an intrinsic while its error descriptors are inspected');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the integrity guard must supersede caller-provided exception codes');
+  assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'includes'), originalIncludes,
+    'the malicious descriptor test must restore the exact Array.prototype.includes descriptor');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
