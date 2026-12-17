@@ -277,4 +277,74 @@ assert.match(selectionWorkflow, /gh run download/,
 assert.match(selectionWorkflow, /--prepare-plan[\s\S]*--reserve[\s\S]*--execute/,
   'the actual selection runner continues to freeze, reserve and execute the selection partition');
 
+// Calibration's private inventory capability must be checked before any
+// caller-owned selection receipt is inspected. This mirrors the final-test
+// gate's no-read boundary and protects the calibration partition from being
+// used as a receipt-validity oracle.
+let calibrationReceiptReads = 0;
+function unreadableCalibrationReceipt() {
+  return new Proxy({}, {
+    get() {
+      calibrationReceiptReads += 1;
+      throw new Error('unauthorized calibration receipt must remain unread');
+    },
+    ownKeys() {
+      calibrationReceiptReads += 1;
+      throw new Error('unauthorized calibration receipt keys must remain unread');
+    },
+    getOwnPropertyDescriptor() {
+      calibrationReceiptReads += 1;
+      throw new Error('unauthorized calibration receipt descriptors must remain unread');
+    }
+  });
+}
+assert.throws(() => rootSource.getCalibrationSeedInventory(
+  'r557.4', unreadableCalibrationReceipt(), Object.freeze({})
+), error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
+'unauthorized callers must fail the calibration WeakMap capability check before receipt inspection');
+assert.equal(calibrationReceiptReads, 0,
+  'unauthorized calibration inventory calls must not execute caller receipt getters or Proxy traps');
+
+const savedCalibrationOidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+const savedCalibrationOidcToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+let calibrationAuthorizationReads = 0;
+function observedCalibrationInput(fields) {
+  return new Proxy(fields, {
+    get(target, key, receiver) {
+      calibrationAuthorizationReads += 1;
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      calibrationAuthorizationReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target) {
+      calibrationAuthorizationReads += 1;
+      return Reflect.ownKeys(target);
+    }
+  });
+}
+try {
+  // PR contract jobs intentionally have no id-token:write. Without the
+  // current protected-main calibration run token, the issuer must reject
+  // before touching the supplied training, lock or selection artifacts.
+  delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  assert.throws(() => rootSource.authorizeR557V4Calibration(
+    observedCalibrationInput({}),
+    observedCalibrationInput({}),
+    '/tmp/untrusted-r557-v4-training-receipt.json',
+    observedCalibrationInput({}),
+    '/tmp/untrusted-r557-v4-selection-receipt.json'
+  ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_REQUIRED',
+  'calibration inventory authorization requires the current workflow OIDC token before receipt access');
+  assert.equal(calibrationAuthorizationReads, 0,
+    'the calibration issuer must reject before inspecting untrusted upstream receipts or lock fields');
+} finally {
+  if (savedCalibrationOidcUrl === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  else process.env.ACTIONS_ID_TOKEN_REQUEST_URL = savedCalibrationOidcUrl;
+  if (savedCalibrationOidcToken === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  else process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = savedCalibrationOidcToken;
+}
+
 process.stdout.write('R557 v4 read-only model-selection/OIDC contracts passed\\n');
