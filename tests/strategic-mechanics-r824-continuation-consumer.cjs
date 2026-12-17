@@ -442,6 +442,7 @@ function semanticCandidateBindingReceipt(receipt) {
     schema: receipt.schema,
     evaluationSchema: receipt.evaluationSchema,
     decisionPointSha256: receipt.decisionPointSha256,
+    worldInventorySha256: receipt.worldInventorySha256,
     candidateSetBinding: receipt.candidateSetBinding,
     cells: receipt.cells.map(cell => ({
       worldId: cell.worldId,
@@ -606,6 +607,9 @@ for (const mechanicsWorld of result.worldPolicyEvaluations) {
       && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt))));
   assert.equal(mechanicsWorld.candidateSetBindingReceipt.schema,
     Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
+  assert.equal(mechanicsWorld.candidateSetBindingReceipt.worldInventorySha256,
+    Runner.hashJson({ complete: false }),
+    'the strategic consumer must retain the producer receipt binding for its declared-subset inventory');
 }
 
 const candidateIdentityParts = row => JSON.parse(row.executionKey);
