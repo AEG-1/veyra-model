@@ -241,7 +241,7 @@ function createLegalActionsProvider({
           decisionStateSha256,
           invocation: 1,
           providerId: 'veyra-r824-test-native-empty-provider',
-          providerConfigSha256: DIGEST('r824-native-empty-config')
+          providerConfigSha256: DIGEST('9')
         },
         providerCallbackBindingEchoRequired: true,
         runtimeInventory: {
