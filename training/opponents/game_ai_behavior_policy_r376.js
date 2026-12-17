@@ -509,28 +509,28 @@ function snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible) {
   };
 }
 
-function actorHasKnownPositiveCritChance(input) {
+function readKnownActorCritChance(input) {
   const observation = input?.observation;
   const actorRef = observation?.perspective?.actorRef;
   const units = observation?.units;
-  if (typeof actorRef !== 'string' || !Array.isArray(units)) return false;
+  if (typeof actorRef !== 'string' || !Array.isArray(units)) return null;
   for (let index = 0; index < units.length; index += 1) {
     const unit = units[index];
     if (!unit || unit.ref !== actorRef) continue;
     const actorPrivateDescriptor = Object.getOwnPropertyDescriptor(unit, 'actorPrivate');
     if (!actorPrivateDescriptor || actorPrivateDescriptor.enumerable !== true
         || !Object.prototype.hasOwnProperty.call(actorPrivateDescriptor, 'value')
-        || !isRecord(actorPrivateDescriptor.value)) return false;
+        || !isRecord(actorPrivateDescriptor.value)) return null;
     const critChanceDescriptor = Object.getOwnPropertyDescriptor(
       actorPrivateDescriptor.value, 'critChance'
     );
     if (!critChanceDescriptor || critChanceDescriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(critChanceDescriptor, 'value')) return false;
-    return typeof critChanceDescriptor.value === 'number'
-      && Number.isFinite(critChanceDescriptor.value)
-      && critChanceDescriptor.value > 0;
+        || !Object.prototype.hasOwnProperty.call(critChanceDescriptor, 'value')) return null;
+    const value = critChanceDescriptor.value;
+    return typeof value === 'number' && Number.isFinite(value)
+      && value >= 0 && value <= 1 ? value : null;
   }
-  return false;
+  return null;
 }
 
 function skillHasPoisonedTargetDamageBonus(skillName, input) {
@@ -541,8 +541,21 @@ function skillHasPoisonedTargetDamageBonus(skillName, input) {
     if (typeof value === 'number' && Number.isFinite(value) && value > 0) return true;
   }
   const critBonus = riders[POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD];
-  return typeof critBonus === 'number' && Number.isFinite(critBonus) && critBonus > 0
-    && actorHasKnownPositiveCritChance(input);
+  if (typeof critBonus !== 'number' || !Number.isFinite(critBonus) || critBonus <= 0) {
+    return false;
+  }
+  // The Engine adds the skill's own critChanceBonus to a known actor base
+  // chance before the critical trigger. Account for both here: Final Wish and
+  // Piercing Starshot can therefore have a conditional Poison damage benefit
+  // even when the actor's known base crit chance is exactly zero. An unknown
+  // base chance remains unknown; only an explicit forceCrit rider bypasses it.
+  if (riders.forceCrit === true) return true;
+  const actorCritChance = readKnownActorCritChance(input);
+  if (actorCritChance === null) return false;
+  const skillCritChanceBonus = typeof riders.critChanceBonus === 'number'
+    && Number.isFinite(riders.critChanceBonus) && riders.critChanceBonus > 0
+    ? riders.critChanceBonus : 0;
+  return actorCritChance > 0 || skillCritChanceBonus > 0;
 }
 
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
@@ -1432,7 +1445,7 @@ function createGameAiBehaviorPolicy(options = {}) {
           ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
           : 'disabled',
         poisonedTargetSynergyPreference: configuration.poisonedTargetSynergyPreference === true
-          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_direct_poison_rider_or_a_crit_only_poison_rider_with_known_positive_actor_crit_chance'
+          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_direct_poison_rider_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit'
           : 'disabled',
         poisonedTargetSynergyQualification: configuration.poisonedTargetSynergyPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality'
