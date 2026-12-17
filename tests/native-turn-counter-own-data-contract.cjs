@@ -394,9 +394,12 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   };
   const originalIncludes = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
   const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const originalTypeError = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  const capturedTypeError = TypeError;
   let poisonInstalled = false;
   let includesCalls = 0;
   let arrayIsArrayCalls = 0;
+  let poisonedTypeErrorCalls = 0;
   const proxy = new Proxy(actor, {
     get(target, key, receiver) {
       if (key === 'slotVacant' && !poisonInstalled) {
@@ -413,6 +416,15 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
           enumerable: originalArrayIsArray.enumerable,
           configurable: originalArrayIsArray.configurable
         });
+        Object.defineProperty(globalThis, 'TypeError', {
+          value: function PoisonedTauntTypeError(message) {
+            poisonedTypeErrorCalls += 1;
+            return new capturedTypeError(message);
+          },
+          writable: originalTypeError.writable,
+          enumerable: originalTypeError.enumerable,
+          configurable: originalTypeError.configurable
+        });
       }
       return Reflect.get(target, key, receiver);
     }
@@ -421,11 +433,16 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
     assert.throws(() => effects.applyTaunt(proxy, {
       source: 'Unsupported Source',
       turns: 1
-    }), /Taunt source must be Taunt or Rampage Howl/,
-    'an unsupported Taunt source stays rejected after the caller target getter poisons Array intrinsics');
+    }), error => {
+      assert.ok(error instanceof capturedTypeError,
+        'Taunt post-target failures use the captured TypeError constructor');
+      assert.match(error.message, /Taunt source must be Taunt or Rampage Howl/);
+      return true;
+    }, 'an unsupported Taunt source stays rejected after the caller getter poisons Array and TypeError intrinsics');
   } finally {
     Object.defineProperty(Array.prototype, 'includes', originalIncludes);
     Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+    Object.defineProperty(globalThis, 'TypeError', originalTypeError);
   }
   assert.equal(poisonInstalled, true,
     'the target preflight reached the caller-controlled getter');
@@ -433,6 +450,9 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
     'Taunt source validation never dispatches through the page-installed includes');
   assert.equal(arrayIsArrayCalls, 0,
     'Taunt record validation uses the captured Array.isArray predicate');
+  assert.equal(poisonedTypeErrorCalls, 0,
+    'Taunt rejection does not invoke the caller-installed TypeError constructor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'), originalTypeError);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'), originalIncludes);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), originalArrayIsArray);
   assert.deepEqual({
