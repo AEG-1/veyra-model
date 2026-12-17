@@ -1076,19 +1076,37 @@ function candidateDispositionMetadata(preflight) {
       fail('STRATEGIC_R824_NATIVE_EMPTY_SET_METADATA_INVALID',
         'Native candidate metadata must retain the exact root actor, decision binding, runtime inventory and skill disposition report');
     }
-    if (preflight.legalActionSet.legalActionCount === 0) {
-      return {
-        actorId: nativeDecisionMetadata.actorId,
-        decisionKey: nativeDecisionMetadata.decisionKey,
-        decisionBinding: nativeDecisionMetadata.decisionBinding,
-        providerCallbackBindingEchoRequired: nativeDecisionMetadata.providerCallbackBindingEchoRequired,
-        runtimeInventory: nativeDecisionMetadata.runtimeInventory,
-        // Keep the producer-issued report as the proof-bearing field. The
-        // consumer-derived report remains diagnostic and must not replace it.
-        skillDispositionReport: nativeDecisionMetadata.skillDispositionReport,
-        candidateDispositionReport: combinedDispositionReport
-      };
+    // The Native report owns proof-bearing status/reason fields. R824 owns
+    // the separate mechanics-world target projection. Join only targetCoverage
+    // by exact skillName, keeping every issuer field unchanged; this lets the
+    // scorer explain why a candidate is absent without converting R824's
+    // derived target view into Native legality evidence.
+    const issuerRows = nativeDecisionMetadata.skillDispositionReport;
+    const enrichedIssuerRows = new R824_CAPTURED_ARRAY(issuerRows.length);
+    for (let issuerIndex = 0; issuerIndex < issuerRows.length; issuerIndex += 1) {
+      const issuerRow = issuerRows[issuerIndex];
+      let targetCoverage = issuerRow.targetCoverage ?? null;
+      for (let coverageIndex = 0; coverageIndex < combinedDispositionReport.length; coverageIndex += 1) {
+        const coverageRow = combinedDispositionReport[coverageIndex];
+        if (coverageRow.skillName === issuerRow.skillName) {
+          targetCoverage = coverageRow.targetCoverage;
+          break;
+        }
+      }
+      r824ArrayWrite(enrichedIssuerRows, issuerIndex, {
+        ...issuerRow,
+        ...(targetCoverage ? { targetCoverage } : {})
+      });
     }
+    return {
+      actorId: nativeDecisionMetadata.actorId,
+      decisionKey: nativeDecisionMetadata.decisionKey,
+      decisionBinding: nativeDecisionMetadata.decisionBinding,
+      providerCallbackBindingEchoRequired: nativeDecisionMetadata.providerCallbackBindingEchoRequired,
+      runtimeInventory: nativeDecisionMetadata.runtimeInventory,
+      skillDispositionReport: enrichedIssuerRows,
+      candidateDispositionReport: combinedDispositionReport
+    };
   }
   return { skillDispositionReport: combinedDispositionReport };
 }
