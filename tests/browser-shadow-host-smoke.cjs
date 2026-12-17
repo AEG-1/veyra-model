@@ -169,7 +169,139 @@ async function testTransportEndpointOverrideBoundary() {
   assert.match(source, /redirect: 'error'/);
 }
 
+async function testHostCapturesPageIntrinsicsBeforeInstall() {
+  const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
+  const requestUrl = new URL('pvp_battle_state.php', pageHref);
+  requestUrl.searchParams.set('match_id', '7001');
+  requestUrl.searchParams.set('since_log_id', '12');
+  requestUrl.searchParams.set('fresh', '1');
+
+  // Build a context whose required match identity is inherited. The host
+  // must reject it using its captured descriptor/prototype operations.
+  const inheritedContext = Object.create({ matchId: 7001 });
+  Object.defineProperties(inheritedContext, {
+    pageUserId: { value: 'u-1', enumerable: true },
+    myBattleSide: { value: 'ally', enumerable: true }
+  });
+
+  const restoreGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const restoreDefineProperty = Object.defineProperty;
+  const targets = [
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object, 'getPrototypeOf'],
+    [Object, 'defineProperty'],
+    [Object, 'create'],
+    [Object, 'freeze'],
+    [Object, 'assign'],
+    [Object, 'fromEntries'],
+    [Object, 'values'],
+    [Object.prototype, 'hasOwnProperty'],
+    [Reflect, 'apply'],
+    [Reflect, 'ownKeys'],
+    [Array, 'isArray'],
+    [Array.prototype, 'slice'],
+    [Array.prototype, 'map'],
+    [Array.prototype, 'filter'],
+    [Array.prototype, 'some'],
+    [Array.prototype, 'includes'],
+    [Array.prototype, Symbol.iterator],
+    [Set.prototype, 'has'],
+    [Set.prototype, 'add'],
+    [Set.prototype, 'delete'],
+    [WeakMap.prototype, 'get'],
+    [WeakMap.prototype, 'set'],
+    [WeakSet.prototype, 'has'],
+    [WeakSet.prototype, 'add'],
+    [Number, 'isSafeInteger'],
+    [Number, 'isInteger'],
+    [Number, 'isFinite'],
+    [String.prototype, 'trim'],
+    [String.prototype, 'toUpperCase'],
+    [RegExp.prototype, 'test'],
+    [Math, 'max'],
+    [Math, 'min'],
+    [Math, 'round'],
+    [Promise, 'resolve'],
+    [Date, 'now']
+  ];
+  const saved = [];
+  let poisonCalls = 0;
+  const poison = function pagePoisonedIntrinsic() {
+    poisonCalls += 1;
+    throw new Error('page-mutated intrinsic was consulted after module load');
+  };
+  try {
+    for (let index = 0; index < targets.length; index += 1) {
+      const target = targets[index][0];
+      const key = targets[index][1];
+      const descriptor = restoreGetOwnPropertyDescriptor(target, key);
+      saved[index] = descriptor;
+      restoreDefineProperty(target, key, { ...descriptor, value: poison });
+    }
+
+    let fetchCalls = 0;
+    const guardedFetch = createSameOriginStateFetch({
+      pageHref,
+      matchId: 7001,
+      URLCtor: URL,
+      fetchImpl: async (url, options) => {
+        fetchCalls += 1;
+        assert.equal(url, requestUrl.href);
+        assert.equal(options.method, 'GET');
+        return {
+          ok: true,
+          status: 200,
+          redirected: false,
+          type: 'basic',
+          url,
+          json: async () => battlePayload()
+        };
+      }
+    });
+    const response = await guardedFetch(requestUrl.href, { method: 'GET' });
+    assert.equal(response.ok, true);
+    assert.equal(fetchCalls, 1,
+      'the captured URL and query operations retain exactly one same-origin GET');
+
+    const noOpEngineApi = {
+      createGameClientActionTransport() { throw new Error('inherited context must reject before transport construction'); },
+      createGameClientAutoPlayer() { throw new Error('inherited context must reject before auto-player construction'); },
+      createCurrentViewerNativeLegalActionProvider() { return () => []; },
+      productionSubmissionStatus: {
+        enabled: false,
+        code: 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'
+      },
+      production: { submissionEnabled: false, modelAccepted: false }
+    };
+    const host = createVeyraBrowserShadowHost({
+      engineApi: noOpEngineApi,
+      locationRef: { href: pageHref },
+      URLCtor: URL,
+      URLSearchParamsCtor: URLSearchParams,
+      getStartContext: () => inheritedContext,
+      fetchImpl: async () => { throw new Error('rejected context cannot fetch'); },
+      setTimeoutImpl: () => 1,
+      clearTimeoutImpl: () => {},
+      nowImpl: () => 1000,
+      onError: () => {}
+    });
+    assert.equal(host.startShadow(), false,
+      'captured descriptor operations reject an inherited matchId without throwing from host construction');
+    assert.equal(host.getStatus().lastError?.code, 'VEYRA_BROWSER_MATCH_ID_INVALID');
+    assert.equal(host.getStatus().requestSent, false);
+    assert.equal(fetchCalls, 1,
+      'failed identity validation never starts a second network request');
+  } finally {
+    for (let index = 0; index < targets.length; index += 1) {
+      restoreDefineProperty(targets[index][0], targets[index][1], saved[index]);
+    }
+  }
+  assert.equal(poisonCalls, 0,
+    'host page/match validation and diagnostics do not dispatch any page-mutated intrinsic after module initialization');
+}
+
 async function main() {
+  await testHostCapturesPageIntrinsicsBeforeInstall();
   await testTransportEndpointOverrideBoundary();
   const fetchRequests = [];
   const pageHref = 'https://game.example/pvp_battle.php?match_id=7001';
