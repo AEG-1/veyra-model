@@ -312,9 +312,17 @@ function snapshotActorObservableRosterUnit(unit, index) {
       configurable: true, enumerable: true, writable: true, value: observedState
     });
   }
-  Object.defineProperty(safeUnit, 'sourceFieldStates', {
-    configurable: true, enumerable: true, writable: true, value: safeSourceFieldStates
-  });
+  // Keep source-ledger absence distinct from the normalized mechanic
+  // knownness annotations above. A simulator-owned unit has modeled runtime
+  // values (including armorPenBuff); synthesizing a source ledger here would
+  // incorrectly make those values look like unobserved current-viewer state.
+  // Current-viewer inputs that supplied a ledger retain the normalized
+  // snapshot, including malformed/partial ledgers that must fail closed.
+  if (sourceStates.status !== 'absent') {
+    Object.defineProperty(safeUnit, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: safeSourceFieldStates
+    });
+  }
   return safeUnit;
 }
 
