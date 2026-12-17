@@ -1289,7 +1289,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   const originalSetPrototypeOf = Object.setPrototypeOf;
   const originalGetPrototypeOf = Object.getPrototypeOf;
   const originalObjectCreate = Object.create;
-  const originalObjectPrototypeParent = originalGetPrototypeOf(Object.prototype);
+  const originalArrayPrototypeParent = originalGetPrototypeOf(Array.prototype);
   const originalError = Error;
   const originalArrayIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
   const originalArrayLength = originalGetOwnPropertyDescriptor(Array.prototype, 'length');
@@ -1735,7 +1735,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   const inheritedPoisonParent = originalObjectCreate(null);
   const prototypeMutationContext = new Proxy(context, {
     ownKeys(target) {
-      originalSetPrototypeOf(Object.prototype, inheritedPoisonParent);
+      originalSetPrototypeOf(Array.prototype, inheritedPoisonParent);
       prototypeMutationInstalled = true;
       return originalReflectOwnKeys(target);
     }
@@ -1753,19 +1753,28 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   } catch (error) {
     prototypeFailure = error;
   } finally {
-    originalSetPrototypeOf(Object.prototype, originalObjectPrototypeParent);
+    originalSetPrototypeOf(Array.prototype, originalArrayPrototypeParent);
   }
-  assert.equal(prototypeMutationInstalled, true,
-    'the Proxy trap must change Object.prototype [[Prototype]] before returning descriptors');
   assert.equal(prototypeFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
-    'the R824 guard must reject prototype-chain changes even when all own descriptors are intact');
+    'the R824 guard must reject prototype-chain changes even when all own descriptors are intact; received: '
+      + JSON.stringify({
+        name: prototypeFailure?.name ?? null,
+        code: prototypeFailure?.code ?? null,
+        message: prototypeFailure?.message ?? null,
+        providerCalls: contextProviderCalls,
+        trapInstalled: prototypeMutationInstalled
+      }));
+  assert.equal(contextProviderCalls, 1,
+    'the prototype-mutation probe must reach its caller-owned context Proxy');
+  assert.equal(prototypeMutationInstalled, true,
+    'the Proxy trap must change Array.prototype [[Prototype]] before returning descriptors');
   assert.equal(contextProviderCalls, 1);
   assert.equal(legalActionProviderCalls, 0,
     'no legal-action provider may run after a built-in prototype-chain mutation');
   assert.equal(policyFactoryCalls, 0,
     'no policy factory may run after a built-in prototype-chain mutation');
-  assert.equal(originalGetPrototypeOf(Object.prototype), originalObjectPrototypeParent,
-    'the test must restore the exact original Object.prototype parent');
+  assert.equal(originalGetPrototypeOf(Array.prototype), originalArrayPrototypeParent,
+    'the test must restore the exact original Array.prototype parent');
 }
 
 
