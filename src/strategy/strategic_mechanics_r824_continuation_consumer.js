@@ -131,8 +131,6 @@ const R824_GUARDED_INTRINSIC_SLOTS = [
   [Map.prototype, 'values'],
   [Map.prototype, 'entries'],
   [Map.prototype, Symbol.iterator],
-  [Math, 'min'],
-  [Math, 'max'],
   [JSON, 'stringify']
 ];
 const R824_GUARDED_INTRINSIC_DESCRIPTORS = [];
@@ -453,7 +451,7 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   for (let keyIndex = 0; keyIndex < snapshot.keys.length; keyIndex += 1) {
     const key = snapshot.keys[keyIndex];
     if (typeof key !== 'string' || (key !== 'length'
-        && (!/^(?:0|[1-9]\d*)$/.test(key) || R824_INTRINSICS.number(key) >= length))) {
+        && (!r824RegexTest(/^(?:0|[1-9]\d*)$/, key) || R824_INTRINSICS.number(key) >= length))) {
       throw new TypeError(label + ' must be a dense array with at least ' + minimumLength + ' entries');
     }
   }
@@ -696,7 +694,7 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
     for (let keyIndex = 0; keyIndex < snapshot.keys.length; keyIndex += 1) {
       const key = snapshot.keys[keyIndex];
       if (typeof key !== 'string' || (key !== 'length'
-          && (!/^(?:0|[1-9]\d*)$/.test(key) || R824_INTRINSICS.number(key) >= length))) {
+          && (!r824RegexTest(/^(?:0|[1-9]\d*)$/, key) || R824_INTRINSICS.number(key) >= length))) {
         throw new TypeError(label + ' must be a dense ordinary array');
       }
     }
