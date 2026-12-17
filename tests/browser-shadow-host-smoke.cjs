@@ -2667,7 +2667,11 @@ async function main() {
     assert.equal(engineInputCalls, 0,
       'the terminal payload is not sent through Engine input construction');
     assert.equal(terminalErrors.length, 0);
-    assert.equal(terminalResults.length, 1);
+    assert.equal(terminalResults.length, 1,
+      'terminal result callback must publish exactly once; lastResult='
+        + JSON.stringify(terminalHost.getStatus().lastResult)
+        + '; stateReadCalls=' + stateReadCalls
+        + '; terminalErrors=' + JSON.stringify(terminalErrors));
     assert.equal(terminalResults[0].status, 'not_ready');
     assert.deepEqual(terminalResults[0].eligibilityReasons, ['match_ended']);
     assert.deepEqual(terminalResults[0].terminalOutcome, {
