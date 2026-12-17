@@ -42,7 +42,6 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   ownKeys: Reflect.ownKeys,
   defineProperty: Object.defineProperty,
   arrayConstructor: Array,
-  arrayPrototype: Array.prototype,
   hasOwnProperty: Object.prototype.hasOwnProperty,
   isArray: Array.isArray
 });
@@ -559,21 +558,21 @@ function snapshotMaterialUnit(unit, weights) {
 
 function snapshotMaterialRoster(roster, weights) {
   let array;
-  let prototype;
   let lengthDescriptor;
   try {
     array = MATERIAL_STATE_INTRINSICS.isArray(roster);
-    prototype = MATERIAL_STATE_INTRINSICS.getPrototypeOf(roster);
     lengthDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(roster, 'length');
   } catch (_reflectionError) {
-    throw new TypeError('material evaluator roster must be an ordinary dense own-data array');
+    throw new TypeError('material evaluator roster must be a dense own-data array');
   }
   const length = lengthDescriptor
     && MATERIAL_STATE_INTRINSICS.hasOwnProperty.call(lengthDescriptor, 'value')
     ? lengthDescriptor.value : null;
-  if (!array || prototype !== MATERIAL_STATE_INTRINSICS.arrayPrototype
-      || !Number.isSafeInteger(length) || length < 2 || length > 100) {
-    throw new TypeError('material evaluator roster must be an ordinary dense array of combatants');
+  // Do not require this realm's Array.prototype: genuine cross-realm Arrays
+  // are valid inputs. All indexed entries are still read from own descriptors,
+  // so no foreign or caller-provided iterator/prototype methods are trusted.
+  if (!array || !Number.isSafeInteger(length) || length < 2 || length > 100) {
+    throw new TypeError('material evaluator roster must be a dense array of combatants');
   }
   const snapshots = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
   for (let index = 0; index < length; index += 1) {
