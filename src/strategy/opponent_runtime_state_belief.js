@@ -83,14 +83,23 @@ const CURRENT_MECHANIC_STATE_VALUE_TYPES = Object.freeze({
   tauntSkipNextOwnerEnd: 'boolean',
   tauntSource: 'nullable_taunt_source'
 });
-const CURRENT_TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const CURRENT_TAUNT_SOURCE_VALUES = Object.freeze({
+  Taunt: true,
+  'Rampage Howl': true,
+  Observed: true
+});
+function isCurrentTauntSource(value) {
+  return typeof value === 'string'
+    && Object.prototype.hasOwnProperty.call(CURRENT_TAUNT_SOURCE_VALUES, value);
+}
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v4';
 const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
   'id', 'side', 'position', 'class',
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive',
   'burnActionPending', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
-  ...ENGINE_PROFILE_FIELDS,
+  'attackCore', 'attackEquipment', 'petAttackContribution',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw',
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'advancedResourceName',
   'tokens', 'tokensMax', 'reviveShieldAmount', 'reviveShieldTurns',
   'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
@@ -1080,7 +1089,8 @@ function normalizeCurrentStatusObservations(unit, identity, matchId, observation
   const read = ownField(unit, 'statusObservations');
   const rows = read.present && read.status === 'present' && Array.isArray(read.value) ? read.value : [];
   const byField = new Map();
-  for (const row of rows) {
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex];
     if (!isRecord(row)) continue;
     const field = ownField(row, 'field');
     if (!field.present || field.status !== 'present' || !CURRENT_STATUS_FIELDS.includes(field.value)
@@ -1156,13 +1166,16 @@ function normalizeCurrentStatusObservations(unit, identity, matchId, observation
 }
 
 function normalizeCurrentMechanicStateObservations(unit, identity, matchId, observationBatch) {
-  const expectedPaths = Object.fromEntries(CURRENT_MECHANIC_STATE_FIELDS.map(field => [
-    field, 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field
-  ]));
+  const expectedPaths = {};
+  for (let index = 0; index < CURRENT_MECHANIC_STATE_FIELDS.length; index += 1) {
+    const field = CURRENT_MECHANIC_STATE_FIELDS[index];
+    expectedPaths[field] = 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field;
+  }
   const read = ownField(unit, 'mechanicStateObservations');
   const rows = read.present && read.status === 'present' && Array.isArray(read.value) ? read.value : [];
   const byField = new Map();
-  for (const row of rows) {
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex];
     if (!isRecord(row)) continue;
     const field = ownField(row, 'field');
     if (!field.present || field.status !== 'present'
@@ -1217,7 +1230,7 @@ function normalizeCurrentMechanicStateObservations(unit, identity, matchId, obse
         expectedSourceState = 'null';
         expectedKnownness = 'observed_explicit_null';
       } else if (valueType === 'nullable_taunt_source'
-          && typeof candidate === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(candidate)) {
+          && isCurrentTauntSource(candidate)) {
         valid = true;
         expectedSourceState = 'nonempty_string';
         expectedKnownness = 'observed_enum_value';
@@ -1290,7 +1303,11 @@ function normalizeCurrentMechanicStateObservations(unit, identity, matchId, obse
     turnNo: observationBatch.turnNo,
     observedAtLogId: observationBatch.lastLogId
   }));
-  const normalizedByField = new Map(normalized.map(row => [row.field, row]));
+  const normalizedByField = new Map();
+  for (let index = 0; index < normalized.length; index += 1) {
+    const row = normalized[index];
+    normalizedByField.set(row.field, row);
+  }
   const numericKnown = row => Boolean(row && [
     'observed_numeric_zero', 'observed_numeric_positive'
   ].includes(row.knownness) && Number.isSafeInteger(row.value) && row.value >= 0);
@@ -1299,12 +1316,12 @@ function normalizeCurrentMechanicStateObservations(unit, identity, matchId, obse
   ].includes(row.knownness) && typeof row.value === 'boolean');
   const tauntSourceKnown = row => Boolean(row && (
     (row.knownness === 'observed_enum_value'
-      && typeof row.value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(row.value))
+      && isCurrentTauntSource(row.value))
     || (row.knownness === 'observed_explicit_null' && row.value === null)
   ));
   const invalidateTuple = (fields, knownness) => {
-    for (const field of fields) {
-      const row = normalizedByField.get(field);
+    for (let index = 0; index < fields.length; index += 1) {
+      const row = normalizedByField.get(fields[index]);
       row.value = null;
       row.knownness = knownness;
       row.evidenceClass = 'unknown';
@@ -1331,7 +1348,7 @@ function normalizeCurrentMechanicStateObservations(unit, identity, matchId, obse
   if (numericKnown(tauntTurns) && booleanKnown(tauntSkip) && tauntSourceKnown(tauntSource)) {
     const validTauntTuple = tauntTurns.value === 0
       ? tauntSkip.value === false && tauntSource.value === null
-      : typeof tauntSource.value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(tauntSource.value);
+      : isCurrentTauntSource(tauntSource.value);
     if (!validTauntTuple) invalidateTuple(tauntFields, 'inconsistent_taunt_lifecycle_tuple');
   }
   return normalized;
@@ -1340,15 +1357,24 @@ function normalizeCurrentMechanicStateObservations(unit, identity, matchId, obse
 function makeR173EngineRosterProjection(actor) {
   const profile = actor.currentPrivateProfile.profileValues || {};
   const publicState = actor.publicState || {};
-  const statusByField = new Map((actor.statusObservations || []).map(row => [row.field, row]));
-  const mechanicStateByField = new Map((actor.mechanicStateObservations || [])
-    .map(row => [row.field, row]));
+  const statusByField = new Map();
+  const statusRows = actor.statusObservations || [];
+  for (let index = 0; index < statusRows.length; index += 1) {
+    const row = statusRows[index];
+    statusByField.set(row.field, row);
+  }
+  const mechanicStateByField = new Map();
+  const mechanicRows = actor.mechanicStateObservations || [];
+  for (let index = 0; index < mechanicRows.length; index += 1) {
+    const row = mechanicRows[index];
+    mechanicStateByField.set(row.field, row);
+  }
   const mechanicStateKnown = field => {
     const row = mechanicStateByField.get(field);
     if (!row) return false;
     if (field === 'tauntSource') {
       return (row.knownness === 'observed_enum_value'
-        && typeof row.value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(row.value))
+        && isCurrentTauntSource(row.value))
         || (row.knownness === 'observed_explicit_null' && row.value === null);
     }
     const valueType = CURRENT_MECHANIC_STATE_VALUE_TYPES[field];
@@ -1448,7 +1474,7 @@ function makeR173EngineRosterProjection(actor) {
     if (field === 'tauntSource') {
       return !(value === null && observed.tauntTurnsRemaining === 0
           && observed.tauntSkipNextOwnerEnd === false)
-        && !(typeof value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(value));
+        && !isCurrentTauntSource(value);
     }
     if (field === 'tauntTurnsRemaining') {
       return !Number.isSafeInteger(value) || value < 0 || value > 2;
@@ -1507,9 +1533,11 @@ function makeR173EngineRosterProjection(actor) {
   }
   if (reviveShieldAmountKnown) engineStatusFields.reviveShieldAmount = reviveShieldAmountRow.value;
   if (reviveShieldTurnsKnown) engineStatusFields.reviveShieldTurns = reviveShieldTurnsRow.value;
-  const engineMechanicFields = Object.fromEntries(CURRENT_MECHANIC_STATE_FIELDS
-    .filter(field => mechanicStateKnown(field))
-    .map(field => [field, mechanicStateByField.get(field).value]));
+  const engineMechanicFields = {};
+  for (let index = 0; index < CURRENT_MECHANIC_STATE_FIELDS.length; index += 1) {
+    const field = CURRENT_MECHANIC_STATE_FIELDS[index];
+    if (mechanicStateKnown(field)) engineMechanicFields[field] = mechanicStateByField.get(field).value;
+  }
   const missingMechanicFields = CURRENT_MECHANIC_STATE_FIELDS
     .filter(field => !mechanicStateKnown(field));
   const mechanicStateCoverage = {
@@ -3712,12 +3740,14 @@ function projectOpponentRuntimeStateFeatures(belief) {
         types: CURRENT_MECHANIC_STATE_VALUE_TYPES
       }
     ];
-    for (const contract of currentStateContracts) {
+    for (let contractIndex = 0; contractIndex < currentStateContracts.length; contractIndex += 1) {
+      const contract = currentStateContracts[contractIndex];
       if (!Array.isArray(contract.rows) || contract.rows.length !== contract.fields.length) {
         throw new TypeError('actor runtime features require the complete current-state observation contract');
       }
       const rowsByField = new Map();
-      for (const row of contract.rows) {
+      for (let rowIndex = 0; rowIndex < contract.rows.length; rowIndex += 1) {
+        const row = contract.rows[rowIndex];
         if (!isRecord(row) || typeof row.field !== 'string'
             || !contract.fields.includes(row.field) || rowsByField.has(row.field)) {
           throw new TypeError('current-state feature observations must contain unique declared fields');
@@ -3732,7 +3762,7 @@ function projectOpponentRuntimeStateFeatures(belief) {
             : valueType === 'nonnegative_finite_number'
               ? typeof row.value === 'number' && Number.isFinite(row.value) && row.value >= 0
               : valueType === 'nullable_taunt_source'
-                ? typeof row.value === 'string' && CURRENT_TAUNT_SOURCE_VALUES.has(row.value)
+                ? isCurrentTauntSource(row.value)
                 : Number.isSafeInteger(row.value) && row.value >= 0
                   && (valueType !== 'taunt_turns' || row.value <= 2);
         if (row.matchId !== String(belief.matchId)
@@ -3753,7 +3783,8 @@ function projectOpponentRuntimeStateFeatures(belief) {
       if (rowsByField.size !== contract.fields.length) {
         throw new TypeError('current-state feature observation set is incomplete');
       }
-      for (const field of contract.fields) {
+      for (let fieldIndex = 0; fieldIndex < contract.fields.length; fieldIndex += 1) {
+        const field = contract.fields[fieldIndex];
         const row = rowsByField.get(field);
         features.push({
           actorRef: actor.ref,
