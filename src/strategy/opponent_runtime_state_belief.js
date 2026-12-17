@@ -1619,10 +1619,10 @@ function makeR173EngineRosterProjection(actor) {
     }
     const valueType = CURRENT_MECHANIC_STATE_VALUE_TYPES[field];
     if (valueType === 'boolean') {
-      arrayIncludes(return ['observed_boolean_true', 'observed_boolean_false'], row.knownness)
+      return arrayIncludes(['observed_boolean_true', 'observed_boolean_false'], row.knownness)
         && typeof row.value === 'boolean';
     }
-    arrayIncludes(return ['observed_numeric_zero', 'observed_numeric_positive'], row.knownness)
+    return arrayIncludes(['observed_numeric_zero', 'observed_numeric_positive'], row.knownness)
       && Number.isSafeInteger(row.value) && row.value >= 0
       && (valueType !== 'taunt_turns' || row.value <= 2);
   };
