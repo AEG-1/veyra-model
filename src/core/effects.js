@@ -5625,9 +5625,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
       throw partyArmorPenStateError('unknown', 'id', 'accessor');
     }
     const rawId = idDescriptor.value;
-    if (!((typeof rawId === 'string' && rawId.trim() !== '')
-        || (typeof rawId === 'number' && Number.isFinite(rawId))
-        || typeof rawId === 'bigint')) {
+    if (!isValidPartyArmorPenId(rawId)) {
       throw partyArmorPenStateError('unknown', 'id', 'invalid_value');
     }
     const id = normalizePartyArmorPenId(rawId);
