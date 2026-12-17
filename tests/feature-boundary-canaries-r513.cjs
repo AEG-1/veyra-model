@@ -309,7 +309,7 @@ assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), fal
     () => api.strategicValueObservation.buildPublicStateValueObservation(
       roster, 'ally', null, reflectionContext
     ),
-    /actorKnownSkills descriptor could not be inspected/,
+    /actor-known skill context could not be descriptor-snapshotted/,
     'reflection failure on the containing inventory field must fail closed'
   );
   assert.equal(descriptorTrapCalls, 1,
