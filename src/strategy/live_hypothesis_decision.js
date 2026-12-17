@@ -1310,6 +1310,13 @@ function scoreLiveCandidatesAcrossHypotheses({
         && nativeEmptySetDisposition?.status !== 'explicit_complete_native_empty_set') {
       candidateSetsComplete = false;
     }
+    let outcomeUnresolvedCandidateCount = 0;
+    const actionByExecution = new Map();
+    for (let rowIndex = 0; rowIndex < worldRows.length; rowIndex += 1) {
+      const row = worldRows[rowIndex];
+      if (row.unresolved) outcomeUnresolvedCandidateCount += 1;
+      actionByExecution.set(row.executionKey, row.action);
+    }
     const worldCandidateSet = {
       worldIndex,
       scenarioId: String(scenario.scenarioId),
@@ -1320,10 +1327,10 @@ function scoreLiveCandidatesAcrossHypotheses({
       scoreableCandidateCount: 0,
       scoredCandidateCount: 0,
       engineUnscorableCandidateCount: 0,
-      outcomeUnresolvedCandidateCount: worldRows.filter(row => row.unresolved).length,
+      outcomeUnresolvedCandidateCount,
       executionKeys: [...executionKeys].sort(),
       contractKeys: [...contractKeys].sort(),
-      actionByExecution: new Map(worldRows.map(row => [row.executionKey, row.action])),
+      actionByExecution,
       worldSetKey
     };
     worldCandidateSets.push(worldCandidateSet);
@@ -1331,7 +1338,11 @@ function scoreLiveCandidatesAcrossHypotheses({
       candidateSetsVary = true;
     }
 
-    const scoreableRows = worldRows.filter(row => !row.unresolved);
+    const scoreableRows = [];
+    for (let rowIndex = 0; rowIndex < worldRows.length; rowIndex += 1) {
+      const row = worldRows[rowIndex];
+      if (!row.unresolved) scoreableRows[scoreableRows.length] = row;
+    }
     worldCandidateSet.scoreableCandidateCount = scoreableRows.length;
     if (scoreableRows.length === 0) {
       worldBestHandles.push(null);
