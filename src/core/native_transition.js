@@ -1853,6 +1853,41 @@ function snapshotNativeActionData(action) {
  * The descriptor values are copied into private records and are the only
  * values subsequently passed to the Engine.
  */
+// Preserve the resolver-owned token error contract before the broader
+// detached roster validator classifies other malformed fields. This pass reads
+// only the returned Array's own length/slot descriptors and each row's own
+// token descriptors; it never performs [[Get]] on caller-controlled values.
+function preflightResolverTokenLedgerDescriptors(roster) {
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(roster, 'length');
+  } catch (error) {
+    nativeMechanicStateFailure('roster', 'reflection_failure');
+  }
+  if (!lengthDescriptor || !nativeSnapshotHasOwn(lengthDescriptor, 'value')
+      || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > NATIVE_ACTION_SNAPSHOT_MAX_ARRAY_LENGTH) {
+    nativeMechanicStateFailure('roster', 'invalid_length');
+  }
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let slot;
+    try {
+      slot = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(roster, String(index));
+    } catch (error) {
+      nativeMechanicStateFailure('roster[' + index + ']', 'reflection_failure');
+    }
+    if (!slot) continue;
+    if (!nativeSnapshotHasOwn(slot, 'value')) {
+      nativeMechanicStateFailure('roster[' + index + ']', 'accessor');
+    }
+    const unit = slot.value;
+    if (!unit || typeof unit !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(unit)) continue;
+    readTokenLedgerDescriptor(unit, 'tokens');
+    readTokenLedgerDescriptor(unit, 'tokensMax', { required: false });
+  }
+}
+
 function snapshotNativeCombatantRoster(roster) {
   let isArray;
   try {
@@ -2344,6 +2379,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // Canonicalize a comparison-only copy through own descriptors. Do not
       // replace the resolver's actual output: Engine-owned Aegis participants
       // and any private state brands remain attached to the returned graph.
+      preflightResolverTokenLedgerDescriptors(output.afterState);
       const resolverAfterStateForComparison =
         snapshotNativeCombatantRoster(output.afterState).detachedRoster;
       validateResolverMutation(resolverBefore, resolverAfterStateForComparison, output, action, token);
