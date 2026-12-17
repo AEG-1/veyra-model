@@ -1280,6 +1280,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const originalReflectOwnKeys = Reflect.ownKeys;
   const originalDeleteProperty = Reflect.deleteProperty;
+  const originalError = Error;
   const originalArrayIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
   const protectedSlots = [
     [Array.prototype, Symbol.iterator],
@@ -1302,7 +1303,10 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     [Object.prototype, 'hasOwnProperty'],
     [Reflect, 'ownKeys'],
     [Number, 'isSafeInteger'],
-    [Number, 'isFinite']
+    [Number, 'isFinite'],
+    [globalThis, 'Error'],
+    [globalThis, 'TypeError'],
+    [globalThis, 'RangeError']
   ];
   const originals = new Array(protectedSlots.length);
   for (let index = 0; index < protectedSlots.length; index += 1) {
@@ -1314,9 +1318,11 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       )
     };
   }
+  let poisonCalls = 0;
   const installPoison = () => {
     const throwPoison = function () {
-      throw new Error('poisoned same-realm intrinsic must not reach R824 evaluation');
+      poisonCalls += 1;
+      throw new originalError('poisoned same-realm intrinsic must not reach R824 evaluation');
     };
     for (let index = 0; index < originals.length; index += 1) {
       const row = originals[index];
@@ -1327,7 +1333,8 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
           || row.key === 'add' || row.key === 'getOwnPropertyDescriptor'
           || row.key === 'getOwnPropertyDescriptors' || row.key === 'create'
           || row.key === 'defineProperty' || row.key === 'hasOwnProperty'
-          || row.key === 'ownKeys' || row.key === 'isSafeInteger' || row.key === 'isFinite') {
+          || row.key === 'ownKeys' || row.key === 'isSafeInteger' || row.key === 'isFinite'
+          || row.key === 'Error' || row.key === 'TypeError' || row.key === 'RangeError') {
         originalDefineProperty(row.target, row.key, {
           configurable: true,
           enumerable: row.descriptor?.enumerable ?? false,
@@ -1434,6 +1441,8 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     'no legal-action candidate provider may run after a hostile context snapshot');
   assert.equal(policyFactoryCalls, 0,
     'no opponent policy factory may run after a hostile context snapshot');
+  assert.equal(poisonCalls, 0,
+    'no poisoned intrinsic, including a global error constructor, may execute during rejection');
   for (let index = 0; index < originals.length; index += 1) {
     const row = originals[index];
     assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
