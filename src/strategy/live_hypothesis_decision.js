@@ -666,6 +666,20 @@ function buildLiveHypothesisSet({
               value: burnState.burnActionPending, enumerable: true, writable: true, configurable: true
             }
           });
+        } else if (patch.path.length === 1 && patch.path[0] === 'poisonTurns') {
+          // Poison's legacy boolean is a compatibility projection of the
+          // owner-turn clock. The patch validator already proves neither
+          // field was source-present, so materialize both atomically in each
+          // cloned simulator world instead of creating an incomplete status.
+          const poisonTurns = clone(patch.value);
+          Object.defineProperties(recipient, {
+            poisonTurns: {
+              value: poisonTurns, enumerable: true, writable: true, configurable: true
+            },
+            poisoned: {
+              value: poisonTurns > 0, enumerable: true, writable: true, configurable: true
+            }
+          });
         } else {
           recipient[patch.path[0]] = clone(patch.value);
         }
