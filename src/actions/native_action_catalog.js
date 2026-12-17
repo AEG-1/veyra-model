@@ -18,7 +18,6 @@ const TOKEN_BOUNDARY_OBJECT_PROTOTYPE = Object.prototype;
 const TOKEN_BOUNDARY_DEFINE_PROPERTY = Object.defineProperty;
 const TOKEN_BOUNDARY_OBJECT_KEYS = Object.keys;
 const TOKEN_BOUNDARY_ERROR = Error;
-const TOKEN_BOUNDARY_OBJECT_ASSIGN = Object.assign;
 const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
 const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
@@ -186,8 +185,26 @@ const RESERVED_ENVELOPE_FIELDS = new Set([
 
 function fail(code, message, details = {}) {
   const error = new TOKEN_BOUNDARY_ERROR(message);
-  error.code = code;
-  TOKEN_BOUNDARY_OBJECT_ASSIGN(error, details);
+  // Failure metadata is written onto a new Error only through captured own-data
+  // definitions. Caller-controlled Proxy traps may have installed setters on
+  // Error.prototype between module initialization and this rejection path.
+  TOKEN_BOUNDARY_DEFINE_PROPERTY(error, 'code', {
+    value: code, enumerable: true, writable: true, configurable: true
+  });
+  // All callers supply internal object literals, never caller-owned records.
+  // Preserve Object.assign's enumerable own-data semantics without invoking
+  // inherited setters or any accessor that might be introduced later.
+  const detailKeys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(details);
+  const detailLimit = detailKeys.length < 64 ? detailKeys.length : 64;
+  for (let detailIndex = 0; detailIndex < detailLimit; detailIndex += 1) {
+    const key = detailKeys[detailIndex];
+    const descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(details, key);
+    if (!descriptor || descriptor.enumerable !== true
+        || !tokenBoundaryHasOwn(descriptor, 'value')) continue;
+    TOKEN_BOUNDARY_DEFINE_PROPERTY(error, key, {
+      value: descriptor.value, enumerable: true, writable: true, configurable: true
+    });
+  }
   throw error;
 }
 
