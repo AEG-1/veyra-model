@@ -11,7 +11,7 @@ global.__require = id => require(path.join(__dirname, '..', id));
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const { createGameClientActionTransport } = require('../runtime/adapters/game_client_action_transport.js');
 const R385 = require('../src/actions/native_availability_evidence_adapter.js');
-const { getSkill } = require('../src/core/skill_rules.js');
+const { getSkill, classesForSkill } = require('../src/core/skill_rules.js');
 const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 const CurrentViewerNativeLegalActionProvider =
@@ -272,6 +272,11 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     ['Sanctified Breach', 'Cleric', 'SanctifiedBreachTokenGainRule']
   ];
 
+  // Warm the canonical skill-book cache before poisoning, then prove class
+  // membership lookup itself does not destructure Object.entries() pairs.
+  const expectedReviveClasses = classesForSkill('Revive');
+  assert.ok(expectedReviveClasses.includes('Cleric'));
+
   // The lifecycle detector and unresolved envelope path are invoked after
   // same-realm page code has poisoned Array iteration, .some and
   // Object.prototype.hasOwnProperty. They must use the operations captured
@@ -297,6 +302,9 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
         poisonedCalls.hasOwnProperty += 1;
         throw new Error('Object.prototype.hasOwnProperty must not run in token lifecycle detection');
       };
+      const reviveClassesDuringPoison = classesForSkill('Revive');
+      assert.equal(reviveClassesDuringPoison.length, expectedReviveClasses.length);
+      assert.equal(reviveClassesDuringPoison[0], expectedReviveClasses[0]);
       const liveDecisionBinding = makeDecisionBinding('veyra-r244-current-viewer-me-skills-v1');
       detected = CurrentViewerActionEnvelope.hasTokenGainRule(null, {}, {
         descriptor: { descriptorMetadata: { rawDescriptor: { free_token_chance_mode: 'captured' } } }
