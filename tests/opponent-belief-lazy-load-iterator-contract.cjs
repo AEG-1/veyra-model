@@ -144,7 +144,7 @@ function makeProjectionInputs({ sourceDescriptorTrapControl = null } = {}) {
                 sourceDescriptorTrapControl.providerMethodCalls += 1;
                 if (!sourceDescriptorTrapControl.providerMethodCallDetail) {
                   sourceDescriptorTrapControl.providerMethodCallDetail =
-                    method + '\n' + new Error('Array method invoked after R246 snapshot').stack;
+                    method + '\\n' + new Error('Array method invoked after R246 snapshot').stack;
                 }
                 if (method === 'includes' || method === 'some') return true;
                 if (method === 'every') return false;
@@ -282,7 +282,7 @@ try {
 }
 assert.equal(poisonedBuildIteratorCalls, 0,
   'the complete opponent-belief build, R173 projection and feature projection do not use the page Array iterator'
-    + (firstPoisonedIteratorStack ? '\nFirst iterator consumer:\n' + firstPoisonedIteratorStack : ''));
+    + (firstPoisonedIteratorStack ? '\\nFirst iterator consumer:\\n' + firstPoisonedIteratorStack : ''));
 const poisonedEnemy = poisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
 assert.deepEqual(poisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
   'poisoned build preserves ordered mechanic-state values and knownness');
