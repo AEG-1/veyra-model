@@ -474,7 +474,11 @@ try {
     decisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
-    horizonPlies: 32,
+    // The maintained Engine now includes the source-backed Cleric Passive
+    // (1.5% max HP after each positive non-Mirror hit). Preserve terminal
+    // continuation coverage for the healing R376 response worlds instead of
+    // truncating them at the pre-passive 32-ply horizon.
+    horizonPlies: 48,
     maxCandidates: 5,
     maxCells: 8,
     maxTotalBranches: 40
