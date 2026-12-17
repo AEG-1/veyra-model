@@ -80,7 +80,24 @@ class Element {
 
 function exerciseInvalidStart({ label, href, code }) {
   const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
+  const globalListeners = [];
+  const documentListeners = [];
+  const addTrackedListener = (collection, name, callback) => {
+    collection.push({ name, callback });
+  };
+  const removeTrackedListener = (collection, name, callback) => {
+    for (let index = collection.length - 1; index >= 0; index -= 1) {
+      if (collection[index].name === name && collection[index].callback === callback) {
+        collection.splice(index, 1);
+      }
+    }
+  };
+  const documentRef = {
+    body,
+    createElement: tag => new Element(tag),
+    addEventListener: (name, callback) => addTrackedListener(documentListeners, name, callback),
+    removeEventListener: (name, callback) => removeTrackedListener(documentListeners, name, callback)
+  };
   const locationRef = { href };
   const fetchCalls = [];
   let nextTimer = 0;
@@ -92,6 +109,8 @@ function exerciseInvalidStart({ label, href, code }) {
     TextEncoder,
     AbortController,
     performance: { now: () => 1000 },
+    addEventListener: (name, callback) => addTrackedListener(globalListeners, name, callback),
+    removeEventListener: (name, callback) => removeTrackedListener(globalListeners, name, callback),
     fetch: async (url, options = {}) => {
       fetchCalls.push({ url: String(url), method: options.method || 'GET' });
       throw new Error('unexpected state request for rejected page context');
@@ -150,15 +169,42 @@ function exerciseInvalidStart({ label, href, code }) {
   assert.equal(JSON.stringify(status).includes('synthetic-account-123'), false,
     label + ': the account pin is not copied into diagnostics');
 
+  assert.ok(globalListeners.length > 0,
+    label + ': the fixture registered page lifecycle/route listeners before removal');
+  assert.ok(documentListeners.length > 0,
+    label + ': the fixture registered the document visibility listener before removal');
+  const originalHasOwnProperty = vm.runInContext('Object.prototype.hasOwnProperty', context);
+  const originalArrayIterator = vm.runInContext('Array.prototype[Symbol.iterator]', context);
+  vm.runInContext(`
+    Object.prototype.hasOwnProperty = function () {
+      throw new Error('page replaced hasOwnProperty after install');
+    };
+    Array.prototype[Symbol.iterator] = function () {
+      throw new Error('page replaced Array.prototype iterator after install');
+    };
+  `, context);
   removeFromPage.click();
   assert.equal(body.children.length, 0,
-    label + ': page removal stops and detaches the installed controller and panel');
+    label + ': hostile page intrinsics do not prevent panel/mount cleanup');
   assert.equal(installed.destroy(), false,
     label + ': global teardown remains idempotent after page removal');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
     label + ': page removal releases the versioned duplicate-install marker');
   assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
     label + ': page removal releases the stable duplicate-install marker');
+  assert.equal(globalListeners.length, 0,
+    label + ': page removal unregisters every global route/page lifecycle listener');
+  assert.equal(documentListeners.length, 0,
+    label + ': page removal unregisters the document visibility listener');
+
+  context.__VEYRA_TEST_ORIGINAL_HAS_OWN__ = originalHasOwnProperty;
+  context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__ = originalArrayIterator;
+  vm.runInContext(`
+    Object.prototype.hasOwnProperty = globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
+    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+    delete globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
+    delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
+  `, context);
 
   vm.runInContext(bundle, context, { timeout: 30000 });
   const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;

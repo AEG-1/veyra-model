@@ -82,11 +82,36 @@
     return (...args) => reflectApplyImpl(method, target, args);
   }
 
+  function captureObjectStaticMethod(target, name) {
+    const snapshot = readDataProperty(target, name);
+    if (snapshot.status !== 'valid' || typeof snapshot.value !== 'function') return null;
+    return snapshot.value;
+  }
+
+  const objectSnapshot = readDataProperty(root, 'Object');
+  const objectCtor = objectSnapshot.status === 'valid' ? objectSnapshot.value : null;
+  const objectDefinePropertyImpl = objectCtor
+    ? captureObjectStaticMethod(objectCtor, 'defineProperty') : null;
+  const objectGetOwnPropertyDescriptorImpl = objectCtor
+    ? captureObjectStaticMethod(objectCtor, 'getOwnPropertyDescriptor') : null;
+
+  function hasOwnDescriptorField(target, field) {
+    if (!objectGetOwnPropertyDescriptorImpl || target === null
+        || (typeof target !== 'object' && typeof target !== 'function')) return false;
+    try {
+      return objectGetOwnPropertyDescriptorImpl(target, field) !== undefined;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function removeInstallMarkers(installed) {
-    for (const key of INSTALL_MARKER_KEYS) {
+    for (let markerIndex = 0; markerIndex < INSTALL_MARKER_KEYS.length; markerIndex += 1) {
+      const key = INSTALL_MARKER_KEYS[markerIndex];
       try {
-        const descriptor = Object.getOwnPropertyDescriptor(root, key);
-        if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        const descriptor = objectGetOwnPropertyDescriptorImpl
+          ? objectGetOwnPropertyDescriptorImpl(root, key) : null;
+        if (descriptor && hasOwnDescriptorField(descriptor, 'value')
             && descriptor.value === installed) {
           delete root[key];
         }
@@ -96,12 +121,15 @@
 
   function registerInstallMarkers(installed) {
     try {
+      if (!objectGetOwnPropertyDescriptorImpl || !objectDefinePropertyImpl) return false;
       // Never overwrite a marker that appeared after the startup preflight.
-      for (const key of INSTALL_MARKER_KEYS) {
-        if (Object.getOwnPropertyDescriptor(root, key)) return false;
+      for (let markerIndex = 0; markerIndex < INSTALL_MARKER_KEYS.length; markerIndex += 1) {
+        const key = INSTALL_MARKER_KEYS[markerIndex];
+        if (objectGetOwnPropertyDescriptorImpl(root, key)) return false;
       }
-      for (const key of INSTALL_MARKER_KEYS) {
-        Object.defineProperty(root, key, {
+      for (let markerIndex = 0; markerIndex < INSTALL_MARKER_KEYS.length; markerIndex += 1) {
+        const key = INSTALL_MARKER_KEYS[markerIndex];
+        objectDefinePropertyImpl(root, key, {
           value: installed,
           configurable: true,
           enumerable: false,
@@ -120,9 +148,11 @@
   // Re-execution in the same page realm is idempotent; normal userscript
   // upgrades take effect on navigation, which creates a fresh realm.
   function hasInstallMarker() {
-    for (const key of INSTALL_MARKER_KEYS) {
+    if (!objectGetOwnPropertyDescriptorImpl) return true;
+    for (let markerIndex = 0; markerIndex < INSTALL_MARKER_KEYS.length; markerIndex += 1) {
+      const key = INSTALL_MARKER_KEYS[markerIndex];
       try {
-        if (Object.getOwnPropertyDescriptor(root, key)) return true;
+        if (objectGetOwnPropertyDescriptorImpl(root, key)) return true;
       } catch (_) {
         return true;
       }
@@ -478,7 +508,8 @@
     }
   } catch (_) {
     if (routeNavigationListener && routeNavigationRemoveEventListener) {
-      for (const eventName of routeNavigationEvents) {
+      for (let eventIndex = 0; eventIndex < routeNavigationEvents.length; eventIndex += 1) {
+        const eventName = routeNavigationEvents[eventIndex];
         try {
           reflectApplyImpl(routeNavigationRemoveEventListener, root,
             [eventName, routeNavigationListener]);
@@ -533,7 +564,8 @@
     pageHideListener = null;
     pageHideRemoveEventListener = null;
     if (routeNavigationListener && routeNavigationRemoveEventListener) {
-      for (const eventName of routeNavigationEvents) {
+      for (let eventIndex = 0; eventIndex < routeNavigationEvents.length; eventIndex += 1) {
+        const eventName = routeNavigationEvents[eventIndex];
         try {
           reflectApplyImpl(routeNavigationRemoveEventListener, root,
             [eventName, routeNavigationListener]);
