@@ -18,7 +18,8 @@ const roster = [
       poisonTurns: 'absent', poisoned: 'absent',
       bleedStacks: 'absent', bleedTurns: 'absent',
       burnTurns: 'absent', burnDamagePenaltyActive: 'absent', burnActionPending: 'absent'
-    }
+    },
+    effects: [], effectsFieldPresent: false, effectsFieldState: 'missing'
   },
   { id: 'rogue-1', side: 'enemy', position: 1, hp: 90, alive: true }
 ];
@@ -1636,6 +1637,113 @@ assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
 ]], 'candidate Judgment Seal attack events preserve the source identity as unresolved evidence, not proof of application or a finite effect patch');
 assert.equal(judgmentSealOnly.scenarios[0].hypothesisTrace.length, 0,
   'Judgment Seal event duration must not fabricate post-applier-death cleanup or a finite candidate state');
+
+// A single final-cursor candidate row supports only two explicitly unweighted
+// application sensitivities. The row does not prove a landed Seal, and source
+// death cleanup remains in the unmodeled-mechanics ledger.
+const judgmentSealSingleEvidence = {
+  ...judgmentSealEvidence,
+  cursor: { sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only' },
+  logRows: [{ logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }],
+  attackObservations: [{ ...judgmentSealAttackObservation, logId: 44 }]
+};
+const judgmentSealSensitivity = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealSingleEvidence
+});
+assert.equal(judgmentSealSensitivity.coverage.hypothesisGroupCount, 1);
+assert.equal(judgmentSealSensitivity.coverage.generatedScenarioCount, 2);
+assert.equal(judgmentSealSensitivity.coverage.optionCoverageComplete, true);
+assert.equal(judgmentSealSensitivity.coverage.mechanicCoverageComplete, false,
+  'application and post-applier-death uncertainty remain open even when the bounded clock sensitivity is emitted');
+assert.deepEqual(judgmentSealSensitivity.scenarios.map(scenario => ({
+  option: scenario.hypothesisTrace[0].optionId,
+  effects: scenario.initialState.find(unit => unit.id === 'warrior-2').effects,
+  evidenceClass: scenario.hypothesisTrace[0].evidenceClass,
+  evidenceRefs: scenario.hypothesisTrace[0].evidenceRefs
+})), [
+  {
+    option: 'no-active-modifier-at-current-cursor',
+    effects: [],
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['live-response:7001:log:44']
+  },
+  {
+    option: 'active-applier-owned-one-action-clock',
+    effects: [{
+      key: 'damage_taken', multiplier: 1.32, turns: 1,
+      source: 'Judgment Seal', applierId: 'rogue-1'
+    }],
+    evidenceClass: 'simulator_assumption',
+    evidenceRefs: ['live-response:7001:log:44']
+  }
+]);
+assert.deepEqual(judgmentSealSensitivity.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.sourceActorId, row.recipientId, row.disposition, row.eventLogIds
+]), [[
+  'Judgment Seal', 'rogue-1', 'warrior-2',
+  'application_and_source_owned_clock_unresolved', [44]
+]], 'the conditional worlds do not suppress the unresolved application/death-cleanup coverage');
+const activeSealState = structuredClone(judgmentSealSensitivity.scenarios[1].initialState);
+assert.deepEqual(effects.advanceApplierAction(activeSealState, 'warrior-2'), [],
+  'the recipient action must not consume the Judgment Seal applier-owned clock');
+assert.equal(activeSealState.find(unit => unit.id === 'warrior-2').effects.length, 1);
+assert.deepEqual(effects.advanceApplierAction(activeSealState, 'rogue-1'), [{
+  targetId: 'warrior-2', source: 'Judgment Seal', key: 'damage_taken'
+}], 'the source actor action must consume the Engine-shaped Judgment Seal clock');
+assert.deepEqual(activeSealState.find(unit => unit.id === 'warrior-2').effects, []);
+assert.deepEqual(roster[1].effects, [],
+  'provider hypotheses must not mutate the source Engine ledger');
+
+const judgmentSealLaterApplierAction = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+  logRows: [44, 45].map(logId => ({ logId, kind: 'attack', hasDetails: true, hasFormula: true })),
+  attackObservations: [
+    { ...judgmentSealAttackObservation, logId: 44 },
+    { ...judgmentSealAttackObservation, logId: 45, skill: { name: 'Slash' } }
+  ]
+};
+const sealAfterLaterAction = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealLaterApplierAction
+});
+assert.equal(sealAfterLaterAction.coverage.hypothesisGroupCount, 0,
+  'a later same-response event prevents treating the one-action source clock as unconsumed');
+assert.equal(sealAfterLaterAction.coverage.generatedScenarioCount, 1);
+
+const knownSealEffectsRoster = structuredClone(roster);
+knownSealEffectsRoster[1].effects = [];
+knownSealEffectsRoster[1].effectsFieldPresent = true;
+knownSealEffectsRoster[1].effectsFieldState = 'empty_array';
+const knownSealEffects = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: knownSealEffectsRoster, eventEvidence: judgmentSealSingleEvidence
+});
+assert.equal(knownSealEffects.coverage.hypothesisGroupCount, 0,
+  'an explicitly observed empty Engine effects array must not be overwritten by a sensitivity');
+
+const judgmentSealCompetingStatusEvidence = {
+  ...judgmentSealSingleEvidence,
+  cursor: { sinceLogId: 42, lastLogId: 44, status: 'contiguous_response_batch_only' },
+  logRows: [
+    { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+    { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  effectObservations: [{
+    matchId: 7001,
+    logId: 43,
+    source: 'pvp_battle_state.php',
+    kind: 'status',
+    effect: 'Judgment Seal',
+    temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+  }]
+};
+const competingSealStatus = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealCompetingStatusEvidence
+});
+assert.equal(competingSealStatus.coverage.hypothesisGroupCount, 0,
+  'a same-response Judgment Seal status event makes an attack-only application identity ambiguous');
+assert.equal(competingSealStatus.coverage.generatedScenarioCount, 1);
+
+
 
 // R246 attack snapshots expose actor.unitKey/target.unitKey, not the event
 // actor.key/target.key shape used by support/status observations. The live

@@ -53,6 +53,32 @@ function inspectProjectedOwnField(unit, field) {
   }
 }
 
+function inspectJudgmentSealEffectProjection(unit) {
+  try {
+    const effectsDescriptor = Object.getOwnPropertyDescriptor(unit, 'effects');
+    const presentDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldPresent');
+    const stateDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldState');
+    if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
+        || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
+        || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+        || presentDescriptor.value !== false || stateDescriptor.value !== 'missing'
+        || !Array.isArray(effectsDescriptor.value)) {
+      return { valid: false, sourceMissing: false };
+    }
+    const descriptors = Object.getOwnPropertyDescriptors(effectsDescriptor.value);
+    const keys = Reflect.ownKeys(descriptors);
+    const length = descriptors.length;
+    if (!length || !Object.prototype.hasOwnProperty.call(length, 'value')
+        || length.enumerable !== false || length.value !== 0
+        || keys.length !== 1 || !keys.includes('length')) {
+      return { valid: false, sourceMissing: false };
+    }
+    return { valid: true, sourceMissing: true };
+  } catch (_reflectionError) {
+    return { valid: false, sourceMissing: false };
+  }
+}
+
 function readObservationUnitKey(participant) {
   if (!participant || typeof participant !== 'object' || Array.isArray(participant)) return null;
   try {
@@ -349,6 +375,24 @@ function buildLiveMechanicsHypothesisSet({
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = new Set();
   const statusSensitivityByMechanicRecipient = new Map();
+  const judgmentSealSensitivityByRecipient = new Map();
+  const hasSameResponseJudgmentSealStatusObservation = (eventEvidence.effectObservations || []).some(row => {
+    const effect = readOwnDataValue(row, 'effect');
+    const source = readOwnDataValue(row, 'source');
+    const kind = readOwnDataValue(row, 'kind');
+    const rowMatchId = readOwnDataValue(row, 'matchId');
+    const logId = readOwnDataValue(row, 'logId');
+    const temporalScope = readOwnDataValue(row, 'temporalScope');
+    return effect.valid && effect.value === 'Judgment Seal'
+      && source.valid && source.value === 'pvp_battle_state.php'
+      && kind.valid && kind.value === 'status'
+      && rowMatchId.valid && rowMatchId.value === Number(matchId)
+      && logId.valid && Number.isSafeInteger(logId.value)
+      && logId.value > eventEvidence.cursor.sinceLogId
+      && logId.value <= eventEvidence.cursor.lastLogId
+      && temporalScope.valid
+      && temporalScope.value === 'event_application_or_refresh_requires_lifecycle_reducer';
+  });
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
   // Use only the maintained Aegis mechanic with an explicit Engine state
@@ -926,12 +970,89 @@ const seenAegisLogIds = new Set();
     const recipient = recipientId ? unitsById.get(recipientId) : null;
     if (!actor || !recipient
         || row.actor.side !== actor.side
-        || row.target.side !== recipient.side) return null;
+        || row.target.side !== recipient.side
+        || actor.side === recipient.side) return null;
 
     recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
-      'The current-client attack/skill row is only a candidate Judgment Seal application event. It does not prove that the modifier was applied, expose a recipient/source-owned remaining clock, or establish expiry when the applier is defeated before acting; no finite recipient-state patch or death-cleanup rule is inferred.',
+      'The current-client attack/skill row is only a candidate Judgment Seal application event and does not prove that the modifier landed. The client effects projection may be missing, and expiry when the applier is defeated before acting remains unresolved; a bounded sensitivity never upgrades either assumption to observed state.',
       actorId, 'application_and_source_owned_clock_unresolved');
+
+    const effectsState = inspectJudgmentSealEffectProjection(recipient);
+    const sensitivityKey = JSON.stringify([recipientId, actorId]);
+    let sensitivity = judgmentSealSensitivityByRecipient.get(sensitivityKey);
+    if (!sensitivity) {
+      sensitivity = {
+        recipientId,
+        applierId: actorId,
+        events: [],
+        patchEligible: true
+      };
+      judgmentSealSensitivityByRecipient.set(sensitivityKey, sensitivity);
+    }
+    sensitivity.events.push({
+      logId: row.logId,
+      evidenceRef: liveRef(matchId, row.logId),
+      isFinalResponseEvent: row.logId === eventEvidence.cursor.lastLogId
+    });
+    sensitivity.patchEligible = sensitivity.patchEligible
+      && effectsState.valid && effectsState.sourceMissing
+      && actor.alive === true && Number.isFinite(actor.hp) && actor.hp > 0
+      && recipient.alive === true && Number.isFinite(recipient.hp) && recipient.hp > 0;
   }
+  // One same-response Judgment Seal attack row can support an application
+  // sensitivity only when there is no competing status observation, the client
+  // effects projection is explicitly missing,
+  // both participants remain alive, and the event is the final source cursor.
+  // The active world uses the Engine's exact one-action applier-owned record;
+  // it is still a simulator assumption because the attack row does not prove
+  // application. The source-death rule remains unmodeled.
+  const judgmentSealHypothesisGroups = [];
+  for (const sensitivity of judgmentSealSensitivityByRecipient.values()) {
+    if (!sensitivity.patchEligible || hasSameResponseJudgmentSealStatusObservation
+        || sensitivity.events.length !== 1 || !sensitivity.events[0].isFinalResponseEvent) continue;
+    const event = sensitivity.events[0];
+    const evidenceRefs = [event.evidenceRef];
+    judgmentSealHypothesisGroups.push({
+      id: 'judgment-seal-recipient-' + sensitivity.recipientId + '-' + event.logId,
+      rationale: 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair but does not prove a landed modifier. No same-response status observation competes for the application/refresh identity. The client effects projection is missing (distinct from the Engine-owned empty effects ledger), so compare no active modifier against the Engine-shaped one-applier-action modifier. Application success and post-applier-death cleanup remain unresolved.',
+      evidenceRefs,
+      options: [
+        {
+          id: 'no-active-modifier-at-current-cursor',
+          assumption: 'Simulator alternative: the candidate Judgment Seal did not land or is no longer active at the current decision cursor.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: sensitivity.recipientId,
+            path: ['effects'],
+            op: 'set',
+            value: []
+          }]
+        },
+        {
+          id: 'active-applier-owned-one-action-clock',
+          assumption: 'Simulator alternative: Judgment Seal landed on the recipient and remains active with its Engine-shaped 1.32 damage-taken modifier until the applier next acts. This assumes no intervening applier action; expiry on applier death remains unresolved.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: sensitivity.recipientId,
+            path: ['effects'],
+            op: 'set',
+            value: [{
+              key: 'damage_taken',
+              multiplier: 1.32,
+              turns: 1,
+              source: 'Judgment Seal',
+              applierId: sensitivity.applierId
+            }]
+          }]
+        }
+      ]
+    });
+  }
+
   const unmodeledMechanics = [...unmodeledByMechanicRecipient.values()]
     .map(row => ({
       ...row,
@@ -942,7 +1063,8 @@ const seenAegisLogIds = new Set();
       || a.recipientId.localeCompare(b.recipientId)
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
-  const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups, ...statusHypothesisGroups];
+  const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups,
+    ...statusHypothesisGroups, ...judgmentSealHypothesisGroups];
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
