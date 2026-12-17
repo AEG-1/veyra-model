@@ -570,7 +570,7 @@ function validateR557V4TrainingLock(lock, trainingInventory) {
     fail('R557.4 rollout feature schema must be nonempty and unique',
       'R557_PRESELECTION_AUTHORIZATION_FEATURE_SCHEMA_INVALID');
   }
-  return { lockCells, providerIdentity };
+  return { lockCells, providerIdentity, featureNames: lock.providers.rolloutFeatures.featureNames };
 }
 
 function validateR557V4TrainingReceiptIdentity(training, lock) {
@@ -917,8 +917,10 @@ function validateR557V4TrainingPolicyRows(training, lock, rootInventory, provide
             trainingBaselineModelSha256: model.modelSha256,
             trainingClusterIds: clusterIds,
             trainingClusterIdsSha256: digest(clusterIds),
-            trainingRootIdentities: rootIdentities,
-            trainingRootIdentitiesSha256: digest(rootIdentities)
+            trainingRootIdentities: rootIdentities.slice().sort((left, right) =>
+              left.cluster.localeCompare(right.cluster)),
+            trainingRootIdentitiesSha256: digest(rootIdentities.slice().sort((left, right) =>
+              left.cluster.localeCompare(right.cluster)))
           };
         } else if (modelEntry.disposition === 'NOT_QUALIFIED'
             || modelEntry.disposition === 'NOT_RUN') {
@@ -1108,10 +1110,11 @@ function validateR557V4PreselectionAgainstTraining(training, lock, gate, shortli
   for (const group of candidateGroups) {
     const descriptor = group.descriptor;
     const baseRows = policyContext.policyEvidence.get(descriptor.cellKey)?.get(descriptor.policyKey);
+    const lockCell = lockContext.lockCells.get(descriptor.cellKey);
     if (!baseRows || baseRows.disposition !== 'READY_FOR_MODEL_SELECTION'
+        || !lockCell
         || descriptor.cellKey !== descriptor.populationId + '::' + descriptor.matchMode
-        || descriptor.providerIdentitySha256 !== digest(lockContext.providerIdentity)
-        || !same(descriptor.providerIdentity, lockContext.providerIdentity)
+        || descriptor.populationContractSha256 !== lockCell.populationContractSha256
         || !same(descriptor.policyIdentity, baseRows.policyIdentity)
         || !Array.isArray(group.candidates) || group.candidates.length !== 3
         || !Array.isArray(descriptor.candidates) || descriptor.candidates.length !== group.candidates.length) {
@@ -1135,7 +1138,15 @@ function validateR557V4PreselectionAgainstTraining(training, lock, gate, shortli
           || candidateDescriptor.modelSha256 !== model.modelSha256
           || candidateDescriptor.policyKey !== descriptor.policyKey
           || candidateDescriptor.cellKey !== descriptor.cellKey
+          || candidateDescriptor.populationId !== descriptor.populationId
+          || candidateDescriptor.matchMode !== descriptor.matchMode
+          || candidateDescriptor.populationContractSha256 !== descriptor.populationContractSha256
           || candidateDescriptor.trainingRowsSha256 !== baseRows.trainingRowsSha256
+          || candidateDescriptor.baselineTrainingModelSha256 !== baseRows.trainingBaselineModelSha256
+          || !same(candidateDescriptor.trainingInitialStateClusters, baseRows.trainingClusterIds)
+          || candidateDescriptor.featureProviderIdentitySha256 !== digest(lockContext.providerIdentity)
+          || !same(candidateDescriptor.featureProviderIdentity, lockContext.providerIdentity)
+          || candidateDescriptor.featureNamesSha256 !== digest(lockContext.featureNames)
           || model.trainingRowsSha256 !== baseRows.trainingRowsSha256
           || model.policyId !== baseRows.policyIdentity.id
           || model.policyVersion !== baseRows.policyIdentity.version
@@ -1173,6 +1184,31 @@ function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortli
   const trainingInventory = getTrainingSeedInventory(ROOT_GENERATOR_VERSION_V4);
   const lockContext = validateR557V4TrainingLock(lock, trainingInventory);
   const source = validateR557V4TrainingReceiptIdentity(training, lock);
+
+  // Reject caller-resealed gate metadata against the already validated receipt
+  // before regenerating any source/population roots. This keeps the cheap
+  // authorization boundary ahead of deterministic but material root work.
+  validateR557V4PreselectionGate(preselectionGate);
+  const earlyGateBindings = {
+    trainingReceiptSha256: training.receiptSha256,
+    trainingSourceCommit: training.sourceCommit,
+    trainingRunnerSourceSha256: training.runnerSourceSha256,
+    trainingLockSha256: lock.lockSha256,
+    trainingLockIdentitySha256: lock.identitySha256,
+    trainingSourceInventorySha256: digest(lock.sourceSha256),
+    trainingRootManifestSha256: source.rootClusterManifest.sha256,
+    trainingSplitManifestSha256: source.rootClusterManifest.splitManifest.sha256,
+    sourceRootRegistrySha256: source.sourceRootRegistrySha256,
+    populationRootReceiptRegistrySha256: source.populationRootReceiptRegistrySha256,
+    populationMatrixSha256: source.rootClusterManifest.populationMatrixSha256
+  };
+  for (const [field, value] of Object.entries(earlyGateBindings)) {
+    if (preselectionGate[field] !== value) {
+      fail('R557.4 preselection gate does not bind the supplied training receipt/lock: ' + field,
+        'R557_PRESELECTION_AUTHORIZATION_GATE_BINDING_MISMATCH');
+    }
+  }
+
   const rootInventory = validateR557V4TrainingRootReceipts(
     training, lock, trainingInventory, lockContext.lockCells
   );
