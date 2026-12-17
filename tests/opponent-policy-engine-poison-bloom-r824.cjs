@@ -425,7 +425,7 @@ function expectPoisonReflectionFailure(target, field) {
   const proxy = new Proxy(target, {
     set(inner, key, value, receiver) {
       if (key === 'poisoned') return false;
-      return Reflect.set(inner, key, value, receiver);
+      return Reflect.set(inner, key, value, inner);
     },
     defineProperty(inner, key, descriptor) {
       if (key === 'poisonTurns') return true;
