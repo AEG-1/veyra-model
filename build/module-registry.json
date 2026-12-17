@@ -207,8 +207,8 @@
       "id": "src/actions/current_viewer_action_envelope_provider.js",
       "oldId": "src/actions/current_viewer_action_envelope_provider_r445.js",
       "type": "js",
-      "bytes": 48951,
-      "sha256": "96834eed3dcadb0ef9dc1a847097376ec0b600d8f09cefe84a90ca91534930e4"
+      "bytes": 41067,
+      "sha256": "44e6ec997980e107454af63067a44519f56b9e4126bb3cb820f0d5543d2f60bc"
     },
     {
       "id": "src/actions/current_viewer_native_legal_action_provider.js",
@@ -221,8 +221,8 @@
       "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
       "oldId": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
       "type": "js",
-      "bytes": 38007,
-      "sha256": "00fa097a81f88daac54f225c87cd1078e26ca2dbd6d077a7a2da7de935ccb748"
+      "bytes": 36136,
+      "sha256": "14bcb4d67fcd1aa0f75dfbd4b8f5f1a0032d5b5d6b25ac2cb2c5be94636cfa9d"
     },
     {
       "id": "src/actions/current_viewer_target_provider.js",
@@ -277,8 +277,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 362826,
-      "sha256": "b3ce10f42ced1264ee76b5438c28af07dade22b4a06c0681b8a6318c5698477e"
+      "bytes": 383618,
+      "sha256": "075e8ba5e82f5ef8f9f60221c687b2a425b37c9ab48cd4e6af76cc7346899ce1"
     },
     {
       "id": "src/core/engine.js",
@@ -340,8 +340,8 @@
       "id": "src/core/skill_rules.js",
       "oldId": "src/skill_rules.js",
       "type": "js",
-      "bytes": 2951,
-      "sha256": "af1e7bab0bbc641675c2dbe4548a53c5bfd944ec1d241286f18c618799f43923"
+      "bytes": 2601,
+      "sha256": "7430a51d13302f76800fb0db57202816804b3a41158a571ef4f4d34419f68e2e"
     },
     {
       "id": "src/core/terminal_state.js",
