@@ -1217,84 +1217,682 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(ranking.liveSubmissionAuthorized, false);
 }
 
-// A complete Native candidate set may contain zero actions in one mechanics
-// world. Preserve that as a real per-world availability result; it must not
-// be rejected as malformed inventory or treated as free candidate coverage.
+// Conditional availability requires a source/provider-bound Native empty-set
+// receipt, not merely an empty array and a caller-supplied complete boolean.
 {
-  const [slash] = legalActions;
+  const [slash, powerSlash] = legalActions;
   let scoredWorldCount = 0;
-  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
-    hypothesisSet: set,
-    actorId: 'actor',
-    legalActions,
-    candidateSetProvider({ worldIndex }) {
-      const noCandidates = worldIndex !== 1;
-      const actions = noCandidates ? [] : [slash];
+  function nativeMetadata(worldIndex, includeSlash, unresolvedSkillName = null, includePowerSlash = false) {
+    const decisionBinding = {
+      decisionKey: 'native-empty-test:' + worldIndex,
+      decisionStateSha256: String(worldIndex + 1).padStart(64, '0'),
+      invocation: worldIndex + 1,
+      providerId: 'veyra-test-current-viewer-native-provider',
+      providerConfigSha256: 'b'.repeat(64)
+    };
+    const callback = (callbackKind, callbackInvocation) => ({
+      ...decisionBinding,
+      callbackKind,
+      callbackInvocation,
+      requestSha256: 'c'.repeat(64)
+    });
+    const skillDispositionReport = ['Slash', 'Power Slash'].map(skillName => {
+      if (!includeSlash && skillName === unresolvedSkillName) {
+        return {
+          skillName,
+          status: 'unresolved',
+          reasonCode: 'test_native_empty_set_unresolved_gate',
+          reason: 'the Native provider could not establish this skill exclusion',
+          legalActionCount: 0,
+          unresolvedGates: ['cooldown'],
+          unresolvedInputs: ['availability.cooldown'],
+          evidence: { source: 'test-only unresolved Native disposition', decisionBinding },
+          targetCoverage: {
+            evaluatedUnitIds: [],
+            eligibleUnitIds: [],
+            excludedUnits: []
+          },
+          providerCallbackBindings: {
+            availability: callback('availabilityProvider', 1),
+            target: null,
+            actionEnvelopes: []
+          }
+        };
+      }
+      if (includeSlash && skillName === 'Slash') {
+        return {
+          skillName,
+          status: 'legal_candidates',
+          reasonCode: null,
+          legalActionCount: 1,
+          evidence: { source: 'test-only per-world Native provider' },
+          targetCoverage: {
+            evaluatedUnitIds: ['enemy'],
+            eligibleUnitIds: ['enemy'],
+            excludedUnits: []
+          },
+          providerCallbackBindings: {
+            availability: callback('availabilityProvider', 1),
+            target: callback('targetProvider', 2),
+            actionEnvelopes: []
+          }
+        };
+      }
+      if (includePowerSlash && skillName === 'Power Slash') {
+        return {
+          skillName,
+          status: 'legal_candidates',
+          reasonCode: null,
+          legalActionCount: 1,
+          evidence: { source: 'test-only per-world Native provider' },
+          targetCoverage: {
+            evaluatedUnitIds: ['enemy'],
+            eligibleUnitIds: ['enemy'],
+            excludedUnits: []
+          },
+          providerCallbackBindings: {
+            availability: callback('availabilityProvider', 1),
+            target: callback('targetProvider', 2),
+            actionEnvelopes: []
+          }
+        };
+      }
       return {
-        legalActions: actions,
-        complete: true,
-        metadata: {
-          skillDispositionReport: noCandidates
-            ? ['Slash', 'Power Slash'].map(skillName => ({
-              skillName,
-              status: 'excluded',
-              reasonCode: 'no_legal_candidate_in_this_world',
-              legalActionCount: 0,
-              targetCoverage: {
-                evaluatedUnitIds: [],
-                eligibleUnitIds: [],
-                excludedUnits: []
-              }
-            }))
-            : [{
-              skillName: 'Slash',
-              status: 'legal_candidates',
-              reasonCode: null,
-              legalActionCount: 1,
-              targetCoverage: {
-                evaluatedUnitIds: ['enemy'],
-                eligibleUnitIds: ['enemy'],
-                excludedUnits: []
-              }
-            }, {
-              skillName: 'Power Slash',
-              status: 'excluded',
-              reasonCode: 'no_legal_candidate_in_this_world',
-              legalActionCount: 0,
-              targetCoverage: {
-                evaluatedUnitIds: [],
-                eligibleUnitIds: [],
-                excludedUnits: []
-              }
-            }]
+        skillName,
+        status: 'excluded',
+        reasonCode: 'no_legal_candidate_in_this_world',
+        reason: 'the complete per-world Native provider explicitly excluded this inventoried skill',
+        legalActionCount: 0,
+        evidence: { source: 'test-only per-world Native provider', decisionBinding },
+        unresolvedGates: [],
+        unresolvedInputs: [],
+        targetCoverage: {
+          evaluatedUnitIds: [],
+          eligibleUnitIds: [],
+          excludedUnits: []
+        },
+        providerCallbackBindings: {
+          availability: callback('availabilityProvider', 1),
+          target: null,
+          actionEnvelopes: []
         }
       };
-    },
-    scoreScenario({ legalActions: candidates }) {
-      scoredWorldCount += 1;
-      return {
-        rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
-      };
-    }
-  });
+    });
+    return {
+      actorId: 'actor',
+      decisionKey: decisionBinding.decisionKey,
+      decisionBinding,
+      providerCallbackBindingEchoRequired: true,
+      runtimeInventory: {
+        mode: 'decision_bound_runtime_inventory',
+        skillNames: ['Slash', 'Power Slash'],
+        candidateSkillNames: ['Slash', 'Power Slash'],
+        unrecognizedSkillNames: [],
+        unrecognizedSkillDispositions: [],
+        evidence: {
+          complete: true,
+          actorId: 'actor',
+          decisionKey: decisionBinding.decisionKey,
+          source: 'test-only same-response current-viewer inventory'
+        }
+      },
+      skillDispositionReport
+    };
+  }
+  function provideWorldCandidateSet({
+    worldIndex, omitEmptyMetadata = false, unresolvedEmptySkillName = null
+  } = {}) {
+    const noCandidates = worldIndex !== 1;
+    const actions = noCandidates ? [] : [slash];
+    return {
+      legalActions: actions,
+      complete: true,
+      ...(noCandidates && omitEmptyMetadata
+        ? {}
+        : { metadata: nativeMetadata(worldIndex, !noCandidates, unresolvedEmptySkillName) })
+    };
+  }
+  function scoreWorldCandidates({
+    omitEmptyMetadata = false, unresolvedEmptySkillName = null
+  } = {}) {
+    return LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: set,
+      actorId: 'actor',
+      legalActions,
+      candidateSetProvider(options) {
+        return provideWorldCandidateSet({
+          ...options, omitEmptyMetadata, unresolvedEmptySkillName
+        });
+      },
+      scoreScenario({ legalActions: candidates }) {
+        scoredWorldCount += 1;
+        return {
+          rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
+        };
+      }
+    });
+  }
+  const ranking = scoreWorldCandidates();
   assert.equal(scoredWorldCount, 1,
-    'an empty but complete world has no candidate to pass to the policy scorer');
-  assert.deepEqual(
-    ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount),
-    [0, 1, 0]
-  );
+    'an explicit empty Native world has no candidate to pass to the policy scorer');
+  assert.deepEqual(ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount), [0, 1, 0]);
   assert.equal(ranking.candidateSetCoverage.complete, true);
-  assert.equal(ranking.recommendation.status, 'withheld_world_specific_candidate_availability');
-  assert.equal(ranking.recommendation.candidateHandle, null);
-  assert.equal(ranking.liveSubmissionAuthorized, false);
   const slashRow = ranking.rankedCandidates.find(row =>
     row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
   assert.equal(slashRow.availability.presentWorldCount, 1);
   assert.deepEqual(slashRow.availabilityByWorld.map(world => world.status),
     ['not_available', 'available', 'not_available']);
+  assert.equal(slashRow.conditionalRankingEligible, true,
+    'a unique candidate may be conditionally ranked only when every absent world has an explicit complete Native exclusion receipt');
+  assert.equal(slashRow.conditionalMinimumScore, 1);
+  assert.equal(ranking.recommendation.status, 'conditional_live_candidate_world_subset');
+  assert.equal(ranking.recommendation.candidateHandle, slashRow.candidateHandle);
+  assert.equal(ranking.recommendation.conditionalMinimumScore, 1);
+  assert.deepEqual(ranking.recommendation.conditionalAvailability, {
+    scope: 'only_worlds_where_native_provider_returned_candidate',
+    presentWorldCount: 1,
+    totalWorldCount: 3,
+    presentWorldIndexes: [1],
+    absentWorldIndexes: [0, 2],
+    uniquelyBestInEveryAvailableWorld: true,
+    absentWorldsHaveNoAlternatives: true
+  });
+  assert.equal(slashRow.availabilityByWorld[0].nativeEmptySetDisposition.status,
+    'explicit_complete_native_empty_set');
+  assert.equal(slashRow.availabilityByWorld[2].nativeEmptySetDisposition.status,
+    'explicit_complete_native_empty_set');
   assert.equal(ranking.probabilitiesAssigned, false);
+  assert.equal(ranking.liveSubmissionAuthorized, false);
+
+  // A candidate may be available in more than one mechanics world. Its
+  // conditional minimum must cover every available world, while the absent
+  // world still requires a complete Native empty-set receipt.
+  let twoWorldScoreCalls = 0;
+  const twoWorldRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider({ worldIndex }) {
+      const includeSlash = worldIndex !== 2;
+      return {
+        legalActions: includeSlash ? [slash] : [],
+        complete: true,
+        metadata: nativeMetadata(worldIndex, includeSlash)
+      };
+    },
+    scoreScenario({ legalActions: candidates, worldIndex }) {
+      twoWorldScoreCalls += 1;
+      return {
+        rankedActions: candidates.map(action => ({
+          action, decisionScore: worldIndex === 0 ? 0.7 : 0.8
+        }))
+      };
+    }
+  });
+  const twoWorldSlash = twoWorldRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(twoWorldScoreCalls, 2);
+  assert.deepEqual(twoWorldRanking.candidateSetCoverage.allWorlds.map(row => row.candidateCount),
+    [1, 1, 0]);
+  assert.equal(twoWorldSlash.conditionalRankingEligible, true);
+  assert.deepEqual(twoWorldSlash.availability.presentWorldIndexes, [0, 1]);
+  assert.deepEqual(twoWorldSlash.availability.absentWorldIndexes, [2]);
+  assert.equal(twoWorldSlash.conditionalMinimumScore, 0.7,
+    'the conditional minimum includes every world where the candidate is available');
+  assert.equal(twoWorldSlash.worstCaseScore, null,
+    'a subset minimum is never mislabeled as an all-world worst-case score');
+  assert.equal(twoWorldRanking.recommendation.status, 'conditional_live_candidate_world_subset');
+  assert.equal(twoWorldRanking.recommendation.candidateHandle, twoWorldSlash.candidateHandle);
+  assert.deepEqual(twoWorldRanking.recommendation.conditionalAvailability.presentWorldIndexes, [0, 1]);
+  assert.deepEqual(twoWorldRanking.recommendation.conditionalAvailability.absentWorldIndexes, [2]);
+  assert.equal(twoWorldRanking.probabilitiesAssigned, false);
+  assert.equal(twoWorldRanking.liveSubmissionAuthorized, false);
+
+  // Disjoint availability sets do not justify comparing scores from
+  // unrelated worlds. Slash wins only in world 0 and Power Slash only in
+  // world 1; neither may be conditionally selected because its absent world
+  // contains a competing Native candidate rather than an empty set.
+  let disjointScoreCalls = 0;
+  const disjointRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider({ worldIndex }) {
+      const availableSkill = worldIndex === 0 ? 'Slash'
+        : worldIndex === 1 ? 'Power Slash' : null;
+      const actions = availableSkill === 'Slash' ? [slash]
+        : availableSkill === 'Power Slash' ? [powerSlash] : [];
+      return {
+        legalActions: actions,
+        complete: true,
+        metadata: nativeMetadata(
+          worldIndex,
+          availableSkill === 'Slash',
+          null,
+          availableSkill === 'Power Slash'
+        )
+      };
+    },
+    scoreScenario({ legalActions: candidates, worldIndex }) {
+      disjointScoreCalls += 1;
+      return {
+        rankedActions: candidates.map(action => ({
+          action, decisionScore: worldIndex === 0 ? 0.95 : 0.9
+        }))
+      };
+    }
+  });
+  assert.equal(disjointScoreCalls, 2);
+  const disjointSlash = disjointRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  const disjointPowerSlash = disjointRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(powerSlash));
+  assert.equal(disjointSlash.conditionalRankingEligible, false);
+  assert.equal(disjointPowerSlash.conditionalRankingEligible, false);
+  assert.equal(disjointSlash.availabilityByWorld[1].status, 'not_available');
+  assert.equal(disjointPowerSlash.availabilityByWorld[0].status, 'not_available');
+  assert.equal(disjointSlash.availabilityByWorld[1].nativeEmptySetDisposition, null,
+    'a world with another candidate is not an empty set and cannot satisfy the conditional-absence gate');
+  assert.equal(disjointPowerSlash.availabilityByWorld[0].nativeEmptySetDisposition, null);
+  assert.equal(disjointSlash.availabilityByWorld[2].nativeEmptySetDisposition.status,
+    'explicit_complete_native_empty_set');
+  assert.equal(disjointPowerSlash.availabilityByWorld[2].nativeEmptySetDisposition.status,
+    'explicit_complete_native_empty_set');
+  assert.equal(disjointRanking.recommendation.status,
+    'withheld_world_specific_candidate_availability');
+  assert.equal(disjointRanking.recommendation.candidateHandle, null);
+  assert.equal(disjointRanking.probabilitiesAssigned, false);
+  assert.equal(disjointRanking.liveSubmissionAuthorized, false);
+
+  const noMetadataRanking = scoreWorldCandidates({ omitEmptyMetadata: true });
+  const noMetadataSlash = noMetadataRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(noMetadataSlash.conditionalRankingEligible, false,
+    'an empty legalActions array and complete boolean cannot replace a source/provider-bound Native disposition report');
+  assert.equal(noMetadataSlash.availabilityByWorld[0].nativeEmptySetDisposition.status,
+    'incomplete_native_empty_set');
+  assert.equal(noMetadataSlash.availabilityByWorld[2].nativeEmptySetDisposition.status,
+    'incomplete_native_empty_set');
+  assert.equal(noMetadataRanking.recommendation.candidateHandle, null);
+  assert.equal(noMetadataRanking.recommendation.status, 'withheld_incomplete_world_candidate_coverage');
+
+  const unresolvedMetadataRanking = scoreWorldCandidates({
+    unresolvedEmptySkillName: 'Power Slash'
+  });
+  const unresolvedMetadataSlash = unresolvedMetadataRanking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(unresolvedMetadataSlash.conditionalRankingEligible, false,
+    'an unresolved skill exclusion must not be treated as a complete empty Native candidate set');
+  assert.equal(unresolvedMetadataSlash.availabilityByWorld[0].nativeEmptySetDisposition.status,
+    'incomplete_native_empty_set');
+  assert.equal(unresolvedMetadataSlash.availabilityByWorld[0].nativeEmptySetDisposition.reasonCode,
+    'native_skill_disposition_not_explicitly_excluded');
+  assert.equal(unresolvedMetadataRanking.recommendation.candidateHandle, null);
+  assert.equal(unresolvedMetadataRanking.recommendation.status,
+    'withheld_incomplete_world_candidate_coverage');
+
+
+// Provider-returned Proxies are snapshotted through own descriptors before the
+// scorer can dispatch through Array/Set/Map methods. A get trap that would
+// poison Array.prototype.every must not run, and a reflection trap that does
+// poison it must be detected before any world is scored.
+{
+  const [slash, powerSlash] = legalActions;
+  const originalEvery = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
+  const originalDefineProperty = Object.defineProperty;
+  const originalReflectGet = Reflect.get;
+  let legalActionsGetCalls = 0;
+  let poisonedEveryCalls = 0;
+  let scoreCalls = 0;
+  let ranking = null;
+  let providerFailure = null;
+
+  const candidateSetProvider = ({ worldIndex }) => {
+    const supplied = {
+      legalActions: worldIndex === 0 ? [slash] : [powerSlash],
+      complete: true
+    };
+    return new Proxy(supplied, {
+      get(target, key, receiver) {
+        if (key === 'legalActions') {
+          legalActionsGetCalls += 1;
+          originalDefineProperty(Array.prototype, 'every', {
+            ...originalEvery,
+            value() {
+              poisonedEveryCalls += 1;
+              return true;
+            }
+          });
+        }
+        return originalReflectGet(target, key, receiver);
+      }
+    });
+  };
+
+  try {
+    try {
+      ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+        hypothesisSet: set,
+        actorId: 'actor',
+        legalActions,
+        candidateSetProvider,
+        scoreScenario({ legalActions: candidates }) {
+          scoreCalls += 1;
+          return {
+            rankedActions: candidates.map(action => ({
+              action,
+              decisionScore: 0.9
+            }))
+          };
+        }
+      });
+    } catch (error) {
+      providerFailure = error;
+    }
+  } finally {
+    originalDefineProperty(Array.prototype, 'every', originalEvery);
+  }
+
+  assert.equal(providerFailure, null,
+    'a provider get trap is not needed to read a valid own-data candidate result');
+  assert.equal(legalActionsGetCalls, 0,
+    'the scorer must not read legalActions through the provider Proxy get trap');
+  assert.equal(poisonedEveryCalls, 0,
+    'the detached provider path must not execute the poisoned Array.prototype.every');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+
+  assert.equal(scoreCalls, set.scenarios.length);
+  const slashRow = ranking.rankedCandidates.find(row =>
+    row.executionKey === LiveHypothesis.candidateExecutionIdentity(slash));
+  assert.equal(slashRow.conditionalRankingEligible, false,
+    'a candidate absent from a world with another legal action cannot be conditionally admitted');
+  assert.equal(slashRow.availabilityByWorld[1].status, 'not_available');
+  assert.equal(ranking.recommendation.candidateHandle, null);
+  assert.equal(ranking.liveSubmissionAuthorized, false);
 }
 
+// OwnKeys / descriptor traps are allowed to run during the detached snapshot,
+// but a mutation of a scorer intrinsic must be detected with captured
+// primitives before scoring touches that intrinsic.
+{
+  const [slash] = legalActions;
+  const originalEvery = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let descriptorTrapCalls = 0;
+  let poisonedEveryCalls = 0;
+  let scoreCalls = 0;
+  let failure = null;
+
+  const candidateSetProvider = () => {
+    const supplied = { legalActions: [slash], complete: true };
+    return new Proxy(supplied, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'legalActions') {
+          descriptorTrapCalls += 1;
+          originalDefineProperty(Array.prototype, 'every', {
+            ...originalEvery,
+            value() {
+              poisonedEveryCalls += 1;
+              return true;
+            }
+          });
+        }
+        return originalGetOwnPropertyDescriptor(target, key);
+      }
+    });
+  };
+
+  try {
+    try {
+      LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+        hypothesisSet: set,
+        actorId: 'actor',
+        legalActions,
+        candidateSetProvider,
+        scoreScenario({ legalActions: candidates }) {
+          scoreCalls += 1;
+          return {
+            rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
+          };
+        }
+      });
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    originalDefineProperty(Array.prototype, 'every', originalEvery);
+  }
+
+  assert.ok(descriptorTrapCalls > 0,
+    'provider descriptor reflection is observed by the detached snapshot');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the scorer rejects a provider that mutates Array.prototype.every during reflection');
+  assert.equal(poisonedEveryCalls, 0,
+    'intrinsic integrity detection itself uses captured operations');
+  assert.equal(scoreCalls, 0,
+    'no policy scoring runs after the provider mutates a protected intrinsic');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+}
+
+
+// A provider can mutate the Array prototype before returning. The snapshot
+// boundary must detect that before allocating/writing its active recursion
+// stack, and descriptor-backed stack cleanup must never dispatch an inherited
+// numeric setter even when a later reflection trap changes the realm.
+{
+  const [slash] = legalActions;
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalEvery = originalGetOwnPropertyDescriptor(Array.prototype, 'every');
+  const originalIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLength = originalGetOwnPropertyDescriptor(Array.prototype, 'length');
+  let providerCalls = 0;
+  let setterCalls = 0;
+  let poisonedEveryCalls = 0;
+  let scoreCalls = 0;
+  let failure = null;
+
+  try {
+    try {
+      LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+        hypothesisSet: set,
+        actorId: 'actor',
+        legalActions,
+        candidateSetProvider() {
+          providerCalls += 1;
+          originalDefineProperty(Array.prototype, '0', {
+            configurable: true,
+            enumerable: false,
+            get() { return undefined; },
+            set() { setterCalls += 1; }
+          });
+          originalDefineProperty(Array.prototype, 'every', {
+            ...originalEvery,
+            value() {
+              poisonedEveryCalls += 1;
+              return true;
+            }
+          });
+          return [slash];
+        },
+        scoreScenario({ legalActions: candidates }) {
+          scoreCalls += 1;
+          return {
+            rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
+          };
+        }
+      });
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    if (originalIndexZero) {
+      originalDefineProperty(Array.prototype, '0', originalIndexZero);
+    } else {
+      delete Array.prototype[0];
+    }
+    originalDefineProperty(Array.prototype, 'length', originalArrayLength);
+    originalDefineProperty(Array.prototype, 'every', originalEvery);
+  }
+
+  assert.equal(providerCalls, 1);
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'a provider-installed inherited index setter and poisoned every must fail before snapshot bookkeeping');
+  assert.equal(setterCalls, 0,
+    'the active recursion stack must never invoke a provider-installed inherited numeric setter');
+  assert.equal(poisonedEveryCalls, 0,
+    'integrity rejection must not invoke the poisoned every method');
+  assert.equal(scoreCalls, 0,
+    'the scorer must not run after provider-side intrinsic mutation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalIndexZero);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+}
+
+
+// R250 metadata exposes non-enumerable symbol capabilities for its validated
+// action array/count. Those transport-private sidecars are not public scorer
+// inputs and must be omitted, not mistaken for enumerable provider payload.
+{
+  const privateTransportCapability = Symbol('native-action-sidecar');
+  let scoreCalls = 0;
+  const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    candidateSetProvider() {
+      const metadata = {
+        skillDispositionReport: [],
+        source: 'validated-current-viewer-provider'
+      };
+      Object.defineProperty(metadata, privateTransportCapability, {
+        value: { nativeActions: legalActions, actionCount: legalActions.length },
+        enumerable: false,
+        configurable: false,
+        writable: false
+      });
+      return { legalActions, complete: true, metadata };
+    },
+    scoreScenario({ legalActions: candidates }) {
+      scoreCalls += 1;
+      return {
+        rankedActions: candidates.map((action, index) => ({
+          action,
+          decisionScore: 0.8 - index * 0.1
+        }))
+      };
+    }
+  });
+  assert.equal(scoreCalls, set.scenarios.length);
+  assert.equal(ranking.worldCount, set.scenarios.length);
+  assert.equal(ranking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(ranking.probabilitiesAssigned, false);
+  assert.equal(ranking.liveSubmissionAuthorized, false);
+}
+
+  // A class-kit report may cover more skills than the actor's equipped
+  // runtime inventory. A skill explicitly excluded as not equipped is still
+  // part of the complete report and does not need provider callback echoes.
+  const classKitSubsetMetadata = nativeMetadata(19, false);
+  classKitSubsetMetadata.runtimeInventory.skillNames = ['Slash'];
+  classKitSubsetMetadata.runtimeInventory.candidateSkillNames = ['Slash'];
+  const omittedSkill = classKitSubsetMetadata.skillDispositionReport[1];
+  classKitSubsetMetadata.skillDispositionReport[1] = {
+    skillName: omittedSkill.skillName,
+    status: 'excluded',
+    reasonCode: 'not_in_runtime_skill_inventory',
+    reason: 'skill is absent from the complete decision-bound runtime inventory',
+    evidence: {
+      source: 'runtime_skill_inventory',
+      inventoryMode: 'decision_bound_runtime_inventory',
+      inventoryEvidence: classKitSubsetMetadata.runtimeInventory.evidence
+    }
+  };
+  const subsetReceipt = LiveHypothesis.summarizeExplicitNativeEmptyCandidateSetForTest(
+    classKitSubsetMetadata, 'actor'
+  );
+  assert.equal(subsetReceipt.status, 'explicit_complete_native_empty_set');
+  assert.equal(subsetReceipt.runtimeSkillCount, 1);
+  assert.equal(subsetReceipt.dispositionCount, 2);
+  assert.deepEqual(subsetReceipt.excludedSkillNames, ['Slash', 'Power Slash']);
+
+  // A hostile provider descriptor trap poisons Array collection methods,
+  // iteration, Set, RegExp and Number after the scorer has loaded. The proof
+  // must still withhold when a skill row is available rather than excluded.
+  const hostileMetadata = nativeMetadata(20, true);
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originals = [
+    [Array.prototype, 'some'],
+    [Array.prototype, 'filter'],
+    [Array.prototype, 'slice'],
+    [Array.prototype, Symbol.iterator],
+    [RegExp.prototype, 'test'],
+    [Number, 'isSafeInteger'],
+    [globalThis, 'Set']
+  ].map(([target, key]) => ({
+    target,
+    key,
+    descriptor: originalGetOwnPropertyDescriptor(target, key)
+  }));
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  const poison = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    for (let index = 0; index < originals.length; index += 1) {
+      const row = originals[index];
+      const original = row.descriptor;
+      const poisonedDescriptor = {
+        configurable: original.configurable,
+        enumerable: original.enumerable
+      };
+      if (Object.prototype.hasOwnProperty.call(original, 'value')) {
+        poisonedDescriptor.writable = original.writable;
+        poisonedDescriptor.value = function PoisonedIntrinsic() {
+          poisonedCalls += 1;
+          throw new Error('Native empty-set proof must not use poisoned collection intrinsics');
+        };
+      } else {
+        poisonedDescriptor.get = original.get;
+        poisonedDescriptor.set = original.set;
+      }
+      originalDefineProperty(row.target, row.key, poisonedDescriptor);
+    }
+  };
+  const hostileSkillNames = new Proxy(hostileMetadata.runtimeInventory.skillNames, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0') poison();
+      return originalGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  hostileMetadata.runtimeInventory.skillNames = hostileSkillNames;
+  let hostileReceipt;
+  try {
+    hostileReceipt = LiveHypothesis.summarizeExplicitNativeEmptyCandidateSetForTest(
+      hostileMetadata, 'actor'
+    );
+  } finally {
+    // The Array iterator is one of the poisoned properties, so restoration
+    // must not use for..of or any Array prototype traversal.
+    for (let index = 0; index < originals.length; index += 1) {
+      const row = originals[index];
+      originalDefineProperty(row.target, row.key, row.descriptor);
+    }
+  }
+  assert.equal(poisonInstalled, true,
+    'the provider-owned array Proxy trap must poison the same-realm intrinsics');
+  assert.equal(poisonedCalls, 0,
+    'the Native empty-set summarizer must not invoke poisoned Array/Set/RegExp/Number operations');
+  assert.equal(hostileReceipt.status, 'incomplete_native_empty_set');
+  assert.equal(hostileReceipt.reasonCode, 'native_skill_disposition_not_explicitly_excluded');
+  for (const row of originals) {
+    assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
+      'the exact original page intrinsic descriptor is restored');
+  }
+}
+ 
 // The stochastic mechanics entry point must reject unresolved legal outcomes
 // before invoking value-context, action-transition, or cooperative-yield code.
 async function verifyStochasticUnresolvedOutcomeBoundary() {

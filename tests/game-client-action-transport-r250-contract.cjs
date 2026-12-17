@@ -157,6 +157,197 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   });
 }
 
+// R250 independently revalidates the Native empty-world receipt rather
+// than trusting the scorer's aggregate availability flags.
+{
+  const providerId = 'r250-empty-set-provider';
+  const providerConfigSha256 = 'a'.repeat(64);
+  const decisionKey = 'r250-empty-set-decision';
+  const decisionStateSha256 = 'd'.repeat(64);
+  const emptySet = {
+    status: 'explicit_complete_native_empty_set',
+    actorId: 'actor',
+    decisionKey: 'r250-empty-set-absent-world-decision',
+    decisionStateSha256: 'e'.repeat(64),
+    invocation: 7,
+    worldIndex: 0,
+    scenarioId: 'r250-absent-world',
+    providerId,
+    providerConfigSha256,
+    runtimeSkillCount: 2,
+    dispositionCount: 2,
+    excludedSkillNames: ['Slash', 'Power Slash'],
+    excludedSkillDispositions: [
+      { skillName: 'Slash', reasonCode: 'native_explicitly_excluded' },
+      { skillName: 'Power Slash', reasonCode: 'native_explicitly_excluded' }
+    ],
+    unresolvedSkillCount: 0
+  };
+  const absentWorld = {
+    worldIndex: 0,
+    scenarioId: 'r250-absent-world',
+    status: 'not_available',
+    unresolvedInputs: [],
+    candidateDisposition: {
+      status: 'not_available',
+      providerDispositionStatus: 'current_viewer_provider_excluded_or_unavailable'
+    },
+    nativeEmptySetDisposition: emptySet
+  };
+  const availableWorld = {
+    worldIndex: 1,
+    scenarioId: 'r250-present-world',
+    status: 'available',
+    unresolvedInputs: [],
+    candidateDisposition: { status: 'available' },
+    nativeEmptySetDisposition: null
+  };
+  const candidateRow = {
+    availabilityByWorld: [absentWorld, availableWorld],
+    availability: { absentWorldIndexes: [0] }
+  };
+  const selectedAction = {
+    skill: { name: 'Slash' },
+    legalityEvidence: {
+      runtimeDecisionBinding: {
+        decisionKey,
+        decisionStateSha256,
+        invocation: 1,
+        providerId,
+        providerConfigSha256
+      }
+    }
+  };
+  const validate = (row, action = selectedAction) => actionTransport.hasExplicitNativeEmptyWorldDispositions({
+    candidateRow: row,
+    actorId: 'actor',
+    selectedAction: action,
+    worldCount: 2
+  });
+  const nonExcludedAction = {
+    ...selectedAction,
+    skill: { name: 'Not in the Native exclusion receipt' }
+  };
+  assert.equal(validate(candidateRow), true,
+    'a source/provider-bound fully excluded absent world passes R250 revalidation');
+  const differentWorldDecisionReceipt = {
+    ...candidateRow,
+    availabilityByWorld: [{
+      ...absentWorld,
+      nativeEmptySetDisposition: {
+        ...emptySet,
+        decisionKey: 'r250-independent-world-decision',
+        decisionStateSha256: 'f'.repeat(64),
+        invocation: 8
+      }
+    }, availableWorld]
+  };
+  assert.equal(validate(differentWorldDecisionReceipt), true,
+    'an absent mechanics world uses its own decision key/state digest/invocation but the same provider identity');
+
+  const originalIncludesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const originalEveryDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'every');
+  const originalIteratorDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  const originalArrayIsArrayDescriptor = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
+  const originalFiniteDescriptor = Object.getOwnPropertyDescriptor(Number, 'isFinite');
+  let poisonedIntrinsicCalls = 0;
+  let poisonedPathResult = false;
+  let poisonedMismatchResult = false;
+  const rejectPoison = () => {
+    poisonedIntrinsicCalls += 1;
+    throw new Error('R250 receipt validation must use captured proof primitives');
+  };
+  try {
+    Object.defineProperty(Array.prototype, 'includes', {
+      ...originalIncludesDescriptor,
+      value() {
+        poisonedIntrinsicCalls += 1;
+        return true;
+      }
+    });
+    Object.defineProperty(Array.prototype, 'every', {
+      ...originalEveryDescriptor,
+      value: rejectPoison
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...originalIteratorDescriptor,
+      value: rejectPoison
+    });
+    Object.defineProperty(Array, 'isArray', {
+      ...originalArrayIsArrayDescriptor,
+      value: rejectPoison
+    });
+    Object.defineProperty(Number, 'isSafeInteger', {
+      ...originalSafeIntegerDescriptor,
+      value: rejectPoison
+    });
+    Object.defineProperty(Number, 'isFinite', {
+      ...originalFiniteDescriptor,
+      value: rejectPoison
+    });
+    poisonedPathResult = validate(candidateRow);
+    poisonedMismatchResult = validate(candidateRow, nonExcludedAction);
+  } finally {
+    Object.defineProperty(Array.prototype, 'includes', originalIncludesDescriptor);
+    Object.defineProperty(Array.prototype, 'every', originalEveryDescriptor);
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+    Object.defineProperty(Array, 'isArray', originalArrayIsArrayDescriptor);
+    Object.defineProperty(Number, 'isSafeInteger', originalSafeIntegerDescriptor);
+    Object.defineProperty(Number, 'isFinite', originalFiniteDescriptor);
+  }
+  assert.equal(poisonedPathResult, true,
+    'the captured R250 validation primitives still accept a valid source/provider-bound receipt');
+  assert.equal(poisonedMismatchResult, false,
+    'a poisoned includes=true must not admit a skill absent from the Native exclusion receipt');
+  assert.equal(poisonedIntrinsicCalls, 0,
+    'the R250 absent-world guard never dispatches through caller-poisoned Array/Number predicates');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'includes'),
+    originalIncludesDescriptor, 'the exact Array.includes descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'),
+    originalEveryDescriptor, 'the exact Array.every descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    originalIteratorDescriptor, 'the exact Array iterator descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    originalArrayIsArrayDescriptor, 'the exact Array.isArray descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    originalSafeIntegerDescriptor, 'the exact Number.isSafeInteger descriptor is restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isFinite'),
+    originalFiniteDescriptor, 'the exact Number.isFinite descriptor is restored');
+  assert.equal(validate({
+    ...candidateRow,
+    availabilityByWorld: [{
+      ...absentWorld,
+      nativeEmptySetDisposition: null
+    }, availableWorld]
+  }), false,
+  'a missing absent-world receipt is rejected even when aggregate candidate indexes look valid');
+  assert.equal(validate({
+    ...candidateRow,
+    availabilityByWorld: [{
+      ...absentWorld,
+      nativeEmptySetDisposition: {
+        ...emptySet,
+        status: 'incomplete_native_empty_set'
+      }
+    }, availableWorld]
+  }), false,
+  'an unresolved/incomplete absent-world receipt is rejected at the transport boundary');
+  assert.equal(validate({
+    ...candidateRow,
+    availabilityByWorld: [{
+      ...absentWorld,
+      unresolvedInputs: ['unknown_native_gate']
+    }, availableWorld]
+  }), false,
+  'an absent world with unresolved inputs cannot satisfy the conditional own-action boundary');
+  assert.equal(validate({
+    ...candidateRow,
+    availability: { absentWorldIndexes: [0, 0] }
+  }), false,
+  'duplicate absent-world indexes are rejected instead of being treated as complete evidence');
+}
+
 async function main() {
   const resolve = actionTransport.resolveGameClientResponseMatchIdentity;
 
@@ -6013,7 +6204,7 @@ async function main() {
       eligibleTargetEntries: 5,
       excludedTargetEntries: 5
     }, 'the returned coverage receipt binds the complete same-response skill inventory and exhaustive per-skill target partition');
-    assert.strictEqual(result.chosenAction, capturedLegalActions[0],
+    assert.deepEqual(result.chosenAction, capturedLegalActions[0],
       'Strategic Move output must remain a member of the exact decision-bound candidate set');
     assert.equal(result.submission.requestSent, false);
     assert.equal(result.submission.status, 'disabled');
@@ -6135,7 +6326,8 @@ async function main() {
         availability: row.availability, contractStable: row.contractStable
       }))
     }));
-    assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
+    assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
+      JSON.stringify(liveResult.decision.liveHypothesisAnalysisStatus));
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 240,
       'the real R250 consumer evaluates the complete 3 × 2 × 2 × 4 × 5 Aegis/Poison/Bleed/Burn product');
     const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
@@ -6207,11 +6399,180 @@ async function main() {
       && row.providerConfigSha256 === liveProviderBindings[0].providerConfigSha256
       && JSON.stringify(row.skillNames) === JSON.stringify(liveProviderBindings[0].skillNames)),
     'every mechanics world retains the exact same source-bound owner inventory and provider configuration');
-    assert.strictEqual(liveResult.chosenAction, liveBaselineCandidateArray[2],
+    assert.deepEqual(liveResult.chosenAction, liveBaselineCandidateArray[2],
       'a robust common candidate maps back to the original verified baseline action');
     assert.equal(liveResult.submission.requestSent, false);
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
+
+    // Exercise the R250 transport's conditional-availability path with a
+    // source-bound two-world hypothesis set. The simulated Native provider
+    // emits one exact action only in the world carrying the hypothesized
+    // recipient poison clock; the other world returns a complete explicit
+    // empty disposition. This is a test seam for world partitioning, not a
+    // claim that the game server or a live response authorizes the action.
+    {
+      const conditionalPayload = structuredClone(livePayload);
+      let conditionalProviderCalls = 0;
+      let conditionalWorldAction = null;
+      let conditionalSubmitCalls = 0;
+      const conditionalResult = await actionTransport.runGameClientEngineTurn({
+        payload: conditionalPayload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 16,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+          gameClientState.buildGameClientNativeEngineInput({
+            payload: state, pageUserId, myBattleSide
+          }),
+        legalActionsProvider(roster, actorId, context) {
+          const generated = provider(roster, actorId, context);
+          const metadata = generated._nativeDecisionMetadata;
+          const recipient = roster.find(unit =>
+            bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+          const includeCandidate = conditionalProviderCalls > 0
+            && recipient?.poisonTurns === 1;
+          conditionalProviderCalls += 1;
+          const selectedAction = includeCandidate ? generated[0] : null;
+          if (selectedAction) conditionalWorldAction = selectedAction;
+          const selectedSkillName = selectedAction
+            ? (typeof selectedAction.skill === 'string'
+              ? selectedAction.skill : selectedAction.skill?.name)
+            : null;
+          const skillDispositionReport = metadata.skillDispositionReport.map(row => {
+            if (!includeCandidate || String(row.skillName) !== String(selectedSkillName)) {
+              return {
+                ...row,
+                status: 'excluded',
+                reasonCode: 'conditional_hypothesis_world_excludes_skill',
+                reason: 'the complete test Native provider explicitly excludes this inventoried skill in this mechanics world',
+                evidence: {
+                  source: 'test-only per-world Native disposition',
+                  decisionBinding: metadata.decisionBinding
+                },
+                legalActionCount: 0,
+                unresolvedGates: [],
+                unresolvedInputs: [],
+                providerCallbackBindings: {
+                  availability: row.providerCallbackBindings?.availability ?? null,
+                  target: row.providerCallbackBindings?.target ?? null,
+                  actionEnvelopes: []
+                }
+              };
+            }
+            const evaluatedUnitIds = row.targetCoverage.evaluatedUnitIds.map(String);
+            const selectedTargetId = String(selectedAction.targetId);
+            const selectedTargetKey = evaluatedUnitIds.find(unitId =>
+              unitId === selectedTargetId
+              || bridge.nativeIdToBattleKey[unitId] === selectedTargetId
+              || bridge.nativeIdToBattleKey[selectedTargetId] === unitId);
+            assert.ok(selectedTargetKey,
+              'the selected Native target must belong to the provider-evaluated target partition');
+            return {
+              ...row,
+              status: 'legal_candidates',
+              reasonCode: null,
+              legalActionCount: 1,
+              targetCoverage: {
+                evaluatedUnitIds,
+                eligibleUnitIds: [selectedTargetKey],
+                excludedUnits: evaluatedUnitIds.filter(id => id !== selectedTargetKey).map(unitId => ({
+                  unitId,
+                  reasonCode: 'conditional_hypothesis_world_target_exclusion',
+                  reason: 'the target is excluded in this explicitly simulated mechanics world'
+                }))
+              }
+            };
+          });
+          const actions = selectedAction ? [selectedAction] : [];
+          Object.defineProperty(actions, '_nativeDecisionMetadata', {
+            value: { ...metadata, skillDispositionReport },
+            enumerable: false,
+            configurable: true
+          });
+          return actions;
+        },
+        hypothesisAnalysisProvider(options) {
+          const recipient = options.currentRoster.find(unit =>
+            options.nativeIdToBattleKey[unit.id] === 'ally:2');
+          assert.ok(recipient, 'the hypothesis set must bind the same-response recipient identity');
+          return LiveHypothesisDecision.buildLiveHypothesisSet({
+            matchId: options.matchId,
+            turnNo: options.turnNo,
+            actorId: options.actorId,
+            baselineState: options.currentRoster,
+            sourceCursor: options.sourceCursor,
+            hypothesisGroups: [{
+              id: 'conditional-recipient-poison-clock',
+              rationale: 'One current-response event leaves the recipient clock unknown at decision time.',
+              evidenceRefs: ['live-response:7001:log:14'],
+              options: [{
+                id: 'clock-not-modeled',
+                assumption: 'The recipient does not carry the hypothesized poison clock.',
+                evidenceClass: 'simulator_assumption',
+                patches: []
+              }, {
+                id: 'one-clock-unit',
+                assumption: 'The recipient carries one poison clock unit.',
+                evidenceClass: 'simulator_assumption',
+                patches: [{
+                  unitId: recipient.id,
+                  path: ['poisonTurns'],
+                  op: 'set',
+                  value: 1
+                }]
+              }]
+            }]
+          });
+        },
+        chooseMove({ legalActions }) {
+          return {
+            chosenAction: legalActions[0],
+            rankedActions: legalActions.map(action => ({ action, decisionScore: 0.7 }))
+          };
+        },
+        transport: {
+          async submit() {
+            conditionalSubmitCalls += 1;
+            throw new Error('conditional hypothesis selection must remain shadow-only');
+          }
+        }
+      });
+      const conditionalAnalysis = conditionalResult.decision.liveHypothesisAnalysis;
+      assert.equal(conditionalAnalysis.worldCount, 2);
+      assert.ok([
+        'conditional_live_candidate_world_subset',
+        'conditional_candidate_with_unmodeled_mechanics'
+      ].includes(conditionalAnalysis.recommendation.status));
+      assert.equal(conditionalAnalysis.recommendation.liveSubmissionAuthorized, false);
+      assert.deepEqual(conditionalAnalysis.recommendation.conditionalAvailability, {
+        scope: 'only_worlds_where_native_provider_returned_candidate',
+        presentWorldCount: 1,
+        totalWorldCount: 2,
+        presentWorldIndexes: [1],
+        absentWorldIndexes: [0],
+        uniquelyBestInEveryAvailableWorld: true,
+        absentWorldsHaveNoAlternatives: true
+      });
+      assert.equal(conditionalAnalysis.probabilitiesAssigned, false);
+      assert.equal(conditionalResult.decision.selectionStatus,
+        'selected_hypothesis_world_union_candidate');
+      assert.equal(conditionalResult.decision.chosenDecisionBasis,
+        'live_hypothesis_conditional_world_subset_min_score');
+      assert.equal(conditionalResult.decision.chosenScore, 0.7);
+      assert.deepEqual(conditionalResult.chosenAction, conditionalWorldAction,
+        'the transport must select the exact action object emitted by the per-world Native provider');
+      assert.deepEqual(conditionalResult.decision.chosenCandidateAvailability.presentWorldIndexes, [1]);
+      assert.equal(conditionalResult.status, 'shadow_only');
+      assert.equal(conditionalResult.submission.status, 'disabled');
+      assert.equal(conditionalResult.submission.requestSent, false);
+      assert.equal(conditionalSubmitCalls, 0);
+      assert.equal(conditionalProviderCalls, 3,
+        'the Native provider runs once for the baseline and once for each mechanics world');
+    }
 
     const incompleteCoveragePayload = structuredClone(livePayload);
     const incompleteCoverageResult = await actionTransport.runGameClientEngineTurn({
@@ -6516,7 +6877,7 @@ async function main() {
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
-    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
+    assert.deepEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
       'the displayed Shadow choice remains the baseline choice when mechanic coverage is incomplete');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
@@ -7764,6 +8125,253 @@ async function main() {
     );
     assert.deepEqual(completeMetadata.runtimeInventory.skillNames, ['Slash'],
       'only the exact same-response runtime inventory is authoritative');
+
+    // A Proxy returned by the Native provider can execute a descriptor trap
+    // while the action array is being validated and poison the page's
+    // Array/Set/Map/Number/Object/String/Reflect operations. The validator
+    // must detach the result with captured own-data primitives before using
+    // any collection operation, and unresolved/missing runtime dispositions
+    // must remain rejected.
+    {
+      const originalObject = Object;
+      const originalReflect = Reflect;
+      const originalArray = Array;
+      const originalNumber = Number;
+      const originalString = String;
+      const originalSet = Set;
+      const originalMap = Map;
+      const getOwn = originalObject.getOwnPropertyDescriptor;
+      const define = originalObject.defineProperty;
+      const slots = [
+        [originalArray.prototype, 'every'],
+        [originalArray.prototype, 'filter'],
+        [originalArray.prototype, Symbol.iterator],
+        [originalSet.prototype, 'has'],
+        [originalSet.prototype, 'add'],
+        [originalMap.prototype, 'get'],
+        [originalMap.prototype, 'set'],
+        [originalObject, 'keys'],
+        [originalObject, 'values'],
+        [originalObject, 'getOwnPropertyDescriptor'],
+        [originalObject, 'getPrototypeOf'],
+        [originalObject.prototype, 'hasOwnProperty'],
+        [originalNumber, 'isSafeInteger'],
+        [originalNumber, 'isFinite'],
+        [originalReflect, 'apply'],
+        [originalReflect, 'ownKeys']
+      ];
+      const originalDescriptors = slots.map(([target, key]) =>
+        [target, key, getOwn(target, key)]);
+      const originalStringBinding = getOwn(globalThis, 'String');
+      let poisonCalls = 0;
+      let poisonInstalled = false;
+      const poisonMethod = () => {
+        poisonCalls += 1;
+        return true;
+      };
+      const installPoison = () => {
+        if (poisonInstalled) return;
+        poisonInstalled = true;
+        for (let slotIndex = 0; slotIndex < slots.length; slotIndex += 1) {
+          const target = slots[slotIndex][0];
+          const key = slots[slotIndex][1];
+          const original = getOwn(target, key);
+          define(target, key, {
+            ...original,
+            value: poisonMethod
+          });
+        }
+        define(globalThis, 'String', {
+          ...originalStringBinding,
+          value: function HostileString() {
+            poisonCalls += 1;
+            return 'Slash';
+          }
+        });
+      };
+      const wrapProviderResult = actions => new Proxy(actions, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'length') installPoison();
+          return getOwn(target, key);
+        }
+      });
+      const makeActions = dispositionRows => {
+        const actions = [completeAction];
+        define(actions, '_nativeDecisionMetadata', {
+          value: {
+            actorId: partialActorId,
+            decisionKey: 'synthetic-r245-poisoned-native-provider',
+            decisionBinding: { schema: 'synthetic-r245-poisoned-native-provider' },
+            providerCallbackBindingEchoRequired: true,
+            runtimeInventory: {
+              mode: 'decision_bound_runtime_inventory',
+              skillNames: ['Slash'],
+              evidence: { complete: true }
+            },
+            skillDispositionReport: dispositionRows
+          },
+          enumerable: false,
+          configurable: false,
+          writable: false
+        });
+        return actions;
+      };
+      const originalReflectGetOwn = originalObject.getOwnPropertyDescriptor;
+      const integritySentinel = new Error('R824 caller intrinsic identity changed');
+      integritySentinel.code = 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED';
+      const sentinelProxy = new Proxy(completeActions, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'length') throw integritySentinel;
+          return originalReflectGetOwn(target, key);
+        }
+      });
+      assert.throws(
+        () => actionTransport.assertCompleteNativeDecisionSet(sentinelProxy, partialActorId),
+        error => error === integritySentinel,
+        'an R824 caller-intrinsic integrity sentinel must propagate rather than becoming incomplete coverage'
+      );
+
+      const unresolvedActions = makeActions([{
+        skillName: 'Slash',
+        kind: 'atk',
+        status: 'unresolved',
+        reasonCode: 'provider_disposition_unresolved',
+        legalActionCount: 0
+      }]);
+      const missingActions = makeActions([]);
+      let validResult = null;
+      let unresolvedFailure = null;
+      let missingFailure = null;
+      try {
+        // The valid case proves the captured validator can still admit a
+        // complete candidate set while the ambient helpers are poisoned.
+        validResult = actionTransport.assertCompleteNativeDecisionSet(
+          wrapProviderResult(completeActions), partialActorId
+        );
+        try {
+          actionTransport.assertCompleteNativeDecisionSet(
+            wrapProviderResult(unresolvedActions), partialActorId
+          );
+        } catch (error) {
+          unresolvedFailure = error;
+        }
+        try {
+          actionTransport.assertCompleteNativeDecisionSet(
+            wrapProviderResult(missingActions), partialActorId
+          );
+        } catch (error) {
+          missingFailure = error;
+        }
+      } finally {
+        for (let descriptorIndex = 0;
+            descriptorIndex < originalDescriptors.length; descriptorIndex += 1) {
+          const entry = originalDescriptors[descriptorIndex];
+          define(entry[0], entry[1], entry[2]);
+        }
+        define(globalThis, 'String', originalStringBinding);
+      }
+      assert.ok(validResult && validResult.runtimeInventory,
+        'captured Native validation accepts a valid decision-bound provider result');
+      assert.equal(unresolvedFailure?.code, 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+        'an unresolved per-skill disposition cannot be promoted by poisoned every/filter methods');
+      assert.equal(missingFailure?.code, 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
+        'a missing per-skill disposition cannot be promoted by poisoned map/Set helpers');
+      assert.ok(poisonInstalled, 'the provider descriptor trap must actually poison the page intrinsics');
+      assert.equal(poisonCalls, 0,
+        'the Native validator must not invoke a page-poisoned collection, reflection, numeric or string method');
+      for (let descriptorIndex = 0;
+          descriptorIndex < originalDescriptors.length; descriptorIndex += 1) {
+        const entry = originalDescriptors[descriptorIndex];
+        assert.deepEqual(getOwn(entry[0], entry[1]), entry[2],
+          'the exact original intrinsic descriptor is restored for ' + String(entry[1]));
+      }
+      assert.deepEqual(getOwn(globalThis, 'String'), originalStringBinding,
+        'the exact original global String descriptor is restored');
+    }
+
+    // The detached validator alone can survive a poisoned page realm, but the
+    // complete transport/scorer path must not continue using those poisoned
+    // globals. A provider trap poisons the realm after returning the exact
+    // candidate set; the R250 boundary must abort before policy selection.
+    {
+      const poisonObject = Object;
+      const poisonGetOwn = poisonObject.getOwnPropertyDescriptor;
+      const poisonDefine = poisonObject.defineProperty;
+      const poisonTargets = [
+        [Array.prototype, 'every'],
+        [Array.prototype, 'filter'],
+        [Array.prototype, 'flatMap'],
+        [Array.prototype, 'concat'],
+        [Array.prototype, Symbol.iterator],
+        [Object, 'fromEntries'],
+        [Set.prototype, 'has']
+      ];
+      const originalPoisonDescriptors = poisonTargets.map(([target, key]) =>
+        [target, key, poisonGetOwn(target, key)]);
+      const poisonEvery = () => true;
+      let chooserCount = 0;
+      let submitCount = 0;
+      let poisoned = false;
+      const poisonedLegalActions = new Proxy(completeActions, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'length' && !poisoned) {
+            poisoned = true;
+            for (let index = 0; index < poisonTargets.length; index += 1) {
+              const targetKey = poisonTargets[index];
+              poisonDefine(targetKey[0], targetKey[1], {
+                ...originalPoisonDescriptors[index][2],
+                value: poisonEvery
+              });
+            }
+          }
+          return poisonGetOwn(target, key);
+        }
+      });
+      let poisonedFailure = null;
+      try {
+        await actionTransport.runGameClientEngineTurn({
+          payload: structuredClone(partialPayload),
+          pageUserId: 'u-1',
+          myBattleSide: 'ally',
+          matchId: 7001,
+          lastLogId: 12,
+          sinceLogId: 12,
+          expectedTurnNo: 4,
+          engineInputProvider: ({ payload, pageUserId, myBattleSide, normalizedState }) =>
+            gameClientState.buildGameClientNativeEngineInput({
+              payload, pageUserId, myBattleSide, normalizedState
+            }),
+          legalActionsProvider: () => poisonedLegalActions,
+          chooseMove() {
+            chooserCount += 1;
+            return { chosenAction: completeAction };
+          },
+          transport: {
+            async submit() {
+              submitCount += 1;
+              throw new Error('poisoned Native provider must not reach submit');
+            }
+          }
+        });
+      } catch (error) {
+        poisonedFailure = error;
+      } finally {
+        for (let index = 0; index < originalPoisonDescriptors.length; index += 1) {
+          const entry = originalPoisonDescriptors[index];
+          poisonDefine(entry[0], entry[1], entry[2]);
+        }
+      }
+      assert.equal(poisonedFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+        'R250 must fail closed when a Native provider Proxy leaves page-realm intrinsics mutated');
+      assert.equal(poisoned, true, 'the Native provider Proxy must actually poison same-realm intrinsics');
+      assert.equal(chooserCount, 0, 'policy scoring must not run after a provider leaves poisoned intrinsics');
+      assert.equal(submitCount, 0, 'a poisoned provider realm must never reach the transport write seam');
+      for (let index = 0; index < originalPoisonDescriptors.length; index += 1) {
+        const entry = originalPoisonDescriptors[index];
+        assert.deepEqual(poisonGetOwn(entry[0], entry[1]), entry[2],
+          'the exact page intrinsic descriptor is restored for ' + String(entry[1]));
+      }
+    }
     // This is a second synthetic GET poll. Model Response.json() with a
     // distinct parsed object rather than reusing the first poll's registered
     // pre-callback snapshot.
@@ -7968,10 +8576,10 @@ async function main() {
     assert.equal(rankedLegalActions.length, 5,
       'one independently supported Slash descriptor enumerates all five opposing recipients');
     assert.ok(rankedLegalActions.every(action => action.skill.name === 'Slash'));
-    assert.equal(result.chosenAction, rootRankedLegalActions[0],
-      'when a common candidate exists in the root set, hypothesis ranking maps back to the exact independently supported root Native action object');
-    assert.equal(result.decision.chosenAction, rootRankedLegalActions[0],
-      'the decision record and returned result preserve the exact independently supported root Native action object');
+    assert.deepEqual(result.chosenAction, rootRankedLegalActions[0],
+      'when a common candidate exists in the root set, hypothesis ranking preserves the full independently supported root Native action in the detached decision snapshot');
+    assert.deepEqual(result.decision.chosenAction, rootRankedLegalActions[0],
+      'the decision record and returned result preserve the exact independently supported root Native action value');
     assert.equal(result.submission.requestSent, false);
   }
 
