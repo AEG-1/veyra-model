@@ -573,25 +573,34 @@ function findOwnerOrderCycles(ownerTurns, rosterCount) {
 
 function summarizeActorTimelines(ownerTurns) {
   const byActor = new Map();
-  for (const turn of ownerTurns) {
+  for (let turnIndex = 0; turnIndex < ownerTurns.length; turnIndex += 1) {
+    const turn = ownerTurns[turnIndex];
     if (!turn.actorKey) continue;
     const values = byActor.get(turn.actorKey) || [];
     values.push(turn);
     byActor.set(turn.actorKey, values);
   }
   const result = {};
-  for (const [actorKey, turns] of byActor.entries()) {
+  const actorEntries = entriesFromMap(byActor);
+  for (let actorIndex = 0; actorIndex < actorEntries.length; actorIndex += 1) {
+    const actorEntry = actorEntries[actorIndex];
+    const actorKey = actorEntry[0], turns = actorEntry[1];
     const hypotheses = [];
     const grouped = new Map();
-    for (const turn of turns) {
+    for (let turnIndex = 0; turnIndex < turns.length; turnIndex += 1) {
+      const turn = turns[turnIndex];
       const segmentId = turn.continuitySegmentId ?? 0;
       const segmentTurns = grouped.get(segmentId) || [];
       segmentTurns.push(turn);
       grouped.set(segmentId, segmentTurns);
     }
-    for (const [segmentId, segmentTurns] of grouped.entries()) {
-      for (const hypothesis of findRepeatedSequenceHypotheses(segmentTurns, tokenForOwnerTurn, MAX_ROTATION_PERIOD, 3)) {
-        hypotheses.push({ continuitySegmentId: segmentId, ...hypothesis });
+    const groupedEntries = entriesFromMap(grouped);
+    for (let groupIndex = 0; groupIndex < groupedEntries.length; groupIndex += 1) {
+      const groupEntry = groupedEntries[groupIndex];
+      const segmentId = groupEntry[0], segmentTurns = groupEntry[1];
+      const segmentHypotheses = findRepeatedSequenceHypotheses(segmentTurns, tokenForOwnerTurn, MAX_ROTATION_PERIOD, 3);
+      for (let hypothesisIndex = 0; hypothesisIndex < segmentHypotheses.length; hypothesisIndex += 1) {
+        hypotheses.push({ continuitySegmentId: segmentId, ...segmentHypotheses[hypothesisIndex] });
       }
     }
     result[actorKey] = {
@@ -626,14 +635,16 @@ function buildTurnCycleLedgerFromRowsResearch439(rows, rosterEntries, {
 } = {}) {
   if (!Array.isArray(rows)) fail('R439_LOG_ROWS_REQUIRED', 'rows must be an array of normalized log rows');
   const projected = projectRowsToOwnerTurns(rows, rosterEntries, { matchId, cursorGaps, conflictedLogIds });
-  const rosterCount = new Set(rosterEntries.map(item => item.unitKey).filter(Boolean)).size;
+  const rosterCount = setFromArray(rosterEntries.map(item => item.unitKey).filter(Boolean)).size;
   const order = findOwnerOrderCycles(projected.ownerTurns, rosterCount);
   const actorTimelines = summarizeActorTimelines(order.annotatedOwnerTurns);
   const classifiable = order.annotatedOwnerTurns.filter(turn => turn.actorKey);
   const executed = order.annotatedOwnerTurns.reduce((sum, turn) => sum + turn.actions.length, 0);
   const uniqueActorSkillMemberships = new Set();
-  for (const turn of order.annotatedOwnerTurns) {
-    for (const action of turn.actions) {
+  for (let turnIndex = 0; turnIndex < order.annotatedOwnerTurns.length; turnIndex += 1) {
+    const turn = order.annotatedOwnerTurns[turnIndex];
+    for (let actionIndex = 0; actionIndex < turn.actions.length; actionIndex += 1) {
+      const action = turn.actions[actionIndex];
       if (turn.actorKey && action.actorKey === turn.actorKey && action.skillName
           && !['event_actor_conflicts_with_turn_marker', 'event_text_actor_conflicts_with_turn_marker', 'event_structured_actor_conflicts_with_action_text', 'event_text_actor_unresolved'].includes(action.actorBinding)) {
         uniqueActorSkillMemberships.add(`${turn.actorKey}\u0000${normalizeName(action.skillName)}`);
@@ -736,7 +747,8 @@ function buildCaptureObservationTurnCycleLedgerSetResearch439(matchInputs, { arc
   const matches = {};
   const rejectedMatches = [];
   const seen = new Set();
-  for (const input of matchInputs) {
+  for (let inputIndex = 0; inputIndex < matchInputs.length; inputIndex += 1) {
+    const input = matchInputs[inputIndex];
     const matchId = input?.matchId == null ? null : String(input.matchId);
     if (!matchId || !Array.isArray(input.records)) {
       rejectedMatches.push({ matchId, reason: 'match_id_or_records_missing' });
@@ -769,11 +781,15 @@ function buildCaptureObservationTurnCycleLedgerSetResearch439(matchInputs, { arc
   }
   const ledgers = Object.values(matches).map(item => item.turnCycleLedger);
   const aggregate = ledgers.reduce((total, ledger) => {
-    for (const key of [
+    const countKeys = [
       'observedOwnerTurnMarkers', 'ownerTurnsWithResolvedActor', 'ownerTurnsWithAction',
       'ownerTurnsWithExplicitSkip', 'timeoutMarkers', 'noActionObserved', 'unassignedEvents',
       'repeatedObservedOrderCycles', 'executedActionTicks'
-    ]) total[key] += Number(ledger.counts[key] || 0);
+    ];
+    for (let keyIndex = 0; keyIndex < countKeys.length; keyIndex += 1) {
+      const key = countKeys[keyIndex];
+      total[key] += Number(ledger.counts[key] || 0);
+    }
     total.actorSkillMembershipsSummedPerMatch += Number(ledger.counts.distinctActorSkillMemberships || 0);
     total.actorHypothesisOccurrencesSummedPerMatch += Number(ledger.counts.actorsWithRepeatedSequenceHypothesis || 0);
     total.matchesWithObservedOrderCycles += Number(ledger.counts.repeatedObservedOrderCycles > 0);
@@ -850,7 +866,8 @@ function createLiveTurnCycleObservationLedgerResearch439({ matchId } = {}) {
         expectedSinceLogId: lastLogId, suppliedSinceLogId: sinceLogId
       });
     }
-    for (const row of rows) {
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const row = rows[rowIndex];
       const prior = rowsByLogId.get(row.logId);
       if (prior && JSON.stringify(prior) !== JSON.stringify(row)) {
         fail('R439_LIVE_ROW_CONFLICT', 'previously observed log row changed', { logId: row.logId });
@@ -865,14 +882,22 @@ function createLiveTurnCycleObservationLedgerResearch439({ matchId } = {}) {
       name: item.name == null ? null : String(item.name)
     })).filter(item => item.unitKey);
     if (rosterEntries.length && cleanRoster.length) {
-      const priorKeys = new Set(rosterEntries.map(item => item.unitKey));
-      const nextKeys = new Set(cleanRoster.map(item => item.unitKey));
-      if (priorKeys.size !== nextKeys.size || [...priorKeys].some(key => !nextKeys.has(key))) {
+      const priorKeys = setFromArray(rosterEntries.map(item => item.unitKey));
+      const nextKeys = setFromArray(cleanRoster.map(item => item.unitKey));
+      let rosterChanged = priorKeys.size !== nextKeys.size;
+      const priorKeyValues = valuesFromSet(priorKeys);
+      for (let keyIndex = 0; !rosterChanged && keyIndex < priorKeyValues.length; keyIndex += 1) {
+        if (!nextKeys.has(priorKeyValues[keyIndex])) rosterChanged = true;
+      }
+      if (rosterChanged) {
         fail('R439_LIVE_ROSTER_CHANGED', 'same-match roster identity changed during live observation');
       }
     }
     // Commit only after all cursor, row and roster checks have completed.
-    for (const row of rows) rowsByLogId.set(row.logId, row);
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const row = rows[rowIndex];
+      rowsByLogId.set(row.logId, row);
+    }
     if (cleanRoster.length) rosterEntries = cleanRoster;
     if (coverageStartLogId == null) coverageStartLogId = sinceLogId;
     lastLogId = batchLastLogId;
@@ -886,7 +911,7 @@ function createLiveTurnCycleObservationLedgerResearch439({ matchId } = {}) {
   }
 
   function snapshot() {
-    const orderedRows = [...rowsByLogId.values()].sort((a, b) => a.logId - b.logId);
+    const orderedRows = valuesFromMap(rowsByLogId).sort((a, b) => a.logId - b.logId);
     const ledger = buildTurnCycleLedgerFromRowsResearch439(orderedRows, rosterEntries, {
       matchId: expectedMatchId,
       coverageStartLogId,
