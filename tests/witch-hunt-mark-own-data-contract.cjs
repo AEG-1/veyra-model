@@ -606,4 +606,117 @@ for (const role of ['owner', 'target']) {
   assert.equal(target.witchMarks, 3);
 }
 
+// A true-returning no-op HP setter must not let a tenth-mark trigger claim
+// damage was committed while the recipient retains its original HP.
+{
+  const owner = makeOwner('witch-mark-noop-hp-owner');
+  const target = makeTarget('witch-mark-noop-hp', { witchMarks: 9 });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'hp') return true;
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [proxy]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
+}
+
+// On a lethal threshold, a true-returning no-op alive=false setter must not
+// leave zero HP coexisting with alive=true or consume the Witch Hunt mark.
+{
+  const owner = makeOwner('witch-mark-noop-alive-owner');
+  const target = makeTarget('witch-mark-noop-alive', {
+    hp: 100, maxHP: 1000, witchMarks: 9
+  });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'alive' && value === false) return true;
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [proxy]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID'
+      && error.field === 'alive' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
+}
+
+// A later recipient's mark Proxy may mutate an earlier recipient after that
+// earlier local postcondition passed. The final batch postcondition must detect
+// it and roll both recipients back to their exact original descriptors.
+{
+  const owner = makeOwner('witch-mark-cross-recipient-owner');
+  const first = makeTarget('witch-mark-cross-recipient-first', { witchMarks: 2 });
+  const second = makeTarget('witch-mark-cross-recipient-second', { witchMarks: 4 });
+  const beforeFirst = Object.getOwnPropertyDescriptor(first, 'witchMarks');
+  const beforeSecond = Object.getOwnPropertyDescriptor(second, 'witchMarks');
+  const secondProxy = new Proxy(second, {
+    defineProperty(inner, field, descriptor) {
+      const accepted = Reflect.defineProperty(inner, field, descriptor);
+      if (accepted && field === 'witchMarks' && descriptor.value === 5) {
+        first.witchMarks = 8;
+      }
+      return accepted;
+    }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, secondProxy]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+      && error.field === 'witchMarks' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(first, 'witchMarks'), beforeFirst);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(second, 'witchMarks'), beforeSecond);
+}
+
+// The actual native owner-turn consumer must propagate a swallowed increment
+// write rather than return a successful turn with an unchanged mark counter.
+{
+  const owner = makeZealOwner('witch-native-noop-increment-owner');
+  const target = makeTarget('witch-native-noop-increment', { witchMarks: 3 });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'witchMarks' && descriptor.value === 4) return true;
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+  assert.throws(() => prepareNativeWitchHunt(owner, proxy), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+      && error.field === 'witchMarks' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+}
+
+// The native threshold consumer must also roll back its HP transition when a
+// Proxy acknowledges but drops the required tenth-mark reset.
+{
+  const owner = makeZealOwner('witch-native-noop-reset-owner');
+  const target = makeTarget('witch-native-noop-reset', {
+    hp: 500, maxHP: 1000, witchMarks: 9
+  });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'witchMarks' && descriptor.value === 0) return true;
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+  assert.throws(() => prepareNativeWitchHunt(owner, proxy), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+      && error.field === 'witchMarks' && error.reason === 'write_failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
+}
+
 console.log('Witch Hunt own-data contract passed: direct helper batches and native owner-turn preflight reject accessor/inherited state before mutation.');
