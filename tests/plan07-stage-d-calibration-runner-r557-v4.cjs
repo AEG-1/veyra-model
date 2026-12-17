@@ -21,6 +21,24 @@ assert.equal(Object.hasOwn(Stack.RootSource, 'getSeedManifest'), false,
 assert.equal(Object.hasOwn(Stack.RootSource, 'getFinalTestSeedInventory'), false,
   'the calibration runner must not retain final-test inventory capability');
 
+
+const savedCalibrationOidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+const savedCalibrationOidcToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+try {
+  assert.throws(() => RootSource.authorizeR557V4Calibration({}, {}, null, {}, null),
+    error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_REQUIRED',
+    'a copied training/selection receipt chain cannot mint calibration inventory authority outside the current calibration job');
+  assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', {}, {}),
+    error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+    'the calibration path cannot expose final-test identities before #496 has a dedicated workflow');
+} finally {
+  if (savedCalibrationOidcUrl !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_URL = savedCalibrationOidcUrl;
+  if (savedCalibrationOidcToken !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = savedCalibrationOidcToken;
+}
+
+
 assert.equal(Runner.PLAN_SCHEMA, 'veyra.plan07.stage_d.calibration_plan.r495_v4.v1');
 assert.equal(Runner.ATTEMPT_SCHEMA, 'veyra.plan07.stage_d.calibration_attempt.r495_v4.v1');
 assert.equal(Runner.RECEIPT_SCHEMA, 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1');
@@ -332,14 +350,29 @@ assert.ok(calibrationInventory.seeds.every(row => row.splitPartition === 'calibr
 assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', selectionReceipt),
   error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
   'a validly resealed selection receipt alone cannot disclose calibration seed IDs');
-assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', {
-  ...selectionReceipt, receiptSha256: 'f'.repeat(64)
-}), error => error.code === 'R557_SELECTION_RECEIPT_INVALID');
-assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', {
+const badSelectionDigest = {
   ...selectionReceipt,
-  calibrationPartitionAccessed: true,
-  receiptSha256: Stack.Learning.digest((({ receiptSha256, ...core }) => core)(selectionReceipt))
-}), error => error.code === 'R557_SELECTION_RECEIPT_INVALID');
+  receiptSha256: 'f'.repeat(64)
+};
+assert.throws(() => RootSource.validateR557V4SelectionReceipt(badSelectionDigest),
+  error => error.code === 'R557_SELECTION_RECEIPT_INVALID',
+  'selection receipt integrity is independently validated before it can be authorized');
+assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', badSelectionDigest),
+  error => error.code === 'R557_SELECTION_RECEIPT_INVALID',
+  'a tampered selection receipt must fail its digest check before the calibration authorization gate');
+const crossPartitionSelection = {
+  ...selectionReceipt,
+  calibrationPartitionAccessed: true
+};
+crossPartitionSelection.receiptSha256 = Stack.Learning.digest(
+  (({ receiptSha256, ...core }) => core)(crossPartitionSelection)
+);
+assert.throws(() => RootSource.validateR557V4SelectionReceipt(crossPartitionSelection),
+  error => error.code === 'R557_SELECTION_RECEIPT_INVALID',
+  'a resealed selection receipt cannot claim calibration partition access');
+assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', crossPartitionSelection),
+  error => error.code === 'R557_CALIBRATION_AUTHORIZATION_REQUIRED',
+  'a resealed cross-partition receipt cannot bypass calibration attestation');
 assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', selectionReceipt, selectionReceipt),
   error => error.code === 'R557_CALIBRATION_RECEIPT_INVALID');
 assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', null, selectionReceipt),

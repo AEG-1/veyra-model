@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
@@ -27,6 +28,116 @@ const trainingSeedRows = trainingSeedInventory.seeds
   .slice()
   .sort((left, right) => left.seedId.localeCompare(right.seedId));
 assert.equal(trainingSeedRows.length, 20);
+
+const rootSourceCode = fs.readFileSync(path.join(ROOT,
+  'training/pipeline/engine_simulator_root_source.js'), 'utf8');
+assert.match(rootSourceCode, /trustedRunnerExecutable\('\/usr\/bin\/gh'/,
+  'upstream attestation verification must pin the trusted runner gh executable');
+assert.doesNotMatch(rootSourceCode, /execFileSync\(['"]gh['"]/, 
+  'attestation verification must not resolve gh from caller-controlled PATH');
+
+
+const oidcNow = Math.floor(Date.now() / 1000);
+const oidcRuntime = {
+  GITHUB_REF: 'refs/heads/main',
+  GITHUB_SHA: 'a'.repeat(40),
+  GITHUB_RUN_ID: '123456789',
+  GITHUB_RUN_ATTEMPT: '2'
+};
+const selectionClaims = {
+  iss: 'https://token.actions.githubusercontent.com',
+  aud: 'urn:veyra:stage-d:r557-v4:model-selection',
+  repository: 'AEG-1/veyra-model',
+  repository_id: '1483939816',
+  repository_owner: 'AEG-1',
+  ref: 'refs/heads/main',
+  ref_type: 'branch',
+  workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-model-selection.yml@refs/heads/main',
+  workflow_sha: oidcRuntime.GITHUB_SHA,
+  event_name: 'workflow_run',
+  run_id: oidcRuntime.GITHUB_RUN_ID,
+  run_attempt: oidcRuntime.GITHUB_RUN_ATTEMPT,
+  runner_environment: 'github-hosted',
+  jti: 'r557-v4-contract-jti-selection',
+  iat: oidcNow,
+  nbf: oidcNow - 1,
+  exp: oidcNow + 240
+};
+const selectionClaimProof = rootSource.validateR557V4CurrentRunClaims(
+  selectionClaims, 'model_selection', oidcRuntime
+);
+assert.equal(selectionClaimProof.scope, 'model_selection');
+assert.equal(selectionClaimProof.runId, oidcRuntime.GITHUB_RUN_ID);
+assert.equal(selectionClaimProof.runAttempt, oidcRuntime.GITHUB_RUN_ATTEMPT);
+const invalidSelectionClaims = [
+  ['wrong repository', { repository: 'attacker/veyra-model' }],
+  ['wrong repository ID', { repository_id: '1' }],
+  ['wrong owner', { repository_owner: 'attacker' }],
+  ['wrong ref', { ref: 'refs/heads/attacker' }],
+  ['wrong ref type', { ref_type: 'tag' }],
+  ['wrong workflow', {
+    workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-calibration-r557-v4.yml@refs/heads/main'
+  }],
+  ['wrong workflow SHA', { workflow_sha: 'b'.repeat(40) }],
+  ['wrong event', { event_name: 'pull_request' }],
+  ['wrong run ID', { run_id: '987654321' }],
+  ['wrong run attempt', { run_attempt: '1' }],
+  ['wrong runner class', { runner_environment: 'self-hosted' }],
+  ['wrong audience', { aud: 'urn:veyra:stage-d:r557-v4:calibration' }],
+  ['expired token', { exp: oidcNow - 1 }]
+];
+for (const [label, changes] of invalidSelectionClaims) {
+  assert.throws(() => rootSource.validateR557V4CurrentRunClaims(
+    { ...selectionClaims, ...changes }, 'model_selection', oidcRuntime
+  ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID', label);
+}
+const calibrationClaims = {
+  ...selectionClaims,
+  aud: 'urn:veyra:stage-d:r557-v4:calibration',
+  workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-calibration-r557-v4.yml@refs/heads/main'
+};
+assert.equal(rootSource.validateR557V4CurrentRunClaims(
+  calibrationClaims, 'calibration', oidcRuntime
+).scope, 'calibration');
+assert.throws(() => rootSource.validateR557V4CurrentRunClaims(
+  selectionClaims, 'calibration', oidcRuntime
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID',
+'model-selection OIDC identity cannot authorize calibration');
+const finalTestClaims = {
+  ...selectionClaims,
+  aud: 'urn:veyra:stage-d:r557-v4:final-test',
+  workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-final-test-r557-v4.yml@refs/heads/main'
+};
+const finalTestClaimProof = rootSource.validateR557V4CurrentRunClaims(
+  finalTestClaims, 'final_test', oidcRuntime
+);
+assert.equal(finalTestClaimProof.scope, 'final_test');
+assert.equal(finalTestClaimProof.workflowPath, '.github/workflows/plan07-stage-d-final-test-r557-v4.yml');
+assert.equal(finalTestClaimProof.runId, oidcRuntime.GITHUB_RUN_ID);
+assert.equal(finalTestClaimProof.runAttempt, oidcRuntime.GITHUB_RUN_ATTEMPT);
+const invalidFinalTestClaims = [
+  ['wrong repository', { repository: 'attacker/veyra-model' }],
+  ['wrong repository ID', { repository_id: '1' }],
+  ['wrong ref', { ref: 'refs/heads/attacker' }],
+  ['wrong workflow', {
+    workflow_ref: 'AEG-1/veyra-model/.github/workflows/plan07-stage-d-calibration-r557-v4.yml@refs/heads/main'
+  }],
+  ['wrong workflow SHA', { workflow_sha: 'b'.repeat(40) }],
+  ['wrong event', { event_name: 'workflow_dispatch' }],
+  ['wrong run ID', { run_id: '987654321' }],
+  ['wrong run attempt', { run_attempt: '1' }],
+  ['wrong audience', { aud: 'urn:veyra:stage-d:r557-v4:model-selection' }]
+];
+for (const [label, changes] of invalidFinalTestClaims) {
+  assert.throws(() => rootSource.validateR557V4CurrentRunClaims(
+    { ...finalTestClaims, ...changes }, 'final_test', oidcRuntime
+  ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID', label);
+}
+assert.throws(() => rootSource.validateR557V4CurrentRunClaims(
+  selectionClaims, 'final_test', oidcRuntime
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID',
+'selection workflow identity cannot authorize final-test');
+
 
 const generatedSourceRoots = new Map(trainingSeedRows.map(row => [
   row.seedId,
@@ -357,11 +468,6 @@ assert.equal(preselectionGate.status, 'passed_with_explicit_policy_dispositions'
 assert.equal(preselectionGate.protocolVersion, 'r557.4');
 assert.equal(preselectionGate.trainingRootCount, 20);
 assert.equal(preselectionGate.minimumIndependentSourceClustersPerPolicy, 12);
-
-assert.throws(() => rootSource.authorizeR557V4FinalTest(
-  shortlistTraining, lock, null, {}, null, {}, null
-), error => error.code === 'R557_TRAINING_ATTESTATION_REQUIRED',
-  'a synthetic training/selection/calibration fixture cannot mint final-test authority without the protected-main training attestation');
 assert.equal(preselectionGate.cellCount, 6);
 assert.equal(preselectionGate.policyDispositionCount, 12);
 assert.equal(preselectionGate.readyPolicyCount, 1);
@@ -374,8 +480,12 @@ assert.equal(Object.hasOwn(blockedGateDisposition, 'trainingRolloutCount'), fals
 const unrunGateDisposition = preselectionGate.cells.flatMap(row => row.policyDispositions)
   .find(row => row.disposition === 'NOT_RUN');
 assert.ok(unrunGateDisposition);
-assert.equal(unrunGateDisposition.rolloutCount, null,
-  'unrun policy dispositions preserve an explicit null rollout count');
+for (const field of ['blocker', 'rolloutCount', 'decisiveCount', 'rootClusterCount']) {
+  assert.equal(Object.prototype.hasOwnProperty.call(unrunGateDisposition, field), true,
+    'unrun policy dispositions explicitly serialize ' + field);
+  assert.equal(unrunGateDisposition[field], null,
+    'unrun policy dispositions preserve explicit null ' + field);
+}
 assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
   .policyDispositions.find(row => row.policyKey === lineagePolicyKey).trainingClusterCount, 12);
 assert.equal(preselectionGate.cells.find(row => row.cellKey === lineageCellKey)
@@ -394,19 +504,44 @@ const effectsModule = require('../src/core/effects.js');
 const originalMakeCombatant = effectsModule.makeCombatant;
 let rejectedGateRootCalls = 0;
 try {
+  const savedOidcRequestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const savedOidcRequestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   effectsModule.makeCombatant = (...args) => {
     rejectedGateRootCalls += 1;
     return originalMakeCombatant(...args);
   };
-  assert.throws(() => rootSource.authorizeR557V4ModelSelection(
-    shortlistTraining, lock, preselectionGate, shortlist
-  ), error => error.code === 'R557_TRAINING_ATTESTATION_REQUIRED',
-  'self-generated training/lock/root/WPR/gate JSON cannot mint a selection capability');
+  try {
+    assert.throws(() => rootSource.authorizeR557V4ModelSelection(
+      shortlistTraining, lock, preselectionGate, shortlist
+    ), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_REQUIRED',
+    'a fully self-generated copied receipt chain without a current-run OIDC token cannot mint selection authority');
+  } finally {
+    if (savedOidcRequestUrl !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_URL = savedOidcRequestUrl;
+    if (savedOidcRequestToken !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = savedOidcRequestToken;
+  }
 } finally {
   effectsModule.makeCombatant = originalMakeCombatant;
 }
 assert.equal(rejectedGateRootCalls, 0,
   'unattested synthetic training receipts must reject before any root generation');
+
+const savedOidcRequestUrlForEndpointTest = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+const savedOidcRequestTokenForEndpointTest = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://attacker.invalid/oidc';
+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'contract-token-not-sent';
+assert.throws(() => rootSource.authorizeR557V4ModelSelection(
+  shortlistTraining, lock, preselectionGate, shortlist
+), error => error.code === 'R557_CURRENT_WORKFLOW_OIDC_ENDPOINT_INVALID',
+'caller-controlled OIDC endpoints outside GitHub Actions must be rejected before network access');
+if (savedOidcRequestUrlForEndpointTest !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_URL = savedOidcRequestUrlForEndpointTest;
+else delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+if (savedOidcRequestTokenForEndpointTest !== undefined) process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = savedOidcRequestTokenForEndpointTest;
+else delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+assert.throws(() => rootSource.getFinalTestSeedInventory('r557.4', {}, {}),
+  error => error.code === 'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED',
+  'final-test seed identities remain undisclosed without a dedicated current-run workflow');
 assert.throws(() => rootSource.getModelSelectionSeedInventory('r557.4', preselectionGate),
   error => error.code === 'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED',
   'a self-hashed plain preselection gate cannot mint or reuse a source inventory capability');
@@ -649,9 +784,15 @@ assert.ok(pullRequestJobStart < executeJobStart,
 const pullRequestJob = selectionWorkflow.slice(pullRequestJobStart, executeJobStart);
 const executeJob = selectionWorkflow.slice(executeJobStart);
 
-assert.match(selectionWorkflow,
-  /concurrency:\s*\n\s+group:\s*veyra-r557-v4-model-selection-once\s*\n\s+cancel-in-progress:\s*false/,
-  'only one global selection attempt may execute at a time');
+const selectionConcurrency = selectionWorkflow.slice(0, selectionWorkflow.indexOf('jobs:'));
+assert.ok(selectionConcurrency.includes("github.event_name == 'pull_request'"),
+  'the read-only PR validation path has an explicit concurrency branch');
+assert.ok(selectionConcurrency.includes("format('veyra-r557-v4-model-selection-pr-{0}', github.event.pull_request.number)"),
+  'parallel PR validation uses the PR number and cannot cancel a different PR validation run');
+assert.ok(selectionConcurrency.includes("'veyra-r557-v4-model-selection-once'"),
+  'non-PR execution keeps the single globally serialized one-shot key');
+assert.match(selectionConcurrency, /cancel-in-progress:\s*false/,
+  'neither PR validation nor the protected one-shot execution can cancel a prior run');
 assert.match(selectionWorkflow,
   /workflow_run:\s*\n\s+workflows:\s*\[\s*"VEYRA preregistered model training and evaluation"\s*\]\s*\n\s+types:\s*\[completed\]\s*\n\s+branches:\s*\[main\]/,
   'automatic execution must be driven only by a completed main training workflow');

@@ -876,7 +876,11 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
               policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
               disposition: 'NOT_RUN',
               reasonCode: 'STAGE_D_POLICY_TRAINING_ENTRY_MISSING',
-              reason: 'The training receipt contains no WPR training entry for this preregistered policy.'
+              reason: 'The training receipt contains no WPR training entry for this preregistered policy.',
+              blocker: null,
+              rolloutCount: null,
+              decisiveCount: null,
+              rootClusterCount: null
             });
             continue;
           }

@@ -456,6 +456,298 @@ const R557_V4_TRAINING_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.training_run.r557_
 const R557_V4_TRAINING_LOCK_SCHEMA = 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1';
 const R557_V4_MODEL_SELECTION_AUTH_SCHEMA = 'veyra.plan07.simulator_root_inventory_authorization.r557.v4.v1';
 
+
+const R557_V4_CURRENT_RUN_POLICIES = Object.freeze({
+  model_selection: Object.freeze({
+    audience: 'urn:veyra:stage-d:r557-v4:model-selection',
+    workflowPath: '.github/workflows/plan07-stage-d-model-selection.yml',
+    allowedEvents: Object.freeze(['workflow_run', 'workflow_dispatch'])
+  }),
+  calibration: Object.freeze({
+    audience: 'urn:veyra:stage-d:r557-v4:calibration',
+    workflowPath: '.github/workflows/plan07-stage-d-calibration-r557-v4.yml',
+    allowedEvents: Object.freeze(['workflow_run'])
+  }),
+  final_test: Object.freeze({
+    audience: 'urn:veyra:stage-d:r557-v4:final-test',
+    workflowPath: '.github/workflows/plan07-stage-d-final-test-r557-v4.yml',
+    allowedEvents: Object.freeze(['workflow_run'])
+  })
+});
+const R557_V4_GITHUB_OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
+const R557_V4_GITHUB_REPOSITORY = 'AEG-1/veyra-model';
+const R557_V4_GITHUB_REPOSITORY_ID = '1483939816';
+const R557_V4_GITHUB_OIDC_METADATA_URL =
+  'https://token.actions.githubusercontent.com/.well-known/openid-configuration';
+let cachedR557V4GitHubOidcJwks = null;
+
+// This pure claim validator is exported only so the source-boundary contract can
+// exercise wrong-workflow/ref/repository/run cases. It does not fetch a token,
+// create an authorization, or issue any split inventory.
+function validateR557V4CurrentRunClaims(claims, scope, environment = process.env) {
+  const policy = R557_V4_CURRENT_RUN_POLICIES[scope];
+  if (!policy) {
+    fail('R557.4 final-test inventory is disabled until #496 supplies its dedicated protected-main workflow',
+      'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED');
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const audienceValid = claims?.aud === policy.audience
+    || (Array.isArray(claims?.aud) && claims.aud.length === 1
+      && claims.aud[0] === policy.audience);
+  const expectedWorkflowRef = R557_V4_GITHUB_REPOSITORY + '/'
+    + policy.workflowPath + '@refs/heads/main';
+  const expectedRunId = String(environment.GITHUB_RUN_ID || '');
+  const expectedRunAttempt = String(environment.GITHUB_RUN_ATTEMPT || '');
+  const expectedWorkflowSha = String(environment.GITHUB_SHA || '').toLowerCase();
+  const validTimeClaims = Number.isSafeInteger(claims?.iat)
+    && Number.isSafeInteger(claims?.nbf)
+    && Number.isSafeInteger(claims?.exp)
+    && claims.iat <= now + 30
+    && now - claims.iat <= 600
+    && claims.nbf <= now + 30
+    && claims.exp > now
+    && claims.exp > claims.iat
+    && claims.exp - claims.iat <= 600;
+  if (!claims || typeof claims !== 'object' || Array.isArray(claims)
+      || claims.iss !== R557_V4_GITHUB_OIDC_ISSUER
+      || !audienceValid
+      || claims.repository !== R557_V4_GITHUB_REPOSITORY
+      || String(claims.repository_id || '') !== R557_V4_GITHUB_REPOSITORY_ID
+      || claims.repository_owner !== 'AEG-1'
+      || claims.ref !== 'refs/heads/main'
+      || claims.ref_type !== 'branch'
+      || environment.GITHUB_REF !== 'refs/heads/main'
+      || claims.workflow_ref !== expectedWorkflowRef
+      || !/^[a-f0-9]{40}$/i.test(claims.workflow_sha || '')
+      || !/^[a-f0-9]{40}$/i.test(expectedWorkflowSha)
+      || String(claims.workflow_sha).toLowerCase() !== expectedWorkflowSha
+      || !policy.allowedEvents.includes(claims.event_name)
+      || !/^\d+$/.test(expectedRunId)
+      || String(claims.run_id || '') !== expectedRunId
+      || !/^\d+$/.test(expectedRunAttempt)
+      || String(claims.run_attempt || '') !== expectedRunAttempt
+      || claims.runner_environment !== 'github-hosted'
+      || typeof claims.jti !== 'string' || !claims.jti.trim()
+      || !validTimeClaims) {
+    fail('R557.4 current GitHub Actions OIDC token is not bound to this protected-main workflow run',
+      'R557_CURRENT_WORKFLOW_OIDC_CLAIMS_INVALID');
+  }
+  return Object.freeze({
+    scope,
+    audience: policy.audience,
+    workflowPath: policy.workflowPath,
+    workflowRef: claims.workflow_ref,
+    workflowSha: String(claims.workflow_sha).toLowerCase(),
+    runId: expectedRunId,
+    runAttempt: expectedRunAttempt,
+    eventName: claims.event_name,
+    jtiSha256: crypto.createHash('sha256').update(claims.jti, 'utf8').digest('hex')
+  });
+}
+
+function trustedRunnerExecutable(binaryPath, label) {
+  try {
+    const resolvedPath = fs.realpathSync(binaryPath);
+    const stat = fs.statSync(resolvedPath);
+    if (!resolvedPath.startsWith('/usr/') || !stat.isFile()
+        || stat.uid !== 0 || (stat.mode & 0o022) !== 0 || (stat.mode & 0o111) === 0) {
+      fail(label + ' is not the root-owned, non-writable runner executable',
+        'R557_TRUSTED_RUNNER_EXECUTABLE_INVALID');
+    }
+    return resolvedPath;
+  } catch (_error) {
+    fail(label + ' is not available at its pinned runner path',
+      'R557_TRUSTED_RUNNER_EXECUTABLE_INVALID');
+  }
+}
+
+function executeTrustedCurl(url, bearerToken = null) {
+  const curlPath = trustedRunnerExecutable('/usr/bin/curl', 'GitHub OIDC HTTPS client');
+  const config = [
+    'silent',
+    'show-error',
+    'fail',
+    'max-time = 15',
+    'proto = "=https"',
+    'url = ' + JSON.stringify(url),
+    'header = ' + JSON.stringify('Accept: application/json')
+  ];
+  if (bearerToken) {
+    config.push('header = ' + JSON.stringify('Authorization: bearer ' + bearerToken));
+  }
+  try {
+    return execFileSync(curlPath, ['--config', '-'], {
+      input: config.join('\n') + '\n',
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: 2 * 1024 * 1024,
+      timeout: 20000
+    });
+  } catch (_error) {
+    fail('GitHub OIDC HTTPS request failed closed',
+      'R557_CURRENT_WORKFLOW_OIDC_REQUEST_FAILED');
+  }
+}
+
+function requestR557V4CurrentGitHubOidcToken(audience) {
+  const requestUrlValue = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (typeof requestUrlValue !== 'string' || !requestUrlValue.trim()
+      || typeof requestToken !== 'string' || !requestToken.trim()
+      || /[\r\n]/.test(requestToken)) {
+    fail('R557.4 split inventory requires an OIDC token requested by the current GitHub Actions job',
+      'R557_CURRENT_WORKFLOW_OIDC_REQUIRED');
+  }
+  let requestUrl;
+  try {
+    requestUrl = new URL(requestUrlValue);
+  } catch (_error) {
+    fail('GitHub Actions OIDC request endpoint is malformed',
+      'R557_CURRENT_WORKFLOW_OIDC_ENDPOINT_INVALID');
+  }
+  if (requestUrl.protocol !== 'https:'
+      || !['pipelines.actions.githubusercontent.com', 'token.actions.githubusercontent.com']
+        .includes(requestUrl.hostname)
+      || (requestUrl.port && requestUrl.port !== '443')
+      || requestUrl.username || requestUrl.password || requestUrl.hash
+      || (requestUrl.searchParams.has('audience')
+        && requestUrl.searchParams.get('audience') !== audience)) {
+    fail('GitHub Actions OIDC request endpoint is not an approved HTTPS endpoint',
+      'R557_CURRENT_WORKFLOW_OIDC_ENDPOINT_INVALID');
+  }
+  requestUrl.searchParams.set('audience', audience);
+  let response;
+  try {
+    response = JSON.parse(executeTrustedCurl(requestUrl.toString(), requestToken));
+  } catch (error) {
+    if (error && error.code) throw error;
+    fail('GitHub Actions OIDC provider returned malformed JSON',
+      'R557_CURRENT_WORKFLOW_OIDC_RESPONSE_INVALID');
+  }
+  if (!response || typeof response.value !== 'string'
+      || response.value.split('.').length !== 3 || response.value.length > 32768) {
+    fail('GitHub Actions OIDC provider did not return a compact JWT',
+      'R557_CURRENT_WORKFLOW_OIDC_RESPONSE_INVALID');
+  }
+  return response.value;
+}
+
+function getR557V4GitHubOidcJwks() {
+  if (cachedR557V4GitHubOidcJwks) return cachedR557V4GitHubOidcJwks;
+  let metadata;
+  try {
+    metadata = JSON.parse(executeTrustedCurl(R557_V4_GITHUB_OIDC_METADATA_URL));
+  } catch (error) {
+    if (error && error.code) throw error;
+    fail('GitHub OIDC discovery metadata is malformed',
+      'R557_CURRENT_WORKFLOW_OIDC_JWKS_INVALID');
+  }
+  let jwksUrl;
+  try {
+    jwksUrl = new URL(metadata.jwks_uri);
+  } catch (_error) {
+    fail('GitHub OIDC discovery metadata omitted a valid JWKS URL',
+      'R557_CURRENT_WORKFLOW_OIDC_JWKS_INVALID');
+  }
+  if (metadata.issuer !== R557_V4_GITHUB_OIDC_ISSUER
+      || jwksUrl.protocol !== 'https:'
+      || jwksUrl.hostname !== 'token.actions.githubusercontent.com'
+      || jwksUrl.pathname !== '/.well-known/jwks'
+      || jwksUrl.search || jwksUrl.hash || jwksUrl.username || jwksUrl.password) {
+    fail('GitHub OIDC discovery metadata did not identify the pinned issuer and JWKS endpoint',
+      'R557_CURRENT_WORKFLOW_OIDC_JWKS_INVALID');
+  }
+  let jwks;
+  try {
+    jwks = JSON.parse(executeTrustedCurl(jwksUrl.toString()));
+  } catch (error) {
+    if (error && error.code) throw error;
+    fail('GitHub OIDC JWKS response is malformed',
+      'R557_CURRENT_WORKFLOW_OIDC_JWKS_INVALID');
+  }
+  if (!jwks || !Array.isArray(jwks.keys) || jwks.keys.length === 0) {
+    fail('GitHub OIDC JWKS contains no signing keys',
+      'R557_CURRENT_WORKFLOW_OIDC_JWKS_INVALID');
+  }
+  cachedR557V4GitHubOidcJwks = jwks;
+  return jwks;
+}
+
+function verifyR557V4GitHubOidcToken(token, expectedAudience) {
+  const parts = typeof token === 'string' ? token.split('.') : [];
+  if (parts.length !== 3 || parts.some(part => !part)
+      || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) {
+    fail('GitHub Actions OIDC token is not a compact JWT',
+      'R557_CURRENT_WORKFLOW_OIDC_INVALID');
+  }
+  let header;
+  let claims;
+  try {
+    header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch (_error) {
+    fail('GitHub Actions OIDC JWT header or claims are malformed',
+      'R557_CURRENT_WORKFLOW_OIDC_INVALID');
+  }
+  if (!header || header.alg !== 'RS256' || header.typ !== 'JWT'
+      || typeof header.kid !== 'string' || !header.kid.trim()
+      || header.crit != null) {
+    fail('GitHub Actions OIDC JWT uses an unsupported signing header',
+      'R557_CURRENT_WORKFLOW_OIDC_INVALID');
+  }
+  const jwks = getR557V4GitHubOidcJwks();
+  const jwk = jwks.keys.find(key => key && key.kid === header.kid);
+  if (!jwk || jwk.kty !== 'RSA'
+      || (jwk.use != null && jwk.use !== 'sig')
+      || (jwk.alg != null && jwk.alg !== 'RS256')
+      || typeof jwk.n !== 'string' || typeof jwk.e !== 'string') {
+    fail('GitHub Actions OIDC JWT key ID is not present in the pinned issuer JWKS',
+      'R557_CURRENT_WORKFLOW_OIDC_INVALID');
+  }
+  let signatureValid = false;
+  try {
+    const publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    signatureValid = crypto.verify(
+      'RSA-SHA256',
+      Buffer.from(parts[0] + '.' + parts[1], 'utf8'),
+      publicKey,
+      Buffer.from(parts[2], 'base64url')
+    );
+  } catch (_error) {
+    signatureValid = false;
+  }
+  if (!signatureValid) {
+    fail('GitHub Actions OIDC JWT signature does not verify against the published issuer JWKS',
+      'R557_CURRENT_WORKFLOW_OIDC_SIGNATURE_INVALID');
+  }
+  if (claims.aud !== expectedAudience
+      && !(Array.isArray(claims.aud) && claims.aud.length === 1
+        && claims.aud[0] === expectedAudience)) {
+    fail('GitHub Actions OIDC JWT was issued for a different split audience',
+      'R557_CURRENT_WORKFLOW_OIDC_AUDIENCE_INVALID');
+  }
+  return claims;
+}
+
+function requireR557V4CurrentRunAuthorization(scope) {
+  const policy = R557_V4_CURRENT_RUN_POLICIES[scope];
+  if (!policy) {
+    fail('R557.4 final-test inventory remains disabled until #496 adds its dedicated protected-main workflow',
+      'R557_V4_FINAL_TEST_WORKFLOW_NOT_CONFIGURED');
+  }
+  const token = requestR557V4CurrentGitHubOidcToken(policy.audience);
+  const claims = verifyR557V4GitHubOidcToken(token, policy.audience);
+  const claimBinding = validateR557V4CurrentRunClaims(claims, scope, process.env);
+  return Object.freeze({
+    ...claimBinding,
+    tokenSha256: crypto.createHash('sha256').update(token, 'utf8').digest('hex')
+  });
+}
+
+function verifyR557V4CurrentRunAuthorization(scope) {
+  return requireR557V4CurrentRunAuthorization(scope);
+}
+
 function r557V4PolicyKey(policy) {
   return policy.id + '@' + policy.version + ':' + policy.configSha256;
 }
@@ -649,7 +941,8 @@ function verifyR557V4ArtifactAttestation(receiptPath, receipt, workflowPath, sou
   const subjectSha256 = crypto.createHash('sha256').update(raw).digest('hex');
   let verificationOutput;
   try {
-    verificationOutput = execFileSync('gh', [
+    const trustedGhPath = trustedRunnerExecutable('/usr/bin/gh', 'GitHub artifact attestation verifier');
+    verificationOutput = execFileSync(trustedGhPath, [
       'attestation', 'verify', resolvedPath,
       '--repo', 'AEG-1/veyra-model',
       '--signer-workflow', 'AEG-1/veyra-model/' + workflowPath,
@@ -1145,14 +1438,22 @@ function validateR557V4PreselectionAgainstTraining(training, lock, gate, shortli
             ? 'reason_code'
             : gateRow.reason !== actual.reason
               ? 'reason'
-              : !same(gateRow.blocker ?? null, actual.blocker)
-                ? 'blocker'
-                : (gateRow.rolloutCount ?? null) !== actual.rolloutCount
-                  ? 'rollout_count'
-                  : (gateRow.decisiveCount ?? null) !== actual.decisiveCount
-                    ? 'decisive_count'
-                    : (gateRow.rootClusterCount ?? null) !== actual.rootClusterCount
-                      ? 'root_cluster_count' : null;
+              : !Object.prototype.hasOwnProperty.call(gateRow, 'blocker')
+                ? 'blocker_presence'
+                : !same(gateRow.blocker, actual.blocker)
+                  ? 'blocker'
+                  : !Object.prototype.hasOwnProperty.call(gateRow, 'rolloutCount')
+                    ? 'rollout_count_presence'
+                    : gateRow.rolloutCount !== actual.rolloutCount
+                      ? 'rollout_count'
+                      : !Object.prototype.hasOwnProperty.call(gateRow, 'decisiveCount')
+                        ? 'decisive_count_presence'
+                        : gateRow.decisiveCount !== actual.decisiveCount
+                          ? 'decisive_count'
+                          : !Object.prototype.hasOwnProperty.call(gateRow, 'rootClusterCount')
+                            ? 'root_cluster_count_presence'
+                            : gateRow.rootClusterCount !== actual.rootClusterCount
+                              ? 'root_cluster_count' : null;
         if (blockedMismatch) {
           fail('R557.4 blocked/unrun gate disposition differs from the exact training receipt: '
             + blockedMismatch + ' (' + cellKey + ' / ' + policyKey + ')',
@@ -1279,6 +1580,10 @@ function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortli
     }
   }
 
+  // Receipt integrity is not current-run authority. Require the genuine
+  // model-selection workflow's short-lived OIDC token before root validation
+  // or any selection-inventory capability can be issued.
+  const currentRunAuthorization = requireR557V4CurrentRunAuthorization('model_selection');
   const trainingReceiptAttestationSha256 = verifyR557V4ArtifactAttestation(
     trainingReceiptPath, training,
     '.github/workflows/plan07-stage-d-training.yml', training.sourceCommit,
@@ -1303,7 +1608,8 @@ function authorizeR557V4ModelSelection(training, lock, preselectionGate, shortli
     seedManifestSha256: getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4),
     preselectionGateSha256: preselectionGate.gateSha256,
     rootClusterManifestSha256: source.rootClusterManifest.sha256,
-    trainingReceiptAttestationSha256
+    trainingReceiptAttestationSha256,
+    currentRunAuthorization
   }));
   return authorization;
 }
@@ -1318,7 +1624,10 @@ function getModelSelectionSeedInventory(
       'R557_MODEL_SELECTION_SEED_INVENTORY_VERSION_MISMATCH');
   }
   const proof = authorization && V4_MODEL_SELECTION_AUTHORIZATIONS.get(authorization);
-  if (!proof || proof.schema !== R557_V4_MODEL_SELECTION_AUTH_SCHEMA) {
+  if (!proof || proof.schema !== R557_V4_MODEL_SELECTION_AUTH_SCHEMA
+      || proof.currentRunAuthorization?.scope !== 'model_selection'
+      || proof.currentRunAuthorization.workflowPath
+        !== R557_V4_CURRENT_RUN_POLICIES.model_selection.workflowPath) {
     fail('R557.4 model-selection inventory requires a source-issued training/receipt authorization capability',
       'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
   }
@@ -1357,6 +1666,10 @@ function getModelSelectionSeedInventory(
       seedProtocol: pinned.seedProtocol,
       splitProtocol: pinned.splitProtocol,
       seedManifestSha256,
+      currentWorkflowAuthorizationSha256: proof.currentRunAuthorization.tokenSha256,
+      currentWorkflowRunId: proof.currentRunAuthorization.runId,
+      currentWorkflowRunAttempt: proof.currentRunAuthorization.runAttempt,
+      currentWorkflowSha: proof.currentRunAuthorization.workflowSha,
       preselectionGateSha256: proof.preselectionGateSha256,
       trainingReceiptSha256: proof.trainingReceiptSha256,
       trainingLockSha256: proof.trainingLockSha256,
@@ -1417,6 +1730,7 @@ function verifyR557V4Receipt(receipt, schema, label, code) {
 function authorizeR557V4Calibration(
   training, lock, trainingReceiptPath, selectionReceipt, selectionReceiptPath
 ) {
+  const currentRunAuthorization = requireR557V4CurrentRunAuthorization('calibration');
   const trainingInventory = getTrainingSeedInventory(ROOT_GENERATOR_VERSION_V4);
   validateR557V4TrainingLock(lock, trainingInventory);
   const trainingSource = validateR557V4TrainingReceiptIdentity(training, lock);
@@ -1451,18 +1765,24 @@ function authorizeR557V4Calibration(
     trainingLockSha256: lock.lockSha256,
     trainingLockIdentitySha256: lock.identitySha256,
     trainingRootClusterManifestSha256: trainingSource.rootClusterManifest.sha256,
+    selectionReceipt,
     selectionReceiptSha256: selectionReceipt.receiptSha256,
     selectionReceiptAttestationSha256,
-    selectionWorkflowCommit: selectionReceipt.selectionWorkflowCommit
+    selectionWorkflowCommit: selectionReceipt.selectionWorkflowCommit,
+    currentRunAuthorization
   }));
   return authorization;
 }
+
 
 function authorizeR557V4FinalTest(
   training, lock, trainingReceiptPath,
   selectionReceipt, selectionReceiptPath,
   calibrationReceipt, calibrationReceiptPath
 ) {
+  // The signed upstream receipt chain is necessary but not sufficient: this
+  // issuer also requires the dedicated final-test workflow's current-job OIDC.
+  const currentRunAuthorization = requireR557V4CurrentRunAuthorization('final_test');
   const trainingInventory = getTrainingSeedInventory(ROOT_GENERATOR_VERSION_V4);
   validateR557V4TrainingLock(lock, trainingInventory);
   const trainingSource = validateR557V4TrainingReceiptIdentity(training, lock);
@@ -1515,6 +1835,7 @@ function authorizeR557V4FinalTest(
     schema: 'veyra.plan07.stage_d.final_test_inventory_authorization.r557_v4.v1',
     seedManifestSha256: getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4),
     trainingReceiptSha256: training.receiptSha256,
+    trainingSourceCommit: training.sourceCommit,
     trainingReceiptAttestationSha256,
     trainingLockSha256: lock.lockSha256,
     trainingLockIdentitySha256: lock.identitySha256,
@@ -1525,8 +1846,9 @@ function authorizeR557V4FinalTest(
     selectionWorkflowCommit: selectionReceipt.selectionWorkflowCommit,
     calibrationReceiptSha256: calibrationReceipt.receiptSha256,
     calibrationReceiptAttestationSha256,
-    calibrationRootManifestSha256: calibrationReceipt.calibrationRootManifest.sha256,
-    calibrationWorkflowCommit
+    calibrationRootManifestSha256: sha(calibrationReceipt.calibrationRootManifest.rootClusterManifestSha256, 'R557.4 calibration root manifest digest'),
+    calibrationWorkflowCommit,
+    currentRunAuthorization
   }));
   return authorization;
 }
@@ -1869,18 +2191,28 @@ function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSI
     fail('the calibration-only inventory API is reserved for the R557.4 split protocol',
       'R557_CALIBRATION_SEED_INVENTORY_VERSION_MISMATCH');
   }
-  // Validate receipt structure before capability matching so malformed or
-  // resealed receipts retain their precise integrity error. This does not
-  // disclose inventory rows: the opaque attested capability is still required
-  // before the pinned partition is projected or issued.
-  validateR557V4SelectionReceipt(selectionReceipt);
+  // Check the source-issued capability and exact receipt object identity
+  // before inspecting any caller-supplied receipt fields. An unauthorized
+  // caller must not be able to use malformed receipt contents as a validity
+  // oracle. The identity is retained in the private WeakMap at issuance.
   const proof = authorization && V4_CALIBRATION_AUTHORIZATIONS.get(authorization);
   if (!proof || proof.schema !== 'veyra.plan07.stage_d.calibration_inventory_authorization.r557_v4.v1'
-      || proof.selectionReceiptSha256 !== selectionReceipt.receiptSha256
+      || proof.currentRunAuthorization?.scope !== 'calibration'
+      || proof.currentRunAuthorization.workflowPath
+        !== R557_V4_CURRENT_RUN_POLICIES.calibration.workflowPath
+      || proof.selectionReceipt !== selectionReceipt) {
+    fail('R557.4 calibration inventory requires a source-issued attested selection receipt capability',
+      'R557_CALIBRATION_AUTHORIZATION_REQUIRED');
+  }
+  // The authorized object may still have been mutated after capability
+  // issuance. Revalidate its digest and all source/partition bindings only
+  // after authorization and exact-object matching have succeeded.
+  validateR557V4SelectionReceipt(selectionReceipt);
+  if (proof.selectionReceiptSha256 !== selectionReceipt.receiptSha256
       || proof.trainingReceiptSha256 !== selectionReceipt.trainingReceiptSha256
       || proof.trainingLockSha256 !== selectionReceipt.trainingLockSha256
       || proof.trainingLockIdentitySha256 !== selectionReceipt.trainingLockIdentitySha256) {
-    fail('R557.4 calibration inventory requires a source-issued attested selection receipt capability',
+    fail('R557.4 calibration authorization no longer matches the verified selection receipt',
       'R557_CALIBRATION_AUTHORIZATION_REQUIRED');
   }
   const pinned = getPinnedSeedManifestState(version).manifest;
@@ -1917,12 +2249,84 @@ function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSI
       selectionPlanSha256: selectionReceipt.planSha256,
       selectionWorkflowCommit: selectionReceipt.selectionWorkflowCommit,
       selectionReceiptAttestationSha256: proof.selectionReceiptAttestationSha256,
+      currentWorkflowAuthorizationSha256: proof.currentRunAuthorization.tokenSha256,
+      currentWorkflowRunId: proof.currentRunAuthorization.runId,
+      currentWorkflowRunAttempt: proof.currentRunAuthorization.runAttempt,
+      currentWorkflowSha: proof.currentRunAuthorization.workflowSha,
       trainingReceiptSha256: selectionReceipt.trainingReceiptSha256
     }
   }, seeds);
 }
+function validateR557V4FinalTestAuthorizationBindings(
+  proof, calibrationReceipt, selectionReceipt,
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4
+) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  const policy = R557_V4_CURRENT_RUN_POLICIES.final_test;
+  const run = proof?.currentRunAuthorization;
+  if (!policy || version !== ROOT_GENERATOR_VERSION_V4
+      || !isR557V4Record(proof)
+      || proof.schema !== 'veyra.plan07.stage_d.final_test_inventory_authorization.r557_v4.v1'
+      || !isR557V4Record(run)
+      || run.scope !== 'final_test'
+      || run.audience !== policy.audience
+      || run.workflowPath !== policy.workflowPath
+      || run.workflowRef !== R557_V4_GITHUB_REPOSITORY + '/' + policy.workflowPath + '@refs/heads/main'
+      || !/^[a-f0-9]{40}$/i.test(run.workflowSha || '')
+      || !/^\d+$/.test(run.runId || '')
+      || !/^\d+$/.test(run.runAttempt || '')
+      || !policy.allowedEvents.includes(run.eventName)
+      || !/^[a-f0-9]{64}$/i.test(run.jtiSha256 || '')
+      || !/^[a-f0-9]{64}$/i.test(run.tokenSha256 || '')) {
+    fail('R557.4 final-test capability is not bound to the dedicated protected-main current workflow run',
+      'R557_FINAL_TEST_AUTHORIZATION_MISMATCH');
+  }
+
+  const expectedBindings = {
+    seedManifestSha256: getSeedManifestSha256(version),
+    trainingReceiptSha256: selectionReceipt?.trainingReceiptSha256,
+    trainingSourceCommit: selectionReceipt?.trainingSourceCommit,
+    trainingLockSha256: selectionReceipt?.trainingLockSha256,
+    trainingLockIdentitySha256: selectionReceipt?.trainingLockIdentitySha256,
+    selectionReceiptSha256: selectionReceipt?.receiptSha256,
+    selectionRootClusterManifestSha256: selectionReceipt?.rootClusterManifest?.sha256,
+    selectionWorkflowCommit: selectionReceipt?.selectionWorkflowCommit,
+    calibrationReceiptSha256: calibrationReceipt?.receiptSha256,
+    calibrationRootManifestSha256: calibrationReceipt?.calibrationRootManifest?.rootClusterManifestSha256,
+    calibrationWorkflowCommit: calibrationReceipt?.evaluatorIdentity?.calibrationWorkflowCommit
+  };
+  for (const [field, expected] of Object.entries(expectedBindings)) {
+    if (typeof expected !== 'string' || !expected || proof[field] !== expected) {
+      fail('R557.4 final-test authorization is not bound to the exact upstream receipt identity: ' + field,
+        'R557_FINAL_TEST_AUTHORIZATION_MISMATCH');
+    }
+  }
+  if (calibrationReceipt?.trainingReceiptSha256 !== proof.trainingReceiptSha256
+      || calibrationReceipt?.trainingLockSha256 !== proof.trainingLockSha256
+      || calibrationReceipt?.trainingLockIdentitySha256 !== proof.trainingLockIdentitySha256) {
+    fail('R557.4 calibration receipt and final-test authorization disagree on the training receipt/lock',
+      'R557_FINAL_TEST_AUTHORIZATION_MISMATCH');
+  }
+  for (const field of [
+    'trainingReceiptAttestationSha256',
+    'trainingRootClusterManifestSha256',
+    'selectionReceiptAttestationSha256',
+    'calibrationReceiptAttestationSha256'
+  ]) {
+    sha(proof[field], 'R557.4 final-test authorization.' + field);
+  }
+  if (!/^[a-f0-9]{40}$/i.test(proof.trainingSourceCommit || '')
+      || !/^[a-f0-9]{40}$/i.test(proof.selectionWorkflowCommit || '')
+      || !/^[a-f0-9]{40}$/i.test(proof.calibrationWorkflowCommit || '')) {
+    fail('R557.4 final-test authorization contains a malformed protected-main workflow commit',
+      'R557_FINAL_TEST_AUTHORIZATION_MISMATCH');
+  }
+  return true;
+}
+
 function getFinalTestSeedInventory(
-  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, calibrationReceipt, selectionReceipt, authorization
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4,
+  calibrationReceipt, selectionReceipt, authorization
 ) {
   const version = resolveRootGeneratorVersion(rootGeneratorVersion);
   if (version !== ROOT_GENERATOR_VERSION_V4) {
@@ -1931,19 +2335,14 @@ function getFinalTestSeedInventory(
   }
   const proof = authorization && V4_FINAL_TEST_AUTHORIZATIONS.get(authorization);
   if (!proof || proof.schema !== 'veyra.plan07.stage_d.final_test_inventory_authorization.r557_v4.v1') {
-    fail('R557.4 final-test inventory requires source-issued attestations for training, selection and calibration',
+    fail('R557.4 final-test inventory requires the source-issued three-receipt and current-run capability',
       'R557_FINAL_TEST_AUTHORIZATION_REQUIRED');
-  }
-  if (proof.seedManifestSha256 !== getSeedManifestSha256(version)
-      || proof.calibrationReceiptSha256 !== calibrationReceipt?.receiptSha256
-      || proof.selectionReceiptSha256 !== selectionReceipt?.receiptSha256) {
-    fail('R557.4 final-test authorization is bound to different upstream receipts or seed manifest',
-      'R557_FINAL_TEST_AUTHORIZATION_MISMATCH');
   }
   if (!isR557V4Record(calibrationReceipt) || !isR557V4Record(selectionReceipt)) {
     fail('completed R557.4 calibration and selection receipts are required before final-test inventory access',
       'R557_CALIBRATION_RECEIPT_REQUIRED');
   }
+
   validateR557V4CalibrationReceipt(calibrationReceipt, selectionReceipt);
   validateR557V4SelectionReceipt(selectionReceipt);
   if (calibrationReceipt.selectionReceiptSha256 !== selectionReceipt.receiptSha256
@@ -1963,6 +2362,10 @@ function getFinalTestSeedInventory(
     fail('R495 calibration roots do not bind the exact consumed R494 selection manifest',
       'R557_CALIBRATION_RECEIPT_INVALID');
   }
+  validateR557V4FinalTestAuthorizationBindings(
+    proof, calibrationReceipt, selectionReceipt, version
+  );
+
   const pinned = getPinnedSeedManifestState(version).manifest;
   const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
   if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
@@ -1996,15 +2399,26 @@ function getFinalTestSeedInventory(
       seedProtocol: pinned.seedProtocol,
       splitProtocol: pinned.splitProtocol,
       seedManifestSha256: getSeedManifestSha256(version),
-      calibrationReceiptSha256: calibrationReceipt.receiptSha256,
-      calibrationPlanSha256: calibrationReceipt.planSha256,
-      calibrationReceiptAttestationSha256: proof.calibrationReceiptAttestationSha256,
-      calibrationWorkflowCommit: proof.calibrationWorkflowCommit,
-      selectionReceiptSha256: calibrationReceipt.selectionReceiptSha256,
+      trainingReceiptSha256: proof.trainingReceiptSha256,
+      trainingSourceCommit: proof.trainingSourceCommit,
+      trainingReceiptAttestationSha256: proof.trainingReceiptAttestationSha256,
+      trainingLockSha256: proof.trainingLockSha256,
+      trainingLockIdentitySha256: proof.trainingLockIdentitySha256,
+      trainingRootClusterManifestSha256: proof.trainingRootClusterManifestSha256,
+      selectionReceiptSha256: proof.selectionReceiptSha256,
       selectionReceiptAttestationSha256: proof.selectionReceiptAttestationSha256,
+      selectionRootClusterManifestSha256: proof.selectionRootClusterManifestSha256,
       selectionWorkflowCommit: proof.selectionWorkflowCommit,
-      trainingReceiptSha256: calibrationReceipt.trainingReceiptSha256,
-      trainingReceiptAttestationSha256: proof.trainingReceiptAttestationSha256
+      calibrationReceiptSha256: proof.calibrationReceiptSha256,
+      calibrationReceiptAttestationSha256: proof.calibrationReceiptAttestationSha256,
+      calibrationRootManifestSha256: proof.calibrationRootManifestSha256,
+      calibrationWorkflowCommit: proof.calibrationWorkflowCommit,
+      currentWorkflowAuthorizationSha256: proof.currentRunAuthorization.tokenSha256,
+      currentWorkflowJtiSha256: proof.currentRunAuthorization.jtiSha256,
+      currentWorkflowRunId: proof.currentRunAuthorization.runId,
+      currentWorkflowRunAttempt: proof.currentRunAuthorization.runAttempt,
+      currentWorkflowRef: proof.currentRunAuthorization.workflowRef,
+      currentWorkflowSha: proof.currentRunAuthorization.workflowSha
     }
   }, seeds);
 }
@@ -2426,8 +2840,10 @@ module.exports=Object.freeze({
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
   getTrainingSeedInventory,getModelSelectionSeedInventory,authorizeR557V4ModelSelection,
-  authorizeR557V4Calibration,validateR557V4SelectionReceipt,getCalibrationSeedInventory,
-  authorizeR557V4FinalTest,getFinalTestSeedInventory,
+  validateR557V4CurrentRunClaims,verifyR557V4CurrentRunAuthorization,
+  authorizeR557V4Calibration,authorizeR557V4FinalTest,
+  validateR557V4FinalTestAuthorizationBindings,
+  validateR557V4SelectionReceipt,getCalibrationSeedInventory,getFinalTestSeedInventory,
   R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   createDeterministicNoLuckBranchesR557,
