@@ -185,6 +185,7 @@ async function main() {
   const poisonedActor = makeCombatant('poisoned-heal-actor', 'ally', { className: 'Cleric' });
   const poisonedTarget = makeCombatant('poisoned-heal-target', 'ally', { hp: 200, className: 'Paladin' });
   poisonedTarget.poisonTurns = 1;
+  poisonedTarget.poisoned = true;
   const poisonedAction = baseAction({
     actorId: poisonedActor.id, targetId: poisonedTarget.id, name: 'Heal', kind: 'heal', cost: 5
   });
@@ -798,6 +799,7 @@ async function main() {
 
   const missingPoisonStatus = makeCombatant('missing-poison-status', 'ally', { className: 'Paladin' });
   delete missingPoisonStatus.poisonTurns;
+  delete missingPoisonStatus.poisoned;
   assert.throws(
     () => api.effects.applyBlessedRecoveryCleanseOutcome(poisonCleanseOwner, missingPoisonStatus, 'Poison'),
     error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
@@ -954,12 +956,14 @@ async function main() {
   // already-applied amount and must not multiply it a second time.
   const genericTarget = makeCombatant('generic-heal-target', 'ally', { hp: 200 });
   genericTarget.poisonTurns = 1;
+  genericTarget.poisoned = true;
   genericTarget.miracleThreadHealCut = 1;
   const genericHeal = api.effects.applyHeal(genericTarget, 100, { source: 'synthetic-generic-heal' });
   assert.equal(genericHeal.input, 100);
   assert.equal(genericHeal.healed, 25);
   const loggedTarget = makeCombatant('logged-heal-target', 'ally', { hp: 200 });
   loggedTarget.poisonTurns = 1;
+  loggedTarget.poisoned = true;
   const loggedHeal = api.effects.applyLoggedHeal(loggedTarget, {
     healed: 40,
     source: 'synthetic-applied-heal'
@@ -973,6 +977,7 @@ async function main() {
   // applied and must not be reduced a second time.
   const loggedRawInputTarget = makeCombatant('logged-heal-raw-input', 'ally', { hp: 200 });
   loggedRawInputTarget.poisonTurns = 1;
+  loggedRawInputTarget.poisoned = true;
   loggedRawInputTarget.miracleThreadHealCut = 1;
   const loggedRawInput = api.effects.applyLoggedHeal(loggedRawInputTarget, {
     input: 40,
@@ -990,6 +995,7 @@ async function main() {
     maxHP: 1000
   });
   cappedLoggedRawInputTarget.poisonTurns = 1;
+  cappedLoggedRawInputTarget.poisoned = true;
   cappedLoggedRawInputTarget.miracleThreadHealCut = 1;
   const cappedLoggedRawInput = api.effects.applyLoggedHeal(cappedLoggedRawInputTarget, {
     input: 40,
@@ -1123,6 +1129,7 @@ async function main() {
       hp: 200
     });
     target.poisonTurns = 1;
+    target.poisoned = true;
     target.miracleThreadHealCut = 1;
     const before = structuredClone(target);
     assert.throws(

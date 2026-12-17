@@ -14,28 +14,39 @@ const secretValues = [
   'CANARY_SECRET_BUILD_EQUIPMENT_2b08'
 ];
 
-const roster = [
-  {
-    id: actorId, side: 'ally', position: 1, class: 'Paladin', role: 'tank',
-    alive: true, hp: 100, maxHP: 100, shield: 10, tokens: 100, tokensMax: 100,
-    resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0,
-    chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
-    attackCore: 17, attackEquipment: 0, petAttackContribution: 0,
-    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
-    username: secretValues[0], futureModelInput: secretValues[1],
-    staticEquipmentBuild: secretValues[5], accountProfile: { secret: secretValues[0] }
-  },
-  {
-    id: opponentId, side: 'enemy', position: 1, class: 'Paladin', role: 'tank',
-    alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100,
-    resource: 100, resourceMax: 100, damageDealt: 0, stunTurns: 0,
-    chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
-    attackCore: 9999, attackEquipment: 0, petAttackContribution: 0,
-    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
-    username: secretValues[0], futureModelInput: secretValues[1],
-    hiddenSkillInventory: [secretValues[5]], privateProfile: { secret: secretValues[0] }
-  }
-];
+const actor = api.effects.makeCombatant({
+  id: actorId, side: 'ally', class: 'Paladin', maxHP: 100, hp: 100, shield: 10,
+  tokens: 100, tokensMax: 100, resource: 100, resourceMax: 100, poisoned: true,
+  chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+  attackCore: 17, attackEquipment: 0, petAttackContribution: 0,
+  defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+});
+// The Engine-owned constructor normally initializes a numeric duration;
+// remove it so this canary explicitly exercises legacy boolean-only state.
+delete actor.poisonTurns;
+actor.position = 1;
+actor.role = 'tank';
+actor.damageDealt = 0;
+actor.username = secretValues[0];
+actor.futureModelInput = secretValues[1];
+actor.staticEquipmentBuild = secretValues[5];
+actor.accountProfile = { secret: secretValues[0] };
+
+const opponent = api.effects.makeCombatant({
+  id: opponentId, side: 'enemy', class: 'Paladin', maxHP: 100, hp: 100,
+  tokens: 100, tokensMax: 100, resource: 100, resourceMax: 100,
+  chaosMarks: 0, burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+  attackCore: 9999, attackEquipment: 0, petAttackContribution: 0,
+  defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+});
+opponent.position = 1;
+opponent.role = 'tank';
+opponent.damageDealt = 0;
+opponent.username = secretValues[0];
+opponent.futureModelInput = secretValues[1];
+opponent.hiddenSkillInventory = [secretValues[5]];
+opponent.privateProfile = { secret: secretValues[0] };
+const roster = [actor, opponent];
 
 const schedulerState = {
   schema: 'veyra.turn-cycle.v1', order: [actorId, opponentId], currentIndex: 0,

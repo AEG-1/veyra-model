@@ -2153,6 +2153,15 @@ assert.equal(baseline.initialState[0].side, 'ally',
       'each explicit recipient completion must satisfy the maintained Engine scenario contract');
   }
 
+  // The scenario schema carries the same paired own-data Poison projection
+  // emitted by makeCombatant(); accepting the new field must not admit a
+  // counter/legacy-boolean mismatch.
+  const inconsistentPoisonWorld = structuredClone(modeledWorlds[0]);
+  inconsistentPoisonWorld.initialState[0].poisoned =
+    !inconsistentPoisonWorld.initialState[0].poisoned;
+  assert.throws(() => runner.validateScenario(inconsistentPoisonWorld, 0),
+    /inconsistent poisonTurns\/poisoned state/);
+
   const scenarioBindings = {};
   for (const world of modeledWorlds) {
     const identity = {
@@ -3262,24 +3271,40 @@ assert.equal(baseline.initialState[0].side, 'ally',
             assumption: 'Synthetic comparison where the target has an explicit zero Poison-turn counter.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
-            patches: [{
-              unitId: target.id,
-              path: ['poisonTurns'],
-              op: 'set',
-              value: 0
-            }]
+            patches: [
+              {
+                unitId: target.id,
+                path: ['poisonTurns'],
+                op: 'set',
+                value: 0
+              },
+              {
+                unitId: target.id,
+                path: ['poisoned'],
+                op: 'set',
+                value: false
+              }
+            ]
           },
           {
             id: 'recipient-explicitly-poisoned',
             assumption: 'Synthetic comparison where the target has one active Poison turn.',
             evidenceClass: 'simulator_assumption',
             confidenceBand: 'unrated',
-            patches: [{
-              unitId: target.id,
-              path: ['poisonTurns'],
-              op: 'set',
-              value: 1
-            }]
+            patches: [
+              {
+                unitId: target.id,
+                path: ['poisonTurns'],
+                op: 'set',
+                value: 1
+              },
+              {
+                unitId: target.id,
+                path: ['poisoned'],
+                op: 'set',
+                value: true
+              }
+            ]
           }
         ]
       }
@@ -3495,7 +3520,9 @@ assert.equal(baseline.initialState[0].side, 'ally',
     'hypothesis worlds use the separate Engine-mechanics scorer');
   assert.equal(configured.hypothesisScoreBasis, 'deterministic_engine_state_utility_reference');
   const liveBaselineState = structuredClone(baselineState);
-  delete liveBaselineState.find(unit => unit.id === targetId).poisonTurns;
+  const liveTarget = liveBaselineState.find(unit => unit.id === targetId);
+  delete liveTarget.poisonTurns;
+  delete liveTarget.poisoned;
   const liveSet = LiveHypothesisDecision.buildLiveHypothesisSet({
     matchId: 7001,
     turnNo: 4,
@@ -3512,14 +3539,8 @@ assert.equal(baseline.initialState[0].side, 'ally',
       evidenceRefs: ['live-response:7001:log:41'],
       options: [
         {
-          id: 'source-baseline',
-          assumption: 'Preserve the explicit current baseline Poison counter.',
-          evidenceClass: 'observed_context',
-          patches: []
-        },
-        {
-          id: 'expired',
-          assumption: 'Simulator alternative: the Poison clock has expired.',
+          id: 'inactive',
+          assumption: 'Simulator alternative: the target has no active Poison owner turn.',
           evidenceClass: 'simulator_assumption',
           patches: [{ unitId: targetId, path: ['poisonTurns'], op: 'set', value: 0 }]
         },
@@ -3538,6 +3559,11 @@ assert.equal(baseline.initialState[0].side, 'ally',
     actorId,
     legalActions,
     scoreScenario: ({ initialState, legalActions: worldActions }) => {
+      const targetState = initialState.find(unit => unit.id === targetId);
+      assert.equal(Object.prototype.hasOwnProperty.call(targetState, 'poisonTurns'), true);
+      assert.equal(Object.prototype.hasOwnProperty.call(targetState, 'poisoned'), true);
+      assert.equal(targetState.poisoned, targetState.poisonTurns > 0,
+        'each Poison hypothesis world must materialize a consistent counter/legacy-flag pair');
       const scored = policyRuntime.chooseMechanicsMove({
         state: { combatants: initialState },
         actorId,
@@ -3552,9 +3578,9 @@ assert.equal(baseline.initialState[0].side, 'ally',
       return scored;
     }
   });
-  assert.deepEqual(worldOrders, ['slash', 'slash', 'venom-rend'],
-    'the actual deterministic Engine chooser must run for each whole world and change its candidate order under Poison');
-  assert.equal(liveRanking.worldCount, 3);
+  assert.deepEqual(worldOrders, ['slash', 'venom-rend'],
+    'the actual deterministic Engine chooser must run for each complete inactive/active Poison world');
+  assert.equal(liveRanking.worldCount, 2);
   assert.equal(liveRanking.candidateSetUnchangedAcrossWorlds, true);
   assert.equal(liveRanking.probabilitiesAssigned, false);
   assert.equal(liveRanking.liveSubmissionAuthorized, false);

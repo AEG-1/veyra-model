@@ -478,6 +478,51 @@ async function main() {
     unit.resourceMax = 100;
     return unit;
   }
+  // Engine preview cloning must carry both halves of the private Aegis
+  // ownership contract: the detached participant and its exact ledger. A
+  // caller-replaced ledger must remain untrusted after the same clone.
+  {
+    const recipient = api.effects.makeCombatant({
+      id: 'preview-aegis-recipient', side: 'ally', maxHP: 100, hp: 100
+    });
+    const protector = api.effects.makeCombatant({
+      id: 'preview-aegis-protector', side: 'ally', maxHP: 100, hp: 100
+    });
+    api.effects.applyAegisProtection(recipient, protector);
+    const sourceLedger = recipient.aegisProtections;
+    const previewRoster = api.effects.cloneCombatantsPreservingExistingOwnership([
+      recipient, protector
+    ]);
+    assert.notEqual(previewRoster, null);
+    assert.notEqual(previewRoster[0], recipient);
+    assert.notEqual(previewRoster[0].aegisProtections, sourceLedger);
+    const expiry = api.effects.advanceAegisProtectionAction(
+      previewRoster, protector.id
+    );
+    assert.equal(expiry.length, 1);
+    assert.equal(previewRoster[0].aegisProtections.length, 0);
+    assert.equal(recipient.aegisProtections[0].actionsRemaining, 1,
+      'preview expiry must not mutate the source combatant or its ledger');
+
+    const replacedRecipient = api.effects.makeCombatant({
+      id: 'preview-aegis-replaced-recipient', side: 'ally', maxHP: 100, hp: 100
+    });
+    const replacementProtector = api.effects.makeCombatant({
+      id: 'preview-aegis-replacement-protector', side: 'ally', maxHP: 100, hp: 100
+    });
+    api.effects.applyAegisProtection(replacedRecipient, replacementProtector);
+    replacedRecipient.aegisProtections = [];
+    const untrustedPreview = api.effects.cloneCombatantsPreservingExistingOwnership([
+      replacedRecipient, replacementProtector
+    ]);
+    assert.throws(
+      () => api.effects.advanceAegisProtectionAction(
+        untrustedPreview, replacementProtector.id
+      ),
+      error => error.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED'
+    );
+  }
+
   function resolveModifierAttack(modifiers, includeModifiers = true) {
     const attacker = modifierFighter('modifier-contract-attacker', 'ally');
     const defender = modifierFighter('modifier-contract-defender', 'enemy');

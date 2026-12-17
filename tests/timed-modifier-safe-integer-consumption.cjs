@@ -285,6 +285,7 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   const target = fighter('timed-malformed-parent-' + typeof malformedEffects, 'ally');
   target.effects = malformedEffects;
   target.poisonTurns = 2;
+  target.poisoned = true;
   target.burnTurns = 2;
   target.burnDamagePenaltyActive = true;
   target.burnActionPending = true;
