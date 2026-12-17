@@ -38,12 +38,9 @@ const NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnProperty
 const NATIVE_SNAPSHOT_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const NATIVE_SNAPSHOT_OBJECT_CREATE = Object.create;
-const NATIVE_SNAPSHOT_OBJECT_FREEZE = Object.freeze;
-// Detached records must not inherit from the caller-mutable global Object.prototype.
-// This frozen null-parent prototype retains own-data record semantics while
-// remaining inert after later row Proxy traps have run.
-const NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE =
-  NATIVE_SNAPSHOT_OBJECT_FREEZE(NATIVE_SNAPSHOT_OBJECT_CREATE(null));
+// Direct null-prototype records are inert against later Object.prototype
+// mutation and are accepted by the maintained terminal-state own-data reader.
+const NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE = null;
 const NATIVE_SNAPSHOT_OBJECT_PROTOTYPE = Object.prototype;
 const NATIVE_SNAPSHOT_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const NATIVE_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
@@ -2344,13 +2341,12 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       if (!output || typeof output !== 'object' || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.afterState)) {
         throw new TypeError(`native resolver for ${action.skill.name} must return { afterState, uncertainty, mutations }`);
       }
-      // Canonicalize resolver output through own descriptors before comparison
-      // or Engine reads. This gives in-place and structuredClone-returning
-      // resolvers the same inert private record prototype, without changing
-      // prototype-sensitive deep equality or leaving inherited getters reachable.
-      const resolverAfterState = snapshotNativeActionValue(output.afterState, 'resolverAfterState');
-      validateResolverMutation(resolverBefore, resolverAfterState, output, action, token);
-      output.afterState = resolverAfterState;
+      // Canonicalize a comparison-only copy through own descriptors. Do not
+      // replace the resolver's actual output: Engine-owned Aegis participants
+      // and any private state brands remain attached to the returned graph.
+      const resolverAfterStateForComparison =
+        snapshotNativeActionValue(output.afterState, 'resolverAfterStateForComparison');
+      validateResolverMutation(resolverBefore, resolverAfterStateForComparison, output, action, token);
       // Match the attack resolver's source-action clock at the post-action
       // boundary. Restrict it to pre-existing rows so an effect granted by
       // this non-attack action is not consumed by its own casting action.

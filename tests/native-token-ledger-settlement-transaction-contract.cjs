@@ -1953,6 +1953,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the token settlement must commit on the detached roster');
   assert.equal(result.afterState[0].resource, 5,
     'the explicit Advanced Resource gain must commit on the detached roster');
+  assert.equal(Object.getPrototypeOf(result.afterState[0]), null,
+    'the maintained Engine terminal-state consumer must receive a supported null-prototype combatant');
   assert.equal(result.afterState[1].tokens, 20);
   assert.equal(result.afterState[1].resource, 0);
   assert.deepEqual(roster, before,
