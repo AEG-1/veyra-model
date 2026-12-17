@@ -158,9 +158,10 @@ function projectedOpponent(input) {
   const input = build([makeRoster()[0], target]);
   assert.deepEqual(getterCalls, Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0])));
   const opponent = projectedOpponent(input);
-  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false);
-  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false);
-  assert.equal(Object.hasOwn(opponent.public, 'tauntTurnsRemaining'), false);
+  for (const field of MECHANIC_FIELDS) {
+    assert.equal(Object.hasOwn(opponent.public, field), false,
+      'an accessor-backed mechanic field must not become a public observation: ' + field);
+  }
 }
 
 // Inherited accessors and inherited data values remain unknown. The prototype
@@ -169,17 +170,28 @@ function projectedOpponent(input) {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
     sourceFieldStates: {
-      stunTurns: 'inherited', burnTurns: 'inherited', tauntTurnsRemaining: 'inherited'
+      chaosMarks: 'inherited',
+      stunTurns: 'inherited',
+      burnTurns: 'inherited',
+      burnDamagePenaltyActive: 'inherited',
+      burnActionPending: 'inherited',
+      tauntTurnsRemaining: 'inherited'
     }
   });
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(target));
   Object.defineProperties(prototype, {
+    chaosMarks: { configurable: true, enumerable: true, value: 4 },
     stunTurns: {
       configurable: true, enumerable: true,
       get() { getterCalls += 1; return 3; }
     },
     burnTurns: { configurable: true, enumerable: true, value: 2 },
+    burnDamagePenaltyActive: {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return true; }
+    },
+    burnActionPending: { configurable: true, enumerable: true, value: true },
     tauntTurnsRemaining: {
       configurable: true, enumerable: true,
       get() { getterCalls += 1; return 1; }
@@ -189,9 +201,10 @@ function projectedOpponent(input) {
   const input = build([makeRoster()[0], target]);
   assert.equal(getterCalls, 0);
   const opponent = projectedOpponent(input);
-  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false);
-  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false);
-  assert.equal(Object.hasOwn(opponent.public, 'tauntTurnsRemaining'), false);
+  for (const field of MECHANIC_FIELDS) {
+    assert.equal(Object.hasOwn(opponent.public, field), false,
+      'an inherited mechanic field must not become a public observation: ' + field);
+  }
 }
 
 // Exact own-data zero/false and the valid Burn final-action latch survive.
@@ -216,8 +229,14 @@ function projectedOpponent(input) {
   });
   const input = build([makeRoster()[0], target]);
   const opponent = projectedOpponent(input);
+  assert.equal(opponent.public.chaosMarks, 0,
+    'observed zero Chaos Marks must reach the actor-observable selector');
   assert.equal(opponent.public.stunTurns, 0);
   assert.equal(opponent.public.burnTurns, 0);
+  assert.equal(opponent.public.burnDamagePenaltyActive, false,
+    'observed false Burn penalty must remain distinct from unavailable state');
+  assert.equal(opponent.public.burnActionPending, true,
+    'the observed final-action Burn latch must reach the actor-observable selector');
   assert.equal(opponent.public.tauntTurnsRemaining, 1,
     'the valid observed Taunt clock must reach the actor-observable selector');
 }
@@ -226,22 +245,27 @@ function projectedOpponent(input) {
 {
   const malformed = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    chaosMarks: '0',
     stunTurns: '3',
     burnTurns: 1,
+    burnDamagePenaltyActive: 0,
+    burnActionPending: 'pending',
     tauntTurnsRemaining: 3,
     sourceFieldStates: {
+      chaosMarks: 'nonempty_string',
       stunTurns: 'nonempty_string',
-      burnTurns: 'number_zero'
+      burnTurns: 'number_zero',
+      burnDamagePenaltyActive: 'malformed_type',
+      burnActionPending: 'nonempty_string',
+      tauntTurnsRemaining: 'number_out_of_range'
     }
   });
   const input = build([makeRoster()[0], malformed]);
   const opponent = projectedOpponent(input);
-  assert.equal(Object.hasOwn(opponent.public, 'stunTurns'), false,
-    'a string clock cannot become a numeric status feature');
-  assert.equal(Object.hasOwn(opponent.public, 'burnTurns'), false,
-    'a mismatched source-state tag cannot authorize the copied value');
-  assert.equal(Object.hasOwn(opponent.public, 'tauntTurnsRemaining'), false,
-    'an out-of-range Taunt clock cannot become an actor-observable target preference');
+  for (const field of MECHANIC_FIELDS) {
+    assert.equal(Object.hasOwn(opponent.public, field), false,
+      'malformed or mismatched mechanic state must remain unknown: ' + field);
+  }
 }
 
 // A getter inside the own-data sourceFieldStates map is untrusted too.
