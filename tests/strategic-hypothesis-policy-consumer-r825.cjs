@@ -276,6 +276,55 @@ function materialScore(units, weights = {}) {
     && error.field === 'alive' && error.reason === 'accessor');
   assert.equal(aliveGetterCalls, 0);
 
+  const inheritedAlive = materialUnit('material-ally', 'ally');
+  delete inheritedAlive.alive;
+  let inheritedAliveGetterCalls = 0;
+  const inheritedAlivePrototype = {
+    get alive() {
+      inheritedAliveGetterCalls += 1;
+      return true;
+    }
+  };
+  Object.setPrototypeOf(inheritedAlive, inheritedAlivePrototype);
+  assert.throws(() => materialScore([
+    inheritedAlive, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_ALIVE_STATE_INVALID'
+    && error.field === 'alive' && error.reason === 'missing_own_data');
+  assert.equal(inheritedAliveGetterCalls, 0,
+    'inherited alive accessors are not read as a weighted material input');
+
+  let maxHpGetterCalls = 0;
+  const accessorMaxHp = materialUnit('material-ally', 'ally');
+  Object.defineProperty(accessorMaxHp, 'maxHP', {
+    enumerable: true,
+    get() { maxHpGetterCalls += 1; return 100; }
+  });
+  assert.throws(() => materialScore([
+    accessorMaxHp, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+    && error.field === 'maxHP' && error.reason === 'accessor');
+  assert.equal(maxHpGetterCalls, 0);
+
+  let descriptorTrapGetCalls = 0;
+  const throwingDescriptorProxy = new Proxy(materialUnit('material-ally', 'ally'), {
+    get(target, field, receiver) {
+      if (field === 'maxHP') descriptorTrapGetCalls += 1;
+      return Reflect.get(target, field, receiver);
+    },
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'maxHP') throw new Error('maxHP descriptor trap must fail closed');
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => materialScore([
+    throwingDescriptorProxy, materialUnit('material-enemy', 'enemy')
+  ]), error => error.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && error.materialInputCode === 'STRATEGY_MATERIAL_MAX_HP_STATE_INVALID'
+    && error.field === 'maxHP' && error.reason === 'reflection_failure');
+  assert.equal(descriptorTrapGetCalls, 0);
+
   let hpGetterCalls = 0;
   const descriptorHp = materialUnit('material-ally', 'ally', { hp: 50 });
   const snapshotProxy = new Proxy(descriptorHp, {
@@ -315,6 +364,34 @@ function materialScore(units, weights = {}) {
     && row.code === 'STRATEGY_MECHANIC_STATE_INVALID'
     && row.reason === 'missing_own_data'), true);
   assert.equal(missingHpDecision.rankedActions[0].rankingEligible, false);
+
+  let policyEntryHpGetterCalls = 0;
+  const accessorHpDecisionUnit = materialUnit('material-actor', 'ally');
+  Object.defineProperty(accessorHpDecisionUnit, 'hp', {
+    enumerable: true,
+    get() { policyEntryHpGetterCalls += 1; return 100; }
+  });
+  const accessorHpDecision = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: [
+      accessorHpDecisionUnit,
+      materialUnit('material-opponent', 'enemy')
+    ] },
+    actorId: 'material-actor',
+    legalActions: [{
+      actionId: 'material-slash-accessor-hp',
+      actorId: 'material-actor',
+      targetId: 'material-opponent',
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }]
+  });
+  assert.equal(accessorHpDecision.selectionStatus, 'abstain_incomplete_mechanic_state');
+  assert.equal(accessorHpDecision.chosenAction, null);
+  assert.equal(accessorHpDecision.selectionBlockers.some(row => row.field === 'hp'
+    && row.code === 'STRATEGY_MECHANIC_STATE_INVALID'
+    && row.reason === 'accessor'), true);
+  assert.equal(policyEntryHpGetterCalls, 0,
+    'policy entry must not read actor HP before the descriptor-backed material-state check');
 
   let poisonGetterCalls = 0;
   const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
