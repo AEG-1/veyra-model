@@ -1524,10 +1524,11 @@ function scoreLiveCandidatesAcrossHypotheses({
       providerResult = snapshotLiveCandidateProviderResult(suppliedProviderResult);
       worldSetComplete = providerResult.complete;
     }
-    const worldActions = providerResult.legalActions;
+    const worldActions = candidateSetProvider
+      ? providerResult.legalActions : providerResult;
     const metadataDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
       worldActions, '_nativeDecisionMetadata');
-    const worldMetadata = providerResult.metadata
+    const worldMetadata = (candidateSetProvider ? providerResult.metadata : null)
       || (metadataDescriptor
         && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, metadataDescriptor, ['value'])
         ? metadataDescriptor.value : null);
