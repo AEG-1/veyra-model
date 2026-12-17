@@ -483,6 +483,50 @@ const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPol
   rolloutContextProvider
 });
 
+// The conditional scorer may treat a mechanics world with no Native candidates
+// as an explicit absence only when the producer-issued hidden metadata sidecar
+// survives the R824 snapshot and R173 root preflight. The other mechanics world
+// still returns its normal candidate set, so this exercises a real world-wise
+// candidate union rather than an all-empty shortcut.
+const nativeEmptyWorldResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    emptyRootCandidateWorldIndex: 0
+  })
+});
+assert.equal(nativeEmptyWorldResult.ranking.candidateSetCoverage.complete, true,
+  'a producer-bound Native empty-set disposition completes candidate coverage for the absent mechanics world');
+assert.deepEqual(
+  nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount),
+  [0, nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds[1].candidateCount],
+  'the first mechanics world must retain its explicit zero-candidate disposition while the second keeps its candidates'
+);
+assert.ok(nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds[1].candidateCount > 0);
+const nativeEmptyWorldCandidate = nativeEmptyWorldResult.ranking.rankedCandidates.find(row =>
+  row.executionKey === LiveHypothesis.candidateExecutionIdentity(baselineLegalActions[0]));
+assert.ok(nativeEmptyWorldCandidate);
+assert.equal(nativeEmptyWorldCandidate.availabilityByWorld[0].nativeEmptySetDisposition.status,
+  'explicit_complete_native_empty_set',
+  'R824 must forward the issuer decision binding and exact Native skill disposition report to LiveHypothesis');
+assert.equal(nativeEmptyWorldResult.ranking.probabilitiesAssigned, false);
+assert.equal(nativeEmptyWorldResult.ranking.liveSubmissionAuthorized, false);
+
+// An empty array or caller-injected lookalike metadata is not an empty-set
+// receipt. The root preflight's opt-in must fail closed when the hidden Native
+// array sidecar is missing.
+assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    emptyRootCandidateWorldIndex: 0,
+    omitNativeEmptyMetadata: true
+  })
+}), error => error?.code === 'COUNTERFACTUAL_LEGAL_ACTION_SET_INCOMPLETE',
+'an empty Native candidate array without the issuer sidecar must remain incomplete');
+
 function semanticContinuationReceipt(receipt) {
   if (receipt == null) return null;
   return {
