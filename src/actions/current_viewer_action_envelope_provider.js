@@ -14,6 +14,14 @@ function sortedUniqueActionEnvelopeValues(values) {
   return result;
 }
 
+function appendActionEnvelopeValues(target, values) {
+  for (let index = 0; index < values.length; index += 1) {
+    target[target.length] = values[index];
+  }
+  return target;
+}
+
+
 /**
  * Canonical current-viewer action-envelope rules.
  *
@@ -152,7 +160,7 @@ function createReviveOnlyActionEnvelopeProvider() {
       inputs.push('canonicalReviveTokenCostReference');
     }
     if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('ReviveTokenGainRule');
-    inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+    appendActionEnvelopeValues(inputs, Shared.exactNumericTokenLedgerSourceIssues(actor, context));
     if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
         || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) {
@@ -284,7 +292,7 @@ function createSupportActionEnvelopeProvider() {
       inputs.push('canonicalSanctifiedBreachTokenCostReference');
     }
     if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('SanctifiedBreachTokenGainRule');
-    inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+    appendActionEnvelopeValues(inputs, Shared.exactNumericTokenLedgerSourceIssues(actor, context));
     if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
     if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
         || (actor && Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
@@ -403,7 +411,7 @@ function exactActorLedger(actor, context = {}) {
   if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
   if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
       || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
-  inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+  appendActionEnvelopeValues(inputs, Shared.exactNumericTokenLedgerSourceIssues(actor, context));
   return inputs;
 }
 
@@ -675,7 +683,7 @@ function buildAttackEnvelope(args, binding, canonical) {
   const skillRow = skillBook().skills?.[skill.name] || null;
   if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('unintegratedSkillTokenGainRule');
 
-  if (UNKNOWN_ATTACK_OUTCOMES[skill.name]) inputs.push(...UNKNOWN_ATTACK_OUTCOMES[skill.name]);
+  if (UNKNOWN_ATTACK_OUTCOMES[skill.name]) appendActionEnvelopeValues(inputs, UNKNOWN_ATTACK_OUTCOMES[skill.name]);
   let riderOutcomes;
   if (skill.name === 'Spellbreaker Cut') {
     const outcome = targetSpec?.targetMetadata?.spellbreakerCut;
@@ -719,7 +727,7 @@ function buildAttackEnvelope(args, binding, canonical) {
   // exclusions that are absent from the game rule table.
 
   const resource = resolveAttackResourceTransition(args, canonical);
-  if (resource.unresolved) inputs.push(...resource.unresolved);
+  if (resource.unresolved) appendActionEnvelopeValues(inputs, resource.unresolved);
 
   if (skill.name === 'Radiant Guard') {
     // The 30% reduction is a fixed skill rule attributed to the acting Paladin.
