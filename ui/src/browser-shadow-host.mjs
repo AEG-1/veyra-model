@@ -53,6 +53,13 @@ const HOST_LOCATION = globalThis.location;
 const HOST_ABORT_CONTROLLER = globalThis.AbortController;
 const HOST_SET_TIMEOUT = globalThis.setTimeout;
 const HOST_CLEAR_TIMEOUT = globalThis.clearTimeout;
+const HOST_DOM_EXCEPTION = globalThis.DOMException;
+const HOST_DOM_EXCEPTION_NAME_GETTER = (() => {
+  const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+    HOST_DOM_EXCEPTION?.prototype, 'name'
+  );
+  return descriptor && typeof descriptor.get === 'function' ? descriptor.get : null;
+})();
 const HOST_PERFORMANCE = globalThis.performance;
 const HOST_PERFORMANCE_NOW = HOST_PERFORMANCE?.now;
 const HOST_URL_SEARCH_PARAMS_GET_ALL = HOST_URL_SEARCH_PARAMS?.prototype?.getAll;
@@ -258,11 +265,25 @@ function safeThrownErrorName(error) {
   if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
   try {
     const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'name');
-    return descriptor && hostHasOwn(descriptor, 'value') && typeof descriptor.value === 'string'
-      ? descriptor.value : undefined;
+    if (descriptor && hostHasOwn(descriptor, 'value') && typeof descriptor.value === 'string') {
+      return descriptor.value;
+    }
   } catch (_reflectionError) {
     return undefined;
   }
+  // Fetch AbortError is commonly a DOMException whose name is a trusted
+  // platform accessor rather than an own data field. Invoke only the getter
+  // captured from this realm's built-in DOMException prototype; its brand
+  // check rejects ordinary objects and does not call page-controlled accessors.
+  if (typeof HOST_DOM_EXCEPTION_NAME_GETTER === 'function') {
+    try {
+      const value = hostApply(HOST_DOM_EXCEPTION_NAME_GETTER, error, []);
+      if (typeof value === 'string') return value;
+    } catch (_brandError) {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function browserRunStoppedError() {
