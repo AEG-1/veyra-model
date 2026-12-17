@@ -71,7 +71,11 @@ function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for thi
   };
 }
 
-function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined }) {
+function makeProvider({
+  roster, actorId, targetSpec, coverage, skillName = 'Slash',
+  envelopeOverrides = {}, envelopeResultFactory = null,
+  targetSetOverride = null, decisionContext = undefined
+}) {
   const catalog = structuredClone(skillBook());
   assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
   catalog.kits.IdentityFixture = [skillName];
@@ -98,7 +102,7 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
       return targetSet;
     },
     actionEnvelopeProvider({ actor, skill }) {
-      return {
+      const envelope = {
         turnBonus: 0,
         resourceTransition: null,
         tokenTransition: {
@@ -118,6 +122,9 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
         },
         ...envelopeOverrides
       };
+      return typeof envelopeResultFactory === 'function'
+        ? envelopeResultFactory(envelope, { actor, skill })
+        : envelope;
     }
   });
   return provider(roster, actorId, decisionContext);
@@ -1722,4 +1729,72 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
   'a fractional own-data actor balance must not enter Native candidate admission');
 }
+// The token ledger is an untrusted action-envelope subrecord. The catalog
+// must snapshot its own data descriptors before validation/output; neither a
+// top-level envelope getter nor a nested ledger getter may execute.
+{
+  const fixture = baseRoster();
+  const make = envelopeResultFactory => makeProvider({
+    ...fixture,
+    skillName: 'Power Slash',
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeResultFactory
+  });
+
+  let topLevelGetterCalls = 0;
+  const topLevelAccessorProvider = make(envelope => {
+    const ledger = envelope.tokenTransition;
+    delete envelope.tokenTransition;
+    Object.defineProperty(envelope, 'tokenTransition', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        topLevelGetterCalls += 1;
+        return ledger;
+      }
+    });
+    return envelope;
+  });
+  assert.throws(() => topLevelAccessorProvider(fixture.roster, fixture.actorId),
+    error => error?.code === 'STRATEGY_TOKEN_TRANSITION_INVALID');
+  assert.equal(topLevelGetterCalls, 0,
+    'top-level tokenTransition getter must be rejected by descriptor inspection without execution');
+
+  let nestedGetterCalls = 0;
+  const nestedAccessorProvider = make(envelope => {
+    Object.defineProperty(envelope.tokenTransition, 'cost', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        nestedGetterCalls += 1;
+        return 0;
+      }
+    });
+    return envelope;
+  });
+  assert.throws(() => nestedAccessorProvider(fixture.roster, fixture.actorId),
+    error => error?.code === 'STRATEGY_TOKEN_TRANSITION_INVALID');
+  assert.equal(nestedGetterCalls, 0,
+    'nested tokenTransition field getter must be rejected without execution');
+
+  let proxyGetCalls = 0;
+  const proxyLedgerProvider = make(envelope => {
+    const ledger = envelope.tokenTransition;
+    envelope.tokenTransition = new Proxy(ledger, {
+      get(target, key, receiver) {
+        proxyGetCalls += 1;
+        throw new Error('tokenTransition Proxy [[Get]] must not run: ' + String(key));
+      }
+    });
+    return envelope;
+  });
+  const accepted = proxyLedgerProvider(fixture.roster, fixture.actorId);
+  assert.equal(proxyGetCalls, 0,
+    'the ledger descriptor snapshot must not use ordinary Proxy [[Get]] property access');
+  assert.equal(accepted.length, 1);
+  assert.equal(accepted[0].tokenTransition.cost, skillBook().skills['Power Slash'].cost,
+    'the emitted action must use the detached own-data ledger snapshot');
+}
+
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
