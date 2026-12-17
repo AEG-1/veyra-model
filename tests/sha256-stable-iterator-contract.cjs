@@ -93,7 +93,7 @@ assert.equal(iteratorCalls, 0,
   'stable canonicalization must not consume Array iterators');
 assert.equal(numericSetterCalls, 0,
   'stable canonicalization must create own indexed array data without inherited setters');
-assert.equal(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
+assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
   'the hostile numeric setter descriptor must be restored exactly');
 assert.equal(poisonedStable, expectedStable,
   'indexed object normalization must preserve sorted-key canonical JSON');
