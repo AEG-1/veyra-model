@@ -33,10 +33,43 @@ const DEFAULT_ENDPOINTS = Object.freeze({
   action: 'pvp_battle_action.php'
 });
 
-const SOURCE_FIELD_SUMMARY_STATUSES = new Set([
+function setFromIndexedValues(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
+function mapFromIndexedEntries(entries) {
+  const result = new Map();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    result.set(entry[0], entry[1]);
+  }
+  return result;
+}
+
+function objectFromIndexedEntries(entries) {
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    Object.defineProperty(result, entry[0], {
+      value: entry[1], enumerable: true, configurable: true, writable: true
+    });
+  }
+  return result;
+}
+
+function concatIndexedArrays(left, right) {
+  const result = [];
+  for (let index = 0; index < left.length; index += 1) result[result.length] = left[index];
+  for (let index = 0; index < right.length; index += 1) result[result.length] = right[index];
+  return result;
+}
+
+const SOURCE_FIELD_SUMMARY_STATUSES = setFromIndexedValues([
   'absent', 'single_field', 'ambiguous_multiple_fields'
 ]);
-const SOURCE_FIELD_STATE_CLASSES = new Set([
+const SOURCE_FIELD_STATE_CLASSES = setFromIndexedValues([
   'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
   'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
   'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
@@ -53,7 +86,7 @@ function projectSourceFieldSummary(summary, allowedFieldNames) {
     ? rawStatus : 'unavailable';
   const field = status === 'single_field' ? rawField : null;
   const safeState = value => SOURCE_FIELD_STATE_CLASSES.has(value) ? value : 'unavailable';
-  const fieldStates = Object.fromEntries(allowedFieldNames.map(name => [
+  const fieldStates = objectFromIndexedEntries(allowedFieldNames.map(name => [
     name,
     safeState(summary?.fieldStates?.[name])
   ]));
@@ -88,7 +121,7 @@ const REQUEST_TIMEOUT_MIN_MS = 1;
 const REQUEST_TIMEOUT_MAX_MS = 120000;
 const REQUEST_TIMEOUT_DEFAULT_MS = 15000;
 const REQUEST_TIMEOUT_ERROR_CODE = 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT';
-const REQUEST_TIMEOUT_KINDS = new Set([
+const REQUEST_TIMEOUT_KINDS = setFromIndexedValues([
   'battle_state_get',
   'csrf_page_get',
   'action_post'
@@ -347,7 +380,7 @@ function readOwnActionStateField(record, key, path, { rejectInherited = false } 
           path + ' prototype chain could not be inspected',
           { path, valueType: 'reflection_error' });
       }
-      const seenPrototypes = new Set([record]);
+      const seenPrototypes = setFromIndexedValues([record]);
       let prototypeDepth = 0;
       while (prototype !== null) {
         if (seenPrototypes.has(prototype)) {
@@ -410,7 +443,7 @@ const GAME_CLIENT_LIVE_ROSTER_SOURCE_FIELDS = Object.freeze([
   'advanced_resource_name', 'advanced_class_name'
 ]);
 
-const GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS = new Set([
+const GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS = setFromIndexedValues([
   'hp', 'hp_max', 'shield', 'tokens', 'advanced_resource', 'advanced_resource_max'
 ]);
 
