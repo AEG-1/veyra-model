@@ -2203,7 +2203,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   };
   const methodNames = ['find', 'filter', 'map', 'some', 'includes', 'every'];
   const originalDescriptors = Object.create(null);
-  const poisonedCalls = Object.create(null);
+  const poisonedCalls = {};
   const poisonedStacks = Object.create(null);
   for (let index = 0; index < methodNames.length; index += 1) {
     const method = methodNames[index];
