@@ -2115,8 +2115,14 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     has: Object.getOwnPropertyDescriptor(Set.prototype, 'has'),
     add: Object.getOwnPropertyDescriptor(Set.prototype, 'add')
   };
+  const weakSetDescriptors = {
+    has: Object.getOwnPropertyDescriptor(WeakSet.prototype, 'has'),
+    add: Object.getOwnPropertyDescriptor(WeakSet.prototype, 'add'),
+    delete: Object.getOwnPropertyDescriptor(WeakSet.prototype, 'delete')
+  };
   const poisonedCollectionCalls = {
-    mapHas: 0, mapGet: 0, mapSet: 0, setHas: 0, setAdd: 0
+    mapHas: 0, mapGet: 0, mapSet: 0, setHas: 0, setAdd: 0,
+    weakSetHas: 0, weakSetAdd: 0, weakSetDelete: 0
   };
   let ownKeysCalls = 0;
   let objectKeysCalls = 0;
@@ -2162,6 +2168,18 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
         configurable: true, enumerable: false, writable: true,
         value() { poisonedCollectionCalls.setAdd += 1; return this; }
       });
+      Object.defineProperty(WeakSet.prototype, 'has', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCollectionCalls.weakSetHas += 1; return false; }
+      });
+      Object.defineProperty(WeakSet.prototype, 'add', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCollectionCalls.weakSetAdd += 1; return this; }
+      });
+      Object.defineProperty(WeakSet.prototype, 'delete', {
+        configurable: true, enumerable: false, writable: true,
+        value() { poisonedCollectionCalls.weakSetDelete += 1; return false; }
+      });
       return Reflect.ownKeys(target);
     }
   });
@@ -2184,6 +2202,9 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     Object.defineProperty(Map.prototype, 'set', mapDescriptors.set);
     Object.defineProperty(Set.prototype, 'has', setDescriptors.has);
     Object.defineProperty(Set.prototype, 'add', setDescriptors.add);
+    Object.defineProperty(WeakSet.prototype, 'has', weakSetDescriptors.has);
+    Object.defineProperty(WeakSet.prototype, 'add', weakSetDescriptors.add);
+    Object.defineProperty(WeakSet.prototype, 'delete', weakSetDescriptors.delete);
     roster[1] = originalTarget;
   }
   assert.ok(ownKeysCalls > 0,
@@ -2191,8 +2212,11 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.equal(objectKeysCalls, 0,
     'resolver mutation validation must not dispatch through poisoned Object.keys');
   assert.deepEqual(poisonedCollectionCalls,
-    { mapHas: 0, mapGet: 0, mapSet: 0, setHas: 0, setAdd: 0 },
-    'resolver identity and mutation tracking must use captured collection constructors and methods');
+    {
+      mapHas: 0, mapGet: 0, mapSet: 0, setHas: 0, setAdd: 0,
+      weakSetHas: 0, weakSetAdd: 0, weakSetDelete: 0
+    },
+    'resolver identity, mutation tracking and snapshot cycles must use captured Map/Set/WeakSet methods');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'keys'), originalObjectKeys,
     'restore the exact Object.keys descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'has'), mapDescriptors.has);
@@ -2200,6 +2224,9 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'set'), mapDescriptors.set);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'has'), setDescriptors.has);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, 'add'), setDescriptors.add);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(WeakSet.prototype, 'has'), weakSetDescriptors.has);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(WeakSet.prototype, 'add'), weakSetDescriptors.add);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(WeakSet.prototype, 'delete'), weakSetDescriptors.delete);
   assert.equal(resolverCalls, 1,
     'the non-attack resolver must run once before rejecting the nested mutation');
   assert.equal(failure?.code, 'STRATEGY_RESOLVER_UNDECLARED_MUTATION',
