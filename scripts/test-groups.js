@@ -25,6 +25,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/advanced-retaliation-score-formula-support.cjs',
     'tests/healing-revive-formula-support.cjs',
     'tests/armor-penetration-formula-support.cjs',
+    'tests/party-armor-penetration-atomic-commit-contract.cjs',
     'tests/advanced-resource-alias-consistency.cjs',
     'tests/auxiliary-formula-observation-support.cjs',
     'tests/frostfire-state-boundary-r548.cjs',

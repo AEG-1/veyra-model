@@ -22,6 +22,12 @@ const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
   'outgoingMultiplier', 'damageTakenMultiplier'
 ]);
 
+// Runtime aggregate effects are actor-private decision inputs, but they are
+// not static opponent-profile dimensions for the R368 hidden-build audit.
+const ACTOR_PRIVATE_RUNTIME_FIELDS = Object.freeze([
+  'armorPenBuff'
+]);
+
 const PUBLIC_EVENT_FIELDS = Object.freeze([
   'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
   'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
@@ -357,6 +363,45 @@ function projectEffects(effects) {
   }).filter(Boolean);
 }
 
+// A current-viewer roster carries sourceFieldStates even when a particular
+// field was not projected by the accepted R244 adapter. In that case the
+// runtime's initialized zero must not be promoted into a known actor feature.
+// Simulator-owned worlds omit this ledger and retain their fully modeled value.
+const PARTY_ARMOR_PEN_SOURCE_MARKERS = Object.freeze({
+  partyArmorPenTurns: Object.freeze(['number_zero', 'number_positive']),
+  partyArmorPenBuff: Object.freeze(['number_zero', 'number_positive']),
+  partyArmorPenApplierId: Object.freeze(['null', 'nonempty_string']),
+  partyArmorPenSkipNextOwnerEnd: Object.freeze(['boolean_false', 'boolean_true'])
+});
+
+function hasCompletePartyArmorPenSourceState(unit) {
+  let sourceDescriptor;
+  try {
+    sourceDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    return false;
+  }
+  if (!sourceDescriptor) return true;
+  if (!Object.prototype.hasOwnProperty.call(sourceDescriptor, 'value')
+      || !isRecord(sourceDescriptor.value)) return false;
+
+  const sourceStates = sourceDescriptor.value;
+  for (const field of Object.keys(PARTY_ARMOR_PEN_SOURCE_MARKERS)) {
+    let fieldDescriptor;
+    try {
+      fieldDescriptor = Object.getOwnPropertyDescriptor(sourceStates, field);
+    } catch (_reflectionError) {
+      return false;
+    }
+    if (!fieldDescriptor || !fieldDescriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
+        || !PARTY_ARMOR_PEN_SOURCE_MARKERS[field].includes(fieldDescriptor.value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, refs) {
   const output = {
     ref: refs.get(String(unit.id)),
@@ -382,6 +427,18 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     output.actorPrivate = {};
     for (const field of actorPrivateFields) {
       const value = safeScalar(unit[field]);
+      if (value !== undefined) output.actorPrivate[field] = value;
+    }
+    for (const field of ACTOR_PRIVATE_RUNTIME_FIELDS) {
+      if (field === 'armorPenBuff' && !hasCompletePartyArmorPenSourceState(unit)) continue;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        descriptor = null;
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+      const value = safeScalar(descriptor.value);
       if (value !== undefined) output.actorPrivate[field] = value;
     }
   }
