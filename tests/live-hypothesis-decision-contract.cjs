@@ -1675,6 +1675,81 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
 }
 
+
+// A provider can mutate the Array prototype before returning. The snapshot
+// boundary must detect that before allocating/writing its active recursion
+// stack, and descriptor-backed stack cleanup must never dispatch an inherited
+// numeric setter even when a later reflection trap changes the realm.
+{
+  const [slash] = legalActions;
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalEvery = originalGetOwnPropertyDescriptor(Array.prototype, 'every');
+  const originalIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLength = originalGetOwnPropertyDescriptor(Array.prototype, 'length');
+  let providerCalls = 0;
+  let setterCalls = 0;
+  let poisonedEveryCalls = 0;
+  let scoreCalls = 0;
+  let failure = null;
+
+  try {
+    try {
+      LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+        hypothesisSet: set,
+        actorId: 'actor',
+        legalActions,
+        candidateSetProvider() {
+          providerCalls += 1;
+          originalDefineProperty(Array.prototype, '0', {
+            configurable: true,
+            enumerable: false,
+            get() { return undefined; },
+            set() { setterCalls += 1; }
+          });
+          originalDefineProperty(Array.prototype, 'every', {
+            ...originalEvery,
+            value() {
+              poisonedEveryCalls += 1;
+              return true;
+            }
+          });
+          return [slash];
+        },
+        scoreScenario({ legalActions: candidates }) {
+          scoreCalls += 1;
+          return {
+            rankedActions: candidates.map(action => ({ action, decisionScore: 1 }))
+          };
+        }
+      });
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    if (originalIndexZero) {
+      originalDefineProperty(Array.prototype, '0', originalIndexZero);
+    } else {
+      delete Array.prototype[0];
+    }
+    originalDefineProperty(Array.prototype, 'length', originalArrayLength);
+    originalDefineProperty(Array.prototype, 'every', originalEvery);
+  }
+
+  assert.equal(providerCalls, 1);
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'a provider-installed inherited index setter and poisoned every must fail before snapshot bookkeeping');
+  assert.equal(setterCalls, 0,
+    'the active recursion stack must never invoke a provider-installed inherited numeric setter');
+  assert.equal(poisonedEveryCalls, 0,
+    'integrity rejection must not invoke the poisoned every method');
+  assert.equal(scoreCalls, 0,
+    'the scorer must not run after provider-side intrinsic mutation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalIndexZero);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+}
+
   // A class-kit report may cover more skills than the actor's equipped
   // runtime inventory. A skill explicitly excluded as not equipped is still
   // part of the complete report and does not need provider callback echoes.
