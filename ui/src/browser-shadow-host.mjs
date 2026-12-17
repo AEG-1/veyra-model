@@ -53,13 +53,6 @@ const HOST_LOCATION = globalThis.location;
 const HOST_ABORT_CONTROLLER = globalThis.AbortController;
 const HOST_SET_TIMEOUT = globalThis.setTimeout;
 const HOST_CLEAR_TIMEOUT = globalThis.clearTimeout;
-const HOST_DOM_EXCEPTION = globalThis.DOMException;
-const HOST_DOM_EXCEPTION_NAME_GETTER = (() => {
-  const descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
-    HOST_DOM_EXCEPTION?.prototype, 'name'
-  );
-  return descriptor && typeof descriptor.get === 'function' ? descriptor.get : null;
-})();
 const HOST_PERFORMANCE = globalThis.performance;
 const HOST_PERFORMANCE_NOW = HOST_PERFORMANCE?.now;
 const HOST_URL_SEARCH_PARAMS_GET_ALL = HOST_URL_SEARCH_PARAMS?.prototype?.getAll;
@@ -260,36 +253,6 @@ function safeThrownErrorCode(error) {
     // A Proxy descriptor trap can execute, but the thrown value is never read.
     return undefined;
   }
-}
-function safeThrownErrorName(error) {
-  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
-  let current = error;
-  for (let depth = 0; current !== null && depth < 6; depth += 1) {
-    let descriptor;
-    try {
-      descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, 'name');
-    } catch (_reflectionError) {
-      return undefined;
-    }
-    if (descriptor) {
-      if (hostHasOwn(descriptor, 'value')) {
-        return typeof descriptor.value === 'string' ? descriptor.value : undefined;
-      }
-      // Only invoke the DOMException name getter captured at module load.
-      if (descriptor.get && descriptor.get === HOST_DOM_EXCEPTION_NAME_GETTER) {
-        try {
-          const value = hostApply(HOST_DOM_EXCEPTION_NAME_GETTER, error, []);
-          return typeof value === 'string' ? value : undefined;
-        } catch (_brandError) {
-          return undefined;
-        }
-      }
-      return undefined;
-    }
-    try { current = HOST_OBJECT_GET_PROTOTYPE_OF(current); }
-    catch (_reflectionError) { return undefined; }
-  }
-  return undefined;
 }
 function browserRunStoppedError() {
   const error = new HOST_ERROR('browser shadow session stopped before Engine input was ready');
@@ -1342,20 +1305,23 @@ export function createVeyraBrowserShadowHost({
     // A caller-requested Stop is not a runtime failure and must not surface as
     // an error after the stopped session's pending provider promise settles.
     if (hostWeakSetHas(BROWSER_RUN_STOPPED_ERRORS, error)) return;
-    const thrownCode = safeThrownErrorCode(error);
-    const thrownName = safeThrownErrorName(error);
-    if (!running && (thrownCode === 'GAME_CLIENT_ACTION_REQUEST_ABORTED'
-        || thrownName === 'AbortError')) return;
-    const safeName = safeThrownErrorName(error);
-    const summary = HOST_OBJECT_FREEZE({ code: safeRuntimeErrorCode(thrownCode) });
+    const summary = HOST_OBJECT_FREEZE({
+      code: safeRuntimeErrorCode(safeThrownErrorCode(error))
+    });
     lastError = summary;
-    try { onError(summary, safeName); } catch (_) { /* observer callbacks cannot alter the loop */ }
+    try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
 
   function startShadow(startOptions = null) {
     if (running) return false;
     const currentSessionGeneration = ++sessionGeneration;
     const isCurrentSession = () => running && sessionGeneration === currentSessionGeneration;
+    // Errors from an asynchronous poller belong to the generation that created
+    // it. After Stop/terminal invalidation, stale callbacks cannot mutate the
+    // stopped session's error state or be misreported as active failures.
+    const reportSessionError = error => {
+      if (sessionGeneration === currentSessionGeneration) reportError(error);
+    };
     let context;
     try {
       context = normalizeStartContext(getStartContext(startOptions));
@@ -1597,7 +1563,7 @@ export function createVeyraBrowserShadowHost({
         pollIntervalMs,
         initialSinceLogId: context.initialSinceLogId,
         onResult: reportResult,
-        onError: reportError,
+        onError: reportSessionError,
         setTimeoutImpl: schedulePoll,
         clearTimeoutImpl,
         AbortControllerImpl
