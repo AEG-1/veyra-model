@@ -456,7 +456,7 @@ for (const lockCell of lock.cells) {
       sha256: fixtureDigest(populationReceiptCore)
     };
     const populationRootReceiptSha256 = populationRootReceipt.sha256;
-    const scenarioId = 'fixed-pr-root-fixture:' + seedEntry.seedId + ':'
+    const scenarioId = 'r557:' + seedEntry.seedId + ':'
       + contract.populationId + ':' + contract.matchMode;
     const scenario = {
       schema: 'veyra.test.non_authoritative_population_root.r557.v4',
@@ -467,6 +467,7 @@ for (const lockCell of lock.cells) {
       randomSeed: seedEntry.seed,
       rootGenerationSeed: seedEntry.seed,
       syntheticOnly: true,
+      sourceEvidenceSha256: null,
       initialStateCluster: sourceRoot.clusterId,
       initialStateSha256: populationInitialStateSha256,
       simulatorVersion: fixtureSimulatorVersion,
