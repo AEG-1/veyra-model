@@ -5609,8 +5609,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     throw new TypeError('Party armor penetration duration must be a positive safe integer');
   }
   const isValidPartyArmorPenId = value =>
-    (typeof value === 'string'
-      && partyArmorPenReflectApply(partyArmorPenTrim, value, []) !== '')
+    partyApIsNonBlankString(value)
     || (typeof value === 'number' && PARTY_AP_NUMBER_IS_FINITE(value))
     || typeof value === 'bigint';
   if (appliedById != null && !isValidPartyArmorPenId(appliedById)) {
@@ -5949,7 +5948,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   const idSnapshot = readPartyArmorPenOwnerTurnField(unit, 'unknown', 'id', null);
   const idValue = idSnapshot.value;
   if (idValue !== null
-      && !((typeof idValue === 'string' && PARTY_AP_REFLECT_APPLY(PARTY_AP_STRING_TRIM, idValue, []) !== '')
+      && !(partyApIsNonBlankString(idValue)
         || (typeof idValue === 'number' && PARTY_AP_NUMBER_IS_FINITE(idValue))
         || typeof idValue === 'bigint')) {
     throw partyArmorPenStateError('unknown', 'id', 'invalid_identity');
@@ -6000,7 +5999,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     throw partyArmorPenStateError(unitId, 'partyArmorPenBuff', 'invalid_value');
   }
   if (applierId.value !== null
-      && !((typeof applierId.value === 'string' && PARTY_AP_REFLECT_APPLY(PARTY_AP_STRING_TRIM, applierId.value, []) !== '')
+      && !(partyApIsNonBlankString(applierId.value)
         || (typeof applierId.value === 'number' && PARTY_AP_NUMBER_IS_FINITE(applierId.value))
         || typeof applierId.value === 'bigint')) {
     throw partyArmorPenStateError(unitId, 'partyArmorPenApplierId', 'invalid_value');
