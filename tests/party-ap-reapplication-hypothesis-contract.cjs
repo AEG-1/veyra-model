@@ -510,6 +510,10 @@ assert.equal(scenariosByPolicy.size, 4);
           combinedDecision.rankedActions[0]._afterState.find(unit => unit.id === 'ally-1').partyArmorPenBuff,
           0.10
         );
+        assert.equal(
+          combinedDecision.rankedActions[0]._afterState.find(unit => unit.id === 'ally-2').resource,
+          25
+        );
       }
       return {
         rankedActions: legalActions.map(action => ({ action, decisionScore: 0.5 }))
@@ -566,7 +570,8 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
     state,
     actor,
     action,
-    hypothesisScenario: scenario
+    hypothesisScenario: scenario,
+    applyResourceTransitionToResolverState: true
   });
 
   assert.equal(result.afterState, state);
@@ -575,8 +580,9 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
   assert.equal(result.supportEffect.recipientIds.length, 5);
   assert.deepEqual(result.uncertainty.map(row => row.code),
     policy === 'reject_reapplication' ? ['STRATEGY_PARTY_AP_REAPPLICATION_REJECTED'] : []);
-  assert.equal(actor.resource, 0,
-    'this isolated effect resolver does not own the separate resource transition');
+  assert.equal(actor.resource, 25,
+    'the staged Native resolver applies Sanctified Breach advanced-resource gain exactly once');
+  assert.equal(result.resourceEvent.appliedGain, 25);
   assert.equal(actor.tokens, 3,
     'the resolver does not spend action tokens; the maintained strategy token ledger owns that transition');
 
@@ -622,6 +628,8 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
   assert.equal(decision.rankedActions[0].deterministic.stateDelta.actorHpDelta, 0);
   const after = decision.rankedActions[0]._afterState;
   assert.ok(Array.isArray(after));
+  assert.equal(after.find(unit => unit.id === 'ally-2').resource, 25,
+    'StrategicPolicy carries the action resource gain with the Party AP resolver outcome');
   assert.equal(after.find(unit => unit.id === 'ally-1').partyArmorPenApplierId, expected.applierId);
   assert.equal(after.find(unit => unit.id === 'ally-1').partyArmorPenBuff, expected.partyBuff);
 }
