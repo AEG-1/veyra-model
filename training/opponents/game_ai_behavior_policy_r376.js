@@ -38,6 +38,7 @@ const POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS = Object.freeze([
 ]);
 const POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD = 'poisonedCritDamageBonus';
 const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
+const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1';
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
   st_low: 0.485,
@@ -435,7 +436,7 @@ function snapshotTargetPublicState(unit) {
 
   const snapshot = Object.create(null);
   const fields = [
-    'alive', 'hp', 'maxHP', 'role', 'class', 'stunTurns', 'tauntTurnsRemaining'
+    'alive', 'hp', 'maxHP', 'shield', 'role', 'class', 'stunTurns', 'tauntTurnsRemaining'
   ];
   for (const field of fields) {
     let descriptor;
@@ -459,6 +460,11 @@ function snapshotTargetPublicState(unit) {
     } else if (field === 'hp' || field === 'maxHP') {
       const number = targetNumberFromPublicSnapshot(value);
       if (Number.isFinite(number)) snapshot[field] = number;
+    } else if (field === 'shield') {
+      const known = mechanicCountersEligible
+        && typeof value === 'number' && Number.isFinite(value) && value >= 0;
+      snapshot.shieldKnown = known;
+      if (known) snapshot.shield = value;
     } else if (field === 'role' || field === 'class') {
       if (typeof value === 'string') snapshot[field] = value;
     } else if (field === 'alive') {
@@ -468,6 +474,7 @@ function snapshotTargetPublicState(unit) {
 
   snapshot.stunTurnsKnown = snapshot.stunTurnsKnown === true;
   snapshot.tauntTurnsRemainingKnown = snapshot.tauntTurnsRemainingKnown === true;
+  snapshot.shieldKnown = snapshot.shieldKnown === true;
   const poisonStatus = snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible);
   snapshot.poisonedKnown = poisonStatus.known;
   if (poisonStatus.known) snapshot.poisoned = poisonStatus.poisoned;
@@ -617,6 +624,11 @@ function skillHasPoisonedTargetValue(skillName, input) {
   return actorCritChance > 0 || skillCritChanceBonus > 0;
 }
 
+function skillHasShieldTargetValue(skillName) {
+  const multiplier = getSkill(skillName)?.riders?.damageVsShieldMultiplier;
+  return typeof multiplier === 'number' && Number.isFinite(multiplier) && multiplier > 1;
+}
+
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const observation = input.observation;
   const byRef = new Map(observation.units.map(unit => [unit.ref, unit]));
@@ -631,13 +643,13 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const selectedLegal = input.candidates.filter(row => row.skill === chosenSkill && row.target
     && ['attack', 'atk'].includes(String(row.kind).toLowerCase()));
   let allLegalPoisonStatesKnown = selectedLegal.length > 0;
+  let allLegalShieldStatesKnown = selectedLegal.length > 0;
   for (let index = 0; index < selectedLegal.length; index += 1) {
     const targetRef = selectedLegal[index].target;
     const publicState = byRef.has(targetRef) ? publicByRef.get(targetRef) : null;
-    if (!publicState || publicState.poisonedKnown !== true) {
-      allLegalPoisonStatesKnown = false;
-      break;
-    }
+    if (!publicState || publicState.poisonedKnown !== true) allLegalPoisonStatesKnown = false;
+    if (!publicState || publicState.shieldKnown !== true) allLegalShieldStatesKnown = false;
+    if (!allLegalPoisonStatesKnown && !allLegalShieldStatesKnown) break;
   }
   // Candidate references missing from the observation are unresolved legal
   // targets, not proof that their state is irrelevant. Keep them in the
@@ -656,6 +668,8 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       hpMax: publicState.maxHP,
       slot: getUnitSlot(row.target),
       role: targetRoleFromPublicSnapshot(publicState),
+      shieldKnown: publicState.shieldKnown === true,
+      ...(publicState.shieldKnown === true ? { shield: publicState.shield } : {}),
       stunTurnsKnown: publicState.stunTurnsKnown,
       ...(publicState.stunTurnsKnown ? { stunTurns: publicState.stunTurns } : {}),
       tauntTurnsRemainingKnown: publicState.tauntTurnsRemainingKnown,
@@ -720,6 +734,19 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       if (candidate.poisoned === true) poisonedCandidates.push(candidate);
     }
     if (poisonedCandidates.length > 0) candidates = poisonedCandidates;
+  }
+  // R386 follows the maintained Engine's selected-defender shield rider.
+  // Require finite own-data shield state for every current legal target;
+  // aggregate public shield is sufficient for this Engine predicate, but is not
+  // source-owned layer provenance or evidence of an authenticated server rule.
+  if (configuration.shieldAwareTargetPreference === true
+      && allLegalShieldStatesKnown && skillHasShieldTargetValue(chosenSkill)) {
+    const shieldedCandidates = [];
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (candidate.shieldKnown === true && candidate.shield > 0) shieldedCandidates.push(candidate);
+    }
+    if (shieldedCandidates.length > 0) candidates = shieldedCandidates;
   }
   // Paired branches reuse the same seed/actor/ply/type variate. Canonicalize
   // its target-index mapping so provider enumeration order cannot change the
@@ -1298,7 +1325,8 @@ function snapshotGameAiConfiguration(configuration) {
     'stunAwareTargetPreference',
     'stunAvoidanceTargetPreference',
     'retiredClientBacklineGuardHypothesis',
-    'poisonedTargetSynergyPreference'
+    'poisonedTargetSynergyPreference',
+    'shieldAwareTargetPreference'
   ]);
   const snapshot = {};
   for (const key of keys) {
@@ -1392,6 +1420,12 @@ function createGameAiBehaviorPolicy(options = {}) {
   if (poisonedTargetSynergyEnabled !== isR384PoisonSynergyVersion) {
     r384ConfigurationError('R384_POLICY_VERSION_MISMATCH',
       'the poisoned-target synergy preference requires the exact R384 policy version and cannot be disabled under that version');
+  }
+  const shieldAwareTargetPreferenceEnabled = configuration.shieldAwareTargetPreference === true;
+  const isR386ShieldSynergyVersion = version === R386_SHIELD_SYNERGY_POLICY_VERSION;
+  if (shieldAwareTargetPreferenceEnabled !== isR386ShieldSynergyVersion) {
+    r386ConfigurationError('R386_POLICY_VERSION_MISMATCH',
+      'the shield-aware target preference requires the exact R386 policy version and cannot be disabled under that version');
   }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
@@ -1510,9 +1544,17 @@ function createGameAiBehaviorPolicy(options = {}) {
         poisonedTargetSynergyQualification: configuration.poisonedTargetSynergyPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality'
           : 'not_applicable',
-        policyFamily: configuration.poisonedTargetSynergyPreference === true
-          ? 'r384_poisoned_target_synergy'
-          : 'r376_game_managed_rotation',
+        shieldAwareTargetPreference: configuration.shieldAwareTargetPreference === true
+          ? 'prefer_known_shielded_targets_only_when_all_current_legal_targets_have_finite_own_data_public_shield_and_the_selected_skill_has_a_canonical_damageVsShieldMultiplier_greater_than_one'
+          : 'disabled',
+        shieldAwareTargetQualification: configuration.shieldAwareTargetPreference === true
+          ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality;aggregate_public_shield_value_only'
+          : 'not_applicable',
+        policyFamily: configuration.shieldAwareTargetPreference === true
+          ? 'r386_shield_aware_target_synergy'
+          : configuration.poisonedTargetSynergyPreference === true
+            ? 'r384_poisoned_target_synergy'
+            : 'r376_game_managed_rotation',
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
           : 'disabled_default_not_server_legality',
@@ -1564,6 +1606,50 @@ function createR384PoisonSynergyPolicyDescriptor(options = {}) {
   return Object.freeze({
     id: firstPolicy.id,
     version: R384_POISON_SYNERGY_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
+
+function r386ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+
+function createR386ShieldSynergyPolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined
+      && safeOptions.version !== R386_SHIELD_SYNERGY_POLICY_VERSION) {
+    r386ConfigurationError('R386_POLICY_VERSION_MISMATCH',
+      'R386 shield-synergy policy version is pinned and cannot be overridden');
+  }
+  const callerConfiguration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  if (callerConfiguration.shieldAwareTargetPreference === false) {
+    r386ConfigurationError('R386_SHIELD_SYNERGY_CONFIGURATION_INVALID',
+      'R386 shield-synergy policy cannot disable its version-pinned target preference');
+  }
+  const configuration = Object.freeze({
+    ...callerConfiguration,
+    shieldAwareTargetPreference: true
+  });
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined
+      ? 'veyra-r386-shield-aware-target-synergy-policy'
+      : safeOptions.id,
+    version: R386_SHIELD_SYNERGY_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 38601 : safeOptions.seed,
+    profiles: safeOptions.profiles === undefined
+      ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles'),
+    defaultProfile: safeOptions.defaultProfile === undefined
+      ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile'),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id,
+    version: R386_SHIELD_SYNERGY_POLICY_VERSION,
     configSha256: firstPolicy.configSha256,
     createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
   });
@@ -1717,6 +1803,8 @@ module.exports = {
   createGameAiBehaviorPolicy,
   createR384PoisonSynergyPolicyDescriptor,
   R384_POISON_SYNERGY_POLICY_VERSION,
+  createR386ShieldSynergyPolicyDescriptor,
+  R386_SHIELD_SYNERGY_POLICY_VERSION,
   assessRotationTraceSource,
   stableJson,
   hashConfig,

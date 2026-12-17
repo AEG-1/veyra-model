@@ -1287,6 +1287,7 @@ function createR383StunAvoidancePolicyDescriptor(options = {}) {
 }
 
 const R384_POISON_SYNERGY_POLICY_VERSION = GameAI.R384_POISON_SYNERGY_POLICY_VERSION;
+const R386_SHIELD_SYNERGY_POLICY_VERSION = GameAI.R386_SHIELD_SYNERGY_POLICY_VERSION;
 
 function createR384PoisonSynergyPolicyDescriptor(options = {}) {
   const supplied = snapshotR824ResponsePolicyDescriptorOptions(
@@ -1311,6 +1312,32 @@ function createR384PoisonSynergyPolicyDescriptor(options = {}) {
     id,
     version: R384_POISON_SYNERGY_POLICY_VERSION,
     seed: supplied.seed ?? 38401,
+    profiles,
+    defaultProfile,
+    configuration
+  });
+}
+
+function createR386ShieldSynergyPolicyDescriptor(options = {}) {
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(options,
+    new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']), 'R386');
+  const id = requiredText(supplied.id, 'R386 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R386 descriptor id must be a short stable identifier');
+  }
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {
+    rotationSlots: ['Slash'],
+    targetType: 'st_low'
+  };
+  const configuration = supplied.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R386 profiles, defaultProfile and configuration must be objects');
+  }
+  return GameAI.createR386ShieldSynergyPolicyDescriptor({
+    id,
+    version: R386_SHIELD_SYNERGY_POLICY_VERSION,
+    seed: supplied.seed ?? 38601,
     profiles,
     defaultProfile,
     configuration
@@ -3865,6 +3892,7 @@ module.exports = Object.freeze({
   createR382StunFocusPolicyDescriptor,
   createR383StunAvoidancePolicyDescriptor,
   createR384PoisonSynergyPolicyDescriptor,
+  createR386ShieldSynergyPolicyDescriptor,
   ROOT_CANDIDATE_SET_BINDING_SCHEMA,
   CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
   runOpponentPolicyEnsembleWithCandidateSetBinding,
