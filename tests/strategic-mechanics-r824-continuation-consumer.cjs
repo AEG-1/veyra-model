@@ -1445,6 +1445,41 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       maxTotalBranches: 1024
     }
   };
+  // The descriptor-throw probe gets its own issuer-created capability
+  // before either same-realm poison cycle. The callback must not depend on a
+  // prior scorer invocation's internal per-scenario bookkeeping.
+  const malformedHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 824,
+    turnNo: 4,
+    actorId,
+    baselineState: baseScenario.initialState,
+    sourceCursor: {
+      sinceLogId: 100,
+      lastLogId: 101,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'mechanics-root-skill-candidate-set',
+      rationale: 'A synthetic mechanics alternative changes the controlled root action candidates while preserving the opponent target roster.',
+      evidenceRefs: ['fixture://r824/mechanics-candidate-union'],
+      options: [
+        {
+          id: 'power-slash-available',
+          assumption: 'The controlled root receives an additional Power Slash candidate against enemy-paladin-3.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'power-slash-unavailable',
+          assumption: 'The alternate mechanics world withholds that optional Power Slash candidate while retaining every Slash target.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
+  assert.equal(malformedHypothesisSet.scenarios.length, 2);
+  assert.equal(malformedHypothesisSet.coverage.truncated, false);
   const hostileContext = new Proxy(context, {
     ownKeys(target) {
       installPoison();
@@ -1518,14 +1553,9 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       throw new originalError('the caller descriptor trap failed after poisoning globals');
     }
   });
-  // Reuse the already-issued immutable two-world hypothesis set. The
-  // malformed-context probe runs after a prior same-realm poison/restore cycle;
-  // it must not reconstruct its own producer identity under that mutated realm.
-  const malformedHypothesisSet = hypothesisSet;
+  // Reuse the distinct issuer-created set prepared before either poison cycle.
   assert.ok(malformedHypothesisSet,
-    'the second malformed-context probe requires the existing trusted hypothesis set');
-  assert.equal(malformedHypothesisSet.scenarios.length, 2,
-    'the reused trusted hypothesis set must retain both producer-issued worlds');
+    'the second malformed-context probe requires its pre-issued trusted hypothesis set');
   try {
     MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
       hypothesisSet: malformedHypothesisSet,
@@ -1551,10 +1581,21 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
         scenarioCount: malformedHypothesisSet.scenarios.length,
         coverage: malformedHypothesisSet.coverage
       }));
-  assert.equal(contextProviderCalls, 1,
-    'the existing trusted two-world set must reach its rollout context provider exactly once');
   assert.equal(malformedOwnKeysCalls, 1,
-    'the malformed context ownKeys trap must be entered exactly once');
+    'the malformed context ownKeys trap must be entered exactly once; observed: '
+      + JSON.stringify({
+        providerCalls: contextProviderCalls,
+        ownKeysCalls: malformedOwnKeysCalls,
+        descriptorTrapCalls: malformedDescriptorTrapCalls,
+        installerCalls: malformedInstallPoisonCalls,
+        installerCompleted: malformedInstallPoisonCompleted,
+        installerFailure: malformedInstallPoisonFailure?.message ?? null,
+        fatalName: malformedFailure?.name ?? null,
+        fatalCode: malformedFailure?.code ?? null,
+        fatalMessage: malformedFailure?.message ?? null
+      }));
+  assert.equal(contextProviderCalls, 1,
+    'the separately issued trusted two-world set must reach its rollout context provider exactly once');
   assert.equal(malformedInstallPoisonCalls, 1,
     'the malformed context trap must attempt intrinsic poisoning exactly once');
   assert.equal(malformedInstallPoisonCompleted, 1,
