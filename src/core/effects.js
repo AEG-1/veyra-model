@@ -1898,7 +1898,8 @@ function inspectBurnStatus(target, {
 } = {}) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   const descriptors = Object.create(null);
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(target, field);
@@ -1919,7 +1920,8 @@ function inspectBurnStatus(target, {
   if (!Number.isSafeInteger(turns) || turns < 0) {
     failure('invalid_value', 'burnTurns');
   }
-  for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
+  for (let fieldIndex = 1; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     if (typeof descriptors[field].value !== 'boolean') {
       failure('invalid_value', field);
     }

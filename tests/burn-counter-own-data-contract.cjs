@@ -413,6 +413,46 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.burnDamagePenaltyActive, 1);
   assert.equal(target.burnActionPending, true);
 }
+// A Proxy descriptor trap can poison the shared iterator during Burn
+// preflight. Inspection and every subsequent transaction phase must use
+// indexed traversal, so the ordinary grant still completes.
+{
+  const raw = makeTarget('burn-preflight-array-iterator-poison', {
+    burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let poisoned = false;
+  let result = null;
+  let failure = null;
+  const proxy = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'burnTurns' && !poisoned) {
+        poisoned = true;
+        Array.prototype[Symbol.iterator] = function () {
+          throw new Error('poisoned Array iterator during Burn preflight');
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+
+  try {
+    result = effects.addBurn(proxy, 3);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+
+  assert.equal(poisoned, true);
+  assert.equal(failure, null,
+    'indexed preflight and tuple transaction loops must survive iterator poisoning');
+  assert.equal(result.turns, 3);
+  assert.equal(raw.burnTurns, 3);
+  assert.equal(raw.burnDamagePenaltyActive, true);
+  assert.equal(raw.burnActionPending, false);
+}
+
 // A successful Burn write must survive a Proxy setter poisoning the
 // shared Array iterator before the complete tuple verification passes.
 {
