@@ -42,11 +42,13 @@ function baseRows() {
     unit('self', 1, {
       chaosMarks: 0, poisoned: true, reviveShieldAmount: 0, reviveShieldTurns: 0,
       tauntTurnsRemaining: 0,
+      burnTurns: 0,
       burnDamagePenaltyActive: false, burnActionPending: true, tauntSkipNextOwnerEnd: false
     }),
     unit('self', 2, {
       chaosMarks: 4, poisoned: false, reviveShieldAmount: 2.5, reviveShieldTurns: 2,
       tauntTurnsRemaining: 2,
+      burnTurns: 1,
       burnDamagePenaltyActive: true, burnActionPending: false, tauntSkipNextOwnerEnd: true
     }),
     unit('self', 3), unit('self', 4), unit('self', 5)
@@ -347,6 +349,8 @@ assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
     ['tauntTurnsRemaining', -1],
     ['tauntTurnsRemaining', 1.5],
     ['tauntTurnsRemaining', 3],
+    ['burnTurns', -1],
+    ['burnTurns', 1.5],
     ['burnDamagePenaltyActive', 0],
     ['burnActionPending', 'true'],
     ['tauntSkipNextOwnerEnd', null]
@@ -358,6 +362,27 @@ assert.equal(v2Features.taunt_turns_remaining_mean_diff_known, 1);
       observation(rows.self, rows.opponent)
     ), TypeError, 'malformed ' + malformed[index][0] + ' must not be coerced');
   }
+}
+
+// Burn action/penalty/duration fields are validated as one lifecycle tuple,
+// matching the maintained strategic-value contract.
+{
+  const rows = baseRows();
+  rows.self[0].burnTurns = 0;
+  rows.self[0].burnDamagePenaltyActive = true;
+  assert.throws(() => FeatureV2.buildPublicStateWinFeaturesV2(
+    observation(rows.self, rows.opponent)
+  ), /inconsistent Burn lifecycle tuple/);
+}
+
+{
+  const rows = baseRows();
+  rows.self[0].burnTurns = 2;
+  rows.self[0].burnDamagePenaltyActive = false;
+  rows.self[0].burnActionPending = true;
+  assert.throws(() => FeatureV2.buildPublicStateWinFeaturesV2(
+    observation(rows.self, rows.opponent)
+  ), /inconsistent Burn lifecycle tuple/);
 }
 
 // An own accessor cannot execute or become a WPR feature.
