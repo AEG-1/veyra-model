@@ -71,7 +71,7 @@ function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for thi
   };
 }
 
-function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined }) {
+function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined, envelopeTransform = null }) {
   const catalog = structuredClone(skillBook());
   assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
   catalog.kits.IdentityFixture = [skillName];
@@ -98,7 +98,7 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
       return targetSet;
     },
     actionEnvelopeProvider({ actor, skill }) {
-      return {
+      const envelope = {
         turnBonus: 0,
         resourceTransition: null,
         tokenTransition: {
@@ -118,6 +118,9 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
         },
         ...envelopeOverrides
       };
+      return typeof envelopeTransform === 'function'
+        ? envelopeTransform(envelope, { actor, skill })
+        : envelope;
     }
   });
   return provider(roster, actorId, decisionContext);
@@ -1722,4 +1725,97 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
   'a fractional own-data actor balance must not enter Native candidate admission');
 }
+
+// The top-level tokenTransition slot must be captured as an own data
+// descriptor before any normal property read can invoke a provider getter.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let getterCalls = 0;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      const ledger = envelope.tokenTransition;
+      Object.defineProperty(envelope, 'tokenTransition', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return ledger;
+        }
+      });
+      return envelope;
+    }
+  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
+  'an accessor-backed top-level tokenTransition must be rejected before candidate creation');
+  assert.equal(getterCalls, 0, 'top-level tokenTransition getters must never execute');
+  assert.deepEqual(fixture.roster, before,
+    'an invalid top-level tokenTransition descriptor must not mutate the source roster');
+}
+
+// Nested ledger fields are copied from descriptors, not ordinary property
+// reads. A nested accessor is rejected without invoking its getter.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  let getterCalls = 0;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      Object.defineProperty(envelope.tokenTransition, 'cost', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return 0;
+        }
+      });
+      return envelope;
+    }
+  }), 'STRATEGY_TOKEN_TRANSITION_INVALID',
+  'a nested token ledger accessor must be rejected before candidate creation');
+  assert.equal(getterCalls, 0, 'nested token ledger getters must never execute');
+  assert.deepEqual(fixture.roster, before,
+    'an invalid nested token ledger descriptor must not mutate the source roster');
+}
+
+// A Proxy [[Get]] trap on the nested ledger is never needed. The native
+// descriptor reader snapshots the data values once, then downstream action
+// construction consumes only that detached plain-data snapshot.
+{
+  const fixture = baseRoster();
+  let getTrapCalls = 0;
+  const actions = makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeTransform(envelope) {
+      const ledger = envelope.tokenTransition;
+      envelope.tokenTransition = new Proxy(ledger, {
+        get(target, key, receiver) {
+          if (key === 'cost' || key === 'gain' || key === 'max'
+              || key === 'costPhase' || key === 'gainPhase'
+              || key === 'gainOnlyIfActorAlive') {
+            getTrapCalls += 1;
+            throw new Error('tokenTransition [[Get]] must not execute');
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      return envelope;
+    }
+  });
+  assert.equal(getTrapCalls, 0,
+    'nested token ledger snapshot and action construction must not invoke Proxy [[Get]]');
+  assert.equal(actions.length, 1,
+    'a stable own-data Proxy view may be normalized into a validated plain-data ledger');
+  assert.equal(actions[0].tokenTransition.cost, 0,
+    'downstream action construction must use the descriptor snapshot, not the original Proxy');
+  assert.equal(actions[0].tokenTransition.max, 100);
+}
+
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
