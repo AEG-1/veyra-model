@@ -219,6 +219,134 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(secondRaw.partyArmorPenSkipNextOwnerEnd, false);
 }
 
+// A recipient descriptor trap must not be able to replace Object/Reflect
+// transaction primitives and forge a successful commit. The later recipient
+// acknowledges a no-op turns write; the first recipient poisons descriptor
+// reads/writes and rollback operations. Captured operations must detect the
+// real postcondition mismatch and restore every original descriptor.
+{
+  const firstRaw = makeUnit('applier');
+  const secondRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeSecond = descriptors(secondRaw);
+  const originalGetOwn = Object.getOwnPropertyDescriptor;
+  const originalDefine = Object.defineProperty;
+  const originalReflectDefine = Reflect.defineProperty;
+  const originalReflectDelete = Reflect.deleteProperty;
+  const firstExpected = {
+    id: 'applier',
+    armorPenBuff: 0.13,
+    partyArmorPenBuff: 0.10,
+    partyArmorPenTurns: 1,
+    partyArmorPenApplierId: 'applier',
+    partyArmorPenSkipNextOwnerEnd: true
+  };
+  const secondExpected = {
+    id: 'recipient',
+    armorPenBuff: 0.13,
+    partyArmorPenBuff: 0.10,
+    partyArmorPenTurns: 1,
+    partyArmorPenApplierId: 'applier',
+    partyArmorPenSkipNextOwnerEnd: false
+  };
+  let poisoned = false;
+  let writeStarted = false;
+  let definePoisonCalls = 0;
+  let forgedReadCalls = 0;
+  let reflectDefinePoisonCalls = 0;
+  let reflectDeletePoisonCalls = 0;
+  let failure = null;
+  let result = null;
+  let first;
+  let second;
+  const rawFor = target => target === first ? firstRaw
+    : target === second ? secondRaw : target;
+  const expectedFor = target => rawFor(target) === firstRaw ? firstExpected
+    : rawFor(target) === secondRaw ? secondExpected : null;
+
+  first = new Proxy(firstRaw, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'id' && !poisoned) {
+        poisoned = true;
+        Object.getOwnPropertyDescriptor = (candidate, key) => {
+          const raw = rawFor(candidate);
+          const expected = expectedFor(candidate);
+          if (writeStarted && expected
+              && Object.prototype.hasOwnProperty.call(expected, key)) {
+            const actual = originalGetOwn(raw, key);
+            if (actual) {
+              forgedReadCalls += 1;
+              return { ...actual, value: expected[key] };
+            }
+          }
+          return originalGetOwn(candidate, key);
+        };
+        Object.defineProperty = candidate => {
+          definePoisonCalls += 1;
+          writeStarted = true;
+          return candidate;
+        };
+        Reflect.defineProperty = () => {
+          reflectDefinePoisonCalls += 1;
+          return true;
+        };
+        Reflect.deleteProperty = () => {
+          reflectDeletePoisonCalls += 1;
+          return true;
+        };
+      }
+      return originalGetOwn(target, field);
+    },
+    defineProperty(target, field, descriptor) {
+      writeStarted = true;
+      return originalReflectDefine(target, field, descriptor);
+    }
+  });
+  second = new Proxy(secondRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) {
+        writeStarted = true;
+        return true;
+      }
+      return originalReflectDefine(target, field, descriptor);
+    }
+  });
+
+  try {
+    result = applyPartyGrant([first, second]);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.getOwnPropertyDescriptor = originalGetOwn;
+    Object.defineProperty = originalDefine;
+    Reflect.defineProperty = originalReflectDefine;
+    Reflect.deleteProperty = originalReflectDelete;
+  }
+
+  assert.equal(poisoned, true,
+    'the first recipient id descriptor trap must poison the descriptor primitives');
+  assert.equal(writeStarted, true,
+    'the transaction must reach the attempted later-recipient write');
+  assert.equal(failure?.code, 'STRATEGY_PARTY_AP_WRITE_FAILED',
+    'captured reads must detect the real no-op write instead of accepting forged descriptors');
+  assert.equal(failure?.unitId, 'recipient');
+  assert.equal(failure?.field, 'partyArmorPenTurns');
+  assert.equal(failure?.reason, 'postcondition_mismatch');
+  assert.equal(result, null);
+  assert.equal(definePoisonCalls, 0,
+    'the grant must bypass the poisoned ambient Object.defineProperty');
+  assert.equal(forgedReadCalls, 0,
+    'the grant must bypass the poisoned ambient Object.getOwnPropertyDescriptor');
+  assert.equal(reflectDefinePoisonCalls, 0,
+    'rollback must use its captured Reflect.defineProperty');
+  assert.equal(reflectDeletePoisonCalls, 0,
+    'rollback must use its captured Reflect.deleteProperty');
+  assert.deepEqual(descriptors(firstRaw), beforeFirst,
+    'the applier must be restored exactly after the later no-op write');
+  assert.deepEqual(descriptors(secondRaw), beforeSecond,
+    'the recipient must be restored exactly after its no-op write');
+}
+
 // A Proxy may report success for a no-op write on a later recipient. The
 // entire recipient batch must be restored before returning a write failure.
 {
