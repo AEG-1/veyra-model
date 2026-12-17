@@ -117,62 +117,47 @@ function snapshotTerminalCombatants(combatants) {
       ['id', 'side', 'alive', 'hp', 'slotVacant'], {
         code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
         context: `combatants[${index}]`,
-        optional: ['id', 'slotVacant']
+        optional: ['slotVacant']
       }));
   }
 
-  // Anonymous minimal rows remain supported for isolated predicate fixtures.
-  // Once any row supplies an actor identity, however, every row must carry a
-  // valid unique own-data identity. Duplicate IDs can otherwise make one actor
-  // appear on both sides or inflate a side's survivor count.
-  const identifiedRows = snapshots.filter(unit => Object.prototype.hasOwnProperty.call(unit, 'id'));
-  if (identifiedRows.length !== 0 && identifiedRows.length !== snapshots.length) {
-    throw terminalInputError(
-      'combatants must either all supply actor IDs or all omit them',
-      'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
-      'id'
-    );
-  }
-  if (identifiedRows.length > 0) {
-    const ids = new Set();
-    for (let index = 0; index < snapshots.length; index += 1) {
-      const id = snapshots[index].id;
-      if (!((typeof id === 'string' && id.trim().length > 0)
-          || (typeof id === 'number' && Number.isFinite(id)))) {
-        throw terminalInputError(
-          `combatants[${index}].id must be a nonempty string or finite number`,
-          'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
-          'id'
-        );
-      }
-      const identity = String(id);
-      if (ids.has(identity)) {
-        throw terminalInputError(
-          `combatants contains duplicate actor ID ${identity}`,
-          'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
-          'id'
-        );
-      }
-      ids.add(identity);
+  // Terminal attribution depends on counting distinct actors, so every
+  // combatant row (including explicit vacant initiative rows) must carry a
+  // valid own-data identity. Anonymous fixtures use synthetic IDs rather than
+  // opting out of the same uniqueness contract used by real Engine rosters.
+  const ids = new Set();
+  for (let index = 0; index < snapshots.length; index += 1) {
+    const id = snapshots[index].id;
+    if (!((typeof id === 'string' && id.trim().length > 0)
+        || (typeof id === 'number' && Number.isFinite(id)))) {
+      throw terminalInputError(
+        `combatants[${index}].id must be a nonempty string or finite number`,
+        'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+        'id'
+      );
     }
+    const identity = String(id);
+    if (ids.has(identity)) {
+      throw terminalInputError(
+        `combatants contains duplicate actor ID ${identity}`,
+        'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
+        'id'
+      );
+    }
+    ids.add(identity);
   }
 
   // A later row's own-data descriptor trap may mutate an earlier row after
-  // its ID was first captured. Re-read the complete optional identity set
-  // after the roster snapshot, then repeat the full sweep so one-shot
-  // cross-row re-entrancy cannot publish a stale uniqueness result. This also
-  // verifies that an all-anonymous fixture did not acquire an ID mid-snapshot.
+  // its ID was first captured. Re-read the complete identity set after the
+  // roster snapshot, then repeat the full sweep so cross-row re-entrancy
+  // cannot publish a stale uniqueness result.
   for (let pass = 0; pass < 2; pass += 1) {
     for (let index = 0; index < identitySources.length; index += 1) {
       const current = readTerminalOwnData(identitySources[index], ['id'], {
         code: 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
-        context: `combatants[${index}]`,
-        optional: ['id']
+        context: `combatants[${index}]`
       });
-      const beforeHasId = Object.prototype.hasOwnProperty.call(snapshots[index], 'id');
-      const currentHasId = Object.prototype.hasOwnProperty.call(current, 'id');
-      if (beforeHasId !== currentHasId
-          || (beforeHasId && !Object.is(snapshots[index].id, current.id))) {
+      if (!Object.is(snapshots[index].id, current.id)) {
         throw terminalInputError(
           `combatants[${index}].id changed during terminal roster inspection`,
           'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID',
