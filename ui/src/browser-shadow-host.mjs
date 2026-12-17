@@ -63,6 +63,7 @@ const HOST_URL_GETTERS = (() => {
 function hostApply(fn, receiver, args) { return HOST_REFLECT_APPLY(fn, receiver, args); }
 function hostHasOwn(value, key) { return hostApply(HOST_OBJECT_HAS_OWN, value, [key]); }
 function hostArrayIsArray(value) { try { return HOST_ARRAY_IS_ARRAY(value); } catch (_) { return false; } }
+function hostArrayMap(array, callback) { return hostApply(HOST_ARRAY_MAP, array, [callback]); }
 function hostSetHas(set, value) { return hostApply(HOST_SET_HAS, set, [value]); }
 function hostSetAdd(set, value) { hostApply(HOST_SET_ADD, set, [value]); }
 function hostSetDelete(set, value) { hostApply(HOST_SET_DELETE, set, [value]); }
@@ -192,16 +193,16 @@ function validRecord(value, path) {
 }
 
 function positiveMatchId(value) {
-  const text = typeof value === 'number' ? String(value) : value;
+  const text = typeof value === 'number' ? HOST_STRING(value) : value;
   if (!(typeof text === 'string' && /^\d+$/.test(text))) return null;
-  const number = Number(text);
+  const number = HOST_NUMBER(text);
   return hostNumberIsSafeInteger(number) && number > 0 ? number : null;
 }
 
 function safeCursor(value) {
-  const text = typeof value === 'number' ? String(value) : value;
+  const text = typeof value === 'number' ? HOST_STRING(value) : value;
   if (!(typeof text === 'string' && /^\d+$/.test(text))) return null;
-  const number = Number(text);
+  const number = HOST_NUMBER(text);
   return hostNumberIsSafeInteger(number) && number >= 0 ? number : null;
 }
 
@@ -266,7 +267,7 @@ export function createSameOriginStateFetch({
     fail('VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED', 'only credential-free HTTP(S) pvp_battle.php pages are supported');
   }
   const pageMatchIds = hostUrlParamValues(pageUrl, URLCtor, 'match_id');
-  if (pageMatchIds.length > 1 || (pageMatchIds.length === 1 && pageMatchIds[0] !== String(expectedMatchId))) {
+  if (pageMatchIds.length > 1 || (pageMatchIds.length === 1 && pageMatchIds[0] !== HOST_STRING(expectedMatchId))) {
     fail('VEYRA_BROWSER_PAGE_MATCH_MISMATCH', 'page match_id must agree with the explicitly pinned match');
   }
 
@@ -290,7 +291,7 @@ export function createSameOriginStateFetch({
     const cursors = hostUrlParamValues(requestUrl, URLCtor, 'since_log_id');
     const freshFlags = hostUrlParamValues(requestUrl, URLCtor, 'fresh');
     const queryKeySummary = hostUrlParamKeySummary(requestUrl, URLCtor);
-    if (matchIds.length !== 1 || matchIds[0] !== String(expectedMatchId)
+    if (matchIds.length !== 1 || matchIds[0] !== HOST_STRING(expectedMatchId)
         || cursors.length !== 1 || safeCursor(cursors[0]) == null
         || freshFlags.length !== 1 || freshFlags[0] !== '1'
         || queryKeySummary.count !== 3 || queryKeySummary.invalid) {
@@ -431,7 +432,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
     for (let index = 0; index < length; index += 1) {
       let descriptor;
       try {
-        descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+        descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, HOST_STRING(index));
       } catch {
         fail(errorCode, path + '[' + index + '] could not be inspected', { field: path });
       }
@@ -446,7 +447,8 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
         descriptor.value, path + '[' + index + ']', errorCode, state, depth + 1
       );
     }
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       if (key === 'length') continue;
       const numericIndex = typeof key === 'string' && hostRegExpTest(/^(0|[1-9][0-9]*)$/, key)
         ? Number(key) : -1;
@@ -482,7 +484,8 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
       fail(errorCode, path + ' must not inherit configuration fields', { field: path });
     }
     snapshot = HOST_OBJECT_CREATE(null);
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       let descriptor;
       try {
         descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
@@ -537,7 +540,7 @@ function snapshotStartContextLayoutArray(value, path) {
   for (let index = 0; index < length; index += 1) {
     let descriptor;
     try {
-      descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+      descriptor = HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, HOST_STRING(index));
     } catch {
       fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
         path + '[' + index + '] could not be inspected', { field: path });
@@ -644,8 +647,9 @@ function normalizeStartContext(value) {
   // Do not accept caller-supplied transport/fetch/endpoints: the host owns the
   // read-only transport and its one-route allowlist. Check the prototype chain
   // as well as own properties without invoking lookup or property access traps.
-  for (const forbidden of ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider']) {
-    assertStartContextFieldAbsent(context, forbidden);
+  const forbiddenContextFields = ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider'];
+  for (let index = 0; index < forbiddenContextFields.length; index += 1) {
+    assertStartContextFieldAbsent(context, forbiddenContextFields[index]);
   }
 
   if (isSoloBattleValue != null && typeof isSoloBattleValue !== 'boolean') {
@@ -841,7 +845,7 @@ export function createVeyraBrowserShadowHost({
     let knownnessDigestWorldCount = 0;
     if (worldKnownnessLength !== null) {
       for (let index = 0; index < worldKnownnessLength; index += 1) {
-        const row = ownDataValue(rawWorldKnownness, String(index));
+        const row = ownDataValue(rawWorldKnownness, HOST_STRING(index));
         const digest = ownDataValue(row, 'knownnessSha256');
         if (typeof digest === 'string' && hostRegExpTest(/^[a-f0-9]{64}$/, digest)) {
           knownnessDigestWorldCount += 1;
@@ -1019,7 +1023,8 @@ export function createVeyraBrowserShadowHost({
     let actionCount = 0;
     let timeoutMarkerCount = 0;
     let explicitSkipCount = 0;
-    for (const turn of ownerTurns) {
+    for (let turnIndex = 0; turnIndex < ownerTurns.length; turnIndex += 1) {
+      const turn = ownerTurns[turnIndex];
       if (hostHasOwn(classificationCounts, turn?.classification)) {
         classificationCounts[turn.classification] += 1;
       }
@@ -1162,8 +1167,8 @@ export function createVeyraBrowserShadowHost({
             ? rawHypothesis.recommendation.candidateHandle : null,
           liveSubmissionAuthorized: rawHypothesis.recommendation?.liveSubmissionAuthorized === true
         }),
-        rankedCandidates: HOST_OBJECT_FREEZE((hostArrayIsArray(rawHypothesis.rankedCandidates)
-          ? hostApply(HOST_ARRAY_SLICE, rawHypothesis.rankedCandidates, [0, 5]) : []).map(row => {
+        rankedCandidates: HOST_OBJECT_FREEZE(hostArrayMap((hostArrayIsArray(rawHypothesis.rankedCandidates)
+          ? hostApply(HOST_ARRAY_SLICE, rawHypothesis.rankedCandidates, [0, 5]) : []), row => {
           const outcomeUnresolved = row?.status === 'outcome_unresolved';
           return HOST_OBJECT_FREEZE({
             candidateHandle: typeof row?.candidateHandle === 'string' && hostRegExpTest(/^candidate:[0-9]+$/, row.candidateHandle)
@@ -1177,8 +1182,8 @@ export function createVeyraBrowserShadowHost({
               ? HOST_OBJECT_FREEZE({ best: row.rankRange.best, worst: row.rankRange.worst }) : null
           });
         })),
-        assumptions: HOST_OBJECT_FREEZE((hostArrayIsArray(rawHypothesis.hypothesisSet?.assumptions)
-          ? rawHypothesis.hypothesisSet.assumptions : []).slice(0, 8).map(row => HOST_OBJECT_FREEZE({
+        assumptions: HOST_OBJECT_FREEZE(hostArrayMap((hostArrayIsArray(rawHypothesis.hypothesisSet?.assumptions)
+          ? hostApply(HOST_ARRAY_SLICE, rawHypothesis.hypothesisSet.assumptions, [0, 8]) : []), row => HOST_OBJECT_FREEZE({
           assumption: typeof row?.assumption === 'string' ? hostApply(HOST_ARRAY_SLICE, row.assumption, [0, 240]) : 'unavailable',
           evidenceClass: safeDiagnosticCode(row?.evidenceClass, 'unavailable')
         })))
@@ -1306,7 +1311,7 @@ export function createVeyraBrowserShadowHost({
             || hostUrlField(currentPageUrl, 'username', URLCtor) || hostUrlField(currentPageUrl, 'password', URLCtor) || hostUrlField(currentPageUrl, 'hash', URLCtor)
             || currentMatchIds.length !== startPageMatchIds.length
             || !arraysEqual(currentMatchIds, startPageMatchIds)
-            || (currentMatchIds.length === 1 && currentMatchIds[0] !== String(context.matchId))) {
+            || (currentMatchIds.length === 1 && currentMatchIds[0] !== HOST_STRING(context.matchId))) {
           fail('VEYRA_BROWSER_PAGE_CONTEXT_CHANGED', 'the browser page no longer matches the explicitly started battle context');
         }
       };
