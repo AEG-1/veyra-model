@@ -239,18 +239,14 @@ function listAegisRecipientSets(roster, actor) {
     const side = primitiveIdentity(readOwnData(unit, 'side', label).value, 'side', label);
     const alive = readOwnData(unit, 'alive', label, { required: false });
     const hp = readOwnData(unit, 'hp', label, { required: false });
-    const slotVacant = readOwnData(unit, 'slotVacant', label, { required: false });
-    let vacant = false;
-    if (slotVacant.present) {
-      if (typeof slotVacant.value !== 'boolean') {
-        fail('slotVacant', 'invalid_value', label + '.slotVacant must be boolean', id);
-      }
-      vacant = slotVacant.value;
-    } else if (hasInheritedField(unit, 'slotVacant', label, id)) {
-      fail('slotVacant', 'inherited_property',
-        label + '.slotVacant must not be inherited', id);
+    // A roster entry must carry an explicit vacancy disposition. Do not
+    // infer "not vacant" from a Proxy-reported prototype: an extensible Proxy
+    // can legally report null while its target inherits slotVacant=true.
+    const slotVacant = readOwnData(unit, 'slotVacant', label, { recipientId: id });
+    if (typeof slotVacant.value !== 'boolean') {
+      fail('slotVacant', 'invalid_value', label + '.slotVacant must be boolean', id);
     }
-    if (vacant) continue;
+    if (slotVacant.value) continue;
 
     const ledgerDescriptor = readOwnData(unit, 'aegisProtections', label, { recipientId: id });
     // Snapshot caller-owned links before invoking the canonical Engine

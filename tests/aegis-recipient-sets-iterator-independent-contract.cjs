@@ -14,6 +14,7 @@ const makeUnit = (id, side, aegisProtections = []) => ({
   side,
   alive: true,
   hp: 100,
+  slotVacant: false,
   aegisProtections
 });
 
@@ -127,6 +128,26 @@ for (const item of originals) {
       && error.field === 'roster[2]'
       && error.reason === 'missing_own_data',
   'a missing roster slot fails closed instead of changing the candidate set');
+}
+
+// An extensible Proxy cannot hide an inherited vacant-slot marker by
+// reporting a forged null prototype. Enumeration requires an own boolean
+// vacancy disposition and fails before it can admit this unit.
+{
+  const inheritedVacant = Object.assign(
+    Object.create({ slotVacant: true }),
+    makeUnit('ally-hidden-vacancy', 'ally')
+  );
+  delete inheritedVacant.slotVacant;
+  const hiddenVacancy = new Proxy(inheritedVacant, {
+    getPrototypeOf() { return null; }
+  });
+  const hostileRoster = [actor, hiddenVacancy];
+  assert.throws(() => listAegisRecipientSets(hostileRoster, actor), error =>
+    error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.field === 'slotVacant'
+      && error.reason === 'missing_own_data',
+  'a Proxy-reported null prototype must not hide inherited slotVacant=true');
 }
 
 // Canonical ordering must match code-unit Array#sort behavior, not the
