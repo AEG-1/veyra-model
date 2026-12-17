@@ -2136,6 +2136,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   };
   const poisonedCalls = { find: 0, filter: 0, map: 0 };
   const poisonedStacks = { find: [], filter: [], map: [] };
+  const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let inheritedIndexSetterCalls = 0;
   let ownKeysCalls = 0;
   let resolverCalls = 0;
   let result = null;
@@ -2159,6 +2161,12 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
           }
         });
       }
+      Object.defineProperty(Array.prototype, '0', {
+        configurable: true,
+        enumerable: false,
+        get() { return undefined; },
+        set() { inheritedIndexSetterCalls += 1; }
+      });
       return Reflect.ownKeys(target);
     }
   });
@@ -2185,6 +2193,11 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
       const method = methodNames[index];
       Object.defineProperty(Array.prototype, method, originalDescriptors[method]);
     }
+    if (originalArrayZeroDescriptor) {
+      Object.defineProperty(Array.prototype, '0', originalArrayZeroDescriptor);
+    } else {
+      delete Array.prototype[0];
+    }
     roster[1] = originalLaterRow;
   }
 
@@ -2195,6 +2208,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.deepEqual(poisonedCalls, { find: 0, filter: 0, map: 0 },
     'post-snapshot actor lookup, Aegis selection and substitution must not call page methods; stacks: '
       + JSON.stringify(poisonedStacks));
+  assert.equal(inheritedIndexSetterCalls, 0,
+    'post-snapshot internal arrays must not dispatch through inherited Array.prototype[0] setters');
   assert.equal(resolverCalls, 1,
     'the custom non-attack resolver must run once after correct Aegis participant branding');
   assert.equal(result.afterState[2].id, 'token-ledger-aegis-recipient',
@@ -2206,6 +2221,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     protectorId: 'token-ledger-owner',
     source: 'Aegis Intervention'
   }], 'the Aegis expiry result must retain the correct branded participant identity');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
+    'restore the exact original Array.prototype[0] descriptor');
   for (let index = 0; index < methodNames.length; index += 1) {
     const method = methodNames[index];
     assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, method), originalDescriptors[method],
