@@ -134,7 +134,7 @@ function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context =
   const rule = NON_ULTIMATE_RESOURCE_SKILLS.get(skillName);
   if (!rule) return null;
   const declaredNames = ADVANCED_RESOURCE_NAME_KEYS
-    .filter(key => Object.prototype.hasOwnProperty.call(actor, key) && actor[key] != null)
+    .filter(key => tokenBoundaryHasOwn(actor, key) && actor[key] != null)
     .map(key => actor[key]);
   if (!declaredNames.length || declaredNames.some(name => typeof name !== 'string' || !name.trim())) return null;
   if (declaredNames.some(name => name !== declaredNames[0])) return null;
@@ -155,9 +155,9 @@ function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context =
     if (scope.explicitCurrentResourceRequired || scope.explicitResourceMaxRequired
         || scope.supportedCurrentResourceValues) {
       const hasCurrent = ['resource', 'advancedResource', 'advanced_resource']
-        .some(key => Object.prototype.hasOwnProperty.call(actor, key) && actor[key] != null);
+        .some(key => tokenBoundaryHasOwn(actor, key) && actor[key] != null);
       const hasMax = ['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']
-        .some(key => Object.prototype.hasOwnProperty.call(actor, key) && actor[key] != null);
+        .some(key => tokenBoundaryHasOwn(actor, key) && actor[key] != null);
       if ((scope.explicitCurrentResourceRequired && !hasCurrent)
           || (scope.explicitResourceMaxRequired && !hasMax)) continue;
       let state;
@@ -223,15 +223,15 @@ function sourceNumericStateAllows(unit, field, allowedStates) {
   // provenance; do not mistake that for browser wire-type evidence.
   const states = unit?.sourceFieldStates;
   if (!states || typeof states !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(states)
-      || !Object.prototype.hasOwnProperty.call(states, 'hp')) return true;
-  return Object.prototype.hasOwnProperty.call(states, field)
+      || !tokenBoundaryHasOwn(states, 'hp')) return true;
+  return tokenBoundaryHasOwn(states, field)
     && allowedStates.includes(states[field]);
 }
 
 function inspectInheritedDataDescriptor(value, field) {
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(value);
+    prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(value);
   } catch (_reflectionError) {
     return { status: 'invalid', reason: 'reflection_failure' };
   }
@@ -245,13 +245,13 @@ function inspectInheritedDataDescriptor(value, field) {
     depth += 1;
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
     } catch (_reflectionError) {
       return { status: 'invalid', reason: 'reflection_failure' };
     }
     if (descriptor) return { status: 'present' };
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(prototype);
     } catch (_reflectionError) {
       return { status: 'invalid', reason: 'reflection_failure' };
     }
@@ -273,12 +273,12 @@ function snapshotActionEnvelopeEvidence(envelope) {
   });
   let evidenceDescriptor;
   try {
-    evidenceDescriptor = Object.getOwnPropertyDescriptor(envelope, 'evidence');
+    evidenceDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(envelope, 'evidence');
   } catch (_reflectionError) {
     return empty('reflection_failure');
   }
   if (!evidenceDescriptor) return empty('missing');
-  if (!Object.prototype.hasOwnProperty.call(evidenceDescriptor, 'value')) {
+  if (!tokenBoundaryHasOwn(evidenceDescriptor, 'value')) {
     return empty('non_data');
   }
   const source = evidenceDescriptor.value;
@@ -287,7 +287,7 @@ function snapshotActionEnvelopeEvidence(envelope) {
   const value = {};
   let keys;
   try {
-    keys = Reflect.ownKeys(source);
+    keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(source);
   } catch (_reflectionError) {
     return empty('reflection_failure');
   }
@@ -295,12 +295,12 @@ function snapshotActionEnvelopeEvidence(envelope) {
     if (typeof key !== 'string') continue;
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(source, key);
+      descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(source, key);
     } catch (_reflectionError) {
       continue;
     }
     if (!descriptor || !descriptor.enumerable
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+        || !tokenBoundaryHasOwn(descriptor, 'value')) continue;
     const fieldValue = descriptor.value;
     if (fieldValue === null || ['string', 'number', 'boolean'].includes(typeof fieldValue)) {
       value[key] = fieldValue;
@@ -309,12 +309,12 @@ function snapshotActionEnvelopeEvidence(envelope) {
 
   let healDescriptor;
   try {
-    healDescriptor = Object.getOwnPropertyDescriptor(source, 'healMultiplier');
+    healDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(source, 'healMultiplier');
   } catch (_reflectionError) {
     return { value, healMultiplierStatus: 'reflection_failure', healMultiplier: null };
   }
   if (!healDescriptor) return { value, healMultiplierStatus: 'missing', healMultiplier: null };
-  if (!Object.prototype.hasOwnProperty.call(healDescriptor, 'value')) {
+  if (!tokenBoundaryHasOwn(healDescriptor, 'value')) {
     return { value, healMultiplierStatus: 'non_data', healMultiplier: null };
   }
   if (typeof healDescriptor.value !== 'string' || !healDescriptor.value.trim()) {
@@ -681,9 +681,9 @@ function deriveTokenAffordabilityPreflight(actor, skill, actorId) {
 }
 
 function deriveUltimateReadinessGate(actor, skill, actorId) {
-  const currentFields = ULTIMATE_RESOURCE_KEYS.filter(key => Object.prototype.hasOwnProperty.call(actor, key)
+  const currentFields = ULTIMATE_RESOURCE_KEYS.filter(key => tokenBoundaryHasOwn(actor, key)
     && actor[key] != null);
-  const maxFields = ULTIMATE_RESOURCE_MAX_KEYS.filter(key => Object.prototype.hasOwnProperty.call(actor, key)
+  const maxFields = ULTIMATE_RESOURCE_MAX_KEYS.filter(key => tokenBoundaryHasOwn(actor, key)
     && actor[key] != null);
   if (!currentFields.length || !maxFields.length) {
     fail('STRATEGY_ULTIMATE_RESOURCE_STATE_MISSING',
@@ -735,8 +735,8 @@ function snapshotAvailabilityOwnDataRecord(value, label, code, { allowMissing = 
   let prototype;
   let keys;
   try {
-    prototype = Object.getPrototypeOf(value);
-    keys = Reflect.ownKeys(value);
+    prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(value);
+    keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(value);
   } catch (_reflectionError) {
     fail(code, label + ' could not be inspected without executing property access');
   }
@@ -747,23 +747,23 @@ function snapshotAvailabilityOwnDataRecord(value, label, code, { allowMissing = 
     fail(code, label + ' exceeds the own-property count limit');
   }
 
-  const detached = Object.create(null);
+  const detached = TOKEN_BOUNDARY_OBJECT_CREATE(null);
   for (const key of keys) {
     if (typeof key !== 'string') {
       fail(code, label + ' may not contain symbol-keyed fields');
     }
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, key);
+      descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
     } catch (_reflectionError) {
       fail(code, label + '.' + key + ' descriptor could not be inspected');
     }
     if (!descriptor
-        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !tokenBoundaryHasOwn(descriptor, 'value')
         || descriptor.enumerable !== true) {
       fail(code, label + '.' + key + ' must be an own enumerable data property');
     }
-    Object.defineProperty(detached, key, {
+    TOKEN_BOUNDARY_DEFINE_PROPERTY(detached, key, {
       value: descriptor.value, enumerable: true, writable: true, configurable: true
     });
   }
@@ -781,13 +781,13 @@ function snapshotAvailabilityProviderResult(value, { includeDecisionBinding = fa
   if (!result || typeof result !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result)) return result;
 
   let snapshot = result;
-  if (Object.prototype.hasOwnProperty.call(result, 'gates')) {
+  if (tokenBoundaryHasOwn(result, 'gates')) {
     const gates = snapshotAvailabilityOwnDataRecord(
       result.gates, 'availability provider gates', code);
     if (gates && typeof gates === 'object' && !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(gates)) {
       const gateSnapshot = { ...gates };
       for (const gateName of AVAILABILITY_GATES) {
-        if (!Object.prototype.hasOwnProperty.call(gates, gateName)) continue;
+        if (!tokenBoundaryHasOwn(gates, gateName)) continue;
         gateSnapshot[gateName] = snapshotAvailabilityOwnDataRecord(
           gates[gateName], 'availability provider gate ' + gateName, code);
       }
@@ -798,7 +798,7 @@ function snapshotAvailabilityProviderResult(value, { includeDecisionBinding = fa
   }
 
   if (includeDecisionBinding
-      && Object.prototype.hasOwnProperty.call(snapshot, 'decisionBinding')) {
+      && tokenBoundaryHasOwn(snapshot, 'decisionBinding')) {
     snapshot = {
       ...snapshot,
       decisionBinding: snapshotAvailabilityOwnDataRecord(
@@ -818,7 +818,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
     fail('STRATEGY_SKILL_AVAILABILITY_UNDECLARED', `availability provider must return a status for ${actorId}:${skillName}`);
   }
   const allowedTopLevel = new Set(['status', 'evidence', 'gates']);
-  const unknownTopLevel = Object.keys(result).filter(key => !allowedTopLevel.has(key));
+  const unknownTopLevel = TOKEN_BOUNDARY_OBJECT_KEYS(result).filter(key => !allowedTopLevel.has(key));
   if (unknownTopLevel.length) {
     fail('STRATEGY_SKILL_AVAILABILITY_FIELDS_INVALID',
       `availability for ${actorId}:${skillName} contains unsupported fields: ${unknownTopLevel.sort().join(', ')}`,
@@ -835,8 +835,8 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
       `availability for ${actorId}:${skillName} requires explicit assessments for all eligibility gates`,
       { requiredGates: AVAILABILITY_GATES.slice() });
   }
-  const missingGates = AVAILABILITY_GATES.filter(key => !Object.prototype.hasOwnProperty.call(result.gates, key));
-  const unknownGates = Object.keys(result.gates).filter(key => !AVAILABILITY_GATES.includes(key));
+  const missingGates = AVAILABILITY_GATES.filter(key => !tokenBoundaryHasOwn(result.gates, key));
+  const unknownGates = TOKEN_BOUNDARY_OBJECT_KEYS(result.gates).filter(key => !AVAILABILITY_GATES.includes(key));
   if (missingGates.length || unknownGates.length) {
     fail('STRATEGY_SKILL_AVAILABILITY_GATES_INVALID',
       `availability gates for ${actorId}:${skillName} must contain the exact required gate set`,
@@ -851,7 +851,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
         `availability gate ${gateName} for ${actorId}:${skillName} must be an object`, { gate: gateName });
     }
     const allowedGateFields = new Set(['status', 'evidence', 'reason']);
-    const extraGateFields = Object.keys(gate).filter(key => !allowedGateFields.has(key));
+    const extraGateFields = TOKEN_BOUNDARY_OBJECT_KEYS(gate).filter(key => !allowedGateFields.has(key));
     if (extraGateFields.length) {
       fail('STRATEGY_SKILL_AVAILABILITY_GATE_FIELDS_INVALID',
         `availability gate ${gateName} for ${actorId}:${skillName} contains unsupported fields`,
@@ -1117,7 +1117,7 @@ function readOwnDataTargetRecord(value, label, code) {
   let keys;
   try {
     isArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value);
-    if (!isArray) prototype = Object.getPrototypeOf(value);
+    if (!isArray) prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(value);
   } catch (_) {
     fail(code, label + ' record identity or prototype could not be inspected');
   }
@@ -1125,7 +1125,7 @@ function readOwnDataTargetRecord(value, label, code) {
     fail(code, label + ' must be a plain own-data record');
   }
   try {
-    keys = Reflect.ownKeys(value);
+    keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(value);
   } catch (_) {
     fail(code, label + ' own keys could not be inspected');
   }
@@ -1136,19 +1136,19 @@ function readOwnDataTargetRecord(value, label, code) {
     if (typeof key !== 'string') fail(code, label + ' may not contain symbol-keyed fields');
     if (key.length > 256) fail(code, label + ' property names must not exceed 256 characters');
   }
-  const result = Object.create(null);
+  const result = TOKEN_BOUNDARY_OBJECT_CREATE(null);
   for (const key of keys) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, key);
+      descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
     } catch (_) {
       fail(code, label + '.' + key + ' descriptor could not be inspected');
     }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    if (!descriptor || !tokenBoundaryHasOwn(descriptor, 'value')
         || descriptor.enumerable !== true) {
       fail(code, label + '.' + key + ' must be an own enumerable data property');
     }
-    Object.defineProperty(result, key, {
+    TOKEN_BOUNDARY_DEFINE_PROPERTY(result, key, {
       value: descriptor.value, enumerable: true, writable: false, configurable: false
     });
   }
@@ -1166,13 +1166,13 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
 
   let lengthDescriptor;
   try {
-    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    lengthDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
   } catch (_) {
     fail(code, label + ' array length descriptor could not be inspected');
   }
   if (!lengthDescriptor
-      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value)
+      || !tokenBoundaryHasOwn(lengthDescriptor, 'value')
+      || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
       || lengthDescriptor.value < 0
       || lengthDescriptor.value > maxLength
       || lengthDescriptor.enumerable !== false
@@ -1184,8 +1184,8 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
   let prototype;
   let keys;
   try {
-    prototype = Object.getPrototypeOf(value);
-    keys = Reflect.ownKeys(value);
+    prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(value);
+    keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(value);
   } catch (_) {
     fail(code, label + ' array prototype or own keys could not be inspected');
   }
@@ -1204,7 +1204,7 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
       fail(code, label + ' must not contain non-index array properties');
     }
     const index = Number(key);
-    if (!Number.isSafeInteger(index) || index >= length) {
+    if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(index) || index >= length) {
       fail(code, label + ' must contain only in-range array indexes');
     }
   }
@@ -1213,17 +1213,17 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
   for (let index = 0; index < length; index += 1) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
     } catch (_) {
       fail(code, label + '[' + index + '] descriptor could not be inspected');
     }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    if (!descriptor || !tokenBoundaryHasOwn(descriptor, 'value')
         || descriptor.enumerable !== true) {
       fail(code, label + '[' + index + '] must be an own enumerable data element');
     }
     if (primitiveIdentity
         && !((typeof descriptor.value === 'string' && descriptor.value.trim())
-          || (typeof descriptor.value === 'number' && Number.isSafeInteger(descriptor.value)))) {
+          || (typeof descriptor.value === 'number' && TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(descriptor.value)))) {
       fail(code, label + '[' + index + '] must be a nonempty primitive string or safe-integer numeric identity');
     }
     rows.push(descriptor.value);
@@ -1341,7 +1341,7 @@ function snapshotTargetProviderResult(value, skillName) {
         const text = snapshotText(node, path);
         if (text.trim()) return text;
       }
-      if (typeof node === 'number' && Number.isSafeInteger(node)) return node;
+      if (typeof node === 'number' && TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(node)) return node;
       fail(identityCode,
         path + ' must be a nonempty primitive string or safe-integer numeric identity');
     }
@@ -1373,13 +1373,13 @@ function snapshotTargetProviderResult(value, skillName) {
     if (isArray) {
       let lengthDescriptor;
       try {
-        lengthDescriptor = Object.getOwnPropertyDescriptor(node, 'length');
+        lengthDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(node, 'length');
       } catch (_reflectionError) {
         failArray(path, 'array length descriptor could not be inspected');
       }
       if (!lengthDescriptor
-          || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-          || !Number.isSafeInteger(lengthDescriptor.value)
+          || !tokenBoundaryHasOwn(lengthDescriptor, 'value')
+          || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
           || lengthDescriptor.value < 0
           || lengthDescriptor.value > maxArrayLength) {
         failArray(path, 'must have a bounded own safe-integer length');
@@ -1390,11 +1390,11 @@ function snapshotTargetProviderResult(value, skillName) {
     let prototype;
     let keys;
     try {
-      prototype = Object.getPrototypeOf(node);
+      prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(node);
       // The own-key inventory is now bounded for arrays. Collect it before
       // individual descriptors so sparse arrays and extra properties can be
       // rejected without materializing a partial snapshot.
-      keys = Reflect.ownKeys(node);
+      keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(node);
     } catch (_reflectionError) {
       const identityCode = identityArrayErrorCode(path);
       if (identityCode) {
@@ -1424,18 +1424,18 @@ function snapshotTargetProviderResult(value, skillName) {
       for (const key of keys) {
         if (key === 'length') continue;
         if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)
-            || !Number.isSafeInteger(Number(key)) || Number(key) >= length) {
+            || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(Number(key)) || Number(key) >= length) {
           failArray(path, 'must contain only in-range numeric indexes');
         }
       }
       for (let index = 0; index < length; index += 1) {
         let descriptor;
         try {
-          descriptor = Object.getOwnPropertyDescriptor(node, String(index));
+          descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(node, String(index));
         } catch (_reflectionError) {
           failArray(path + '[' + index + ']', 'array element descriptor could not be inspected');
         }
-        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        if (!descriptor || !tokenBoundaryHasOwn(descriptor, 'value')
             || descriptor.enumerable !== true) {
           const identityCode = identityErrorCode(path + '[' + index + ']') || identityArrayErrorCode(path);
           if (identityCode) {
@@ -1451,17 +1451,17 @@ function snapshotTargetProviderResult(value, skillName) {
       if (prototype !== Object.prototype && prototype !== null) {
         failResult(path, 'record must use the ordinary Object or null prototype');
       }
-      result = Object.create(null);
+      result = TOKEN_BOUNDARY_OBJECT_CREATE(null);
       for (const key of keys) {
         if (typeof key !== 'string') failResult(path, 'record may not contain symbol-keyed fields');
         const boundedKey = snapshotText(key, path + '.<property>');
         let descriptor;
         try {
-          descriptor = Object.getOwnPropertyDescriptor(node, key);
+          descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(node, key);
         } catch (_reflectionError) {
           failResult(path + '.' + boundedKey, 'property descriptor could not be inspected');
         }
-        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        if (!descriptor || !tokenBoundaryHasOwn(descriptor, 'value')
             || descriptor.enumerable !== true) {
           // The provider-result graph is an outer boundary around target
           // specs. Keep the existing target-spec identity error contract even
@@ -1476,7 +1476,7 @@ function snapshotTargetProviderResult(value, skillName) {
           }
           failResult(path + '.' + boundedKey, 'must be an own enumerable data property');
         }
-        Object.defineProperty(result, boundedKey, {
+        TOKEN_BOUNDARY_DEFINE_PROPERTY(result, boundedKey, {
           value: snapshot(descriptor.value, path + '.' + boundedKey, depth + 1),
           enumerable: true,
           writable: false,
@@ -1518,15 +1518,15 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
   const targetSpec = readOwnDataTargetRecord(
     spec, skill.name + ' target spec', 'STRATEGY_TARGET_SPEC_FIELDS_INVALID');
   const allowedFields = new Set(['targetId', 'targetIds', 'targetCount', 'metadata']);
-  const unknownFields = Object.keys(targetSpec).filter(key => !allowedFields.has(key));
+  const unknownFields = TOKEN_BOUNDARY_OBJECT_KEYS(targetSpec).filter(key => !allowedFields.has(key));
   if (unknownFields.length) {
     fail('STRATEGY_TARGET_SPEC_FIELDS_INVALID',
       `${skill.name} target spec contains unsupported fields: ${unknownFields.sort().join(', ')}`,
       { fields: unknownFields.sort() });
   }
 
-  const hasTargetId = Object.prototype.hasOwnProperty.call(targetSpec, 'targetId') && targetSpec.targetId != null;
-  const hasTargetIds = Object.prototype.hasOwnProperty.call(targetSpec, 'targetIds') && targetSpec.targetIds != null;
+  const hasTargetId = tokenBoundaryHasOwn(targetSpec, 'targetId') && targetSpec.targetId != null;
+  const hasTargetIds = tokenBoundaryHasOwn(targetSpec, 'targetIds') && targetSpec.targetIds != null;
   if (hasTargetId && hasTargetIds) {
     fail('STRATEGY_TARGET_SPEC_AMBIGUOUS', `${skill.name} target spec cannot declare both targetId and targetIds`);
   }
@@ -1551,7 +1551,7 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
     fail('STRATEGY_TARGET_SPEC_DUPLICATE_IDS', `${skill.name} targetIds contains duplicates`);
   }
 
-  const hasTargetCount = Object.prototype.hasOwnProperty.call(targetSpec, 'targetCount') && targetSpec.targetCount != null;
+  const hasTargetCount = tokenBoundaryHasOwn(targetSpec, 'targetCount') && targetSpec.targetCount != null;
   const targetCount = hasTargetCount ? targetSpec.targetCount : undefined;
   if (hasTargetCount && (!Number.isInteger(targetCount) || targetCount < 1 || targetCount > byId.size)) {
     fail('STRATEGY_TARGET_COUNT_INVALID',
@@ -1583,8 +1583,8 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
     }
-    if (Object.keys(metadataData).sort().join('|') !== 'aegisRecipientIds'
-        || !Object.prototype.hasOwnProperty.call(metadataData, 'aegisRecipientIds')
+    if (TOKEN_BOUNDARY_OBJECT_KEYS(metadataData).sort().join('|') !== 'aegisRecipientIds'
+        || !tokenBoundaryHasOwn(metadataData, 'aegisRecipientIds')
         || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(metadataData.aegisRecipientIds)) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
@@ -1669,7 +1669,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(roster)) throw new TypeError(`${skill.name} target coverage requires a roster array`);
   for (const unit of roster) {
     if (!unit || typeof unit !== 'object') throw new TypeError(`${skill.name} target coverage roster entries must be objects`);
-    if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
+    if (tokenBoundaryHasOwn(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
       fail('STRATEGY_ROSTER_VACANCY_FLAG_INVALID', `${skill.name} roster unit ${unit.id} slotVacant must be boolean when supplied`, { unitId: String(unit.id) });
     }
     if (unit.slotVacant === true && (unit.alive !== false || unit.hp !== 0)) {
@@ -1684,8 +1684,8 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   const coverageData = readOwnDataTargetRecord(
     coverage, skill.name + ' target coverage', 'STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID');
   const allowedFields = ['evaluatedUnitIds', 'eligibleUnitIds', 'excludedUnits'];
-  const unknownFields = Object.keys(coverageData).filter(key => !allowedFields.includes(key));
-  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(coverageData, key));
+  const unknownFields = TOKEN_BOUNDARY_OBJECT_KEYS(coverageData).filter(key => !allowedFields.includes(key));
+  const missingFields = allowedFields.filter(key => !tokenBoundaryHasOwn(coverageData, key));
   if (unknownFields.length || missingFields.length) {
     fail('STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID',
       `${skill.name} target coverage must contain exactly evaluatedUnitIds, eligibleUnitIds and excludedUnits`,
@@ -1735,7 +1735,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     const row = readOwnDataTargetRecord(
       rawRow, skill.name + ' excludedUnits[' + index + ']',
       'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
-    const keys = Object.keys(row).sort();
+    const keys = TOKEN_BOUNDARY_OBJECT_KEYS(row).sort();
     if (keys.length !== 3 || keys[0] !== 'evidence' || keys[1] !== 'reason' || keys[2] !== 'unitId') {
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
         `${skill.name} exclusions must contain exactly unitId, reason and evidence`, { fields: keys });
@@ -1879,8 +1879,8 @@ function validateResourceTransition(transition, skillName) {
     invalid('must be null or an object');
   }
 
-  const keys = Object.keys(transition).sort();
-  if (Object.prototype.hasOwnProperty.call(transition, 'formula')) {
+  const keys = TOKEN_BOUNDARY_OBJECT_KEYS(transition).sort();
+  if (tokenBoundaryHasOwn(transition, 'formula')) {
     if (keys.length !== 1 || keys[0] !== 'formula') {
       invalid('cannot mix a captured formula with action-gain fields or unknown fields', { fields: keys });
     }
@@ -1889,8 +1889,8 @@ function validateResourceTransition(transition, skillName) {
       invalid('formula must be an object');
     }
     const required = ['after', 'before', 'consumed_before_gain', 'max'];
-    const formulaKeys = Object.keys(formula).sort();
-    const missing = required.filter(key => !Object.prototype.hasOwnProperty.call(formula, key));
+    const formulaKeys = TOKEN_BOUNDARY_OBJECT_KEYS(formula).sort();
+    const missing = required.filter(key => !tokenBoundaryHasOwn(formula, key));
     const unknown = formulaKeys.filter(key => !required.includes(key));
     if (missing.length || unknown.length) {
       invalid('formula must contain exactly before, after, max and consumed_before_gain', { missing, unknown });
@@ -1923,7 +1923,7 @@ function validateResourceTransition(transition, skillName) {
   }
 
   const required = ['consumeAtMax', 'gain', 'gainOnlyIfAlive', 'max'];
-  const missing = required.filter(key => !Object.prototype.hasOwnProperty.call(transition, key));
+  const missing = required.filter(key => !tokenBoundaryHasOwn(transition, key));
   const unknown = keys.filter(key => !required.includes(key));
   if (missing.length || unknown.length) {
     invalid('action-gain form must contain exactly gain, max, consumeAtMax and gainOnlyIfAlive', { missing, unknown });
@@ -1946,15 +1946,15 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     fail('STRATEGY_ACTION_ENVELOPE_MISSING', `action envelope missing for ${actor.id}:${skill.name}`);
   }
   for (const field of RESERVED_ENVELOPE_FIELDS) {
-    if (Object.prototype.hasOwnProperty.call(envelope, field)) {
+    if (tokenBoundaryHasOwn(envelope, field)) {
       throw new TypeError(`action envelope may not override reserved field ${field}`);
     }
   }
-  if (!Object.prototype.hasOwnProperty.call(envelope, 'turnBonus')
+  if (!tokenBoundaryHasOwn(envelope, 'turnBonus')
       || typeof envelope.turnBonus !== 'number' || !Number.isFinite(envelope.turnBonus) || envelope.turnBonus < 0) {
     fail('STRATEGY_TURN_BONUS_UNDECLARED', `${skill.name} requires an explicit nonnegative turnBonus`);
   }
-  if (!Object.prototype.hasOwnProperty.call(envelope, 'resourceTransition')) {
+  if (!tokenBoundaryHasOwn(envelope, 'resourceTransition')) {
     fail('STRATEGY_RESOURCE_TRANSITION_UNDECLARED', `${skill.name} requires an explicit resourceTransition object or null`);
   }
   validateResourceTransition(envelope.resourceTransition, skill.name);
@@ -1962,13 +1962,13 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   // A provider-supplied getter must not execute during candidate admission.
   let tokenTransitionDescriptor;
   try {
-    tokenTransitionDescriptor = Object.getOwnPropertyDescriptor(envelope, 'tokenTransition');
+    tokenTransitionDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(envelope, 'tokenTransition');
   } catch (_reflectionError) {
     fail('STRATEGY_TOKEN_TRANSITION_INVALID',
       `${skill.name} tokenTransition descriptor could not be inspected`);
   }
   if (!tokenTransitionDescriptor
-      || !Object.prototype.hasOwnProperty.call(tokenTransitionDescriptor, 'value')) {
+      || !tokenBoundaryHasOwn(tokenTransitionDescriptor, 'value')) {
     fail('STRATEGY_TOKEN_TRANSITION_INVALID',
       `${skill.name} tokenTransition must be an own data property`);
   }
@@ -1981,13 +1981,13 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   // the provider's original object again.
   const ledger = readOwnDataTargetRecord(
     ledgerRaw, `${skill.name} tokenTransition`, 'STRATEGY_TOKEN_TRANSITION_INVALID');
-  const missing = REQUIRED_TOKEN_FIELDS.filter(key => !Object.prototype.hasOwnProperty.call(ledger, key));
+  const missing = REQUIRED_TOKEN_FIELDS.filter(key => !tokenBoundaryHasOwn(ledger, key));
   if (missing.length) throw new TypeError(`${skill.name} tokenTransition missing ${missing.join(', ')}`);
   // Keep Native candidate admission on the same integer domain as the
   // counterfactual runner. Fractional or unsafe values would admit actions
   // that the Engine simulation consumer cannot execute or reconcile.
   for (const key of ['cost', 'gain', 'max']) {
-    if (!Number.isSafeInteger(ledger[key]) || ledger[key] < 0) {
+    if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(ledger[key]) || ledger[key] < 0) {
       throw new TypeError(`${skill.name} tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
@@ -2004,7 +2004,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       expectedCost: costRef.effectiveCost, actualCost: ledger.cost, observations: costRef.observations
     });
   }
-  if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
+  if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
     fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a safe-integer token balance compatible with ${skill.name}`);
   }
   if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
@@ -2021,13 +2021,13 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   if (skill.name === 'Aegis Intervention') {
     let outcomesDescriptor;
     try {
-      outcomesDescriptor = Object.getOwnPropertyDescriptor(envelope, 'riderOutcomes');
+      outcomesDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(envelope, 'riderOutcomes');
     } catch (_) {
       fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
         'Aegis Intervention riderOutcomes descriptor could not be inspected');
     }
     if (!outcomesDescriptor
-        || !Object.prototype.hasOwnProperty.call(outcomesDescriptor, 'value')) {
+        || !tokenBoundaryHasOwn(outcomesDescriptor, 'value')) {
       fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
         'Aegis Intervention candidate requires an own-data riderOutcomes record');
     }
@@ -2038,7 +2038,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     }
     const outcomes = readOwnDataTargetRecord(
       outcomesRaw, 'Aegis Intervention riderOutcomes', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
-    const outcomeKeys = Object.keys(outcomes).sort();
+    const outcomeKeys = TOKEN_BOUNDARY_OBJECT_KEYS(outcomes).sort();
     if (outcomeKeys.length < 1 || outcomeKeys.length > 2
         || outcomeKeys[0] !== 'aegisProtection'
         || (outcomeKeys.length === 2 && outcomeKeys[1] !== 'sacredOathShield')) {
@@ -2052,7 +2052,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     }
     const aegis = readOwnDataTargetRecord(
       aegisRaw, 'Aegis Intervention aegisProtection', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
-    const keys = Object.keys(aegis).sort();
+    const keys = TOKEN_BOUNDARY_OBJECT_KEYS(aegis).sort();
     if (keys.length !== 1 || keys[0] !== 'recipientIds') {
       fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
         'Aegis Intervention candidate requires only an explicit recipientIds outcome');
@@ -2082,12 +2082,12 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       const oath = readOwnDataTargetRecord(
         outcomes.sacredOathShield, 'Aegis Sacred Oath co-grant outcome',
         'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED');
-      const oathRecipient = Object.prototype.hasOwnProperty.call(oath, 'recipientId')
+      const oathRecipient = tokenBoundaryHasOwn(oath, 'recipientId')
         ? normalizeNativeTargetIdentity(
           oath.recipientId, 'Aegis Sacred Oath recipientId',
           'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED')
         : null;
-      if (Object.keys(oath).length !== 1 || oathRecipient !== actorIdentity) {
+      if (TOKEN_BOUNDARY_OBJECT_KEYS(oath).length !== 1 || oathRecipient !== actorIdentity) {
         fail('STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED', 'Aegis co-grant must explicitly identify the Paladin as the Sacred Oath shield recipient');
       }
       try {
@@ -2146,7 +2146,7 @@ function stableDecisionValue(value, active = new WeakSet()) {
     fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
       'runtime roster and decision context cannot contain circular references');
   }
-  const prototype = Object.getPrototypeOf(value);
+  const prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(value);
   if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value) && prototype !== Object.prototype && prototype !== null) {
     fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
       'runtime roster and decision context must use plain objects and arrays');
@@ -2156,7 +2156,7 @@ function stableDecisionValue(value, active = new WeakSet()) {
   if (TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value)) {
     normalized = value.map(item => stableDecisionValue(item, active));
   } else {
-    normalized = Object.fromEntries(Object.keys(value).sort().map(key => [key, stableDecisionValue(value[key], active)]));
+    normalized = Object.fromEntries(TOKEN_BOUNDARY_OBJECT_KEYS(value).sort().map(key => [key, stableDecisionValue(value[key], active)]));
   }
   active.delete(value);
   return normalized;
@@ -2230,9 +2230,9 @@ function providerCallbackContext(decisionContext, callbackBinding) {
 }
 
 function decisionBindingDiagnosticSummary(supplied) {
-  const summary = Object.create(null);
+  const summary = TOKEN_BOUNDARY_OBJECT_CREATE(null);
   for (const key of DECISION_BINDING_FIELDS) {
-    if (!Object.prototype.hasOwnProperty.call(supplied, key)) continue;
+    if (!tokenBoundaryHasOwn(supplied, key)) continue;
     const value = supplied[key];
     if (value === null || ['string', 'number', 'boolean', 'undefined'].includes(typeof value)) {
       summary[key] = value;
@@ -2257,10 +2257,10 @@ function assertDecisionBindingEcho(result, expected, providerName, actorId, skil
       `${providerName} must echo context.runtimeDecisionBinding when strict decision binding is enabled`,
       { providerName, actorId: String(actorId), skillName: skillName || null });
   }
-  const keys = Object.keys(supplied);
-  const missing = DECISION_BINDING_FIELDS.filter(key => !Object.prototype.hasOwnProperty.call(supplied, key));
+  const keys = TOKEN_BOUNDARY_OBJECT_KEYS(supplied);
+  const missing = DECISION_BINDING_FIELDS.filter(key => !tokenBoundaryHasOwn(supplied, key));
   const unknown = keys.filter(key => !DECISION_BINDING_FIELDS.includes(key));
-  const mismatched = DECISION_BINDING_FIELDS.filter(key => Object.prototype.hasOwnProperty.call(supplied, key)
+  const mismatched = DECISION_BINDING_FIELDS.filter(key => tokenBoundaryHasOwn(supplied, key)
     && supplied[key] !== expected[key]);
   if (missing.length || unknown.length || mismatched.length) {
     fail('STRATEGY_PROVIDER_DECISION_BINDING_MISMATCH',
@@ -2305,14 +2305,14 @@ function snapshotRuntimeSkillInventoryNames(value) {
     // Read and bound the own length descriptor before prototype/key reflection.
     // Over-limit arrays can be rejected without invoking either remaining
     // caller-controlled Proxy reflection trap or materializing a key list.
-    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    lengthDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
   } catch (_error) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames length must be inspectable');
   }
   if (!lengthDescriptor
-      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value)
+      || !tokenBoundaryHasOwn(lengthDescriptor, 'value')
+      || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
       || lengthDescriptor.value < 0
       || lengthDescriptor.value > MAX_RUNTIME_SKILL_INVENTORY_SKILLS
       || lengthDescriptor.enumerable !== false) {
@@ -2324,8 +2324,8 @@ function snapshotRuntimeSkillInventoryNames(value) {
   let prototype;
   let keys;
   try {
-    prototype = Object.getPrototypeOf(value);
-    keys = Reflect.ownKeys(value);
+    prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(value);
+    keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(value);
   } catch (_error) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames prototype and keys must be inspectable');
@@ -2358,13 +2358,13 @@ function snapshotRuntimeSkillInventoryNames(value) {
   for (let index = 0; index < length; index += 1) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
     } catch (_error) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
         'runtimeSkillInventoryProvider.skillNames element descriptors must be inspectable',
         { index });
     }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    if (!descriptor || !tokenBoundaryHasOwn(descriptor, 'value')
         || descriptor.enumerable !== true
         || typeof descriptor.value !== 'string'
         || descriptor.value.length > MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH) {
@@ -2404,8 +2404,8 @@ function validateRuntimeSkillInventoryReaderResult(result) {
   let keys;
   const expected = ['complete', 'evidence', 'skillNames'];
   try {
-    prototype = Object.getPrototypeOf(result);
-    keys = Reflect.ownKeys(result);
+    prototype = TOKEN_BOUNDARY_GET_PROTOTYPE_OF(result);
+    keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(result);
   } catch (_error) {
     // A Proxy may throw an arbitrary object/value here. Never inspect that
     // value's properties: even reading error.code could invoke another trap.
@@ -2438,17 +2438,17 @@ function validateRuntimeSkillInventoryReaderResult(result) {
       { missingFields: missing, unknownFields: unknown.map(key => typeof key === 'symbol' ? '[symbol]' : key) });
   }
 
-  const values = Object.create(null);
+  const values = TOKEN_BOUNDARY_OBJECT_CREATE(null);
   for (const field of expected) {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(result, field);
+      descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(result, field);
     } catch (_error) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
         'runtimeSkillInventoryProvider field descriptors must be inspectable',
         { field });
     }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    if (!descriptor || !tokenBoundaryHasOwn(descriptor, 'value')
         || descriptor.enumerable !== true) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID',
         'runtimeSkillInventoryProvider fields must be enumerable own data properties',
@@ -2532,8 +2532,8 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_INVALID', 'actorSkillInventory must be an object');
   }
   const allowedFields = ['complete', 'evidence', 'actorId', 'decisionKey', 'skillNames'];
-  const unknownFields = Object.keys(inventory).filter(key => !allowedFields.includes(key));
-  const missingFields = allowedFields.filter(key => !Object.prototype.hasOwnProperty.call(inventory, key));
+  const unknownFields = TOKEN_BOUNDARY_OBJECT_KEYS(inventory).filter(key => !allowedFields.includes(key));
+  const missingFields = allowedFields.filter(key => !tokenBoundaryHasOwn(inventory, key));
   if (unknownFields.length || missingFields.length) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SCHEMA_INVALID',
       'actorSkillInventory must contain exactly complete, evidence, actorId, decisionKey and skillNames',
@@ -2642,7 +2642,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
   ].sort();
   const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   if (!projection || typeof projection !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection)
-      || Object.keys(projection).sort().join('|') !== projectionFields.join('|')
+      || TOKEN_BOUNDARY_OBJECT_KEYS(projection).sort().join('|') !== projectionFields.join('|')
       || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2'
       || !['complete', 'incomplete'].includes(projection.completeness)
       || typeof projection.evidence !== 'string' || !projection.evidence.trim()
@@ -2675,7 +2675,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
   };
   for (const row of projection.recipients) {
     if (!row || typeof row !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row)
-        || Object.keys(row).sort().join('|') !== recipientFields.join('|')
+        || TOKEN_BOUNDARY_OBJECT_KEYS(row).sort().join('|') !== recipientFields.join('|')
         || !isDigest(row.targetKey) || keys.has(row.targetKey)
         || row.targetSide !== projection.actorSide
         || row.targetSideSourcePath !== projection.targetSideSourcePath
@@ -2767,12 +2767,12 @@ function reviveRecipientStateDiagnosticFields(projection) {
 
 function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
   if (!targetSet || typeof targetSet !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet)
-      || !Object.prototype.hasOwnProperty.call(targetSet, 'status')) return null;
+      || !tokenBoundaryHasOwn(targetSet, 'status')) return null;
   const expected = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
   const hasReviveProjection = skillName === 'Revive'
-    && Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection');
-  const fields = Object.keys(targetSet).sort();
-  const missing = expected.filter(key => !Object.prototype.hasOwnProperty.call(targetSet, key));
+    && tokenBoundaryHasOwn(targetSet, 'reviveRecipientStateProjection');
+  const fields = TOKEN_BOUNDARY_OBJECT_KEYS(targetSet).sort();
+  const missing = expected.filter(key => !tokenBoundaryHasOwn(targetSet, key));
   const unknown = fields.filter(key => !expected.includes(key)
     && !(hasReviveProjection && key === 'reviveRecipientStateProjection'));
   if (missing.length || unknown.length || targetSet.status !== 'unresolved'
@@ -2898,11 +2898,11 @@ function createNativeLegalActionProvider({
     let inventoryOverride = null;
     let decisionBinding = null;
     if (runtimeSkillInventoryProvider) {
-      if (Object.prototype.hasOwnProperty.call(context, 'runtimeDecisionBinding')) {
+      if (tokenBoundaryHasOwn(context, 'runtimeDecisionBinding')) {
         fail('STRATEGY_RUNTIME_DECISION_BINDING_CONTEXT_CONFLICT',
           'runtimeDecisionBinding is engine-owned and must not be supplied by caller context');
       }
-      if (Object.prototype.hasOwnProperty.call(context, 'actorSkillInventory')) {
+      if (tokenBoundaryHasOwn(context, 'actorSkillInventory')) {
         fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_CONTEXT_CONFLICT',
           'do not combine runtimeSkillInventoryProvider with caller-supplied context.actorSkillInventory');
       }
@@ -3121,13 +3121,13 @@ function createNativeLegalActionProvider({
             || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
         }
-        const unknownTargetSetFields = Object.keys(targetSet)
+        const unknownTargetSetFields = TOKEN_BOUNDARY_OBJECT_KEYS(targetSet)
           .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
         if (unknownTargetSetFields.length) {
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
             { fields: unknownTargetSetFields.sort() });
         }
-        reviveRecipientStateProjection = Object.prototype.hasOwnProperty.call(targetSet, 'reviveRecipientStateProjection')
+        reviveRecipientStateProjection = tokenBoundaryHasOwn(targetSet, 'reviveRecipientStateProjection')
           ? validateReviveRecipientStateProjection(targetSet.reviveRecipientStateProjection, skill)
           : null;
       };
@@ -3195,7 +3195,7 @@ function createNativeLegalActionProvider({
             fail('STRATEGY_TARGET_SET_INCOMPLETE',
               'current-viewer Sanctified Breach targetProvider must return { complete:true, evidence, targets:[], coverage }');
           }
-          const unknownTargetSetFields = Object.keys(targetSet)
+          const unknownTargetSetFields = TOKEN_BOUNDARY_OBJECT_KEYS(targetSet)
             .filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
           if (unknownTargetSetFields.length) {
             fail('STRATEGY_TARGET_SET_FIELDS_INVALID',
@@ -3369,7 +3369,7 @@ function createNativeLegalActionProvider({
             || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
         }
-        const unknownTargetSetFields = Object.keys(targetSet)
+        const unknownTargetSetFields = TOKEN_BOUNDARY_OBJECT_KEYS(targetSet)
           .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
         if (unknownTargetSetFields.length) {
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
@@ -3426,7 +3426,7 @@ function createNativeLegalActionProvider({
             || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', `${skillName} targetProvider must return { complete:true, evidence, targets:[], coverage }`);
         }
-        const unknownTargetSetFields = Object.keys(targetSet).filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
+        const unknownTargetSetFields = TOKEN_BOUNDARY_OBJECT_KEYS(targetSet).filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
         if (unknownTargetSetFields.length) {
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', `${skillName} targetProvider returned unsupported target-set fields`,
             { fields: unknownTargetSetFields.sort() });
@@ -3524,10 +3524,10 @@ function createNativeLegalActionProvider({
         }
         const envelope = requireDecisionBindingEcho ? withoutDecisionBinding(envelopeResult) : envelopeResult;
         if (envelope && typeof envelope === 'object' && !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope)
-            && Object.prototype.hasOwnProperty.call(envelope, 'status')) {
+            && tokenBoundaryHasOwn(envelope, 'status')) {
           const expectedFields = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
-          const fields = Object.keys(envelope).sort();
-          const missing = expectedFields.filter(key => !Object.prototype.hasOwnProperty.call(envelope, key));
+          const fields = TOKEN_BOUNDARY_OBJECT_KEYS(envelope).sort();
+          const missing = expectedFields.filter(key => !tokenBoundaryHasOwn(envelope, key));
           const unknown = fields.filter(key => !expectedFields.includes(key));
           if (missing.length || unknown.length || envelope.status !== 'unresolved'
               || envelope.reasonCode !== 'action_envelope_input_unknown'
@@ -3651,7 +3651,7 @@ function createNativeLegalActionProvider({
           }
         }
         const hasOutcomeMetadata = ['outcomeStatus', 'outcomeReasonCode', 'outcomeUnresolvedInputs', 'outcomeEvidence', 'outcomeHypotheses']
-          .some(field => Object.prototype.hasOwnProperty.call(envelope, field));
+          .some(field => tokenBoundaryHasOwn(envelope, field));
         if (skillName !== 'Heal' && hasOutcomeMetadata) {
           const contract = CONDITIONAL_ATTACK_OUTCOME_CONTRACTS[skillName];
           const unresolvedInputs = envelope.outcomeUnresolvedInputs;
@@ -3676,12 +3676,12 @@ function createNativeLegalActionProvider({
               || contract.hypothesisOptions.some((expected, index) => {
                 const option = hypotheses.options[index];
                 return !option || typeof option !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(option)
-                  || Object.keys(option).sort().join('|') !== Object.keys(expected).sort().join('|')
-                  || Object.keys(expected).some(key => TOKEN_BOUNDARY_ARRAY_IS_ARRAY(expected[key])
+                  || TOKEN_BOUNDARY_OBJECT_KEYS(option).sort().join('|') !== TOKEN_BOUNDARY_OBJECT_KEYS(expected).sort().join('|')
+                  || TOKEN_BOUNDARY_OBJECT_KEYS(expected).some(key => TOKEN_BOUNDARY_ARRAY_IS_ARRAY(expected[key])
                     ? JSON.stringify(option[key]) !== JSON.stringify(expected[key])
                     : option[key] !== expected[key]);
               })
-              || Object.keys(hypotheses).sort().join('|')
+              || TOKEN_BOUNDARY_OBJECT_KEYS(hypotheses).sort().join('|')
                 !== 'hypothesisId|options|probabilitiesAssigned|schema|status|unresolvedInputs'
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(hypotheses.unresolvedInputs)
               || JSON.stringify(hypotheses.unresolvedInputs.slice().sort())
@@ -3714,7 +3714,7 @@ function createNativeLegalActionProvider({
 
         const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence', 'outcomeHypotheses']);
         const extra = {};
-        for (const key of Object.keys(envelope)) {
+        for (const key of TOKEN_BOUNDARY_OBJECT_KEYS(envelope)) {
           if (reserved.has(key)) continue;
           extra[key] = tokenBoundaryClone(envelope[key]);
         }
@@ -3863,7 +3863,7 @@ function createNativeLegalActionProvider({
       };
       skillDispositionByName.set(skillName, disposition);
     }
-    Object.defineProperty(legal, '_nativeDecisionMetadata', {
+    TOKEN_BOUNDARY_DEFINE_PROPERTY(legal, '_nativeDecisionMetadata', {
       enumerable: false,
       configurable: false,
       writable: false,
@@ -3905,7 +3905,7 @@ function createNativeLegalActionProvider({
   // Such a set must never be projected as a complete strategic decision.
   // Even a decision-bound inventory remains integration-supplied and unauthenticated;
   // this bridge certifies binding/schema, not server truth or callback correctness.
-  Object.defineProperty(legalActionsProvider, 'forValueObservation', {
+  TOKEN_BOUNDARY_DEFINE_PROPERTY(legalActionsProvider, 'forValueObservation', {
     enumerable: false,
     configurable: false,
     writable: false,
@@ -4010,7 +4010,7 @@ function createNativeLegalActionProvider({
           reason: row.reason || null,
           ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedInputs) ? { unresolvedInputs: Object.freeze(row.unresolvedInputs.slice()) } : {}),
           ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedTargetIds) ? { unresolvedTargetIds: Object.freeze(row.unresolvedTargetIds.slice()) } : {}),
-          ...(Number.isSafeInteger(row.targetCandidateCount) ? { targetCandidateCount: row.targetCandidateCount } : {})
+          ...(TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(row.targetCandidateCount) ? { targetCandidateCount: row.targetCandidateCount } : {})
         }))),
         unrecognizedRuntimeSkillDispositions: Object.freeze(tokenBoundaryClone(unrecognizedRuntimeSkillDispositions)),
         catalogEnumerationComplete: true,
@@ -4029,7 +4029,7 @@ function createNativeLegalActionProvider({
       });
     }
   });
-  Object.defineProperty(legalActionsProvider, 'resolveActionResolvers', {
+  TOKEN_BOUNDARY_DEFINE_PROPERTY(legalActionsProvider, 'resolveActionResolvers', {
     value: resolveActionResolvers, enumerable: false, configurable: false, writable: false
   });
   return legalActionsProvider;
