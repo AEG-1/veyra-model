@@ -783,7 +783,7 @@ async function main() {
       if (startResult && timers.length > 0) {
         timers[0].fired = true;
         timers[0].callback();
-        for (let index = 0; index < 24; index += 1) await Promise.resolve();
+        for (let index = 0; index < 256 && startCalls === 0; index += 1) await Promise.resolve();
         pendingBeforeStop = controller.getStatus();
         stopResult = controller.stop();
         for (let index = 0; index < 24; index += 1) await Promise.resolve();
@@ -801,7 +801,7 @@ async function main() {
           if (nextTimer) {
             nextTimer.fired = true;
             nextTimer.callback();
-            for (let index = 0; index < 24; index += 1) await Promise.resolve();
+            for (let index = 0; index < 256 && reconcileCalls === 0; index += 1) await Promise.resolve();
             afterReconcile = controller.getStatus();
           }
         }
