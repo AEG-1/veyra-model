@@ -262,6 +262,21 @@ const prematurelyOpenedReceipt = sealSelectionReceipt(splitSelection, {
 });
 assert.throws(() => Stack.RootSource.getCalibrationSeedInventory('r557.4', prematurelyOpenedReceipt),
   error => error.code === 'R557_CALIBRATION_SEED_INVENTORY_GATE_INVALID');
+const prematurelyOpenedSplit = sealSelectionReceipt({
+  ...splitSelection,
+  finalTestClusters: ['forbidden-final-test-cluster']
+});
+assert.throws(() => Stack.RootSource.getCalibrationSeedInventory('r557.4', prematurelyOpenedSplit),
+  error => error.code === 'R557_CALIBRATION_SEED_INVENTORY_GATE_INVALID');
+
+const tamperedCalibrationInventory = {
+  ...calibrationInventory,
+  seeds: calibrationInventory.seeds.map((row, index) => index === 0
+    ? { ...row, splitPartition: 'final_test' } : row)
+};
+assert.throws(() => Runner.validateCalibrationSeedInventory(
+  tamperedCalibrationInventory, lock, training, selectionPlan, selectionReceipt, guardedStack
+), error => error.code === 'R495_V4_CALIBRATION_SEED_INVENTORY_INVALID');
 
 const calibrationSeeds = Runner.loadCalibrationSeedInventory(
   lock, training, selectionPlan, selectionReceipt, guardedStack
