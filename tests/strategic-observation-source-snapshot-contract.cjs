@@ -8,7 +8,8 @@ const {
   createVeyraObservationKeyProvider
 } = require('../src/strategy/strategic_observation.js');
 
-const MECHANIC_FIELDS = [
+const OBSERVED_STATE_FIELDS = [
+  'reviveShieldAmount', 'reviveShieldTurns',
   'chaosMarks', 'stunTurns', 'burnTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'tauntTurnsRemaining',
   'tauntSkipNextOwnerEnd', 'tauntSource'
@@ -140,12 +141,12 @@ function projectedOpponent(input) {
 // An enumerable own getter on any Engine-sensitive mechanic field
 // must never be executed or appear as a known public observation.
 {
-  const getterCalls = Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0]));
+  const getterCalls = Object.fromEntries(OBSERVED_STATE_FIELDS.map(field => [field, 0]));
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
-    sourceFieldStates: Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 'accessor']))
+    sourceFieldStates: Object.fromEntries(OBSERVED_STATE_FIELDS.map(field => [field, 'accessor']))
   });
-  for (const field of MECHANIC_FIELDS) {
+  for (const field of OBSERVED_STATE_FIELDS) {
     Object.defineProperty(target, field, {
       configurable: true,
       enumerable: true,
@@ -158,9 +159,9 @@ function projectedOpponent(input) {
     });
   }
   const input = build([makeRoster()[0], target]);
-  assert.deepEqual(getterCalls, Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0])));
+  assert.deepEqual(getterCalls, Object.fromEntries(OBSERVED_STATE_FIELDS.map(field => [field, 0])));
   const opponent = projectedOpponent(input);
-  for (const field of MECHANIC_FIELDS) {
+  for (const field of OBSERVED_STATE_FIELDS) {
     assert.equal(Object.hasOwn(opponent.public, field), false,
       'an accessor-backed mechanic field must not become a public observation: ' + field);
   }
@@ -172,6 +173,8 @@ function projectedOpponent(input) {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
     sourceFieldStates: {
+      reviveShieldAmount: 'inherited',
+      reviveShieldTurns: 'inherited',
       chaosMarks: 'inherited',
       stunTurns: 'inherited',
       burnTurns: 'inherited',
@@ -185,6 +188,8 @@ function projectedOpponent(input) {
   let getterCalls = 0;
   const prototype = Object.create(Object.getPrototypeOf(target));
   Object.defineProperties(prototype, {
+    reviveShieldAmount: { configurable: true, enumerable: true, value: 2.5 },
+    reviveShieldTurns: { configurable: true, enumerable: true, value: 2 },
     chaosMarks: { configurable: true, enumerable: true, value: 4 },
     stunTurns: {
       configurable: true, enumerable: true,
@@ -207,7 +212,7 @@ function projectedOpponent(input) {
   const input = build([makeRoster()[0], target]);
   assert.equal(getterCalls, 0);
   const opponent = projectedOpponent(input);
-  for (const field of MECHANIC_FIELDS) {
+  for (const field of OBSERVED_STATE_FIELDS) {
     assert.equal(Object.hasOwn(opponent.public, field), false,
       'an inherited mechanic field must not become a public observation: ' + field);
   }
@@ -218,6 +223,8 @@ function projectedOpponent(input) {
 {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    reviveShieldAmount: 2.5,
+    reviveShieldTurns: 2,
     chaosMarks: 0,
     stunTurns: 0,
     burnTurns: 0,
@@ -227,6 +234,8 @@ function projectedOpponent(input) {
     tauntSkipNextOwnerEnd: true,
     tauntSource: 'Rampage Howl',
     sourceFieldStates: {
+      reviveShieldAmount: 'number_positive',
+      reviveShieldTurns: 'number_positive',
       chaosMarks: 'number_zero',
       stunTurns: 'number_zero',
       burnTurns: 'number_zero',
@@ -239,6 +248,10 @@ function projectedOpponent(input) {
   });
   const input = build([makeRoster()[0], target]);
   const opponent = projectedOpponent(input);
+  assert.equal(opponent.public.reviveShieldAmount, 2.5,
+    'the observed fractional Revive shield amount must reach the actor-observable selector');
+  assert.equal(opponent.public.reviveShieldTurns, 2,
+    'the observed Revive shield clock must reach the actor-observable selector');
   assert.equal(opponent.public.chaosMarks, 0,
     'observed zero Chaos Marks must reach the actor-observable selector');
   assert.equal(opponent.public.stunTurns, 0);
@@ -260,16 +273,22 @@ function projectedOpponent(input) {
 {
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    reviveShieldAmount: 0,
+    reviveShieldTurns: 0,
     tauntTurnsRemaining: 0,
     tauntSkipNextOwnerEnd: false,
     tauntSource: null,
     sourceFieldStates: {
+      reviveShieldAmount: 'number_zero',
+      reviveShieldTurns: 'number_zero',
       tauntTurnsRemaining: 'number_zero',
       tauntSkipNextOwnerEnd: 'boolean_false',
       tauntSource: 'null'
     }
   });
   const opponent = projectedOpponent(build([makeRoster()[0], target]));
+  assert.equal(opponent.public.reviveShieldAmount, 0);
+  assert.equal(opponent.public.reviveShieldTurns, 0);
   assert.equal(opponent.public.tauntTurnsRemaining, 0);
   assert.equal(opponent.public.tauntSkipNextOwnerEnd, false);
   assert.equal(Object.hasOwn(opponent.public, 'tauntSource'), true);
@@ -280,6 +299,8 @@ function projectedOpponent(input) {
 {
   const malformed = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    reviveShieldAmount: '2.5',
+    reviveShieldTurns: 1.5,
     chaosMarks: '0',
     stunTurns: '3',
     burnTurns: 1,
@@ -289,6 +310,8 @@ function projectedOpponent(input) {
     tauntSkipNextOwnerEnd: 1,
     tauntSource: 'Untrusted Source',
     sourceFieldStates: {
+      reviveShieldAmount: 'nonempty_string',
+      reviveShieldTurns: 'number_positive',
       chaosMarks: 'nonempty_string',
       stunTurns: 'nonempty_string',
       burnTurns: 'number_zero',
@@ -301,7 +324,7 @@ function projectedOpponent(input) {
   });
   const input = build([makeRoster()[0], malformed]);
   const opponent = projectedOpponent(input);
-  for (const field of MECHANIC_FIELDS) {
+  for (const field of OBSERVED_STATE_FIELDS) {
     assert.equal(Object.hasOwn(opponent.public, field), false,
       'malformed or mismatched mechanic state must remain unknown: ' + field);
   }
@@ -312,6 +335,22 @@ function projectedOpponent(input) {
 {
   let stateGetterCalls = 0;
   const sourceFieldStates = {};
+  Object.defineProperty(sourceFieldStates, 'reviveShieldAmount', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'reviveShieldTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'number_positive';
+    }
+  });
   Object.defineProperty(sourceFieldStates, 'stunTurns', {
     configurable: true,
     enumerable: true,
@@ -346,6 +385,8 @@ function projectedOpponent(input) {
   });
   const target = makeUnit('enemy-1', 'enemy', {
     position: 1,
+    reviveShieldAmount: 2.5,
+    reviveShieldTurns: 2,
     stunTurns: 0,
     tauntTurnsRemaining: 1,
     tauntSkipNextOwnerEnd: true,
@@ -354,6 +395,10 @@ function projectedOpponent(input) {
   });
   const input = build([makeRoster()[0], target]);
   assert.equal(stateGetterCalls, 0);
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'reviveShieldAmount'), false,
+    'an accessor-backed Revive amount tag cannot authorize the raw amount');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'reviveShieldTurns'), false,
+    'an accessor-backed Revive clock tag cannot authorize the raw clock');
   assert.equal(Object.hasOwn(projectedOpponent(input).public, 'stunTurns'), false,
     'an accessor-backed sidecar tag cannot authorize the raw status value');
   assert.equal(Object.hasOwn(projectedOpponent(input).public, 'tauntTurnsRemaining'), false,
