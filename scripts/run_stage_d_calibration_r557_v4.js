@@ -115,8 +115,15 @@ function loadModules() {
     validateR557V4SelectionReceipt: RootSourceModule.validateR557V4SelectionReceipt,
     getCalibrationSeedInventory: RootSourceModule.getCalibrationSeedInventory,
     authorizeR557V4Calibration: RootSourceModule.authorizeR557V4Calibration,
+    authorizeR557V4FinalTest: RootSourceModule.authorizeR557V4FinalTest,
+    getFinalTestSeedInventory: RootSourceModule.getFinalTestSeedInventory,
+    validateR557V4FinalTestAuthorizationBindings: RootSourceModule.validateR557V4FinalTestAuthorizationBindings,
+    verifyR557V4CurrentRunAuthorization: RootSourceModule.verifyR557V4CurrentRunAuthorization,
     generateSourceRoot: RootSourceModule.generateSourceRoot,
-    generatePopulationRoot: RootSourceModule.generatePopulationRoot
+    generatePopulationRoot: RootSourceModule.generatePopulationRoot,
+    verifyPopulationScenario: RootSourceModule.verifyPopulationScenario,
+    getWprRootReceiptBindings: RootSourceModule.getWprRootReceiptBindings,
+    createDeterministicNoLuckBranchesR557: RootSourceModule.createDeterministicNoLuckBranchesR557
   });
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
@@ -344,14 +351,17 @@ function makeScenarioBinding(Stack, scenario, manifests) {
     offlineActorLoadoutManifests: manifests
   });
 }
-function buildCellRuntime(Stack, api, scenarios) {
+function buildCellRuntime(Stack, api, scenarios, expectedPartition = 'calibration') {
+  if (!['calibration', 'final_test'].includes(expectedPartition)) {
+    fail('unsupported R557.4 self-play evaluation partition', 'R495_V4_PARTITION_INVALID');
+  }
   const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501({
     unresolvedAvailabilityPolicy: 'exclude_skill'
   });
   const scenarioBindingsByScenarioId = new Map();
   for (const scenario of scenarios) {
-    if (scenario.splitPartition !== 'calibration') {
-      fail('only calibration population roots may enter the calibration tournament',
+    if (scenario.splitPartition !== expectedPartition) {
+      fail('population roots do not match the requested evaluation partition',
         'R495_V4_PARTITION_INVALID');
     }
     const manifests = makeDiagnosticLoadoutManifests(api, offlineProvider, scenario);
@@ -1729,6 +1739,7 @@ module.exports = Object.freeze({
   countOutcomes, meetsWprFitFloors, summarizeBlockedMatches,
   selectedGroupRecords, validateTrainingRows, validateTrainingModelClusterCoverage,
   validateSelectedTrainingCoverage, validateFrozenSelectionPlan,
+  makeCellPolicies, makePopulationContract, buildCalibrationCells, buildCellRuntime, policyIdentity,
   buildCalibrationPlan, validateCalibrationPlan,
   reserveCalibrationAttempt, validateAttemptMarker, makeCalibrationRootBundle,
   validatePolicyRollouts, validateFoldAssignments, summarizeBinaryPredictionRows,
