@@ -5742,7 +5742,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   }
   if (!writeFailure) {
     for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
-    const write = writeSet[writeIndex];
+      const write = writeSet[writeIndex];
       let actual;
       try {
         actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
@@ -5762,7 +5762,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     // the first verification loop, so verify the entire batch once more after
     // every first-pass inspection trap has completed.
     for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
-    const write = writeSet[writeIndex];
+      const write = writeSet[writeIndex];
       let actual;
       try {
         actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
@@ -5818,7 +5818,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     // reported as residual rollback failures on the second pass.
     for (let pass = 0; pass < 2; pass += 1) {
       for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
-    const write = writeSet[writeIndex];
+        const write = writeSet[writeIndex];
         let actual;
         try {
           actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
