@@ -403,6 +403,13 @@ function appendMaterialArrayValue(array, value) {
   });
 }
 
+function appendUniqueMaterialArrayValue(array, value) {
+  for (let index = 0; index < array.length; index += 1) {
+    if (array[index] === value) return;
+  }
+  appendMaterialArrayValue(array, value);
+}
+
 function normalizeRoster(roster) {
   const snapshot = snapshotRosterReferences(roster);
   const ids = [];
@@ -1368,7 +1375,7 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
   const values = [];
   let targetKills = 0;
   let actorDeaths = 0;
-  const unknown = new Set();
+  const unknown = [];
   for (let i = 0; i < samples; i += 1) {
     // Sampled attack branches must use the same token timing as the
     // deterministic branch and full-match runner. Otherwise an after_action
@@ -1394,8 +1401,21 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
       aegisOverkillPolicy
     });
     settleDeterministicTokenTransition(scenario, tokenContext?.ledger);
-    for (const label of result.uncertainty || []) unknown.add(label);
-    for (const label of collectProcResolutionUncertainty(result.procs)) unknown.add(label);
+    let resultUncertainty = [];
+    if (result.uncertainty != null) {
+      try {
+        resultUncertainty = snapshotMaterialArray(result.uncertainty, 'sampled attack uncertainty');
+      } catch (_invalidResultUncertainty) {
+        appendUniqueMaterialArrayValue(unknown, 'uninspectable_sampled_attack_uncertainty');
+      }
+    }
+    for (let index = 0; index < resultUncertainty.length; index += 1) {
+      appendUniqueMaterialArrayValue(unknown, resultUncertainty[index]);
+    }
+    const procUncertainty = collectProcResolutionUncertainty(result.procs);
+    for (let index = 0; index < procUncertainty.length; index += 1) {
+      appendUniqueMaterialArrayValue(unknown, procUncertainty[index]);
+    }
     const branchHistoryState = advanceBranchPublicHistoryState(createBranchPublicHistoryState(rootValueContext),
       publicHistoryBranchProjector, branchHistoryTransition({
         stage: 'sampled_action_outcome', beforeState: roster, afterState: scenario,
@@ -1405,14 +1425,21 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
     const publicTurnContext = resolveBranchValueContext(valueContextProvider, scenario, {
       stage: 'sampled_action_outcome', action: actionLineItem(action), scenarioIndex: i, perspectiveSide
     }, branchHistoryState);
-    values.push(scoreRoster(scenario, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, publicTurnContext).score);
+    appendMaterialArrayValue(
+      values,
+      scoreRoster(scenario, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, publicTurnContext).score
+    );
     if (defender.alive === false || defender.hp <= 0) targetKills += 1;
     if (attacker.alive === false || attacker.hp <= 0) actorDeaths += 1;
   }
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  const variance = values.length > 1
-    ? values.reduce((sum, value) => sum + ((value - mean) ** 2), 0) / (values.length - 1)
-    : 0;
+  let valueTotal = 0;
+  for (let index = 0; index < values.length; index += 1) valueTotal += values[index];
+  const mean = valueTotal / values.length;
+  let squaredDeviationTotal = 0;
+  for (let index = 0; index < values.length; index += 1) {
+    squaredDeviationTotal += (values[index] - mean) ** 2;
+  }
+  const variance = values.length > 1 ? squaredDeviationTotal / (values.length - 1) : 0;
   const sd = Math.sqrt(variance);
   const se = sd / Math.sqrt(values.length);
   return {
@@ -1420,15 +1447,15 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
     samples,
     channels: contract.channels,
     missing: contract.reason,
-    unknownObservedAtRuntime: [...unknown],
-    expectedUtility: contract.complete && unknown.size === 0 ? mean : null,
-    conditionalMeanAssumingUnknownChannelsInactive: !contract.complete || unknown.size > 0 ? mean : null,
+    unknownObservedAtRuntime: copyMaterialArray(unknown),
+    expectedUtility: contract.complete && unknown.length === 0 ? mean : null,
+    conditionalMeanAssumingUnknownChannelsInactive: !contract.complete || unknown.length > 0 ? mean : null,
     standardDeviation: sd,
     standardError: se,
     normal95Interval: [mean - 1.96 * se, mean + 1.96 * se],
     targetKillRate: targetKills / samples,
     actorDeathRate: actorDeaths / samples,
-    rankingEligible: contract.complete && unknown.size === 0,
+    rankingEligible: contract.complete && unknown.length === 0,
     randomization: 'common_random_numbers_by_sample_index'
   };
 }
