@@ -22,6 +22,12 @@ const ACTOR_PRIVATE_STAT_FIELDS = Object.freeze([
   'outgoingMultiplier', 'damageTakenMultiplier'
 ]);
 
+// Runtime aggregate effects are actor-private decision inputs, but they are
+// not static opponent-profile dimensions for the R368 hidden-build audit.
+const ACTOR_PRIVATE_RUNTIME_FIELDS = Object.freeze([
+  'armorPenBuff'
+]);
+
 const PUBLIC_EVENT_FIELDS = Object.freeze([
   'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
   'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
@@ -382,6 +388,17 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
     output.actorPrivate = {};
     for (const field of actorPrivateFields) {
       const value = safeScalar(unit[field]);
+      if (value !== undefined) output.actorPrivate[field] = value;
+    }
+    for (const field of ACTOR_PRIVATE_RUNTIME_FIELDS) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        descriptor = null;
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+      const value = safeScalar(descriptor.value);
       if (value !== undefined) output.actorPrivate[field] = value;
     }
   }
