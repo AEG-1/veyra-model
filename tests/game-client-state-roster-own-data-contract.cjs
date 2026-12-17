@@ -157,6 +157,12 @@ function normalize(payload) {
     'the effect descriptor trap must install the hostile page intrinsic during normalization');
   assert.equal(poisonedCalls, 0,
     'all adapter property-definition paths must use the module-captured primitive');
+  assert.equal(normalized.me.skills.length, 1,
+    'the full R244 normalizer must continue through current-viewer skill metadata cloning after the effect descriptor trap');
+  assert.equal(normalized.me.skills[0].name, 'Slash');
+  assert.equal(normalized.me.skills[0].descriptorMetadata.rawDescriptor.id, 'live-skill-1',
+    'the captured R420 clone writer must retain the exact source skill descriptor');
+  assert.equal(normalized.me.skills[0].descriptorMetadata.rawDescriptor.name, 'Slash');
   const actor = normalized.teams.ally[0];
   assert.deepEqual(actor.effects[0], {
     key: 'poison',
