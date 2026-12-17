@@ -55,6 +55,15 @@ function makeIteratorPoisonCombatant(id, side) {
   const { RandomStream } = global.__require('src/core/random_triggers.js');
   const attacker = makeIteratorPoisonCombatant('iterator-engine-attacker', 'ally');
   const defender = makeIteratorPoisonCombatant('iterator-engine-defender', 'enemy');
+  attacker.effects = [
+    { key: 'outgoing_damage', turns: 2, multiplier: 0.95 },
+    { key: 'outgoing_damage', turns: 2, multiplier: 0.85 },
+    { key: 'outgoing_damage', turns: 2, multiplier: 1.20 }
+  ];
+  defender.effects = [
+    { key: 'damage_taken', turns: 2, multiplier: 0.90 },
+    { key: 'damage_taken', turns: 2, multiplier: 1.20 }
+  ];
   const originalArrayIterator = Array.prototype[Symbol.iterator];
   let result = null;
   let failure = null;
@@ -62,6 +71,10 @@ function makeIteratorPoisonCombatant(id, side) {
     Array.prototype[Symbol.iterator] = function () {
       throw new Error('page Array iterator remained poisoned during Engine attack resolution');
     };
+    assert.equal(effects.activeOutgoingDamageModifier(attacker), 0.85,
+      'outgoing modifiers retain strongest-penalty precedence without Array iteration');
+    assert.equal(effects.activeDamageTakenModifier(defender), 1.20,
+      'incoming modifiers retain vulnerability-first precedence without Array iteration');
     result = Engine.resolveAttack({
       attacker,
       defender,
