@@ -72,6 +72,18 @@ function own(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
 
+// Alias-conflict diagnostics are emitted from the detached own-data record.
+// Project known fields with indexed reads: Object.fromEntries() consumes the
+// page Array iterator, which may already be poisoned when this adapter runs.
+function projectAliasFields(record, present) {
+  const projected = {};
+  for (let index = 0; index < present.length; index += 1) {
+    const field = present[index];
+    projected[field] = record[field];
+  }
+  return projected;
+}
+
 function readNumericAlias(record, fields, label, { integer = false, min = 0 } = {}) {
   const present = fields.filter(field => own(record, field));
   if (!present.length) return { present: false, value: null, fields: [] };
@@ -88,7 +100,7 @@ function readNumericAlias(record, fields, label, { integer = false, min = 0 } = 
   });
   if (values.some(value => value !== values[0])) {
     fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
-      fields: Object.fromEntries(present.map((field, index) => [field, record[field]]))
+      fields: projectAliasFields(record, present)
     });
   }
   return { present: true, value: values[0], fields: present };
@@ -107,7 +119,7 @@ function readBooleanLikeAlias(record, fields, label) {
   });
   if (values.some(value => value !== values[0])) {
     fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
-      fields: Object.fromEntries(present.map((field, index) => [field, record[field]]))
+      fields: projectAliasFields(record, present)
     });
   }
   return { present: true, value: values[0], fields: present };
