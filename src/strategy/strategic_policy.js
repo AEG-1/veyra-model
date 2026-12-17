@@ -15,7 +15,10 @@ const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCH
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
-const { resolveTrustedHypothesisScenarioAegisOverkillPolicy } = __require("src/strategy/live_hypothesis_decision.js");
+const {
+  resolveTrustedHypothesisScenarioAegisOverkillPolicy,
+  resolveTrustedHypothesisScenarioPartyApReapplicationPolicy
+} = __require("src/strategy/live_hypothesis_decision.js");
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -547,7 +550,10 @@ function settleDeterministicTokenTransition(afterState, ledger) {
   };
 }
 
-function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0, aegisOverkillPolicy = null) {
+function resolveDeterministicAction(
+  roster, actionInput, actionResolvers = {}, ply = 0,
+  aegisOverkillPolicy = null, hypothesisScenario = null
+) {
   const action = normalizeAction(actionInput);
   if (action.outcomeStatus === 'unresolved') {
     const error = new Error(`cannot simulate ${action.skill.name}: its action legality is known but its outcome mechanics are unresolved`);
@@ -632,7 +638,10 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     actor: findUnit(inputState, action.actorId, 'resolver actor'),
     target: action.targetId == null ? null : findUnit(inputState, action.targetId, 'resolver target'),
     targetIds: action.targetIds == null ? [] : action.targetIds.map(id => idKey(id)),
-    ply
+    ply,
+    // Pass the exact frozen consumer scenario. Core resolvers can only use it
+    // when the core-owned WeakMap registry recognizes this object identity.
+    hypothesisScenario
   });
   if (!output || typeof output !== 'object' || !Array.isArray(output.afterState)) {
     throw new TypeError(`resolver for ${action.skill.name} must return { afterState: fullCombatantRoster }`);
@@ -1819,7 +1828,7 @@ function searchScheduledContinuation({
         error.code = 'STRATEGY_NODE_BUDGET_EXCEEDED';
         throw error;
       }
-      const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply, aegisOverkillPolicy);
+      const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply, aegisOverkillPolicy, hypothesisScenario);
       assertDeterministicProcOutcomesResolved(resolved, 'scheduled search action ' + action.skill.name);
       const advanced = advance(resolved.afterState, action, resolved, ply, workingSchedulerState);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
@@ -1903,7 +1912,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
         error.code = 'STRATEGY_NODE_BUDGET_EXCEEDED';
         throw error;
       }
-      const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply, aegisOverkillPolicy);
+      const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply, aegisOverkillPolicy, hypothesisScenario);
       assertDeterministicProcOutcomesResolved(resolved, 'reply search action ' + reply.skill.name);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
         publicHistoryBranchProjector, branchHistoryTransition({
@@ -1993,6 +2002,7 @@ function chooseStrategicMove({
   if (actionValueModel != null && typeof actionFeatureProvider !== 'function') throw new TypeError('actionFeatureProvider is required with actionValueModel');
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
   const aegisOverkillPolicy = resolveHypothesisAegisOverkillPolicy(hypothesisScenario);
+  resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(hypothesisScenario);
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
   const unresolvedOutcomeActions = normalizedActions
@@ -2059,7 +2069,7 @@ function chooseStrategicMove({
       };
     } else {
       try {
-        resolved = resolveDeterministicAction(roster, action, actionResolvers, 0, aegisOverkillPolicy);
+        resolved = resolveDeterministicAction(roster, action, actionResolvers, 0, aegisOverkillPolicy, hypothesisScenario);
       } catch (error) {
         if (error?.code === 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE') {
           const reasonCode = typeof error.reasonCode === 'string'
