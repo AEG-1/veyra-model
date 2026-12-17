@@ -799,6 +799,7 @@ async function main() {
 
   const missingPoisonStatus = makeCombatant('missing-poison-status', 'ally', { className: 'Paladin' });
   delete missingPoisonStatus.poisonTurns;
+  delete missingPoisonStatus.poisoned;
   assert.throws(
     () => api.effects.applyBlessedRecoveryCleanseOutcome(poisonCleanseOwner, missingPoisonStatus, 'Poison'),
     error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
