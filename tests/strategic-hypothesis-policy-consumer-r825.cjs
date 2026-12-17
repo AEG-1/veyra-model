@@ -95,6 +95,43 @@ function materialUnit(id, side, extras = {}) {
 function materialScore(units, weights = {}) {
   return StrategicPolicy.evaluateMaterialState(units, 'ally', weights);
 }
+
+// Weight overrides are model configuration, so a caller must not be able to
+// execute a getter or smuggle coefficients through an inherited/proxy read.
+{
+  let getterCalls = 0;
+  const accessorWeights = {};
+  Object.defineProperty(accessorWeights, 'hpFraction', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 50;
+    }
+  });
+  assert.throws(() => materialScore([
+    materialUnit('weight-ally', 'ally'),
+    materialUnit('weight-enemy', 'enemy')
+  ], accessorWeights), error => error.code === 'STRATEGY_MATERIAL_WEIGHTS_INVALID'
+    && error.field === 'hpFraction' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'weight configuration accessors must be rejected without invocation');
+
+  let proxyGetCalls = 0;
+  const proxyWeights = new Proxy({ hpFraction: 0.25 }, {
+    get(target, field, receiver) {
+      proxyGetCalls += 1;
+      return Reflect.get(target, field, receiver);
+    }
+  });
+  const configuredScore = materialScore([
+    materialUnit('weight-ally', 'ally', { hp: 50 }),
+    materialUnit('weight-enemy', 'enemy')
+  ], proxyWeights);
+  assert.equal(configuredScore.units[0].components.hp, 0.125,
+    'the model must consume the detached own descriptor value, not a later Proxy get');
+  assert.equal(proxyGetCalls, 0,
+    'weight configuration must be copied through own descriptors only');
+}
 {
   const score = materialScore([
     materialUnit('material-ally', 'ally'),
