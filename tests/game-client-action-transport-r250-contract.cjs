@@ -6752,8 +6752,34 @@ async function main() {
       ['field', 'fieldState', 'fieldStates', 'status']);
     assert.deepEqual(Object.keys(ambiguousPoisonEvent.durationFullTurnsSource).sort(),
       ['field', 'fieldState', 'fieldStates', 'status']);
-    assert.equal(ambiguousPoisonHypothesisSet, null,
-      'the real R245 callback provider must refuse a partial Poison world set when a second same-response event has ambiguous source aliases');
+    assert.ok(ambiguousPoisonHypothesisSet,
+      'the R245 callback must retain an unclassified same-response status as diagnostic evidence');
+    const ambiguousCoverage = ambiguousPoisonHypothesisSet.coverage;
+    assert.equal(ambiguousCoverage.hypothesisGroupCount, 0,
+      'an ambiguous same-recipient status must suppress the otherwise eligible Poison hypothesis group');
+    assert.equal(ambiguousCoverage.generatedScenarioCount, 1,
+      'without a typed group, retain only the unchanged diagnostic baseline world');
+    assert.equal(ambiguousCoverage.mechanicCoverageComplete, false);
+    assert.equal(ambiguousCoverage.probabilitiesAssigned, false);
+    assert.equal(ambiguousCoverage.unmodeledMechanics.length, 2,
+      'retain both the valid Poison refresh uncertainty and the ambiguous same-recipient status');
+    const poisonDisposition = ambiguousCoverage.unmodeledMechanics.find(row =>
+      row.eventLogIds.includes(15));
+    assert.ok(poisonDisposition);
+    assert.equal(poisonDisposition.mechanic, 'Poison');
+    assert.deepEqual(poisonDisposition.eventLogIds, [15]);
+    const ambiguousDisposition = ambiguousCoverage.unmodeledMechanics.find(row =>
+      row.eventLogIds.includes(16));
+    assert.ok(ambiguousDisposition);
+    assert.equal(ambiguousDisposition.mechanic, 'Unclassified status');
+    assert.equal(ambiguousDisposition.disposition, 'source_status_classification_ambiguous');
+    assert.deepEqual(ambiguousDisposition.eventLogIds, [16]);
+    assert.equal(typeof ambiguousDisposition.recipientId, 'string');
+    assert.ok(ambiguousDisposition.recipientId.length > 0,
+      'the unknown status remains scoped to its mapped recipient');
+    assert.equal(ambiguousPoisonHypothesisSet.scenarios.length, 1);
+    assert.deepEqual(ambiguousPoisonHypothesisSet.scenarios[0].hypothesisTrace, [],
+      'the diagnostic baseline must contain no Poison state patch or typed mechanic alternative');
     const ambiguousProjectionText = JSON.stringify(ambiguousPoisonEvent);
     for (const secret of [
       'PRIVATE_AMBIGUOUS_ACTOR', 'PRIVATE_AMBIGUOUS_TARGET', 'PRIVATE_AMBIGUOUS_SKILL',
@@ -9399,15 +9425,31 @@ async function main() {
       'Judgment Seal', 'game-client:enemy:1', 'application_and_source_owned_clock_unresolved',
       [14], ['live-response:7001:log:14']
     ], 'an attack/skill row remains candidate application evidence, not proof the modifier landed');
-    assert.equal(capturedSealHypothesisSet.coverage.hypothesisGroupCount, 0);
-    assert.equal(capturedSealHypothesisSet.coverage.generatedScenarioCount, 1);
+    assert.equal(capturedSealHypothesisSet.coverage.hypothesisGroupCount, 1);
+    assert.equal(capturedSealHypothesisSet.coverage.generatedScenarioCount, 2);
+    assert.equal(capturedSealHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedSealHypothesisSet.coverage.mechanicCoverageComplete, false);
-    assert.equal(capturedSealHypothesisSet.scenarios[0].hypothesisTrace.length, 0);
+    assert.deepEqual(capturedSealHypothesisSet.scenarios.map(scenario =>
+      scenario.hypothesisTrace.map(row => row.optionId)), [
+      ['no-active-modifier-at-current-cursor'],
+      ['active-applier-owned-one-action-clock']
+    ], 'the final attack row yields exactly the two unweighted current-cursor alternatives');
+    assert.deepEqual(capturedSealHypothesisSet.scenarios.map(scenario =>
+      scenario.hypothesisTrace[0].evidenceRefs), [
+      ['live-response:7001:log:14'],
+      ['live-response:7001:log:14']
+    ], 'both sensitivity alternatives stay bound to the final attack event at log 14');
+    assert.deepEqual(capturedSealHypothesisSet.scenarios.map(scenario =>
+      scenario.initialState.find(unit => unit.id === 'game-client:ally:1').effects), [
+      [],
+      [{
+        key: 'damage_taken', multiplier: 1.32, turns: 1,
+        source: 'Judgment Seal', applierId: 'game-client:enemy:1'
+      }]
+    ], 'the active alternative is applied only to the attack recipient and retains the enemy applier');
     assert.deepEqual(result.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedSealHypothesisSet.coverage.unmodeledMechanics);
-    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.status,
-      'baseline_diagnostic_only_unmodeled_mechanics');
-    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+    assert.equal(result.status, 'shadow_only');
     assert.equal(result.submission.requestSent, false);
     assert.equal(result.submission.status, 'disabled');
     assert.equal(submitCalls, 0);

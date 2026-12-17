@@ -68,6 +68,76 @@ assert.equal(set.coverage.truncated, false);
 assert.equal(set.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly === true), true);
 assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   'hypothesis generation must not mutate the observed live baseline');
+
+// Judgment Seal patches are limited to an explicitly source-absent effects
+// field and the exact Engine-shaped one-action source-owned modifier.
+{
+  const sealBaseline = structuredClone(baselineState);
+  sealBaseline[1].effects = [];
+  sealBaseline[1].effectsFieldPresent = false;
+  sealBaseline[1].effectsFieldState = 'missing';
+  const sealGroups = [{
+    id: 'judgment-seal-current-cursor',
+    rationale: 'A candidate attack row identifies a possible application but not the landed modifier.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      {
+        id: 'no-active-modifier',
+        assumption: 'No active Judgment Seal modifier remains at the current cursor.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'recipient', path: ['effects'], op: 'set', value: [] }]
+      },
+      {
+        id: 'active-applier-owned-clock',
+        assumption: 'The exact one-action Engine modifier remains owned by the opposing source actor.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'recipient', path: ['effects'], op: 'set',
+          value: [{
+            key: 'damage_taken', multiplier: 1.32, turns: 1,
+            source: 'Judgment Seal', applierId: 'enemy'
+          }]
+        }]
+      }
+    ]
+  }];
+  const sealSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: sealBaseline, sourceCursor, hypothesisGroups: sealGroups
+  });
+  assert.equal(sealSet.coverage.generatedScenarioCount, 2);
+  assert.deepEqual(sealSet.scenarios.map(scenario =>
+    scenario.initialState.find(unit => unit.id === 'recipient').effects), [
+    [],
+    [{
+      key: 'damage_taken', multiplier: 1.32, turns: 1,
+      source: 'Judgment Seal', applierId: 'enemy'
+    }]
+  ]);
+  assert.deepEqual(sealBaseline[1].effects, [],
+    'scenario patching must preserve the source Engine ledger');
+
+  const explicitEffectsBaseline = structuredClone(sealBaseline);
+  explicitEffectsBaseline[1].effects = [];
+  explicitEffectsBaseline[1].effectsFieldPresent = true;
+  explicitEffectsBaseline[1].effectsFieldState = 'empty_array';
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: explicitEffectsBaseline, sourceCursor, hypothesisGroups: sealGroups
+  }), error => error && [
+    'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN'
+  ].includes(error.code),
+  'an explicitly projected empty effects array must not be replaced');
+
+  const wrongSealRecord = structuredClone(sealGroups);
+  wrongSealRecord[0].options[1].patches[0].value[0].multiplier = 1.31;
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: sealBaseline, sourceCursor, hypothesisGroups: wrongSealRecord
+  }), /maintained 1.32 one-action damage_taken record/);
+}
+
 assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id === 'recipient').aegisProtections),
   [[], [{ protectorId: 'actor', actionsRemaining: 1, sacredOathExtended: false, source: 'Aegis Intervention' }],
     [{ protectorId: 'actor', actionsRemaining: 2, sacredOathExtended: false, source: 'Aegis Intervention' }]]);

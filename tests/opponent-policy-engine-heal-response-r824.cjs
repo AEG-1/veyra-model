@@ -20,6 +20,11 @@ const HEAL_TARGET_ID = 'r824-heal-wounded-paladin';
 const FIXTURE_EVIDENCE =
   'TEST-ONLY synthetic R824 native Heal response fixture; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
 
+// Keep the original scenario proportions while bounding the new passive-heal
+// contribution inside the ensemble's supported 32-ply continuation horizon.
+const SCENARIO_HP_SCALE = 0.75;
+const scaledScenarioHp = value => Math.round(value * SCENARIO_HP_SCALE);
+
 function makeCombatant({
   id,
   side,
@@ -62,20 +67,20 @@ function makeScenario(scenarioId, healerAttackEquipment) {
         ? HEAL_TARGET_ID : 'r824-heal-enemy-paladin-' + position;
     const ally = makeCombatant({
       id: allyId, side: 'ally', className: 'Paladin', position,
-      hp: 100000, attackCore: position === 1 ? 50000 : 30000
+      hp: scaledScenarioHp(100000), attackCore: position === 1 ? 50000 : 30000
     });
     const enemy = makeCombatant({
       id: enemyId, side: 'enemy',
       className: position === 1 ? 'Cleric' : 'Paladin',
       position,
-      // Position 2 has the lower HP fraction (40k/200k = 20%) despite
-      // more absolute HP than position 3 (30k/100k = 30%). This makes the
-      // R380 rule observably differ from R376's first-legal absolute-HP order.
-      hp: position === 1 ? 140000
+      // Position 2 retains the lower HP fraction (30k/150k = 20%) despite
+      // more absolute HP than position 3 (22.5k/75k = 30%). Uniform HP scaling
+      // preserves the R380 vs R376 target-order distinction and all scenario ratios.
+      hp: scaledScenarioHp(position === 1 ? 140000
         : position === 2 ? 40000
           : position === 3 ? 30000
-            : position === 4 ? 60000 : 30000,
-      maxHP: position === 1 ? 140000 : position === 2 ? 200000 : 100000,
+            : position === 4 ? 60000 : 30000),
+      maxHP: scaledScenarioHp(position === 1 ? 140000 : position === 2 ? 200000 : 100000),
       attackCore: position === 1 ? 1000 : 1500,
       attackEquipment: position === 1 ? healerAttackEquipment : 0
     });
