@@ -1489,10 +1489,15 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   poisonInstalled = false;
   contextProviderCalls = 0;
   let malformedFailure = null;
+  let malformedDescriptorTrapCalls = 0;
   const malformedContext = new Proxy(context, {
-    ownKeys() {
+    ownKeys(target) {
       installPoison();
-      return ['worlds', 'worlds'];
+      return originalReflectOwnKeys(target);
+    },
+    getOwnPropertyDescriptor() {
+      malformedDescriptorTrapCalls += 1;
+      throw new originalError('the caller descriptor trap failed after poisoning globals');
     }
   });
   try {
@@ -1511,7 +1516,9 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     restorePoison();
   }
   assert.equal(poisonInstalled, true,
-    'the malformed-ownKeys trap must poison intrinsics before the descriptor operation throws');
+    'the caller ownKeys trap must poison intrinsics before the descriptor trap throws');
+  assert.equal(malformedDescriptorTrapCalls, 1,
+    'the descriptor trap must throw inside the guarded own-data snapshot');
   assert.equal(malformedFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
     'the descriptor-read catch path must revalidate before returning its own TypeError');
   assert.equal(poisonCalls, 0,
