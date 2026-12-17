@@ -188,13 +188,15 @@ for (const [name, cost] of [['Slash', 0], ['Fireball', 6]]) {
     });
     const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
     let iteratorCalls = 0;
+    let iteratorStack = null;
     let failure = null;
     try {
       Object.defineProperty(Array.prototype, Symbol.iterator, {
         ...originalIterator,
         value() {
           iteratorCalls += 1;
-          throw new Error('R385 consumed the poisoned page Array iterator');
+          if (iteratorStack === null) iteratorStack = new Error('page Array iterator dispatch').stack;
+          return Reflect.apply(originalIterator.value, this, []);
         }
       });
       R385.assessSkillAvailabilityR385(request);
@@ -205,7 +207,7 @@ for (const [name, cost] of [['Slash', 0], ['Fireball', 6]]) {
     }
 
     assert.equal(iteratorCalls, 0,
-      item.label + ': the actual R385 consumer must not invoke the page Array iterator');
+      item.label + ': the actual R385 consumer must not invoke the page Array iterator.\n' + iteratorStack);
     assert.equal(failure?.code, 'R385_AVAILABILITY_ALIAS_CONFLICT',
       item.label + ': alias conflict retains its typed availability error');
     assert.deepEqual(failure?.fields, item.expectedFields,
