@@ -758,6 +758,42 @@ for (const role of ['owner', 'target']) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
 }
 
+// The current target's own HP setter is also part of the damage-precondition
+// boundary. It must not be able to add a shield during applyDamage() and leave
+// a damaged-but-now-shielded combatant after the planned unshielded hit.
+{
+  const owner = makeOwner('witch-current-plan-shield-mutation-owner');
+  const target = makeTarget('witch-current-plan-shield-mutation-target', {
+    hp: 500, maxHP: 1000, witchMarks: 9
+  });
+  const beforeMarks = Object.getOwnPropertyDescriptor(target, 'witchMarks');
+  const beforeHp = Object.getOwnPropertyDescriptor(target, 'hp');
+  const beforeAlive = Object.getOwnPropertyDescriptor(target, 'alive');
+  const beforeShield = Object.getOwnPropertyDescriptor(target, 'shield');
+  let hpSetCalls = 0;
+  const proxy = new Proxy(target, {
+    set(inner, field, value) {
+      if (field === 'hp') {
+        hpSetCalls += 1;
+        Object.defineProperty(inner, 'shield', {
+          ...beforeShield, value: 400
+        });
+      }
+      return Reflect.set(inner, field, value, inner);
+    }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [proxy]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID'
+      && error.field === 'shield' && error.reason === 'write_failure');
+  assert.equal(hpSetCalls, 1,
+    'the target HP setter must be reached once before its shield mutation is detected');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'witchMarks'), beforeMarks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'hp'), beforeHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'alive'), beforeAlive);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), beforeShield,
+    'the same-target preflight-only shield must roll back with its mark/HP/alive transaction');
+}
+
 // The current target's own HP setter runs inside applyDamage(). It must not
 // be able to change the ninth-mark precondition after planning and have that
 // mutation silently overwritten by the stale tenth-mark reset.
