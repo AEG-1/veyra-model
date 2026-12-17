@@ -182,6 +182,21 @@ function fail(code, message) {
   throw error;
 }
 
+// Caller callbacks may throw after mutating same-realm intrinsics. Always
+// revalidate on both return and throw paths before control reaches the Engine.
+function invokeR824CallerCallback(callback, receiver, args) {
+  assertR824CallerIntrinsicsIntact();
+  let result;
+  try {
+    result = R824_CAPTURED_REFLECT_APPLY(callback, receiver, args);
+  } catch (error) {
+    assertR824CallerIntrinsicsIntact();
+    throw error;
+  }
+  assertR824CallerIntrinsicsIntact();
+  return result;
+}
+
 function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   assertR824CallerIntrinsicsIntact();
   if (!value || typeof value !== 'object' || R824_CAPTURED_ARRAY_IS_ARRAY(value)) {
@@ -477,9 +492,7 @@ function normalizeContext(value, label) {
   const rolloutOptions = normalizeRolloutOptions(context.rolloutOptions);
   const suppliedLegalActionsProvider = context.legalActionsProvider;
   const guardedLegalActionsProvider = function (...args) {
-    assertR824CallerIntrinsicsIntact();
-    const result = R824_CAPTURED_REFLECT_APPLY(suppliedLegalActionsProvider, undefined, args);
-    assertR824CallerIntrinsicsIntact();
+    const result = invokeR824CallerCallback(suppliedLegalActionsProvider, undefined, args);
     // Detach provider output before R173 performs any reads or validation.
     // A lazy Proxy may defer its ownKeys/descriptor traps until downstream;
     // materializing here ensures those traps run inside this guarded boundary.
@@ -602,9 +615,7 @@ function snapshotPolicyInstance(value, label) {
       }
       if (typeof supplied === 'function') {
         detached = function (...args) {
-          assertR824CallerIntrinsicsIntact();
-          const result = R824_CAPTURED_REFLECT_APPLY(supplied, output, args);
-          assertR824CallerIntrinsicsIntact();
+          const result = invokeR824CallerCallback(supplied, output, args);
           if (key === 'selectAction' && typeof result !== 'string') {
             fail('R824_POLICY_SELECTION_RESULT_INVALID',
               label + '.selectAction must return a primitive candidate-handle string');
@@ -633,9 +644,7 @@ function guardedPolicyFactory(factory, label) {
     throw new R824_CAPTURED_TYPE_ERROR(label + '.createPolicy must be a function');
   }
   return function (...args) {
-    assertR824CallerIntrinsicsIntact();
-    const instance = R824_CAPTURED_REFLECT_APPLY(factory, this, args);
-    assertR824CallerIntrinsicsIntact();
+    const instance = invokeR824CallerCallback(factory, this, args);
     // Snapshot the factory result too: a lazy Proxy must not escape into
     // Ensemble's policy identity reads or later policy method dispatch.
     return snapshotPolicyInstance(instance, label + '.createPolicy result');
@@ -1164,13 +1173,12 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
         hypothesisTrace: structuredClone(scenario.hypothesisTrace || []),
         hypothesisOnly: scenario.hypothesisOnly === true
       });
-      const supplied = options.rolloutContextProvider({
+      const supplied = invokeR824CallerCallback(options.rolloutContextProvider, undefined, [{
         actorId,
         initialState: structuredClone(initialState),
         scenario: scenarioContext,
         worldIndex
-      });
-      assertR824CallerIntrinsicsIntact();
+      }]);
       const label = 'rolloutContextProvider world ' + worldIndex;
       const context = normalizeContext(supplied, label);
       const side = assertSharedOwnerState(initialState, context.worlds, actorId, label);

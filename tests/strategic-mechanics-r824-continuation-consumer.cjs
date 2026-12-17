@@ -1985,4 +1985,125 @@ function runR824LazyProxyPoisonCase(buildContext, label) {
     'invalid actor identity must be rejected before mechanics-world callbacks');
 }
 
+
+
+// A callback that mutates a shared intrinsic and then throws must not bypass
+// the R824 post-callback integrity check. Verify each external callback
+// boundary (mechanics context, legal-action provider, policy factory and
+// policy selection) fails with the captured integrity error before another
+// callback or downstream consumer can observe the poisoned prototype.
+function runR824ThrowAfterPoisonCase(buildContext, label) {
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalError = Error;
+  const originalIncludes = originalGetOwnPropertyDescriptor(Array.prototype, 'includes');
+  let poisonInstalled = false;
+  let poisonCalls = 0;
+  let callbackCalls = 0;
+  let failure = null;
+  const poisonThenThrow = () => {
+    originalDefineProperty(Array.prototype, 'includes', {
+      configurable: originalIncludes.configurable,
+      enumerable: originalIncludes.enumerable,
+      writable: true,
+      value() {
+        poisonCalls += 1;
+        throw new originalError('poisoned includes must not be reached after callback failure');
+      }
+    });
+    poisonInstalled = true;
+    throw new originalError(label + ' deliberately threw after poisoning');
+  };
+  try {
+    const context = buildContext(poisonThenThrow, () => { callbackCalls += 1; });
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider: context
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) originalDefineProperty(Array.prototype, 'includes', originalIncludes);
+  }
+  assert.equal(poisonInstalled, true, label + ' must poison an intrinsic before throwing');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    label + ' must be replaced by the fail-closed intrinsic-integrity error');
+  assert.equal(poisonCalls, 0, label + ' must not invoke the poisoned intrinsic');
+  assert.equal(callbackCalls, 1, label + ' must run exactly once');
+  assert.deepEqual(
+    originalGetOwnPropertyDescriptor(Array.prototype, 'includes'),
+    originalIncludes,
+    label + ' must leave the caller intrinsic descriptor exactly restored by the test'
+  );
+}
+
+{
+  runR824ThrowAfterPoisonCase((poisonThenThrow, markCalled) => {
+    return function rolloutContextProvider() {
+      markCalled();
+      return poisonThenThrow();
+    };
+  }, 'R824 rolloutContextProvider throw path');
+}
+
+{
+  const baseContext = makeR824IntrinsicGuardContext();
+  runR824ThrowAfterPoisonCase((poisonThenThrow, markCalled) => {
+    return function rolloutContextProvider() {
+      markCalled();
+      return {
+        ...baseContext,
+        legalActionsProvider() {
+          return poisonThenThrow();
+        }
+      };
+    };
+  }, 'R824 legalActionsProvider throw path');
+}
+
+{
+  runR824ThrowAfterPoisonCase((poisonThenThrow, markCalled) => {
+    const base = lowTargetPolicy.createPolicy();
+    const context = makeR824IntrinsicGuardContext({
+      opponentPolicies: [{
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        createPolicy() {
+          markCalled();
+          return poisonThenThrow();
+        }
+      }, highTargetPolicy]
+    });
+    return function rolloutContextProvider() { return context; };
+  }, 'R824 createPolicy throw path');
+}
+
+{
+  runR824ThrowAfterPoisonCase((poisonThenThrow, markCalled) => {
+    const base = lowTargetPolicy.createPolicy();
+    const context = makeR824IntrinsicGuardContext({
+      opponentPolicies: [{
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        createPolicy() {
+          return {
+            id: base.id,
+            version: base.version,
+            configSha256: base.configSha256,
+            selectAction() {
+              markCalled();
+              return poisonThenThrow();
+            }
+          };
+        }
+      }, highTargetPolicy]
+    });
+    return function rolloutContextProvider() { return context; };
+  }, 'R824 selectAction throw path');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
