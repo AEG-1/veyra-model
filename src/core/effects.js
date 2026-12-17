@@ -20,6 +20,10 @@ const EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescript
 const EFFECTS_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const EFFECTS_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const EFFECTS_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const EFFECTS_OBJECT_IS = Object.is;
+const EFFECTS_REFLECT_SET = Reflect.set;
+const EFFECTS_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
+const EFFECTS_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
 const EFFECTS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const EFFECTS_NUMBER_IS_INTEGER = Number.isInteger;
 const EFFECTS_NUMBER_IS_FINITE = Number.isFinite;
@@ -69,7 +73,7 @@ function assertRealCombatantTarget(target, operation = 'effect') {
     if (!target || typeof target !== 'object') return;
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(target, 'slotVacant');
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'slotVacant');
     } catch (_reflectionError) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
         'Poison slotVacant descriptor inspection failed',
@@ -89,7 +93,7 @@ function assertRealCombatantTarget(target, operation = 'effect') {
           'Poison slotVacant must be an own data property',
           { field: 'slotVacant', reason: 'inherited_property' });
       }
-    } else if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    } else if (!effectsHasOwnProperty(descriptor, 'value')) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
         'Poison slotVacant must be an own data property; accessors are not accepted',
         { field: 'slotVacant', reason: 'accessor' });
@@ -1566,7 +1570,7 @@ function inspectPoisonStatus(unit) {
   let isArray = false;
   if (unit && typeof unit === 'object') {
     try {
-      isArray = Array.isArray(unit);
+      isArray = EFFECTS_ARRAY_IS_ARRAY(unit);
     } catch (_reflectionError) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
         'Poison status type inspection failed',
@@ -1580,7 +1584,7 @@ function inspectPoisonStatus(unit) {
   const readOwnData = field => {
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
     } catch (_reflectionError) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
         `Poison ${field} descriptor inspection failed`,
@@ -1602,7 +1606,7 @@ function inspectPoisonStatus(unit) {
       }
       return null;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
         `Poison ${field} must be an own data property; accessors are not accepted`,
         { field, reason: 'accessor' });
@@ -1613,7 +1617,7 @@ function inspectPoisonStatus(unit) {
   const poisonedDescriptor = readOwnData('poisoned');
   const turns = turnsDescriptor ? turnsDescriptor.value : undefined;
   const poisoned = poisonedDescriptor ? poisonedDescriptor.value : undefined;
-  if (turnsDescriptor && (!Number.isSafeInteger(turns) || turns < 0)) {
+  if (turnsDescriptor && (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0)) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison turns must be an own nonnegative integer counter');
   }
@@ -1637,9 +1641,9 @@ function inspectPoisonStatus(unit) {
 
 function samePoisonOwnDataDescriptor(left, right) {
   if (left == null || right == null) return left === right;
-  return Object.prototype.hasOwnProperty.call(left, 'value')
-    && Object.prototype.hasOwnProperty.call(right, 'value')
-    && Object.is(left.value, right.value)
+  return effectsHasOwnProperty(left, 'value')
+    && effectsHasOwnProperty(right, 'value')
+    && EFFECTS_OBJECT_IS(left.value, right.value)
     && left.writable === right.writable
     && left.enumerable === right.enumerable
     && left.configurable === right.configurable;
@@ -1649,8 +1653,8 @@ function restorePoisonWrite(unit, write) {
   let restored = false;
   try {
     restored = write.beforeDescriptor
-      ? Reflect.defineProperty(unit, write.field, write.beforeDescriptor)
-      : Reflect.deleteProperty(unit, write.field);
+      ? EFFECTS_REFLECT_DEFINE_PROPERTY(unit, write.field, write.beforeDescriptor)
+      : EFFECTS_REFLECT_DELETE_PROPERTY(unit, write.field);
   } catch (_rollbackError) {
     return false;
   }
@@ -1660,7 +1664,7 @@ function restorePoisonWrite(unit, write) {
   // observable own-data state. Confirm the rollback through descriptors.
   let after;
   try {
-    after = Object.getOwnPropertyDescriptor(unit, write.field);
+    after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, write.field);
   } catch (_reflectionError) {
     return false;
   }
@@ -1671,11 +1675,12 @@ function writePoisonDataFields(unit, writes) {
   const attemptedWrites = [];
   let failedWrite = null;
   let failureReason = 'write_failure';
-  for (const write of writes) {
-    attemptedWrites.push(write);
+  for (let writeIndex = 0; writeIndex < writes.length; writeIndex += 1) {
+    const write = writes[writeIndex];
+    effectsAppendArrayValue(attemptedWrites, write);
     let committed = false;
     try {
-      committed = Reflect.set(unit, write.field, write.value);
+      committed = EFFECTS_REFLECT_SET(unit, write.field, write.value);
     } catch (_writeError) {
       failedWrite = write;
       break;
@@ -1684,54 +1689,46 @@ function writePoisonDataFields(unit, writes) {
       failedWrite = write;
       break;
     }
-
-    // A Proxy can return true from its set trap without storing the requested
-    // value. Do not accept the transition until an own data descriptor proves
-    // that the field now contains the requested value.
     let after;
     try {
-      after = Object.getOwnPropertyDescriptor(unit, write.field);
+      after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, write.field);
     } catch (_reflectionError) {
       failedWrite = write;
       failureReason = 'reflection_failure';
       break;
     }
     const attributesMatch = write.beforeDescriptor
-      ? after
-        && after.writable === write.beforeDescriptor.writable
+      ? after && after.writable === write.beforeDescriptor.writable
         && after.enumerable === write.beforeDescriptor.enumerable
         && after.configurable === write.beforeDescriptor.configurable
       : after && after.writable === true
         && after.enumerable === true && after.configurable === true;
-    if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
-        || !Object.is(after.value, write.value) || !attributesMatch) {
+    if (!after || !effectsHasOwnProperty(after, 'value')
+        || !EFFECTS_OBJECT_IS(after.value, write.value) || !attributesMatch) {
       failedWrite = write;
       break;
     }
   }
 
-  // A later Proxy set trap can mutate a field that passed its individual
-  // postcondition earlier in the loop. Revalidate the complete intended
-  // transaction after every setter has run before reporting success.
   if (!failedWrite) {
-    for (const write of writes) {
+    for (let writeIndex = 0; writeIndex < writes.length; writeIndex += 1) {
+      const write = writes[writeIndex];
       let after;
       try {
-        after = Object.getOwnPropertyDescriptor(unit, write.field);
+        after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, write.field);
       } catch (_reflectionError) {
         failedWrite = write;
         failureReason = 'reflection_failure';
         break;
       }
       const attributesMatch = write.beforeDescriptor
-        ? after
-          && after.writable === write.beforeDescriptor.writable
+        ? after && after.writable === write.beforeDescriptor.writable
           && after.enumerable === write.beforeDescriptor.enumerable
           && after.configurable === write.beforeDescriptor.configurable
         : after && after.writable === true
           && after.enumerable === true && after.configurable === true;
-      if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
-          || !Object.is(after.value, write.value) || !attributesMatch) {
+      if (!after || !effectsHasOwnProperty(after, 'value')
+          || !EFFECTS_OBJECT_IS(after.value, write.value) || !attributesMatch) {
         failedWrite = write;
         break;
       }
@@ -1740,28 +1737,23 @@ function writePoisonDataFields(unit, writes) {
 
   if (failedWrite) {
     let rollbackFailureField = null;
-    for (const write of attemptedWrites.reverse()) {
+    for (let writeIndex = attemptedWrites.length - 1; writeIndex >= 0; writeIndex -= 1) {
+      const write = attemptedWrites[writeIndex];
       if (!restorePoisonWrite(unit, write) && rollbackFailureField === null) {
         rollbackFailureField = write.field;
       }
     }
-    // Proxy defineProperty traps used by a later rollback can mutate a field
-    // that an earlier rollback already restored and individually verified.
-    // Re-read the complete original descriptor set only after every rollback
-    // operation has finished so the final disposition reflects the state that
-    // will actually escape this transaction.
-    for (const write of writes) {
+    for (let writeIndex = 0; writeIndex < writes.length; writeIndex += 1) {
+      const write = writes[writeIndex];
       let after;
       try {
-        after = Object.getOwnPropertyDescriptor(unit, write.field);
+        after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, write.field);
       } catch {
         if (rollbackFailureField === null) rollbackFailureField = write.field;
         continue;
       }
       if (!samePoisonOwnDataDescriptor(after, write.beforeDescriptor)
-          && rollbackFailureField === null) {
-        rollbackFailureField = write.field;
-      }
+          && rollbackFailureField === null) rollbackFailureField = write.field;
     }
     if (rollbackFailureField !== null) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
@@ -1773,9 +1765,8 @@ function writePoisonDataFields(unit, writes) {
       { field: failedWrite.field, reason: failureReason });
   }
 }
-
 function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
-  if (!Number.isSafeInteger(turns) || turns < 0) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison turns must be a nonnegative integer');
   }
@@ -1786,7 +1777,7 @@ function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
   if (!status.turnsDescriptor) {
     let extensible;
     try {
-      extensible = Object.isExtensible(unit);
+      extensible = EFFECTS_OBJECT_IS_EXTENSIBLE(unit);
     } catch (_reflectionError) {
       poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
         'Poison turn counter extensibility inspection failed',
@@ -1808,7 +1799,7 @@ function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
     beforeDescriptor: status.turnsDescriptor
   }];
   if (status.hasLegacyFlag) {
-    writes.push({
+    effectsAppendArrayValue(writes, {
       field: 'poisoned',
       value: turns > 0,
       beforeDescriptor: status.poisonedDescriptor
@@ -2039,26 +2030,26 @@ function bleedStatusFailure(reason, field, message) {
 function inspectBleedStatus(target) {
   let stacksDescriptor, turnsDescriptor;
   try {
-    stacksDescriptor = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
-    turnsDescriptor = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+    stacksDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'bleedStacks');
+    turnsDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'bleedTurns');
   } catch (_reflectionError) {
     bleedStatusFailure('reflection_failure', 'bleedStacks/bleedTurns');
   }
   if (!stacksDescriptor) bleedStatusFailure('missing_own_data', 'bleedStacks');
   if (!turnsDescriptor) bleedStatusFailure('missing_own_data', 'bleedTurns');
-  if (!Object.prototype.hasOwnProperty.call(stacksDescriptor, 'value')) {
+  if (!effectsHasOwnProperty(stacksDescriptor, 'value')) {
     bleedStatusFailure('accessor', 'bleedStacks');
   }
-  if (!Object.prototype.hasOwnProperty.call(turnsDescriptor, 'value')) {
+  if (!effectsHasOwnProperty(turnsDescriptor, 'value')) {
     bleedStatusFailure('accessor', 'bleedTurns');
   }
 
   const stacks = stacksDescriptor.value;
   const turns = turnsDescriptor.value;
-  if (!Number.isInteger(stacks) || stacks < 0 || stacks > 3) {
+  if (!EFFECTS_NUMBER_IS_INTEGER(stacks) || stacks < 0 || stacks > 3) {
     bleedStatusFailure('invalid_value', 'bleedStacks');
   }
-  if (!Number.isSafeInteger(turns) || turns < 0) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
     bleedStatusFailure('invalid_value', 'bleedTurns');
   }
   if ((stacks === 0) !== (turns === 0)) {
@@ -2079,9 +2070,9 @@ function inspectBleedStatus(target) {
 
 function sameBleedOwnDataDescriptor(actual, expected) {
   return !!actual && !!expected
-    && Object.prototype.hasOwnProperty.call(actual, 'value')
-    && Object.prototype.hasOwnProperty.call(expected, 'value')
-    && Object.is(actual.value, expected.value)
+    && effectsHasOwnProperty(actual, 'value')
+    && effectsHasOwnProperty(expected, 'value')
+    && EFFECTS_OBJECT_IS(actual.value, expected.value)
     && actual.writable === expected.writable
     && actual.enumerable === expected.enumerable
     && actual.configurable === expected.configurable;
@@ -2090,14 +2081,14 @@ function sameBleedOwnDataDescriptor(actual, expected) {
 function restoreBleedWrite(target, write) {
   let restored = false;
   try {
-    restored = Reflect.defineProperty(target, write.field, write.beforeDescriptor);
+    restored = EFFECTS_REFLECT_DEFINE_PROPERTY(target, write.field, write.beforeDescriptor);
   } catch (_rollbackError) {
     return false;
   }
   if (!restored) return false;
   let after;
   try {
-    after = Object.getOwnPropertyDescriptor(target, write.field);
+    after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, write.field);
   } catch (_reflectionError) {
     return false;
   }
@@ -2112,7 +2103,7 @@ function writeBleedDataFields(target, writes) {
   function postconditionFailure(write) {
     let after;
     try {
-      after = Object.getOwnPropertyDescriptor(target, write.field);
+      after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, write.field);
     } catch (_reflectionError) {
       return 'reflection_failure';
     }
@@ -2125,11 +2116,12 @@ function writeBleedDataFields(target, writes) {
     return sameBleedOwnDataDescriptor(after, expected) ? null : 'write_failure';
   }
 
-  for (const write of writes) {
-    attemptedWrites.push(write);
+  for (let writeIndex = 0; writeIndex < writes.length; writeIndex += 1) {
+    const write = writes[writeIndex];
+    effectsAppendArrayValue(attemptedWrites, write);
     let committed = false;
     try {
-      committed = Reflect.set(target, write.field, write.value);
+      committed = EFFECTS_REFLECT_SET(target, write.field, write.value);
     } catch (_writeError) {
       failedWrite = write;
       break;
@@ -2146,10 +2138,9 @@ function writeBleedDataFields(target, writes) {
     }
   }
 
-  // A later Proxy setter can alter an earlier counter after its local check.
-  // Validate the entire paired write set once every setter has completed.
   if (!failedWrite) {
-    for (const write of writes) {
+    for (let writeIndex = 0; writeIndex < writes.length; writeIndex += 1) {
+      const write = writes[writeIndex];
       const postcondition = postconditionFailure(write);
       if (postcondition !== null) {
         failedWrite = write;
@@ -2160,18 +2151,15 @@ function writeBleedDataFields(target, writes) {
   }
 
   if (failedWrite) {
-    for (const write of attemptedWrites.reverse()) {
-      restoreBleedWrite(target, write);
+    for (let writeIndex = attemptedWrites.length - 1; writeIndex >= 0; writeIndex -= 1) {
+      restoreBleedWrite(target, attemptedWrites[writeIndex]);
     }
-
-    // A later rollback trap can mutate a field that an earlier rollback
-    // already verified. Only the complete original pair at the end of the
-    // rollback sequence proves that the transaction was restored.
     let rollbackFailureField = null;
-    for (const write of writes) {
+    for (let writeIndex = 0; writeIndex < writes.length; writeIndex += 1) {
+      const write = writes[writeIndex];
       let after;
       try {
-        after = Object.getOwnPropertyDescriptor(target, write.field);
+        after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, write.field);
       } catch (_reflectionError) {
         rollbackFailureField = write.field;
         break;
@@ -2181,7 +2169,6 @@ function writeBleedDataFields(target, writes) {
         break;
       }
     }
-
     if (rollbackFailureField !== null) {
       bleedStatusFailure('rollback_failure', rollbackFailureField,
         `Bleed ${failedWrite.field} write failed and rollback of ${rollbackFailureField} failed`);
@@ -2190,11 +2177,10 @@ function writeBleedDataFields(target, writes) {
       `Bleed ${failedWrite.field} write failed`);
   }
 }
-
 function addBleed(target, stacks = 1, turns = 2) {
   assertRealCombatantTarget(target, 'Bleed');
-  if (!Number.isInteger(stacks) || stacks < 1) throw new TypeError('Bleed stacks must be a positive integer');
-  if (!Number.isSafeInteger(turns) || turns < 1) {
+  if (!EFFECTS_NUMBER_IS_INTEGER(stacks) || stacks < 1) throw new TypeError('Bleed stacks must be a positive integer');
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
     throw new TypeError('Bleed duration must be a positive safe integer number of owner turns');
   }
   const current = inspectBleedStatus(target);
