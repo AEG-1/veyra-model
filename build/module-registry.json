@@ -333,8 +333,8 @@
       "id": "src/core/shield_ledger.js",
       "oldId": "src/shield_ledger.js",
       "type": "js",
-      "bytes": 11030,
-      "sha256": "0a7088eeae2e1d2850a233de82803a58ea93c08d75c67bce1ef13dd7b4d5ccd5"
+      "bytes": 11359,
+      "sha256": "592ddf0dcb6e6efcc23032abf11e3b276ac1981242f2cc0af111b316a5095e6f"
     },
     {
       "id": "src/core/skill_rules.js",
@@ -403,15 +403,15 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 64334,
-      "sha256": "5421de153ca3035657b17289493a54b54e63f9b7745de269b34b374294009751"
+      "bytes": 65567,
+      "sha256": "c5c5561d7f6820e47e6d96d3d08f60a1f506d6e95a08ec6f2e24d0c39ac1a09e"
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 80455,
-      "sha256": "7ca8319bc98dd709b0db0cd4cb215563c1653feee9402db98f6d9c5ac381a4e6"
+      "bytes": 84152,
+      "sha256": "dc599fa4ad70fa0bd25d6913b8298d3fb12ddb77e571405c7f7543e61280dd96"
     },
     {
       "id": "src/strategy/model_inference.js",
@@ -459,8 +459,8 @@
       "id": "src/strategy/strategic_mechanics_r824_continuation_consumer.js",
       "oldId": null,
       "type": "js",
-      "bytes": 45614,
-      "sha256": "c9b334611bfa5bcc1127472f56842e4e2d523faa610edf1da498d31d3c687fc7"
+      "bytes": 45898,
+      "sha256": "a90665194ab2ab471463bb20f5e70b7cd6b6fea09dedbe7e8a850058b8b2dfc7"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual.js",
