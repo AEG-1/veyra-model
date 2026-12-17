@@ -71,7 +71,7 @@ assert.throws(
 );
 
 // The legacy default remains unchanged when no maximum alias is present.
-assert.deepEqual(readAdvancedResource({ resource: 25 }), {
+assert.deepEqual(readAdvancedResource({ resource: 25 }, { allowLegacyAbsentDefaults: true }), {
   value: 25,
   max: 100,
   sourceKey: 'resource'
