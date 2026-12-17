@@ -1488,6 +1488,58 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(rosterGetterCalls, 0, 'roster ID accessor must never execute');
 }
 
+// The Native module captures Array.isArray at load time. Candidate admission
+// must not consult a later page replacement before it reaches the captured
+// token/identity preflight.
+{
+  const fixture = baseRoster();
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const catalog = structuredClone(skillBook());
+  catalog.kits.IdentityFixture = ['Slash'];
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog,
+    availabilityProvider() {
+      callbackCounts.availability += 1;
+      throw new Error('availability must not run for a non-array roster');
+    },
+    targetProvider() {
+      callbackCounts.target += 1;
+      throw new Error('target must not run for a non-array roster');
+    },
+    actionEnvelopeProvider() {
+      callbackCounts.envelope += 1;
+      throw new Error('envelope must not run for a non-array roster');
+    }
+  });
+  const nativeDefine = Object.defineProperty;
+  const arrayIsArrayDescriptor = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  let hostileCalls = 0;
+  let failure = null;
+  try {
+    nativeDefine(Array, 'isArray', {
+      ...arrayIsArrayDescriptor,
+      value() {
+        hostileCalls += 1;
+        throw new Error('page-replaced Array.isArray must not run after Native module load');
+      }
+    });
+    try {
+      provider({}, fixture.actorId);
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    nativeDefine(Array, 'isArray', arrayIsArrayDescriptor);
+  }
+  assert.ok(failure instanceof TypeError);
+  assert.equal(failure.message, 'roster must be an array');
+  assert.equal(hostileCalls, 0,
+    'Native candidate admission must use the Array.isArray intrinsic captured before page mutation');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'invalid roster container must fail before every candidate provider');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), arrayIsArrayDescriptor);
+}
+
 // Token balance/cap descriptors must be validated before structuredClone,
 // which otherwise invokes enumerable own getters and turns their return values
 // into ordinary data properties. Missing values remain missing; no defaults
