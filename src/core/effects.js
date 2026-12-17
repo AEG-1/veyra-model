@@ -2930,8 +2930,10 @@ function validateWitchHuntMarkState(target) {
 }
 
 function preflightWitchHuntDamage(target, damage, targetId) {
-  const alive = readWitchHuntOwnData(target, 'alive', { writable: true }).value;
-  const hp = readWitchHuntOwnData(target, 'hp', { writable: true }).value;
+  const aliveState = readWitchHuntOwnData(target, 'alive', { writable: true });
+  const hpState = readWitchHuntOwnData(target, 'hp', { writable: true });
+  const alive = aliveState.value;
+  const hp = hpState.value;
   const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
   readWitchHuntOwnData(target, 'shield');
   if (alive !== true || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
@@ -2987,11 +2989,41 @@ function preflightWitchHuntDamage(target, damage, targetId) {
   }
   // applyDamage writes HP and alive even when the hit is fully absorbed.
   // Their destinations were checked above before any counter is advanced.
-  return { damage, targetId };
+  return { damage, targetId, hpBefore: hp, aliveBefore: alive,
+    hpDescriptor: hpState.descriptor, aliveDescriptor: aliveState.descriptor };
 }
 
 // Each enemy receives its own ten-turn mark counter; the wielder's turn start
 // advances those counters. This is not a stack counter on the wielder.
+function sameWitchHuntOwnDataDescriptor(actual, expected) {
+  return !!actual && !!expected
+    && Object.prototype.hasOwnProperty.call(actual, 'value')
+    && Object.prototype.hasOwnProperty.call(expected, 'value')
+    && Object.is(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function witchHuntWritePostconditionFailure(write) {
+  let actual;
+  try {
+    actual = Object.getOwnPropertyDescriptor(write.target, write.field);
+  } catch (_reflectionError) {
+    return 'reflection_failure';
+  }
+  return sameWitchHuntOwnDataDescriptor(actual, write.expectedDescriptor)
+    ? null : 'write_failure';
+}
+
+function restoreWitchHuntWrite(write) {
+  try {
+    return Reflect.defineProperty(write.target, write.field, write.beforeDescriptor);
+  } catch (_rollbackError) {
+    return false;
+  }
+}
+
 function witchHuntOwnerTurn(owner, enemies) {
   if (!owner || typeof owner !== 'object') return { events: [], marks: [] };
   let enabledDescriptor;
@@ -3041,30 +3073,168 @@ function witchHuntOwnerTurn(owner, enemies) {
     const marksBefore = counter.marks;
     const triggered = marksBefore === 9;
     const damage = triggered ? jsRound(maxHP * 0.30) : 0;
-    if (triggered) preflightWitchHuntDamage(target, damage, String(id));
-    return { target, id, marksBefore, triggered, damage, markDescriptor: counter.descriptor };
+    const damageState = triggered ? preflightWitchHuntDamage(target, damage, String(id)) : null;
+    return { target, id, marksBefore, triggered, damage, markDescriptor: counter.descriptor, damageState };
   });
 
-  const events = [], marks = [];
+  // Snapshot every destination before the first mutation. Triggered targets
+  // update HP, liveness and the mark counter as one verified transaction;
+  // ordinary marks use the same descriptor-checked commit path.
+  const writes = [];
+  const projectedHP = new Map();
+  for (const plan of plans) {
+    plan.targetWrites = [];
+    if (plan.triggered) {
+      // Preserve the existing sequential behavior if a direct caller repeats
+      // the same target reference in its enemy list.
+      const hpBefore = projectedHP.has(plan.target)
+        ? projectedHP.get(plan.target) : plan.damageState.hpBefore;
+      plan.hpAfter = Math.max(0, hpBefore - plan.damage);
+      plan.aliveAfter = plan.hpAfter > 0;
+      projectedHP.set(plan.target, plan.hpAfter);
+      plan.hpWrite = {
+        target: plan.target, field: 'hp',
+        beforeDescriptor: plan.damageState.hpDescriptor,
+        expectedDescriptor: { ...plan.damageState.hpDescriptor, value: plan.hpAfter }
+      };
+      plan.aliveWrite = {
+        target: plan.target, field: 'alive',
+        beforeDescriptor: plan.damageState.aliveDescriptor,
+        expectedDescriptor: { ...plan.damageState.aliveDescriptor, value: plan.aliveAfter }
+      };
+      plan.targetWrites.push(plan.hpWrite, plan.aliveWrite);
+      writes.push(plan.hpWrite, plan.aliveWrite);
+    }
+    plan.marksAfter = plan.triggered ? 0 : plan.marksBefore + 1;
+    plan.markWrite = {
+      target: plan.target, field: 'witchMarks',
+      beforeDescriptor: plan.markDescriptor,
+      expectedDescriptor: { ...plan.markDescriptor, value: plan.marksAfter }
+    };
+    plan.targetWrites.push(plan.markWrite);
+    writes.push(plan.markWrite);
+  }
+
+  let failedWrite = null;
+  let failureReason = 'write_failure';
+  const events = [];
+  const marks = [];
   for (const plan of plans) {
     let damageEvent = null;
     if (plan.triggered) {
-      // Do not reset the mark until the damage transaction succeeds.
-      damageEvent = applyDamage(plan.target, plan.damage, {
-        source: 'Witch Hunt', tag: 'execution'
-      });
-      Object.defineProperty(plan.target, 'witchMarks', {
-        ...plan.markDescriptor, value: 0
-      });
+      try {
+        damageEvent = applyDamage(plan.target, plan.damage, {
+          source: 'Witch Hunt', tag: 'execution'
+        });
+      } catch (_writeError) {
+        failedWrite = [plan.hpWrite, plan.aliveWrite].find(write =>
+          witchHuntWritePostconditionFailure(write) !== null) || plan.hpWrite;
+        failureReason = witchHuntWritePostconditionFailure(failedWrite) || 'write_failure';
+        break;
+      }
+      for (const write of [plan.hpWrite, plan.aliveWrite]) {
+        const postcondition = witchHuntWritePostconditionFailure(write);
+        if (postcondition !== null) {
+          failedWrite = write;
+          failureReason = postcondition;
+          break;
+        }
+      }
+      if (failedWrite) break;
+    }
+
+    const markWrite = plan.markWrite;
+    let markCommitted = false;
+    try {
+      markCommitted = Reflect.defineProperty(plan.target, 'witchMarks', markWrite.expectedDescriptor);
+    } catch (_writeError) {
+      failedWrite = markWrite;
+      break;
+    }
+    if (!markCommitted) {
+      failedWrite = markWrite;
+      break;
+    }
+    const markPostcondition = witchHuntWritePostconditionFailure(markWrite);
+    if (markPostcondition !== null) {
+      failedWrite = markWrite;
+      failureReason = markPostcondition;
+      break;
+    }
+
+    // Revalidate this target after its own complete write sequence; the final
+    // batch check below catches later targets' Proxy traps mutating it again.
+    for (const write of plan.targetWrites) {
+      const postcondition = witchHuntWritePostconditionFailure(write);
+      if (postcondition !== null) {
+        failedWrite = write;
+        failureReason = postcondition;
+        break;
+      }
+    }
+    if (failedWrite) break;
+
+    if (damageEvent) {
       events.push({ ...damageEvent, actorId: String(ownerId), targetId: String(plan.id) });
-    } else {
-      Object.defineProperty(plan.target, 'witchMarks', {
-        ...plan.markDescriptor, value: plan.marksBefore + 1
-      });
     }
     marks.push({ targetId: plan.id, marksBefore: plan.marksBefore,
-      marks: plan.triggered ? 0 : plan.marksBefore + 1, triggered: plan.triggered });
+      marks: plan.marksAfter, triggered: plan.triggered });
   }
+
+  if (!failedWrite) {
+    // A later recipient Proxy can mutate a field on an earlier recipient.
+    // Only the final complete intended descriptor set proves batch success.
+    const latestWritesByTarget = new Map();
+    for (const write of writes) {
+      let latestByField = latestWritesByTarget.get(write.target);
+      if (!latestByField) {
+        latestByField = new Map();
+        latestWritesByTarget.set(write.target, latestByField);
+      }
+      latestByField.set(write.field, write);
+    }
+    const finalWrites = [];
+    for (const latestByField of latestWritesByTarget.values()) {
+      finalWrites.push(...latestByField.values());
+    }
+    for (const write of finalWrites) {
+      const postcondition = witchHuntWritePostconditionFailure(write);
+      if (postcondition !== null) {
+        failedWrite = write;
+        failureReason = postcondition;
+        break;
+      }
+    }
+  }
+
+  if (failedWrite) {
+    // Restore the full snapshot set, not only fields already reached by the
+    // forward loop: a Proxy trap may have mutated a later/unwritten recipient.
+    for (const write of writes.slice().reverse()) {
+      restoreWitchHuntWrite(write);
+    }
+    // Rollback traps may mutate fields whose own restore already succeeded.
+    // Re-read the complete original descriptor set after every restore finishes.
+    let rollbackFailureField = null;
+    for (const write of writes) {
+      let actual;
+      try {
+        actual = Object.getOwnPropertyDescriptor(write.target, write.field);
+      } catch (_reflectionError) {
+        if (rollbackFailureField === null) rollbackFailureField = write.field;
+        continue;
+      }
+      if (!sameWitchHuntOwnDataDescriptor(actual, write.beforeDescriptor)
+          && rollbackFailureField === null) {
+        rollbackFailureField = write.field;
+      }
+    }
+    if (rollbackFailureField !== null) {
+      witchHuntFieldError(rollbackFailureField, 'rollback_failure');
+    }
+    witchHuntFieldError(failedWrite.field, failureReason);
+  }
+
   return { events, marks };
 }
 function clericPassive(defender, attacker, options) {
