@@ -1280,6 +1280,7 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const originalReflectOwnKeys = Reflect.ownKeys;
   const originalDeleteProperty = Reflect.deleteProperty;
+  const originalArrayIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
   const protectedSlots = [
     [Array.prototype, Symbol.iterator],
     [Array.prototype, 'push'],
@@ -1349,7 +1350,8 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
       if (row.descriptor) originalDefineProperty(row.target, row.key, row.descriptor);
       else originalDeleteProperty(row.target, row.key);
     }
-    originalDeleteProperty(Array.prototype, '0');
+    if (originalArrayIndexZero) originalDefineProperty(Array.prototype, '0', originalArrayIndexZero);
+    else originalDeleteProperty(Array.prototype, '0');
   };
   const context = {
     worlds: [0, 1].map(stateIndex => ({
@@ -1437,8 +1439,8 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
     assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
       'the exact original intrinsic descriptor must be restored for ' + String(row.key));
   }
-  assert.equal(originalGetOwnPropertyDescriptor(Array.prototype, '0'), undefined,
-    'the inherited numeric Array setter must be removed exactly');
+  assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, '0'), originalArrayIndexZero,
+    'the inherited numeric Array descriptor must be restored exactly');
 }
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
