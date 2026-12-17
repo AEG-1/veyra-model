@@ -752,35 +752,40 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   }
 }
 
-// An inherited vacancy marker is not accepted merely because a Proxy
-// [[HasProperty]] trap hides it from the direct 'in' operator path.
+// Raw Engine-owned identities may be checked for inherited vacancy markers;
+// a Proxy wrapper cannot report a null prototype to hide the same marker.
 {
-  const target = makeTarget('bleed-inherited-vacancy-has-trap', {
+  const target = makeTarget('bleed-inherited-vacancy-owned', {
     bleedStacks: 0, bleedTurns: 0
   });
+  delete target.slotVacant;
   const prototype = Object.create(Object.getPrototypeOf(target));
   Object.defineProperty(prototype, 'slotVacant', {
     value: true, writable: true, enumerable: true, configurable: true
   });
   Object.setPrototypeOf(target, prototype);
-  let hasCalls = 0;
-  const proxy = new Proxy(target, {
-    has(inner, field) {
-      if (field === 'slotVacant') {
-        hasCalls += 1;
-        return false;
-      }
-      return Reflect.has(inner, field);
-    }
-  });
   let failure;
-  try { api.effects.addBleed(proxy, 1, 2); } catch (error) { failure = error; }
+  try { api.effects.addBleed(target, 1, 2); } catch (error) { failure = error; }
   assert.equal(failure?.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
   assert.equal(failure?.field, 'slotVacant');
-  assert.equal(failure?.reason, 'inherited_property',
-    'an inherited slotVacant marker must reject Bleed even when Proxy [[HasProperty]] lies');
-  assert.equal(hasCalls, 0,
-    'Bleed vacancy validation must traverse own descriptors instead of dispatching Proxy [[HasProperty]]');
+  assert.equal(failure?.reason, 'inherited_property');
+  assert.equal(target.bleedStacks, 0);
+  assert.equal(target.bleedTurns, 0);
+
+  let getPrototypeOfCalls = 0;
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    getPrototypeOf() { getPrototypeOfCalls += 1; return null; },
+    has() { hasCalls += 1; return false; }
+  });
+  let proxyFailure;
+  try { api.effects.addBleed(proxy, 1, 2); } catch (error) { proxyFailure = error; }
+  assert.equal(proxyFailure?.code, 'STRATEGY_BLEED_STATUS_STATE_INVALID');
+  assert.equal(proxyFailure?.field, 'slotVacant');
+  assert.equal(proxyFailure?.reason, 'untrusted_missing_own_data');
+  assert.match(proxyFailure.message, /own data property on a non-Engine-owned target/);
+  assert.equal(getPrototypeOfCalls, 0);
+  assert.equal(hasCalls, 0);
   assert.equal(target.bleedStacks, 0);
   assert.equal(target.bleedTurns, 0);
 }
