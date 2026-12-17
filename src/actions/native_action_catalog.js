@@ -1116,7 +1116,7 @@ function readOwnDataTargetRecord(value, label, code) {
   let prototype;
   let keys;
   try {
-    isArray = Array.isArray(value);
+    isArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value);
     if (!isArray) prototype = Object.getPrototypeOf(value);
   } catch (_) {
     fail(code, label + ' record identity or prototype could not be inspected');
@@ -1158,7 +1158,7 @@ function readOwnDataTargetRecord(value, label, code) {
 function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGET_ARRAY_LENGTH, primitiveIdentity = false) {
   let isArray;
   try {
-    isArray = Array.isArray(value);
+    isArray = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value);
   } catch (_) {
     fail(code, label + ' array identity could not be inspected');
   }
@@ -1574,18 +1574,18 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
   // target-provider graph through bounded own-data descriptors and rejected
   // accessors/Proxy-backed inputs. Reuse that exact detached metadata value.
   const metadataData = targetSpec.metadata;
-  if (metadataData != null && (typeof metadataData !== 'object' || Array.isArray(metadataData))) {
+  if (metadataData != null && (typeof metadataData !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(metadataData))) {
     fail('STRATEGY_TARGET_METADATA_INVALID', `${skill.name} target metadata must be an object when supplied`);
   }
   let normalizedAegisRecipients = null;
   if (skill.name === 'Aegis Intervention') {
-    if (!metadataData || typeof metadataData !== 'object' || Array.isArray(metadataData)) {
+    if (!metadataData || typeof metadataData !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(metadataData)) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
     }
     if (Object.keys(metadataData).sort().join('|') !== 'aegisRecipientIds'
         || !Object.prototype.hasOwnProperty.call(metadataData, 'aegisRecipientIds')
-        || !Array.isArray(metadataData.aegisRecipientIds)) {
+        || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(metadataData.aegisRecipientIds)) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
     }
@@ -1666,7 +1666,7 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
  * eligible-unit declaration. Per-skill/mode eligibility still needs evidence.
  */
 function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor) {
-  if (!Array.isArray(roster)) throw new TypeError(`${skill.name} target coverage requires a roster array`);
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(roster)) throw new TypeError(`${skill.name} target coverage requires a roster array`);
   for (const unit of roster) {
     if (!unit || typeof unit !== 'object') throw new TypeError(`${skill.name} target coverage roster entries must be objects`);
     if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
@@ -1677,7 +1677,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     }
   }
   const coverage = targetSet && targetSet.coverage;
-  if (!coverage || typeof coverage !== 'object' || Array.isArray(coverage)) {
+  if (!coverage || typeof coverage !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(coverage)) {
     fail('STRATEGY_TARGET_COVERAGE_MISSING',
       `${skill.name} targetProvider requires coverage for every roster member`);
   }
