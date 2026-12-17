@@ -320,6 +320,8 @@ const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   continuationPolicy: 'material_baseline',
   maxCandidates: 16
 }).legalActions;
+assert.ok(Array.isArray(baselineLegalActions) && baselineLegalActions.length > 0,
+  'the baseline provider must return at least one legal action before Native proof comparison');
 
 const directNativeProofRow =
   directNativeEmptyProvided.actions._nativeDecisionMetadata.skillDispositionReport[0];
