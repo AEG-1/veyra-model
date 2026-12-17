@@ -1777,8 +1777,12 @@ function hasExplicitNativeEmptyWorldDispositions({
           !== 'current_viewer_provider_excluded_or_unavailable'
         || value(emptySet, 'status') !== 'explicit_complete_native_empty_set'
         || value(emptySet, 'actorId') !== actorId
-        || value(emptySet, 'decisionKey') !== value(decisionBinding, 'decisionKey')
-        || value(emptySet, 'decisionStateSha256') !== value(decisionBinding, 'decisionStateSha256')
+        || !nonEmptyString(value(emptySet, 'decisionKey'))
+        || !isSha256(value(emptySet, 'decisionStateSha256'))
+        || !ACTION_TRANSPORT_NUMBER_IS_SAFE_INTEGER(value(emptySet, 'invocation'))
+        || value(emptySet, 'invocation') < 1
+        || value(emptySet, 'worldIndex') !== worldIndex
+        || value(emptySet, 'scenarioId') !== value(world, 'scenarioId')
         || value(emptySet, 'providerId') !== value(decisionBinding, 'providerId')
         || value(emptySet, 'providerConfigSha256') !== value(decisionBinding, 'providerConfigSha256')
         || !excludedSkillNames || !excludedSkillDispositions
