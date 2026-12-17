@@ -103,18 +103,85 @@ for (let index = 0; index < expectedEngineProfileFields.length; index += 1) {
 // Exercise the real public projection with a genuine normalizer-bound,
 // builder-issued belief. Module-import safety alone is insufficient: the browser
 // continues using the provider after its page Array iterator is hostile.
-function makeProjectionBelief() {
+function makeProjectionInputs({ sourceDescriptorTrapControl = null } = {}) {
   const ally = {
     key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
     shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
     advanced_resource: 20, advanced_resource_max: 100, advanced_resource_name: 'Rage',
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false,
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null,
     effects: []
   };
-  const enemy = {
+
+  const enemyFields = {
     key: 'enemy-key-1', alive: true, hp: 80, hp_max: 100, shield: 10,
     tokens: 3, tokens_max: 40, role: 'Mage', advanced_resource: 12,
-    advanced_resource_max: 100, advanced_resource_name: 'Mana', effects: []
+    advanced_resource_max: 100, advanced_resource_name: 'Mana',
+    chaosMarks: 2, stunTurns: 1, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: true, tauntSource: 'Taunt',
+    effects: []
   };
+  const enemyPrototype = sourceDescriptorTrapControl
+    ? new Proxy({ __veyra_array_method_poison__: true }, {
+      getOwnPropertyDescriptor(target, property) {
+        if (!sourceDescriptorTrapControl.installed) {
+          sourceDescriptorTrapControl.installed = true;
+          for (let index = 0; index < sourceDescriptorTrapControl.methods.length; index += 1) {
+            const method = sourceDescriptorTrapControl.methods[index];
+            const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, method);
+            sourceDescriptorTrapControl.originalDescriptors[method] = descriptor;
+            Object.defineProperty(Array.prototype, method, {
+              configurable: descriptor.configurable,
+              enumerable: descriptor.enumerable,
+              writable: descriptor.writable,
+              value: function (...args) {
+                if (sourceDescriptorTrapControl.phase === 'r246') {
+                  sourceDescriptorTrapControl.r246MethodCalls += 1;
+                  return Reflect.apply(descriptor.value, this, args);
+                }
+                sourceDescriptorTrapControl.providerMethodCalls += 1;
+                if (!sourceDescriptorTrapControl.providerMethodCallDetail) {
+                  sourceDescriptorTrapControl.providerMethodCallDetail =
+                    method + '\\n' + new Error('Array method invoked after R246 snapshot').stack;
+                }
+                if (method === 'includes' || method === 'some') return true;
+                if (method === 'every') return false;
+                if (method === 'find' || method === 'pop') return undefined;
+                if (method === 'reduce') return 0;
+                if (method === 'join') return 'poisoned';
+                if (method === 'push') return -1;
+                return [];
+              }
+            });
+          }
+          sourceDescriptorTrapControl.originalArrayZeroDescriptor =
+            Object.getOwnPropertyDescriptor(Array.prototype, '0');
+          Object.defineProperty(Array.prototype, '0', {
+            configurable: true,
+            enumerable: false,
+            set(value) {
+              if (sourceDescriptorTrapControl.phase === 'r246') {
+                sourceDescriptorTrapControl.r246NumericSetterCalls += 1;
+                // Preserve R246's pre-boundary behavior while the adversarial
+                // property is installed by creating the receiver's own slot.
+                Object.defineProperty(this, '0', {
+                  value, enumerable: true, writable: true, configurable: true
+                });
+              } else {
+                sourceDescriptorTrapControl.providerNumericSetterCalls += 1;
+              }
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, property);
+      }
+    })
+    : Object.prototype;
+  // The Proxy is only the raw row's prototype, so structuredClone can still
+  // detach the row after R246 observes the prototype descriptor trap.
+  const enemy = Object.assign(Object.create(enemyPrototype), enemyFields);
   const payload = {
     ok: true,
     season_match: { id: 7001 },
@@ -147,33 +214,82 @@ function makeProjectionBelief() {
   const providerSourceSha256 = crypto.createHash('sha256')
     .update(fs.readFileSync(path.join(ROOT, BELIEF_MODULE)))
     .digest('hex');
-  return liveBeliefProvider.buildOpponentRuntimeStateBelief({
+  return {
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: { ...currentViewerBinding, r244NormalizedState: normalizedState },
     observationBatch,
     providerSourceSha256
-  });
+  };
 }
 
-const issuedBelief = makeProjectionBelief();
+const projectionInput = makeProjectionInputs();
+const issuedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief(projectionInput);
+const enemyActor = issuedBelief.opponents.find(actor => actor.ref === 'enemy:1');
+assert.ok(enemyActor, 'the same-response opponent is present in the issued belief');
+assert.equal(enemyActor.mechanicStateObservations.length, 8);
+assert.deepEqual(enemyActor.mechanicStateObservations.map(row => [
+  row.field, row.value, row.knownness, row.sourceFieldState,
+  row.evidenceClass, row.sourcePath, row.matchId, row.turnNo, row.observedAtLogId
+]), [
+  ['chaosMarks', 2, 'observed_numeric_positive', 'number_positive', 'observed_context',
+    'teams.enemy.players_by_num.1.chaosMarks', '7001', 7, 5],
+  ['stunTurns', 1, 'observed_numeric_positive', 'number_positive', 'observed_context',
+    'teams.enemy.players_by_num.1.stunTurns', '7001', 7, 5],
+  ['burnTurns', 0, 'observed_numeric_zero', 'number_zero', 'observed_context',
+    'teams.enemy.players_by_num.1.burnTurns', '7001', 7, 5],
+  ['burnDamagePenaltyActive', false, 'observed_boolean_false', 'boolean_false', 'observed_context',
+    'teams.enemy.players_by_num.1.burnDamagePenaltyActive', '7001', 7, 5],
+  ['burnActionPending', false, 'observed_boolean_false', 'boolean_false', 'observed_context',
+    'teams.enemy.players_by_num.1.burnActionPending', '7001', 7, 5],
+  ['tauntTurnsRemaining', 1, 'observed_numeric_positive', 'number_positive', 'observed_context',
+    'teams.enemy.players_by_num.1.tauntTurnsRemaining', '7001', 7, 5],
+  ['tauntSkipNextOwnerEnd', true, 'observed_boolean_true', 'boolean_true', 'observed_context',
+    'teams.enemy.players_by_num.1.tauntSkipNextOwnerEnd', '7001', 7, 5],
+  ['tauntSource', 'Taunt', 'observed_enum_value', 'nonempty_string', 'observed_context',
+    'teams.enemy.players_by_num.1.tauntSource', '7001', 7, 5]
+], 'R246 actor-state rows stay source-bound as they cross the R824 belief contract');
+assert.equal(enemyActor.engineRosterProjection.mechanicStateCoverage.complete, true,
+  'the R173 Native projection consumes all eight source-authenticated mechanic rows');
+assert.deepEqual(enemyActor.engineRosterProjection.engineMechanicFields, {
+  chaosMarks: 2,
+  stunTurns: 1,
+  burnTurns: 0,
+  burnDamagePenaltyActive: false,
+  burnActionPending: false,
+  tauntTurnsRemaining: 1,
+  tauntSkipNextOwnerEnd: true,
+  tauntSource: 'Taunt'
+});
 const expectedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(issuedBelief);
 const originalIterator = Array.prototype[Symbol.iterator];
-let projectionIteratorCalls = 0;
-let poisonedProjection;
+let poisonedBuildIteratorCalls = 0;
+let firstPoisonedIteratorStack = null;
+let poisonedProjection = null;
+let poisonedBelief = null;
 try {
   Array.prototype[Symbol.iterator] = function () {
-    projectionIteratorCalls += 1;
-    throw new Error('opponent feature projection consumed the poisoned page Array iterator');
+    poisonedBuildIteratorCalls += 1;
+    if (firstPoisonedIteratorStack === null) {
+      firstPoisonedIteratorStack = new Error('first poisoned page Array iterator use').stack;
+    }
+    throw new Error('opponent belief construction or feature projection consumed the poisoned page Array iterator');
   };
-  poisonedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(issuedBelief);
+  poisonedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief(projectionInput);
+  poisonedProjection = liveBeliefProvider.projectOpponentRuntimeStateFeatures(poisonedBelief);
 } finally {
   Array.prototype[Symbol.iterator] = originalIterator;
 }
-assert.equal(projectionIteratorCalls, 0,
-  'the real feature projector must not use the page-owned Array iterator');
+assert.equal(poisonedBuildIteratorCalls, 0,
+  'the complete opponent-belief build, R173 projection and feature projection do not use the page Array iterator'
+    + (firstPoisonedIteratorStack ? '\\nFirst iterator consumer:\\n' + firstPoisonedIteratorStack : ''));
+const poisonedEnemy = poisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
+assert.deepEqual(poisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
+  'poisoned build preserves ordered mechanic-state values and knownness');
+assert.deepEqual(poisonedEnemy.engineRosterProjection, enemyActor.engineRosterProjection,
+  'poisoned build preserves the R173 Native projection and state coverage');
 assert.deepEqual(poisonedProjection, expectedProjection,
-  'poisoned-iterator projection must preserve every ordered feature and evidence disposition');
+  'poisoned build and projection preserve every ordered feature and evidence disposition');
 assert.equal(poisonedProjection.wprReady, false);
 assert.equal(poisonedProjection.decisionPointReady, false);
 assert.ok(poisonedProjection.features.some(row =>
@@ -196,6 +312,90 @@ assert.ok(poisonedProjection.features.some(row =>
 assert.ok(poisonedProjection.features.some(row =>
   row.actorRef === 'ally:1' && row.field === 'actor_skill.0.advancedSkillId' && row.value === 0),
 'the iterator-safe projection must preserve explicit zero skill identities');
+const poisonedMechanicFeatures = poisonedProjection.features.filter(row =>
+  row.actorRef === 'enemy:1' && row.field.startsWith('mechanic_state.'));
+assert.equal(poisonedMechanicFeatures.length, 8);
+assert.deepEqual(poisonedMechanicFeatures.map(row => row.value), [
+  2, 1, 0, false, false, 1, true, 'Taunt'
+]);
+assert.ok(poisonedMechanicFeatures.every(row => row.decisionEligible === false
+  && row.temporalScope === 'current_same_response_roster'),
+'current mechanic values remain same-response observations, never decision-time action evidence');
+
+
+
+const sourceDescriptorTrapControl = {
+  methods: [
+    'includes', 'map', 'filter', 'forEach', 'slice', 'sort', 'some', 'every',
+    'find', 'reduce', 'flatMap', 'concat', 'push', 'pop', 'join'
+  ],
+  originalDescriptors: Object.create(null),
+  phase: 'r246',
+  installed: false,
+  r246MethodCalls: 0,
+  providerMethodCalls: 0,
+  providerMethodCallDetail: null,
+  originalArrayZeroDescriptor: null,
+  r246NumericSetterCalls: 0,
+  providerNumericSetterCalls: 0
+};
+let methodPoisonFailure = null;
+let methodPoisonedBelief = null;
+let methodPoisonedFeatures = null;
+try {
+  const methodPoisonedInput = makeProjectionInputs({ sourceDescriptorTrapControl });
+  sourceDescriptorTrapControl.phase = 'belief';
+  methodPoisonedBelief = liveBeliefProvider.buildOpponentRuntimeStateBelief(methodPoisonedInput);
+  methodPoisonedFeatures = liveBeliefProvider.projectOpponentRuntimeStateFeatures(methodPoisonedBelief);
+} catch (error) {
+  methodPoisonFailure = error;
+} finally {
+  if (sourceDescriptorTrapControl.installed) {
+    for (let index = sourceDescriptorTrapControl.methods.length - 1; index >= 0; index -= 1) {
+      const method = sourceDescriptorTrapControl.methods[index];
+      const descriptor = sourceDescriptorTrapControl.originalDescriptors[method];
+      if (descriptor) Object.defineProperty(Array.prototype, method, descriptor);
+      else delete Array.prototype[method];
+    }
+    const numericDescriptor = sourceDescriptorTrapControl.originalArrayZeroDescriptor;
+    if (numericDescriptor) Object.defineProperty(Array.prototype, '0', numericDescriptor);
+    else delete Array.prototype[0];
+  }
+}
+assert.equal(sourceDescriptorTrapControl.installed, true,
+  'R246 raw-roster prototype descriptor inspection must trigger the hostile page trap');
+assert.equal(methodPoisonFailure, null,
+  'the real belief build and feature projection must tolerate page-poisoned Array methods');
+assert.equal(sourceDescriptorTrapControl.providerMethodCalls, 0,
+  'the R246-to-R173-to-feature path must not invoke page-owned Array methods after the snapshot boundary: '
+    + sourceDescriptorTrapControl.providerMethodCallDetail);
+assert.equal(sourceDescriptorTrapControl.providerNumericSetterCalls, 0,
+  'the R246-to-R173-to-feature path must not invoke inherited numeric setters while building result arrays');
+const methodPoisonedEnemy = methodPoisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
+assert.ok(methodPoisonedEnemy);
+assert.deepEqual(methodPoisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
+  'indexed mechanic normalization preserves exact row order, values and knownness');
+assert.deepEqual(
+  methodPoisonedEnemy.engineRosterProjection.nativeCombatant.missingFields,
+  enemyActor.engineRosterProjection.nativeCombatant.missingFields,
+  'a poisoned filter cannot suppress the Native required-field list'
+);
+assert.deepEqual(
+  methodPoisonedEnemy.engineRosterProjection.missingRequiredFields,
+  enemyActor.engineRosterProjection.missingRequiredFields,
+  'R173 missingRequiredFields remain identical under Array-method poisoning'
+);
+assert.equal(methodPoisonedEnemy.engineRosterProjection.engineRosterReady,
+  enemyActor.engineRosterProjection.engineRosterReady,
+  'R173 readiness remains identical under Array-method poisoning'
+);
+assert.equal(methodPoisonedEnemy.engineRosterProjection.engineRosterReady, false,
+  'an opponent missing the observed combat profile must not become Engine-ready');
+assert.ok(methodPoisonedEnemy.engineRosterProjection.missingRequiredFields.includes('attackCore'),
+  'the omitted current attack stat remains a required Native input');
+assert.deepEqual(methodPoisonedFeatures, expectedProjection,
+  'the full ordered public feature projection is unchanged under Array-method poisoning');
+
 
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'

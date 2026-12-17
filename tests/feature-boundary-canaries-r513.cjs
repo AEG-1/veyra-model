@@ -111,7 +111,7 @@ assert.equal(Object.hasOwn(valueObservation.units[0], 'attackCore'), false);
 assert.equal(Object.hasOwn(valueObservation.units[1], 'attackCore'), false);
 
 const valueFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(valueObservation);
-assert.equal(api.strategicValueFeatures.FEATURE_SCHEMA, 'veyra_strategic_value_features_v4',
+assert.equal(api.strategicValueFeatures.FEATURE_SCHEMA, 'veyra_strategic_value_features_v5',
   'the expanded actor-known skill feature vector must advertise its new schema version');
 const valueFeatureJson = JSON.stringify(valueFeatures);
 for (const secret of secretValues) assert.equal(valueFeatureJson.includes(secret), false);
@@ -360,7 +360,7 @@ assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), fal
   assert.ok(evaluatorContexts.length > 0,
     'the public outcome evaluator is invoked for the nonterminal root state');
   const evaluatorContext = evaluatorContexts[0].context;
-  assert.equal(evaluatorContext.featureSchema, 'veyra_strategic_value_features_v4');
+  assert.equal(evaluatorContext.featureSchema, 'veyra_strategic_value_features_v5');
   assert.equal(evaluatorContext.features['decision.actor_known_cooldown_observed_count'], 2);
   assert.equal(evaluatorContext.features['decision.actor_known_charges_observed_count'], 1);
   assert.equal(evaluatorContext.features['decision.actor_known_token_cost_observed_count'], 2);

@@ -8,7 +8,7 @@
 const VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v3';
 const PREVIOUS_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v2';
 const LEGACY_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v1';
-const FEATURE_SCHEMA = 'veyra_strategic_value_features_v4';
+const FEATURE_SCHEMA = 'veyra_strategic_value_features_v5';
 
 function finiteNonnegative(value, label, { optional = false } = {}) {
   if (value == null && optional) return null;
@@ -16,6 +16,106 @@ function finiteNonnegative(value, label, { optional = false } = {}) {
     throw new TypeError(`${label} must be a finite nonnegative number`);
   }
   return value;
+}
+
+const TAUNT_SOURCE_FEATURE_VALUES = Object.freeze({
+  Taunt: true,
+  'Rampage Howl': true,
+  Observed: true
+});
+
+// Optional current mechanic fields remain unknown when absent. When supplied,
+// they must be enumerable own data properties; inherited values and accessors
+// never become model features and their getters are never invoked.
+function runtimeStateFailure(field, reason, errorCode = 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID') {
+  const error = new TypeError(`observation runtime state ${field} is not a valid own-data value: ${reason}`);
+  error.code = errorCode;
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function readOptionalOwnRuntimeState(unit, field, acceptsValue, errorCode = 'STRATEGIC_VALUE_RUNTIME_STATE_INVALID') {
+  const fail = reason => runtimeStateFailure(field, reason, errorCode);
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(unit);
+    } catch (_reflectionError) {
+      fail('reflection_failure');
+    }
+    let depth = 0;
+    while (prototype !== null) {
+      if (depth >= 64) fail('prototype_depth_limit');
+      let inheritedDescriptor;
+      try {
+        inheritedDescriptor = Object.getOwnPropertyDescriptor(prototype, field);
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        fail('reflection_failure');
+      }
+      if (inheritedDescriptor) fail('inherited');
+      depth += 1;
+    }
+    return { known: false, value: null };
+  }
+  if (descriptor.enumerable !== true) fail('non_enumerable');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  if (!acceptsValue(descriptor.value)) fail('malformed_value');
+  return { known: true, value: descriptor.value };
+}
+
+function readRequiredOwnRuntimeState(unit, field, acceptsValue) {
+  const state = readOptionalOwnRuntimeState(unit, field, acceptsValue);
+  if (!state.known) runtimeStateFailure(field, 'absent');
+  return state.value;
+}
+
+function snapshotPublicEffectRows(unit, unitIndex) {
+  const effectsState = readOptionalOwnRuntimeState(unit, 'effects',
+    value => value == null || Array.isArray(value));
+  if (!effectsState.known || effectsState.value == null) return [];
+  const source = effectsState.value;
+  const output = [];
+  for (let index = 0; index < source.length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(source, String(index));
+    } catch (_reflectionError) {
+      runtimeStateFailure('effects', 'reflection_failure');
+    }
+    if (!descriptor) continue;
+    if (descriptor.enumerable !== true) runtimeStateFailure('effects', 'non_enumerable_item');
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      runtimeStateFailure('effects', 'accessor_item');
+    }
+    const row = descriptor.value;
+    if (typeof row === 'string') {
+      output.push({ kind: row, stacks: 0, turns: 0 });
+      continue;
+    }
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    const kindState = readOptionalOwnRuntimeState(row, 'kind',
+      value => value == null || typeof value === 'string');
+    const stacksState = readOptionalOwnRuntimeState(row, 'stacks',
+      value => value == null || (typeof value === 'number' && Number.isFinite(value)));
+    const turnsState = readOptionalOwnRuntimeState(row, 'turns',
+      value => value == null || (typeof value === 'number' && Number.isFinite(value)));
+    output.push({
+      kind: kindState.known ? kindState.value : undefined,
+      stacks: stacksState.known && typeof stacksState.value === 'number'
+        ? stacksState.value : 0,
+      turns: turnsState.known && typeof turnsState.value === 'number'
+        ? turnsState.value : 0
+    });
+  }
+  return output;
 }
 
 function slug(value) {
@@ -140,7 +240,19 @@ function validateProjectedHistory(history) {
 
 function median(values) {
   if (!values.length) return null;
-  const sorted = values.slice().sort((a, b) => a - b);
+  const sorted = [];
+  for (let index = 0; index < values.length; index += 1) sorted.push(values[index]);
+  // Bounded insertion sort avoids mutable Array methods after caller-owned
+  // descriptor traps have run during unit snapshotting.
+  for (let index = 1; index < sorted.length; index += 1) {
+    const value = sorted[index];
+    let insertion = index;
+    while (insertion > 0 && sorted[insertion - 1] > value) {
+      sorted[insertion] = sorted[insertion - 1];
+      insertion -= 1;
+    }
+    sorted[insertion] = value;
+  }
   const middle = sorted.length >> 1;
   return sorted.length % 2
     ? sorted[middle]
@@ -149,65 +261,149 @@ function median(values) {
 
 function summarizeSide(units, prefix) {
   const total = units.length;
-  const alive = units.filter(unit => unit.alive);
-  const hp = units.map(unit => unit.hpFraction);
-  const aliveHp = alive.map(unit => unit.hpFraction);
-  const shields = units.map(unit => unit.shieldFraction);
-  const resourceKnown = units.filter(unit => unit.resourceFraction != null);
-  const tokensKnown = units.filter(unit => unit.tokens != null);
-  const damageKnown = units.filter(unit => unit.damageDealt != null);
-  const count = predicate => units.filter(predicate).length;
-  const features = {
-    [`${prefix}.roster_count`]: total,
-    [`${prefix}.alive_count`]: alive.length,
-    [`${prefix}.dead_count`]: total - alive.length,
-    [`${prefix}.alive_fraction`]: total ? alive.length / total : 0,
-    [`${prefix}.hp_fraction_sum`]: hp.reduce((sum, value) => sum + value, 0),
-    [`${prefix}.hp_fraction_mean_all`]: total ? hp.reduce((sum, value) => sum + value, 0) / total : 0,
-    [`${prefix}.hp_fraction_mean_alive`]: aliveHp.length ? aliveHp.reduce((sum, value) => sum + value, 0) / aliveHp.length : 0,
-    [`${prefix}.hp_fraction_median_alive`]: median(aliveHp) ?? 0,
-    [`${prefix}.hp_fraction_min_alive`]: aliveHp.length ? Math.min(...aliveHp) : 0,
-    [`${prefix}.hp_fraction_max_alive`]: aliveHp.length ? Math.max(...aliveHp) : 0,
-    [`${prefix}.hp_le_10pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.10),
-    [`${prefix}.hp_le_25pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.25),
-    [`${prefix}.hp_le_50pct_count`]: count(unit => unit.alive && unit.hpFraction <= 0.50),
-    [`${prefix}.shield_fraction_sum`]: shields.reduce((sum, value) => sum + value, 0),
-    [`${prefix}.shielded_count`]: count(unit => unit.shieldFraction > 0),
-    [`${prefix}.resource_known_count`]: resourceKnown.length,
-    [`${prefix}.resource_fraction_sum`]: resourceKnown.reduce((sum, unit) => sum + unit.resourceFraction, 0),
-    [`${prefix}.resource_fraction_mean`]: resourceKnown.length
-      ? resourceKnown.reduce((sum, unit) => sum + unit.resourceFraction, 0) / resourceKnown.length : 0,
-    [`${prefix}.tokens_known_count`]: tokensKnown.length,
-    [`${prefix}.tokens_sum`]: tokensKnown.reduce((sum, unit) => sum + unit.tokens, 0),
-    [`${prefix}.damage_dealt_known_count`]: damageKnown.length,
-    [`${prefix}.damage_dealt_sum`]: damageKnown.reduce((sum, unit) => sum + unit.damageDealt, 0),
-    [`${prefix}.damage_dealt_mean`]: damageKnown.length
-      ? damageKnown.reduce((sum, unit) => sum + unit.damageDealt, 0) / damageKnown.length : 0,
-    [`${prefix}.poison_turns_sum`]: units.reduce((sum, unit) => sum + unit.poisonTurns, 0),
-    [`${prefix}.bleed_stack_turns_sum`]: units.reduce((sum, unit) => sum + unit.bleedStackTurns, 0),
-    [`${prefix}.burn_turns_sum`]: units.reduce((sum, unit) => sum + unit.burnTurns, 0),
-    [`${prefix}.stun_turns_sum`]: units.reduce((sum, unit) => sum + unit.stunTurns, 0),
-    [`${prefix}.debuff_count_sum`]: units.reduce((sum, unit) => sum + unit.debuffCount, 0),
-    [`${prefix}.frostfire_remaining_sum`]: units.reduce((sum, unit) => sum + unit.frostfireRemaining, 0),
-    [`${prefix}.units_with_poison`]: count(unit => unit.poisonActive),
-    [`${prefix}.units_with_bleed`]: count(unit => unit.bleedStackTurns > 0),
-    [`${prefix}.units_with_burn`]: count(unit => unit.burnTurns > 0),
-    [`${prefix}.units_with_stun`]: count(unit => unit.stunTurns > 0),
-    [`${prefix}.units_with_debuffs`]: count(unit => unit.debuffCount > 0),
-    [`${prefix}.units_with_frostfire`]: count(unit => unit.frostfireRemaining > 0)
+  let aliveCount = 0;
+  let hpSum = 0;
+  let hpAliveSum = 0;
+  let hpAliveMin = Infinity;
+  let hpAliveMax = -Infinity;
+  let shieldKnownCount = 0;
+  let shieldSum = 0;
+  let shieldedCount = 0;
+  let hpLe10 = 0;
+  let hpLe25 = 0;
+  let hpLe50 = 0;
+  const aliveHp = [];
+  const counts = {
+    reviveShieldAmount: 0, reviveShieldTurns: 0, chaosMarks: 0,
+    burnDamagePenaltyActive: 0, burnActionPending: 0,
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: 0, tauntSource: 0,
+    resource: 0, tokens: 0, damageDealt: 0,
+    poisonStatus: 0, poisonTurns: 0, bleedStatus: 0, bleedStacks: 0,
+    bleedTurns: 0, burnTurns: 0, stunTurns: 0, debuffCount: 0,
+    frostfireRemaining: 0, poisonUnits: 0, bleedUnits: 0, burnUnits: 0,
+    stunUnits: 0, debuffUnits: 0, frostfireUnits: 0
   };
-
+  const sums = {
+    reviveShieldAmount: 0, reviveShieldTurns: 0, chaosMarks: 0,
+    tauntTurnsRemaining: 0, resource: 0, tokens: 0, damageDealt: 0,
+    poisonTurns: 0, bleedStackTurns: 0, burnTurns: 0, stunTurns: 0,
+    debuffCount: 0, frostfireRemaining: 0
+  };
   const effectKinds = new Map();
+  const classes = new Map();
+  const roles = new Map();
   let genericEffectCount = 0;
   let genericEffectStacks = 0;
   let genericEffectTurns = 0;
-  const classes = new Map();
-  const roles = new Map();
-  for (const unit of units) {
-    const effects = Array.isArray(unit.effects) ? unit.effects : [];
-    for (const effect of effects) {
-      const row = typeof effect === 'string' ? { kind: effect } : effect;
-      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+
+  for (let unitIndex = 0; unitIndex < total; unitIndex += 1) {
+    const unit = units[unitIndex];
+    hpSum += unit.hpFraction;
+    if (unit.shieldFraction != null) {
+      shieldKnownCount += 1;
+      shieldSum += unit.shieldFraction;
+      }
+    if (unit.alive) {
+      aliveCount += 1;
+      hpAliveSum += unit.hpFraction;
+      aliveHp.push(unit.hpFraction);
+      if (unit.hpFraction < hpAliveMin) hpAliveMin = unit.hpFraction;
+      if (unit.hpFraction > hpAliveMax) hpAliveMax = unit.hpFraction;
+      if (unit.hpFraction <= 0.10) hpLe10 += 1;
+      if (unit.hpFraction <= 0.25) hpLe25 += 1;
+      if (unit.hpFraction <= 0.50) hpLe50 += 1;
+    }
+    if (unit.shieldFraction > 0) shieldedCount += 1;
+
+    if (unit.reviveShieldAmountKnown) {
+      counts.reviveShieldAmount += 1;
+      sums.reviveShieldAmount += unit.reviveShieldAmount;
+      if (unit.reviveShieldAmount > 0) counts.reviveShieldAmountUnits = (counts.reviveShieldAmountUnits || 0) + 1;
+    }
+    if (unit.reviveShieldTurnsKnown) {
+      counts.reviveShieldTurns += 1;
+      sums.reviveShieldTurns += unit.reviveShieldTurns;
+    }
+    if (unit.chaosMarksKnown) {
+      counts.chaosMarks += 1;
+      sums.chaosMarks += unit.chaosMarks;
+      if (unit.chaosMarks > 0) counts.chaosMarksUnits = (counts.chaosMarksUnits || 0) + 1;
+    }
+    if (unit.burnDamagePenaltyActiveKnown) {
+      counts.burnDamagePenaltyActive += 1;
+      if (unit.burnDamagePenaltyActive) counts.burnDamagePenaltyActiveTrue = (counts.burnDamagePenaltyActiveTrue || 0) + 1;
+    }
+    if (unit.burnActionPendingKnown) {
+      counts.burnActionPending += 1;
+      if (unit.burnActionPending) counts.burnActionPendingTrue = (counts.burnActionPendingTrue || 0) + 1;
+    }
+    if (unit.tauntTurnsRemainingKnown) {
+      counts.tauntTurnsRemaining += 1;
+      sums.tauntTurnsRemaining += unit.tauntTurnsRemaining;
+      if (unit.tauntTurnsRemaining > 0) counts.tauntUnits = (counts.tauntUnits || 0) + 1;
+    }
+    if (unit.tauntSkipNextOwnerEndKnown) {
+      counts.tauntSkipNextOwnerEnd += 1;
+      if (unit.tauntSkipNextOwnerEnd) counts.tauntSkipNextOwnerEndTrue = (counts.tauntSkipNextOwnerEndTrue || 0) + 1;
+    }
+    if (unit.tauntSourceKnown) {
+      counts.tauntSource += 1;
+      if (unit.tauntSource === null) counts.tauntSourceNull = (counts.tauntSourceNull || 0) + 1;
+      else if (unit.tauntSource === 'Taunt') counts.tauntSourceTaunt = (counts.tauntSourceTaunt || 0) + 1;
+      else if (unit.tauntSource === 'Rampage Howl') counts.tauntSourceRampageHowl = (counts.tauntSourceRampageHowl || 0) + 1;
+      else if (unit.tauntSource === 'Observed') counts.tauntSourceObserved = (counts.tauntSourceObserved || 0) + 1;
+    }
+    if (unit.resourceFraction != null) {
+      counts.resource += 1;
+      sums.resource += unit.resourceFraction;
+    }
+    if (unit.tokens != null) {
+      counts.tokens += 1;
+      sums.tokens += unit.tokens;
+    }
+    if (unit.damageDealt != null) {
+      counts.damageDealt += 1;
+      sums.damageDealt += unit.damageDealt;
+    }
+    if (unit.poisonStatusKnown) {
+      counts.poisonStatus += 1;
+      if (unit.poisonActive) counts.poisonUnits += 1;
+    }
+    if (unit.poisonTurnsKnown) {
+      counts.poisonTurns += 1;
+      sums.poisonTurns += unit.poisonTurns;
+    }
+    if (unit.bleedStackTurnsKnown) {
+      counts.bleedStatus += 1;
+      sums.bleedStackTurns += unit.bleedStackTurns;
+      if (unit.bleedStackTurns > 0) counts.bleedUnits += 1;
+    }
+    if (unit.bleedStacksKnown) counts.bleedStacks += 1;
+    if (unit.bleedTurnsKnown) counts.bleedTurns += 1;
+    if (unit.burnTurnsKnown) {
+      counts.burnTurns += 1;
+      sums.burnTurns += unit.burnTurns;
+      if (unit.burnTurns > 0) counts.burnUnits += 1;
+    }
+    if (unit.stunTurnsKnown) {
+      counts.stunTurns += 1;
+      sums.stunTurns += unit.stunTurns;
+      if (unit.stunTurns > 0) counts.stunUnits += 1;
+    }
+    if (unit.debuffCountKnown) {
+      counts.debuffCount += 1;
+      sums.debuffCount += unit.debuffCount;
+      if (unit.debuffCount > 0) counts.debuffUnits += 1;
+    }
+    if (unit.frostfireRemainingKnown) {
+      counts.frostfireRemaining += 1;
+      sums.frostfireRemaining += unit.frostfireRemaining;
+      if (unit.frostfireRemaining > 0) counts.frostfireUnits += 1;
+    }
+
+    const effects = unit.effects || [];
+    for (let effectIndex = 0; effectIndex < effects.length; effectIndex += 1) {
+      const row = effects[effectIndex];
       const kind = typeof row.kind === 'string' ? slug(row.kind) : 'unknown';
       const stacks = Number.isFinite(row.stacks) && row.stacks > 0 ? row.stacks : 0;
       const turns = Number.isFinite(row.turns) && row.turns > 0 ? row.turns : 0;
@@ -215,9 +411,12 @@ function summarizeSide(units, prefix) {
       genericEffectStacks += stacks;
       genericEffectTurns += turns;
       const effectRow = effectKinds.get(kind) || { count: 0, stacks: 0, turns: 0 };
-      effectRow.count += 1; effectRow.stacks += stacks; effectRow.turns += turns;
+      effectRow.count += 1;
+      effectRow.stacks += stacks;
+      effectRow.turns += turns;
       effectKinds.set(kind, effectRow);
     }
+
     const classKey = slug(unit.class);
     const roleKey = slug(unit.role);
     const classRow = classes.get(classKey) || { count: 0, alive: 0, hpFractionSum: 0 };
@@ -230,101 +429,261 @@ function summarizeSide(units, prefix) {
     roleRow.alive += unit.alive ? 1 : 0;
     roles.set(roleKey, roleRow);
   }
-  features[`${prefix}.effect_count`] = genericEffectCount;
-  features[`${prefix}.effect_stacks_sum`] = genericEffectStacks;
-  features[`${prefix}.effect_turns_sum`] = genericEffectTurns;
-  for (const [key, row] of effectKinds) {
+
+  const features = {
+    [`${prefix}.roster_count`]: total,
+    [`${prefix}.alive_count`]: aliveCount,
+    [`${prefix}.dead_count`]: total - aliveCount,
+    [`${prefix}.alive_fraction`]: total ? aliveCount / total : 0,
+    [`${prefix}.hp_fraction_sum`]: hpSum,
+    [`${prefix}.hp_fraction_mean_all`]: total ? hpSum / total : 0,
+    [`${prefix}.hp_fraction_mean_alive`]: aliveCount ? hpAliveSum / aliveCount : 0,
+    [`${prefix}.hp_fraction_median_alive`]: median(aliveHp) ?? 0,
+    [`${prefix}.hp_fraction_min_alive`]: aliveCount ? hpAliveMin : 0,
+    [`${prefix}.hp_fraction_max_alive`]: aliveCount ? hpAliveMax : 0,
+    [`${prefix}.hp_le_10pct_count`]: hpLe10,
+    [`${prefix}.hp_le_25pct_count`]: hpLe25,
+    [`${prefix}.hp_le_50pct_count`]: hpLe50,
+    [`${prefix}.shield_fraction_known_count`]: shieldKnownCount,
+    [`${prefix}.shield_fraction_sum`]: shieldSum,
+    [`${prefix}.shielded_count`]: shieldedCount,
+    [`${prefix}.revive_shield_amount_known_count`]: counts.reviveShieldAmount,
+    [`${prefix}.revive_shield_amount_sum`]: sums.reviveShieldAmount,
+    [`${prefix}.units_with_revive_shield`]: counts.reviveShieldAmountUnits || 0,
+    [`${prefix}.revive_shield_turns_known_count`]: counts.reviveShieldTurns,
+    [`${prefix}.revive_shield_turns_sum`]: sums.reviveShieldTurns,
+    [`${prefix}.chaos_marks_known_count`]: counts.chaosMarks,
+    [`${prefix}.chaos_marks_sum`]: sums.chaosMarks,
+    [`${prefix}.units_with_chaos_marks`]: counts.chaosMarksUnits || 0,
+    [`${prefix}.burn_damage_penalty_active_known_count`]: counts.burnDamagePenaltyActive,
+    [`${prefix}.burn_damage_penalty_active_count`]: counts.burnDamagePenaltyActiveTrue || 0,
+    [`${prefix}.burn_damage_penalty_inactive_count`]: counts.burnDamagePenaltyActive - (counts.burnDamagePenaltyActiveTrue || 0),
+    [`${prefix}.burn_action_pending_known_count`]: counts.burnActionPending,
+    [`${prefix}.burn_action_pending_count`]: counts.burnActionPendingTrue || 0,
+    [`${prefix}.burn_action_not_pending_count`]: counts.burnActionPending - (counts.burnActionPendingTrue || 0),
+    [`${prefix}.taunt_turns_remaining_known_count`]: counts.tauntTurnsRemaining,
+    [`${prefix}.taunt_turns_remaining_sum`]: sums.tauntTurnsRemaining,
+    [`${prefix}.units_with_taunt`]: counts.tauntUnits || 0,
+    [`${prefix}.taunt_skip_next_owner_end_known_count`]: counts.tauntSkipNextOwnerEnd,
+    [`${prefix}.taunt_skip_next_owner_end_count`]: counts.tauntSkipNextOwnerEndTrue || 0,
+    [`${prefix}.taunt_skip_next_owner_end_false_count`]: counts.tauntSkipNextOwnerEnd - (counts.tauntSkipNextOwnerEndTrue || 0),
+    [`${prefix}.taunt_source_known_count`]: counts.tauntSource,
+    [`${prefix}.taunt_source_null_count`]: counts.tauntSourceNull || 0,
+    [`${prefix}.taunt_source_taunt_count`]: counts.tauntSourceTaunt || 0,
+    [`${prefix}.taunt_source_rampage_howl_count`]: counts.tauntSourceRampageHowl || 0,
+    [`${prefix}.taunt_source_observed_count`]: counts.tauntSourceObserved || 0,
+    [`${prefix}.resource_known_count`]: counts.resource,
+    [`${prefix}.resource_fraction_sum`]: sums.resource,
+    [`${prefix}.resource_fraction_mean`]: counts.resource ? sums.resource / counts.resource : 0,
+    [`${prefix}.tokens_known_count`]: counts.tokens,
+    [`${prefix}.tokens_sum`]: sums.tokens,
+    [`${prefix}.damage_dealt_known_count`]: counts.damageDealt,
+    [`${prefix}.damage_dealt_sum`]: sums.damageDealt,
+    [`${prefix}.damage_dealt_mean`]: counts.damageDealt ? sums.damageDealt / counts.damageDealt : 0,
+    [`${prefix}.poison_status_known_count`]: counts.poisonStatus,
+    [`${prefix}.poison_turns_known_count`]: counts.poisonTurns,
+    [`${prefix}.poison_turns_sum`]: sums.poisonTurns,
+    [`${prefix}.bleed_status_known_count`]: counts.bleedStatus,
+    [`${prefix}.bleed_stacks_known_count`]: counts.bleedStacks,
+    [`${prefix}.bleed_turns_known_count`]: counts.bleedTurns,
+    [`${prefix}.bleed_stack_turns_sum`]: sums.bleedStackTurns,
+    [`${prefix}.burn_turns_known_count`]: counts.burnTurns,
+    [`${prefix}.burn_turns_sum`]: sums.burnTurns,
+    [`${prefix}.stun_turns_known_count`]: counts.stunTurns,
+    [`${prefix}.stun_turns_sum`]: sums.stunTurns,
+    [`${prefix}.debuff_count_known_count`]: counts.debuffCount,
+    [`${prefix}.debuff_count_sum`]: sums.debuffCount,
+    [`${prefix}.frostfire_remaining_known_count`]: counts.frostfireRemaining,
+    [`${prefix}.frostfire_remaining_sum`]: sums.frostfireRemaining,
+    [`${prefix}.units_with_poison`]: counts.poisonUnits,
+    [`${prefix}.units_with_bleed`]: counts.bleedUnits,
+    [`${prefix}.units_with_burn`]: counts.burnUnits,
+    [`${prefix}.units_with_stun`]: counts.stunUnits,
+    [`${prefix}.units_with_debuffs`]: counts.debuffUnits,
+    [`${prefix}.units_with_frostfire`]: counts.frostfireUnits
+  };
+  effectKinds.forEach((row, key) => {
     features[`${prefix}.effect.${key}.count`] = row.count;
     features[`${prefix}.effect.${key}.stacks`] = row.stacks;
     features[`${prefix}.effect.${key}.turns`] = row.turns;
-  }
+  });
+  features[`${prefix}.effect_count`] = genericEffectCount;
+  features[`${prefix}.effect_stacks_sum`] = genericEffectStacks;
+  features[`${prefix}.effect_turns_sum`] = genericEffectTurns;
   features[`${prefix}.class_diversity`] = classes.size;
   features[`${prefix}.role_diversity`] = roles.size;
-  for (const [key, row] of classes) {
+  classes.forEach((row, key) => {
     features[`${prefix}.class.${key}.count`] = row.count;
     features[`${prefix}.class.${key}.alive_count`] = row.alive;
     features[`${prefix}.class.${key}.hp_fraction_sum`] = row.hpFractionSum;
-  }
-  for (const [key, row] of roles) {
+  });
+  roles.forEach((row, key) => {
     features[`${prefix}.role.${key}.count`] = row.count;
     features[`${prefix}.role.${key}.alive_count`] = row.alive;
-  }
+  });
   return features;
 }
-
 function normalizeUnit(unit, index) {
-  if (!unit || typeof unit !== 'object' || typeof unit.side !== 'string' || typeof unit.alive !== 'boolean') {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     throw new TypeError(`observation.units[${index}] is malformed`);
   }
-  const hp = finiteNonnegative(unit.hp, `observation.units[${index}].hp`);
-  const maxHP = finiteNonnegative(unit.maxHP, `observation.units[${index}].maxHP`);
-  const shield = finiteNonnegative(unit.shield ?? 0, `observation.units[${index}].shield`);
-  if (maxHP <= 0 || hp > maxHP || unit.alive !== (hp > 0)) {
+  const side = readRequiredOwnRuntimeState(unit, 'side',
+    value => typeof value === 'string' && Boolean(value.trim()));
+  const alive = readRequiredOwnRuntimeState(unit, 'alive',
+    value => typeof value === 'boolean');
+  const hp = readRequiredOwnRuntimeState(unit, 'hp',
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const maxHP = readRequiredOwnRuntimeState(unit, 'maxHP',
+    value => typeof value === 'number' && Number.isFinite(value) && value > 0);
+  const shieldState = readOptionalOwnRuntimeState(unit, 'shield',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const shield = shieldState.known && typeof shieldState.value === 'number'
+    ? shieldState.value : null;
+  if (hp > maxHP || alive !== (hp > 0)) {
     throw new RangeError(`observation.units[${index}] has inconsistent HP/alive state`);
   }
-  const resource = finiteNonnegative(unit.resource, `observation.units[${index}].resource`, { optional: true });
-  const resourceMax = finiteNonnegative(unit.resourceMax, `observation.units[${index}].resourceMax`, { optional: true });
+  const resourceState = readOptionalOwnRuntimeState(unit, 'resource',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const resourceMaxState = readOptionalOwnRuntimeState(unit, 'resourceMax',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const resource = resourceState.known && typeof resourceState.value === 'number'
+    ? resourceState.value : null;
+  const resourceMax = resourceMaxState.known && typeof resourceMaxState.value === 'number'
+    ? resourceMaxState.value : null;
   if (resource != null && (resourceMax == null || resourceMax <= 0 || resource > resourceMax)) {
     throw new RangeError(`observation.units[${index}] has invalid resource state`);
   }
-  const tokens = finiteNonnegative(unit.tokens, `observation.units[${index}].tokens`, { optional: true });
-  const damageDealt = finiteNonnegative(unit.damageDealt, `observation.units[${index}].damageDealt`, { optional: true });
-  const hasPoisonTurns = Object.prototype.hasOwnProperty.call(unit, 'poisonTurns');
-  const hasPoisonedFlag = Object.prototype.hasOwnProperty.call(unit, 'poisoned');
-  const turnsDescriptor = Object.getOwnPropertyDescriptor(unit, 'poisonTurns');
-  const poisonedDescriptor = Object.getOwnPropertyDescriptor(unit, 'poisoned');
-  if ((!turnsDescriptor && 'poisonTurns' in unit) || (turnsDescriptor
-      && !Object.prototype.hasOwnProperty.call(turnsDescriptor, 'value'))
-      || (!poisonedDescriptor && 'poisoned' in unit) || (poisonedDescriptor
-        && !Object.prototype.hasOwnProperty.call(poisonedDescriptor, 'value'))) {
-    const error = new TypeError(`observation.units[${index}] Poison state must use own data properties`);
-    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
-    throw error;
-  }
-  const poisonTurns = finiteNonnegative(hasPoisonTurns ? turnsDescriptor.value : 0,
-    `observation.units[${index}].poisonTurns`);
-  if (hasPoisonTurns && !Number.isSafeInteger(poisonTurns)) {
-    const error = new TypeError(`observation.units[${index}].poisonTurns must be a nonnegative integer`);
-    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
-    throw error;
-  }
-  const poisoned = hasPoisonedFlag ? poisonedDescriptor.value : undefined;
-  if (hasPoisonedFlag && typeof poisoned !== 'boolean') {
-    const error = new TypeError(`observation.units[${index}].poisoned must be boolean`);
-    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
-    throw error;
-  }
+  const tokensState = readOptionalOwnRuntimeState(unit, 'tokens',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const damageDealtState = readOptionalOwnRuntimeState(unit, 'damageDealt',
+    value => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0));
+  const tokens = tokensState.known && typeof tokensState.value === 'number'
+    ? tokensState.value : null;
+  const damageDealt = damageDealtState.known && typeof damageDealtState.value === 'number'
+    ? damageDealtState.value : null;
+  const classState = readOptionalOwnRuntimeState(unit, 'class',
+    value => value == null || typeof value === 'string');
+  const roleState = readOptionalOwnRuntimeState(unit, 'role',
+    value => value == null || typeof value === 'string');
+  const unitClass = classState.known && typeof classState.value === 'string'
+    ? classState.value : 'unknown';
+  const unitRole = roleState.known && typeof roleState.value === 'string'
+    ? roleState.value : 'unknown';
+  const effects = snapshotPublicEffectRows(unit, index);
+  const poisonTurnsState = readOptionalOwnRuntimeState(unit, 'poisonTurns',
+    value => Number.isSafeInteger(value) && value >= 0, 'STRATEGIC_VALUE_POISON_STATE_INVALID');
+  const poisonedState = readOptionalOwnRuntimeState(unit, 'poisoned',
+    value => typeof value === 'boolean', 'STRATEGIC_VALUE_POISON_STATE_INVALID');
+  const hasPoisonTurns = poisonTurnsState.known;
+  const hasPoisonedFlag = poisonedState.known;
+  const poisonTurns = hasPoisonTurns ? poisonTurnsState.value : 0;
+  const poisoned = hasPoisonedFlag ? poisonedState.value : undefined;
   if (hasPoisonTurns && hasPoisonedFlag && ((poisonTurns > 0) !== poisoned)) {
-    const error = new TypeError(`observation.units[${index}] Poison counter and boolean state disagree`);
-    error.code = 'STRATEGIC_VALUE_POISON_STATE_CONFLICT';
-    throw error;
+    runtimeStateFailure('poisoned', 'counter_boolean_conflict', 'STRATEGIC_VALUE_POISON_STATE_CONFLICT');
   }
   const poisonActive = hasPoisonTurns ? poisonTurns > 0 : hasPoisonedFlag && poisoned;
-  const bleedStacks = finiteNonnegative(unit.bleedStacks ?? 0, `observation.units[${index}].bleedStacks`);
-  const bleedTurns = finiteNonnegative(unit.bleedTurns ?? 0, `observation.units[${index}].bleedTurns`);
-  const burnTurns = finiteNonnegative(unit.burnTurns ?? 0, `observation.units[${index}].burnTurns`);
-  const stunTurns = finiteNonnegative(unit.stunTurns ?? 0, `observation.units[${index}].stunTurns`);
-  const debuffCount = finiteNonnegative(unit.debuffCount ?? 0, `observation.units[${index}].debuffCount`);
-  const frostfireRemaining = finiteNonnegative(unit.frostfireRemaining ?? 0, `observation.units[${index}].frostfireRemaining`);
-  const effects = unit.effects == null ? [] : unit.effects;
-  if (!Array.isArray(effects)) throw new TypeError(`observation.units[${index}].effects must be an array`);
+  const poisonStatusKnown = hasPoisonTurns || hasPoisonedFlag;
+
+  const bleedStacksState = readOptionalOwnRuntimeState(unit, 'bleedStacks',
+    value => Number.isSafeInteger(value) && value >= 0 && value <= 3);
+  const bleedTurnsState = readOptionalOwnRuntimeState(unit, 'bleedTurns',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const burnTurnsState = readOptionalOwnRuntimeState(unit, 'burnTurns',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const stunTurnsState = readOptionalOwnRuntimeState(unit, 'stunTurns',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const bleedStacks = bleedStacksState.known ? bleedStacksState.value : 0;
+  const bleedTurns = bleedTurnsState.known ? bleedTurnsState.value : 0;
+  const bleedStatusKnown = bleedStacksState.known && bleedTurnsState.known
+    && ((bleedStacks === 0) === (bleedTurns === 0));
+  const burnTurns = burnTurnsState.known ? burnTurnsState.value : 0;
+  const stunTurns = stunTurnsState.known ? stunTurnsState.value : 0;
+  const debuffCountState = readOptionalOwnRuntimeState(unit, 'debuffCount',
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const frostfireRemainingState = readOptionalOwnRuntimeState(unit, 'frostfireRemaining',
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const debuffCount = debuffCountState.known ? debuffCountState.value : 0;
+  const frostfireRemaining = frostfireRemainingState.known ? frostfireRemainingState.value : 0;
+  const reviveShieldAmount = readOptionalOwnRuntimeState(unit, 'reviveShieldAmount',
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const reviveShieldTurns = readOptionalOwnRuntimeState(unit, 'reviveShieldTurns',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const chaosMarks = readOptionalOwnRuntimeState(unit, 'chaosMarks',
+    value => Number.isSafeInteger(value) && value >= 0);
+  const burnDamagePenaltyActive = readOptionalOwnRuntimeState(unit, 'burnDamagePenaltyActive',
+    value => typeof value === 'boolean');
+  const burnActionPending = readOptionalOwnRuntimeState(unit, 'burnActionPending',
+    value => typeof value === 'boolean');
+  if (burnTurnsState.known && burnDamagePenaltyActive.known) {
+    if (burnTurns === 0 && burnDamagePenaltyActive.value === true) {
+      runtimeStateFailure('burnDamagePenaltyActive', 'inconsistent_burn_lifecycle_tuple');
+    }
+    if (burnActionPending.known) {
+      const validPendingBurnTuple = (burnTurns === 0 && burnDamagePenaltyActive.value === false)
+        || (burnTurns === 1 && burnDamagePenaltyActive.value === true);
+      if (burnActionPending.value === true && !validPendingBurnTuple) {
+        runtimeStateFailure('burnActionPending', 'inconsistent_burn_lifecycle_tuple');
+      }
+    }
+  }
+  const tauntTurnsRemaining = readOptionalOwnRuntimeState(unit, 'tauntTurnsRemaining',
+    value => Number.isSafeInteger(value) && value >= 0 && value <= 2);
+  const tauntSkipNextOwnerEnd = readOptionalOwnRuntimeState(unit, 'tauntSkipNextOwnerEnd',
+    value => typeof value === 'boolean');
+  const tauntSource = readOptionalOwnRuntimeState(unit, 'tauntSource',
+    value => value === null || (typeof value === 'string'
+      && Object.prototype.hasOwnProperty.call(TAUNT_SOURCE_FEATURE_VALUES, value)));
+  if (tauntTurnsRemaining.known && tauntSkipNextOwnerEnd.known && tauntSource.known) {
+    const validTauntTuple = tauntTurnsRemaining.value === 0
+      ? tauntSkipNextOwnerEnd.value === false && tauntSource.value === null
+      : typeof tauntSource.value === 'string';
+    if (!validTauntTuple) {
+      runtimeStateFailure('tauntSource', 'inconsistent_taunt_lifecycle_tuple');
+    }
+  }
   return {
-    side: unit.side,
-    class: typeof unit.class === 'string' ? unit.class : 'unknown',
-    role: typeof unit.role === 'string' ? unit.role : 'unknown',
-    alive: unit.alive,
+    side,
+    class: unitClass,
+    role: unitRole,
+    alive,
     hpFraction: hp / maxHP,
-    shieldFraction: shield / maxHP,
+    // Missing and explicit-null shield values remain unknown, not empty.
+    shieldFraction: shield == null ? null : shield / maxHP,
     resourceFraction: resource == null ? null : resource / resourceMax,
     tokens,
     damageDealt,
     poisonTurns,
+    poisonTurnsKnown: hasPoisonTurns,
     poisonActive,
-    bleedStackTurns: bleedStacks * bleedTurns,
+    poisonStatusKnown,
+    bleedStackTurns: bleedStatusKnown ? bleedStacks * bleedTurns : 0,
+    bleedStackTurnsKnown: bleedStatusKnown,
+    bleedStacksKnown: bleedStacksState.known,
+    bleedTurnsKnown: bleedTurnsState.known,
     burnTurns,
+    burnTurnsKnown: burnTurnsState.known,
     stunTurns,
+    stunTurnsKnown: stunTurnsState.known,
+    debuffCountKnown: debuffCountState.known,
     debuffCount,
+    frostfireRemainingKnown: frostfireRemainingState.known,
     frostfireRemaining,
+    reviveShieldAmountKnown: reviveShieldAmount.known,
+    reviveShieldAmount: reviveShieldAmount.value,
+    reviveShieldTurnsKnown: reviveShieldTurns.known,
+    reviveShieldTurns: reviveShieldTurns.value,
+    chaosMarksKnown: chaosMarks.known,
+    chaosMarks: chaosMarks.value,
+    burnDamagePenaltyActiveKnown: burnDamagePenaltyActive.known,
+    burnDamagePenaltyActive: burnDamagePenaltyActive.value,
+    burnActionPendingKnown: burnActionPending.known,
+    burnActionPending: burnActionPending.value,
+    tauntTurnsRemainingKnown: tauntTurnsRemaining.known,
+    tauntTurnsRemaining: tauntTurnsRemaining.value,
+    tauntSkipNextOwnerEndKnown: tauntSkipNextOwnerEnd.known,
+    tauntSkipNextOwnerEnd: tauntSkipNextOwnerEnd.value,
+    tauntSourceKnown: tauntSource.known,
+    tauntSource: tauntSource.value,
     effects
   };
 }
