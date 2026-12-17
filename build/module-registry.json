@@ -207,8 +207,8 @@
       "id": "src/actions/current_viewer_action_envelope_provider.js",
       "oldId": "src/actions/current_viewer_action_envelope_provider_r445.js",
       "type": "js",
-      "bytes": 39455,
-      "sha256": "4c46df3ee3015d8e71dbff472579eabbe513a295f8049a7d5913d5071e7afcd5"
+      "bytes": 41067,
+      "sha256": "44e6ec997980e107454af63067a44519f56b9e4126bb3cb820f0d5543d2f60bc"
     },
     {
       "id": "src/actions/current_viewer_native_legal_action_provider.js",
