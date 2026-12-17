@@ -101,6 +101,25 @@ assert.throws(() => evaluateTerminalState({ combatants: [
 ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
   && error.field === 'id',
 'blank actor IDs must fail before terminal attribution');
+{
+  let identityGetterReads = 0;
+  const accessorIdentity = { side: 'ally', alive: true, hp: 75 };
+  Object.defineProperty(accessorIdentity, 'id', {
+    enumerable: true,
+    get() {
+      identityGetterReads += 1;
+      return 'forged-actor';
+    }
+  });
+  assert.throws(() => evaluateTerminalState({ combatants: [
+    accessorIdentity,
+    { id: 'enemy-unique', side: 'enemy', alive: true, hp: 1 }
+  ] }), error => error.code === 'ENGINE_TERMINAL_COMBATANT_INPUT_INVALID'
+    && error.field === 'id',
+  'terminal actor identity must be read only from an own data descriptor');
+  assert.equal(identityGetterReads, 0,
+    'terminal identity validation must never execute a caller-owned ID getter');
+}
 
 const enemyElimination = evaluateTerminalState({
   combatants: [
