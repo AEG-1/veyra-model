@@ -533,6 +533,63 @@ function readKnownActorCritChance(input) {
   return null;
 }
 
+function actorHasNoActiveTimedEffects(input) {
+  const observation = input?.observation;
+  const actorRef = observation?.perspective?.actorRef;
+  const units = observation?.units;
+  if (typeof actorRef !== 'string' || !Array.isArray(units)) return false;
+  for (let index = 0; index < units.length; index += 1) {
+    const unit = units[index];
+    if (!unit || unit.ref !== actorRef) continue;
+    const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+    if (!publicDescriptor || publicDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(publicDescriptor, 'value')
+        || !isRecord(publicDescriptor.value)) return false;
+    const effectsDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'effects');
+    // Engine activeModifier/activeAdditiveModifier both read timed rows from
+    // actor.effects. An absent projected list is not positive evidence that
+    // the list was empty; R384 requires an explicit own-data array.
+    if (!effectsDescriptor || effectsDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')) return false;
+    let effectsAreArray;
+    try {
+      effectsAreArray = Array.isArray(effectsDescriptor.value);
+    } catch (_reflectionError) {
+      return false;
+    }
+    if (!effectsAreArray) return false;
+    const effects = effectsDescriptor.value;
+    for (let effectIndex = 0; effectIndex < effects.length; effectIndex += 1) {
+      let effectDescriptor;
+      try {
+        effectDescriptor = Object.getOwnPropertyDescriptor(effects, String(effectIndex));
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!effectDescriptor) continue;
+      if (effectDescriptor.enumerable !== true
+          || !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')) return false;
+      const effect = effectDescriptor.value;
+      if (effect == null || typeof effect === 'string') continue;
+      if (!isRecord(effect)) return false;
+      let turnsDescriptor;
+      try {
+        turnsDescriptor = Object.getOwnPropertyDescriptor(effect, 'turns');
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!turnsDescriptor) continue;
+      if (turnsDescriptor.enumerable !== true
+          || !Object.prototype.hasOwnProperty.call(turnsDescriptor, 'value')
+          || typeof turnsDescriptor.value !== 'number'
+          || !Number.isFinite(turnsDescriptor.value)) return false;
+      if (turnsDescriptor.value > 0) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 function skillHasPoisonedTargetDamageBonus(skillName, input) {
   const riders = getSkill(skillName)?.riders;
   if (!isRecord(riders)) return false;
@@ -547,11 +604,13 @@ function skillHasPoisonedTargetDamageBonus(skillName, input) {
   // The Engine adds the skill's own critChanceBonus to a known actor base
   // chance before the critical trigger. Account for both here: Final Wish and
   // Piercing Starshot can therefore have a conditional Poison damage benefit
-  // even when the actor's known base crit chance is exactly zero. An unknown
-  // base chance remains unknown; only an explicit forceCrit rider bypasses it.
+  // even when the actor's known base crit chance is exactly zero. The public
+  // actor projection omits timed-modifier magnitudes, so any active actor
+  // timed effect makes this path unresolved; explicit forceCrit is the only
+  // rider that overrides those modifiers and can bypass that uncertainty.
   if (riders.forceCrit === true) return true;
   const actorCritChance = readKnownActorCritChance(input);
-  if (actorCritChance === null) return false;
+  if (actorCritChance === null || !actorHasNoActiveTimedEffects(input)) return false;
   const skillCritChanceBonus = typeof riders.critChanceBonus === 'number'
     && Number.isFinite(riders.critChanceBonus) && riders.critChanceBonus > 0
     ? riders.critChanceBonus : 0;
@@ -1445,7 +1504,7 @@ function createGameAiBehaviorPolicy(options = {}) {
           ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
           : 'disabled',
         poisonedTargetSynergyPreference: configuration.poisonedTargetSynergyPreference === true
-          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_target_specific_poison_damage_rider_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit'
+          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_target_specific_poison_damage_rider_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects'
           : 'disabled',
         poisonedTargetSynergyQualification: configuration.poisonedTargetSynergyPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality'
