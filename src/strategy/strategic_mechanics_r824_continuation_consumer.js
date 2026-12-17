@@ -1138,13 +1138,19 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
   const options = ownDataRecord(input, 'input', new Set([
     'hypothesisSet', 'actorId', 'baselineLegalActions', 'rolloutContextProvider'
   ]), ['hypothesisSet', 'actorId', 'rolloutContextProvider']);
-  const actorId = String(options.actorId);
-  if (!actorId.trim()) throw new R824_CAPTURED_TYPE_ERROR('actorId must be a nonempty controlled actor ID');
+  if (typeof options.actorId !== 'string' || !options.actorId.trim()) {
+    throw new R824_CAPTURED_TYPE_ERROR('actorId must be a nonempty controlled actor ID string');
+  }
+  const actorId = options.actorId;
   if (typeof options.rolloutContextProvider !== 'function') {
     throw new R824_CAPTURED_TYPE_ERROR('rolloutContextProvider must be a synchronous mechanics-world R824 context provider');
   }
   const baselineLegalActions = options.baselineLegalActions == null
-    ? [] : denseArray(options.baselineLegalActions, 'baselineLegalActions');
+    ? []
+    : snapshotPlainDataTree(
+      denseArray(options.baselineLegalActions, 'baselineLegalActions'),
+      'baselineLegalActions'
+    );
   const contextByWorldIndex = new Map();
   const diagnosticsByWorldIndex = new Map();
 

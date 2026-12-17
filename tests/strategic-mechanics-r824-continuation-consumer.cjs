@@ -1912,4 +1912,77 @@ function runR824LazyProxyPoisonCase(buildContext, label) {
     'no downstream consumer may dereference a Proxy selection result');
 }
 
+
+
+// The baseline candidate list is caller-owned too. A shallow array copy still
+// leaves action objects and nested fields live: LiveHypothesis clones those
+// objects and can invoke getters before R824 reaches its context callback.
+// Snapshot them at this public boundary, and reject object-to-string actor IDs
+// rather than running a caller-controlled coercion hook.
+{
+  const accessorAction = structuredClone(baselineLegalActions[0]);
+  let baselineAccessorCalls = 0;
+  Object.defineProperty(accessorAction, 'actorId', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      baselineAccessorCalls += 1;
+      return actorId;
+    }
+  });
+  let contextProviderCalls = 0;
+  let failure = null;
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions: [accessorAction],
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return createRolloutContextProvider()({ initialState: baseScenario.initialState,
+          scenario: { scenarioId: 'baseline-accessor', hypothesisTrace: [] }, worldIndex: 0 });
+      }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof TypeError,
+    'baseline candidate accessors must be rejected before LiveHypothesis consumes the action');
+  assert.match(failure.message, /baselineLegalActions\[0\]\.actorId/);
+  assert.equal(baselineAccessorCalls, 0,
+    'baseline candidate detachment must not execute caller-owned getters');
+  assert.equal(contextProviderCalls, 0,
+    'an invalid baseline candidate must be rejected before mechanics-world callbacks');
+}
+
+{
+  let coercionCalls = 0;
+  let contextProviderCalls = 0;
+  let failure = null;
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId: {
+        toString() {
+          coercionCalls += 1;
+          return actorId;
+        }
+      },
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return null;
+      }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof TypeError,
+    'actorId must be a primitive string at the public R824 boundary');
+  assert.match(failure.message, /actor ID string/);
+  assert.equal(coercionCalls, 0,
+    'R824 must not run caller-controlled actorId coercion');
+  assert.equal(contextProviderCalls, 0,
+    'invalid actor identity must be rejected before mechanics-world callbacks');
+}
+
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
