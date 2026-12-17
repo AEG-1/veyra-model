@@ -185,7 +185,6 @@ function ownDataRecord(value, label, allowedKeys = null, requiredKeys = []) {
   let descriptors;
   try {
     prototype = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(value);
-    assertR824CallerIntrinsicsIntact();
     descriptors = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
     assertR824CallerIntrinsicsIntact();
   } catch (_error) {
@@ -496,7 +495,6 @@ function normalizeContext(value, label) {
 }
 
 function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
-  assertR824CallerIntrinsicsIntact();
   state.nodes += 1;
   if (state.nodes > 100000 || depth > 20) {
     throw new R824_CAPTURED_TYPE_ERROR(label + ' exceeds the bounded world snapshot size');
@@ -594,12 +592,12 @@ function snapshotPolicyInstance(value, label) {
     if (key === 'selectAction' || key === 'snapshotState'
         || key === 'restoreState' || key === 'describe') {
       if (supplied != null && typeof supplied !== 'function') {
-        throw new TypeError(label + '.' + key + ' must be a function when present');
+        throw new R824_CAPTURED_TYPE_ERROR(label + '.' + key + ' must be a function when present');
       }
       if (typeof supplied === 'function') {
         detached = function (...args) {
           assertR824CallerIntrinsicsIntact();
-          const result = R824_CAPTURED_REFLECT_APPLY(supplied, value, args);
+          const result = R824_CAPTURED_REFLECT_APPLY(supplied, output, args);
           assertR824CallerIntrinsicsIntact();
           return key === 'snapshotState' || key === 'describe'
             ? snapshotPlainDataTree(result, label + '.' + key + ' result')
@@ -622,7 +620,7 @@ function snapshotPolicyInstance(value, label) {
 
 function guardedPolicyFactory(factory, label) {
   if (typeof factory !== 'function') {
-    throw new TypeError(label + '.createPolicy must be a function');
+    throw new R824_CAPTURED_TYPE_ERROR(label + '.createPolicy must be a function');
   }
   return function (...args) {
     assertR824CallerIntrinsicsIntact();
