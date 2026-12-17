@@ -863,6 +863,12 @@ function exerciseHistoryApiMutationsStopControllers() {
     Object.prototype.hasOwnProperty = function () {
       throw new Error('page replaced hasOwnProperty after install');
     };
+    Array.prototype.slice = function () {
+      throw new Error('page replaced Array.prototype.slice after install');
+    };
+    Array.prototype.reverse = function () {
+      throw new Error('page replaced Array.prototype.reverse after install');
+    };
   `, context);
 
   assert.equal(installed.destroy(), true,
