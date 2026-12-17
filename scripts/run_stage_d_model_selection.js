@@ -42,6 +42,7 @@ const SELF_PLAY_MAX_PLIES = 160;
 const MIN_DECISIVE_ROLLOUTS = 20;
 const MIN_DECISIVE_CLUSTERS = 5;
 const MIN_V4_TRAINING_SOURCE_CLUSTERS = 12;
+const R557_V4_SELECTION_AUTHORIZATION_BY_PLAN = new WeakMap();
 
 function fail(message, code) {
   const error = new Error(message);
@@ -525,7 +526,8 @@ function validateTrainingRootManifest(training, lock, Stack = loadModules()) {
         seedIds.add(seedId);
 
         const sourceRoot = Stack.RootSource.generateSourceRoot(seedId, {
-          rootGeneratorVersion: ROOT_GENERATOR_VERSION
+          rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+          seedInventory
         });
         const populationScenario = Stack.RootSource.generatePopulationRoot({
           seedId,
@@ -533,7 +535,8 @@ function validateTrainingRootManifest(training, lock, Stack = loadModules()) {
             contract: lockCell.populationContract,
             sha256: lockCell.populationContractSha256
           },
-          rootGeneratorVersion: ROOT_GENERATOR_VERSION
+          rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+          seedInventory
         });
         if (populationScenario.splitPartition !== 'training'
             || sourceRoot.sourceRootIdentitySha256 !== identitySha256
@@ -873,7 +876,11 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
               policyIdentity: { id: policy.id, version: policy.version, configSha256: policy.configSha256 },
               disposition: 'NOT_RUN',
               reasonCode: 'STAGE_D_POLICY_TRAINING_ENTRY_MISSING',
-              reason: 'The training receipt contains no WPR training entry for this preregistered policy.'
+              reason: 'The training receipt contains no WPR training entry for this preregistered policy.',
+              blocker: null,
+              rolloutCount: null,
+              decisiveCount: null,
+              rootClusterCount: null
             });
             continue;
           }
@@ -1409,7 +1416,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
           reasonCode: row.reasonCode,
           reason: row.reason,
           blocker: row.blocker || null,
-          trainingRolloutCount: Number.isSafeInteger(row.rolloutCount) ? row.rolloutCount : null,
+          rolloutCount: Number.isSafeInteger(row.rolloutCount) ? row.rolloutCount : null,
           decisiveCount: Number.isSafeInteger(row.decisiveCount) ? row.decisiveCount : null,
           rootClusterCount: Number.isSafeInteger(row.rootClusterCount) ? row.rootClusterCount : null
         });
@@ -1628,7 +1635,7 @@ function validateCurrentMainSourceAgainstTrainingLock(lock, currentMainRoot = pa
     }
   }
 }
-function buildSelectionPlan(training, lock, runtime = loadModules()) {
+function buildSelectionPlan(training, lock, runtime = loadModules(), trainingReceiptPath = null) {
   validatePrerequisites(training, lock, runtime);
   const sourceFiles = currentSourceIdentity(lock);
   validateSourceAgainstTrainingLock(lock, sourceFiles);
@@ -1637,8 +1644,12 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
   const preselectionGate = IS_R557_V4
     ? buildR557V4PreselectionGate(training, lock, shortlist, runtime)
     : null;
+  const selectionAuthorization = IS_R557_V4
+    ? runtime.RootSource.authorizeR557V4ModelSelection(
+      training, lock, preselectionGate, shortlist, trainingReceiptPath)
+    : null;
   const selectionInventory = IS_R557_V4
-    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, preselectionGate)
+    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, selectionAuthorization)
     : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (shortlist.policyGroupCount === 0 || shortlist.candidateCount === 0) {
@@ -1650,6 +1661,7 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
     status: 'frozen_pre_read',
     sourceCommit: training.sourceCommit,
     selectionRunnerCommit: process.env.GITHUB_SHA || null,
+    selectionWorkflowCommit: process.env.VEYRA_SELECTION_WORKFLOW_COMMIT || null,
     trainingReceiptSha256: training.receiptSha256,
     trainingSourceCommit: training.sourceCommit,
     trainingLockSha256: lock.lockSha256,
@@ -1722,11 +1734,23 @@ function buildSelectionPlan(training, lock, runtime = loadModules()) {
     },
     candidateGroups: shortlist.candidateGroups.map(group => group.descriptor)
   };
-  return Object.freeze(Object.assign({}, planCore, {
+  const frozenPlan = Object.freeze(Object.assign({}, planCore, {
     planSha256: runtime.Learning.digest(planCore)
   }));
+  if (IS_R557_V4) {
+    R557_V4_SELECTION_AUTHORIZATION_BY_PLAN.set(frozenPlan, selectionAuthorization);
+  }
+  return frozenPlan;
 }
-function validateSelectionPlan(plan, training, lock, runtime = loadModules()) {
+function getR557V4SelectionTrainingAuthorization(plan) {
+  const authorization = plan && R557_V4_SELECTION_AUTHORIZATION_BY_PLAN.get(plan);
+  if (!authorization) {
+    fail('selection plan has no verified protected-main training authorization',
+      'R557_MODEL_SELECTION_AUTHORIZATION_REQUIRED');
+  }
+  return authorization;
+}
+function validateSelectionPlan(plan, training, lock, runtime = loadModules(), trainingReceiptPath = null) {
   if (!isRecord(plan) || plan.schema !== PLAN_SCHEMA || plan.status !== 'frozen_pre_read') {
     fail('one-shot selection requires the exact frozen pre-read model-selection plan',
       'R494_MODEL_SELECTION_PLAN_INVALID');
@@ -1737,7 +1761,7 @@ function validateSelectionPlan(plan, training, lock, runtime = loadModules()) {
     fail('selection plan digest does not reproduce',
       'R494_MODEL_SELECTION_PLAN_DIGEST_MISMATCH');
   }
-  const rebuilt = buildSelectionPlan(training, lock, runtime);
+  const rebuilt = buildSelectionPlan(training, lock, runtime, trainingReceiptPath);
   if (rebuilt.planSha256 !== plan.planSha256
       || !same(rebuilt.candidateGroups, plan.candidateGroups)
       || !same(rebuilt.cells, plan.cells)) {
@@ -1779,7 +1803,11 @@ function validateAttemptMarker(marker, plan, runtime = loadModules()) {
   return true;
 }
 
-function buildModelSelectionRootBundle(selectionSeeds, activeCells, Stack) {
+function buildModelSelectionRootBundle(selectionInventoryOrSeeds, activeCells, Stack) {
+  const seedInventory = IS_R557_V4 ? selectionInventoryOrSeeds : null;
+  const selectionSeeds = IS_R557_V4
+    ? seedInventory?.seeds
+    : selectionInventoryOrSeeds;
   if (!Array.isArray(selectionSeeds) || selectionSeeds.length !== 12
       || selectionSeeds.some(row => row.splitPartition !== 'model_selection')) {
     fail('selection root generation is restricted to the twelve model_selection seed rows',
@@ -1788,7 +1816,10 @@ function buildModelSelectionRootBundle(selectionSeeds, activeCells, Stack) {
   const config = Stack.RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
   const configSha256 = Stack.RootSource.getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION);
   const sourceRoots = selectionSeeds.map(row =>
-    Stack.RootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: ROOT_GENERATOR_VERSION }));
+    Stack.RootSource.generateSourceRoot(row.seedId, {
+      rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+      ...(IS_R557_V4 ? { seedInventory } : {})
+    }));
   if (sourceRoots.length !== 12
       || sourceRoots.some(root => root.seedEntry.splitPartition !== 'model_selection')) {
     fail('R557 generated source roots crossed the frozen model_selection partition',
@@ -1800,7 +1831,8 @@ function buildModelSelectionRootBundle(selectionSeeds, activeCells, Stack) {
     const scenarios = sourceRoots.map(root => Stack.RootSource.generatePopulationRoot({
       seedId: root.seedEntry.seedId,
       populationContract: cell.populationContract,
-      rootGeneratorVersion: ROOT_GENERATOR_VERSION
+      rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+      ...(IS_R557_V4 ? { seedInventory } : {})
     }));
     if (scenarios.length !== 12 || scenarios.some(row =>
       row.splitPartition !== 'model_selection'
@@ -2066,8 +2098,8 @@ function validateEvaluationRollouts(rows, rootsByCluster, cell, trainingClusters
   return true;
 }
 function executeSelection(training, lock, plan, marker, outputPath, api,
-  runtime = loadModules()) {
-  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime);
+  runtime = loadModules(), trainingReceiptPath = null) {
+  const frozenPlan = validateSelectionPlan(plan, training, lock, runtime, trainingReceiptPath);
   validateAttemptMarker(marker, frozenPlan, runtime);
   const output = path.resolve(outputPath);
   if (fs.existsSync(output)) {
@@ -2080,8 +2112,12 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
   const trainingClusters = new Set(
     training.source.rootClusterManifest.splitManifest.trainingClusters
   );
+  const selectionAuthorization = IS_R557_V4
+    ? runtime.RootSource.authorizeR557V4ModelSelection(
+      training, lock, frozenPlan.preselectionGate, shortlist, trainingReceiptPath)
+    : null;
   const selectionInventory = IS_R557_V4
-    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, frozenPlan.preselectionGate)
+    ? runtime.RootSource.getModelSelectionSeedInventory(ROOT_GENERATOR_VERSION, selectionAuthorization)
     : runtime.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
   const selectionSeeds = validateSelectionSeedInventory(selectionInventory, lock, runtime);
   if (selectionSeeds.length !== 12
@@ -2106,7 +2142,9 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
       activeCells.push({ key, populationId, matchMode, policies, populationContract });
     }
   }
-  const rootBundle = buildModelSelectionRootBundle(selectionSeeds, activeCells, runtime);
+  const rootBundle = buildModelSelectionRootBundle(
+    IS_R557_V4 ? selectionInventory : selectionSeeds, activeCells, runtime
+  );
   if (rootBundle.rootClusterManifest.splitManifest.modelSelectionClusters.length !== 12
       || rootBundle.rootClusterManifest.splitManifest.trainingClusters.length !== 0
       || rootBundle.rootClusterManifest.splitManifest.calibrationClusters.length !== 0
@@ -2246,6 +2284,7 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
     trainingLockIdentitySha256: frozenPlan.trainingLockIdentitySha256,
     trainingSourceCommit: frozenPlan.trainingSourceCommit,
     selectionRunnerCommit: frozenPlan.selectionRunnerCommit,
+    selectionWorkflowCommit: process.env.VEYRA_SELECTION_WORKFLOW_COMMIT || null,
     evidenceClassification: 'engine_self_play_model_selection_development',
     qualificationEligible: false,
     actionSelectionQualified: false,
@@ -2290,7 +2329,7 @@ function prepareAndWritePlan(args) {
   const runtime = loadModules();
   const training = readJson(args.training, 'training receipt');
   const lock = readJson(args.preregistration, 'training preregistration');
-  const plan = buildSelectionPlan(training, lock, runtime);
+  const plan = buildSelectionPlan(training, lock, runtime, args.training);
   writeJsonExclusive(args.planOutput, plan, 'R494_MODEL_SELECTION_PLAN_ALREADY_EXISTS');
   return plan;
 }
@@ -2299,7 +2338,7 @@ function reserveAndWriteMarker(args) {
   const training = readJson(args.training, 'training receipt');
   const lock = readJson(args.preregistration, 'training preregistration');
   const plan = readJson(args.plan, 'frozen model-selection plan');
-  validateSelectionPlan(plan, training, lock, runtime);
+  validateSelectionPlan(plan, training, lock, runtime, args.training);
   return reserveSelectionAttempt(plan, args.attemptMarker, runtime);
 }
 function reserveAndExecute(args) {
@@ -2308,10 +2347,10 @@ function reserveAndExecute(args) {
   const lock = readJson(args.preregistration, 'training preregistration');
   const plan = readJson(args.plan, 'frozen model-selection plan');
   const marker = readJson(args.attemptMarker, 'model-selection attempt marker');
-  validateSelectionPlan(plan, training, lock, runtime);
+  validateSelectionPlan(plan, training, lock, runtime, args.training);
   validateAttemptMarker(marker, plan, runtime);
   const api = require(path.join(ROOT, 'dist/veyra-headless-runtime-r508.cjs'));
-  return executeSelection(training, lock, plan, marker, args.output, api, runtime);
+  return executeSelection(training, lock, plan, marker, args.output, api, runtime, args.training);
 }
 function parseArgs(argv) {
   const options = { preparePlan: false, reserve: false, execute: false };
@@ -2415,6 +2454,7 @@ module.exports = Object.freeze({
   validateModelPolicyKey,
   buildCandidateShortlist,
   buildSelectionPlan,
+  getR557V4SelectionTrainingAuthorization,
   validateSelectionPlan,
   validateCurrentMainSourceAgainstTrainingLock,
   reserveSelectionAttempt,
