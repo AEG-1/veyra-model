@@ -1,7 +1,6 @@
 'use strict';
 
 const LiveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
-const { partyArmorPenetration } = __require("src/core/effects.js");
 
 const PARTY_AP_REAPPLICATION_POLICIES = Object.freeze([
   'reject_reapplication',
@@ -195,137 +194,11 @@ function buildPartyApReapplicationHypothesisSet({
   });
 }
 
-function createPartyApReapplicationActionResolver(scenario) {
-  const expectedPolicy = LiveHypothesis.resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(scenario);
-  if (!PARTY_AP_REAPPLICATION_POLICIES.includes(expectedPolicy)) {
-    throw new TypeError('Party AP hypothesis resolver requires an exact scorer-issued reapplication scenario');
-  }
-  return function resolvePartyApReapplication(input) {
-    if (!input || typeof input !== 'object'
-        || input.partyApReapplicationPolicy !== expectedPolicy) {
-      throw new TypeError('Party AP hypothesis resolver received a missing or mismatched trusted policy');
-    }
-    const state = input.state;
-    const actor = input.actor;
-    const action = input.action;
-    if (!Array.isArray(state) || !actor || !action
-        || !action.skill || action.skill.name !== 'Sanctified Breach'
-        || action.skill.kind !== 'support') {
-      throw new TypeError('Party AP hypothesis resolver requires the supplied Sanctified Breach support candidate');
-    }
-    const actorId = ownDataValue(actor, 'id', 'Sanctified Breach actor');
-    if (typeof actorId !== 'string' || !actorId.trim()) {
-      throw new TypeError('Sanctified Breach actor id must be a nonempty string');
-    }
-    const actionActorId = ownDataValue(action, 'actorId', 'Sanctified Breach candidate');
-    if (typeof actionActorId !== 'string' || actionActorId !== actorId) {
-      const error = new TypeError('Sanctified Breach candidate actorId must exactly match its resolver actor');
-      error.code = 'PARTY_AP_HYPOTHESIS_ACTION_ACTOR_MISMATCH';
-      throw error;
-    }
-    const side = ownDataValue(actor, 'side', 'Sanctified Breach actor');
-    if (side !== 'ally' && side !== 'enemy') {
-      throw new TypeError('Sanctified Breach actor side must be canonical ally or enemy');
-    }
-    const alive = ownDataValue(actor, 'alive', 'Sanctified Breach actor');
-    if (alive !== true) throw new TypeError('Sanctified Breach hypothesis actor must be alive');
-    const stateLength = ownDataValue(state, 'length', 'Sanctified Breach hypothesis roster');
-    if (!Number.isSafeInteger(stateLength) || stateLength < 1) {
-      throw new TypeError('Sanctified Breach hypothesis roster must be nonempty');
-    }
-    const recipients = [];
-    for (let index = 0; index < stateLength; index += 1) {
-      const unit = ownDataValue(state, String(index), 'Sanctified Breach hypothesis roster');
-      const unitSide = ownDataValue(unit, 'side', 'hypothesis combatant');
-      if (unitSide !== 'ally' && unitSide !== 'enemy') {
-        throw new TypeError('Sanctified Breach hypothesis combatant side must be canonical ally or enemy');
-      }
-      const unitAlive = ownDataValue(unit, 'alive', 'hypothesis combatant');
-      const hp = ownDataValue(unit, 'hp', 'hypothesis combatant');
-      if (typeof unitAlive !== 'boolean' || typeof hp !== 'number' || !Number.isFinite(hp) || hp < 0) {
-        throw new TypeError('Sanctified Breach hypothesis combatant life state is malformed');
-      }
-      if (unitSide === side && unitAlive === true && hp > 0) recipients.push(unit);
-    }
-    const actorRecipient = recipients.find(unit =>
-      ownDataValue(unit, 'id', 'recipient') === actorId);
-    if (recipients.length !== 5 || !actorRecipient) {
-      throw new TypeError('Sanctified Breach hypothesis recipient partition must be five living same-side combatants including its actor');
-    }
-    if (actorRecipient !== actor) {
-      const error = new TypeError('Sanctified Breach resolver actor must be the exact actor object in its supplied state');
-      error.code = 'PARTY_AP_HYPOTHESIS_ACTOR_STATE_IDENTITY_MISMATCH';
-      throw error;
-    }
-    if (action.targetId != null || !Array.isArray(action.targetIds) || action.targetIds.length !== 0
-        || action.targetCount !== 5) {
-      throw new TypeError('Sanctified Breach hypothesis candidate must retain its un-targeted five-recipient partition');
-    }
-    if (action.skill.cost !== 3) {
-      throw new TypeError('Sanctified Breach hypothesis candidate must retain its source-bound three-token cost');
-    }
-    const tokenTransition = action.tokenTransition;
-    const actorTokensMax = ownDataValue(actor, 'tokensMax', 'Sanctified Breach actor');
-    if (!tokenTransition || typeof tokenTransition !== 'object'
-        || ownDataValue(tokenTransition, 'cost', 'token transition') !== 3
-        || ownDataValue(tokenTransition, 'gain', 'token transition') !== 0
-        || !Number.isFinite(actorTokensMax) || actorTokensMax <= 0
-        || ownDataValue(tokenTransition, 'max', 'token transition') !== actorTokensMax
-        || ownDataValue(tokenTransition, 'costPhase', 'token transition') !== 'before_action'
-        || ownDataValue(tokenTransition, 'gainPhase', 'token transition') !== 'after_action'
-        || ownDataValue(tokenTransition, 'gainOnlyIfActorAlive', 'token transition') !== true) {
-      throw new TypeError('Sanctified Breach hypothesis requires the R187 three-token before-action transition and actor ledger maximum');
-    }
-    const transition = action.resourceTransition;
-    if (!transition || typeof transition !== 'object'
-        || ownDataValue(transition, 'gain', 'resource transition') !== 25
-        || ownDataValue(transition, 'max', 'resource transition') !== 100
-        || ownDataValue(transition, 'consumeAtMax', 'resource transition') !== false
-        || ownDataValue(transition, 'gainOnlyIfAlive', 'resource transition') !== true) {
-      throw new TypeError('Sanctified Breach hypothesis requires the R187 +25/100 resource transition');
-    }
-    const resourceDescriptor = Object.getOwnPropertyDescriptor(actor, 'resource');
-    const resourceMax = ownDataValue(actor, 'resourceMax', 'Sanctified Breach actor');
-    if (!resourceDescriptor || !Object.prototype.hasOwnProperty.call(resourceDescriptor, 'value')
-        || resourceDescriptor.writable !== true || !Number.isFinite(resourceDescriptor.value)
-        || resourceDescriptor.value < 0 || resourceMax !== 100 || resourceDescriptor.value > resourceMax) {
-      throw new TypeError('Sanctified Breach actor resource must be a writable own value within the R187 100-point cap');
-    }
-    const nextResource = Math.min(resourceMax, resourceDescriptor.value + 25);
-    let effectResult = null;
-    let rejected = false;
-    try {
-      effectResult = partyArmorPenetration(recipients, 0.10, 1, {
-        appliedById: actorId,
-        hypothesisScenario: scenario
-      });
-    } catch (error) {
-      if (expectedPolicy !== 'reject_reapplication'
-          || !error || error.code !== 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED') throw error;
-      rejected = true;
-    }
-    actor.resource = nextResource;
-    return {
-      afterState: state,
-      events: [{
-        type: 'sanctified_breach_party_ap_reapplication_hypothesis',
-        policy: expectedPolicy,
-        effectDisposition: rejected ? 'reapplication_rejected' : 'reapplication_applied',
-        effectResult
-      }],
-      uncertainty: rejected ? [{
-        code: 'PARTY_AP_REAPPLICATION_REJECTED_HYPOTHESIS',
-        disposition: 'effect_only_rejected_action_level_transition_preserved'
-      }] : []
-    };
-  };
-}
 
 module.exports = {
   PARTY_AP_BASELINE_SOURCE_PATHS,
   PARTY_AP_REAPPLICATION_POLICIES,
   buildPartyApReapplicationHypothesisGroup,
   buildPartyApReapplicationHypothesisSet,
-  createPartyApReapplicationActionResolver,
   validateReapplicationBaseline
 };
