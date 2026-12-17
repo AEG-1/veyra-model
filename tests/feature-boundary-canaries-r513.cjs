@@ -175,6 +175,60 @@ assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), fal
   assert.equal(knownSkillFeatures['decision.known_ability.power_slash.resource_cost_known'], 0);
 }
 
+// The versioned vector is consumed through the public Strategic Policy
+// outcomeEvaluator contract, not only by direct feature-builder callers.
+{
+  const evaluatorContexts = [];
+  const decisionContext = {
+    complete: true,
+    actorId,
+    evidence: 'same-response runtime-known skill inventory supplied to public outcome evaluator',
+    legalActions,
+    actorKnownSkills: [
+      {
+        skillName: 'Slash', available: true,
+        cooldownRemaining: 0, chargesRemaining: 0, tokenCost: 0, resourceCost: 0
+      },
+      {
+        skillName: 'Power Slash', available: false,
+        cooldownRemaining: 2, tokenCost: 9
+      },
+      {
+        skillName: 'Fireball', available: true, resourceCost: 6
+      }
+    ]
+  };
+  const result = api.strategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId,
+    legalActions,
+    valueContextProvider: () => ({ decisionContext }),
+    outcomeEvaluator: {
+      type: 'observable_win_probability',
+      id: 'r513-known-skill-feature-contract',
+      version: 'test-v1',
+      evaluate(observation, context) {
+        evaluatorContexts.push({ observation, context });
+        return 0.5;
+      }
+    },
+    luckSamples: 0
+  });
+  assert.ok(result && result.selectionStatus,
+    'the public Strategic Policy consumer completes its candidate evaluation path');
+  assert.ok(evaluatorContexts.length > 0,
+    'the public outcome evaluator is invoked for the nonterminal root state');
+  const evaluatorContext = evaluatorContexts[0].context;
+  assert.equal(evaluatorContext.featureSchema, 'veyra_strategic_value_features_v4');
+  assert.equal(evaluatorContext.features['decision.actor_known_cooldown_observed_count'], 2);
+  assert.equal(evaluatorContext.features['decision.actor_known_charges_observed_count'], 1);
+  assert.equal(evaluatorContext.features['decision.actor_known_token_cost_observed_count'], 2);
+  assert.equal(evaluatorContext.features['decision.actor_known_resource_cost_observed_count'], 2);
+  assert.equal(evaluatorContext.features['decision.known_ability.slash.cooldown_known'], 1);
+  assert.equal(evaluatorContext.features['decision.known_ability.fireball.cooldown_known'], 0);
+  assert.equal(evaluatorContext.features['decision.known_ability.power_slash.token_cost_known'], 1);
+  assert.equal(evaluatorContext.features['decision.known_ability.fireball.token_cost_known'], 0);
+}
 const conflictingPoisonRoster = structuredClone(roster);
 conflictingPoisonRoster[0].poisonTurns = 2;
 conflictingPoisonRoster[0].poisoned = false;
