@@ -105,7 +105,17 @@ function loadModules() {
   global.__require = moduleId => require(path.resolve(ROOT, moduleId));
   const Learning = require(path.join(ROOT, 'training/pipeline/engine_selfplay_learning.js'));
   const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population.js'));
-  const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source.js'));
+  const RootSourceModule = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source.js'));
+  const RootSource = Object.freeze({
+    getRootGeneratorConfig: RootSourceModule.getRootGeneratorConfig,
+    getRootGeneratorConfigSha256: RootSourceModule.getRootGeneratorConfigSha256,
+    getSeedManifestSha256: RootSourceModule.getSeedManifestSha256,
+    getTrainingSeedInventory: RootSourceModule.getTrainingSeedInventory,
+    getModelSelectionSeedInventory: RootSourceModule.getModelSelectionSeedInventory,
+    getCalibrationSeedInventory: RootSourceModule.getCalibrationSeedInventory,
+    generateSourceRoot: RootSourceModule.generateSourceRoot,
+    generatePopulationRoot: RootSourceModule.generatePopulationRoot
+  });
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
@@ -423,33 +433,55 @@ function validateUpstreamRootClusterPartitions(training, selectionReceipt, Stack
   return {trainingClusters:trainingSplit.trainingClusters.slice().sort(),selectionClusters:selectionSplit.modelSelectionClusters.slice().sort()};
 }
 
-function validateCalibrationSeedInventory(seedManifest,lock,training,selectionPlan,selectionReceipt,Stack) {
-  const expected={training:20,model_selection:12,calibration:12,final_test:12},total=56;
-  if(!isRecord(seedManifest)||!Array.isArray(seedManifest.seeds)||seedManifest.rootGeneratorVersion!==ROOT_GENERATOR_VERSION||seedManifest.seeds.length!==total)
-    fail('R557.4 seed manifest must contain the exact 56 frozen seed rows','R495_V4_SEED_MANIFEST_INVALID');
-  const by=new Map(Object.keys(expected).map(k=>[k,seedManifest.seeds.filter(r=>r.splitPartition===k)]));
-  if(Object.entries(expected).some(([k,n])=>by.get(k).length!==n))fail('R557.4 split allocation must remain 20/12/12/12','R495_V4_SEED_PARTITION_INVALID');
-  const ids=seedManifest.seeds.map(r=>r.seedId),values=seedManifest.seeds.map(r=>r.seed);
-  if(ids.some(x=>typeof x!=='string'||!x.trim())||new Set(ids).size!==total
-    ||values.some(x=>!Number.isSafeInteger(x)||x<1||x>0xffffffff)||new Set(values).size!==total)
-    fail('R557.4 seed identities must be unique and valid','R495_V4_SEED_IDENTITY_INVALID');
-  if(lock?.r557?.rootGeneratorVersion!==ROOT_GENERATOR_VERSION||Stack.RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION)!==lock.r557.seedManifestSha256)
-    fail('R557.4 seed manifest differs from training lock','R495_V4_SEED_MANIFEST_MISMATCH');
-  if(!Array.isArray(lock.r557.trainingSeedIds)||!same(by.get('training').map(r=>r.seedId).sort(),lock.r557.trainingSeedIds.slice().sort(),Stack))
-    fail('training seed IDs differ from exact preregistration','R495_V4_TRAINING_SEED_MISMATCH');
-  const seedById=new Map(seedManifest.seeds.map(r=>[r.seedId,r]));
-  const selected=Array.isArray(selectionPlan?.modelSelectionSeeds)?selectionPlan.modelSelectionSeeds:[];
-  const selectedIds=selected.map(r=>r.seedId).sort(),expectedSelection=by.get('model_selection').map(r=>r.seedId).sort();
-  if(selected.length!==12||selected.some(r=>seedById.get(r.seedId)?.splitPartition!=='model_selection'||seedById.get(r.seedId)?.seed!==r.seed)
-    ||!same(selectedIds,expectedSelection,Stack))fail('R494 plan does not bind exact model-selection seeds','R495_V4_SELECTION_SEED_MISMATCH');
-  const split=selectionReceipt?.rootClusterManifest?.splitManifest;
-  if(selectionReceipt?.modelSelectionSeedCount!==12||!isRecord(split)||split.trainingClusters?.length!==0
-    ||split.modelSelectionClusters?.length!==12||split.calibrationClusters?.length!==0||split.finalTestClusters?.length!==0
-    ||selectionReceipt.modelSelectionPartitionAccessed!==true||selectionReceipt.calibrationPartitionAccessed!==false
-    ||selectionReceipt.finalTestPartitionAccessed!==false)
-    fail('R494 receipt crosses its selection-only split boundary','R495_V4_SELECTION_UPSTREAM_SCOPE_INVALID');
+function validateCalibrationSeedInventory(calibrationInventory,lock,training,selectionPlan,selectionReceipt,Stack) {
+  if (!isRecord(calibrationInventory)
+      || calibrationInventory.schema !== 'veyra.plan07.simulator_root_seed_inventory.r557.v4.calibration.v1'
+      || calibrationInventory.rootGeneratorVersion !== ROOT_GENERATOR_VERSION
+      || calibrationInventory.splitPartitionScope !== 'calibration'
+      || !Array.isArray(calibrationInventory.seeds)
+      || calibrationInventory.seeds.length !== CALIBRATION_ROOT_COUNT
+      || calibrationInventory.selectionReceiptSha256 !== selectionReceipt?.receiptSha256
+      || calibrationInventory.selectionPlanSha256 !== selectionPlan?.planSha256
+      || calibrationInventory.trainingReceiptSha256 !== training?.receiptSha256) {
+    fail('R557.4 calibration inventory is not bound to the completed R494 selection receipt',
+      'R495_V4_CALIBRATION_INVENTORY_INVALID');
+  }
+  if (lock?.r557?.rootGeneratorVersion !== ROOT_GENERATOR_VERSION
+      || Stack.RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION) !== lock.r557.seedManifestSha256
+      || calibrationInventory.seedManifestSha256 !== lock.r557.seedManifestSha256) {
+    fail('R557.4 calibration inventory differs from the frozen training lock',
+      'R495_V4_SEED_MANIFEST_MISMATCH');
+  }
+  const trainingInventory = Stack.RootSource.getTrainingSeedInventory(ROOT_GENERATOR_VERSION);
+  if (!Array.isArray(lock.r557.trainingSeedIds)
+      || trainingInventory.seeds.length !== TRAINING_ROOT_COUNT
+      || !same(trainingInventory.seeds.map(row => row.seedId).sort(),
+        lock.r557.trainingSeedIds.slice().sort(), Stack)) {
+    fail('training seed IDs differ from exact preregistration',
+      'R495_V4_TRAINING_SEED_MISMATCH');
+  }
+  const selectionInventory = Stack.RootSource.getModelSelectionSeedInventory(
+    ROOT_GENERATOR_VERSION, selectionPlan?.preselectionGate
+  );
+  const selected = Array.isArray(selectionPlan?.modelSelectionSeeds)
+    ? selectionPlan.modelSelectionSeeds : [];
+  if (selectionInventory.splitPartitionScope !== 'model_selection'
+      || selectionInventory.seedManifestSha256 !== lock.r557.seedManifestSha256
+      || selected.length !== MODEL_SELECTION_ROOT_COUNT
+      || !same(selected.map(row => ({ seedId: row.seedId, seed: row.seed })).sort((a,b) => a.seedId.localeCompare(b.seedId)),
+        selectionInventory.seeds.map(row => ({ seedId: row.seedId, seed: row.seed })).sort((a,b) => a.seedId.localeCompare(b.seedId)), Stack)) {
+    fail('R494 plan does not bind the exact model-selection-only seed inventory',
+      'R495_V4_SELECTION_SEED_MISMATCH');
+  }
+  const expectedInventory = Stack.RootSource.getCalibrationSeedInventory(
+    ROOT_GENERATOR_VERSION, selectionReceipt
+  );
+  if (!same(calibrationInventory, expectedInventory, Stack)) {
+    fail('calibration inventory differs from the exact partition-gated source',
+      'R495_V4_CALIBRATION_INVENTORY_INVALID');
+  }
   validateUpstreamRootClusterPartitions(training,selectionReceipt,Stack);
-  return by.get('calibration').slice().sort((a,b)=>a.seedId.localeCompare(b.seedId));
+  return calibrationInventory.seeds.slice().sort((a,b)=>a.seedId.localeCompare(b.seedId));
 }
 
 function selectedGroupRecords(training, lock, selectionPlan, selectionReceipt, Stack) {
@@ -612,9 +644,8 @@ function buildCalibrationPlan(training,lock,selectionPlan,selectionReceipt,Stack
     ||selectionReceipt.modelSelectionSeedCount!==12||!isRecord(split)||split.trainingClusters?.length!==0
     ||split.modelSelectionClusters?.length!==12||split.calibrationClusters?.length!==0||split.finalTestClusters?.length!==0)
     fail('R494 receipt differs from frozen upstream or crosses split boundary','R495_V4_SELECTION_UPSTREAM_SCOPE_INVALID');
-  const seedManifest=Stack.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION);
-  if(Stack.RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION)!==lock.r557.seedManifestSha256)fail('R557.4 seed manifest differs from training lock','R495_V4_SEED_MANIFEST_MISMATCH');
-  const calibrationSeeds=validateCalibrationSeedInventory(seedManifest,lock,training,frozen,selectionReceipt,Stack);
+  const calibrationInventory=Stack.RootSource.getCalibrationSeedInventory(ROOT_GENERATOR_VERSION,selectionReceipt);
+  const calibrationSeeds=validateCalibrationSeedInventory(calibrationInventory,lock,training,frozen,selectionReceipt,Stack);
   const selection=selectedGroupRecords(training,lock,frozen,selectionReceipt,Stack);
   if(!selection.records.length)fail('no selected development models; do not reserve calibration roots','R495_V4_NO_SELECTED_DEVELOPMENT_MODELS');
   const providerIdentity=providerIdentityFromLock(lock);
@@ -710,11 +741,14 @@ function validateAttemptMarker(marker, plan, Stack = loadModules()) {
   verifyArtifactDigest(marker, 'attemptSha256', 'calibration attempt marker', Stack);
   return true;
 }
-function makeCalibrationRootBundle(seeds,activeCells,training,selectionReceipt,Stack) {
+function makeCalibrationRootBundle(seedInventory,activeCells,training,selectionReceipt,Stack) {
   const upstream=validateUpstreamRootClusterPartitions(training,selectionReceipt,Stack);
-  if(!Array.isArray(seeds)||seeds.length!==12||seeds.some(row=>row.splitPartition!=='calibration'))
-    fail('only exactly twelve calibration seeds may be generated','R495_V4_CALIBRATION_PARTITION_INVALID');
-  const sourceRoots=seeds.map(row=>Stack.RootSource.generateSourceRoot(row.seedId,{rootGeneratorVersion:ROOT_GENERATOR_VERSION}));
+  const seeds=seedInventory?.seeds;
+  if(!seedInventory||!Array.isArray(seeds)||seeds.length!==12||seeds.some(row=>row.splitPartition!=='calibration'))
+    fail('only the source-issued twelve-seed calibration inventory may be generated','R495_V4_CALIBRATION_PARTITION_INVALID');
+  const sourceRoots=seeds.map(row=>Stack.RootSource.generateSourceRoot(row.seedId,{
+    rootGeneratorVersion:ROOT_GENERATOR_VERSION,seedInventory
+  }));
   if(sourceRoots.length!==12||sourceRoots.some(row=>row.seedEntry.splitPartition!=='calibration'))
     fail('source roots crossed calibration split','R495_V4_CALIBRATION_PARTITION_INVALID');
   const byCluster=new Map(sourceRoots.map(root=>[root.clusterId,root]));
@@ -723,7 +757,7 @@ function makeCalibrationRootBundle(seeds,activeCells,training,selectionReceipt,S
   const sourceRootRegistry=sourceRoots.map(root=>({sourceRootIdentitySha256:root.sourceRootIdentitySha256,clusterId:root.clusterId,
     sourceRootReceiptSha256:root.sourceRootReceipt.sha256})).sort((a,b)=>a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
   for(const cell of activeCells){const scenarios=sourceRoots.map(root=>Stack.RootSource.generatePopulationRoot({seedId:root.seedEntry.seedId,
-      populationContract:cell.populationContract,rootGeneratorVersion:ROOT_GENERATOR_VERSION}));
+      populationContract:cell.populationContract,rootGeneratorVersion:ROOT_GENERATOR_VERSION,seedInventory}));
     if(scenarios.length!==12||scenarios.some(row=>{const root=byCluster.get(row.initialStateCluster);return !root
       ||row.splitPartition!=='calibration'||row.populationId!==cell.populationId||row.matchMode!==cell.matchMode
       ||row.populationContractSha256!==cell.populationContract.sha256||row.sourceRootIdentitySha256!==root.sourceRootIdentitySha256
@@ -1315,15 +1349,18 @@ function executeCalibration(training, lock, selectionPlan, selectionReceipt, pla
   const trainingPolicyCoverage = validateSelectedTrainingCoverage(selection, training, lock, selectionReceipt, providerIdentity, Stack, rootInventory);
   if (trainingPolicyCoverage.coverageSha256 !== frozenPlan.trainingPolicyCoverage.coverageSha256) fail('training coverage changed after plan freeze', 'R495_V4_TRAINING_COVERAGE_CHANGED');
   const activeCells = buildCalibrationCells(training, lock, selectionReceipt, selection, Stack);
-  const calibrationSeeds = Stack.RootSource.getSeedManifest(ROOT_GENERATOR_VERSION).seeds
-    .filter(row => row.splitPartition === 'calibration')
-    .sort((left, right) => left.seedId.localeCompare(right.seedId));
+  const calibrationInventory = Stack.RootSource.getCalibrationSeedInventory(
+    ROOT_GENERATOR_VERSION, selectionReceipt
+  );
+  const calibrationSeeds = validateCalibrationSeedInventory(
+    calibrationInventory, lock, training, selectionPlan, selectionReceipt, Stack
+  );
   if (calibrationSeeds.length !== CALIBRATION_ROOT_COUNT
       || !same(calibrationSeeds.map(row => row.seedId), frozenPlan.calibrationSeedIds, Stack)) {
     fail('R495 calibration seed IDs changed after immutable plan freeze', 'R495_V4_SEED_SET_CHANGED');
   }
   const featureProvider = validateRegisteredFeatureProvider(Stack,providerIdentity);
-  const rootBundle = makeCalibrationRootBundle(calibrationSeeds, activeCells, training,
+  const rootBundle = makeCalibrationRootBundle(calibrationInventory, activeCells, training,
     selectionReceipt, Stack);
   const trainingCellsByKey = new Map(training.cells.map(cell => [
     normalizeCellKey(cell.populationId, cell.matchMode), cell

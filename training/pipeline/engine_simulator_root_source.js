@@ -16,6 +16,12 @@ const CELL_RUN_RECEIPT_SCHEMA = 'veyra.plan07.wpr_cell_run_receipt.r557.v1';
 const SCENARIO_BRANCH_SCHEMA = 'veyra.plan07.simulator_no_luck_scenario_branch.r557.v1';
 const SCENARIO_BRANCH_PROTOCOL = 'deterministic_no_luck_branch_identity_only_v1';
 const MAX_SCENARIO_BRANCHES = 99;
+
+const R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.calibration.v1';
+const R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA = 'veyra.plan07.simulator_root_seed_inventory.r557.v4.final_test.v1';
+const R557_V4_SELECTION_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1';
+const R557_V4_CALIBRATION_RECEIPT_SCHEMA = 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1';
+const R557_V4_CALIBRATION_ROOT_MANIFEST_SCHEMA = 'veyra.plan07.stage_d.calibration_root_manifest.r495_v4.v1';
 const POPULATIONS = Object.freeze(['engine_vs_defense_ai','engine_plus_game_ai_teammates_vs_defense_ai','engine_vs_engine']);
 const MATCH_MODES = Object.freeze(['1v1','5v5']);
 const SPLITS = Object.freeze(['training','model_selection','calibration','final_test']);
@@ -185,7 +191,7 @@ function getRootGeneratorConfigSha256(rootGeneratorVersion = ROOT_GENERATOR_VERS
 function getReceiptSchemas(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
   return ROOT_RECEIPT_SCHEMAS[resolveRootGeneratorVersion(rootGeneratorVersion)];
 }
-function validatePinnedSeedManifest(input, rootGeneratorVersion) {
+function validatePinnedSeedManifestInternal(input, rootGeneratorVersion) {
   const selectedVersion = resolveRootGeneratorVersion(rootGeneratorVersion
     || (input?.schema === ROOT_RECEIPT_SCHEMAS[ROOT_GENERATOR_VERSION_V4].manifest
       ? ROOT_GENERATOR_VERSION_V4
@@ -253,17 +259,36 @@ function validatePinnedSeedManifest(input, rootGeneratorVersion) {
     seeds:pinned.seeds.map(row=>({seedId:row.seedId,seed:row.seed,splitPartition:row.splitPartition}))
   });
 }
+function validatePinnedSeedManifest(input, rootGeneratorVersion) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion
+    || (input?.schema === ROOT_RECEIPT_SCHEMAS[ROOT_GENERATOR_VERSION_V4].manifest
+      ? ROOT_GENERATOR_VERSION_V4
+      : input?.schema === ROOT_RECEIPT_SCHEMAS[ROOT_GENERATOR_VERSION_V3].manifest
+        ? ROOT_GENERATOR_VERSION_V3
+        : input?.schema === ROOT_RECEIPT_SCHEMAS[ROOT_GENERATOR_VERSION_V2].manifest
+          ? ROOT_GENERATOR_VERSION_V2 : ROOT_GENERATOR_VERSION_V1));
+  if (version === ROOT_GENERATOR_VERSION_V4) {
+    fail('full R557.4 seed manifest validation is private; use a scoped inventory API',
+      'R557_V4_FULL_MANIFEST_ACCESS_DISABLED');
+  }
+  return validatePinnedSeedManifestInternal(input, version);
+}
 const frozenSeedManifestStates = Object.create(null);
 function getPinnedSeedManifestState(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
   const version = resolveRootGeneratorVersion(rootGeneratorVersion);
   if (!frozenSeedManifestStates[version]) {
-    const manifest = validatePinnedSeedManifest(SEED_MANIFESTS[version], version);
+    const manifest = validatePinnedSeedManifestInternal(SEED_MANIFESTS[version], version);
     frozenSeedManifestStates[version] = freeze({manifest,sha256:digest(manifest)});
   }
   return frozenSeedManifestStates[version];
 }
 function getSeedManifest(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
-  return getPinnedSeedManifestState(rootGeneratorVersion).manifest;
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version === ROOT_GENERATOR_VERSION_V4) {
+    fail('full R557.4 seed manifest access is disabled; use a scoped inventory API',
+      'R557_V4_FULL_MANIFEST_ACCESS_DISABLED');
+  }
+  return getPinnedSeedManifestState(version).manifest;
 }
 function getSeedManifestSha256(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
   return getPinnedSeedManifestState(rootGeneratorVersion).sha256;
@@ -335,6 +360,58 @@ function validateV4SeedRows(rows, splitPartition, label, expectedCount) {
   });
   return freeze(result);
 }
+const V4_SEED_INVENTORY_CAPABILITIES = new WeakMap();
+const V4_SCENARIO_INVENTORIES = new WeakMap();
+const V4_SCENARIO_INVENTORY = Symbol('veyra.r557.v4.scoped-seed-inventory');
+
+function issueV4SeedInventory(scope, schema, metadata, rows) {
+  const seeds = validateV4SeedRows(rows, scope,
+    'R557.4 ' + scope + ' seed inventory', metadata.expectedCount);
+  const inventory = freeze({ ...metadata.fields, schema, splitPartitionScope: scope, seeds });
+  V4_SEED_INVENTORY_CAPABILITIES.set(inventory, {
+    rootGeneratorVersion: ROOT_GENERATOR_VERSION_V4,
+    scope,
+    seedManifestSha256: inventory.seedManifestSha256,
+    rowsById: new Map(seeds.map(row => [row.seedId, row]))
+  });
+  return inventory;
+}
+function requireV4SeedInventory(seedInventory, seedId, expectedScope) {
+  const capability = seedInventory && V4_SEED_INVENTORY_CAPABILITIES.get(seedInventory);
+  const row = capability?.rowsById.get(seedId);
+  if (!capability
+      || capability.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || capability.scope !== expectedScope
+      || seedInventory.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || seedInventory.splitPartitionScope !== expectedScope
+      || seedInventory.seedManifestSha256 !== getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4)
+      || !row
+      || row.splitPartition !== expectedScope) {
+    fail('R557.4 root generation requires a source-issued inventory for this exact split and seed',
+      'R557_V4_SEED_GENERATION_CAPABILITY_REQUIRED');
+  }
+  return row;
+}
+function attachV4ScenarioInventory(scenario, seedInventory) {
+  if (seedInventory && V4_SEED_INVENTORY_CAPABILITIES.has(seedInventory)) {
+    Object.defineProperty(scenario, V4_SCENARIO_INVENTORY, {
+      value: seedInventory, enumerable: true, writable: false, configurable: false
+    });
+    V4_SCENARIO_INVENTORIES.set(scenario, seedInventory);
+  }
+  return scenario;
+}
+function v4ScenarioInventory(scenario, explicitInventory) {
+  const inventory = explicitInventory
+    || V4_SCENARIO_INVENTORIES.get(scenario)
+    || scenario?.[V4_SCENARIO_INVENTORY];
+  if (!inventory || !V4_SEED_INVENTORY_CAPABILITIES.has(inventory)) {
+    fail('R557.4 scenario verification requires its source-issued split inventory capability',
+      'R557_V4_SEED_GENERATION_CAPABILITY_REQUIRED');
+  }
+  return inventory;
+}
+
 function getTrainingSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4) {
   const version = resolveRootGeneratorVersion(rootGeneratorVersion);
   if (version !== ROOT_GENERATOR_VERSION_V4) {
@@ -354,17 +431,17 @@ function getTrainingSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_
     pinned.seeds.slice(0, trainingCount), 'training',
     'R557.4 training-only seed inventory', trainingCount
   );
-  return freeze({
-    schema: R557_V4_TRAINING_SEED_INVENTORY_SCHEMA,
-    rootGeneratorId: pinned.rootGeneratorId,
-    rootGeneratorVersion: pinned.rootGeneratorVersion,
-    simulatorVersion: pinned.simulatorVersion,
-    seedProtocol: pinned.seedProtocol,
-    splitProtocol: pinned.splitProtocol,
-    splitPartitionScope: 'training',
-    seedManifestSha256: getSeedManifestSha256(version),
-    seeds
-  });
+  return issueV4SeedInventory('training', R557_V4_TRAINING_SEED_INVENTORY_SCHEMA, {
+    expectedCount: trainingCount,
+    fields: {
+      rootGeneratorId: pinned.rootGeneratorId,
+      rootGeneratorVersion: pinned.rootGeneratorVersion,
+      simulatorVersion: pinned.simulatorVersion,
+      seedProtocol: pinned.seedProtocol,
+      splitProtocol: pinned.splitProtocol,
+      seedManifestSha256: getSeedManifestSha256(version)
+    }
+  }, seeds);
 }
 function getModelSelectionSeedInventory(
   rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4,
@@ -401,23 +478,529 @@ function getModelSelectionSeedInventory(
     fail('R557.4 model-selection and training seed inventories overlap',
       'R557_SEED_PARTITION_OVERLAP');
   }
-  return freeze({
-    schema: R557_V4_MODEL_SELECTION_SEED_INVENTORY_SCHEMA,
-    rootGeneratorId: pinned.rootGeneratorId,
-    rootGeneratorVersion: pinned.rootGeneratorVersion,
-    simulatorVersion: pinned.simulatorVersion,
-    seedProtocol: pinned.seedProtocol,
-    splitProtocol: pinned.splitProtocol,
-    splitPartitionScope: 'model_selection',
-    seedManifestSha256,
-    preselectionGateSha256: preselectionGate.gateSha256,
-    seeds: selection
-  });
+  return issueV4SeedInventory('model_selection', R557_V4_MODEL_SELECTION_SEED_INVENTORY_SCHEMA, {
+    expectedCount: selectionCount,
+    fields: {
+      rootGeneratorId: pinned.rootGeneratorId,
+      rootGeneratorVersion: pinned.rootGeneratorVersion,
+      simulatorVersion: pinned.simulatorVersion,
+      seedProtocol: pinned.seedProtocol,
+      splitProtocol: pinned.splitProtocol,
+      seedManifestSha256,
+      preselectionGateSha256: preselectionGate.gateSha256
+    }
+  }, selection);
 }
-function seedEntryForId(seedId,rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
-  const id = nonempty(seedId,'seedId');
-  const row = getSeedManifest(rootGeneratorVersion).seeds.find(item=>item.seedId===id);
-  if (!row) fail('R557 seedId is not in the pinned manifest: '+id,'R557_SEED_NOT_IN_MANIFEST');
+
+function isR557V4Record(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function validateR557V4SplitManifest(split, expectedCounts, label, code) {
+  if (!isR557V4Record(split)) fail(label + ' split manifest is missing', code);
+  const core = { ...split };
+  delete core.sha256;
+  const keys = ['calibrationClusters', 'finalTestClusters', 'modelSelectionClusters', 'trainingClusters'];
+  if (Object.keys(core).sort().join('|') !== keys.join('|')
+      || sha(split.sha256, label + '.splitManifest.sha256') !== digest(core)) {
+    fail(label + ' split manifest digest or shape is invalid', code);
+  }
+  const seen = new Set();
+  for (const key of keys) {
+    const rows = core[key];
+    if (!Array.isArray(rows) || rows.length !== expectedCounts[key]
+        || rows.some(row => typeof row !== 'string' || !row.trim())
+        || new Set(rows).size !== rows.length) {
+      fail(label + ' split cardinality or cluster identities are invalid: ' + key, code);
+    }
+    for (const row of rows) {
+      if (seen.has(row)) fail(label + ' split partitions overlap', code);
+      seen.add(row);
+    }
+  }
+  return core;
+}
+function validateR557V4ScopedRootManifest(manifest, scope, expectedCounts, label, code) {
+  if (!isR557V4Record(manifest) || manifest.splitPartitionScope !== scope
+      || !isR557V4Record(manifest.source) || manifest.source.splitPartitionScope !== scope) {
+    fail(label + ' root manifest has the wrong partition scope', code);
+  }
+  const core = { ...manifest };
+  delete core.sha256;
+  validateR557V4SplitManifest(manifest.splitManifest, expectedCounts, label, code);
+  if (sha(manifest.sha256, label + '.sha256') !== digest(core)) {
+    fail(label + ' root manifest digest is invalid', code);
+  }
+  return manifest.splitManifest;
+}
+function verifyR557V4Receipt(receipt, schema, label, code) {
+  if (!isR557V4Record(receipt) || receipt.schema !== schema) fail(label + ' receipt schema is invalid', code);
+  const core = { ...receipt };
+  delete core.receiptSha256;
+  if (sha(receipt.receiptSha256, label + '.receiptSha256') !== digest(core)) {
+    fail(label + ' receipt digest is invalid', code);
+  }
+  return receipt;
+}
+function validateR557V4SelectionReceipt(receipt) {
+  verifyR557V4Receipt(receipt, R557_V4_SELECTION_RECEIPT_SCHEMA,
+    'R494 selection', 'R557_SELECTION_RECEIPT_INVALID');
+  validateR557V4ScopedRootManifest(receipt.rootClusterManifest, 'model_selection', {
+    trainingClusters: 0, modelSelectionClusters: 12, calibrationClusters: 0, finalTestClusters: 0
+  }, 'R494 selection', 'R557_SELECTION_RECEIPT_INVALID');
+  if (receipt.modelSelectionSeedCount !== 12
+      || receipt.modelSelectionPartitionAccessed !== true
+      || receipt.calibrationPartitionAccessed !== false
+      || receipt.finalTestPartitionAccessed !== false
+      || receipt.qualificationEligible !== false
+      || receipt.actionSelectionQualified !== false
+      || receipt.actionSubmissionEnabled !== false) {
+    fail('R494 receipt is incomplete or crosses its selection-only partition boundary',
+      'R557_SELECTION_RECEIPT_INVALID');
+  }
+  for (const field of ['planSha256', 'trainingReceiptSha256', 'trainingLockSha256', 'trainingLockIdentitySha256']) {
+    sha(receipt[field], 'R494 selection.' + field);
+  }
+
+  // The R494 receipt is the upstream source of truth for which population/mode
+  // cells actually selected a development model. R495 final-test unlock must
+  // never be allowed to reclassify one of those cells as NOT_RUN.
+  const expectedCellKeys = POPULATIONS.flatMap(populationId =>
+    MATCH_MODES.map(matchMode => populationId + '::' + matchMode)).sort();
+  if (!Array.isArray(receipt.cells) || receipt.cells.length !== expectedCellKeys.length) {
+    fail('R494 receipt must preserve all six population/mode cell dispositions',
+      'R557_SELECTION_RECEIPT_INVALID');
+  }
+  const seenCells = new Set();
+  for (const cell of receipt.cells) {
+    if (!isR557V4Record(cell)
+        || !POPULATIONS.includes(cell.populationId)
+        || !MATCH_MODES.includes(cell.matchMode)
+        || cell.cellKey !== cell.populationId + '::' + cell.matchMode
+        || seenCells.has(cell.cellKey)
+        || !Array.isArray(cell.policyGroups)) {
+      fail('R494 receipt contains a malformed or duplicate population/mode cell',
+        'R557_SELECTION_RECEIPT_INVALID');
+    }
+    seenCells.add(cell.cellKey);
+    const seenPolicies = new Set();
+    for (const group of cell.policyGroups) {
+      if (!isR557V4Record(group)
+          || typeof group.policyKey !== 'string' || !group.policyKey.trim()
+          || seenPolicies.has(group.policyKey)
+          || !isR557V4Record(group.policyIdentity)
+          || typeof group.policyIdentity.id !== 'string' || !group.policyIdentity.id.trim()
+          || typeof group.policyIdentity.version !== 'string' || !group.policyIdentity.version.trim()
+          || !/^[a-f0-9]{64}$/.test(group.policyIdentity.configSha256 || '')
+          || !['SELECTED_DEVELOPMENT_CANDIDATE', 'NOT_QUALIFIED_NO_WINNER'].includes(group.disposition)) {
+        fail('R494 receipt contains a malformed, duplicate or unsupported policy-group disposition',
+          'R557_SELECTION_RECEIPT_INVALID');
+      }
+      seenPolicies.add(group.policyKey);
+      if (group.disposition === 'SELECTED_DEVELOPMENT_CANDIDATE') {
+        if (!isR557V4Record(group.selectedCandidate)
+            || typeof group.selectedCandidate.candidateId !== 'string'
+            || !group.selectedCandidate.candidateId.trim()
+            || !/^[a-f0-9]{64}$/.test(group.selectedCandidate.candidateSha256 || '')
+            || !/^[a-f0-9]{64}$/.test(group.selectedCandidate.modelSha256 || '')) {
+          fail('R494 selected development policy group is missing its immutable candidate identity',
+            'R557_SELECTION_RECEIPT_INVALID');
+        }
+      } else if (group.selectedCandidate != null) {
+        fail('R494 unselected policy group cannot retain a selected candidate',
+          'R557_SELECTION_RECEIPT_INVALID');
+      }
+    }
+  }
+  if (!same([...seenCells].sort(), expectedCellKeys)) {
+    fail('R494 receipt does not preserve the exact six-cell population/mode matrix',
+      'R557_SELECTION_RECEIPT_INVALID');
+  }
+  return receipt;
+}
+function validateR557V4CalibrationRootManifest(manifest) {
+  const invalid = message => fail(message, 'R557_CALIBRATION_RECEIPT_INVALID');
+  if (!isR557V4Record(manifest) || manifest.schema !== R557_V4_CALIBRATION_ROOT_MANIFEST_SCHEMA
+      || manifest.rootGeneratorVersion !== ROOT_GENERATOR_VERSION_V4
+      || !Array.isArray(manifest.generatedPartitions)
+      || manifest.generatedPartitions.length !== 1 || manifest.generatedPartitions[0] !== 'calibration'
+      || manifest.sourceRootCount !== 12 || !Array.isArray(manifest.sourceRootRegistry)
+      || manifest.sourceRootRegistry.length !== 12
+      || !Array.isArray(manifest.cells) || manifest.cells.length < 1
+      || manifest.cells.length > POPULATIONS.length * MATCH_MODES.length
+      || manifest.populationRootCount !== manifest.cells.length * 12
+      || !Array.isArray(manifest.populationRootReceiptRegistry)
+      || manifest.populationRootReceiptRegistry.length !== manifest.populationRootCount
+      || !isR557V4Record(manifest.finalTest) || manifest.finalTest.expectedSeedCount !== 12
+      || manifest.finalTest.generatedSourceRootCount !== 0
+      || manifest.finalTest.generatedPopulationRootCount !== 0 || manifest.finalTest.accessed !== false
+      || manifest.seedManifestSha256 !== getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4)
+      || manifest.rootGeneratorConfigSha256 !== getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION_V4)) {
+    invalid('R495 calibration root manifest is invalid or contains final-test access');
+  }
+
+  const split = validateR557V4SplitManifest(manifest.splitManifest, {
+    trainingClusters: 20, modelSelectionClusters: 12, calibrationClusters: 12, finalTestClusters: 0
+  }, 'R495 calibration', 'R557_CALIBRATION_RECEIPT_INVALID');
+  sha(manifest.sourceRootRegistrySha256, 'R495 calibration source-root registry digest');
+  sha(manifest.populationRootReceiptRegistrySha256, 'R495 calibration population-root registry digest');
+  if (manifest.sourceRootRegistrySha256 !== digest(manifest.sourceRootRegistry)) {
+    invalid('R495 source-root registry digest does not match its complete registry');
+  }
+
+  // The root registry is the canonical 12-root identity set for this
+  // calibration execution. Cardinality alone is insufficient: a resealed
+  // receipt must not substitute a different cluster or duplicate an identity.
+  const sourceByCluster = new Map();
+  const sourceByIdentity = new Map();
+  for (const row of manifest.sourceRootRegistry) {
+    if (!isR557V4Record(row)) invalid('R495 source-root registry contains a malformed row');
+    const identity = sha(row.sourceRootIdentitySha256, 'R495 source-root identity');
+    const clusterId = sha(row.clusterId, 'R495 source-root cluster ID');
+    const receiptSha256 = sha(row.sourceRootReceiptSha256, 'R495 source-root receipt digest');
+    if (sourceByCluster.has(clusterId) || sourceByIdentity.has(identity)) {
+      invalid('R495 source-root registry repeats a source identity or cluster');
+    }
+    sourceByCluster.set(clusterId, {
+      sourceRootIdentitySha256: identity,
+      clusterId,
+      sourceRootReceiptSha256: receiptSha256
+    });
+    sourceByIdentity.set(identity, clusterId);
+  }
+  const calibrationClusters = split.calibrationClusters.slice().sort();
+  if (!same([...sourceByCluster.keys()].sort(), calibrationClusters)) {
+    invalid('R495 source-root registry does not equal the 12 calibration split clusters');
+  }
+  const sortedSourceRegistry = manifest.sourceRootRegistry.slice()
+    .sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+  if (!same(manifest.sourceRootRegistry, sortedSourceRegistry)) {
+    invalid('R495 source-root registry ordering is not canonical');
+  }
+
+  // Every active population/mode cell must contain exactly the same 12
+  // calibration source roots. The separate population receipt registry must
+  // be precisely the sorted flattening of those cell records.
+  const cellKeys = new Set();
+  const expectedPopulationRegistry = [];
+  for (const cell of manifest.cells) {
+    if (!isR557V4Record(cell)
+        || !POPULATIONS.includes(cell.populationId)
+        || !MATCH_MODES.includes(cell.matchMode)
+        || cell.cellKey !== cell.populationId + '::' + cell.matchMode
+        || cellKeys.has(cell.cellKey)
+        || !Array.isArray(cell.roots) || cell.roots.length !== 12) {
+      invalid('R495 calibration root manifest has a malformed or duplicate population cell');
+    }
+    sha(cell.populationContractSha256, 'R495 population contract digest');
+    cellKeys.add(cell.cellKey);
+    const cellClusters = new Set();
+    const cellIdentities = new Set();
+    for (const row of cell.roots) {
+      if (!isR557V4Record(row)) invalid('R495 calibration cell has a malformed root row');
+      const identity = sha(row.sourceRootIdentitySha256, 'R495 cell source-root identity');
+      const clusterId = sha(row.clusterId, 'R495 cell source-root cluster ID');
+      const initialStateSha256 = sha(row.initialStateSha256, 'R495 cell initial-state digest');
+      const sourceReceiptSha256 = sha(row.sourceRootReceiptSha256, 'R495 cell source-root receipt digest');
+      const populationReceiptSha256 = sha(row.populationRootReceiptSha256, 'R495 cell population-root receipt digest');
+      const source = sourceByCluster.get(clusterId);
+      if (!source || source.sourceRootIdentitySha256 !== identity
+          || source.sourceRootReceiptSha256 !== sourceReceiptSha256
+          || cellClusters.has(clusterId) || cellIdentities.has(identity)) {
+        invalid('R495 calibration cell roots do not match the complete source-root registry');
+      }
+      cellClusters.add(clusterId);
+      cellIdentities.add(identity);
+      expectedPopulationRegistry.push({
+        cellKey: cell.cellKey,
+        clusterId,
+        sourceRootIdentitySha256: identity,
+        populationRootReceiptSha256: populationReceiptSha256,
+        initialStateSha256
+      });
+    }
+    if (!same([...cellClusters].sort(), calibrationClusters)
+        || !same([...cellIdentities].sort(), [...sourceByIdentity.keys()].sort())) {
+      invalid('R495 calibration cell does not contain the same complete 12-root source set');
+    }
+  }
+
+  expectedPopulationRegistry.sort((a, b) =>
+    (a.cellKey + '::' + a.clusterId).localeCompare(b.cellKey + '::' + b.clusterId));
+  if (expectedPopulationRegistry.length !== manifest.populationRootCount
+      || manifest.populationRootReceiptRegistrySha256 !== digest(manifest.populationRootReceiptRegistry)
+      || !same(manifest.populationRootReceiptRegistry, expectedPopulationRegistry)) {
+    invalid('R495 population-root receipt registry is not the exact flattening of the per-cell roots');
+  }
+
+  const core = { ...manifest };
+  delete core.rootClusterManifestSha256;
+  if (sha(manifest.rootClusterManifestSha256, 'calibration root manifest digest') !== digest(core)) {
+    invalid('R495 calibration root manifest digest is invalid');
+  }
+  return manifest;
+}
+function validateR557V4CalibrationReceipt(receipt, selectionReceipt) {
+  verifyR557V4Receipt(receipt, R557_V4_CALIBRATION_RECEIPT_SCHEMA,
+    'R495 calibration', 'R557_CALIBRATION_RECEIPT_INVALID');
+  validateR557V4SelectionReceipt(selectionReceipt);
+  const rootManifest = validateR557V4CalibrationRootManifest(receipt.calibrationRootManifest);
+  const selectedGroupsByCell = new Map();
+  for (const selectionCell of selectionReceipt.cells) {
+    const selectedGroups = selectionCell.policyGroups.filter(group =>
+      group.disposition === 'SELECTED_DEVELOPMENT_CANDIDATE');
+    selectedGroupsByCell.set(selectionCell.cellKey, selectedGroups);
+  }
+  if (receipt.selectionReceiptSha256 !== selectionReceipt.receiptSha256) {
+    fail('R495 receipt must bind the exact upstream R494 selection receipt',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  if (receipt.trainingPartitionAccessed !== true
+      || receipt.modelSelectionPartitionConsumedUpstream !== true
+      || receipt.calibrationPartitionAccessed !== true
+      || receipt.finalTestPartitionAccessed !== false
+      || receipt.finalTestRootGenerationCount !== 0
+      || receipt.finalTestRootReadCount !== 0
+      || receipt.calibrationSeedCount !== 12
+      || receipt.calibrationSourceRootCount !== 12
+      || receipt.calibrationPopulationRootCount !== rootManifest.populationRootCount
+      || receipt.sourceRootReceiptRegistrySha256 !== rootManifest.sourceRootRegistrySha256
+      || receipt.populationRootReceiptRegistrySha256 !== rootManifest.populationRootReceiptRegistrySha256
+      || receipt.qualificationEligible !== false
+      || receipt.actionSelectionQualified !== false
+      || receipt.actionSubmissionEnabled !== false) {
+    fail('R495 receipt is incomplete, mismatched to its root manifest, or crosses the final-test partition boundary',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  for (const field of ['planSha256', 'selectionPlanSha256', 'trainingReceiptSha256',
+    'trainingLockSha256', 'trainingLockIdentitySha256', 'selectionReceiptSha256']) {
+    sha(receipt[field], 'R495 calibration.' + field);
+  }
+
+  // The outer receipt records all six population/mode cells, including cells
+  // that were explicitly NOT_RUN. Only cells carrying a calibration root
+  // manifest projection are root-bearing; their set must match the manifest
+  // exactly. This prevents a resealed manifest from dropping a completed cell
+  // (or manufacturing roots for a NOT_RUN cell).
+  const expectedReceiptCellKeys = new Set(POPULATIONS.flatMap(populationId =>
+    MATCH_MODES.map(matchMode => populationId + '::' + matchMode)));
+  if (!Array.isArray(receipt.cells) || receipt.cells.length !== expectedReceiptCellKeys.size) {
+    fail('R495 receipt must preserve all six population/mode cell dispositions',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  const receiptCellKeys = new Set();
+  const rootBearingReceiptCellKeys = new Set();
+  const manifestCellsByKey = new Map(rootManifest.cells.map(cell => [cell.cellKey, cell]));
+  const completedDisposition = 'CALIBRATION_COMPLETED_WITH_DEVELOPMENT_CANDIDATES';
+  const unqualifiedDisposition = 'NOT_QUALIFIED_OR_NOT_RUN';
+  const notRunDisposition = 'NOT_RUN_NO_SELECTED_DEVELOPMENT_CANDIDATE';
+
+  for (const cell of receipt.cells) {
+    if (!isR557V4Record(cell)
+        || !POPULATIONS.includes(cell.populationId)
+        || !MATCH_MODES.includes(cell.matchMode)
+        || cell.cellKey !== cell.populationId + '::' + cell.matchMode
+        || !expectedReceiptCellKeys.has(cell.cellKey)
+        || receiptCellKeys.has(cell.cellKey)
+        || !Array.isArray(cell.policyGroups)) {
+      fail('R495 receipt contains a malformed or duplicate population/mode cell',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    receiptCellKeys.add(cell.cellKey);
+    const manifestCell = manifestCellsByKey.get(cell.cellKey);
+    const hasManifestCell = cell.calibrationRootManifestCell != null;
+    const hasCompletedPolicyGroup = cell.policyGroups.some(group =>
+      isR557V4Record(group)
+        && group.disposition === 'CROSS_FITTED_CALIBRATION_COMPLETED_DEVELOPMENT_ONLY');
+
+    const selectedGroups = selectedGroupsByCell.get(cell.cellKey) || [];
+    if (cell.disposition === notRunDisposition) {
+      const hasRootClusters = cell.calibrationRootClusters != null
+        && (!Array.isArray(cell.calibrationRootClusters) || cell.calibrationRootClusters.length !== 0);
+      if (selectedGroups.length !== 0
+          || cell.calibrationRootCount !== 0 || hasManifestCell || hasRootClusters
+          || manifestCell || hasCompletedPolicyGroup) {
+        fail('R495 NOT_RUN cell must not claim or hide generated calibration roots',
+          'R557_CALIBRATION_RECEIPT_INVALID');
+      }
+      continue;
+    }
+
+    if (cell.disposition !== completedDisposition && cell.disposition !== unqualifiedDisposition) {
+      fail('R495 receipt cell has an unsupported calibration disposition',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    const calibrationGroupsByKey = new Map();
+    if (!Array.isArray(cell.policyGroups)) {
+      fail('R495 root-bearing cell must preserve its selected policy groups',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    for (const group of cell.policyGroups) {
+      if (!isR557V4Record(group)
+          || typeof group.policyKey !== 'string' || !group.policyKey.trim()
+          || calibrationGroupsByKey.has(group.policyKey)) {
+        fail('R495 root-bearing cell contains a malformed or duplicate calibration policy group',
+          'R557_CALIBRATION_RECEIPT_INVALID');
+      }
+      calibrationGroupsByKey.set(group.policyKey, group);
+    }
+    const selectedPolicyKeys = selectedGroups.map(group => group.policyKey).sort();
+    if (!selectedGroups.length
+        || !same([...calibrationGroupsByKey.keys()].sort(), selectedPolicyKeys)
+        || selectedGroups.some(group => {
+          const calibrated = calibrationGroupsByKey.get(group.policyKey);
+          return !calibrated || !same(calibrated.policyIdentity, group.policyIdentity);
+        })) {
+      fail('R495 root-bearing policy groups must exactly match the upstream R494 selected development groups',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    if (!manifestCell || !hasManifestCell || cell.calibrationRootCount !== 12
+        || !Array.isArray(cell.calibrationRootClusters) || cell.calibrationRootClusters.length !== 12
+        || !same(cell.calibrationRootManifestCell, manifestCell)
+        || !same(cell.calibrationRootClusters, manifestCell.roots.map(row => row.clusterId).slice().sort())
+        || cell.policyGroups.length === 0
+        || (cell.disposition === completedDisposition && !hasCompletedPolicyGroup)
+        || (cell.disposition === unqualifiedDisposition && hasCompletedPolicyGroup)) {
+      fail('R495 receipt root-bearing cell does not match its exact manifest cell and 12-root disposition',
+        'R557_CALIBRATION_RECEIPT_INVALID');
+    }
+    rootBearingReceiptCellKeys.add(cell.cellKey);
+  }
+
+  if (!same([...receiptCellKeys].sort(), [...expectedReceiptCellKeys].sort())
+      || !same([...rootBearingReceiptCellKeys].sort(), [...manifestCellsByKey.keys()].sort())) {
+    fail('R495 receipt and calibration root manifest do not contain the same complete active cell set',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  return receipt;
+}
+function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, selectionReceipt) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version !== ROOT_GENERATOR_VERSION_V4) {
+    fail('the calibration-only inventory API is reserved for the R557.4 split protocol',
+      'R557_CALIBRATION_SEED_INVENTORY_VERSION_MISMATCH');
+  }
+  validateR557V4SelectionReceipt(selectionReceipt);
+  const pinned = getPinnedSeedManifestState(version).manifest;
+  const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
+  if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
+    fail('R557.4 pinned seed source has an unexpected total cardinality', 'R557_SEED_MANIFEST_INVALID');
+  }
+  const training = validateV4SeedRows(pinned.seeds.slice(0, allocation.training),
+    'training', 'R557.4 upstream training inventory', allocation.training);
+  const selectionStart = allocation.training;
+  const selection = validateV4SeedRows(pinned.seeds.slice(selectionStart,
+    selectionStart + allocation.model_selection), 'model_selection',
+    'R557.4 upstream model-selection inventory', allocation.model_selection);
+  const calibrationStart = selectionStart + allocation.model_selection;
+  const seeds = validateV4SeedRows(pinned.seeds.slice(calibrationStart,
+    calibrationStart + allocation.calibration), 'calibration',
+    'R557.4 calibration-only seed inventory', allocation.calibration)
+    .slice().sort((a, b) => a.seedId.localeCompare(b.seedId));
+  const priorIds = new Set([...training, ...selection].map(row => row.seedId));
+  const priorSeeds = new Set([...training, ...selection].map(row => row.seed));
+  if (seeds.some(row => priorIds.has(row.seedId) || priorSeeds.has(row.seed))) {
+    fail('R557.4 calibration inventory overlaps a completed upstream partition', 'R557_SEED_PARTITION_OVERLAP');
+  }
+  return issueV4SeedInventory('calibration', R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA, {
+    expectedCount: allocation.calibration,
+    fields: {
+      rootGeneratorId: pinned.rootGeneratorId,
+      rootGeneratorVersion: pinned.rootGeneratorVersion,
+      simulatorVersion: pinned.simulatorVersion,
+      seedProtocol: pinned.seedProtocol,
+      splitProtocol: pinned.splitProtocol,
+      seedManifestSha256: getSeedManifestSha256(version),
+      selectionReceiptSha256: selectionReceipt.receiptSha256,
+      selectionPlanSha256: selectionReceipt.planSha256,
+      trainingReceiptSha256: selectionReceipt.trainingReceiptSha256
+    }
+  }, seeds);
+}
+function getFinalTestSeedInventory(
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V4, calibrationReceipt, selectionReceipt
+) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version !== ROOT_GENERATOR_VERSION_V4) {
+    fail('the final-test-only inventory API is reserved for the R557.4 split protocol',
+      'R557_FINAL_TEST_SEED_INVENTORY_VERSION_MISMATCH');
+  }
+  if (!isR557V4Record(calibrationReceipt) || !isR557V4Record(selectionReceipt)) {
+    fail('completed R557.4 calibration and selection receipts are required before final-test inventory access',
+      'R557_CALIBRATION_RECEIPT_REQUIRED');
+  }
+  validateR557V4CalibrationReceipt(calibrationReceipt, selectionReceipt);
+  validateR557V4SelectionReceipt(selectionReceipt);
+  if (calibrationReceipt.selectionReceiptSha256 !== selectionReceipt.receiptSha256
+      || calibrationReceipt.selectionPlanSha256 !== selectionReceipt.planSha256
+      || calibrationReceipt.trainingReceiptSha256 !== selectionReceipt.trainingReceiptSha256
+      || calibrationReceipt.trainingLockSha256 !== selectionReceipt.trainingLockSha256
+      || calibrationReceipt.trainingLockIdentitySha256 !== selectionReceipt.trainingLockIdentitySha256) {
+    fail('R495 receipt does not bind the exact completed R494 selection receipt',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  const selectionSplit = selectionReceipt.rootClusterManifest.splitManifest;
+  const calibrationManifest = calibrationReceipt.calibrationRootManifest;
+  const calibrationSelectionClusters = calibrationManifest.splitManifest.modelSelectionClusters
+    .slice().sort().join('|');
+  if (calibrationManifest.selectionRootManifestSha256 !== selectionReceipt.rootClusterManifest.sha256
+      || calibrationSelectionClusters !== selectionSplit.modelSelectionClusters.slice().sort().join('|')) {
+    fail('R495 calibration roots do not bind the exact consumed R494 selection manifest',
+      'R557_CALIBRATION_RECEIPT_INVALID');
+  }
+  const pinned = getPinnedSeedManifestState(version).manifest;
+  const allocation = ROOT_GENERATOR_CONFIG_V4.splitAllocation;
+  if (!Array.isArray(pinned.seeds) || pinned.seeds.length !== 56) {
+    fail('R557.4 pinned seed source has an unexpected total cardinality', 'R557_SEED_MANIFEST_INVALID');
+  }
+  const training = validateV4SeedRows(pinned.seeds.slice(0, allocation.training),
+    'training', 'R557.4 final-test upstream training inventory', allocation.training);
+  const selectionStart = allocation.training;
+  const selection = validateV4SeedRows(pinned.seeds.slice(selectionStart,
+    selectionStart + allocation.model_selection), 'model_selection',
+    'R557.4 final-test upstream selection inventory', allocation.model_selection);
+  const calibrationStart = selectionStart + allocation.model_selection;
+  const calibration = validateV4SeedRows(pinned.seeds.slice(calibrationStart,
+    calibrationStart + allocation.calibration), 'calibration',
+    'R557.4 final-test upstream calibration inventory', allocation.calibration);
+  const finalStart = calibrationStart + allocation.calibration;
+  const seeds = validateV4SeedRows(pinned.seeds.slice(finalStart,
+    finalStart + allocation.final_test), 'final_test',
+    'R557.4 final-test-only seed inventory', allocation.final_test);
+  const priorIds = new Set([...training, ...selection, ...calibration].map(row => row.seedId));
+  const priorSeeds = new Set([...training, ...selection, ...calibration].map(row => row.seed));
+  if (seeds.some(row => priorIds.has(row.seedId) || priorSeeds.has(row.seed))) {
+    fail('R557.4 final-test inventory overlaps a consumed upstream partition', 'R557_SEED_PARTITION_OVERLAP');
+  }
+  return issueV4SeedInventory('final_test', R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA, {
+    expectedCount: allocation.final_test,
+    fields: {
+      rootGeneratorId: pinned.rootGeneratorId,
+      rootGeneratorVersion: pinned.rootGeneratorVersion,
+      simulatorVersion: pinned.simulatorVersion,
+      seedProtocol: pinned.seedProtocol,
+      splitProtocol: pinned.splitProtocol,
+      seedManifestSha256: getSeedManifestSha256(version),
+      calibrationReceiptSha256: calibrationReceipt.receiptSha256,
+      calibrationPlanSha256: calibrationReceipt.planSha256,
+      selectionReceiptSha256: calibrationReceipt.selectionReceiptSha256,
+      trainingReceiptSha256: calibrationReceipt.trainingReceiptSha256
+    }
+  }, seeds);
+}
+
+function seedEntryForId(seedId, rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1, seedInventory) {
+  const id = nonempty(seedId, 'seedId');
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version === ROOT_GENERATOR_VERSION_V4) {
+    const capability = seedInventory && V4_SEED_INVENTORY_CAPABILITIES.get(seedInventory);
+    if (!capability) {
+      fail('raw R557.4 seed IDs cannot be resolved without a scoped inventory capability',
+        'R557_V4_SEED_GENERATION_CAPABILITY_REQUIRED');
+    }
+    return requireV4SeedInventory(seedInventory, id, capability.scope);
+  }
+  const row = getSeedManifest(version).seeds.find(item => item.seedId === id);
+  if (!row) fail('R557 seedId is not in the pinned manifest: ' + id, 'R557_SEED_NOT_IN_MANIFEST');
   return row;
 }
 function makeBaseRootState(seedEntry, rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1) {
@@ -449,10 +1032,16 @@ function makeBaseRootState(seedEntry, rootGeneratorVersion = ROOT_GENERATOR_VERS
   }
   return roster;
 }
-function generateSourceRoot(seedId,{rootGeneratorVersion=ROOT_GENERATOR_VERSION_V1}={}) {
-  const version=resolveRootGeneratorVersion(rootGeneratorVersion),config=getRootGeneratorConfig(version);
-  const schemas=getReceiptSchemas(version),manifestState=getPinnedSeedManifestState(version);
-  const seedEntry=seedEntryForId(seedId,version),initialState=makeBaseRootState(seedEntry,version);
+function generateSourceRoot(seedId, {
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1,
+  seedInventory
+} = {}) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  const config = getRootGeneratorConfig(version);
+  const schemas = getReceiptSchemas(version);
+  const manifestState = getPinnedSeedManifestState(version);
+  const seedEntry = seedEntryForId(seedId, version, seedInventory);
+  const initialState = makeBaseRootState(seedEntry, version);
   const initialStateSha256=digest(initialState),initialActorSide=seedEntry.seed%2===0?'ally':'enemy';
   const initialActorId=initialActorSide+'-1';
   const initiativeOrder=initialActorSide==='ally'
@@ -506,10 +1095,17 @@ function controllerAtSlot(contract,side,position) {
   if (position<=counts.engine+counts.gameAi+counts.player) return 'player';
   fail('R557 controller projection has an uncovered slot','R557_POPULATION_PROJECTION_INVALID');
 }
-function generatePopulationRoot({seedId,populationContract,rootGeneratorVersion=ROOT_GENERATOR_VERSION_V1}={}) {
-  const version=resolveRootGeneratorVersion(rootGeneratorVersion),config=getRootGeneratorConfig(version);
-  const schemas=getReceiptSchemas(version),manifestState=getPinnedSeedManifestState(version);
-  const root=generateSourceRoot(seedId,{rootGeneratorVersion:version});
+function generatePopulationRoot({
+  seedId,
+  populationContract,
+  rootGeneratorVersion = ROOT_GENERATOR_VERSION_V1,
+  seedInventory
+} = {}) {
+  const version = resolveRootGeneratorVersion(rootGeneratorVersion);
+  const config = getRootGeneratorConfig(version);
+  const schemas = getReceiptSchemas(version);
+  const manifestState = getPinnedSeedManifestState(version);
+  const root = generateSourceRoot(seedId, { rootGeneratorVersion: version, seedInventory });
   const validated=validatePopulationContract(populationContract),contract=validated.contract;
   const teamSize=contract.matchMode==='1v1'?1:5,idMap=new Map(),initialState=[];
   for(const side of ['ally','enemy']) for(let position=1;position<=teamSize;position++){
@@ -552,6 +1148,7 @@ function generatePopulationRoot({seedId,populationContract,rootGeneratorVersion=
     rootProvenanceStatus:'source_generated_r557',qualificationEligible:false
   };
   getCounterfactual().validateScenario(scenario,0);
+  if (version === ROOT_GENERATOR_VERSION_V4) attachV4ScenarioInventory(scenario, seedInventory);
   return freeze(scenario);
 }
 function validateScenarioBranch(scenario,expected) {
@@ -584,17 +1181,36 @@ function validateScenarioBranch(scenario,expected) {
     branchCount:branch.branchCount,branchId:branch.branchId,rootSeed:branch.rootSeed,protocol:branch.protocol});
 }
 
-function verifyPopulationScenario(scenario,{initialState=scenario?.initialState}={}) {
+function verifyPopulationScenario(scenario, { initialState = scenario?.initialState, seedInventory } = {}) {
   if(!scenario||typeof scenario!=='object'||!scenario.sourceRootReceipt||!scenario.populationRootReceipt||!scenario.populationContract)
     fail('R557 scenario must carry source-root and population-root receipts','R557_ROOT_RECEIPT_MISSING');
-  const version=resolveRootGeneratorVersion(scenario.rootGeneratorVersion||scenario.sourceRootReceipt.identity?.rootGeneratorVersion||ROOT_GENERATOR_VERSION_V1);
-  const manifestState=getPinnedSeedManifestState(version),config=getRootGeneratorConfig(version),configSha256=getRootGeneratorConfigSha256(version);
-  const root=generateSourceRoot(scenario.sourceRootReceipt.identity?.seedId,{rootGeneratorVersion:version});
+  const version = resolveRootGeneratorVersion(
+    scenario.rootGeneratorVersion || scenario.sourceRootReceipt.identity?.rootGeneratorVersion || ROOT_GENERATOR_VERSION_V1
+  );
+  const inventory = version === ROOT_GENERATOR_VERSION_V4
+    ? v4ScenarioInventory(scenario, seedInventory) : undefined;
+  const manifestState = getPinnedSeedManifestState(version);
+  const config = getRootGeneratorConfig(version);
+  const configSha256 = getRootGeneratorConfigSha256(version);
+  if (version === ROOT_GENERATOR_VERSION_V4
+      && scenario.splitPartition !== inventory.splitPartitionScope) {
+    fail('R557.4 scenario split does not match its generation capability',
+      'R557_V4_SEED_GENERATION_CAPABILITY_REQUIRED');
+  }
+  const root = generateSourceRoot(scenario.sourceRootReceipt.identity?.seedId, {
+    rootGeneratorVersion: version, seedInventory: inventory
+  });
   if(!same(scenario.sourceRootReceipt,root.sourceRootReceipt)||scenario.sourceRootIdentitySha256!==root.sourceRootIdentitySha256
       ||scenario.sourceRootReceiptSha256!==root.sourceRootReceipt.sha256||scenario.initialStateCluster!==root.clusterId)
     fail('R557 source receipt cannot be reproduced from the pinned seed generator','R557_SOURCE_ROOT_RECEIPT_MISMATCH');
-  const expected=generatePopulationRoot({seedId:root.seedEntry.seedId,
-    populationContract:{contract:scenario.populationContract,sha256:scenario.populationContractSha256},rootGeneratorVersion:version});
+  const expected = generatePopulationRoot({
+    seedId: root.seedEntry.seedId,
+    populationContract: {
+      contract: scenario.populationContract, sha256: scenario.populationContractSha256
+    },
+    rootGeneratorVersion: version,
+    seedInventory: inventory
+  });
   const branchIdentity=validateScenarioBranch(scenario,expected);
   if(!same(initialState,expected.initialState)||!same(scenario.populationRootReceipt,expected.populationRootReceipt)
       ||scenario.populationRootReceiptSha256!==expected.populationRootReceiptSha256||scenario.sourceMatchId!==expected.sourceMatchId
@@ -626,8 +1242,10 @@ function createDeterministicNoLuckBranchesR557(scenario,branchCount=2) {
     fail('R557 branch generation requires the canonical unbranched population root scenario',
       'R557_SCENARIO_BRANCH_SOURCE_INVALID');
   }
-  const sourceBinding=verifyPopulationScenario(scenario);
-  const rootSeed=scenario.rootGenerationSeed;
+  const inventory = scenario?.rootGeneratorVersion === ROOT_GENERATOR_VERSION_V4
+    ? v4ScenarioInventory(scenario) : undefined;
+  const sourceBinding = verifyPopulationScenario(scenario, { seedInventory: inventory });
+  const rootSeed = scenario.rootGenerationSeed;
   // branchCount records requested group cardinality, not evidence by itself.
   // R273 validates the exact count/index set when the supplied group is consumed;
   // standalone root-receipt verification cannot establish sibling completeness.
@@ -644,7 +1262,8 @@ function createDeterministicNoLuckBranchesR557(scenario,branchCount=2) {
       schema:SCENARIO_BRANCH_SCHEMA,protocol:SCENARIO_BRANCH_PROTOCOL,
       sourceScenarioId:scenario.scenarioId,rootSeed,branchIndex,branchCount,branchId
     };
-    const verified=verifyPopulationScenario(branch);
+    if (inventory) attachV4ScenarioInventory(branch, inventory);
+    const verified = verifyPopulationScenario(branch, { seedInventory: inventory });
     for (const key of ['sourceRootIdentitySha256','sourceRootReceiptSha256','populationRootReceiptSha256',
       'clusterId','initialStateSha256','seedManifestSha256','rootGeneratorId','rootGeneratorVersion',
       'rootGeneratorConfigSha256','simulatorVersion','populationId','matchMode','populationContractSha256',
@@ -673,7 +1292,12 @@ function getWprRootReceiptBindings(scenario,initialState=scenario?.initialState)
   return freeze(receiptBindings);
 }
 function buildRootClusterManifest({populationContracts,rootGeneratorVersion=ROOT_GENERATOR_VERSION_V1}={}) {
-  const version=resolveRootGeneratorVersion(rootGeneratorVersion),config=getRootGeneratorConfig(version);
+  const version=resolveRootGeneratorVersion(rootGeneratorVersion);
+  if (version === ROOT_GENERATOR_VERSION_V4) {
+    fail('the aggregate all-partition root builder is disabled for R557.4; use a scoped inventory and partition runner',
+      'R557_V4_AGGREGATE_ROOT_BUILDER_DISABLED');
+  }
+  const config=getRootGeneratorConfig(version);
   const configSha256=getRootGeneratorConfigSha256(version),schemas=getReceiptSchemas(version),manifestState=getPinnedSeedManifestState(version);
   if(!Array.isArray(populationContracts)||populationContracts.length!==POPULATIONS.length*MATCH_MODES.length)
     fail('R557 root generation requires all six validated R419 population/mode contracts','R557_POPULATION_MATRIX_INCOMPLETE');
@@ -781,6 +1405,8 @@ module.exports=Object.freeze({
   getRootGeneratorConfig,getRootGeneratorConfigSha256,getReceiptSchemas,
   getSeedManifest,getSeedManifestSha256,
   getTrainingSeedInventory,getModelSelectionSeedInventory,
+  getCalibrationSeedInventory,getFinalTestSeedInventory,
+  R557_V4_CALIBRATION_SEED_INVENTORY_SCHEMA,R557_V4_FINAL_TEST_SEED_INVENTORY_SCHEMA,
   validatePinnedSeedManifest,generateSourceRoot,generatePopulationRoot,verifyPopulationScenario,getWprRootReceiptBindings,
   createDeterministicNoLuckBranchesR557,
   buildRootClusterManifest,createWprCellRunReceipt,validateWprCellRunReceipt

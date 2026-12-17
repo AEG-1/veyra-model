@@ -30,7 +30,10 @@ assert.equal(trainingSeedRows.length, 20);
 
 const generatedSourceRoots = new Map(trainingSeedRows.map(row => [
   row.seedId,
-  rootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: 'r557.4' })
+  rootSource.generateSourceRoot(row.seedId, {
+    rootGeneratorVersion: 'r557.4',
+    seedInventory: trainingSeedInventory
+  })
 ]));
 const trainingRootScenariosByCell = new Map();
 const trainingManifestCells = lock.cells.map(lockCell => {
@@ -40,7 +43,8 @@ const trainingManifestCells = lock.cells.map(lockCell => {
       contract: lockCell.populationContract,
       sha256: lockCell.populationContractSha256
     },
-    rootGeneratorVersion: 'r557.4'
+    rootGeneratorVersion: 'r557.4',
+    seedInventory: trainingSeedInventory
   }));
   trainingRootScenariosByCell.set(lockCell.cellKey, scenarios);
   return {

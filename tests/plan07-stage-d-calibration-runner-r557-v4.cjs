@@ -13,10 +13,13 @@ assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.calibrationRunnerSha256));
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.implementationSha256));
 assert.ok(/^[a-f0-9]{64}$/.test(evaluatorIdentity.identitySha256));
 assert.ok(evaluatorIdentity.dependencyFiles.length >= 15);
-const manifest = Stack.RootSource.getSeedManifest('r557.4');
-const partition = name => manifest.seeds.filter(row => row.splitPartition === name);
-const trainingSeeds = partition('training');
-const selectionSeeds = partition('model_selection');
+const RootSource = require('../training/pipeline/engine_simulator_root_source.js');
+const trainingSeedInventory = RootSource.getTrainingSeedInventory('r557.4');
+const trainingSeeds = trainingSeedInventory.seeds;
+assert.equal(Object.hasOwn(Stack.RootSource, 'getSeedManifest'), false,
+  'the calibration runner must not retain full-manifest read capability');
+assert.equal(Object.hasOwn(Stack.RootSource, 'getFinalTestSeedInventory'), false,
+  'the calibration runner must not retain final-test inventory capability');
 
 assert.equal(Runner.PLAN_SCHEMA, 'veyra.plan07.stage_d.calibration_plan.r495_v4.v1');
 assert.equal(Runner.ATTEMPT_SCHEMA, 'veyra.plan07.stage_d.calibration_attempt.r495_v4.v1');
@@ -36,7 +39,7 @@ function sealRootManifest(splitPartitionScope, splitValues) {
     finalTestClusters: splitValues.finalTestClusters
   };
   const splitManifest = { ...splitCore, sha256: Stack.Learning.digest(splitCore) };
-  const manifestCore = { splitPartitionScope, splitManifest };
+  const manifestCore = { source: { splitPartitionScope }, splitPartitionScope, splitManifest };
   return { ...manifestCore, sha256: Stack.Learning.digest(manifestCore) };
 }
 const trainingSplit = {
@@ -46,6 +49,7 @@ const trainingSplit = {
   finalTestClusters: []
 };
 const training = {
+  receiptSha256: '2'.repeat(64),
   source: {
     rootClusterManifest: sealRootManifest('training', trainingSplit)
   }
@@ -56,13 +60,97 @@ const splitSelection = {
   calibrationClusters: [],
   finalTestClusters: []
 };
-const selectionReceipt = {
+const lock = {
+  lockSha256: '3'.repeat(64),
+  identitySha256: '4'.repeat(64),
+  r557: {
+    rootGeneratorVersion: 'r557.4',
+    seedManifestSha256: RootSource.getSeedManifestSha256('r557.4'),
+    trainingSeedIds: trainingSeeds.map(row => row.seedId)
+  }
+};
+const gateDispositions = Array.from({ length: 12 }, (_, index) => ({
+  policyKey: 'fixture-policy-' + index,
+  policyRole: 'fixture-policy',
+  disposition: index === 0 ? 'READY_FOR_MODEL_SELECTION' : 'NOT_QUALIFIED'
+}));
+const preselectionGateCore = {
+  schema: 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1',
+  status: 'passed_with_explicit_policy_dispositions',
+  protocolVersion: 'r557.4',
+  rootGeneratorId: RootSource.getRootGeneratorConfig('r557.4').rootGeneratorId,
+  rootGeneratorVersion: 'r557.4',
+  seedManifestSha256: RootSource.getSeedManifestSha256('r557.4'),
+  trainingRootCount: 20,
+  minimumIndependentSourceClustersPerPolicy: 12,
+  cellCount: 6,
+  policyDispositionCount: 12,
+  readyPolicyCount: 1,
+  notQualifiedPolicyCount: 11,
+  notRunPolicyCount: 0,
+  selectionPartitionRead: false,
+  selectionRootsGenerated: false,
+  attemptReserved: false,
+  calibrationPartitionRead: false,
+  finalTestPartitionRead: false,
+  modelQualification: 'not_qualified',
+  cells: Array.from({ length: 6 }, (_, index) => ({
+    cellKey: 'fixture-cell-' + index,
+    policyDispositions: gateDispositions.slice(index * 2, index * 2 + 2)
+  }))
+};
+const preselectionGate = Object.assign({}, preselectionGateCore, {
+  gateSha256: Stack.Learning.digest(preselectionGateCore)
+});
+const selectionInventory = RootSource.getModelSelectionSeedInventory('r557.4', preselectionGate);
+const selectionSeeds = selectionInventory.seeds;
+const selectionReceiptCore = {
+  schema: 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1',
+  planSha256: '1'.repeat(64),
+  trainingReceiptSha256: training.receiptSha256,
+  trainingLockSha256: lock.lockSha256,
+  trainingLockIdentitySha256: lock.identitySha256,
   modelSelectionSeedCount: 12,
   modelSelectionPartitionAccessed: true,
   calibrationPartitionAccessed: false,
   finalTestPartitionAccessed: false,
+  qualificationEligible: false,
+  actionSelectionQualified: false,
+  actionSubmissionEnabled: false,
+  cells: [
+    ['engine_vs_defense_ai', '1v1'],
+    ['engine_vs_defense_ai', '5v5'],
+    ['engine_plus_game_ai_teammates_vs_defense_ai', '1v1'],
+    ['engine_plus_game_ai_teammates_vs_defense_ai', '5v5'],
+    ['engine_vs_engine', '1v1'],
+    ['engine_vs_engine', '5v5']
+  ].map(([populationId, matchMode], index) => {
+    const id = 'fixture-policy-' + index;
+    return {
+      cellKey: populationId + '::' + matchMode,
+      populationId,
+      matchMode,
+      disposition: 'SELECTION_COMPLETED_WITH_DEVELOPMENT_CANDIDATES',
+      policyGroups: [{
+        policyKey: id,
+        policyIdentity: {
+          id, version: 'fixture-v1',
+          configSha256: Stack.Learning.digest({ fixturePolicy: index })
+        },
+        disposition: 'SELECTED_DEVELOPMENT_CANDIDATE',
+        selectedCandidate: {
+          candidateId: 'fixture-candidate-' + index,
+          candidateSha256: Stack.Learning.digest({ fixtureCandidate: index }),
+          modelSha256: Stack.Learning.digest({ fixtureModel: index })
+        }
+      }]
+    };
+  }),
   rootClusterManifest: sealRootManifest('model_selection', splitSelection)
 };
+const selectionReceipt = Object.assign({}, selectionReceiptCore, {
+  receiptSha256: Stack.Learning.digest(selectionReceiptCore)
+});
 const upstream = Runner.validateUpstreamRootClusterPartitions(training, selectionReceipt, Stack);
 assert.equal(upstream.trainingClusters.length, 20);
 assert.equal(upstream.selectionClusters.length, 12);
@@ -137,27 +225,311 @@ assert.throws(() => Runner.validateRegisteredFeatureProvider(Stack, null),
   error => error.code === 'R495_V4_PROVIDER_IDENTITY_MISSING');
 assert.equal(generationCalls, 0,
   'provider identity preflight must not create calibration roots');
-const lock = {
-  r557: {
-    rootGeneratorVersion: 'r557.4',
-    seedManifestSha256: Stack.RootSource.getSeedManifestSha256('r557.4'),
-    trainingSeedIds: trainingSeeds.map(row => row.seedId)
-  }
-};
 const selectionPlan = {
+  planSha256: selectionReceipt.planSha256,
+  preselectionGate,
   modelSelectionSeeds: selectionSeeds.map(row => ({ seedId: row.seedId, seed: row.seed }))
 };
+const calibrationInventory = RootSource.getCalibrationSeedInventory('r557.4', selectionReceipt);
 const calibrationSeeds = Runner.validateCalibrationSeedInventory(
-  manifest, lock, training, selectionPlan, selectionReceipt, guardedStack
+  calibrationInventory, lock, training, selectionPlan, selectionReceipt, guardedStack
 );
 assert.equal(calibrationSeeds.length, 12);
 assert.ok(calibrationSeeds.every(row => row.splitPartition === 'calibration'));
 assert.deepEqual(calibrationSeeds.map(row => row.seedId),
-  partition('calibration').map(row => row.seedId).sort());
+  calibrationInventory.seeds.map(row => row.seedId).sort());
+assert.equal(calibrationInventory.splitPartitionScope, 'calibration');
+assert.equal(calibrationInventory.seeds.length, 12);
+assert.ok(calibrationInventory.seeds.every(row => row.splitPartition === 'calibration'));
+assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', {
+  ...selectionReceipt, receiptSha256: 'f'.repeat(64)
+}), error => error.code === 'R557_SELECTION_RECEIPT_INVALID');
+assert.throws(() => RootSource.getCalibrationSeedInventory('r557.4', {
+  ...selectionReceipt,
+  calibrationPartitionAccessed: true,
+  receiptSha256: Stack.Learning.digest((({ receiptSha256, ...core }) => core)(selectionReceipt))
+}), error => error.code === 'R557_SELECTION_RECEIPT_INVALID');
+assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', selectionReceipt, selectionReceipt),
+  error => error.code === 'R557_CALIBRATION_RECEIPT_INVALID');
+assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', null, selectionReceipt),
+  error => error.code === 'R557_CALIBRATION_RECEIPT_REQUIRED');
 assert.equal(generationCalls, 0, 'pre-read validation cannot invoke either root generator');
 
-assert.throws(() => Runner.validateCalibrationSeedInventory(manifest, lock, training,
-  { modelSelectionSeeds: selectionPlan.modelSelectionSeeds.slice(1) }, selectionReceipt, guardedStack),
+// Construct only synthetic, sealed manifest metadata. No calibration or
+// final-test source/population roots are generated or read by this fixture.
+const fixtureCalibrationClusters = Array.from({ length: 12 }, (_, index) =>
+  Stack.Learning.digest({ fixture: 'calibration-cluster', index }));
+const fixtureSourceRootRegistry = fixtureCalibrationClusters.map((clusterId, index) => ({
+  sourceRootIdentitySha256: Stack.Learning.digest({ fixture: 'source-identity', index }),
+  clusterId,
+  sourceRootReceiptSha256: Stack.Learning.digest({ fixture: 'source-receipt', index })
+})).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
+const fixtureCellSpecs = [
+  ['engine_vs_defense_ai', '1v1'],
+  ['engine_vs_defense_ai', '5v5'],
+  ['engine_plus_game_ai_teammates_vs_defense_ai', '1v1'],
+  ['engine_plus_game_ai_teammates_vs_defense_ai', '5v5'],
+  ['engine_vs_engine', '1v1'],
+  ['engine_vs_engine', '5v5']
+];
+const fixtureCells = fixtureCellSpecs.map(([populationId, matchMode]) => {
+  const cellKey = populationId + '::' + matchMode;
+  const roots = fixtureSourceRootRegistry.map((source, index) => ({
+    clusterId: source.clusterId,
+    sourceRootIdentitySha256: source.sourceRootIdentitySha256,
+    initialStateSha256: Stack.Learning.digest({ fixture: 'initial-state', cellKey, index }),
+    sourceRootReceiptSha256: source.sourceRootReceiptSha256,
+    populationRootReceiptSha256: Stack.Learning.digest({ fixture: 'population-receipt', cellKey, index })
+  })).sort((a, b) => a.clusterId.localeCompare(b.clusterId));
+  return {
+    cellKey,
+    populationId,
+    matchMode,
+    populationContractSha256: Stack.Learning.digest({ fixture: 'population-contract', populationId, matchMode }),
+    roots
+  };
+}).sort((a, b) => a.cellKey.localeCompare(b.cellKey));
+function flattenFixturePopulationRegistry(cells) {
+  return cells.flatMap(cell => cell.roots.map(row => ({
+    cellKey: cell.cellKey,
+    clusterId: row.clusterId,
+    sourceRootIdentitySha256: row.sourceRootIdentitySha256,
+    populationRootReceiptSha256: row.populationRootReceiptSha256,
+    initialStateSha256: row.initialStateSha256
+  }))).sort((a, b) =>
+    (a.cellKey + '::' + a.clusterId).localeCompare(b.cellKey + '::' + b.clusterId));
+}
+const fixtureSplitCore = {
+  trainingClusters,
+  modelSelectionClusters: selectionClusters,
+  calibrationClusters: fixtureCalibrationClusters.slice().sort(),
+  finalTestClusters: []
+};
+const fixtureCalibrationRootCore = {
+  schema: 'veyra.plan07.stage_d.calibration_root_manifest.r495_v4.v1',
+  rootGeneratorVersion: 'r557.4',
+  rootGeneratorConfigSha256: RootSource.getRootGeneratorConfigSha256('r557.4'),
+  seedManifestSha256: RootSource.getSeedManifestSha256('r557.4'),
+  sourceRootCount: 12,
+  populationRootCount: fixtureCells.length * 12,
+  generatedPartitions: ['calibration'],
+  trainingRootManifestSha256: training.source.rootClusterManifest.sha256,
+  selectionRootManifestSha256: selectionReceipt.rootClusterManifest.sha256,
+  sourceRootRegistry: fixtureSourceRootRegistry,
+  sourceRootRegistrySha256: Stack.Learning.digest(fixtureSourceRootRegistry),
+  populationRootReceiptRegistry: flattenFixturePopulationRegistry(fixtureCells),
+  populationRootReceiptRegistrySha256: Stack.Learning.digest(flattenFixturePopulationRegistry(fixtureCells)),
+  splitManifest: {
+    ...fixtureSplitCore,
+    sha256: Stack.Learning.digest(fixtureSplitCore)
+  },
+  cells: fixtureCells,
+  finalTest: {
+    expectedSeedCount: 12,
+    generatedSourceRootCount: 0,
+    generatedPopulationRootCount: 0,
+    accessed: false
+  }
+};
+function resealFixtureRootManifest(manifest) {
+  const { rootClusterManifestSha256, ...core } = manifest;
+  return { ...core, rootClusterManifestSha256: Stack.Learning.digest(core) };
+}
+const fixtureCalibrationRootManifest = resealFixtureRootManifest(fixtureCalibrationRootCore);
+const fixtureReceiptCells = fixtureCells.map(cell => ({
+  cellKey: cell.cellKey,
+  populationId: cell.populationId,
+  matchMode: cell.matchMode,
+  disposition: 'NOT_QUALIFIED_OR_NOT_RUN',
+  calibrationRootCount: 12,
+  calibrationRootClusters: cell.roots.map(row => row.clusterId).slice().sort(),
+  calibrationRootManifestCell: cell,
+  policyGroups: [{
+    policyKey: 'fixture-policy-' + fixtureCellSpecs.findIndex(([populationId, matchMode]) =>
+      populationId === cell.populationId && matchMode === cell.matchMode),
+    policyIdentity: {
+      id: 'fixture-policy-' + fixtureCellSpecs.findIndex(([populationId, matchMode]) =>
+        populationId === cell.populationId && matchMode === cell.matchMode),
+      version: 'fixture-v1',
+      configSha256: Stack.Learning.digest({ fixturePolicy: fixtureCellSpecs.findIndex(([populationId, matchMode]) =>
+        populationId === cell.populationId && matchMode === cell.matchMode) })
+    },
+    disposition: 'NOT_QUALIFIED_INCOMPLETE_CALIBRATION_TOURNAMENT'
+  }]
+}));
+const fixtureCalibrationReceiptCore = {
+  schema: 'veyra.plan07.stage_d.calibration_receipt.r495_v4.v1',
+  planSha256: '5'.repeat(64),
+  selectionPlanSha256: selectionReceipt.planSha256,
+  selectionReceiptSha256: selectionReceipt.receiptSha256,
+  trainingReceiptSha256: training.receiptSha256,
+  trainingLockSha256: lock.lockSha256,
+  trainingLockIdentitySha256: lock.identitySha256,
+  trainingPartitionAccessed: true,
+  modelSelectionPartitionConsumedUpstream: true,
+  calibrationPartitionAccessed: true,
+  finalTestPartitionAccessed: false,
+  finalTestRootGenerationCount: 0,
+  finalTestRootReadCount: 0,
+  calibrationSeedCount: 12,
+  calibrationSourceRootCount: 12,
+  calibrationPopulationRootCount: fixtureCalibrationRootManifest.populationRootCount,
+  sourceRootReceiptRegistrySha256: fixtureCalibrationRootManifest.sourceRootRegistrySha256,
+  populationRootReceiptRegistrySha256: fixtureCalibrationRootManifest.populationRootReceiptRegistrySha256,
+  cells: fixtureReceiptCells,
+  qualificationEligible: false,
+  actionSelectionQualified: false,
+  actionSubmissionEnabled: false,
+  calibrationRootManifest: fixtureCalibrationRootManifest
+};
+function resealFixtureCalibrationReceipt(manifest, cells = fixtureReceiptCells) {
+  const core = {
+    ...fixtureCalibrationReceiptCore,
+    calibrationRootManifest: manifest,
+    calibrationPopulationRootCount: manifest.populationRootCount,
+    sourceRootReceiptRegistrySha256: manifest.sourceRootRegistrySha256,
+    populationRootReceiptRegistrySha256: manifest.populationRootReceiptRegistrySha256,
+    cells
+  };
+  return { ...core, receiptSha256: Stack.Learning.digest(core) };
+}
+function resealFixtureSelectionReceipt(cells) {
+  const core = { ...selectionReceiptCore, cells };
+  return { ...core, receiptSha256: Stack.Learning.digest(core) };
+}
+function assertFinalTestUnlockRejects(manifest, label, cells = fixtureReceiptCells,
+  upstreamSelectionReceipt = selectionReceipt) {
+  const receipt = resealFixtureCalibrationReceipt(resealFixtureRootManifest(manifest), cells);
+  assert.throws(() => RootSource.getFinalTestSeedInventory('r557.4', receipt, upstreamSelectionReceipt),
+    error => error.code === 'R557_CALIBRATION_RECEIPT_INVALID', label);
+  assert.equal(generationCalls, 0, label + ': final-test validation must not generate roots');
+}
+
+// A resealed source-root registry whose digest is stale must be rejected.
+{
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.sourceRootRegistry[0].sourceRootReceiptSha256 =
+    Stack.Learning.digest({ fixture: 'tampered-source-receipt' });
+  assertFinalTestUnlockRejects(tampered,
+    'a recomputed outer manifest/receipt cannot hide a stale source-root registry digest');
+}
+
+// Recompute the source registry digest and every outer digest, but substitute a
+// different cluster. Membership must still match the calibration split and
+// the per-cell source-root set.
+{
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.sourceRootRegistry[0].clusterId =
+    Stack.Learning.digest({ fixture: 'substituted-source-cluster' });
+  tampered.sourceRootRegistrySha256 = Stack.Learning.digest(tampered.sourceRootRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'a resealed source-root registry cannot substitute a cluster outside the calibration split');
+}
+
+// Duplicate source-root cluster IDs and identities are rejected even when
+// the source registry digest and both outer receipt digests are recomputed.
+for (const duplicateField of ['clusterId', 'sourceRootIdentitySha256']) {
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.sourceRootRegistry[1][duplicateField] = tampered.sourceRootRegistry[0][duplicateField];
+  tampered.sourceRootRegistrySha256 = Stack.Learning.digest(tampered.sourceRootRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'a resealed source-root registry cannot repeat ' + duplicateField);
+}
+
+// Re-sealing the whole calibration receipt cannot authorize duplicate cell keys.
+{
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.cells[1].cellKey = tampered.cells[0].cellKey;
+  tampered.populationRootReceiptRegistry = flattenFixturePopulationRegistry(tampered.cells);
+  tampered.populationRootReceiptRegistrySha256 =
+    Stack.Learning.digest(tampered.populationRootReceiptRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'a resealed calibration manifest cannot repeat a population cell key');
+}
+
+// Recompute the flattened population registry and its digest after changing a
+// cell root. The cell must still contain exactly the source-root registry set.
+{
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.cells[0].roots[0].clusterId =
+    Stack.Learning.digest({ fixture: 'substituted-cell-cluster' });
+  tampered.populationRootReceiptRegistry = flattenFixturePopulationRegistry(tampered.cells);
+  tampered.populationRootReceiptRegistrySha256 =
+    Stack.Learning.digest(tampered.populationRootReceiptRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'a resealed cell cannot substitute a population root from outside the source-root set');
+}
+
+// The outer receipt keeps all six cell dispositions. Dropping an active
+// manifest cell and its 12 population rows cannot hide the corresponding
+// completed/not-qualified receipt cell, even when every remaining digest is
+// recomputed.
+{
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.cells = tampered.cells.slice(0, -1);
+  tampered.populationRootCount = tampered.cells.length * 12;
+  tampered.populationRootReceiptRegistry = flattenFixturePopulationRegistry(tampered.cells);
+  tampered.populationRootReceiptRegistrySha256 =
+    Stack.Learning.digest(tampered.populationRootReceiptRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'a resealed manifest cannot omit a root-bearing cell still present in the calibration receipt');
+}
+
+// An explicit NOT_RUN cell is preserved as a no-root disposition; it cannot
+// claim a manifest cell, cluster list or any of the active cell's 12 roots.
+{
+  const cells = fixtureReceiptCells.slice().map(cell => ({ ...cell }));
+  const skipped = { ...cells[0] };
+  skipped.disposition = 'NOT_RUN_NO_SELECTED_DEVELOPMENT_CANDIDATE';
+  skipped.calibrationRootCount = 0;
+  delete skipped.calibrationRootClusters;
+  delete skipped.calibrationRootManifestCell;
+  skipped.policyGroups = [];
+  cells[0] = skipped;
+  assertFinalTestUnlockRejects(fixtureCalibrationRootManifest,
+    'a NOT_RUN receipt cell cannot invent or retain a calibration root manifest cell', cells);
+}
+
+// A resealed R495 receipt cannot relabel an upstream R494 selected cell as NOT_RUN.
+{
+  const cells = fixtureReceiptCells.slice().map(cell => ({ ...cell }));
+  const skipped = { ...cells[0], disposition: 'NOT_RUN_NO_SELECTED_DEVELOPMENT_CANDIDATE',
+    calibrationRootCount: 0, policyGroups: [] };
+  delete skipped.calibrationRootClusters;
+  delete skipped.calibrationRootManifestCell;
+  cells[0] = skipped;
+  assertFinalTestUnlockRejects(fixtureCalibrationRootManifest,
+    'a selected R494 policy cell cannot be reclassified as NOT_RUN by a resealed R495 receipt', cells);
+}
+
+// Conversely, a root-bearing R495 cell is invalid if the upstream R494 receipt
+// has no selected development group for that cell.
+{
+  const upstreamCells = selectionReceipt.cells.map(cell => {
+    if (cell.cellKey !== fixtureReceiptCells[0].cellKey) return cell;
+    return { ...cell, policyGroups: cell.policyGroups.map(group => ({
+      ...group, disposition: 'NOT_QUALIFIED_NO_WINNER', selectedCandidate: null
+    })) };
+  });
+  const upstream = resealFixtureSelectionReceipt(upstreamCells);
+  assertFinalTestUnlockRejects(fixtureCalibrationRootManifest,
+    'R495 cannot generate roots for a cell with no selected R494 development policy', fixtureReceiptCells, upstream);
+}
+
+// A correctly rehashed registry is still invalid if its rows are not the exact
+// sorted flattening of every cell's 12 root receipts.
+{
+  const tampered = structuredClone(fixtureCalibrationRootManifest);
+  tampered.populationRootReceiptRegistry[0].populationRootReceiptSha256 =
+    Stack.Learning.digest({ fixture: 'unjoined-population-root-receipt' });
+  tampered.populationRootReceiptRegistrySha256 =
+    Stack.Learning.digest(tampered.populationRootReceiptRegistry);
+  assertFinalTestUnlockRejects(tampered,
+    'the population receipt registry must equal the flattened cell root rows');
+}
+
+assert.throws(() => Runner.validateCalibrationSeedInventory(calibrationInventory, lock, training,
+  { ...selectionPlan, modelSelectionSeeds: selectionPlan.modelSelectionSeeds.slice(1) }, selectionReceipt, guardedStack),
   error => error.code === 'R495_V4_SELECTION_SEED_MISMATCH');
 assert.equal(generationCalls, 0);
 assert.throws(() => Runner.makeCalibrationRootBundle([], [], training, selectionReceipt, guardedStack),

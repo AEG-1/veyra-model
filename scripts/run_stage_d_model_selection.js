@@ -525,7 +525,8 @@ function validateTrainingRootManifest(training, lock, Stack = loadModules()) {
         seedIds.add(seedId);
 
         const sourceRoot = Stack.RootSource.generateSourceRoot(seedId, {
-          rootGeneratorVersion: ROOT_GENERATOR_VERSION
+          rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+          seedInventory
         });
         const populationScenario = Stack.RootSource.generatePopulationRoot({
           seedId,
@@ -533,7 +534,8 @@ function validateTrainingRootManifest(training, lock, Stack = loadModules()) {
             contract: lockCell.populationContract,
             sha256: lockCell.populationContractSha256
           },
-          rootGeneratorVersion: ROOT_GENERATOR_VERSION
+          rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+          seedInventory
         });
         if (populationScenario.splitPartition !== 'training'
             || sourceRoot.sourceRootIdentitySha256 !== identitySha256
@@ -1779,7 +1781,11 @@ function validateAttemptMarker(marker, plan, runtime = loadModules()) {
   return true;
 }
 
-function buildModelSelectionRootBundle(selectionSeeds, activeCells, Stack) {
+function buildModelSelectionRootBundle(selectionInventoryOrSeeds, activeCells, Stack) {
+  const seedInventory = IS_R557_V4 ? selectionInventoryOrSeeds : null;
+  const selectionSeeds = IS_R557_V4
+    ? seedInventory?.seeds
+    : selectionInventoryOrSeeds;
   if (!Array.isArray(selectionSeeds) || selectionSeeds.length !== 12
       || selectionSeeds.some(row => row.splitPartition !== 'model_selection')) {
     fail('selection root generation is restricted to the twelve model_selection seed rows',
@@ -1788,7 +1794,10 @@ function buildModelSelectionRootBundle(selectionSeeds, activeCells, Stack) {
   const config = Stack.RootSource.getRootGeneratorConfig(ROOT_GENERATOR_VERSION);
   const configSha256 = Stack.RootSource.getRootGeneratorConfigSha256(ROOT_GENERATOR_VERSION);
   const sourceRoots = selectionSeeds.map(row =>
-    Stack.RootSource.generateSourceRoot(row.seedId, { rootGeneratorVersion: ROOT_GENERATOR_VERSION }));
+    Stack.RootSource.generateSourceRoot(row.seedId, {
+      rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+      ...(IS_R557_V4 ? { seedInventory } : {})
+    }));
   if (sourceRoots.length !== 12
       || sourceRoots.some(root => root.seedEntry.splitPartition !== 'model_selection')) {
     fail('R557 generated source roots crossed the frozen model_selection partition',
@@ -1800,7 +1809,8 @@ function buildModelSelectionRootBundle(selectionSeeds, activeCells, Stack) {
     const scenarios = sourceRoots.map(root => Stack.RootSource.generatePopulationRoot({
       seedId: root.seedEntry.seedId,
       populationContract: cell.populationContract,
-      rootGeneratorVersion: ROOT_GENERATOR_VERSION
+      rootGeneratorVersion: ROOT_GENERATOR_VERSION,
+      ...(IS_R557_V4 ? { seedInventory } : {})
     }));
     if (scenarios.length !== 12 || scenarios.some(row =>
       row.splitPartition !== 'model_selection'
@@ -2106,7 +2116,9 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
       activeCells.push({ key, populationId, matchMode, policies, populationContract });
     }
   }
-  const rootBundle = buildModelSelectionRootBundle(selectionSeeds, activeCells, runtime);
+  const rootBundle = buildModelSelectionRootBundle(
+    IS_R557_V4 ? selectionInventory : selectionSeeds, activeCells, runtime
+  );
   if (rootBundle.rootClusterManifest.splitManifest.modelSelectionClusters.length !== 12
       || rootBundle.rootClusterManifest.splitManifest.trainingClusters.length !== 0
       || rootBundle.rootClusterManifest.splitManifest.calibrationClusters.length !== 0
