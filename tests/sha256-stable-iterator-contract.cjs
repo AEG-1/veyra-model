@@ -278,6 +278,7 @@ function poisonArrayIntrinsics() {
 
   let hostileCalls = 0;
   let poisoned = false;
+  let actualCanonical;
   let actualDigest;
   function hostile(name) {
     return function hostileIntrinsic() {
@@ -347,6 +348,7 @@ function poisonArrayIntrinsics() {
   });
 
   try {
+    actualCanonical = stable(objectProxy);
     actualDigest = sha256Hex(objectProxy);
   } finally {
     for (let index = prototypeDescriptors.length - 1; index >= 0; index -= 1) {
@@ -358,8 +360,10 @@ function poisonArrayIntrinsics() {
     }
   }
 
+  assert.equal(actualCanonical, expectedStable,
+    'Proxy-triggered global and prototype poisoning must not change canonical JSON');
   assert.equal(actualDigest, expectedDigest,
-    'Proxy-triggered global and prototype poisoning must not change canonical JSON or SHA-256');
+    'Proxy-triggered global and prototype poisoning must not change SHA-256');
   assert.equal(hostileCalls, 0,
     'captured String, encoder, typed-array, DataView, Math and Reflect operations must not dispatch to poisoned globals');
   assert.equal(stable(input), expectedStable,
