@@ -171,7 +171,10 @@ const CONTEXT_KEYS = new Set([
   'worldInventory',
   'decisionCursor',
   'decisionPointIdentity',
-  'rolloutOptions'
+  'rolloutOptions',
+  'chaosEruptionInputsProvider',
+  'chaosRecoveryHealMultiplierProvider',
+  'chaosOwnerStartProviderIdentity'
 ]);
 
 function fail(code, message) {
@@ -516,6 +519,25 @@ function normalizeContext(value, label) {
     label + '.legalActionProviderIdentity', ['id', 'version', 'configSha256']);
   const beliefProviderIdentity = identityRecord(context.beliefProviderIdentity,
     label + '.beliefProviderIdentity', ['id', 'version', 'configSha256', 'sourceSha256']);
+  const hasChaosEruptionProvider = context.chaosEruptionInputsProvider != null;
+  const hasChaosRecoveryProvider = context.chaosRecoveryHealMultiplierProvider != null;
+  const hasChaosOwnerStartIdentity = context.chaosOwnerStartProviderIdentity != null;
+  if (hasChaosEruptionProvider !== hasChaosRecoveryProvider
+      || hasChaosEruptionProvider !== hasChaosOwnerStartIdentity) {
+    throw new R824_CAPTURED_TYPE_ERROR(
+      label + ' must supply Chaos Eruption and Recovery providers together with their owner-start identity'
+    );
+  }
+  const chaosEruptionInputsProvider = hasChaosEruptionProvider
+    ? guardedChaosEvidenceProvider(context.chaosEruptionInputsProvider,
+      label + '.chaosEruptionInputsProvider') : null;
+  const chaosRecoveryHealMultiplierProvider = hasChaosRecoveryProvider
+    ? guardedChaosEvidenceProvider(context.chaosRecoveryHealMultiplierProvider,
+      label + '.chaosRecoveryHealMultiplierProvider') : null;
+  const chaosOwnerStartProviderIdentity = hasChaosOwnerStartIdentity
+    ? identityRecord(context.chaosOwnerStartProviderIdentity,
+      label + '.chaosOwnerStartProviderIdentity', ['id', 'configSha256'])
+    : null;
   const worldInventory = normalizeWorldInventory(context.worldInventory ?? { complete: false });
   const decisionCursor = normalizeCursor(context.decisionCursor);
   const decisionPointIdentity = context.decisionPointIdentity == null
@@ -545,7 +567,10 @@ function normalizeContext(value, label) {
     worldInventory,
     decisionCursor,
     decisionPointIdentity,
-    rolloutOptions
+    rolloutOptions,
+    chaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider,
+    chaosOwnerStartProviderIdentity
   };
 }
 
@@ -684,6 +709,20 @@ function guardedPolicyFactory(factory, label) {
     // Snapshot the factory result too: a lazy Proxy must not escape into
     // Ensemble's policy identity reads or later policy method dispatch.
     return snapshotPolicyInstance(instance, label + '.createPolicy result');
+  };
+}
+
+function guardedChaosEvidenceProvider(provider, label) {
+  if (provider == null) return null;
+  if (typeof provider !== 'function') {
+    throw new R824_CAPTURED_TYPE_ERROR(label + ' must be a synchronous function or null');
+  }
+  return function (...args) {
+    const result = invokeR824CallerCallback(provider, undefined, args);
+    // Chaos lifecycle callbacks are caller-owned too. Detach their evidence
+    // payload before R173 validates or applies it, so lazy Proxies cannot
+    // mutate the Engine's shared intrinsics during later field reads.
+    return snapshotPlainDataTree(result, label + ' result');
   };
 }
 
@@ -1128,7 +1167,11 @@ function evaluateMechanicsWorldWithR824({
     beliefProviderIdentity: context.beliefProviderIdentity,
     decisionPointIdentity,
     worldInventory: context.worldInventory,
-    ...rolloutOptions
+    ...rolloutOptions,
+    chaosEruptionInputsProvider: context.chaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider: context.chaosRecoveryHealMultiplierProvider,
+    chaosOwnerStartProviderId: context.chaosOwnerStartProviderIdentity?.id ?? null,
+    chaosOwnerStartProviderConfigHash: context.chaosOwnerStartProviderIdentity?.configSha256 ?? null
   });
   assertR824CallerIntrinsicsIntact();
   Ensemble.validateCandidateSetBindingEnvelope(rolloutResult, {
@@ -1223,7 +1266,9 @@ function evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(input = {}) {
         legalActionsProvider: context.legalActionsProvider,
         perspectiveSide: side,
         continuationPolicy: context.rolloutOptions.continuationPolicy,
-        maxCandidates: context.rolloutOptions.maxCandidates
+        maxCandidates: context.rolloutOptions.maxCandidates,
+        chaosEruptionInputsProvider: context.chaosEruptionInputsProvider,
+        chaosRecoveryHealMultiplierProvider: context.chaosRecoveryHealMultiplierProvider
       });
       assertR824CallerIntrinsicsIntact();
       if (preflight.actorId !== actorId || preflight.side !== side) {

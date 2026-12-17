@@ -274,7 +274,10 @@ function createRolloutContextProvider({
   horizonPlies = 32,
   maxTotalBranches = 1024,
   scaleFixture = false,
-  reusePrevalidatedRootActionSet = false
+  reusePrevalidatedRootActionSet = false,
+  chaosEruptionInputsProvider = null,
+  chaosRecoveryHealMultiplierProvider = null,
+  chaosOwnerStartProviderIdentity = null
 } = {}) {
   return function rolloutContextProvider({ initialState, scenario, worldIndex }) {
     const hypothesisOptions = Array.isArray(scenario.hypothesisTrace)
@@ -344,6 +347,9 @@ function createRolloutContextProvider({
       worlds: stateWorlds,
       opponentPolicies,
       legalActionsProvider,
+      ...(chaosEruptionInputsProvider != null ? { chaosEruptionInputsProvider } : {}),
+      ...(chaosRecoveryHealMultiplierProvider != null ? { chaosRecoveryHealMultiplierProvider } : {}),
+      ...(chaosOwnerStartProviderIdentity != null ? { chaosOwnerStartProviderIdentity } : {}),
       legalActionProviderIdentity: {
         id: 'r824-synthetic-mechanics-world-legal-actions',
         version: '1',
@@ -2373,6 +2379,142 @@ function runR824ThrowAfterPoisonCase(buildContext, label) {
   assert.ok(result.worldPolicyEvaluations.some(row =>
     row.status === 'incomplete' || row.matrix?.gridComplete === false),
   'the asynchronous restore result must fail the affected policy matrix closed');
+}
+
+
+
+// The public R824 consumer must carry the maintained paired Chaos
+// Eruption/Recovery lifecycle providers through root preflight and every
+// opponent-policy cell. This verifies real owner-start lifecycle execution,
+// evidence validation, exact provider identity and complete continuations.
+{
+  const chaosScenario = makeBaseScenario();
+  const chaosActor = chaosScenario.initialState.find(unit => unit.id === actorId);
+  assert.ok(chaosActor, 'the Chaos fixture must contain the controlled Paladin');
+  chaosActor.chaosMarks = 9;
+  chaosActor.chaosRecoveryRate = 0.1;
+
+  let eruptionCalls = 0;
+  let recoveryCalls = 0;
+  const chaosEruptionInputsProvider = args => {
+    eruptionCalls += 1;
+    assert.equal(args.phase, 'chaos_eruption');
+    return {
+      evidenceRef: 'fixture://r824/chaos/eruption',
+      evidenceSha256: DIGEST('a'),
+      slashBase: 10,
+      turnBonus: 1,
+      evasionRolls: {}
+    };
+  };
+  const chaosRecoveryHealMultiplierProvider = args => {
+    recoveryCalls += 1;
+    assert.equal(args.phase, 'chaos_recovery');
+    return {
+      evidenceRef: 'fixture://r824/chaos/recovery',
+      evidenceSha256: DIGEST('b'),
+      complete: true,
+      stage: 'pre_poison',
+      multiplier: 1
+    };
+  };
+  const chaosOwnerStartProviderIdentity = {
+    id: 'r824-synthetic-chaos-owner-start',
+    configSha256: DIGEST('c')
+  };
+
+  const chaosBaselineLegalActions = Runner.prepareCounterfactualRootDecision({
+    scenario: chaosScenario,
+    legalActionsProvider: standardProvider,
+    perspectiveSide: 'ally',
+    continuationPolicy: 'material_baseline',
+    maxCandidates: 16,
+    chaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider
+  }).legalActions;
+  assert.equal(chaosBaselineLegalActions.length, baselineLegalActions.length,
+    'the synthetic Chaos owner-start transition must preserve the exact root legal candidate count');
+
+  const chaosHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 824,
+    turnNo: 5,
+    actorId,
+    baselineState: chaosScenario.initialState,
+    sourceCursor: {
+      sinceLogId: 200,
+      lastLogId: 201,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'r824-chaos-owner-start-provider-pair',
+      rationale: 'A synthetic pending-Chaos fixture requires the maintained paired Eruption and Recovery owner-start inputs.',
+      evidenceRefs: ['fixture://r824/chaos/owner-start-pair'],
+      options: [
+        {
+          id: 'chaos-owner-start-world-a',
+          assumption: 'The pending Chaos lifecycle resolves with the supplied paired owner-start evidence.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'chaos-owner-start-world-b',
+          assumption: 'The same pending Chaos lifecycle is evaluated in an independent actor-state/policy cell.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
+
+  const chaosContextProvider = createRolloutContextProvider({
+    stateWorldCount: 2,
+    opponentPolicies: [lowTargetPolicy, highTargetPolicy],
+    horizonPlies: 32,
+    maxTotalBranches: 1024,
+    chaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider,
+    chaosOwnerStartProviderIdentity
+  });
+  const chaosResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet: chaosHypothesisSet,
+    actorId,
+    baselineLegalActions: chaosBaselineLegalActions,
+    rolloutContextProvider: chaosContextProvider
+  });
+  assert.equal(chaosResult.worldPolicyEvaluations.length, 2);
+  for (const world of chaosResult.worldPolicyEvaluations) {
+    assert.equal(world.status, 'complete',
+      'R824 must finish the pending-Chaos mechanics-world policy grid: '
+        + JSON.stringify(world.matrix?.recommendationWithheldReasonCode));
+    assert.equal(world.matrix.gridComplete, true);
+    assert.equal(world.matrix.receiptGridComplete, true);
+    assert.equal(world.matrix.expectedCellCount, 4);
+    assert.equal(world.matrix.completedCellCount, 4);
+    assert.ok(world.matrix.continuationReceiptCoverage.issuedReceiptCount > 0);
+    assert.equal(world.matrix.continuationReceiptCoverage.unavailableReceiptCount, 0);
+    assert.equal(world.matrix.continuationReceiptCoverage.omittedCellReceiptCount, 0);
+  }
+  assert.ok(eruptionCalls >= 2,
+    'the R824 public consumer must route Eruption evidence through each mechanics-world root preflight');
+  assert.ok(recoveryCalls >= 2,
+    'the R824 public consumer must route Recovery evidence through each mechanics-world root preflight');
+
+  // A lone provider is not an optional partial feature: R173 requires both
+  // halves and a stable owner-start identity to replay the same lifecycle.
+  assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet: chaosHypothesisSet,
+    actorId,
+    baselineLegalActions: chaosBaselineLegalActions,
+    rolloutContextProvider() {
+      const context = chaosContextProvider({
+        initialState: chaosScenario.initialState,
+        scenario: { scenarioId: 'r824-chaos-incomplete-pair', hypothesisTrace: [] },
+        worldIndex: 0
+      });
+      delete context.chaosRecoveryHealMultiplierProvider;
+      return context;
+    }
+  }), /Chaos Eruption and Recovery providers together/);
 }
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
