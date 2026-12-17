@@ -970,6 +970,18 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
   assert.equal(firstWorldFailureCount, 2);
   assert.equal(secondFailedCellKey !== null, true);
   assert.deepEqual(nextCursor.pendingCellKeys, [failedCellKey, secondFailedCellKey]);
+  const pendingQueueBeforeTamper = providerCalls;
+  const reorderedQueue = {
+    ...nextCursor,
+    pendingCellKeys: nextCursor.pendingCellKeys.slice().reverse()
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    ...settings,
+    resumeCursor: reorderedQueue
+  }), error => error?.code === 'R824_SCHEDULE_CURSOR_INVALID',
+  'pending retry order is checkpoint-bound and cannot be reordered without a matching digest');
+  assert.equal(providerCalls, pendingQueueBeforeTamper,
+    'a reordered retry queue must be rejected before invoking the response provider');
   assert.equal(resumedCells.length, 2,
     'both cells in the healthy world must complete before either persistent failure is retried');
 
