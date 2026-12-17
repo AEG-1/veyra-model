@@ -1448,13 +1448,12 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     error.unresolvedInputs = copyMaterialArray(action.outcomeUnresolvedInputs);
     throw error;
   }
-  const tokenContext = prepareDeterministicTokenTransition(roster, action);
-  const executionRoster = tokenContext ? tokenContext.executionRoster : roster;
-  const attacker = findUnit(executionRoster, action.actorId, 'actor');
-  if (!attacker.alive || attacker.hp <= 0) throw new RangeError(`actor ${action.actorId} is not alive`);
-
+  // Check private snapshot metadata on the row before a declared token
+  // transition clones the roster; WeakMap field-failure evidence is tied to the
+  // detached source row and must not be lost at that clone boundary.
+  const sourceAttacker = findUnit(roster, action.actorId, 'actor');
   if (action.skill.kind === 'atk') {
-    const sourceStateFailure = readMaterialSnapshotFieldFailure(attacker, 'sourceFieldStates');
+    const sourceStateFailure = readMaterialSnapshotFieldFailure(sourceAttacker, 'sourceFieldStates');
     if (sourceStateFailure === 'accessor' || sourceStateFailure === 'reflection_failure'
         || sourceStateFailure === 'missing') {
       const unavailable = new Error(
@@ -1471,6 +1470,14 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
       };
       throw unavailable;
     }
+  }
+
+  const tokenContext = prepareDeterministicTokenTransition(roster, action);
+  const executionRoster = tokenContext ? tokenContext.executionRoster : roster;
+  const attacker = findUnit(executionRoster, action.actorId, 'actor');
+  if (!attacker.alive || attacker.hp <= 0) throw new RangeError(`actor ${action.actorId} is not alive`);
+
+  if (action.skill.kind === 'atk') {
     const defender = findUnit(executionRoster, action.targetId, 'target');
     if (!defender.alive || defender.hp <= 0) throw new RangeError(`target ${action.targetId} is not alive`);
     if (String(attacker.side) === String(defender.side)) throw new TypeError('attack target must be on the opposing side');
