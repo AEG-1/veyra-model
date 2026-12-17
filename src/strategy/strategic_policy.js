@@ -118,12 +118,20 @@ function readMaterialSnapshotFieldFailure(record, field) {
     MATERIAL_STATE_INTRINSICS.weakMapGet, MATERIAL_STATE_FIELD_FAILURES, [record]
   );
   if (!failures) return null;
-  const descriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(failures, field);
-  if (descriptor && materialHasOwn(descriptor, 'value')) return descriptor.value;
-  // A successfully copied allowlisted data field is authoritative even when
-  // enumeration failed; fields outside that partial snapshot remain unknown.
-  const snapshotDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(record, field);
-  if (snapshotDescriptor && materialHasOwn(snapshotDescriptor, 'value')) return null;
+
+  // A field-specific failure is authoritative. In particular, do not allow
+  // a successful row-level ownKeys fallback to erase an accessor or a
+  // descriptor trap for the exact material field being consumed.
+  const fieldFailure = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(failures, field);
+  if (fieldFailure && materialHasOwn(fieldFailure, 'value')) return fieldFailure.value;
+
+  // Conversely, a successfully copied allowlisted own-data property must
+  // remain usable even when enumeration of the source Proxy failed. Only
+  // fields that the bounded fallback could not snapshot inherit the row-level
+  // enumeration uncertainty.
+  const captured = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(record, field);
+  if (captured && materialHasOwn(captured, 'value')) return null;
+
   const enumerationFailure = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(
     failures, MATERIAL_STATE_RECORD_ENUMERATION_FAILURE
   );
