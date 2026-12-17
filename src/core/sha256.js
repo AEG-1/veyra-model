@@ -77,6 +77,15 @@ function stableValue(x) {
       enumerable: false,
       configurable: false
     });
+    // JSON.stringify performs an ordinary Get(array, "toJSON") after the
+    // descriptor snapshot. Pin an own non-callable value so a Proxy trap that
+    // mutates Array.prototype cannot replace canonical JSON during serialization.
+    DEFINE_OWN_PROPERTY(normalized, 'toJSON', {
+      value: undefined,
+      writable: false,
+      enumerable: false,
+      configurable: false
+    });
     return normalized;
   }
   if (x && typeof x === 'object') {
