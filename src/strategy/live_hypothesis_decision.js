@@ -32,6 +32,298 @@ const LIVE_EMPTY_STRING_TRIM = String.prototype.trim;
 const LIVE_EMPTY_STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 const LIVE_EMPTY_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 
+ // Capture the complete synchronous scorer boundary before any per-world
+ // candidate provider can execute a page-owned Proxy trap. The scorer uses
+ // ordinary Array/Map/Set operations after this boundary, so any same-realm
+ // mutation must be detected before those operations are reached.
+const LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS = Object.getOwnPropertyDescriptors;
+const LIVE_PROVIDER_OBJECT_CREATE = Object.create;
+const LIVE_PROVIDER_TYPE_ERROR = TypeError;
+const LIVE_PROVIDER_STRING = String;
+const LIVE_PROVIDER_NUMBER_IS_FINITE = Number.isFinite;
+const LIVE_PROVIDER_OBJECT_IS = Object.is;
+
+function captureLiveProviderIntrinsicSnapshot(target, label) {
+  const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(target);
+  const entries = new LIVE_EMPTY_ARRAY_CONSTRUCTOR(keys.length);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    entries[index] = {
+      key,
+      descriptor: LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(target, key)
+    };
+  }
+  return { target, label, entries };
+}
+
+const LIVE_PROVIDER_INTRINSIC_TARGETS = [
+  [Array.prototype, 'Array.prototype'],
+  [Array, 'Array'],
+  [Object.prototype, 'Object.prototype'],
+  [Object, 'Object'],
+  [Set.prototype, 'Set.prototype'],
+  [Set, 'Set'],
+  [Map.prototype, 'Map.prototype'],
+  [Map, 'Map'],
+  [WeakSet.prototype, 'WeakSet.prototype'],
+  [WeakSet, 'WeakSet'],
+  [WeakMap.prototype, 'WeakMap.prototype'],
+  [WeakMap, 'WeakMap'],
+  [Number.prototype, 'Number.prototype'],
+  [Number, 'Number'],
+  [String.prototype, 'String.prototype'],
+  [String, 'String'],
+  [RegExp.prototype, 'RegExp.prototype'],
+  [RegExp, 'RegExp'],
+  [Function.prototype, 'Function.prototype'],
+  [Reflect, 'Reflect'],
+  [Math, 'Math'],
+  [JSON, 'JSON'],
+  [Promise.prototype, 'Promise.prototype'],
+  [Promise, 'Promise']
+];
+const LIVE_PROVIDER_INTRINSIC_SNAPSHOTS =
+  new LIVE_EMPTY_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_INTRINSIC_TARGETS.length);
+for (let index = 0; index < LIVE_PROVIDER_INTRINSIC_TARGETS.length; index += 1) {
+  const target = LIVE_PROVIDER_INTRINSIC_TARGETS[index];
+  LIVE_PROVIDER_INTRINSIC_SNAPSHOTS[index] =
+    captureLiveProviderIntrinsicSnapshot(target[0], target[1]);
+}
+const LIVE_PROVIDER_GLOBAL_BINDING_NAMES = [
+  'Array', 'Object', 'Set', 'Map', 'WeakSet', 'WeakMap', 'Number',
+  'String', 'RegExp', 'Reflect', 'Math', 'JSON', 'Symbol', 'Function',
+  'Error', 'TypeError', 'Promise'
+];
+const LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS =
+  new LIVE_EMPTY_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length);
+for (let index = 0; index < LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length; index += 1) {
+  LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS[index] = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+    globalThis, LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index]);
+}
+
+function sameLiveProviderDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual === expected;
+  const actualHasValue = LIVE_EMPTY_REFLECT_APPLY(
+    LIVE_EMPTY_HAS_OWN_PROPERTY, actual, ['value']);
+  const expectedHasValue = LIVE_EMPTY_REFLECT_APPLY(
+    LIVE_EMPTY_HAS_OWN_PROPERTY, expected, ['value']);
+  if (actualHasValue !== expectedHasValue
+      || actual.enumerable !== expected.enumerable
+      || actual.configurable !== expected.configurable) return false;
+  if (actualHasValue) {
+    return LIVE_PROVIDER_OBJECT_IS(actual.value, expected.value)
+      && actual.writable === expected.writable;
+  }
+  return LIVE_PROVIDER_OBJECT_IS(actual.get, expected.get)
+    && LIVE_PROVIDER_OBJECT_IS(actual.set, expected.set);
+}
+
+function failLiveProviderIntrinsicMutation(label) {
+  const error = new LIVE_PROVIDER_TYPE_ERROR(
+    'a current-viewer candidate provider changed same-realm intrinsics during ' + label);
+  error.code = 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED';
+  throw error;
+}
+
+function assertLiveProviderIntrinsicsIntact(label = 'candidate snapshot') {
+  for (let snapshotIndex = 0;
+    snapshotIndex < LIVE_PROVIDER_INTRINSIC_SNAPSHOTS.length; snapshotIndex += 1) {
+    const snapshot = LIVE_PROVIDER_INTRINSIC_SNAPSHOTS[snapshotIndex];
+    const currentKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(snapshot.target);
+    if (currentKeys.length !== snapshot.entries.length) {
+      failLiveProviderIntrinsicMutation(label + ' (' + snapshot.label + ' key count)');
+    }
+    for (let entryIndex = 0; entryIndex < snapshot.entries.length; entryIndex += 1) {
+      const expected = snapshot.entries[entryIndex];
+      let keyFound = false;
+      for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+        if (LIVE_PROVIDER_OBJECT_IS(currentKeys[currentIndex], expected.key)) {
+          keyFound = true;
+          break;
+        }
+      }
+      if (!keyFound) failLiveProviderIntrinsicMutation(label + ' (' + snapshot.label + ' key)');
+      const actual = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, expected.key);
+      if (!sameLiveProviderDescriptor(actual, expected.descriptor)) {
+        failLiveProviderIntrinsicMutation(
+          label + ' (' + snapshot.label + '.' + LIVE_PROVIDER_STRING(expected.key) + ')');
+      }
+    }
+  }
+  for (let index = 0; index < LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length; index += 1) {
+    const name = LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index];
+    const actual = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(globalThis, name);
+    if (!sameLiveProviderDescriptor(actual, LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS[index])) {
+      failLiveProviderIntrinsicMutation(label + ' (global ' + name + ')');
+    }
+  }
+}
+
+function snapshotLiveProviderData(value, label, state, depth = 0) {
+  state.nodes += 1;
+  if (state.nodes > 100000 || depth > 24) {
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + ' exceeds the bounded Native candidate snapshot size');
+  }
+  if (value === null || value === undefined
+      || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!LIVE_PROVIDER_NUMBER_IS_FINITE(value)) {
+      throw new LIVE_PROVIDER_TYPE_ERROR(label + ' contains a non-finite number');
+    }
+    return value;
+  }
+  if (typeof value !== 'object') {
+    throw new LIVE_PROVIDER_TYPE_ERROR(label + ' contains a non-data value');
+  }
+  for (let index = 0; index < state.activeCount; index += 1) {
+    if (state.active[index] === value) {
+      throw new LIVE_PROVIDER_TYPE_ERROR(label + ' contains a cyclic record');
+    }
+  }
+  state.active[state.activeCount] = value;
+  state.activeCount += 1;
+  try {
+    let isArray;
+    let prototype;
+    let descriptors;
+    try {
+      isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(value);
+      prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
+      descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    } catch (_reflectionError) {
+      assertLiveProviderIntrinsicsIntact(label + ' reflection failure');
+      throw new LIVE_PROVIDER_TYPE_ERROR(label + ' own-data snapshot failed');
+    }
+    // Proxy reflection traps have returned. Check the complete primitive set
+    // before using any ordinary collection, iterator or property operation.
+    assertLiveProviderIntrinsicsIntact(label);
+    const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+    if (isArray) {
+      if (prototype !== LIVE_EMPTY_ARRAY_PROTOTYPE) {
+        throw new LIVE_PROVIDER_TYPE_ERROR(label + ' must be an ordinary array');
+      }
+      const lengthDescriptor = descriptors.length;
+      const length = lengthDescriptor?.value;
+      const metadataDescriptor = descriptors._nativeDecisionMetadata;
+      const hasMetadata = metadataDescriptor !== undefined;
+      if (!lengthDescriptor
+          || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+          || lengthDescriptor.enumerable !== false
+          || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(length)
+          || length < 0 || length > 10000
+          || keys.length !== length + 1 + (hasMetadata ? 1 : 0)) {
+        throw new LIVE_PROVIDER_TYPE_ERROR(label + ' must be a dense own-data array');
+      }
+      const output = new LIVE_EMPTY_ARRAY_CONSTRUCTOR(length);
+      for (let index = 0; index < length; index += 1) {
+        const descriptor = descriptors[LIVE_PROVIDER_STRING(index)];
+        if (!descriptor || descriptor.enumerable !== true
+            || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+          throw new LIVE_PROVIDER_TYPE_ERROR(label + '[' + index + '] must be an enumerable own-data element');
+        }
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(output, LIVE_PROVIDER_STRING(index), {
+          value: snapshotLiveProviderData(descriptor.value, label + '[' + index + ']', state, depth + 1),
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      }
+      if (hasMetadata) {
+        if (!LIVE_EMPTY_REFLECT_APPLY(
+          LIVE_EMPTY_HAS_OWN_PROPERTY, metadataDescriptor, ['value'])) {
+          throw new LIVE_PROVIDER_TYPE_ERROR(label + '._nativeDecisionMetadata must be own data');
+        }
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(output, '_nativeDecisionMetadata', {
+          value: snapshotLiveProviderData(
+            metadataDescriptor.value, label + '._nativeDecisionMetadata', state, depth + 1),
+          enumerable: metadataDescriptor.enumerable === true,
+          configurable: true,
+          writable: true
+        });
+      }
+      return output;
+    }
+    if (prototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && prototype !== null) {
+      throw new LIVE_PROVIDER_TYPE_ERROR(label + ' must be a plain own-data record');
+    }
+    if (keys.length > 10000) {
+      throw new LIVE_PROVIDER_TYPE_ERROR(label + ' exceeds the bounded record member count');
+    }
+    const output = LIVE_PROVIDER_OBJECT_CREATE(prototype);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      if (typeof key !== 'string') {
+        throw new LIVE_PROVIDER_TYPE_ERROR(label + ' contains a symbol member');
+      }
+      const descriptor = descriptors[key];
+      if (!descriptor
+          || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+        throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + key + ' must be an own-data property');
+      }
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(output, key, {
+        value: snapshotLiveProviderData(descriptor.value, label + '.' + key, state, depth + 1),
+        enumerable: descriptor.enumerable === true,
+        configurable: true,
+        writable: true
+      });
+    }
+    return output;
+  } finally {
+    state.activeCount -= 1;
+    state.active[state.activeCount] = undefined;
+  }
+}
+
+function snapshotLiveCandidateProviderResult(providerResult) {
+  const state = { nodes: 0, active: new LIVE_EMPTY_ARRAY_CONSTRUCTOR(32), activeCount: 0 };
+  // A raw array is the legacy callback contract. Its non-enumerable Native
+  // decision metadata is carried on the detached action array.
+  if (LIVE_EMPTY_ARRAY_IS_ARRAY(providerResult)) {
+    const legalActions = snapshotLiveProviderData(providerResult, 'candidateSetProvider result', state);
+    assertLiveProviderIntrinsicsIntact('candidateSetProvider result');
+    const wrapped = LIVE_PROVIDER_OBJECT_CREATE(null);
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'legalActions', {
+      value: legalActions, enumerable: true, configurable: true, writable: true
+    });
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'complete', {
+      value: true, enumerable: true, configurable: true, writable: true
+    });
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'metadata', {
+      value: null, enumerable: true, configurable: true, writable: true
+    });
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'reasonCode', {
+      value: null, enumerable: true, configurable: true, writable: true
+    });
+    return wrapped;
+  }
+  const snapshot = snapshotLiveProviderData(
+    providerResult, 'candidateSetProvider result', state);
+  assertLiveProviderIntrinsicsIntact('candidateSetProvider result');
+  if (!snapshot || typeof snapshot !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(snapshot)
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, snapshot, ['legalActions'])
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, snapshot, ['complete'])
+      || !LIVE_EMPTY_ARRAY_IS_ARRAY(snapshot.legalActions)
+      || typeof snapshot.complete !== 'boolean') {
+    throw new LIVE_PROVIDER_TYPE_ERROR(
+      'candidateSetProvider must return an action array or an own-data {legalActions, complete} record');
+  }
+  const wrapped = LIVE_PROVIDER_OBJECT_CREATE(null);
+  LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'legalActions', {
+    value: snapshot.legalActions, enumerable: true, configurable: true, writable: true
+  });
+  LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'complete', {
+    value: snapshot.complete, enumerable: true, configurable: true, writable: true
+  });
+  LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'metadata', {
+    value: snapshot.metadata ?? null, enumerable: true, configurable: true, writable: true
+  });
+  LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'reasonCode', {
+    value: typeof snapshot.reasonCode === 'string' ? snapshot.reasonCode : null,
+    enumerable: true, configurable: true, writable: true
+  });
+  return wrapped;
+}
+
  // Exact callback-issued scenario objects carry their Engine assumptions in a
  // private capability map. Arbitrary caller objects are rejected by identity
  // without reflecting over them, so getters and Proxy traps cannot execute.
@@ -1221,30 +1513,24 @@ function scoreLiveCandidatesAcrossHypotheses({
     let providerResult = legalActions;
     let worldSetComplete = true;
     if (candidateSetProvider) {
-      providerResult = candidateSetProvider({
+      const suppliedProviderResult = candidateSetProvider({
         initialState: clone(scenario.initialState),
         scenario: scenarioForConsumer,
         worldIndex,
         baselineLegalActions: clone(legalActions)
       });
-      if (providerResult && typeof providerResult.then === 'function') {
-        throw new TypeError('candidateSetProvider must be synchronous');
-      }
-      if (Array.isArray(providerResult)) {
-        providerResult = { legalActions: providerResult, complete: true };
-      } else {
-        record(providerResult, 'candidateSetProvider result');
-        if (!Array.isArray(providerResult.legalActions)
-            || typeof providerResult.complete !== 'boolean') {
-          throw new TypeError('candidateSetProvider must return an action array or {legalActions, complete}');
-        }
-        worldSetComplete = providerResult.complete;
-      }
+      // Read only detached own-data results. An ordinary get of legalActions
+      // or complete would let a provider Proxy mutate the scorer's intrinsics.
+      providerResult = snapshotLiveCandidateProviderResult(suppliedProviderResult);
+      worldSetComplete = providerResult.complete;
     }
-    const worldActions = providerResult.legalActions || providerResult;
+    const worldActions = providerResult.legalActions;
+    const metadataDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+      worldActions, '_nativeDecisionMetadata');
     const worldMetadata = providerResult.metadata
-      || Object.getOwnPropertyDescriptor(worldActions, '_nativeDecisionMetadata')?.value
-      || null;
+      || (metadataDescriptor
+        && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, metadataDescriptor, ['value'])
+        ? metadataDescriptor.value : null);
     if (!Array.isArray(worldActions)) {
       throw new TypeError('each mechanics world must provide a current-viewer candidate array');
     }
