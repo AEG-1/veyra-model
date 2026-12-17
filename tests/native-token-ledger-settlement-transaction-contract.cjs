@@ -2155,7 +2155,11 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
           value() {
             poisonedCalls[method] += 1;
             if (poisonedStacks[method].length < 4) {
-              poisonedStacks[method].push(new Error('poisoned Array.' + method).stack);
+              const stackRows = poisonedStacks[method];
+              Object.defineProperty(stackRows, String(stackRows.length), {
+                value: new Error('poisoned Array.' + method).stack,
+                configurable: true, enumerable: true, writable: true
+              });
             }
             return Reflect.apply(originalDescriptors[method].value, this, arguments);
           }
