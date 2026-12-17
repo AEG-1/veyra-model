@@ -422,4 +422,245 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
     'a throwing vacancy descriptor trap must not mutate either Poison field');
 }
 
-console.log('Poison paired-counter transaction contract passed: additive refresh, owner-end clock consumption, exact descriptor rollback, no-op/cross-field Proxy writes, rollback reentrancy, vacant-slot own-data preflight and accessor knownness.');
+// A prior same-realm Proxy trap must not be able to hide or fabricate a
+// Poison state by replacing the ambient descriptor, own-property or numeric
+// predicates after Effects has initialized its captured reader primitives.
+{
+  const active = makeTarget('poison-reader-intrinsic-active', {
+    poisonTurns: 3, poisoned: true
+  });
+  const inactive = makeTarget('poison-reader-intrinsic-inactive', {
+    poisonTurns: 0, poisoned: false
+  });
+  const malformed = makeTarget('poison-reader-intrinsic-fractional', {
+    poisonTurns: 1.5, poisoned: true
+  });
+  const invalidDurationTarget = makeTarget('poison-application-intrinsic-fractional', {
+    poisonTurns: 0, poisoned: false
+  });
+  const validTarget = makeTarget('poison-application-intrinsic-valid', {
+    poisonTurns: 0, poisoned: false
+  });
+  const vacant = makeTarget('poison-reader-intrinsic-vacant', {
+    poisonTurns: 0, poisoned: false, slotVacant: true
+  });
+  const before = {
+    active: descriptorPair(active),
+    inactive: descriptorPair(inactive),
+    malformed: descriptorPair(malformed),
+    invalidDurationTarget: descriptorPair(invalidDurationTarget),
+    validTarget: descriptorPair(validTarget),
+    vacant: descriptorPair(vacant),
+    slotVacant: Object.getOwnPropertyDescriptor(vacant, 'slotVacant')
+  };
+
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeReflectOwnKeys = Reflect.ownKeys;
+  const originalGetDescriptor = nativeGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  const originalHasOwn = nativeGetOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
+  const originalSafeInteger = nativeGetOwnPropertyDescriptor(Number, 'isSafeInteger');
+  let descriptorSpoofCalls = 0;
+  let hasOwnSpoofCalls = 0;
+  let numericSpoofCalls = 0;
+  let activeResult, inactiveResult, invalidError, invalidDurationError, validApplicationError, vacantError;
+
+  const installSpoofers = () => {
+    nativeDefineProperty(Object, 'getOwnPropertyDescriptor', {
+      configurable: originalGetDescriptor.configurable,
+      enumerable: originalGetDescriptor.enumerable,
+      writable: originalGetDescriptor.writable,
+      value(value, field) {
+        if (value === active || value === inactive || value === malformed) {
+          if (field === 'poisonTurns' || field === 'poisoned') {
+            descriptorSpoofCalls += 1;
+            const forged = value === active ? (field === 'poisonTurns' ? 0 : false)
+              : value === inactive ? (field === 'poisonTurns' ? 4 : true)
+                : (field === 'poisonTurns' ? 0 : false);
+            return {
+              value: forged, writable: true, enumerable: true, configurable: true
+            };
+          }
+        }
+        if (value === vacant && field === 'slotVacant') {
+          descriptorSpoofCalls += 1;
+          return { value: false, writable: true, enumerable: true, configurable: true };
+        }
+        return nativeGetOwnPropertyDescriptor(value, field);
+      }
+    });
+    nativeDefineProperty(Object.prototype, 'hasOwnProperty', {
+      configurable: originalHasOwn.configurable,
+      enumerable: originalHasOwn.enumerable,
+      writable: originalHasOwn.writable,
+      value() {
+        hasOwnSpoofCalls += 1;
+        return false;
+      }
+    });
+    nativeDefineProperty(Number, 'isSafeInteger', {
+      configurable: originalSafeInteger.configurable,
+      enumerable: originalSafeInteger.enumerable,
+      writable: originalSafeInteger.writable,
+      value() {
+        numericSpoofCalls += 1;
+        return false;
+      }
+    });
+  };
+
+  const poisonTrigger = new Proxy({}, {
+    ownKeys() {
+      installSpoofers();
+      return [];
+    }
+  });
+  try {
+    nativeReflectOwnKeys(poisonTrigger);
+    activeResult = api.effects.isPoisonActive(active);
+    inactiveResult = api.effects.isPoisonActive(inactive);
+    try { api.effects.isPoisonActive(malformed); } catch (error) { invalidError = error; }
+    try { api.effects.addPoison(validTarget, 3); } catch (error) { validApplicationError = error; }
+    try { api.effects.addPoison(invalidDurationTarget, 1.5); } catch (error) { invalidDurationError = error; }
+    try { api.effects.addPoison(vacant, 1); } catch (error) { vacantError = error; }
+  } finally {
+    nativeDefineProperty(Object, 'getOwnPropertyDescriptor', originalGetDescriptor);
+    nativeDefineProperty(Object.prototype, 'hasOwnProperty', originalHasOwn);
+    nativeDefineProperty(Number, 'isSafeInteger', originalSafeInteger);
+  }
+
+  assert.equal(activeResult, true,
+    'a prior Proxy trap cannot turn an actually active Poison clock into inactive');
+  assert.equal(inactiveResult, false,
+    'a prior Proxy trap cannot fabricate an active Poison clock from zero');
+  assert.ok(invalidError, 'fractional Poison duration remains invalid under a poisoned numeric predicate');
+  assert.equal(invalidError.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(validApplicationError, undefined,
+    'a valid Poison application must succeed when the poisoned ambient Number.isSafeInteger returns false');
+  assert.deepEqual(descriptorPair(validTarget), {
+    poisonTurns: { value: 3, writable: true, enumerable: true, configurable: true },
+    poisoned: { value: true, writable: true, enumerable: true, configurable: true }
+  }, 'a valid Poison application must commit the exact paired own-data counters');
+  assert.equal(invalidDurationError?.message,
+    'Poison duration must be a positive safe integer number of owner turns',
+    'fractional duration must still reject under the same poisoned ambient numeric predicate');
+  assert.equal(vacantError?.code, 'STRATEGY_VACANT_SLOT_NOT_COMBATANT',
+    'the vacant-slot guard must use the captured descriptor, not a forged false value');
+  assert.equal(descriptorSpoofCalls, 0);
+  assert.equal(hasOwnSpoofCalls, 0);
+  assert.equal(numericSpoofCalls, 0);
+  assertPair(active, before.active);
+  assertPair(inactive, before.inactive);
+  assertPair(malformed, before.malformed);
+  assertPair(invalidDurationTarget, before.invalidDurationTarget);
+  assert.notDeepEqual(descriptorPair(validTarget), before.validTarget,
+    'the valid target must carry the successful paired Poison transition');
+  assertPair(vacant, before.vacant);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(vacant, 'slotVacant'), before.slotVacant);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'), originalGetDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty'), originalHasOwn);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originalSafeInteger);
+}
+
+// An inherited vacancy marker must be found by a bounded descriptor walk,
+// not the Proxy [[HasProperty]] trap, which can conceal inherited state.
+{
+  const target = makeTarget('poison-inherited-vacancy-has-trap', {
+    poisonTurns: 0, poisoned: false
+  });
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(target, prototype);
+  let hasCalls = 0;
+  const proxy = new Proxy(target, {
+    has(inner, field) {
+      if (field === 'slotVacant') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, field);
+    }
+  });
+  let failure;
+  try { api.effects.addPoison(proxy, 1); } catch (error) { failure = error; }
+  assert.equal(failure?.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(failure?.field, 'slotVacant');
+  assert.equal(failure?.reason, 'inherited_property',
+    'an inherited slotVacant marker must reject Poison even when Proxy [[HasProperty]] lies');
+  assert.equal(hasCalls, 0,
+    'Poison vacancy validation must traverse own descriptors instead of dispatching Proxy [[HasProperty]]');
+  assert.equal(target.poisonTurns, 0);
+  assert.equal(target.poisoned, false);
+}
+
+// Descriptor traps execute before Poison failures are constructed. Replacing
+// page-global constructors from that trap must not replace Engine diagnostics.
+{
+  const target = makeTarget('poison-reader-error-constructor', {
+    poisonTurns: 1.5, poisoned: true
+  });
+  const nativeTypeError = globalThis.TypeError;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'TypeError');
+  let hostileCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'poisonTurns') {
+        globalThis.TypeError = function HostileTypeError() { hostileCalls += 1; };
+      }
+      return Object.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  let failure;
+  try {
+    api.effects.isPoisonActive(proxy);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'TypeError', originalDescriptor);
+  }
+  assert.ok(failure instanceof nativeTypeError,
+    'Poison reader validation must use the captured native TypeError after a descriptor trap');
+  assert.equal(failure.code, 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(failure.field, 'poisonTurns');
+  assert.equal(failure.reason, 'invalid_value');
+  assert.equal(hostileCalls, 0,
+    'the Poison descriptor trap must not redirect failure construction through global TypeError');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'TypeError'), originalDescriptor);
+}
+
+// The vacant-slot path raises Error after the same caller descriptor trap.
+// Preserve the fixed Engine error identity even when the page replaces Error.
+{
+  const target = makeTarget('poison-vacant-error-constructor', {
+    poisonTurns: 0, poisoned: false, slotVacant: true
+  });
+  const nativeError = globalThis.Error;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Error');
+  let hostileCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'slotVacant') {
+        globalThis.Error = function HostileError() { hostileCalls += 1; };
+      }
+      return Object.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  let failure;
+  try {
+    api.effects.addPoison(proxy, 1);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'Error', originalDescriptor);
+  }
+  assert.ok(failure instanceof nativeError,
+    'Poison vacancy rejection must use the captured native Error after a descriptor trap');
+  assert.equal(failure.code, 'STRATEGY_VACANT_SLOT_NOT_COMBATANT');
+  assert.equal(hostileCalls, 0,
+    'the Poison vacancy trap must not redirect failure construction through global Error');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Error'), originalDescriptor);
+}
+
+console.log('Poison paired-counter transaction contract passed: additive refresh, owner-end clock consumption, exact descriptor rollback, no-op/cross-field Proxy writes, rollback reentrancy, vacant-slot own-data preflight, captured error constructors and accessor knownness.');
