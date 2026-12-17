@@ -10,7 +10,8 @@ const {
 
 const MECHANIC_FIELDS = [
   'chaosMarks', 'stunTurns', 'burnTurns',
-  'burnDamagePenaltyActive', 'burnActionPending', 'tauntTurnsRemaining'
+  'burnDamagePenaltyActive', 'burnActionPending', 'tauntTurnsRemaining',
+  'tauntSkipNextOwnerEnd', 'tauntSource'
 ];
 
 function makeUnit(id, side, extras = {}) {
@@ -136,7 +137,7 @@ function projectedOpponent(input) {
     'an accessor cannot become an actor-private numeric decision feature');
 }
 
-// An enumerable own getter on any of the six Engine-sensitive mechanic fields
+// An enumerable own getter on any Engine-sensitive mechanic field
 // must never be executed or appear as a known public observation.
 {
   const getterCalls = Object.fromEntries(MECHANIC_FIELDS.map(field => [field, 0]));
@@ -150,8 +151,9 @@ function projectedOpponent(input) {
       enumerable: true,
       get() {
         getterCalls[field] += 1;
+        if (field === 'tauntSource') return 'Taunt';
         return field === 'burnDamagePenaltyActive' || field === 'burnActionPending'
-          ? true : 7;
+          || field === 'tauntSkipNextOwnerEnd' ? true : 7;
       }
     });
   }
@@ -175,7 +177,9 @@ function projectedOpponent(input) {
       burnTurns: 'inherited',
       burnDamagePenaltyActive: 'inherited',
       burnActionPending: 'inherited',
-      tauntTurnsRemaining: 'inherited'
+      tauntTurnsRemaining: 'inherited',
+      tauntSkipNextOwnerEnd: 'inherited',
+      tauntSource: 'inherited'
     }
   });
   let getterCalls = 0;
@@ -195,7 +199,9 @@ function projectedOpponent(input) {
     tauntTurnsRemaining: {
       configurable: true, enumerable: true,
       get() { getterCalls += 1; return 1; }
-    }
+    },
+    tauntSkipNextOwnerEnd: { configurable: true, enumerable: true, value: true },
+    tauntSource: { configurable: true, enumerable: true, value: 'Rampage Howl' }
   });
   Object.setPrototypeOf(target, prototype);
   const input = build([makeRoster()[0], target]);
@@ -218,13 +224,17 @@ function projectedOpponent(input) {
     burnDamagePenaltyActive: false,
     burnActionPending: true,
     tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: true,
+    tauntSource: 'Rampage Howl',
     sourceFieldStates: {
       chaosMarks: 'number_zero',
       stunTurns: 'number_zero',
       burnTurns: 'number_zero',
       burnDamagePenaltyActive: 'boolean_false',
       burnActionPending: 'boolean_true',
-      tauntTurnsRemaining: 'number_positive'
+      tauntTurnsRemaining: 'number_positive',
+      tauntSkipNextOwnerEnd: 'boolean_true',
+      tauntSource: 'nonempty_string'
     }
   });
   const input = build([makeRoster()[0], target]);
@@ -239,6 +249,31 @@ function projectedOpponent(input) {
     'the observed final-action Burn latch must reach the actor-observable selector');
   assert.equal(opponent.public.tauntTurnsRemaining, 1,
     'the valid observed Taunt clock must reach the actor-observable selector');
+  assert.equal(opponent.public.tauntSkipNextOwnerEnd, true,
+    'the observed Taunt owner-end skip latch must reach the actor-observable selector');
+  assert.equal(opponent.public.tauntSource, 'Rampage Howl',
+    'the observed Taunt source must reach the actor-observable selector');
+}
+
+// An expired Taunt is distinct from an unavailable Taunt tuple. Its exact
+// zero/false/null state is retained rather than inferred from omitted fields.
+{
+  const target = makeUnit('enemy-1', 'enemy', {
+    position: 1,
+    tauntTurnsRemaining: 0,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: null,
+    sourceFieldStates: {
+      tauntTurnsRemaining: 'number_zero',
+      tauntSkipNextOwnerEnd: 'boolean_false',
+      tauntSource: 'null'
+    }
+  });
+  const opponent = projectedOpponent(build([makeRoster()[0], target]));
+  assert.equal(opponent.public.tauntTurnsRemaining, 0);
+  assert.equal(opponent.public.tauntSkipNextOwnerEnd, false);
+  assert.equal(Object.hasOwn(opponent.public, 'tauntSource'), true);
+  assert.equal(opponent.public.tauntSource, null);
 }
 
 // Malformed values and source-tag mismatches are omitted rather than coerced.
@@ -251,13 +286,17 @@ function projectedOpponent(input) {
     burnDamagePenaltyActive: 0,
     burnActionPending: 'pending',
     tauntTurnsRemaining: 3,
+    tauntSkipNextOwnerEnd: 1,
+    tauntSource: 'Untrusted Source',
     sourceFieldStates: {
       chaosMarks: 'nonempty_string',
       stunTurns: 'nonempty_string',
       burnTurns: 'number_zero',
       burnDamagePenaltyActive: 'malformed_type',
       burnActionPending: 'nonempty_string',
-      tauntTurnsRemaining: 'number_out_of_range'
+      tauntTurnsRemaining: 'number_out_of_range',
+      tauntSkipNextOwnerEnd: 'malformed_type',
+      tauntSource: 'nonempty_string'
     }
   });
   const input = build([makeRoster()[0], malformed]);
@@ -289,8 +328,29 @@ function projectedOpponent(input) {
       return 'number_positive';
     }
   });
+  Object.defineProperty(sourceFieldStates, 'tauntSkipNextOwnerEnd', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'boolean_true';
+    }
+  });
+  Object.defineProperty(sourceFieldStates, 'tauntSource', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateGetterCalls += 1;
+      return 'nonempty_string';
+    }
+  });
   const target = makeUnit('enemy-1', 'enemy', {
-    position: 1, stunTurns: 0, tauntTurnsRemaining: 1, sourceFieldStates
+    position: 1,
+    stunTurns: 0,
+    tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: true,
+    tauntSource: 'Taunt',
+    sourceFieldStates
   });
   const input = build([makeRoster()[0], target]);
   assert.equal(stateGetterCalls, 0);
@@ -298,6 +358,10 @@ function projectedOpponent(input) {
     'an accessor-backed sidecar tag cannot authorize the raw status value');
   assert.equal(Object.hasOwn(projectedOpponent(input).public, 'tauntTurnsRemaining'), false,
     'an accessor-backed Taunt sidecar tag cannot authorize the raw clock');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'tauntSkipNextOwnerEnd'), false,
+    'an accessor-backed Taunt sidecar tag cannot authorize the raw latch');
+  assert.equal(Object.hasOwn(projectedOpponent(input).public, 'tauntSource'), false,
+    'an accessor-backed Taunt sidecar tag cannot authorize the raw source');
 }
 
 // A nested display effect accessor is omitted from the safe snapshot too;
