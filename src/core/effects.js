@@ -5169,6 +5169,7 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
     }
     return {
       value: defaultValue,
+      descriptor: null,
       validate() {
         let current;
         let inheritedNow;
@@ -5201,6 +5202,7 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
 
   return {
     value: descriptor.value,
+    descriptor: { ...descriptor },
     validate() {
       let current;
       try {
@@ -5226,6 +5228,45 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
       }
     }
   };
+}
+
+function samePartyArmorPenDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual === expected;
+  return Object.prototype.hasOwnProperty.call(actual, 'value')
+    && Object.prototype.hasOwnProperty.call(expected, 'value')
+    && Object.is(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function expectedPartyArmorPenDescriptor(prepared, value) {
+  const original = prepared.descriptor;
+  if (original === null) {
+    return { value, writable: true, enumerable: true, configurable: true };
+  }
+  if (original.configurable) {
+    return {
+      value,
+      writable: true,
+      enumerable: original.enumerable,
+      configurable: true
+    };
+  }
+  return { ...original, value };
+}
+
+function partyArmorPenTransactionError(code, write, reason, cause = null) {
+  const phase = code === 'STRATEGY_PARTY_AP_ROLLBACK_FAILED' ? 'rollback' : 'write';
+  const error = new Error(
+    `Party armor penetration ${phase} failed for recipient ${write.unitId} field ${write.field}: ${reason}`
+  );
+  error.code = code;
+  error.unitId = write.unitId;
+  error.field = write.field;
+  error.reason = reason;
+  if (cause) error.cause = cause;
+  return error;
 }
 
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
@@ -5312,8 +5353,117 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
   for (const row of staged) {
     for (const field of Object.keys(fields)) row.prepared[field].validate();
   }
+
+  // A party grant is one multi-recipient ledger transaction. A Proxy on a
+  // later recipient may acknowledge a no-op write or mutate a field already
+  // written on an earlier recipient, so do not publish success until the
+  // complete descriptor set has reached its intended state.
+  const writeSet = [];
   for (const row of staged) {
-    for (const field of Object.keys(fields)) row.prepared[field].write(row.next[field]);
+    for (const field of Object.keys(fields)) {
+      const prepared = row.prepared[field];
+      writeSet.push({
+        unit: row.unit,
+        unitId: row.id,
+        field,
+        prepared,
+        value: row.next[field],
+        beforeDescriptor: prepared.descriptor,
+        afterDescriptor: expectedPartyArmorPenDescriptor(prepared, row.next[field])
+      });
+    }
+  }
+
+  let writeFailure = null;
+  for (const write of writeSet) {
+    try {
+      write.prepared.write(write.value);
+    } catch (error) {
+      writeFailure = { write, reason: 'write_threw', cause: error };
+      break;
+    }
+  }
+  if (!writeFailure) {
+    for (const write of writeSet) {
+      let actual;
+      try {
+        actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+      } catch (error) {
+        writeFailure = { write, reason: 'post_write_reflection_failed', cause: error };
+        break;
+      }
+      if (!samePartyArmorPenDescriptor(actual, write.afterDescriptor)) {
+        writeFailure = { write, reason: 'postcondition_mismatch' };
+        break;
+      }
+    }
+  }
+
+  if (writeFailure) {
+    let rollbackFailure = null;
+    // Restore every descriptor in the original recipient batch, not only
+    // fields reached before the failed write. Proxy traps may mutate another
+    // recipient or a field that the application path did not need to change.
+    for (const write of writeSet.slice().reverse()) {
+      let alreadyRestored = false;
+      try {
+        alreadyRestored = samePartyArmorPenDescriptor(
+          Object.getOwnPropertyDescriptor(write.unit, write.field),
+          write.beforeDescriptor
+        );
+      } catch (_reflectionError) {
+        // Attempt the exact descriptor restore; the complete final pass below
+        // decides whether rollback actually succeeded.
+      }
+      if (alreadyRestored) continue;
+
+      try {
+        const restored = write.beforeDescriptor === null
+          ? Reflect.deleteProperty(write.unit, write.field)
+          : Reflect.defineProperty(write.unit, write.field, write.beforeDescriptor);
+        if (restored !== true && rollbackFailure === null) {
+          rollbackFailure = { write, reason: 'restore_rejected' };
+        }
+      } catch (error) {
+        if (rollbackFailure === null) {
+          rollbackFailure = { write, reason: 'restore_threw', cause: error };
+        }
+      }
+    }
+
+    // Verify the entire original descriptor set after every rollback trap has
+    // run. A later defineProperty trap must not silently corrupt a field whose
+    // individual restore appeared successful earlier in the reverse pass.
+    for (const write of writeSet) {
+      let actual;
+      try {
+        actual = Object.getOwnPropertyDescriptor(write.unit, write.field);
+      } catch (error) {
+        if (rollbackFailure === null) {
+          rollbackFailure = { write, reason: 'final_restore_reflection_failed', cause: error };
+        }
+        continue;
+      }
+      if (!samePartyArmorPenDescriptor(actual, write.beforeDescriptor)
+          && rollbackFailure === null) {
+        rollbackFailure = { write, reason: 'final_restore_postcondition_mismatch' };
+      }
+    }
+
+    if (rollbackFailure) {
+      throw partyArmorPenTransactionError(
+        'STRATEGY_PARTY_AP_ROLLBACK_FAILED',
+        rollbackFailure.write,
+        rollbackFailure.reason,
+        rollbackFailure.cause || null
+      );
+    }
+    throw partyArmorPenTransactionError(
+      'STRATEGY_PARTY_AP_WRITE_FAILED',
+      writeFailure.write,
+      writeFailure.reason,
+      writeFailure.cause || null
+    );
   }
 
   return { targets: staged.map(row => row.id), buffRate, duration, appliedById,

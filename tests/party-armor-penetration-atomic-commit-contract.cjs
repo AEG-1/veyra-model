@@ -1,0 +1,167 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const effects = require('../src/core/effects.js');
+
+function makeUnit(id) {
+  const unit = effects.makeCombatant({
+    id,
+    side: 'ally',
+    class: 'Paladin',
+    hp: 1000,
+    maxHP: 1000,
+    tokens: 20,
+    tokensMax: 100
+  });
+  unit.armorPenBuff = 0.03;
+  return unit;
+}
+
+function descriptors(unit) {
+  return Object.getOwnPropertyDescriptors(unit);
+}
+
+function applyPartyGrant(units) {
+  return effects.partyArmorPenetration(units, 0.10, 1, { appliedById: 'applier' });
+}
+
+// Positive control: preserve the established grant values, recipient order,
+// caster skip latch, and additive contribution to an existing armor buff.
+{
+  const first = makeUnit('applier');
+  const second = makeUnit('recipient');
+  const result = applyPartyGrant([first, second]);
+
+  assert.deepEqual(result, {
+    targets: ['applier', 'recipient'],
+    buffRate: 0.10,
+    duration: 1,
+    appliedById: 'applier',
+    expiryClock: 'recipient_owner_turn'
+  });
+  for (const unit of [first, second]) {
+    assert.equal(unit.partyArmorPenBuff, 0.10);
+    assert.equal(unit.partyArmorPenTurns, 1);
+    assert.equal(unit.partyArmorPenApplierId, 'applier');
+    assert.equal(unit.armorPenBuff, 0.13);
+  }
+  assert.equal(first.partyArmorPenSkipNextOwnerEnd, true);
+  assert.equal(second.partyArmorPenSkipNextOwnerEnd, false);
+}
+
+// A Proxy may report success for a no-op write on a later recipient. The
+// entire recipient batch must be restored before returning a write failure.
+{
+  const first = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(first);
+  const beforeLater = descriptors(laterRaw);
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([first, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.deepEqual(descriptors(first), beforeFirst,
+    'an earlier recipient must be rolled back when a later recipient acknowledges a no-op');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the no-op recipient and every other field must retain its exact original descriptors');
+}
+
+// A later recipient's write may mutate a field on an earlier recipient after
+// that earlier field has already been committed. Verify the complete batch,
+// then restore all recipients rather than only the field that triggered the
+// final postcondition failure.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let sideEffectApplied = false;
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenApplierId'
+          && descriptor.value === 'applier'
+          && !sideEffectApplied) {
+        sideEffectApplied = true;
+        Object.defineProperty(firstRaw, 'partyArmorPenTurns', {
+          value: 77, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([firstRaw, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === 'applier'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'postcondition_mismatch');
+  assert.equal(sideEffectApplied, true);
+  assert.deepEqual(descriptors(firstRaw), beforeFirst,
+    'cross-recipient mutations must be rolled back to the first recipient snapshot');
+  assert.deepEqual(descriptors(laterRaw), beforeLater,
+    'the later recipient must also return to its complete original descriptor set');
+}
+
+// Rollback itself is a batch: a later restore trap can corrupt a recipient
+// whose field was already restored. The final whole-batch check must surface
+// the residual mismatch as rollback failure rather than ordinary write failure.
+{
+  const firstRaw = makeUnit('applier');
+  const laterRaw = makeUnit('recipient');
+  const beforeFirst = descriptors(firstRaw);
+  const beforeLater = descriptors(laterRaw);
+  let rollbackSideEffect = false;
+  const first = new Proxy(firstRaw, {
+    defineProperty(target, field, descriptor) {
+      const accepted = Reflect.defineProperty(target, field, descriptor);
+      if (field === 'armorPenBuff'
+          && Object.is(descriptor.value, beforeFirst.armorPenBuff.value)
+          && !rollbackSideEffect) {
+        rollbackSideEffect = true;
+        Reflect.defineProperty(laterRaw, 'partyArmorPenTurns', {
+          value: 77, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return accepted;
+    }
+  });
+  const later = new Proxy(laterRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 1) return true;
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => applyPartyGrant([first, later]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_ROLLBACK_FAILED'
+      && error.unitId === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'final_restore_postcondition_mismatch');
+  assert.equal(rollbackSideEffect, true);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(firstRaw, 'armorPenBuff'),
+    beforeFirst.armorPenBuff,
+    'the first recipient write itself is restored even when a later rollback trap corrupts another recipient'
+  );
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(laterRaw, 'partyArmorPenTurns'),
+    { value: 77, writable: true, enumerable: true, configurable: true },
+    'the un-restorable residual is explicitly surfaced rather than silently accepted'
+  );
+  assert.deepEqual(descriptors(laterRaw), {
+    ...beforeLater,
+    partyArmorPenTurns: { value: 77, writable: true, enumerable: true, configurable: true }
+  });
+}
+
+console.log('Party armor penetration atomic commit contract passed: positive control, no-op write rollback, cross-recipient rollback, and rollback-trap integrity verified.');
