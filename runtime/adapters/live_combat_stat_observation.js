@@ -19,6 +19,16 @@ const SOURCE = 'pvp_battle_state.php';
 const SIDES = Object.freeze(['ally', 'enemy']);
 const issuedObservationBatches = new WeakMap();
 
+function objectFromIndexedEntries(entries) {
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    result[entry[0]] = entry[1];
+  }
+  return result;
+}
+
+
 function freezeObservationSnapshot(value, seen = new WeakSet()) {
   if (value === null || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
@@ -854,8 +864,9 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         fields: {},
         fieldStates: {}
       };
-      const fieldSnapshots = Object.fromEntries(Object.entries(PUBLIC_ROSTER_FIELD_MAP)
-        .map(([destination, field]) => [destination, rowSnapshot[field]]));
+      const fieldSnapshotPairs = Object.entries(PUBLIC_ROSTER_FIELD_MAP)
+        .map(entry => [entry[0], rowSnapshot[entry[1]]]);
+      const fieldSnapshots = objectFromIndexedEntries(fieldSnapshotPairs);
       const fieldSnapshotEntries = Object.entries(fieldSnapshots);
       for (let snapshotIndex = 0; snapshotIndex < fieldSnapshotEntries.length; snapshotIndex += 1) {
         const destination = fieldSnapshotEntries[snapshotIndex][0];
@@ -872,15 +883,15 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         tokens: fieldSnapshots.tokens.state,
         tokensMax: fieldSnapshots.tokensMax.state
       };
-      const combatStatSnapshots = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
+      const combatStatSnapshots = objectFromIndexedEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
         field, rowSnapshot[field]
       ]));
       unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field =>
         combatStatSnapshots[field].present);
-      unit.combatStatFieldStates = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
+      unit.combatStatFieldStates = objectFromIndexedEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
         field, combatStatSnapshots[field].state
       ]));
-      unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
+      unit.combatStatValues = objectFromIndexedEntries(CURRENT_COMBAT_STAT_FIELDS
         .filter(field => combatStatSnapshots[field].present)
         .map(field => [field, combatStatSnapshots[field].value]));
       // Deliberately do not infer core attack/defense, equipment, or pet stats
@@ -974,7 +985,7 @@ function buildAttackObservation(log, matchId) {
 }
 
 function projectSingleSourceField(source, candidateFields) {
-  const fieldStates = Object.fromEntries(candidateFields.map(field => [
+  const fieldStates = objectFromIndexedEntries(candidateFields.map(field => [
     field, classifySourceFieldState(source, field)
   ]));
   const presentFields = candidateFields.filter(field =>
