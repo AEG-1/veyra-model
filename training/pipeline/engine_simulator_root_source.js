@@ -3533,6 +3533,8 @@ module.exports=Object.freeze({
   getTrainingSeedInventory,getModelSelectionSeedInventory,authorizeR557V4ModelSelection,
   validateR557V4TrainingCellPairDispositionLedgerForTest,
   validateR557V4TrainingReceiptIdentityForTest,
+  validateR557V4TrainingRootReceipts: (training, lock, trainingInventory, lockCells) =>
+    validateR557V4TrainingRootReceipts(training, lock, trainingInventory, lockCells),
   validateR557V4TrainingRootReceiptsForTest,
   validateR557V4TrainingPolicyRowsForTest,
   validateR557V4PreselectionGateForTest,
