@@ -98,7 +98,9 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
 function createLegalActionsProvider({
   enableRootPowerSlash = false,
   excludeRootTargetId = null,
-  markUnresolvedTargetId = null
+  markUnresolvedTargetId = null,
+  emptyRootCandidateSet = false,
+  omitNativeEmptyMetadata = false
 } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
   const declaredNativeActionNames = Runner.listCatalogNativeActionSkills('Paladin');
@@ -112,7 +114,7 @@ function createLegalActionsProvider({
     evidence: FIXTURE_EVIDENCE
   }));
 
-  return function legalActionsProvider(roster, currentActorId) {
+  return function legalActionsProvider(roster, currentActorId, decisionContext = {}) {
     const actor = roster.find(unit => String(unit.id) === String(currentActorId));
     if (!actor) throw new Error('R824 fixture received an unknown actor');
     const allLivingTargetIds = roster
@@ -139,8 +141,11 @@ function createLegalActionsProvider({
         evidence: FIXTURE_EVIDENCE
       }));
     const actionSkill = isRootActor ? rootSkill : responseSkill;
-    const availableSkillNames = new Set([actionSkill]);
-    if (isRootActor && eligibleTargetIds.length > 0 && enableRootPowerSlash === true) {
+    const availableSkillNames = new Set(
+      isRootActor && emptyRootCandidateSet === true ? [] : [actionSkill]
+    );
+    if (isRootActor && emptyRootCandidateSet !== true
+        && eligibleTargetIds.length > 0 && enableRootPowerSlash === true) {
       availableSkillNames.add('Power Slash');
     }
     const excludedSkills = declaredSkillNames
@@ -186,7 +191,7 @@ function createLegalActionsProvider({
         });
       }
     }
-    return {
+    const provided = {
       complete: true,
       evidence: FIXTURE_EVIDENCE,
       coverage: {
@@ -209,6 +214,59 @@ function createLegalActionsProvider({
       },
       actions
     };
+    if (isRootActor && emptyRootCandidateSet === true && omitNativeEmptyMetadata !== true) {
+      const decisionStateSha256 = typeof decisionContext.decisionStateSha256 === 'string'
+        ? decisionContext.decisionStateSha256 : DIGEST('r824-native-empty-state');
+      const decisionKey = 'r824-test-native-empty:' + String(currentActorId) + ':' + decisionStateSha256;
+      const skillDispositionReport = declaredSkillNames.map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: 'test_native_empty_set_no_legal_candidate',
+        reason: 'The complete synthetic Native fixture explicitly excluded this runtime skill in this decision world.',
+        evidence: FIXTURE_EVIDENCE,
+        legalActionCount: 0,
+        unresolvedGates: [],
+        unresolvedInputs: [],
+        providerCallbackBindings: {
+          availability: null,
+          target: null,
+          actionEnvelopes: []
+        }
+      }));
+      const nativeDecisionMetadata = {
+        actorId: String(currentActorId),
+        decisionKey,
+        decisionBinding: {
+          decisionKey,
+          decisionStateSha256,
+          invocation: 1,
+          providerId: 'veyra-r824-test-native-empty-provider',
+          providerConfigSha256: DIGEST('r824-native-empty-config')
+        },
+        providerCallbackBindingEchoRequired: true,
+        runtimeInventory: {
+          mode: 'decision_bound_runtime_inventory',
+          skillNames: declaredSkillNames.slice(),
+          candidateSkillNames: declaredSkillNames.slice(),
+          unrecognizedSkillNames: [],
+          unrecognizedSkillDispositions: [],
+          evidence: {
+            complete: true,
+            actorId: String(currentActorId),
+            decisionKey,
+            source: 'fixture-only R824 Native empty-set inventory'
+          }
+        },
+        skillDispositionReport
+      };
+      Object.defineProperty(actions, '_nativeDecisionMetadata', {
+        value: nativeDecisionMetadata,
+        enumerable: false,
+        configurable: false,
+        writable: false
+      });
+    }
+    return provided;
   };
 }
 
@@ -275,6 +333,8 @@ function createRolloutContextProvider({
   maxTotalBranches = 1024,
   scaleFixture = false,
   reusePrevalidatedRootActionSet = false,
+  emptyRootCandidateWorldIndex = null,
+  omitNativeEmptyMetadata = false,
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderIdentity = null
@@ -287,7 +347,9 @@ function createRolloutContextProvider({
       ? 'enemy-paladin-5' : null;
     const legalActionsProvider = createLegalActionsProvider({
       enableRootPowerSlash,
-      excludeRootTargetId
+      excludeRootTargetId,
+      emptyRootCandidateSet: emptyRootCandidateWorldIndex === worldIndex,
+      omitNativeEmptyMetadata
     });
     const stateWorlds = [];
     for (let stateIndex = 0; stateIndex < stateWorldCount; stateIndex += 1) {
