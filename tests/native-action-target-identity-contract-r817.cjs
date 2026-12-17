@@ -1588,6 +1588,12 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   const errorDescriptor = nativeGetOwn(globalThis, 'Error');
   const objectAssignDescriptor = nativeGetOwn(Object, 'assign');
   const reflectApplyDescriptor = nativeGetOwn(Reflect, 'apply');
+  const errorMetadataDescriptors = {
+    code: nativeGetOwn(NativeError.prototype, 'code'),
+    field: nativeGetOwn(NativeError.prototype, 'field'),
+    unitIndex: nativeGetOwn(NativeError.prototype, 'unitIndex'),
+    reason: nativeGetOwn(NativeError.prototype, 'reason')
+  };
 
   function exercise(poisonOn, inheritedBalance = false) {
     const fixture = baseRoster();
@@ -1596,6 +1602,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     let getterCalls = 0;
     let hostileCalls = 0;
     let poisoned = false;
+    const errorMetadataSetterCalls = { code: 0, field: 0, unitIndex: 0, reason: 0 };
     const originalUnit = fixture.roster[0];
 
     if (inheritedBalance) {
@@ -1666,6 +1673,15 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
         ...reflectApplyDescriptor,
         value: hostile('Reflect.apply')
       });
+      for (const field of ['code', 'field', 'unitIndex', 'reason']) {
+        nativeDefine(NativeError.prototype, field, {
+          configurable: true,
+          set() {
+            errorMetadataSetterCalls[field] += 1;
+            throw new NativeError('Error.prototype.' + field + ' setter must not run');
+          }
+        });
+      }
     }
 
     const proxiedUnit = new Proxy(originalUnit, {
@@ -1707,6 +1723,11 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       nativeDefine(globalThis, 'Error', errorDescriptor);
       nativeDefine(Object, 'assign', objectAssignDescriptor);
       nativeDefine(Reflect, 'apply', reflectApplyDescriptor);
+      for (const field of ['code', 'field', 'unitIndex', 'reason']) {
+        const descriptor = errorMetadataDescriptors[field];
+        if (descriptor) nativeDefine(NativeError.prototype, field, descriptor);
+        else Reflect.deleteProperty(NativeError.prototype, field);
+      }
     }
     assert.equal(failure?.code, 'STRATEGY_TOKEN_STATE_INVALID',
       'poisoned roster/token descriptors must fail at the explicit token boundary; got '
@@ -1716,6 +1737,11 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       'no replaced Array/Object/Number/String intrinsic may execute after the descriptor trap');
     assert.equal(getterCalls, 0,
       'own and inherited token accessors must not execute during pre-clone validation');
+    assert.deepEqual(errorMetadataSetterCalls, { code: 0, field: 0, unitIndex: 0, reason: 0 },
+      'typed preflight error metadata must be defined as own data without inherited Error.prototype setters');
+    assert.equal(failure.unitIndex, 0);
+    assert.equal(failure.field, 'tokens');
+    assert.equal(failure.reason, 'accessor');
     assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
       'malformed token state must be rejected before all providers');
     assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), iteratorDescriptor);
