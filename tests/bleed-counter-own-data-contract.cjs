@@ -646,4 +646,43 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'defineProperty'), originals.reflectDefine);
 }
 
+// A Bleed vacancy decision must come from the captured own descriptor,
+// never a contradictory caller Proxy get trap.
+{
+  const target = makeTarget('bleed-vacant-slot-own-descriptor', {
+    bleedStacks: 0, bleedTurns: 0
+  });
+  Object.defineProperty(target, 'slotVacant', {
+    value: true, writable: true, enumerable: true, configurable: true
+  });
+  const beforeStacks = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+  const beforeTurns = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  let slotVacantGetCalls = 0;
+  let slotVacantDescriptorCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, field, receiver) {
+      if (field === 'slotVacant') {
+        slotVacantGetCalls += 1;
+        return false;
+      }
+      return Reflect.get(inner, field, receiver);
+    },
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'slotVacant') slotVacantDescriptorCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(inner, field);
+    }
+  });
+  let error;
+  try { api.effects.addBleed(proxy, 1, 2); } catch (caught) { error = caught; }
+
+  assert.equal(error?.code, 'STRATEGY_VACANT_SLOT_NOT_COMBATANT',
+    'the own slotVacant descriptor must reject Bleed even when get lies');
+  assert.equal(slotVacantGetCalls, 0,
+    'Bleed vacancy preflight must not invoke the caller Proxy get trap');
+  assert.equal(slotVacantDescriptorCalls, 1,
+    'Bleed vacancy preflight must inspect the slotVacant own descriptor once');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedStacks'), beforeStacks);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'bleedTurns'), beforeTurns);
+}
+
 console.log('Bleed paired-counter own-data contract passed: application/refresh and owner-turn ticking preserve pair semantics; own/inherited accessors, malformed pairs, unsafe clocks, Proxy reflection failures and non-writable ledgers reject before partial mutation.');
