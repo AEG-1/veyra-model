@@ -5554,6 +5554,12 @@ function partyArmorPenTransactionError(code, write, reason, cause = null) {
 }
 
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {}) {
+  // Snapshot the small identity-list primitives before any recipient
+  // descriptor trap can poison their shared prototypes.
+  const normalizePartyArmorPenId = String;
+  const PartyArmorPenArray = Array;
+  const partyArmorPenArrayFill = Array.prototype.fill;
+  const partyArmorPenReflectApply = Reflect.apply;
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (options === null || (typeof options !== 'object' && typeof options !== 'function')) {
     throw partyArmorPenStateError('options', 'appliedById', 'invalid_options');
@@ -5578,7 +5584,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
   if (appliedById != null && !isValidPartyArmorPenId(appliedById)) {
     throw new TypeError('Party armor penetration applier id must be a primitive recipient id');
   }
-  const normalizedApplierId = appliedById == null ? null : String(appliedById);
+  const normalizedApplierId = appliedById == null ? null : normalizePartyArmorPenId(appliedById);
 
   const fields = {
     armorPenBuff: 0,
@@ -5587,7 +5593,12 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     partyArmorPenApplierId: null,
     partyArmorPenSkipNextOwnerEnd: false
   };
-  const ids = new Set();
+  // The combat roster is bounded and already has a dense indexed shape.
+  // Pre-fill this fixed-size ID table before recipient Proxy traps begin, then
+  // use only indexed reads/writes for duplicate and applier membership checks.
+  const ids = new PartyArmorPenArray(units.length);
+  partyArmorPenReflectApply(partyArmorPenArrayFill, ids, [null]);
+  let idCount = 0;
   const staged = [];
   let stagedCount = 0;
   const fieldEntries = Object.entries(fields);
@@ -5617,9 +5628,17 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
         || typeof rawId === 'bigint')) {
       throw partyArmorPenStateError('unknown', 'id', 'invalid_value');
     }
-    const id = String(rawId);
-    if (ids.has(id)) throw new TypeError(`Duplicate party armor penetration recipient ${id}`);
-    ids.add(id);
+    const id = normalizePartyArmorPenId(rawId);
+    let duplicateId = false;
+    for (let idIndex = 0; idIndex < idCount; idIndex += 1) {
+      if (ids[idIndex] === id) {
+        duplicateId = true;
+        break;
+      }
+    }
+    if (duplicateId) throw new TypeError(`Duplicate party armor penetration recipient ${id}`);
+    ids[idCount] = id;
+    idCount += 1;
 
     const prepared = {};
     for (let fieldIndex = 0; fieldIndex < fieldEntries.length; fieldIndex += 1) {
@@ -5679,7 +5698,11 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {
     stagedCount += 1;
   }
 
-  if (normalizedApplierId != null && !ids.has(normalizedApplierId)) {
+  let applierIsRecipient = normalizedApplierId === null;
+  for (let idIndex = 0; idIndex < idCount; idIndex += 1) {
+    if (ids[idIndex] === normalizedApplierId) applierIsRecipient = true;
+  }
+  if (!applierIsRecipient) {
     const error = new Error(`Party armor penetration applier ${normalizedApplierId} must be one of the recipients`);
     error.code = 'STRATEGY_PARTY_AP_APPLIER_NOT_RECIPIENT';
     throw error;
