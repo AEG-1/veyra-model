@@ -42,6 +42,18 @@ function freezeObservationSnapshot(value, seen = new WeakSet()) {
   return Object.freeze(value);
 }
 
+function appendOwnArrayValue(array, value) {
+  Object.defineProperty(array, String(array.length), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+}
+
+function setFromIndexedValues(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
 function readIssuedObservationR246Batch(observationBatch, normalizedR244State = null) {
   if (observationBatch === null || typeof observationBatch !== 'object') return null;
   const issued = issuedObservationBatches.get(observationBatch);
@@ -122,23 +134,37 @@ const TARGET_DEFENSE_FIELDS = Object.freeze({
 });
 
 function flattenExchangeComponentFields(mapping, prefix = []) {
-  return Object.entries(mapping).flatMap(([component, source]) => {
-    const path = [...prefix, component];
+  // Object.entries() returns indexed tuples. Read them directly rather than
+  // destructuring/spreading arrays, which dispatches the page Array iterator.
+  return Object.entries(mapping).flatMap(entry => {
+    const component = entry[0];
+    const source = entry[1];
+    const path = new Array(prefix.length + 1);
+    for (let index = 0; index < prefix.length; index += 1) path[index] = prefix[index];
+    path[prefix.length] = component;
     return typeof source === 'string'
       ? [{ componentPath: path.join('.'), sourceField: source }]
       : flattenExchangeComponentFields(source, path);
   });
 }
 
+function combineIndexedRows(left, right) {
+  const combined = new Array(left.length + right.length);
+  for (let index = 0; index < left.length; index += 1) combined[index] = left[index];
+  for (let index = 0; index < right.length; index += 1) combined[left.length + index] = right[index];
+  for (let index = 0; index < combined.length; index += 1) Object.freeze(combined[index]);
+  return Object.freeze(combined);
+}
+
 const EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS = Object.freeze({
-  actor: Object.freeze([
-    ...flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row))),
-  target: Object.freeze([
-    ...flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row)))
+  actor: combineIndexedRows(
+    flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
+    flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
+  ),
+  target: combineIndexedRows(
+    flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
+    flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
+  )
 });
 
 const EXCHANGE_FIELDS = Object.freeze({
@@ -529,7 +555,7 @@ const MECHANIC_STATE_FIELDS = Object.freeze([
   { field: 'tauntSkipNextOwnerEnd', valueType: 'boolean' },
   { field: 'tauntSource', valueType: 'nullable_taunt_source' }
 ]);
-const TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const TAUNT_SOURCE_VALUES = setFromIndexedValues(['Taunt', 'Rampage Howl', 'Observed']);
 
 const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   username: 'username',
@@ -548,15 +574,32 @@ const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   effects: 'effects'
 });
 
-const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
-  ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
-  ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
-  ...MECHANIC_STATE_FIELDS.map(spec => spec.field),
-  ...CURRENT_COMBAT_STAT_FIELDS,
+const ROSTER_ROW_SOURCE_FIELDS = (() => {
+  const result = [];
+  const seen = new Set();
+  function appendUnique(value) {
+    if (seen.has(value)) return;
+    seen.add(value);
+    appendOwnArrayValue(result, value);
+  }
+  const publicFields = Object.keys(PUBLIC_ROSTER_FIELD_MAP);
+  for (let index = 0; index < publicFields.length; index += 1) {
+    appendUnique(PUBLIC_ROSTER_FIELD_MAP[publicFields[index]]);
+  }
+  for (let index = 0; index < CURRENT_STATUS_FIELDS.length; index += 1) {
+    appendUnique(CURRENT_STATUS_FIELDS[index].field);
+  }
+  for (let index = 0; index < MECHANIC_STATE_FIELDS.length; index += 1) {
+    appendUnique(MECHANIC_STATE_FIELDS[index].field);
+  }
+  for (let index = 0; index < CURRENT_COMBAT_STAT_FIELDS.length; index += 1) {
+    appendUnique(CURRENT_COMBAT_STAT_FIELDS[index]);
+  }
   // Actor identity is intentionally captured last. A hostile key descriptor
   // trap cannot mutate any public/status/combat field that remains to be read.
-  'key'
-])]);
+  appendUnique('key');
+  return Object.freeze(result);
+})();
 
 // Capture the row's own descriptors once, before deriving any actor, public,
 // status, token or combat-stat projection. Proxy descriptor/prototype traps may

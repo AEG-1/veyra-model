@@ -9,6 +9,17 @@ const VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v3';
 const PREVIOUS_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v2';
 const LEGACY_VALUE_OBSERVATION_SCHEMA = 'veyra_public_state_value_observation_v1';
 const FEATURE_SCHEMA = 'veyra_strategic_value_features_v5';
+const VALUE_FEATURE_SET = Set;
+const VALUE_FEATURE_SET_ADD = VALUE_FEATURE_SET.prototype.add;
+const VALUE_FEATURE_REFLECT_APPLY = Reflect.apply;
+
+function valueFeatureSetFromArray(values) {
+  const result = new VALUE_FEATURE_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    VALUE_FEATURE_REFLECT_APPLY(VALUE_FEATURE_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
 
 function finiteNonnegative(value, label, { optional = false } = {}) {
   if (value == null && optional) return null;
@@ -127,16 +138,16 @@ function slug(value) {
 }
 
 
-const HISTORY_EVENT_TYPES = new Set([
+const HISTORY_EVENT_TYPES = valueFeatureSetFromArray([
   'attack', 'heal', 'status', 'passive', 'advanced_resource', 'advanced_effect',
   'support', 'revive', 'splash', 'equipment_passive', 'info', 'shield', 'turn', 'other'
 ]);
-const HISTORY_RESULT_TYPES = new Set([
+const HISTORY_RESULT_TYPES = valueFeatureSetFromArray([
   'hit', 'critical', 'crit', 'miss', 'evade', 'evaded', 'blocked', 'killed',
   'healed', 'applied', 'refreshed', 'expired', 'resisted', 'skipped',
   'revived', 'redirected', 'reflected', 'other'
 ]);
-const HISTORY_PHASES = new Set([
+const HISTORY_PHASES = valueFeatureSetFromArray([
   'action', 'before_action', 'root_before_action', 'post_action', 'scheduled_decision',
   'scheduled_leaf', 'search_continuation', 'simulation', 'owner_start', 'owner_end',
   'owner_turn_start', 'owner_turn_end', 'owner_start_before_dot', 'round_start',

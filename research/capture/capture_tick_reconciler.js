@@ -14,6 +14,18 @@
 
 const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 
+const CAPTURE_TICK_SET = Set;
+const CAPTURE_TICK_SET_ADD = CAPTURE_TICK_SET.prototype.add;
+const CAPTURE_TICK_REFLECT_APPLY = Reflect.apply;
+
+function captureTickSetFromArray(values) {
+  const result = new CAPTURE_TICK_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    CAPTURE_TICK_REFLECT_APPLY(CAPTURE_TICK_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
 const PROFILE_FIELDS = Object.freeze({
   attackCoreBase: Object.freeze({ role: 'actor', formulaKey: 'attack_core_base', manifestPath: ['attack', 'base'] }),
   attackEquipmentBase: Object.freeze({ role: 'actor', formulaKey: 'equipment_attack_base', manifestPath: ['attack', 'equipment'] }),
@@ -262,13 +274,13 @@ function getOrCreateProfile(profiles, manifestMembers, unitKey, side) {
   return profiles.get(unitKey);
 }
 
-const TOKEN_ACTION_KINDS = new Set([
+const TOKEN_ACTION_KINDS = captureTickSetFromArray([
   'attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage'
 ]);
-const TOKEN_VALID_OBSERVATION_STATUSES = new Set([
+const TOKEN_VALID_OBSERVATION_STATUSES = captureTickSetFromArray([
   'numeric_zero', 'numeric_positive', 'numeric_string_zero', 'numeric_string_positive'
 ]);
-const TOKEN_NONVALUE_OBSERVATION_STATUSES = new Set([
+const TOKEN_NONVALUE_OBSERVATION_STATUSES = captureTickSetFromArray([
   'absent', 'accessor', 'reflection_failure', 'explicit_null', 'malformed'
 ]);
 const TOKEN_NONVALUE_RAW_TYPES = Object.freeze({
@@ -277,7 +289,7 @@ const TOKEN_NONVALUE_RAW_TYPES = Object.freeze({
   reflection_failure: 'unreadable',
   explicit_null: 'null'
 });
-const TOKEN_MALFORMED_RAW_TYPES = new Set([
+const TOKEN_MALFORMED_RAW_TYPES = captureTickSetFromArray([
   'number', 'string', 'boolean', 'array', 'object', 'function', 'symbol', 'bigint', 'undefined'
 ]);
 

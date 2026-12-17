@@ -15,7 +15,19 @@
 const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 const CaptureTickReconciler = __require('research/capture/capture_tick_reconciler.js');
 
-const ACTION_KINDS = new Set(['attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage']);
+const CAPTURE_TURN_SET = Set;
+const CAPTURE_TURN_SET_ADD = CAPTURE_TURN_SET.prototype.add;
+const CAPTURE_TURN_REFLECT_APPLY = Reflect.apply;
+function captureTurnSetFromArray(values) {
+  const result = new CAPTURE_TURN_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    CAPTURE_TURN_REFLECT_APPLY(CAPTURE_TURN_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+const ACTION_KINDS = captureTurnSetFromArray([
+  'attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage'
+]);
 const MAX_ROTATION_PERIOD = 8;
 const MAX_ORDER_PERIOD = 10;
 
