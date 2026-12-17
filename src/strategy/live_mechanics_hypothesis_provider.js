@@ -418,6 +418,7 @@ function buildLiveMechanicsHypothesisSet({
       && sourceLog.hasFormula === true;
     if (!sourceLogQualifies) {
       return [{
+        logId: logId.value,
         actorId,
         targetId,
         effectName: null,
@@ -442,6 +443,7 @@ function buildLiveMechanicsHypothesisSet({
     const effectSourceFieldState = effectSource.valid
       ? readOwnDataValue(effectSource.value, 'fieldState') : { valid: false };
     return [{
+      logId: logId.value,
       actorId,
       targetId,
       effectName: effectName.valid && typeof effectName.value === 'string'
@@ -616,6 +618,27 @@ const seenAegisLogIds = new Set();
     if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
     return true;
   }
+
+  function recordIncompleteStatusObservation(row, disposition, rationale) {
+    const pair = judgmentSealStatusObservationPairs.find(candidate => candidate.logId === row.logId);
+    if (!pair) return false;
+    const knownMechanic = [
+      'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire'
+    ].includes(pair.effectName)
+      && pair.effectSourceStatus === 'single_field'
+      && ['effect', 'curse', 'status'].includes(pair.effectSourceField)
+      && pair.effectSourceFieldState === 'nonempty_string';
+    recordUnmodeledMechanic(
+      knownMechanic ? pair.effectName : 'Unclassified status',
+      pair.targetId,
+      pair.logId,
+      rationale,
+      pair.actorId,
+      disposition
+    );
+    return true;
+  }
+
   for (const row of eventEvidence.effectObservations || []) {
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
@@ -636,7 +659,36 @@ const seenAegisLogIds = new Set();
       && row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
       && (!sourceLog || sourceLog.kind !== 'status'
         || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true);
-    if (unjoinedStatusObservation) continue;
+    if (unjoinedStatusObservation) {
+      recordIncompleteStatusObservation(
+        row,
+        'source_status_join_unresolved',
+        'A same-response status observation has no qualifying source status/detail/formula join. It remains unclassified coverage and a target-scoped/global blocker; no typed state patch is emitted.'
+      );
+      continue;
+    }
+
+    // The status index already preserves a target-only or global blocker when
+    // a source-qualified status row lacks a complete actor/recipient identity.
+    // Keep that row in unmodeled coverage rather than turning the incomplete
+    // identity into a full-response failure in the older typed-effect path.
+    if (row && row.kind === 'status'
+        && Number.isSafeInteger(row.logId)
+        && judgmentSealStatusObservationPairs.some(pair => pair.logId === row.logId)) {
+      const statusPair = judgmentSealStatusObservationPairs.find(pair => pair.logId === row.logId);
+      const actor = readOwnDataValue(row, 'actor');
+      const actorSide = actor.valid ? readOwnDataValue(actor.value, 'side') : { valid: false };
+      const sourceActor = statusPair.actorId ? unitsById.get(statusPair.actorId) : null;
+      const actorBound = !!sourceActor && actorSide.valid && actorSide.value === sourceActor.side;
+      if (!actorBound || statusPair.targetId == null) {
+        recordIncompleteStatusObservation(
+          row,
+          'participant_identity_incomplete',
+          'A source-qualified status event cannot bind both its source actor and recipient to the same-response roster. Preserve its known target or global blocker and do not synthesize typed state.'
+        );
+        continue;
+      }
+    }
 
     const potentialStatusEffectRow = row
       && row.source === 'pvp_battle_state.php'
@@ -680,7 +732,17 @@ const seenAegisLogIds = new Set();
     // The source projection intentionally omits ambiguous raw aliases. If a
     // row could be either Poison or Bleed, fail closed rather than classifying
     // it as an unrelated status and scoring a partial response.
-    if (effectSource?.status === 'ambiguous_multiple_fields') return null;
+    if (effectSource?.status === 'ambiguous_multiple_fields') {
+      if (row.kind === 'status') {
+        recordIncompleteStatusObservation(
+          row,
+          'source_status_classification_ambiguous',
+          'The source status log is joined, but its effect/curse/status aliases are ambiguous. Retain a target-scoped/global unclassified status blocker rather than dropping independent recipients.'
+        );
+        continue;
+      }
+      return null;
+    }
     if (row.effect === 'Judgment Seal') {
       if (effectSource?.status !== 'single_field'
           || !['effect', 'curse', 'status'].includes(effectSource.field)

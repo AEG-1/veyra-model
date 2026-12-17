@@ -1873,6 +1873,86 @@ for (const actor of [undefined, { key: 'unmapped:actor', side: 'enemy' }]) {
   assert.equal(incompleteActorStatus.coverage.generatedScenarioCount, 1);
 }
 
+// A recognized Judgment Seal status row with an incomplete actor identity
+// remains scoped to its verified recipient instead of rejecting every world.
+for (const actor of [undefined, { key: 'unmapped:actor', side: 'enemy' }]) {
+  const incompleteSealActorEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Judgment Seal',
+      actor,
+      target: { key: 'ally:2', side: 'ally' }
+    }]
+  };
+  const incompleteSealActor = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: incompleteSealActorEvidence
+  });
+  assert.equal(incompleteSealActor.coverage.hypothesisGroupCount, 0);
+  assert.equal(incompleteSealActor.coverage.generatedScenarioCount, 1);
+  assert.ok(incompleteSealActor.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Judgment Seal'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'participant_identity_incomplete'
+      && row.eventLogIds.includes(43)),
+  'the exact recipient retains a Judgment Seal blocker when actor identity is incomplete');
+}
+
+// A positively classified Poison event is a separate Engine mechanic even
+// when its source actor is unavailable. It remains visible as unresolved
+// coverage and must not suppress a Seal alternative for the same recipient.
+{
+  const incompletePoisonActorEvidence = {
+    ...judgmentSealSameRecipientPoisonEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      actor: undefined,
+      target: { key: 'ally:2', side: 'ally' }
+    }]
+  };
+  const incompletePoisonActor = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: sameRecipientPoisonRoster,
+    eventEvidence: incompletePoisonActorEvidence
+  });
+  assert.equal(incompletePoisonActor.coverage.hypothesisGroupCount, 1);
+  assert.equal(incompletePoisonActor.coverage.generatedScenarioCount, 2);
+  assert.ok(incompletePoisonActor.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Poison'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'participant_identity_incomplete'
+      && row.eventLogIds.includes(43)),
+  'the distinct Poison event remains covered without fabricating its source actor');
+}
+
+// An incomplete known Seal status on another recipient must not suppress an
+// independent final attack sensitivity for the candidate recipient.
+{
+  const independentIncompleteSealEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...poisonObservation,
+      logId: 43,
+      effect: 'Judgment Seal',
+      actor: undefined,
+      target: { key: 'enemy:1', side: 'enemy' }
+    }]
+  };
+  const independentIncompleteSeal = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: independentIncompleteSealEvidence
+  });
+  assert.equal(independentIncompleteSeal.coverage.hypothesisGroupCount, 1);
+  assert.equal(independentIncompleteSeal.coverage.generatedScenarioCount, 2);
+  assert.ok(independentIncompleteSeal.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Judgment Seal'
+      && row.recipientId === 'rogue-1'
+      && row.disposition === 'participant_identity_incomplete'
+      && row.eventLogIds.includes(43)));
+}
+
 // A target-only blocker is recipient-scoped: an unclassified event targeting
 // another known roster participant must not hide this independent Seal option.
 const missingActorOtherRecipientEvidence = {
@@ -2217,7 +2297,6 @@ for (const invalid of [
   { ...poisonObservation, durationFullTurns: '2' },
   { ...poisonObservation, durationFullTurns: 0 },
   { ...poisonObservation, temporalScope: 'current_remaining_status' },
-  { ...bleedObservation, effectSource: { status: 'ambiguous_multiple_fields' } },
   { ...bleedObservation, target: { key: 'unmapped:target', side: 'ally' } }
 ]) {
   const result = buildLiveMechanicsHypothesisSet({
@@ -2232,6 +2311,33 @@ for (const invalid of [
   assert.equal(result, null, 'malformed or unbound status evidence must not create a hypothesis');
 }
 
+
+// Ambiguous effect/curse/status aliases stay as target-scoped unclassified
+// coverage. They must not be promoted into Poison/Bleed or discard an
+// independent recipient's baseline worlds.
+{
+  const ambiguousStatusEvidence = {
+    ...judgmentSealCompetingStatusEvidence,
+    effectObservations: [{
+      ...bleedObservation,
+      logId: 43,
+      actor: { key: 'enemy:1', side: 'enemy' },
+      target: { key: 'ally:2', side: 'ally' },
+      effectSource: { status: 'ambiguous_multiple_fields' }
+    }]
+  };
+  const ambiguousStatus = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: ambiguousStatusEvidence
+  });
+  assert.ok(ambiguousStatus);
+  assert.equal(ambiguousStatus.coverage.hypothesisGroupCount, 0);
+  assert.equal(ambiguousStatus.coverage.generatedScenarioCount, 1);
+  assert.ok(ambiguousStatus.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Unclassified status'
+      && row.recipientId === 'warrior-2'
+      && row.disposition === 'source_status_classification_ambiguous'
+      && row.eventLogIds.includes(43)));
+}
 
 // A source-marked accessor is not an absent field. Descriptor inspection must
 // reject it without invoking the getter, rather than synthesizing a status-only
