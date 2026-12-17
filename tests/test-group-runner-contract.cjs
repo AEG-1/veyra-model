@@ -5,6 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { TEST_GROUPS, TEST_GROUP_ORDER } = require('../scripts/test-groups.js');
+const {
+  PARALLEL_TESTS,
+  PARALLEL_TEST_CONCURRENCY
+} = require('../scripts/run-test-groups.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const EXPECTED_GROUPS = [
@@ -29,6 +33,26 @@ for (const testPath of flattened) {
     `test path must stay under tests/: ${testPath}`);
   assert.ok(fs.statSync(path.join(ROOT, testPath)).isFile(),
     `registered test does not exist: ${testPath}`);
+}
+
+// Only the four measured CPU-heavy simulator fixtures run concurrently.
+// All tests remain in the canonical group and still execute on every full run.
+assert.equal(PARALLEL_TEST_CONCURRENCY, 2,
+  'parallel simulation must remain bounded to two workers on standard CI runners');
+assert.equal(new Set(PARALLEL_TESTS).size, PARALLEL_TESTS.length,
+  'parallel test inventory must not contain duplicates');
+for (const testPath of PARALLEL_TESTS) {
+  assert.ok(TEST_GROUPS['training-evaluation'].includes(testPath),
+    `parallel test must remain in the canonical training-evaluation group: ${testPath}`);
+}
+const markLifecycleIndex = TEST_GROUPS['training-evaluation']
+  .indexOf('tests/opponent-policy-engine-brand-guilt-r824.cjs');
+assert.ok(markLifecycleIndex >= 0, 'R824 mark-lifecycle preflight must remain registered');
+for (const testPath of PARALLEL_TESTS) {
+  assert.ok(
+    markLifecycleIndex < TEST_GROUPS['training-evaluation'].indexOf(testPath),
+    `R824 mark-lifecycle preflight must run before parallel rollout fixture: ${testPath}`
+  );
 }
 
 function listCjsFiles(directory, relative = 'tests') {
@@ -67,4 +91,7 @@ const invalid = spawnSync(process.execPath, ['scripts/run-test-groups.js', 'not-
 assert.equal(invalid.status, 2);
 assert.match(invalid.stderr, /Available groups: mechanics, action-runtime, browser-userscript/);
 
-console.log(`Test-group contract passed: ${flattened.length} smoke tests across ${EXPECTED_GROUPS.length} groups`);
+console.log(
+  `Test-group contract passed: ${flattened.length} smoke tests across ${EXPECTED_GROUPS.length} groups; `
+    + `${PARALLEL_TESTS.length} heavy simulation fixtures use ${PARALLEL_TEST_CONCURRENCY} workers`
+);
