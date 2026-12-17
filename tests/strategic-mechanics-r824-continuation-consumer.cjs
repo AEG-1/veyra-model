@@ -153,16 +153,12 @@ function createLegalActionsProvider({
       .map(skillName => ({
         skillName,
         status: 'excluded',
-        reasonCode: isRootActor && emptyRootCandidateSet === true
-          ? 'test_native_empty_set_no_legal_candidate'
-          : isRootActor && skillName === 'Power Slash' && !enableRootPowerSlash
-            ? 'TEST_MECHANICS_WORLD_CANDIDATE_GATE'
-            : 'test_fixture_inventory_exclusion',
-        reason: isRootActor && emptyRootCandidateSet === true
-          ? 'This synthetic mechanics world explicitly excludes every inventoried root skill and returns no legal candidates.'
-          : isRootActor && skillName === 'Power Slash' && !enableRootPowerSlash
-            ? 'This synthetic mechanics world withholds the optional root Power Slash candidate.'
-            : 'This actor fixture exposes only its selected synthetic attack slot.',
+        reasonCode: isRootActor && skillName === 'Power Slash' && !enableRootPowerSlash
+          ? 'TEST_MECHANICS_WORLD_CANDIDATE_GATE'
+          : 'test_fixture_inventory_exclusion',
+        reason: isRootActor && skillName === 'Power Slash' && !enableRootPowerSlash
+          ? 'This synthetic mechanics world withholds the optional root Power Slash candidate.'
+          : 'This actor fixture exposes only its selected synthetic attack slot.',
         evidence: FIXTURE_EVIDENCE
       }));
     const actions = [];
