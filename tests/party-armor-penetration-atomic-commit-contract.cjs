@@ -23,8 +23,8 @@ function descriptors(unit) {
   return Object.getOwnPropertyDescriptors(unit);
 }
 
-function applyPartyGrant(units) {
-  return effects.partyArmorPenetration(units, 0.10, 1, { appliedById: 'applier' });
+function applyPartyGrant(units, options = {}) {
+  return effects.partyArmorPenetration(units, 0.10, 1, { appliedById: 'applier', ...options });
 }
 
 // Positive control: preserve the established grant values, recipient order,
@@ -189,6 +189,65 @@ function applyPartyGrant(units) {
     ...beforeLater,
     partyArmorPenTurns: { value: 77, writable: true, enumerable: true, configurable: true }
   });
+}
+
+
+// Descriptor values are state, not coercion inputs. Reject malformed numeric
+// strings, booleans and objects without invoking user-defined conversion hooks.
+{
+  const invalidCases = [
+    ['partyArmorPenTurns', '1'],
+    ['partyArmorPenBuff', true],
+    ['armorPenBuff', '0.03'],
+    ['partyArmorPenSkipNextOwnerEnd', 'false']
+  ];
+  for (const [field, value] of invalidCases) {
+    const applier = makeUnit('applier');
+    const recipient = makeUnit('recipient');
+    Object.defineProperty(recipient, field, {
+      value, writable: true, enumerable: true, configurable: true
+    });
+    assert.throws(() => applyPartyGrant([applier, recipient]), error =>
+      error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+        && error.unitId === 'recipient'
+        && error.field === field
+        && error.reason === 'invalid_value');
+  }
+}
+
+// Existing recipient ledger objects and the applier id must never execute
+// valueOf/Symbol.toPrimitive during preflight or error construction.
+{
+  let coercionCalls = 0;
+  const hostile = {
+    valueOf() {
+      coercionCalls += 1;
+      throw new Error('valueOf must not run');
+    },
+    [Symbol.toPrimitive]() {
+      coercionCalls += 1;
+      throw new Error('Symbol.toPrimitive must not run');
+    }
+  };
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  Object.defineProperty(recipient, 'armorPenBuff', {
+    value: hostile, writable: true, enumerable: true, configurable: true
+  });
+  assert.throws(() => applyPartyGrant([applier, recipient]), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.unitId === 'recipient'
+      && error.field === 'armorPenBuff'
+      && error.reason === 'invalid_value');
+  assert.equal(coercionCalls, 0);
+
+  const cleanApplier = makeUnit('applier');
+  const cleanRecipient = makeUnit('recipient');
+  assert.throws(() => applyPartyGrant([cleanApplier, cleanRecipient], {
+    appliedById: hostile
+  }), error => error instanceof TypeError
+    && /primitive recipient id/.test(error.message));
+  assert.equal(coercionCalls, 0);
 }
 
 console.log('Party armor penetration atomic commit contract passed: positive control, no-op write rollback, cross-recipient rollback, and rollback-trap integrity verified.');
