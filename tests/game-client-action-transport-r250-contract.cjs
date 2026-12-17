@@ -8325,7 +8325,7 @@ async function main() {
       });
       try {
         await assert.rejects(() => actionTransport.runGameClientEngineTurn({
-          payload: structuredClone(completePayload),
+          payload: structuredClone(partialPayload),
           pageUserId: 'u-1',
           myBattleSide: 'ally',
           matchId: 7001,
