@@ -205,7 +205,7 @@ function aegisEngineSnapshotFailure(field, reason) {
   throw error;
 }
 
-function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
+function cloneAegisEngineSnapshotValue(value, state, field, depth = 0, preserveNullPrototype = false) {
   const type = typeof value;
   if (value === null || type === 'undefined' || type === 'string'
       || type === 'number' || type === 'boolean' || type === 'bigint') {
@@ -282,7 +282,9 @@ function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
   } else {
     // structuredClone normalizes plain and cross-realm data records to an
     // ordinary record. Every member below is read from its own data descriptor.
-    output = EFFECTS_OBJECT_CREATE(EFFECTS_OBJECT_PROTOTYPE);
+    output = EFFECTS_OBJECT_CREATE(
+      preserveNullPrototype && prototype === null ? null : EFFECTS_OBJECT_PROTOTYPE
+    );
   }
 
   EFFECTS_REFLECT_APPLY(EFFECTS_WEAKSET_ADD, state.active, [value]);
@@ -303,7 +305,8 @@ function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
           aegisEngineSnapshotFailure(field + '[' + String(index) + ']', 'accessor');
         }
         const nested = cloneAegisEngineSnapshotValue(
-          descriptor.value, state, field + '[' + String(index) + ']', depth + 1
+          descriptor.value, state, field + '[' + String(index) + ']', depth + 1,
+          preserveNullPrototype
         );
         effectsWriteArrayIndex(output, index, nested);
       }
@@ -367,7 +370,8 @@ function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
           aegisEngineSnapshotFailure(field + '.' + key, 'accessor');
         }
         const nested = cloneAegisEngineSnapshotValue(
-          descriptor.value, state, field + '.' + key, depth + 1
+          descriptor.value, state, field + '.' + key, depth + 1,
+          preserveNullPrototype
         );
         EFFECTS_OBJECT_DEFINE_PROPERTY(output, key, {
           value: nested, writable: true, enumerable: true, configurable: true
@@ -380,13 +384,13 @@ function cloneAegisEngineSnapshotValue(value, state, field, depth = 0) {
   return output;
 }
 
-function cloneEngineOwnedCombatantSnapshot(value, normalizeMissingAegisLedger) {
+function cloneEngineOwnedCombatantSnapshot(value, normalizeMissingAegisLedger, preserveNullPrototype = false) {
   // Native supplies a source-bounded own-data graph. Re-clone that graph with
   // own indexed writes rather than structuredClone, whose internal Array
   // reconstruction can dispatch through a page-installed numeric setter.
   const cloned = cloneAegisEngineSnapshotValue(value, {
     active: new EFFECTS_WEAKSET_CONSTRUCTOR(), nodes: 0, stringUnits: 0
-  }, 'engineCombatantSnapshot');
+  }, 'engineCombatantSnapshot', 0, preserveNullPrototype);
   const isArray = EFFECTS_ARRAY_IS_ARRAY(cloned);
   let participants;
   if (isArray) {
@@ -439,7 +443,7 @@ function cloneAegisEngineOwnedCombatants(value) {
 }
 
 function cloneNativeSnapshotCombatants(value) {
-  return cloneEngineOwnedCombatantSnapshot(value, false);
+  return cloneEngineOwnedCombatantSnapshot(value, false, true);
 }
 function validateTauntState(unit, label = 'combatant') {
   const turns = unit.tauntTurnsRemaining ?? 0;
