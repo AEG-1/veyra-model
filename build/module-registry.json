@@ -64,11 +64,18 @@
       "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196"
     },
     {
+      "id": "data/plan07_simulator_root_seed_manifest_r557_v4.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 6893,
+      "sha256": "af9a628c4b046a431d080951e9f01e71ffe84f3f9919f89787ff09d91b50a97c"
+    },
+    {
       "id": "data/r173_simulator_identity.json",
       "oldId": null,
       "type": "json",
       "bytes": 447,
-      "sha256": "fb0dbe5b095f0f17183de19fe3aca0247a71e259547154a6e658f560eac37f9d"
+      "sha256": "2fffa7ee0223cf2d3a9cc04a14e4b73b234d4bebf11ddf4e6f31f1d9ec5ef442"
     },
     {
       "id": "data/skill_book.json",
@@ -176,6 +183,13 @@
       "sha256": "f69454b39300f9cada2f88f03957fbeb3eaafb544e4a77f5a3a23fedfc83e09d"
     },
     {
+      "id": "runtime/adapters/source_response_identity.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 2900,
+      "sha256": "fa91a7b17fc0a7fa8e65146ed2532d59edb691d3f3df1881c2ef28a58aac9b4b"
+    },
+    {
       "id": "runtime/safety/production_runtime_controls.js",
       "oldId": "runtime/safety/production_runtime_controls_r459.js",
       "type": "js",
@@ -263,8 +277,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 286195,
-      "sha256": "326dcbfccae721366ecab6f3869edda83b401fd4394af4dd663b00c6849b1de7"
+      "bytes": 303944,
+      "sha256": "0e2f2a5c5ba4d507c5dbe7f601b87b4cc67c219a60bc7cf4116ced180bb579ec"
     },
     {
       "id": "src/core/engine.js",
@@ -365,6 +379,13 @@
       "sha256": "8d2efb5350fd5497573d343ede35eadc2f99ec41cff7ba41eac07fc09b8e0d35"
     },
     {
+      "id": "src/strategy/candidate_continuation_feature_provider.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 38678,
+      "sha256": "6c12493688ed6026f6ed83b801e2ab140fd7d1f597af4b72c1a10e12bc189673"
+    },
+    {
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js",
@@ -382,15 +403,15 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 29395,
-      "sha256": "0055489fe495cc4f4654fa741eb08f28edb18baad7391b3a1dd102171bf7fef6"
+      "bytes": 58146,
+      "sha256": "64753facb65379cad87a9683c2f8e4bf69999b3af5aa37131ea4db65282fd7f7"
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 40389,
-      "sha256": "a0fc0b449122cecf2feef38976d18fe27ca0938bf3b3d935095909a7e1959307"
+      "bytes": 64865,
+      "sha256": "2dbff2921f9577f6327f786ec5c8f02fb7de25c1af7eeaafd88a9dd4cea4443a"
     },
     {
       "id": "src/strategy/model_inference.js",
@@ -403,8 +424,15 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 125865,
-      "sha256": "4be4120e5a2c74a456a10aedd7b05b9224f42c5d68d7968cf7b7e4133c54c6bb"
+      "bytes": 166301,
+      "sha256": "376c336dd39372f7f9a4929d7b291f37db25341ed05ebe11058dd005f12bc3ec"
+    },
+    {
+      "id": "src/strategy/opponent_runtime_state_belief.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 174223,
+      "sha256": "ece81620f134e1615a52cb974010582f72880cc7849c36adffe38ea6f2080587"
     },
     {
       "id": "src/strategy/policy_runtime.js",
@@ -417,8 +445,22 @@
       "id": "src/strategy/strategic_counterfactual_runner.js",
       "oldId": "src/strategy/strategic_counterfactual_runner_research173.js",
       "type": "js",
-      "bytes": 197080,
-      "sha256": "53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b"
+      "bytes": 229332,
+      "sha256": "f79102aa43689f8202701a3727e4be2f0ba51472b7601bac4aafe1b85d32b441"
+    },
+    {
+      "id": "src/strategy/strategic_hypothesis_policy_consumer.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 19880,
+      "sha256": "1b8050d195061fec91f890ad0608343cc313e2b1a606e72f6ef4e52987176f55"
+    },
+    {
+      "id": "src/strategy/strategic_mechanics_r824_continuation_consumer.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 45614,
+      "sha256": "c9b334611bfa5bcc1127472f56842e4e2d523faa610edf1da498d31d3c687fc7"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual.js",
@@ -552,6 +594,20 @@
       "type": "js",
       "bytes": 31694,
       "sha256": "a999e1597dcf6cecf3962c990749d62c212f263b75a32e0b06595f4a5072d3b1"
+    },
+    {
+      "id": "training/wpr/candidate_continuation_training_rows.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 17644,
+      "sha256": "a88d0798ca07e05e297a4c452b216127ae1055e4e913c71644a0e55a1be3f6c8"
+    },
+    {
+      "id": "training/wpr/candidate_continuation_wpr_model.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 108629,
+      "sha256": "9d564990314f18028a9afc519a50270fe5fa08ccb06f59f6bb28987c2c40736d"
     },
     {
       "id": "training/wpr/engine_selfplay_wpr_population.js",
