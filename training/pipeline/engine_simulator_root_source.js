@@ -1758,6 +1758,7 @@ function authorizeR557V4Calibration(
     trainingLockSha256: lock.lockSha256,
     trainingLockIdentitySha256: lock.identitySha256,
     trainingRootClusterManifestSha256: trainingSource.rootClusterManifest.sha256,
+    selectionReceipt,
     selectionReceiptSha256: selectionReceipt.receiptSha256,
     selectionReceiptAttestationSha256,
     selectionWorkflowCommit: selectionReceipt.selectionWorkflowCommit,
@@ -2104,21 +2105,28 @@ function getCalibrationSeedInventory(rootGeneratorVersion = ROOT_GENERATOR_VERSI
     fail('the calibration-only inventory API is reserved for the R557.4 split protocol',
       'R557_CALIBRATION_SEED_INVENTORY_VERSION_MISMATCH');
   }
-  // Validate receipt structure before capability matching so malformed or
-  // resealed receipts retain their precise integrity error. This does not
-  // disclose inventory rows: the opaque attested capability is still required
-  // before the pinned partition is projected or issued.
-  validateR557V4SelectionReceipt(selectionReceipt);
+  // Check the source-issued capability and exact receipt object identity
+  // before inspecting any caller-supplied receipt fields. An unauthorized
+  // caller must not be able to use malformed receipt contents as a validity
+  // oracle. The identity is retained in the private WeakMap at issuance.
   const proof = authorization && V4_CALIBRATION_AUTHORIZATIONS.get(authorization);
   if (!proof || proof.schema !== 'veyra.plan07.stage_d.calibration_inventory_authorization.r557_v4.v1'
       || proof.currentRunAuthorization?.scope !== 'calibration'
       || proof.currentRunAuthorization.workflowPath
         !== R557_V4_CURRENT_RUN_POLICIES.calibration.workflowPath
-      || proof.selectionReceiptSha256 !== selectionReceipt.receiptSha256
+      || proof.selectionReceipt !== selectionReceipt) {
+    fail('R557.4 calibration inventory requires a source-issued attested selection receipt capability',
+      'R557_CALIBRATION_AUTHORIZATION_REQUIRED');
+  }
+  // The authorized object may still have been mutated after capability
+  // issuance. Revalidate its digest and all source/partition bindings only
+  // after authorization and exact-object matching have succeeded.
+  validateR557V4SelectionReceipt(selectionReceipt);
+  if (proof.selectionReceiptSha256 !== selectionReceipt.receiptSha256
       || proof.trainingReceiptSha256 !== selectionReceipt.trainingReceiptSha256
       || proof.trainingLockSha256 !== selectionReceipt.trainingLockSha256
       || proof.trainingLockIdentitySha256 !== selectionReceipt.trainingLockIdentitySha256) {
-    fail('R557.4 calibration inventory requires a source-issued attested selection receipt capability',
+    fail('R557.4 calibration authorization no longer matches the verified selection receipt',
       'R557_CALIBRATION_AUTHORIZATION_REQUIRED');
   }
   const pinned = getPinnedSeedManifestState(version).manifest;
