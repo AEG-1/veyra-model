@@ -2111,4 +2111,101 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'conflicting resource aliases remain a failure rather than being normalized');
 }
 
+
+// A valid later-row ownKeys Proxy may replace Array.prototype find/filter/map
+// after the roster snapshot begins. The Native bridge must preserve actor
+// lookup, Aegis participant branding/substitution and owner-turn expiry without
+// invoking those page-owned methods or losing branded participants.
+{
+  const roster = makeRoster();
+  const actor = roster[0];
+  const protectedAlly = effects.makeCombatant({
+    id: 'token-ledger-aegis-recipient', side: 'ally', class: 'Cleric',
+    hp: 800, maxHP: 1000, tokens: 8, tokensMax: 40,
+    resource: 0, resourceMax: 100, advancedResourceName: 'Grace'
+  });
+  effects.applyAegisProtection(protectedAlly, actor);
+  roster.push(protectedAlly);
+
+  const originalLaterRow = roster[1];
+  const methodNames = ['find', 'filter', 'map'];
+  const originalDescriptors = {
+    find: Object.getOwnPropertyDescriptor(Array.prototype, 'find'),
+    filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+    map: Object.getOwnPropertyDescriptor(Array.prototype, 'map')
+  };
+  const poisonedCalls = { find: 0, filter: 0, map: 0 };
+  let ownKeysCalls = 0;
+  let resolverCalls = 0;
+  let result = null;
+  let failure = null;
+
+  roster[1] = new Proxy(originalLaterRow, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      for (let index = 0; index < methodNames.length; index += 1) {
+        const method = methodNames[index];
+        Object.defineProperty(Array.prototype, method, {
+          configurable: true,
+          enumerable: false,
+          writable: true,
+          value() {
+            poisonedCalls[method] += 1;
+            return method === 'find' ? undefined : [];
+          }
+        });
+      }
+      return Reflect.ownKeys(target);
+    }
+  });
+
+  const suppliedAction = action();
+  suppliedAction.skill = { name: 'Aegis Snapshot Method Probe', kind: 'support' };
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  const transition = NativeTransition.createNativeActionTransition({
+    actionResolvers: { 'Aegis Snapshot Method Probe': resolver }
+  });
+
+  try {
+    result = transition(roster, suppliedAction, {
+      rng: new RandomStream(866),
+      eventKey: 'native-aegis-post-snapshot-array-method-poison'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < methodNames.length; index += 1) {
+      const method = methodNames[index];
+      Object.defineProperty(Array.prototype, method, originalDescriptors[method]);
+    }
+    roster[1] = originalLaterRow;
+  }
+
+  assert.ok(ownKeysCalls > 0,
+    'the valid later-row ownKeys trap must run before post-snapshot Native logic');
+  assert.equal(failure, null,
+    'a valid Aegis Native transition must not dispatch through poisoned find/filter/map');
+  assert.deepEqual(poisonedCalls, { find: 0, filter: 0, map: 0 },
+    'post-snapshot actor lookup, Aegis selection and substitution must not call page methods');
+  assert.equal(resolverCalls, 1,
+    'the custom non-attack resolver must run once after correct Aegis participant branding');
+  assert.equal(result.afterState[2].id, 'token-ledger-aegis-recipient',
+    'the Engine-branded Aegis recipient must retain its original roster slot');
+  assert.equal(result.afterState[2].aegisProtections.length, 0,
+    'the exact Engine-owned recipient ledger must expire on its protector own action');
+  assert.deepEqual(result.aegisExpired, [{
+    recipientId: 'token-ledger-aegis-recipient',
+    protectorId: 'token-ledger-owner',
+    source: 'Aegis Intervention'
+  }], 'the Aegis expiry result must retain the correct branded participant identity');
+  for (let index = 0; index < methodNames.length; index += 1) {
+    const method = methodNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, method), originalDescriptors[method],
+      method + ' must be restored to its exact original descriptor');
+  }
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
