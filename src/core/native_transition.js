@@ -20,6 +20,15 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
 const { getSkill, skillBook, classesForSkill } = __require("src/core/skill_rules.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
+// Capture WeakSet operations before any caller-owned Proxy can run reflection
+// traps. Native action snapshots use these captured intrinsics throughout the
+// recursive descriptor walk, so a nested trap cannot replace the active-set
+// operations between cycle detection, insertion and cleanup.
+const NATIVE_SNAPSHOT_REFLECT_APPLY = Reflect.apply;
+const NATIVE_SNAPSHOT_WEAKSET_HAS = WeakSet.prototype.has;
+const NATIVE_SNAPSHOT_WEAKSET_ADD = WeakSet.prototype.add;
+const NATIVE_SNAPSHOT_WEAKSET_DELETE = WeakSet.prototype.delete;
+
 
 const REQUIRED_NATIVE_STAT_FIELDS = Object.freeze([
   'attackCore', 'attackEquipment', 'petAttackContribution',
@@ -1338,7 +1347,9 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
   if (state.nodes > NATIVE_ACTION_SNAPSHOT_MAX_NODES) {
     nativeActionInputFailure(field, 'nested_graph_too_large');
   }
-  if (state.active.has(value)) nativeActionInputFailure(field, 'cyclic_record');
+  if (NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_HAS, state.active, [value])) {
+    nativeActionInputFailure(field, 'cyclic_record');
+  }
 
   let array;
   let prototype;
@@ -1392,7 +1403,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
     output = Object.create(null);
   }
 
-  state.active.add(value);
+  NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_ADD, state.active, [value]);
   try {
     for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
       const key = ownKeys[keyIndex];
@@ -1441,7 +1452,7 @@ function snapshotNativeActionValue(value, field, context = null, depth = 0) {
       });
     }
   } finally {
-    state.active.delete(value);
+    NATIVE_SNAPSHOT_REFLECT_APPLY(NATIVE_SNAPSHOT_WEAKSET_DELETE, state.active, [value]);
   }
   return output;
 }
