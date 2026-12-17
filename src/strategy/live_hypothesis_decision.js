@@ -41,6 +41,18 @@ function objectFromIndexedEntries(entries) {
   return result;
 }
 
+function minMaxFromIndexedArray(values) {
+  if (!values.length) return { min: null, max: null };
+  let min = values[0];
+  let max = values[0];
+  for (let index = 1; index < values.length; index += 1) {
+    const value = values[index];
+    if (value < min) min = value;
+    if (value > max) max = value;
+  }
+  return { min, max };
+}
+
 const EVIDENCE_CLASSES = new Set();
 EVIDENCE_CLASSES.add('observed_context');
 EVIDENCE_CLASSES.add('cross_source_inference');
@@ -333,7 +345,8 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
       || keys.some(key => typeof key !== 'string' || !fields.includes(key))) {
     throw new TypeError('Burn hypothesis patch value requires exactly three own-data fields');
   }
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     const descriptor = valueDescriptors[field];
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || !descriptor.enumerable) {
@@ -541,7 +554,8 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     throw new TypeError('Judgment Seal effect requires exactly applierId, key, multiplier, source and turns');
   }
   const normalized = {};
-  for (const key of expectedKeys) {
+  for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+    const key = expectedKeys[keyIndex];
     const descriptor = effectDescriptors[key];
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || !descriptor.enumerable) {
@@ -1289,10 +1303,12 @@ function scoreLiveCandidatesAcrossHypotheses({
       .filter(index => !row.presentWorldIndexes.includes(index));
     const contractStable = row.contractKeys.size === 1;
     const scoreComplete = row.scores.length === worldCount && presentWorldCount === worldCount;
-    const scoreMin = row.scores.length ? Math.min(...row.scores) : null;
-    const scoreMax = row.scores.length ? Math.max(...row.scores) : null;
-    const rankMin = row.ranks.length ? Math.min(...row.ranks) : null;
-    const rankMax = row.ranks.length ? Math.max(...row.ranks) : null;
+    const scoreRange = minMaxFromIndexedArray(row.scores);
+    const rankRange = minMaxFromIndexedArray(row.ranks);
+    const scoreMin = scoreRange.min;
+    const scoreMax = scoreRange.max;
+    const rankMin = rankRange.min;
+    const rankMax = rankRange.max;
     const availabilityByWorld = worldCandidateSets.map(world => {
       const action = world.actionByExecution.get(row.executionKey) || row.firstAction;
       const unresolved = row.unresolvedWorlds.find(value => value.worldIndex === world.worldIndex) || null;
