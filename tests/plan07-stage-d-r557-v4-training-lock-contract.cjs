@@ -42,7 +42,8 @@ for (const file of [
   'src/strategy/strategic_observation.js',
   'src/strategy/strategic_value_observation.js',
   'training/wpr/policy_win_features_r557_v2.js',
-  'tests/public-state-win-features-r557-v2-contract.cjs'
+  'tests/public-state-win-features-r557-v2-contract.cjs',
+  'tests/strategic-observation-source-snapshot-contract.cjs'
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
