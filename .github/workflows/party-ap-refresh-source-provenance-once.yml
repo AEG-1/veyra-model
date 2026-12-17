@@ -1,4 +1,4 @@
-name: One-shot Party AP source provenance refresh
+name: party-ap-refresh-source-provenance-once
 
 on:
   push:
@@ -20,26 +20,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Merge the current protected mainline and regenerate source provenance
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch origin main
-          git merge --no-edit origin/main
-          base_sha="$(git merge-base HEAD origin/main)"
-          head_sha="$(git rev-parse HEAD)"
-          BASE_SHA="$base_sha" HEAD_SHA="$head_sha" node scripts/refresh-source-manifests.js
-      - name: Commit the generated outputs and remove this one-shot workflow
+      - name: Run maintained source manifest generator on exact PR tree
+        env:
+          BASE_SHA: c277f4e1066714be7903f70e79fdfdacbc7bd5e8
+          HEAD_SHA: ${{ github.sha }}
+        run: node scripts/refresh-source-manifests.js
+      - name: Commit generated provenance and remove one-shot workflow
         shell: bash
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- build/module-registry.json SHA256SUMS_SOURCE.txt
+          git add -- build/module-registry.json SHA256SUMS_SOURCE.txt data/r173_simulator_identity.json
           git rm -- .github/workflows/party-ap-refresh-source-provenance-once.yml
           if git diff --cached --quiet; then
-            echo "No generated source provenance changes were produced."
+            echo "No generated provenance delta."
             exit 1
           fi
-          git commit -m "build: refresh exact-head Party AP source provenance"
+          git commit -m "build: refresh exact-head source provenance"
           git push origin "HEAD:${GITHUB_REF_NAME}"
