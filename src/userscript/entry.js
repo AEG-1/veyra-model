@@ -529,7 +529,8 @@
       historyMutationHooks.length = 0;
       return;
     }
-    for (const hook of historyMutationHooks.slice().reverse()) {
+    for (let hookIndex = historyMutationHooks.length - 1; hookIndex >= 0; hookIndex -= 1) {
+      const hook = historyMutationHooks[hookIndex];
       let current;
       try {
         current = objectGetOwnPropertyDescriptorImpl(hook.target, hook.name);
