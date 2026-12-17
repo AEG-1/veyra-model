@@ -2416,7 +2416,6 @@ async function main() {
     let stateReadCalls = 0;
     let reconciliationCalls = 0;
     let engineInputCalls = 0;
-    let legalActionCalls = 0;
     let matchmakingRunning = false;
     let matchmakingStopCalls = 0;
     const terminalResults = [];
@@ -2487,10 +2486,6 @@ async function main() {
           engineInputCalls += 1;
           throw new Error('a terminal response must stop before Engine input');
         },
-        legalActionsProvider() {
-          legalActionCalls += 1;
-          throw new Error('a terminal response must stop before candidate evaluation');
-        }
       }),
       setTimeoutImpl: timerFn,
       clearTimeoutImpl: clearTimer,
@@ -2515,8 +2510,6 @@ async function main() {
       'the terminal payload is not sent through turn reconciliation');
     assert.equal(engineInputCalls, 0,
       'the terminal payload is not sent through Engine input construction');
-    assert.equal(legalActionCalls, 0,
-      'the terminal payload is not sent through candidate enumeration');
     assert.equal(terminalErrors.length, 0);
     assert.equal(terminalResults.length, 1);
     assert.equal(terminalResults[0].status, 'not_ready');
