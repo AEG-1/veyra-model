@@ -5514,12 +5514,19 @@ function createPartyArmorPenDescriptorOps() {
   };
 }
 
+// Shared by the Party AP grant and owner-turn expiry paths. Capture these
+// intrinsics once at module initialization so every helper remains safe even
+// when a caller Proxy later poisons the shared Object/Reflect methods.
+const PARTY_AP_DESCRIPTOR_OPS = createPartyArmorPenDescriptorOps();
+
 /**
  * Snapshot one party-AP destination without invoking getters or inherited
  * setters. Configurable fields can be normalized to writable own data fields;
  * non-configurable fields must already be writable.
  */
-function preparePartyArmorPenField(unit, unitId, field, defaultValue, descriptorOps) {
+function preparePartyArmorPenField(
+  unit, unitId, field, defaultValue, descriptorOps = PARTY_AP_DESCRIPTOR_OPS
+) {
   let descriptor;
   try {
     descriptor = descriptorOps.getOwnPropertyDescriptor(unit, field);
@@ -5602,7 +5609,7 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue, descriptor
   };
 }
 
-function samePartyArmorPenDescriptor(actual, expected, descriptorOps) {
+function samePartyArmorPenDescriptor(actual, expected, descriptorOps = PARTY_AP_DESCRIPTOR_OPS) {
   // PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR() reports an absent property as
   // undefined, while transaction snapshots normalize absence to null.
   // Both represent the same missing descriptor; present data descriptors
@@ -5647,7 +5654,7 @@ function partyArmorPenTransactionError(code, write, reason, cause = null) {
 }
 
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {}) {
-  const descriptorOps = createPartyArmorPenDescriptorOps();
+  const descriptorOps = PARTY_AP_DESCRIPTOR_OPS;
   // Snapshot the small identity-list primitives before any recipient
   // descriptor trap can poison their shared prototypes.
   const normalizePartyArmorPenId = PARTY_AP_STRING;
