@@ -66,7 +66,8 @@ function readCurrentViewerProviderConfiguration(options) {
   }
 
   const configuration = Object.create(null);
-  for (const key of keys) {
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(options, key);
