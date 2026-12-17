@@ -127,8 +127,11 @@ function resolveGroupPlan(groupName, { fast = false } = {}) {
   if (!Array.isArray(tests)) throw new Error(`Unknown test group: ${groupName}`);
   const parallelSet = groupName === 'training-evaluation' ? new Set(PARALLEL_TESTS) : new Set();
   const serialTests = tests.filter(testPath => !parallelSet.has(testPath));
-  const parallelTests = fast ? [] : tests.filter(testPath => parallelSet.has(testPath));
-  const deferredTests = fast ? tests.filter(testPath => parallelSet.has(testPath)) : [];
+  // The explicit inventory order is the scheduler contract: use it for both
+  // full runs and Draft deferral rather than inheriting incidental group order.
+  const scheduledParallelTests = PARALLEL_TESTS.filter(testPath => tests.includes(testPath));
+  const parallelTests = fast ? [] : scheduledParallelTests;
+  const deferredTests = fast ? scheduledParallelTests : [];
   return { totalTests: tests.length, serialTests, parallelTests, deferredTests };
 }
 
