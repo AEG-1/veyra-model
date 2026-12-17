@@ -459,8 +459,8 @@
       "id": "src/strategy/strategic_value_observation.js",
       "oldId": "src/strategic_value_observation.js",
       "type": "js",
-      "bytes": 25362,
-      "sha256": "f66fdf01b0f06c27e80e260260a57b3aef29ce2688d4b78a46fd9caff4e94bdb"
+      "bytes": 26364,
+      "sha256": "2d5f9a88899609ef7e660adc0e87670e947af001d6ecc889c5f6730ea05a86b0"
     },
     {
       "id": "src/strategy/wpr_model_inference.js",
