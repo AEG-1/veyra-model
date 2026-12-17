@@ -195,14 +195,14 @@ function validRecord(value, path) {
 
 function positiveMatchId(value) {
   const text = typeof value === 'number' ? HOST_STRING(value) : value;
-  if (!(typeof text === 'string' && /^\d+$/.test(text))) return null;
+  if (!(typeof text === 'string' && hostRegExpTest(/^\d+$/, text))) return null;
   const number = HOST_NUMBER(text);
   return hostNumberIsSafeInteger(number) && number > 0 ? number : null;
 }
 
 function safeCursor(value) {
   const text = typeof value === 'number' ? HOST_STRING(value) : value;
-  if (!(typeof text === 'string' && /^\d+$/.test(text))) return null;
+  if (!(typeof text === 'string' && hostRegExpTest(/^\d+$/, text))) return null;
   const number = HOST_NUMBER(text);
   return hostNumberIsSafeInteger(number) && number >= 0 ? number : null;
 }
@@ -264,7 +264,7 @@ export function createSameOriginStateFetch({
     fail('VEYRA_BROWSER_PAGE_URL_INVALID', 'the pinned page URL must be valid');
   }
   if ((hostUrlField(pageUrl, 'protocol', URLCtor) !== 'http:' && hostUrlField(pageUrl, 'protocol', URLCtor) !== 'https:') || hostUrlField(pageUrl, 'username', URLCtor) || hostUrlField(pageUrl, 'password', URLCtor) || hostUrlField(pageUrl, 'hash', URLCtor)
-      || !/\/pvp_battle\.php$/.test(hostUrlField(pageUrl, 'pathname', URLCtor))) {
+      || !hostRegExpTest(/\/pvp_battle\.php$/, hostUrlField(pageUrl, 'pathname', URLCtor))) {
     fail('VEYRA_BROWSER_PAGE_PROTOCOL_UNSUPPORTED', 'only credential-free HTTP(S) pvp_battle.php pages are supported');
   }
   const pageMatchIds = hostUrlParamValues(pageUrl, URLCtor, 'match_id');
