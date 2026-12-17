@@ -4457,13 +4457,21 @@ function projectOpponentRuntimeStateFeatures(belief) {
       if (!Array.isArray(skillRows)) {
         throw new TypeError('controlled actor skill inventory must contain an array of skills');
       }
-      if (!Array.isArray(skillRows)
-          || inventory.evidenceClass !== 'observed_context'
-          || inventory.temporalScope !== 'current_same_response_actor_inventory'
-          || inventory.decisionEligible !== false
-          || inventory.descriptorProjectionSchema !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
-          || typeof inventory.evidenceRef !== 'string') {
+      if (!Array.isArray(skillRows)) {
+        throw new TypeError('controlled actor skill inventory must contain an array of skills');
+      }
+      const inventoryObserved = inventory.status === 'observed_empty'
+        || inventory.status === 'observed_nonempty';
+      if (inventoryObserved
+          && (inventory.evidenceClass !== 'observed_context'
+            || inventory.temporalScope !== 'current_same_response_actor_inventory'
+            || inventory.decisionEligible !== false
+            || inventory.descriptorProjectionSchema !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
+            || typeof inventory.evidenceRef !== 'string')) {
         throw new TypeError('controlled actor skill inventory must remain a same-response non-decision descriptor observation');
+      }
+      if (!inventoryObserved && skillRows.length !== 0) {
+        throw new TypeError('unbound controlled actor skill inventory may not expose skill rows');
       }
       for (let skillIndex = 0; skillIndex < skillRows.length; skillIndex += 1) {
         const skill = skillRows[skillIndex];
