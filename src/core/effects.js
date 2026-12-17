@@ -2158,7 +2158,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         if (!poisonStatus.hasLegacyFlag) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
             `${recipient.id} requires explicit Poison state for a cleanse`, {
-              recipientId, effectName, value: recipient.poisoned
+              recipientId, effectName, value: poisonStatus.poisoned
             });
         }
         if (poisonStatus.poisoned !== true) {

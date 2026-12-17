@@ -517,6 +517,46 @@ function expectPoisonReflectionFailure(target, field) {
   assert.equal(api.effects.isPoisonActive(target), false);
 }
 
+// A missing Poison field must be reported from the descriptor snapshot;
+// a hostile Get trap on the absent legacy property must not execute.
+{
+  const owner = makeCombatant({
+    id: 'poison-missing-status-owner', side: 'ally', className: 'Paladin',
+    position: 1, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  const recipient = makeCombatant({
+    id: 'poison-missing-status-recipient', side: 'ally', className: 'Paladin',
+    position: 2, hp: 100, maxHP: 100, attackCore: 1, defenseCore: 1
+  });
+  delete recipient.poisonTurns;
+  delete recipient.poisoned;
+  let getCalls = 0;
+  const proxy = new Proxy(recipient, {
+    get(inner, key) {
+      if (key === 'poisoned') {
+        getCalls += 1;
+        throw new Error('opaque missing Poison Get trap detail');
+      }
+      return Reflect.get(inner, key, inner);
+    },
+    has(inner, key) {
+      return Reflect.has(inner, key);
+    }
+  });
+  let error;
+  try {
+    api.effects.applyBlessedRecoveryCleanseOutcome(owner, proxy, 'Poison');
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'Blessed Recovery must reject a recipient with no explicit Poison state');
+  assert.equal(error.code, 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID');
+  assert.equal(error.value, undefined);
+  assert.equal(getCalls, 0, 'the absent legacy Poison field must come from the descriptor snapshot, not [[Get]]');
+  assert.equal(Object.hasOwn(recipient, 'poisonTurns'), false);
+  assert.equal(Object.hasOwn(recipient, 'poisoned'), false);
+}
+
 // Blessed Recovery's legacy-only Poison branch must use the same guarded
 // writer. A set trap that mutates then throws must be rolled back without
 // inventing a duration counter.
