@@ -3066,6 +3066,41 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   };
 }
 
+const RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const RIDER_SNAPSHOT_OBJECT_PROTOTYPE = Object.prototype;
+const RIDER_SNAPSHOT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const RIDER_SNAPSHOT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const RIDER_SNAPSHOT_OBJECT_CREATE = Object.create;
+const RIDER_SNAPSHOT_OBJECT_FREEZE = Object.freeze;
+const RIDER_SNAPSHOT_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const RIDER_SNAPSHOT_REFLECT_APPLY = Reflect.apply;
+const RIDER_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
+const RIDER_SNAPSHOT_ARRAY = Array;
+const RIDER_SNAPSHOT_NUMBER_IS_FINITE = Number.isFinite;
+const RIDER_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const RIDER_SNAPSHOT_NUMBER = Number;
+const RIDER_SNAPSHOT_STRING = String;
+const RIDER_SNAPSHOT_REGEXP_TEST = RegExp.prototype.test;
+const RIDER_SNAPSHOT_ARRAY_INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
+const RIDER_SNAPSHOT_WEAKSET = WeakSet;
+const RIDER_SNAPSHOT_WEAKSET_HAS = RIDER_SNAPSHOT_WEAKSET.prototype.has;
+const RIDER_SNAPSHOT_WEAKSET_ADD = RIDER_SNAPSHOT_WEAKSET.prototype.add;
+
+function riderSnapshotHasOwn(value, key) {
+  return RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_HAS_OWN_PROPERTY, value, [key]);
+}
+function riderSnapshotIsArrayIndex(value) {
+  return RIDER_SNAPSHOT_REFLECT_APPLY(
+    RIDER_SNAPSHOT_REGEXP_TEST, RIDER_SNAPSHOT_ARRAY_INDEX_PATTERN, [value]
+  );
+}
+function riderSnapshotHasAncestor(ancestors, value) {
+  for (let index = 0; index < ancestors.length; index += 1) {
+    if (ancestors[index] === value) return true;
+  }
+  return false;
+}
+
 const RIDER_OUTCOME_SNAPSHOT_FAILURE = Symbol('riderOutcomeSnapshotFailure');
 
 function rejectRiderOutcomeSnapshot() {
@@ -3080,94 +3115,101 @@ function snapshotRiderOutcomeNode(value, state, depth) {
   }
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) rejectRiderOutcomeSnapshot();
+    if (!RIDER_SNAPSHOT_NUMBER_IS_FINITE(value)) rejectRiderOutcomeSnapshot();
     return value;
   }
   if (value === undefined) rejectRiderOutcomeSnapshot();
   if (typeof value !== 'object' || depth > 8) rejectRiderOutcomeSnapshot();
   state.nodes += 1;
-  if (state.nodes > 128 || state.ancestors.has(value)) rejectRiderOutcomeSnapshot();
+  if (state.nodes > 128 || riderSnapshotHasAncestor(state.ancestors, value)) rejectRiderOutcomeSnapshot();
 
-  state.ancestors.add(value);
+  const ancestorCount = state.ancestors.length;
+  state.ancestors[ancestorCount] = value;
   try {
     // Descriptor inspection does not invoke ordinary own getters. Proxy
     // inputs are different: prototype/key/descriptor reflection may execute
     // their traps, which cannot be identified or suppressed portably.
-    const prototype = Object.getPrototypeOf(value);
-    if (Array.isArray(value)) {
+    const prototype = RIDER_SNAPSHOT_GET_PROTOTYPE_OF(value);
+    if (RIDER_SNAPSHOT_ARRAY_IS_ARRAY(value)) {
       if (prototype !== Array.prototype) rejectRiderOutcomeSnapshot();
-      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-      const length = lengthDescriptor && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      const lengthDescriptor = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+      const length = lengthDescriptor && riderSnapshotHasOwn(lengthDescriptor, 'value')
         ? lengthDescriptor.value : null;
-      if (!Number.isSafeInteger(length) || length < 0 || length > 16) {
+      if (!RIDER_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(length) || length < 0 || length > 16) {
         rejectRiderOutcomeSnapshot();
       }
 
-      const keys = Reflect.ownKeys(value);
-      const items = new Map();
-      for (const key of keys) {
+      const keys = RIDER_SNAPSHOT_REFLECT_OWN_KEYS(value);
+      const itemKeys = [];
+      const itemValues = [];
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
         if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
         state.stringUnits += key.length;
         if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
         if (key === 'length') continue;
-        if (!/^(0|[1-9][0-9]*)$/.test(key)) rejectRiderOutcomeSnapshot();
-        const index = Number(key);
-        if (!Number.isSafeInteger(index) || index >= length) rejectRiderOutcomeSnapshot();
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (!riderSnapshotIsArrayIndex(key)) rejectRiderOutcomeSnapshot();
+        const index = RIDER_SNAPSHOT_NUMBER(key);
+        if (!RIDER_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(index) || index >= length) rejectRiderOutcomeSnapshot();
+        const descriptor = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
         if (!descriptor || !descriptor.enumerable
-            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+            || !riderSnapshotHasOwn(descriptor, 'value')) {
           rejectRiderOutcomeSnapshot();
         }
-        // Read each caller-owned array slot descriptor once. Re-querying a
-        // stateful Proxy during the copy pass could snapshot a different value
-        // from the one that passed the own-data validation above.
-        items.set(key, descriptor.value);
+        // Retain the exact descriptor-backed slot values without invoking
+        // mutable Map methods after a caller-owned Proxy reflection trap.
+        itemKeys[itemKeys.length] = key;
+        itemValues[itemValues.length] = descriptor.value;
       }
 
-      const copy = new Array(length);
+      const copy = new RIDER_SNAPSHOT_ARRAY(length);
       for (let index = 0; index < length; index += 1) {
-        const key = String(index);
-        if (!items.has(key)) rejectRiderOutcomeSnapshot();
-        copy[index] = snapshotRiderOutcomeNode(items.get(key), state, depth + 1);
+        const key = RIDER_SNAPSHOT_STRING(index);
+        let itemIndex = 0;
+        while (itemIndex < itemKeys.length && itemKeys[itemIndex] !== key) itemIndex += 1;
+        if (itemIndex >= itemKeys.length) rejectRiderOutcomeSnapshot();
+        copy[index] = snapshotRiderOutcomeNode(itemValues[itemIndex], state, depth + 1);
       }
-      return Object.freeze(copy);
+      return RIDER_SNAPSHOT_OBJECT_FREEZE(copy);
     }
 
-    if (prototype !== Object.prototype && prototype !== null) rejectRiderOutcomeSnapshot();
-    const keys = Reflect.ownKeys(value);
+    if (prototype !== RIDER_SNAPSHOT_OBJECT_PROTOTYPE && prototype !== null) rejectRiderOutcomeSnapshot();
+    const keys = RIDER_SNAPSHOT_REFLECT_OWN_KEYS(value);
     if (keys.length > 32) rejectRiderOutcomeSnapshot();
-    const copy = Object.create(null);
-    for (const key of keys) {
+    const copy = RIDER_SNAPSHOT_OBJECT_CREATE(null);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
       if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
       state.stringUnits += key.length;
       if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      const descriptor = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
       if (!descriptor || !descriptor.enumerable
-          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          || !riderSnapshotHasOwn(descriptor, 'value')) {
         rejectRiderOutcomeSnapshot();
       }
       copy[key] = snapshotRiderOutcomeNode(descriptor.value, state, depth + 1);
     }
-    return Object.freeze(copy);
+    return RIDER_SNAPSHOT_OBJECT_FREEZE(copy);
   } finally {
-    state.ancestors.delete(value);
+    state.ancestors.length = ancestorCount;
   }
 }
 
-const RIDER_OUTCOME_SNAPSHOTS = new WeakSet();
+const RIDER_OUTCOME_SNAPSHOTS = new RIDER_SNAPSHOT_WEAKSET();
 
 function snapshotRiderOutcomes(value) {
   // A snapshot produced here is deeply frozen and private-WeakSet branded.
   // Consumers can project it before Engine resolution; resolveAttack then
   // reuses the exact same detached value rather than traversing the caller's
   // original Proxy graph a second time.
-  if (value && typeof value === 'object' && RIDER_OUTCOME_SNAPSHOTS.has(value)) return value;
+  if (value && typeof value === 'object'
+      && RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_HAS, RIDER_OUTCOME_SNAPSHOTS, [value])) return value;
   try {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    if (!value || typeof value !== 'object' || RIDER_SNAPSHOT_ARRAY_IS_ARRAY(value)) {
       rejectRiderOutcomeSnapshot();
     }
-    const snapshot = snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: new Set() }, 0);
-    RIDER_OUTCOME_SNAPSHOTS.add(snapshot);
+    const snapshot = snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: [] }, 0);
+    RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_ADD, RIDER_OUTCOME_SNAPSHOTS, [snapshot]);
     return snapshot;
   } catch (error) {
     const invalid = new TypeError('riderOutcomes must be a bounded JSON-like own-data record/array graph');
