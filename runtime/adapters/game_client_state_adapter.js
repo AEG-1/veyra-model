@@ -1732,20 +1732,35 @@ function buildGameClientNativeEngineInput({
       // source-state proof from the value copied into the Native roster.
       const reviveShieldAmountSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldAmount');
       const reviveShieldTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldTurns');
-      const mechanicStateSources = clientStateObjectFromEntries(
-        ['chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
-          .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
-      const tauntStateSources = clientStateObjectFromEntries(
-        ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
-          .map(field => [field, readNormalizedR244StatusFieldSnapshot(unit, field)]));
+      const mechanicStateFields = [
+        'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+      ];
+      const mechanicStateSources = Object.create(null);
+      for (let stateIndex = 0; stateIndex < mechanicStateFields.length; stateIndex += 1) {
+        const field = mechanicStateFields[stateIndex];
+        mechanicStateSources[field] = readNormalizedR244StatusFieldSnapshot(unit, field);
+      }
+      const tauntStateFields = ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'];
+      const tauntStateSources = Object.create(null);
+      for (let stateIndex = 0; stateIndex < tauntStateFields.length; stateIndex += 1) {
+        const field = tauntStateFields[stateIndex];
+        tauntStateSources[field] = readNormalizedR244StatusFieldSnapshot(unit, field);
+      }
       // role is outside this row's consumed source set when the
       // advanced class supplies the class label. In that case, do not inspect
       // its descriptor or value as diagnostic metadata either.
-      const unitObservedFields = unit.advancedClassName != null
-          && String(unit.advancedClassName).trim() !== ''
-        ? observedFields.filter(([rawField]) => rawField !== 'role')
-        : observedFields;
-      const sourceFieldStates = clientStateObjectFromEntries(unitObservedFields.map(([rawField]) => {
+      const roleIsNotConsumed = unit.advancedClassName != null
+        && String(unit.advancedClassName).trim() !== '';
+      const unitObservedFields = [];
+      for (let observedIndex = 0; observedIndex < observedFields.length; observedIndex += 1) {
+        const observedField = observedFields[observedIndex];
+        if (roleIsNotConsumed && observedField[0] === 'role') continue;
+        unitObservedFields[unitObservedFields.length] = observedField;
+      }
+      const sourceFieldStates = Object.create(null);
+      for (let observedIndex = 0; observedIndex < unitObservedFields.length; observedIndex += 1) {
+        const observedField = unitObservedFields[observedIndex];
+        const rawField = observedField[0];
         const state = readNormalizedR244NativeEngineSourceFieldState(unit, rawField);
         if (state === 'uninspectable' || state === 'not_consumed') {
           fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
@@ -1753,23 +1768,21 @@ function buildGameClientNativeEngineInput({
               field: rawField, slot, side
             });
         }
-        return [rawField, state];
-      }));
+        sourceFieldStates[rawField] = state;
+      }
       sourceFieldStates.poisonTurns = poisonTurnsSource.state;
       sourceFieldStates.poisoned = poisonedSource.state;
       sourceFieldStates.bleedStacks = bleedStacksSource.state;
       sourceFieldStates.bleedTurns = bleedTurnsSource.state;
       sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
       sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
-      const mechanicStateEntries = Object.entries(mechanicStateSources);
-      for (let entryIndex = 0; entryIndex < mechanicStateEntries.length; entryIndex += 1) {
-        const [field, snapshot] = mechanicStateEntries[entryIndex];
-        sourceFieldStates[field] = snapshot.state;
+      for (let stateIndex = 0; stateIndex < mechanicStateFields.length; stateIndex += 1) {
+        const field = mechanicStateFields[stateIndex];
+        sourceFieldStates[field] = mechanicStateSources[field].state;
       }
-      const tauntStateEntries = Object.entries(tauntStateSources);
-      for (let entryIndex = 0; entryIndex < tauntStateEntries.length; entryIndex += 1) {
-        const [field, snapshot] = tauntStateEntries[entryIndex];
-        sourceFieldStates[field] = snapshot.state;
+      for (let stateIndex = 0; stateIndex < tauntStateFields.length; stateIndex += 1) {
+        const field = tauntStateFields[stateIndex];
+        sourceFieldStates[field] = tauntStateSources[field].state;
       }
       sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
@@ -1792,7 +1805,10 @@ function buildGameClientNativeEngineInput({
       nativeUnit.position = numericSlot;
 
       for (let observedIndex = 0; observedIndex < unitObservedFields.length; observedIndex += 1) {
-        const [rawField, normalizedField, nativeField] = unitObservedFields[observedIndex];
+        const observedField = unitObservedFields[observedIndex];
+        const rawField = observedField[0];
+        const normalizedField = observedField[1];
+        const nativeField = observedField[2];
         const state = sourceFieldStates[rawField];
         if (state === 'absent') continue;
         if (state === 'null') nativeUnit[nativeField] = null;
@@ -1826,8 +1842,14 @@ function buildGameClientNativeEngineInput({
       const tauntTurns = tauntStateSources.tauntTurnsRemaining.value;
       const tauntSkip = tauntStateSources.tauntSkipNextOwnerEnd.value;
       const tauntSource = tauntStateSources.tauntSource.value;
-      const tauntTupleComplete = Object.values(tauntStateSources)
-        .every(snapshot => snapshot.hasOwnDataValue === true);
+      let tauntTupleComplete = true;
+      for (let stateIndex = 0; stateIndex < tauntStateFields.length; stateIndex += 1) {
+        const field = tauntStateFields[stateIndex];
+        if (tauntStateSources[field].hasOwnDataValue !== true) {
+          tauntTupleComplete = false;
+          break;
+        }
+      }
       const tauntTupleValid = tauntTupleComplete
         && Number.isSafeInteger(tauntTurns) && tauntTurns >= 0 && tauntTurns <= 2
         && typeof tauntSkip === 'boolean'
@@ -1859,7 +1881,14 @@ function buildGameClientNativeEngineInput({
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MISSING',
       'normalized turn.key must map to the exact normalizer-bound Engine-local actor ID');
   }
-  const actorUnit = roster.find(unit => unit.id === actorId);
+  let actorUnit = null;
+  for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+    const unit = roster[unitIndex];
+    if (unit.id === actorId) {
+      actorUnit = unit;
+      break;
+    }
+  }
   if (!actorUnit || actorUnit.side !== normalized.turn.side
       || normalized.turn.side !== myBattleSide) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_SIDE_MISMATCH',
