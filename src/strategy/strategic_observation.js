@@ -325,6 +325,85 @@ function snapshotActorObservableRosterUnit(unit, index) {
   return safeUnit;
 }
 
+function snapshotActorObservablePublicRosterUnit(unit, index) {
+  if (unit == null || typeof unit !== 'object') {
+    throw new TypeError('public-value roster row ' + index + ' must be an object');
+  }
+  let array;
+  let prototype;
+  let descriptors;
+  try {
+    array = Array.isArray(unit);
+    prototype = Object.getPrototypeOf(unit);
+    descriptors = Object.getOwnPropertyDescriptors(unit);
+  } catch (_reflectionError) {
+    throw new TypeError('public-value roster row ' + index + ' could not be descriptor-snapshotted');
+  }
+  if (array) throw new TypeError('public-value roster row ' + index + ' must not be an array');
+
+  // Restrict the intermediate snapshot to structural and explicitly public
+  // fields. Preserve original property descriptors (including accessors) so
+  // the shared actor-observable validator can classify them without invocation.
+  const allowedFields = Object.create(null);
+  for (let fieldIndex = 0; fieldIndex < PUBLIC_UNIT_FIELDS.length; fieldIndex += 1) {
+    allowedFields[PUBLIC_UNIT_FIELDS[fieldIndex]] = true;
+  }
+  for (const field of ['id', 'side', 'position', 'slot', 'sourceFieldStates']) {
+    allowedFields[field] = true;
+  }
+  const safeSource = Object.create(prototype);
+  const keys = Reflect.ownKeys(descriptors);
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
+    if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(allowedFields, key)) continue;
+    const entry = Object.getOwnPropertyDescriptor(descriptors, key);
+    if (!entry) continue;
+    Object.defineProperty(safeSource, key, entry.value);
+  }
+  const safeUnit = snapshotActorObservableRosterUnit(safeSource, index);
+  if (safeUnit.id == null || safeUnit.side == null) {
+    throw new TypeError('public-value roster row ' + index + ' requires own data id and side');
+  }
+  return safeUnit;
+}
+
+function snapshotActorObservablePublicRoster(roster) {
+  let array;
+  let prototype;
+  let descriptors;
+  try {
+    array = Array.isArray(roster);
+    prototype = Object.getPrototypeOf(roster);
+    descriptors = array ? Object.getOwnPropertyDescriptors(roster) : null;
+  } catch (_reflectionError) {
+    throw new TypeError('public-value roster could not be descriptor-snapshotted');
+  }
+  if (!array || prototype !== Array.prototype || !descriptors) {
+    throw new TypeError('public-value roster must be an ordinary dense array');
+  }
+  const lengthEntry = Object.getOwnPropertyDescriptor(descriptors, 'length');
+  const lengthDescriptor = lengthEntry && lengthEntry.value;
+  const lengthValue = lengthDescriptor && Object.getOwnPropertyDescriptor(lengthDescriptor, 'value');
+  const length = lengthValue && lengthValue.value;
+  const keys = Reflect.ownKeys(descriptors);
+  if (!lengthEntry || !lengthValue || !Number.isSafeInteger(length)
+      || length < 2 || length > 100 || keys.length !== length + 1) {
+    throw new TypeError('public-value roster must be a bounded dense array with at least two combatants');
+  }
+  const output = [];
+  for (let index = 0; index < length; index += 1) {
+    const slotEntry = Object.getOwnPropertyDescriptor(descriptors, String(index));
+    const slotDescriptor = slotEntry && slotEntry.value;
+    const enumerable = slotDescriptor && Object.getOwnPropertyDescriptor(slotDescriptor, 'enumerable');
+    const value = slotDescriptor && Object.getOwnPropertyDescriptor(slotDescriptor, 'value');
+    if (!slotEntry || !enumerable || enumerable.value !== true || !value) {
+      throw new TypeError('public-value roster[' + index + '] must be a dense own-data entry');
+    }
+    output.push(snapshotActorObservablePublicRosterUnit(value.value, index));
+  }
+  return output;
+}
+
 function unitSlot(unit, index, roster = null) {
   const explicit = Number.isInteger(unit.position) ? unit.position
     : Number.isInteger(unit.slot) ? unit.slot : null;
@@ -1072,6 +1151,7 @@ module.exports = {
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
+  snapshotActorObservablePublicRoster,
   createVeyraObservationKeyProvider,
   auditHiddenProfileDomainContract,
   buildOpponentRuntimeStateBelief,

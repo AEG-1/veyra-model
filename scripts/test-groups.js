@@ -146,6 +146,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/engine-selfplay-hypothesis-only-guard-r267.cjs',
     'tests/engine-selfplay-terminal-blocker-diagnostics-contract.cjs',
     'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
+    'tests/public-state-win-features-r557-v2-contract.cjs',
     'tests/candidate-continuation-model-selection-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
     'tests/plan07-stage-d-r557-split-feasibility.cjs',

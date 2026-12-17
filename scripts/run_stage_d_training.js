@@ -29,7 +29,9 @@ const POPULATIONS = Object.freeze([
   'engine_vs_engine'
 ]);
 const MODES = Object.freeze(['1v1', '5v5']);
-const WPR_FEATURE_PROVIDER_ID = 'veyra-public-state-win-features';
+const WPR_FEATURE_PROVIDER_ID = IS_R557_V4
+  ? 'veyra-public-state-win-features-v2'
+  : 'veyra-public-state-win-features';
 const GAME_AI_VERSION = 'stage-d-game-ai-r376-rotation-with-legal-fallback-v1';
 const ENGINE_FIRST_VERSION = 'stage-d-engine-first-legal-baseline-v1';
 const ENGINE_LAST_VERSION = 'stage-d-engine-last-legal-baseline-v1';
