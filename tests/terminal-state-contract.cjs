@@ -14,16 +14,21 @@ assert.ok(terminalEvaluatorSource && Object.isFrozen(terminalEvaluatorSource),
   'the maintained terminal evaluator exports an immutable implementation-source descriptor');
 assert.deepEqual(Object.keys(terminalEvaluatorSource).sort(), [
   'capturedIntrinsics', 'evaluateTerminalState', 'readTerminalOwnData', 'schema',
-  'snapshotTerminalCombatants', 'terminalInputError', 'terminalInputErrorRegistry'
+  'snapshotTerminalCombatants', 'terminalHasOwn', 'terminalInputError',
+  'terminalInputErrorRegistry', 'terminalInputRegistryAdd', 'terminalInputRegistryHas'
 ].sort(), 'the descriptor includes the complete terminal predicate helper boundary');
 assert.equal(terminalEvaluatorSource.schema, 'veyra.core.terminal_state_evaluator_source.v1');
 assert.equal(terminalEvaluatorSource.terminalInputErrorRegistry, 'WeakSet',
   'the descriptor binds the private branded-error registry semantics');
-for (const field of ['terminalInputError', 'readTerminalOwnData',
+for (const field of ['terminalHasOwn', 'terminalInputRegistryHas',
+  'terminalInputRegistryAdd', 'terminalInputError', 'readTerminalOwnData',
   'snapshotTerminalCombatants', 'evaluateTerminalState']) {
   assert.equal(typeof terminalEvaluatorSource[field], 'string');
   assert.ok(terminalEvaluatorSource[field].length > 0);
 }
+assert.ok(terminalEvaluatorSource.terminalHasOwn.includes('TERMINAL_INTRINSICS.ReflectApply'));
+assert.ok(terminalEvaluatorSource.terminalInputRegistryHas.includes('TERMINAL_INTRINSICS.WeakSetHas'));
+assert.ok(terminalEvaluatorSource.terminalInputRegistryAdd.includes('TERMINAL_INTRINSICS.WeakSetAdd'));
 assert.ok(terminalEvaluatorSource.terminalInputError.includes('terminalInputRegistryAdd(error)'));
 assert.ok(Object.isFrozen(terminalEvaluatorSource.capturedIntrinsics));
 assert.deepEqual(terminalEvaluatorSource.capturedIntrinsics, [
