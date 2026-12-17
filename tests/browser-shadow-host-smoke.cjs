@@ -222,7 +222,18 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
     [Math, 'min'],
     [Math, 'round'],
     [Promise, 'resolve'],
-    [Date, 'now']
+    [Date, 'now'],
+    [URL.prototype, 'href'],
+    [URL.prototype, 'protocol'],
+    [URL.prototype, 'username'],
+    [URL.prototype, 'password'],
+    [URL.prototype, 'hash'],
+    [URL.prototype, 'pathname'],
+    [URL.prototype, 'origin'],
+    [URL.prototype, 'search'],
+    [URL.prototype, 'searchParams'],
+    [URLSearchParams.prototype, 'getAll'],
+    [URLSearchParams.prototype, 'forEach']
   ];
   const saved = [];
   let poisonCalls = 0;
@@ -242,7 +253,9 @@ async function testHostCapturesPageIntrinsicsBeforeInstall() {
       const key = targets[index][1];
       const descriptor = restoreGetOwnPropertyDescriptor(target, key);
       saved[index] = descriptor;
-      restoreDefineProperty(target, key, { ...descriptor, value: poison });
+      restoreDefineProperty(target, key, typeof descriptor.get === 'function' || typeof descriptor.set === 'function'
+        ? { configurable: descriptor.configurable, enumerable: descriptor.enumerable, writable: true, value: poison }
+        : { ...descriptor, value: poison });
     }
 
     const guardedFetch = createSameOriginStateFetch({
