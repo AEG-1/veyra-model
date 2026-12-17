@@ -125,6 +125,80 @@ function buildPartyApHypotheses(baselineState) {
   });
 }
 
+const nativeIdToBattleKey = Object.fromEntries([
+  ...Array.from({ length: 5 }, (_, index) => [
+    'ally-' + (index + 1), 'ally:' + (index + 1)
+  ]),
+  ...Array.from({ length: 5 }, (_, index) => [
+    'enemy-' + (index + 1), 'enemy:' + (index + 1)
+  ])
+]);
+const emptyLiveEventEvidence = {
+  matchId: 818,
+  turnNo: 2,
+  cursor: sourceCursor,
+  logRows: [],
+  attackObservations: [],
+  supportObservations: [],
+  effectObservations: []
+};
+function buildLivePartyApSet(currentRoster) {
+  return LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+    matchId: 818,
+    turnNo: 2,
+    actorId: 'ally-2',
+    currentRoster,
+    nativeIdToBattleKey,
+    eventEvidence: emptyLiveEventEvidence,
+    decisionModule: LiveHypothesis
+  });
+}
+
+// R244 does not currently project the internal Party AP clock/applier tuple.
+// A full Paladin roster with missing source classifications must therefore
+// remain explicitly unmodeled, not inherit default zeros and claim inactivity.
+{
+  const r244LikeRoster = structuredClone(baseline);
+  delete r244LikeRoster[0].sourceFieldStates.partyArmorPenBuff;
+  const live = buildLivePartyApSet(r244LikeRoster);
+  assert.equal(live.coverage.hypothesisGroupCount, 0);
+  assert.equal(live.coverage.generatedScenarioCount, 1);
+  assert.ok(live.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Party AP reapplication'
+      && row.disposition === 'current_roster_baseline_unresolved'
+      && row.baselineSourcePaths.includes(
+        'currentRoster.sameSideLivingRecipients[*].partyArmorPenBuff'
+      )
+  ));
+  assert.equal(live.hiddenStateSet.probabilitiesAssigned, false);
+}
+
+// Party AP is a Sanctified Breach axis only for classes that can own that
+// action. Non-casters and incomplete recipient sets do not gain fake worlds
+// or noisy unmodeled rows from a mechanic that cannot be cast.
+{
+  const nonCaster = structuredClone(baseline);
+  nonCaster[1].class = 'Cleric';
+  assert.equal(buildLivePartyApSet(nonCaster), null);
+
+  const partialRoster = structuredClone(baseline.slice(0, 3));
+  const partialMap = {
+    'ally-1': 'ally:1',
+    'ally-2': 'ally:2',
+    'ally-3': 'ally:3'
+  };
+  const partial = LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+    matchId: 818,
+    turnNo: 2,
+    actorId: 'ally-2',
+    currentRoster: partialRoster,
+    nativeIdToBattleKey: partialMap,
+    eventEvidence: emptyLiveEventEvidence,
+    decisionModule: LiveHypothesis
+  });
+  assert.equal(partial, null);
+}
+
 const invalidOwnerSide = makeBaseline();
 invalidOwnerSide[1].side = 'spectator';
 assert.throws(
