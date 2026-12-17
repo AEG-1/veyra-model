@@ -1746,6 +1746,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   const globalDescriptors = {
     iterator: nativeGetOwn(Array.prototype, Symbol.iterator),
     map: nativeGetOwn(Array.prototype, 'map'),
+    slice: nativeGetOwn(Array.prototype, 'slice'),
     objectKeys: nativeGetOwn(Object, 'keys'),
     getOwn: nativeGetOwn(Object, 'getOwnPropertyDescriptor'),
     define: nativeGetOwn(Object, 'defineProperty'),
@@ -1773,6 +1774,10 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     nativeDefine(Array.prototype, 'map', {
       ...globalDescriptors.map,
       value: hostile('Array.prototype.map')
+    });
+    nativeDefine(Array.prototype, 'slice', {
+      ...globalDescriptors.slice,
+      value: hostile('Array.prototype.slice')
     });
     nativeDefine(Object, 'keys', {
       ...globalDescriptors.objectKeys,
@@ -1827,6 +1832,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   } finally {
     nativeDefine(Array.prototype, Symbol.iterator, globalDescriptors.iterator);
     nativeDefine(Array.prototype, 'map', globalDescriptors.map);
+    nativeDefine(Array.prototype, 'slice', globalDescriptors.slice);
     nativeDefine(Object, 'keys', globalDescriptors.objectKeys);
     nativeDefine(Object, 'getOwnPropertyDescriptor', globalDescriptors.getOwn);
     nativeDefine(Object, 'defineProperty', globalDescriptors.define);
@@ -1845,6 +1851,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     'owner-start Stun rejection must still happen before providers after snapshotting');
   assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), globalDescriptors.iterator);
   assert.deepEqual(nativeGetOwn(Array.prototype, 'map'), globalDescriptors.map);
+  assert.deepEqual(nativeGetOwn(Array.prototype, 'slice'), globalDescriptors.slice);
   assert.deepEqual(nativeGetOwn(Object, 'keys'), globalDescriptors.objectKeys);
   assert.deepEqual(nativeGetOwn(Object, 'getOwnPropertyDescriptor'), globalDescriptors.getOwn);
   assert.deepEqual(nativeGetOwn(Object, 'defineProperty'), globalDescriptors.define);
@@ -2145,6 +2152,60 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   'an unsafe-integer actor balance must fail the pre-callback Native gate');
   assert.deepEqual(unsafeCallbackCounts, { availability: 0, target: 0, envelope: 0 },
     'unsafe-integer token state must be rejected before any provider callback');
+}
+
+// The canonical fixed-cost check runs after roster Proxy inspection.
+// A page-replaced Number.isSafeInteger must not decide whether a skill has a
+// source-backed fixed cost or whether an actor can afford it.
+{
+  const fixture = baseRoster();
+  fixture.roster[0].tokens = 0;
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const safeIntegerDescriptor = nativeGetOwn(Number, 'isSafeInteger');
+  const nativeSafeInteger = safeIntegerDescriptor.value;
+  let hostileCalls = 0;
+  const proxiedActor = new Proxy(fixture.roster[0], {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'tokens') {
+        nativeDefine(Number, 'isSafeInteger', {
+          ...safeIntegerDescriptor,
+          value(value) {
+            hostileCalls += 1;
+            return nativeSafeInteger(value);
+          }
+        });
+      }
+      return nativeGetOwn(target, field);
+    }
+  });
+  fixture.roster[0] = proxiedActor;
+  let actions;
+  let failure = null;
+  try {
+    actions = makeProvider({
+      ...fixture,
+      skillName: 'Revive',
+      targetSpec: { targetId: fixture.enemyId },
+      coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+      callbackCounts
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefine(Number, 'isSafeInteger', safeIntegerDescriptor);
+  }
+  assert.equal(failure, null,
+    'captured token cost and balance validators must survive Number.isSafeInteger replacement');
+  assert.equal(hostileCalls, 0,
+    'canonical fixed-cost and actor-balance preflight must not call the replaced Number helper');
+  assert.equal(actions.length, 0,
+    'zero-token actor must be excluded by the canonical Revive fixed cost before providers');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'unaffordable action must not invoke availability, target or envelope providers');
+  assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), safeIntegerDescriptor,
+    'original Number.isSafeInteger descriptor must be restored exactly');
 }
 
 // The top-level tokenTransition slot must be captured as an own data
