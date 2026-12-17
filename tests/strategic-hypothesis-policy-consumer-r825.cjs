@@ -1426,15 +1426,18 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
 
 // The Native resolver path must consume the validated roster snapshot returned
 // by normalizeRoster(). A Proxy on the resolver's afterState array poisons
-// Array.prototype.map during snapshotting. The first safe downstream map is
-// over the resolved roster; the pre-action roster must never be mapped from
-// the caller path inside validateResolverState().
+// Array.prototype.map and Map's identity lookup methods during snapshotting.
+// Resolver validation and unit-delta construction must use indexed own-data
+// lookups rather than Map lookups keyed by caller combatant IDs.
 {
   const originalMapDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
-  assert.ok(originalMapDescriptor && typeof originalMapDescriptor.value === 'function');
+  const originalMapSetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'set');
+  const originalMapGetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'get');
   const resolverRows = new WeakSet();
   let poisonInstalled = false;
-  let resolvedRosterMapSeen = false;
+  let resolverRosterMapAttempted = false;
+  let identityMapSetAttempted = false;
+  let identityMapGetAttempted = false;
   let decision;
 
   const resolverAfterState = ({ state, action }) => {
@@ -1454,21 +1457,39 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
             Object.defineProperty(Array.prototype, 'map', {
               value(callback, thisArg) {
                 const first = this && this.length > 0 ? this[0] : null;
-                if (!resolvedRosterMapSeen) {
-                  if (!first || !resolverRows.has(first)) {
-                    throw new Error('resolver validation must not map the pre-action roster after a source descriptor trap');
-                  }
-                  resolvedRosterMapSeen = true;
-                  // Restore the ambient method as soon as the first legitimate
-                  // post-validation resolved-roster traversal is reached; the
-                  // rest of the policy pipeline uses the original runtime.
-                  Object.defineProperty(Array.prototype, 'map', originalMapDescriptor);
+                if (first && resolverRows.has(first)) {
+                  resolverRosterMapAttempted = true;
+                  throw new Error('resolver validation and delta projection must not map a caller-owned roster');
                 }
-                return originalMapDescriptor.value.call(this, callback, thisArg);
+                return Reflect.apply(originalMapDescriptor.value, this, [callback, thisArg]);
               },
               writable: originalMapDescriptor.writable,
               enumerable: originalMapDescriptor.enumerable,
               configurable: originalMapDescriptor.configurable
+            });
+            Object.defineProperty(Map.prototype, 'set', {
+              value(key, value) {
+                if (key === 'actor' || key === 'enemy') {
+                  identityMapSetAttempted = true;
+                  throw new Error('resolver validation must not populate an identity Map from caller state');
+                }
+                return Reflect.apply(originalMapSetDescriptor.value, this, [key, value]);
+              },
+              writable: originalMapSetDescriptor.writable,
+              enumerable: originalMapSetDescriptor.enumerable,
+              configurable: originalMapSetDescriptor.configurable
+            });
+            Object.defineProperty(Map.prototype, 'get', {
+              value(key) {
+                if (key === 'actor' || key === 'enemy') {
+                  identityMapGetAttempted = true;
+                  throw new Error('resolver validation must not look up caller state through a mutable identity Map');
+                }
+                return Reflect.apply(originalMapGetDescriptor.value, this, [key]);
+              },
+              writable: originalMapGetDescriptor.writable,
+              enumerable: originalMapGetDescriptor.enumerable,
+              configurable: originalMapGetDescriptor.configurable
             });
           }
           return Reflect.getOwnPropertyDescriptor(targetRoster, field);
@@ -1496,17 +1517,21 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     });
   } finally {
     Object.defineProperty(Array.prototype, 'map', originalMapDescriptor);
+    Object.defineProperty(Map.prototype, 'set', originalMapSetDescriptor);
+    Object.defineProperty(Map.prototype, 'get', originalMapGetDescriptor);
   }
 
   assert.equal(poisonInstalled, true,
-    'the resolver afterState descriptor trap must poison Array.prototype.map during validation');
-  assert.equal(resolvedRosterMapSeen, true,
-    'post-validation unit deltas must use the normalized resolver roster before mapping other collections');
-  assert.deepEqual(
-    Object.getOwnPropertyDescriptor(Array.prototype, 'map'),
-    originalMapDescriptor,
-    'restore the exact original Array.prototype.map descriptor'
-  );
+    'the resolver afterState descriptor trap must poison same-realm collection methods');
+  assert.equal(resolverRosterMapAttempted, false,
+    'post-validation delta projection must not map a resolver combatant roster');
+  assert.equal(identityMapSetAttempted, false,
+    'resolver validation must not rely on Map.prototype.set for caller combatant IDs');
+  assert.equal(identityMapGetAttempted, false,
+    'resolver validation must not rely on Map.prototype.get for caller combatant IDs');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'map'), originalMapDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'set'), originalMapSetDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, 'get'), originalMapGetDescriptor);
   assert.equal(decision.selectionStatus, 'ranked');
   assert.equal(decision.chosenAction?.skill, 'Heal');
   assert.ok(decision.rankedActions[0].deterministic.utilityAfter
