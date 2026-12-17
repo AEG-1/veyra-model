@@ -8,6 +8,17 @@ const path = require('node:path');
 async function main() {
 
 const ROOT = path.resolve(__dirname, '..');
+
+// Stage-D's broad R550/R273/R369 suite is deliberately expensive. Draft PRs
+// are still batching coherent changes; their lightweight Engine preflight
+// runs on each push, while this full matrix runs on main or after review-ready.
+const stageDWorkflow = fs.readFileSync(
+  path.join(ROOT, '.github', 'workflows', 'plan07-stage-d-training.yml'), 'utf8');
+const stageDValidationJob = stageDWorkflow.split('  training-evaluation-validation:\\n')[1]
+  ?.split('\\n  # R557.3 is retired:')[0] || '';
+assert.match(stageDValidationJob,
+  /if:\\s*\\$\\{\\{\\s*github\\.event_name\\s*==\\s*'push'\\s*\\|\\|\\s*\\(\\s*github\\.event_name\\s*==\\s*'pull_request'\\s*&&\\s*!\\s*github\\.event\\.pull_request\\.draft\\s*\\)\\s*\\}\\}/,
+  'the full Stage-D matrix must run on main and review-ready PRs, not every intermediate Draft push');
 const apiPath = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
 assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
 
