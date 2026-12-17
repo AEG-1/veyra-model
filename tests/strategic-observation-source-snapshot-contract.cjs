@@ -743,6 +743,12 @@ function observeProviderSkills(skills) {
     originalGetOwnPropertyDescriptor(Reflect, 'ownKeys');
   const originalObjectGetOwnPropertyDescriptorDescriptor =
     originalGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  const originalObjectHasOwnDescriptor =
+    originalGetOwnPropertyDescriptor(Object, 'hasOwn');
+  const originalArrayIteratorDescriptor =
+    originalGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  const originalChaosMarksDescriptor =
+    originalGetOwnPropertyDescriptor(Object.prototype, 'chaosMarks');
   let getterCalls = 0;
 
   function poisonReflectionGlobals() {
@@ -758,6 +764,17 @@ function observeProviderSkills(skills) {
         };
       }
     });
+    originalDefineProperty(Object, 'hasOwn', {
+      ...originalObjectHasOwnDescriptor,
+      value() { return true; }
+    });
+    originalDefineProperty(Array.prototype, Symbol.iterator, {
+      ...originalArrayIteratorDescriptor,
+      value() { throw new Error('poisoned Array iterator must not run after Proxy trap'); }
+    });
+    originalDefineProperty(Object.prototype, 'chaosMarks', {
+      configurable: true, enumerable: false, writable: true, value: 999
+    });
   }
 
   function restoreReflectionGlobals() {
@@ -766,6 +783,13 @@ function observeProviderSkills(skills) {
       Object, 'getOwnPropertyDescriptor',
       originalObjectGetOwnPropertyDescriptorDescriptor
     );
+    originalDefineProperty(Object, 'hasOwn', originalObjectHasOwnDescriptor);
+    originalDefineProperty(Array.prototype, Symbol.iterator, originalArrayIteratorDescriptor);
+    if (originalChaosMarksDescriptor) {
+      originalDefineProperty(Object.prototype, 'chaosMarks', originalChaosMarksDescriptor);
+    } else {
+      delete Object.prototype.chaosMarks;
+    }
   }
 
   const baseline = makeRoster();
@@ -819,6 +843,21 @@ function observeProviderSkills(skills) {
       originalGetOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor'),
       originalObjectGetOwnPropertyDescriptorDescriptor,
       'Object.getOwnPropertyDescriptor descriptor must be restored exactly'
+    );
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Object, 'hasOwn'),
+      originalObjectHasOwnDescriptor,
+      'Object.hasOwn descriptor must be restored exactly'
+    );
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+      originalArrayIteratorDescriptor,
+      'Array.prototype iterator descriptor must be restored exactly'
+    );
+    assert.deepEqual(
+      originalGetOwnPropertyDescriptor(Object.prototype, 'chaosMarks'),
+      originalChaosMarksDescriptor,
+      'inherited public mechanic pollution must be restored exactly'
     );
   }
   assert.equal(getterCalls, 0, 'hostile snapshots must not execute caller getters');
