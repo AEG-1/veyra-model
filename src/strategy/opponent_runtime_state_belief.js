@@ -1082,10 +1082,17 @@ function rowKnownnessForDigest(row) {
   return fieldKnownnessForDigest(row && row.knownness);
 }
 
+function expectedCurrentStatePaths(fields, identity) {
+  const output = {};
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    output[field] = 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field;
+  }
+  return output;
+}
+
 function normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch) {
-  const expectedPaths = Object.fromEntries(CURRENT_STATUS_FIELDS.map(field => [
-    field, 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field
-  ]));
+  const expectedPaths = expectedCurrentStatePaths(CURRENT_STATUS_FIELDS, identity);
   const read = ownField(unit, 'statusObservations');
   const rows = read.present && read.status === 'present' && Array.isArray(read.value) ? read.value : [];
   const byField = new Map();
@@ -1166,11 +1173,7 @@ function normalizeCurrentStatusObservations(unit, identity, matchId, observation
 }
 
 function normalizeCurrentMechanicStateObservations(unit, identity, matchId, observationBatch) {
-  const expectedPaths = {};
-  for (let index = 0; index < CURRENT_MECHANIC_STATE_FIELDS.length; index += 1) {
-    const field = CURRENT_MECHANIC_STATE_FIELDS[index];
-    expectedPaths[field] = 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field;
-  }
+  const expectedPaths = expectedCurrentStatePaths(CURRENT_MECHANIC_STATE_FIELDS, identity);
   const read = ownField(unit, 'mechanicStateObservations');
   const rows = read.present && read.status === 'present' && Array.isArray(read.value) ? read.value : [];
   const byField = new Map();
@@ -1397,20 +1400,21 @@ function makeR173EngineRosterProjection(actor) {
   const reviveShieldTurnsKnown = Boolean(reviveShieldTurnsRow
     && ['observed_numeric_zero', 'observed_numeric_positive'].includes(reviveShieldTurnsRow.knownness)
     && Number.isSafeInteger(reviveShieldTurnsRow.value) && reviveShieldTurnsRow.value >= 0);
-  const currentFieldEvidence = Object.fromEntries(
-    ['resource', 'resourceMax', 'resourceName', 'tokens', 'tokensMax'].map(field => {
-      const row = publicState[field] || {};
-      const value = row.value === undefined ? null : row.value;
-      const knownness = field === 'resourceName'
-        ? (typeof value === 'string' && value.trim() ? 'observed_nonempty_string'
-          : row.knownness || 'resource_name_not_observed')
-        : row.knownness || 'not_observed';
-      return [field, {
-        value, knownness, sourcePath: row.sourcePath || null,
-        temporalScope: row.temporalScope || 'current_same_response_roster'
-      }];
-    })
-  );
+  const currentFieldEvidence = {};
+  const resourceEvidenceFields = ['resource', 'resourceMax', 'resourceName', 'tokens', 'tokensMax'];
+  for (let index = 0; index < resourceEvidenceFields.length; index += 1) {
+    const field = resourceEvidenceFields[index];
+    const row = publicState[field] || {};
+    const value = row.value === undefined ? null : row.value;
+    const knownness = field === 'resourceName'
+      ? (typeof value === 'string' && value.trim() ? 'observed_nonempty_string'
+        : row.knownness || 'resource_name_not_observed')
+      : row.knownness || 'not_observed';
+    currentFieldEvidence[field] = {
+      value, knownness, sourcePath: row.sourcePath || null,
+      temporalScope: row.temporalScope || 'current_same_response_roster'
+    };
+  }
   const resourceRow = currentFieldEvidence.resource;
   const resourceMaxRow = currentFieldEvidence.resourceMax;
   const tokensRow = currentFieldEvidence.tokens;
@@ -1601,7 +1605,70 @@ function makeR173EngineRosterProjection(actor) {
       sourceFieldState: row.sourceFieldState, sourcePath: row.sourcePath
     }))
   };
-  const missingRequiredFields = [...new Set([...missingNativeFields, ...missingStatusGroups])];
+  const nativeSourceFieldStates = {
+    advanced_resource: resourcePairWithinMaximum
+      ? (resourceRow.knownness === 'observed_numeric_zero' ? 'number_zero' : 'number_positive')
+      : (resourceRow.knownness === 'observed_numeric_zero'
+        || resourceRow.knownness === 'observed_numeric_positive')
+        && (resourceMaxRow.knownness === 'observed_numeric_zero'
+          || resourceMaxRow.knownness === 'observed_numeric_positive')
+        ? 'malformed_resource_above_or_invalid_maximum' : 'incomplete_resource_pair',
+    advanced_resource_max: resourcePairWithinMaximum
+      ? 'number_positive'
+      : (resourceRow.knownness === 'observed_numeric_zero'
+        || resourceRow.knownness === 'observed_numeric_positive')
+        && (resourceMaxRow.knownness === 'observed_numeric_zero'
+          || resourceMaxRow.knownness === 'observed_numeric_positive')
+        ? 'malformed_resource_above_or_invalid_maximum' : 'incomplete_resource_pair',
+    tokens: tokenPairWithinMaximum
+      ? (tokensRow.knownness === 'observed_numeric_zero' ? 'number_zero' : 'number_positive')
+      : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
+        ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair',
+    tokens_max: tokenPairWithinMaximum
+      ? 'number_positive'
+      : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
+        ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair'
+  };
+  for (let index = 0; index < CURRENT_STATUS_FIELDS.length; index += 1) {
+    const field = CURRENT_STATUS_FIELDS[index];
+    const row = statusByField.get(field);
+    const known = row && [
+      'observed_numeric_zero', 'observed_numeric_positive',
+      'observed_boolean_true', 'observed_boolean_false'
+    ].includes(row.knownness) && row.value !== null;
+    nativeSourceFieldStates[field] = known
+      ? row.sourceFieldState : row ? row.knownness : 'status_observation_not_available';
+  }
+  for (let index = 0; index < CURRENT_MECHANIC_STATE_FIELDS.length; index += 1) {
+    const field = CURRENT_MECHANIC_STATE_FIELDS[index];
+    const row = mechanicStateByField.get(field);
+    nativeSourceFieldStates[field] = mechanicStateKnown(field)
+      ? (row.sourceFieldState || (row.knownness === 'observed_explicit_null' ? 'null' : 'unverified'))
+      : row ? row.knownness : 'mechanic_state_observation_not_available';
+  }
+  const nativeObservedValues = {};
+  const observedFieldNames = Object.keys(observed);
+  for (let index = 0; index < observedFieldNames.length; index += 1) {
+    const field = observedFieldNames[index];
+    const value = observed[field];
+    if (value !== undefined
+        && (value !== null || (field === 'tauntSource' && mechanicStateKnown('tauntSource')))) {
+      nativeObservedValues[field] = value;
+    }
+  }
+  const missingRequiredFields = [];
+  const missingFieldSet = new Set();
+  const missingFieldGroups = [missingNativeFields, missingStatusGroups];
+  for (let groupIndex = 0; groupIndex < missingFieldGroups.length; groupIndex += 1) {
+    const group = missingFieldGroups[groupIndex];
+    for (let fieldIndex = 0; fieldIndex < group.length; fieldIndex += 1) {
+      const field = group[fieldIndex];
+      if (!missingFieldSet.has(field)) {
+        missingFieldSet.add(field);
+        missingRequiredFields.push(field);
+      }
+    }
+  }
   const engineRosterReady = missingRequiredFields.length === 0;
   return {
     schema: R173_ENGINE_ROSTER_SCHEMA,
@@ -1622,49 +1689,10 @@ function makeR173EngineRosterProjection(actor) {
       schema: 'veyra.native_transition.combatant_contract.v2',
       requiredFields: R173_NATIVE_REQUIRED_FIELDS.slice(),
       missingFields: missingNativeFields,
-      observedValues: Object.fromEntries(Object.entries(observed)
-        .filter(([field, value]) => value !== undefined
-          && (value !== null || (field === 'tauntSource' && mechanicStateKnown('tauntSource'))))),
+      observedValues: nativeObservedValues,
       fieldEvidence: currentFieldEvidence,
-      sourceFieldStates: {
-        advanced_resource: resourcePairWithinMaximum
-          ? (resourceRow.knownness === 'observed_numeric_zero' ? 'number_zero' : 'number_positive')
-          : (resourceRow.knownness === 'observed_numeric_zero'
-            || resourceRow.knownness === 'observed_numeric_positive')
-            && (resourceMaxRow.knownness === 'observed_numeric_zero'
-              || resourceMaxRow.knownness === 'observed_numeric_positive')
-            ? 'malformed_resource_above_or_invalid_maximum' : 'incomplete_resource_pair',
-        advanced_resource_max: resourcePairWithinMaximum
-          ? 'number_positive'
-          : (resourceRow.knownness === 'observed_numeric_zero'
-            || resourceRow.knownness === 'observed_numeric_positive')
-            && (resourceMaxRow.knownness === 'observed_numeric_zero'
-              || resourceMaxRow.knownness === 'observed_numeric_positive')
-            ? 'malformed_resource_above_or_invalid_maximum' : 'incomplete_resource_pair',
-        tokens: tokenPairWithinMaximum
-          ? (tokensRow.knownness === 'observed_numeric_zero' ? 'number_zero' : 'number_positive')
-          : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
-            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair',
-        tokens_max: tokenPairWithinMaximum
-          ? 'number_positive'
-          : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
-            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair',
-        ...Object.fromEntries(CURRENT_STATUS_FIELDS.map(field => {
-          const row = statusByField.get(field);
-          const known = row && (
-            ['observed_numeric_zero', 'observed_numeric_positive',
-              'observed_boolean_true', 'observed_boolean_false'].includes(row.knownness)
-            && row.value !== null);
-          return [field, known ? row.sourceFieldState
-            : row ? row.knownness : 'status_observation_not_available'];
-        })),
-        ...Object.fromEntries(CURRENT_MECHANIC_STATE_FIELDS.map(field => {
-          const row = mechanicStateByField.get(field);
-          return [field, mechanicStateKnown(field)
-            ? (row.sourceFieldState || (row.knownness === 'observed_explicit_null' ? 'null' : 'unverified'))
-            : row ? row.knownness : 'mechanic_state_observation_not_available'];
-        }))
-      },
+      sourceFieldStates: nativeSourceFieldStates,
+
       resourceStateCoverage: {
         resource: {
           known: resourcePairWithinMaximum,
