@@ -71,7 +71,7 @@ assert.throws(
 );
 
 // The legacy default remains unchanged when no maximum alias is present.
-assert.deepEqual(readAdvancedResource({ resource: 25 }, { allowLegacyAbsentDefaults: true }), {
+assert.deepEqual(readAdvancedResource({ resource: 25, resourceMax: 100 }), {
   value: 25,
   max: 100,
   sourceKey: 'resource'
@@ -126,9 +126,9 @@ for (const key of MAX_KEYS) {
   }
 }
 
-// Missing resource state is unknown by default. A synthetic caller may
-// explicitly opt into the legacy 0/100 construction defaults; the live
-// Engine path never opts in.
+// Missing resource state remains unknown. Use explicit model state for
+// synthetic callers too; only a separately supplied max override can replace
+// a missing maximum alias.
 assert.throws(() => readAdvancedResource({}), error =>
   error.code === 'RESOURCE_STATE_UNKNOWN'
     && error.unknownResourceFields.includes('resource'));
@@ -139,10 +139,10 @@ assert.throws(() => readAdvancedResource({ resourceMax: 100 }), error =>
   error.code === 'RESOURCE_STATE_UNKNOWN'
     && error.unknownResourceFields.includes('resource'));
 
-assert.deepEqual(readAdvancedResource({}, { allowLegacyAbsentDefaults: true }), {
+assert.deepEqual(readAdvancedResource({ resource: 0, resourceMax: 100 }), {
   value: 0, max: 100, sourceKey: 'resource'
 });
-assert.deepEqual(readAdvancedResource({ resource: 25 }, { allowLegacyAbsentDefaults: true }), {
+assert.deepEqual(readAdvancedResource({ resource: 25, resourceMax: 100 }), {
   value: 25, max: 100, sourceKey: 'resource'
 });
 assert.deepEqual(readAdvancedResource({ resource: 25 }, { max: 100 }), {
