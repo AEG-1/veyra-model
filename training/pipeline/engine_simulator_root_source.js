@@ -1861,7 +1861,6 @@ function authorizeR557V4FinalTest(
     seedManifestSha256: getSeedManifestSha256(ROOT_GENERATOR_VERSION_V4),
     trainingReceiptSha256: training.receiptSha256,
     trainingSourceCommit: training.sourceCommit,
-    trainingSourceCommit: training.sourceCommit,
     trainingReceiptAttestationSha256,
     trainingLockSha256: lock.lockSha256,
     trainingLockIdentitySha256: lock.identitySha256,
