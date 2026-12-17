@@ -513,6 +513,38 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   };
   kernelContext.__VEYRA_TEST_FACTORIES__ = kernelFactories;
   kernelContext.__VEYRA_TEST_CACHE__ = kernelCache;
+  kernelContext.__VEYRA_TEST_LIVE_PAYLOAD_JSON__ = JSON.stringify({
+    ok: true,
+    season_match: { id: 90210 },
+    match: { turn_no: 17, ended: false },
+    last_log_id: 1,
+    new_logs: [{
+      id: 1, datetime: 'synthetic-clock-unverified',
+      content: 'synthetic status observation', details: { kind: 'status' }
+    }]
+  });
+  kernelContext.__VEYRA_TEST_CAPTURE_MATCH_JSON__ = JSON.stringify({
+    s: 'matches',
+    d: {
+      matchId: 'r508-player-kernel-capture',
+      firstSeen: 1730000000123,
+      sessionId: 'synthetic-session',
+      mode: 'pvp',
+      mySide: 'ally',
+      myKey: 'ally:1',
+      roster: {
+        'ally:1': {
+          side: 'ally', slot: 1, name: 'Alpha', cls: 'Mage',
+          raw: { role: 'Mage', hp_max: 1000 },
+          loadout: {
+            atkBase: 120, eqAtk: 24, petAtk: 0,
+            defBase: 90, eqDef: 12, petDef: 6, critChance: 0
+          }
+        }
+      }
+    },
+    _source: { archiveMember: 'synthetic/matches.ndjson' }
+  });
   const kernelLoadSource = [
     'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
     'var cache = globalThis.__VEYRA_TEST_CACHE__;',
@@ -524,7 +556,10 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
     "  throw new Error('page Array iterator consumed during player-decision lazy dependency chain');",
     '};',
     'try {',
+    '  globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));',
     "  globalThis.__VEYRA_TEST_KERNEL__ = __require('src/entry/player_decision_kernel.js');",
+    "  globalThis.__VEYRA_TEST_R246_RESULT__ = cache['runtime/adapters/live_combat_stat_observation.js'].exports.extractLiveCombatStatObservationsResearch246(JSON.parse(globalThis.__VEYRA_TEST_LIVE_PAYLOAD_JSON__), { includeRosterState: false });",
+    "  globalThis.__VEYRA_TEST_R247_RESULT__ = cache['research/capture/capture_observation_adapter.js'].exports.normalizeCaptureMatchResearch247(JSON.parse(globalThis.__VEYRA_TEST_CAPTURE_MATCH_JSON__));",
     '} catch (error) {',
     '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
     '} finally {',
@@ -540,6 +575,11 @@ assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   const kernel = kernelContext.__VEYRA_TEST_KERNEL__;
   assert.ok(kernel && typeof kernel === 'object');
   assert.equal(typeof kernel.createGameClientObservationTransportResearch249, 'function');
+  assert.equal(kernelContext.__VEYRA_TEST_R246_RESULT__.logRows.length, 1,
+    'R246 must project a real page-realm log through the player-kernel lazy dependency graph while the iterator is poisoned');
+  assert.equal(kernelContext.__VEYRA_TEST_R247_RESULT__.roster[0].loadout.attack.base, 120,
+    'R247 must normalize a real manifest through the player-kernel lazy dependency graph while the iterator is poisoned');
+  assert.equal(kernelContext.__VEYRA_TEST_R247_RESULT__.roster[0].loadout.defense.pet, 6);
   const loadedCapture = kernelContext.__VEYRA_TEST_CACHE__[
     'research/capture/capture_observation_adapter.js'
   ];
