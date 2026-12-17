@@ -1900,6 +1900,135 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     'accessor-backed roster fields must fail before provider callbacks');
 }
 
+// Native preflight failures must retain stable own error metadata even
+// when a caller-controlled roster descriptor trap installs inherited setters.
+{
+  const NativeError = Error;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const metadataFields = ['code', 'field', 'unitIndex', 'reason'];
+  const originalMetadataDescriptors = metadataFields.map(field =>
+    nativeGetOwn(NativeError.prototype, field));
+  let setterCalls = 0;
+
+  function installErrorMetadataSetters() {
+    for (let fieldIndex = 0; fieldIndex < metadataFields.length; fieldIndex += 1) {
+      const field = metadataFields[fieldIndex];
+      nativeDefine(NativeError.prototype, field, {
+        configurable: true,
+        set() {
+          setterCalls += 1;
+          throw new NativeError('Error.prototype.' + field + ' setter must not run');
+        }
+      });
+    }
+  }
+
+  function runCase(kind) {
+    const fixture = baseRoster();
+    const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+    const originalUnit = fixture.roster[0];
+    let sourceGetterCalls = 0;
+    let metadataSettersInstalled = false;
+    if (kind === 'token') {
+      nativeDefine(originalUnit, 'tokens', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          sourceGetterCalls += 1;
+          return 100;
+        }
+      });
+    } else {
+      nativeDefine(originalUnit, 'reviveShieldTurns', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          sourceGetterCalls += 1;
+          return 1;
+        }
+      });
+    }
+
+    const proxiedUnit = new Proxy(originalUnit, {
+      getOwnPropertyDescriptor(target, field) {
+        if (kind === 'token' && field === 'tokens' && !metadataSettersInstalled) {
+          metadataSettersInstalled = true;
+          installErrorMetadataSetters();
+        }
+        if (kind === 'revive' && field === 'reviveShieldTurns' && !metadataSettersInstalled) {
+          metadataSettersInstalled = true;
+          installErrorMetadataSetters();
+          return nativeGetOwn(target, field);
+        }
+        if (kind === 'revive' && metadataSettersInstalled && field !== 'reviveShieldTurns') {
+          throw new NativeError('synthetic Revive snapshot descriptor failure');
+        }
+        return nativeGetOwn(target, field);
+      }
+    });
+    fixture.roster[0] = proxiedUnit;
+
+    let failure = null;
+    try {
+      makeProvider({
+        ...fixture,
+        targetSpec: { targetId: fixture.enemyId },
+        coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+        callbackCounts
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      for (let fieldIndex = 0; fieldIndex < metadataFields.length; fieldIndex += 1) {
+        const field = metadataFields[fieldIndex];
+        const descriptor = originalMetadataDescriptors[fieldIndex];
+        if (descriptor) nativeDefine(NativeError.prototype, field, descriptor);
+        else delete NativeError.prototype[field];
+      }
+    }
+
+    assert.ok(failure instanceof NativeError,
+      kind + ' rejection must preserve the native Error instance');
+    assert.equal(setterCalls, 0,
+      kind + ' rejection must not invoke inherited Error metadata setters');
+    assert.equal(sourceGetterCalls, 0,
+      kind + ' rejection must not execute source accessors');
+    assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+      kind + ' rejection must happen before availability, target and envelope providers');
+    const codeDescriptor = nativeGetOwn(failure, 'code');
+    const fieldDescriptor = nativeGetOwn(failure, 'field');
+    const unitIndexDescriptor = nativeGetOwn(failure, 'unitIndex');
+    assert.ok(codeDescriptor && codeDescriptor.value,
+      kind + ' failure code must be an own data property');
+    assert.equal(unitIndexDescriptor?.value, 0,
+      kind + ' failure unitIndex must be copied as an own data property');
+    if (kind === 'token') {
+      assert.equal(codeDescriptor.value, 'STRATEGY_TOKEN_STATE_INVALID');
+      assert.equal(fieldDescriptor?.value, 'tokens');
+      assert.equal(nativeGetOwn(failure, 'reason')?.value, 'accessor');
+    } else {
+      assert.equal(codeDescriptor.value, 'STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED');
+      assert.equal(typeof fieldDescriptor?.value, 'string');
+    }
+  }
+
+  try {
+    runCase('token');
+    runCase('revive');
+  } finally {
+    // runCase restores the prototype around each provider invocation; this
+    // outer guard protects later tests if fixture setup itself unexpectedly
+    // throws before entering its own cleanup.
+    for (let fieldIndex = 0; fieldIndex < metadataFields.length; fieldIndex += 1) {
+      const field = metadataFields[fieldIndex];
+      const descriptor = originalMetadataDescriptors[fieldIndex];
+      if (descriptor) nativeDefine(NativeError.prototype, field, descriptor);
+      else delete NativeError.prototype[field];
+    }
+  }
+}
+
 // Legacy offline Native fixtures retain safe-integer identity compatibility,
 // but the resulting actor and target keys are canonical strings.
 {
