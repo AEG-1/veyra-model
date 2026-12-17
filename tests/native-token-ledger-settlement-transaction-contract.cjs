@@ -960,4 +960,67 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'poisoned WeakSet operations and nested snapshot failure must leave roster, token and resource state unchanged');
 }
 
+
+ 
+// snapshotNativeActionData() reflects the caller's top-level action before it
+// allocates the recursive snapshot context. Poison the ambient constructor in
+// that ownKeys trap: the already-captured constructor must still allocate the
+// active set, and the subsequent nested accessor must retain the fixed input
+// error/no-resolver/no-mutation disposition.
+{
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const supplied = action();
+  let getterCalls = 0;
+  let poisonInstalled = false;
+  const originalWeakSet = global.WeakSet;
+  const nestedDamage = {};
+  Object.defineProperty(nestedDamage, 'value', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  supplied.modifiers = { damage: nestedDamage };
+  const hostileAction = new Proxy(supplied, {
+    ownKeys(target) {
+      global.WeakSet = function PoisonedWeakSetConstructor() {
+        throw new Error('poisoned ambient WeakSet constructor');
+      };
+      poisonInstalled = true;
+      return Reflect.ownKeys(target);
+    }
+  });
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  let resolverCalls = 0;
+  let failure = null;
+  try {
+    transitionWith(resolver)(roster, hostileAction, {
+      rng: new RandomStream(758),
+      eventKey: 'native-token-poisoned-weakset-constructor'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    global.WeakSet = originalWeakSet;
+  }
+
+  assert.equal(poisonInstalled, true,
+    'the top-level ownKeys trap must replace the ambient constructor after Native module initialization');
+  assert.equal(failure?.code, 'STRATEGY_NATIVE_ACTION_INPUT_INVALID');
+  assert.equal(failure?.field, 'action.modifiers.damage.value');
+  assert.equal(failure?.reason, 'accessor');
+  assert.equal(getterCalls, 0,
+    'the nested getter must be rejected by its descriptor without invocation');
+  assert.equal(resolverCalls, 0,
+    'constructor poisoning and nested accessor rejection must precede resolver execution');
+  assert.deepEqual(roster, before,
+    'the captured WeakSet constructor must preserve the unchanged token/resource roster boundary');
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
