@@ -88,14 +88,14 @@ function stableValue(x) {
       const current = currentDescriptor.value;
       let insertionIndex = index;
       while (insertionIndex > 0) {
-        const previousDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(keys, String(insertionIndex - 1));
+        const previousDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(keys, STRING_CONSTRUCTOR(insertionIndex - 1));
         if (!(previousDescriptor.value > current)) break;
-        DEFINE_OWN_PROPERTY(keys, String(insertionIndex), {
+        DEFINE_OWN_PROPERTY(keys, STRING_CONSTRUCTOR(insertionIndex), {
           value: previousDescriptor.value, enumerable: true, writable: true, configurable: true
         });
         insertionIndex -= 1;
       }
-      DEFINE_OWN_PROPERTY(keys, String(insertionIndex), {
+      DEFINE_OWN_PROPERTY(keys, STRING_CONSTRUCTOR(insertionIndex), {
         value: current, enumerable: true, writable: true, configurable: true
       });
     }
