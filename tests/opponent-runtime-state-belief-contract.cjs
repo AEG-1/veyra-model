@@ -182,7 +182,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.25.0');
+  assert.equal(belief.provider.version, '1.26.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1227,6 +1227,182 @@ function makeBelief(source, options = {}) {
     assert.equal(JSON.stringify(projected).includes(secret), false,
       'teammate direct features must not leak private IDs or raw unit keys');
   }
+}
+
+// R246 non-attack events already carry same-response match/log and actor/target
+// identity. Preserve those observations in each matching actor belief without
+// treating a logged target as a proven recipient/effect holder or current state.
+{
+  const source = payload();
+  const enemyOne = source.teams.enemy.players_by_num['1'];
+  const allyOne = source.teams.ally.players_by_num['1'];
+  source.last_log_id = 9;
+  source.new_logs.push(
+    {
+      id: 6, datetime: 'ignored-display-time', content: 'synthetic status event',
+      details: {
+        kind: 'status',
+        actor: { key: enemyOne.key, side: 'enemy', name: 'private-enemy-name' },
+        target: { key: allyOne.key, side: 'ally', name: 'private-ally-name' },
+        skill: { name: 'Poison Mist' },
+        formula: { effect: 'Poison', duration_full_turns: 2 }
+      }
+    },
+    {
+      id: 7, datetime: 'ignored-display-time', content: 'synthetic resource event',
+      details: {
+        kind: 'advanced_resource',
+        actor: { key: enemyOne.key, side: 'enemy', name: 'private-enemy-name' },
+        target: { key: allyOne.key, side: 'ally', name: 'private-ally-name' },
+        skill: { name: 'Mana Conversion' },
+        formula: { resource: 'Mana', before: 12, after: 8, max: 100, consumed_before_gain: 4 }
+      }
+    },
+    {
+      id: 8, datetime: 'ignored-display-time', content: 'synthetic support event',
+      details: {
+        kind: 'heal',
+        actor: { key: enemyOne.key, side: 'enemy', name: 'private-enemy-name' },
+        target: { key: allyOne.key, side: 'ally', name: 'private-ally-name' },
+        skill: { name: 'Field Mend' },
+        formula: { healing_dealt: 15 }
+      }
+    },
+    {
+      id: 9, datetime: 'ignored-display-time', content: 'synthetic passive event',
+      details: {
+        kind: 'passive',
+        actor: { key: source.teams.enemy.players_by_num['2'].key, side: 'enemy', name: 'private-ranger-name' },
+        target: { key: allyOne.key, side: 'ally', name: 'private-ally-name' },
+        skill: { name: 'Shadow Veil' },
+        formula: { effect: 'Invisibility', duration_full_turns: 1 }
+      }
+    }
+  );
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  assert.equal(batch.effectObservations.length, 2);
+  assert.equal(batch.resourceObservations.length, 1);
+  assert.equal(batch.supportObservations.length, 1);
+
+  const belief = makeBelief(source);
+  const enemy = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  const ally = belief.controlledActor;
+  assert.deepEqual(enemy.historicalEventObservations.map(row => [row.logId, row.eventKind, row.participantRole]), [
+    [6, 'effect', 'actor'],
+    [7, 'resource', 'actor'],
+    [8, 'support', 'actor']
+  ]);
+  assert.deepEqual(ally.historicalEventObservations.map(row => [row.logId, row.eventKind, row.participantRole]), [
+    [6, 'effect', 'target'],
+    [7, 'resource', 'target'],
+    [8, 'support', 'target'],
+    [9, 'effect', 'target']
+  ]);
+  const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
+  assert.deepEqual(enemyTwo.historicalEventObservations.map(row => [row.logId, row.kind, row.participantRole]), [
+    [9, 'passive', 'actor']
+  ]);
+  assert.equal(enemyTwo.historicalEventObservations[0].effect.value, 'Invisibility');
+  assert.equal(enemyTwo.historicalEventObservations[0].loggedTargetRef, 'ally:1');
+
+  const effect = enemy.historicalEventObservations[0];
+  assert.equal(effect.kind, 'status');
+  assert.equal(effect.responseTurnNo, 7,
+    'historical event evidence retains the current response turn as context, not as an event turn');
+  assert.equal(Object.prototype.hasOwnProperty.call(effect, 'turnNo'), false,
+    'a log row without its own validated turn does not receive a fabricated event turn');
+  assert.deepEqual(effect.responseLogCursor, {
+    sinceLogId: 3, lastLogId: 9, status: 'contiguous_response_batch_only', contiguous: true
+  });
+  assert.equal(effect.actorRef, 'enemy:1');
+  assert.equal(effect.actorIdentityKnownness, 'observed_same_response_roster_identity');
+  assert.equal(effect.loggedTargetRef, 'ally:1');
+  assert.equal(effect.loggedTargetIdentityKnownness, 'observed_same_response_roster_identity');
+  assert.equal(effect.loggedTargetSourcePath, 'new_logs[id=6].details.target.key');
+  assert.equal(effect.effect.sourcePath, 'new_logs[id=6].details.formula.effect');
+  assert.equal(effect.durationFullTurns.sourcePath, 'new_logs[id=6].details.formula.duration_full_turns');
+  assert.deepEqual(effect.effect, {
+    value: 'Poison', knownness: 'observed_nonempty_string',
+    sourcePath: 'new_logs[id=6].details.formula.effect'
+  });
+  assert.deepEqual(effect.durationFullTurns, {
+    value: 2, knownness: 'observed_numeric_positive',
+    sourcePath: 'new_logs[id=6].details.formula.duration_full_turns'
+  });
+  assert.equal(effect.temporalScope, 'event_application_or_refresh_requires_lifecycle_reducer');
+  assert.equal(effect.decisionEligible, false);
+  assert.equal(effect.decisionEligibilityReason,
+    'source_authenticated_exclusive_decision_cursor_producer_unavailable');
+
+  const resource = enemy.historicalEventObservations[1];
+  assert.equal(resource.resource.value, 'Mana');
+  assert.equal(resource.resource.knownness, 'observed_nonempty_string');
+  assert.equal(resource.before.value, 12);
+  assert.equal(resource.after.value, 8);
+  assert.equal(resource.consumedBeforeGain.value, 4);
+  assert.equal(resource.after.sourcePath, 'new_logs[id=7].details.formula.after');
+  assert.equal(resource.temporalScope, 'event_transition_not_inferred_current_resource');
+
+  const support = enemy.historicalEventObservations[2];
+  assert.equal(support.kind, 'heal');
+  assert.equal(support.skillName, 'Field Mend');
+  assert.equal(support.temporalScope, 'event_outcome_raw_detail_requires_type_specific_projection');
+  assert.equal(support.actorRef, 'enemy:1',
+    'the skill actor remains distinct from the participant who is only the logged target');
+
+  assert.equal(enemy.actorSkillInventory.status, 'not_observed_private_opponent_inventory');
+  assert.equal(enemy.currentPrivateProfile.status, 'not_established_by_current_roster');
+  assert.equal(enemy.publicState.resource.value, 12,
+    'the historical 12→8 resource event must not replace the same-response current resource observation');
+  assert.equal(ally.publicState.hp.value, 100,
+    'the historical heal event must not be applied to current HP');
+  const currentPoison = enemy.statusObservations.find(row => row.field === 'poisonTurns');
+  assert.equal(currentPoison.value, null);
+  assert.equal(currentPoison.knownness, 'absent',
+    'a historical status application must not replace the independently absent current Poison clock');
+  assert.equal(enemy.mechanicStateObservations.some(row => row.field === 'poisonTurns'), false);
+  assert.equal(belief.coverage.observedHistoricalEventCount, 4,
+    'coverage counts unique response events, not duplicated actor/target projections');
+  assert.equal(belief.decisionPointReady, false);
+  assert.equal(belief.coverage.decisionEligibleExchangeCount, 0);
+  assert.equal(belief.worlds.every(world => world.decisionPointIdentity === null), true);
+  assert.equal(projectOpponentRuntimeStateFeatures(belief).wprReady, false);
+
+  const serialized = JSON.stringify(belief);
+  assert.equal(serialized.includes('private-enemy-name'), false);
+  assert.equal(serialized.includes('private-ally-name'), false);
+  assert.equal(serialized.includes('private-ranger-name'), false);
+  assert.equal(serialized.includes('private-enemy-account'), false);
+}
+
+// Participant mapping is side/key exact. A log that names a different enemy
+// key does not become evidence for enemy:1; the mapped logged target remains
+// a target-role event, never a recipient/holder assertion.
+{
+  const source = payload();
+  const ally = source.teams.ally.players_by_num['1'];
+  source.last_log_id = 6;
+  source.new_logs.push({
+    id: 6, datetime: 'ignored', content: 'synthetic mismapped effect',
+    details: {
+      kind: 'status',
+      actor: { key: 'unknown-enemy-key', side: 'enemy', name: 'private-name' },
+      target: { key: ally.key, side: 'ally', name: 'private-name' },
+      skill: { name: 'Mystery Aura' },
+      formula: { effect: 'Haste', duration_full_turns: 1 }
+    }
+  });
+  const belief = makeBelief(source);
+  const enemy = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  const controlled = belief.controlledActor;
+  assert.equal(enemy.historicalEventObservations.some(row => row.logId === 6), false);
+  const targetEvent = controlled.historicalEventObservations.find(row => row.logId === 6);
+  assert.equal(targetEvent.participantRole, 'target');
+  assert.equal(targetEvent.actorRef, null);
+  assert.equal(targetEvent.actorIdentityKnownness, 'unmatched_same_response_roster_identity');
+  assert.equal(targetEvent.loggedTargetRef, 'ally:1');
+  assert.equal(targetEvent.loggedTargetIdentityKnownness, 'observed_same_response_roster_identity');
+  assert.equal(targetEvent.decisionEligible, false);
 }
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
