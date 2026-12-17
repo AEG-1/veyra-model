@@ -12,6 +12,19 @@ const PARTY_AP_REAPPLICATION_POLICIES = Object.freeze([
 const PARTY_AP_EVIDENCE_REFS = Object.freeze([
   'data/nonultimate_advanced_resource_readiness_rules_research187.json'
 ]);
+const PARTY_AP_BASELINE_SOURCE_PATHS = Object.freeze([
+  'currentRoster.actor.id',
+  'currentRoster.actor.side',
+  'currentRoster.sameSideLivingRecipients[*].id',
+  'currentRoster.sameSideLivingRecipients[*].side',
+  'currentRoster.sameSideLivingRecipients[*].alive',
+  'currentRoster.sameSideLivingRecipients[*].hp',
+  'currentRoster.sameSideLivingRecipients[*].armorPenBuff',
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenBuff',
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenTurns',
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenApplierId',
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenSkipNextOwnerEnd'
+]);
 
 function ownDataValue(record, key, label) {
   if (!record || typeof record !== 'object') {
@@ -309,6 +322,7 @@ function createPartyApReapplicationActionResolver(scenario) {
 }
 
 module.exports = {
+  PARTY_AP_BASELINE_SOURCE_PATHS,
   PARTY_AP_REAPPLICATION_POLICIES,
   buildPartyApReapplicationHypothesisGroup,
   buildPartyApReapplicationHypothesisSet,
