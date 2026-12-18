@@ -383,6 +383,7 @@ function validateWprModel(model) {
     fail('WPR model digest does not match its training/provenance payload', 'WPR_RUNTIME_MODEL_DIGEST_MISMATCH');
   }
   return Object.freeze({
+    modelVersion: model.version,
     modelSha256: model.modelSha256,
     trainingRowsSha256: model.trainingRowsSha256,
     policyIdentity: Object.freeze(policyIdentity),
@@ -1077,10 +1078,10 @@ function validateBeliefProviderIdentity(identity, label = 'beliefProviderIdentit
  * feature provider; this adapter only validates source/world/cutoff identity
  * and schedules one prediction for every supplied world x opponent-policy.
  *
- * R419 v6 stores simulatorVersion, not the simulator source/config digest.
- * This adapter therefore checks the complete runtime simulator descriptor
- * across cells and its version against each model, but does not claim that the
- * historical training artifact is bound to the simulator source digest.
+ * R419 v6 binds only simulatorVersion; R419 v7 binds the complete simulator
+ * descriptor. All opponent-policy bundles in one matrix must use the same
+ * binding generation. For v7, compare the exact trained descriptor before
+ * invoking the shared feature provider, not only later during cell scoring.
  */
 function prepareWprBeliefProjectionModels({
   modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
@@ -1102,6 +1103,7 @@ function prepareWprBeliefProjectionModels({
   let commonFeatureProvider = null;
   let commonFeatureProviderImplementation = null;
   let commonFeatureNames = null;
+  let commonModelVersion = null;
   for (let index = 0; index < modelBundles.length; index++) {
     const bundle = modelBundles[index];
     exactKeys(bundle, [
@@ -1120,6 +1122,19 @@ function prepareWprBeliefProjectionModels({
     if (verified.modelIdentity.simulatorVersion !== simulator.version) {
       fail('runtime simulator version differs from the R419-trained WPR model version',
         'WPR_RUNTIME_SIMULATOR_MISMATCH');
+    }
+    const modelVersion = verified.modelIdentity.modelVersion;
+    if (commonModelVersion !== null && commonModelVersion !== modelVersion) {
+      fail('opponent-policy WPR models must share one simulator-identity binding generation',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MIXED');
+    }
+    commonModelVersion = modelVersion;
+    if (verified.modelIdentity.identityBound
+        && (!same(simulator, verified.modelIdentity.simulatorIdentity)
+          || !same(simulator, verified.domain.simulatorIdentity)
+          || sha256Hex(simulator) !== verified.modelIdentity.simulatorIdentitySha256)) {
+      fail('runtime simulator full identity differs from the simulator-identity-bound WPR training model',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
     }
     if (typeof bundle.featureProvider !== 'function') {
       fail('every model bundle must use a featureProvider function',
@@ -1209,6 +1224,7 @@ function prepareWprBeliefProjectionModels({
     commonFeatureProvider,
     commonFeatureProviderImplementation,
     commonFeatureNames,
+    commonModelVersion,
     featureContext
   });
 }
@@ -1384,12 +1400,19 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
       exchangeScopedFeatureRowsIncludedInPredictions: false
     }),
     simulatorTrainingBinding: Object.freeze({
-      modelVersion: 6,
-      trainingBoundField: 'simulatorVersion',
-      runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
-      exactSimulatorSourceIdentityBoundToTraining: false
+      modelVersion: prepared.commonModelVersion,
+      trainingBoundField: prepared.commonModelVersion === 7 ? 'simulatorIdentity' : 'simulatorVersion',
+      runtimeDescriptorFieldsCompared: Object.freeze(
+        prepared.commonModelVersion === 7 ? ['id', 'version', 'configSha256', 'sourceSha256'] : ['version']
+      ),
+      exactSimulatorSourceIdentityBoundToTraining: prepared.commonModelVersion === 7,
+      ...(prepared.commonModelVersion === 7
+        ? { simulatorIdentitySha256: sha256Hex(simulator) }
+        : {})
     }),
-    qualification: 'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation'
+    qualification: prepared.commonModelVersion === 7
+      ? 'not_qualified_without_independent_wpr_match_quality_validation'
+      : 'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation'
   });
 }
 
