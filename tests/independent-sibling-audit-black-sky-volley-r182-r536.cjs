@@ -410,6 +410,126 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
   'rejected Rain refresh must preserve the callback-bearing HP accessor descriptor');
 }
 
+// A restored queue-row Proxy can mutate the owner's queue descriptor from
+// getPrototypeOf. Revalidate after all row reflection, before staged refresh
+// or any target damage.
+{
+ const owner=fighter({id:'black-sky-row-reflection-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-row-reflection-target',side:'enemy',className:'Paladin'});
+ const queue=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const rowTarget={targetId:'unrelated-existing-target',damage:7,turnsRemaining:1,poisonedMultiplier:1.5};
+ let prototypeCalls=0;
+ const proxyRow=new Proxy(rowTarget,{
+  getPrototypeOf(inner){
+   prototypeCalls+=1;
+   Object.defineProperty(owner,'blackSkyRainQueue',{
+    ...queueDescriptor,writable:false,configurable:false
+   });
+   return Object.prototype;
+  }
+ });
+ queue[0]=proxyRow;
+ const hpBefore=target.hp;
+ const shieldBefore=target.shield;
+ assert.throws(()=>api.effects.addRain(owner,target,25),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='owner_destination_changed',
+  'a queue-row getPrototypeOf trap must be detected before target damage');
+ assert.equal(prototypeCalls,1);
+ assert.equal(target.hp,hpBefore);
+ assert.equal(target.shield,shieldBefore);
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.strictEqual(queue[0],proxyRow);
+ assert.equal(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue').writable,false);
+}
+
+// A nested shield-layer descriptor trap runs inside inspectShieldLedger after
+// queue preparation. The final pre-mutation guard must detect it before the
+// shield allocation or HP transaction can commit.
+{
+ const owner=fighter({id:'black-sky-ledger-reflection-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-ledger-reflection-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,7,{turns:1,applyImmediately:false});
+ const queue=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const priorRow=queue[0];
+ const priorRowDescriptors=Object.getOwnPropertyDescriptors(priorRow);
+ const layer={remaining:10,capacity:10,turnsRemaining:2};
+ let remainingDescriptorCalls=0;
+ const proxyLayer=new Proxy(layer,{
+  getOwnPropertyDescriptor(inner,key){
+   if(key==='remaining'){
+    remainingDescriptorCalls+=1;
+    Object.defineProperty(owner,'blackSkyRainQueue',{
+     ...queueDescriptor,writable:false,configurable:false
+    });
+   }
+   return Reflect.getOwnPropertyDescriptor(inner,key);
+  }
+ });
+ target.shield=10;
+ target.oathShieldLayer=proxyLayer;
+ const hpBefore=target.hp;
+ const shieldBefore=target.shield;
+ assert.throws(()=>api.effects.addRain(owner,target,25,{turns:2}),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='owner_destination_changed',
+  'a nested shield-layer descriptor trap must invalidate the queue transaction before damage');
+ assert.equal(remainingDescriptorCalls>=1,true);
+ assert.equal(target.hp,hpBefore);
+ assert.equal(target.shield,shieldBefore);
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.strictEqual(owner.blackSkyRainQueue[0],priorRow);
+ assert.deepEqual(Object.getOwnPropertyDescriptors(priorRow),priorRowDescriptors,
+  'a failed nested-ledger preflight restores the staged prior-row refresh');
+}
+
+// A nested layer Proxy can also change the queue during its descriptor commit,
+// after the pre-mutation guard. The shield writer must invoke the guard after
+// its own verified write phase and roll back the full shield write set.
+{
+ const owner=fighter({id:'black-sky-ledger-write-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-ledger-write-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,7,{turns:1,applyImmediately:false});
+ const queue=owner.blackSkyRainQueue;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ const priorRow=queue[0];
+ const priorRowDescriptors=Object.getOwnPropertyDescriptors(priorRow);
+ const layer={remaining:10,capacity:10,turnsRemaining:2};
+ let sealed=false;
+ const proxyLayer=new Proxy(layer,{
+  defineProperty(inner,key,descriptor){
+   if(key==='remaining'&&!sealed){
+    sealed=true;
+    Object.defineProperty(owner,'blackSkyRainQueue',{
+     ...queueDescriptor,writable:false,configurable:false
+    });
+   }
+   return Reflect.defineProperty(inner,key,descriptor);
+  }
+ });
+ target.shield=10;
+ target.oathShieldLayer=proxyLayer;
+ const hpBefore=target.hp;
+ const shieldBefore=target.shield;
+ const layerRemainingBefore=layer.remaining;
+ assert.throws(()=>api.effects.addRain(owner,target,25,{turns:2}),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='owner_destination_changed',
+  'a layer write trap must be caught by the post-shield transaction guard');
+ assert.equal(sealed,true);
+ assert.equal(target.hp,hpBefore);
+ assert.equal(target.shield,shieldBefore,
+  'a failed post-shield guard rolls back aggregate shield consumption');
+ assert.equal(layer.remaining,layerRemainingBefore,
+  'a failed post-shield guard rolls back the nested source write');
+ assert.strictEqual(owner.blackSkyRainQueue,queue);
+ assert.strictEqual(owner.blackSkyRainQueue[0],priorRow);
+ assert.deepEqual(Object.getOwnPropertyDescriptors(priorRow),priorRowDescriptors,
+  'a failed post-shield guard restores the staged prior-row refresh');
+}
+
 function cast(rig,seed){
  const [owner,...enemies]=rig;
  const result=api.engine.resolveAttack({attacker:owner,defender:enemies[0],skill:{name:SKILL},
