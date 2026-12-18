@@ -1887,6 +1887,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         nativeEmptySetDisposition: world.nativeEmptySetDisposition
           ? clone(world.nativeEmptySetDisposition) : null,
         hypothesisTrace: clone(hypothesisTrace),
+        ...(present ? { candidatePresentation: candidatePresentationForAction(action) } : {}),
         candidateDisposition: candidateDispositionForWorld(
           action, worldCandidateMetadata[world.worldIndex], present, unresolved,
           { baselineAction, hypothesisTrace }
@@ -1899,7 +1900,6 @@ function scoreLiveCandidatesAcrossHypotheses({
           : 'conditionally_available_or_unscored';
     return {
       candidateHandle: row.handle,
-      candidatePresentation: candidatePresentationForAction(row.firstAction),
       status,
       scoreRange: scoreMin == null ? null : { min: scoreMin, max: scoreMax },
       evaluatedMinimumScore: scoreMin,

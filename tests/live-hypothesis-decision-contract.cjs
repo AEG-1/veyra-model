@@ -257,7 +257,7 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
       return { rankedActions: candidates.map(action => ({ action, decisionScore: 0.4 })) };
     }
   });
-  const presentation = presentationRanking.rankedCandidates[0].candidatePresentation;
+  const presentation = presentationRanking.rankedCandidates[0].availabilityByWorld[0].candidatePresentation;
   assert.deepEqual(presentation, {
     actionType: 'skill',
     skillKind: 'atk',
