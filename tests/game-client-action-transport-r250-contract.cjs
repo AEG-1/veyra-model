@@ -6986,6 +6986,9 @@ async function main() {
     assert.ok(tauntEvent, 'same-response Taunt passive evidence must reach the R245 hypothesis callback');
     assert.equal(tauntEvent.kind, 'passive');
     assert.equal(tauntEvent.effect, 'Taunt');
+    assert.equal(tauntEvent.rampageHowl, false);
+    assert.equal(Object.hasOwn(tauntEvent, 'skill'), false,
+      'the minimized effect projection never retains the raw skill name');
     assert.deepEqual(tauntEvent.effectSource, {
       status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
       fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
