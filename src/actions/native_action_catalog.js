@@ -3774,7 +3774,7 @@ function createNativeLegalActionProvider({
           assertDecisionBindingEcho(envelopeResult, envelopeCallbackBinding, 'actionEnvelopeProvider', actorId, skillName);
           tokenBoundaryArrayPush(envelopeCallbackBindings, {
             targetId: spec.targetId == null ? null : String(spec.targetId),
-            targetIds: spec.targetIds.map(String),
+            targetIds: tokenBoundaryArrayMap(spec.targetIds, String),
             targetCount: spec.targetCount ?? null,
             binding: tokenBoundaryClone(envelopeCallbackBinding)
           });
@@ -3798,7 +3798,7 @@ function createNativeLegalActionProvider({
           }
           tokenBoundaryArrayPush(envelopeRejections, {
             targetId: spec.targetId == null ? null : String(spec.targetId),
-            targetIds: spec.targetIds.map(String),
+            targetIds: tokenBoundaryArrayMap(spec.targetIds, String),
             targetCount: spec.targetCount ?? null,
             reasonCode: 'action_envelope_input_unknown',
             unresolvedInputs: tokenBoundaryArraySlice(envelope.unresolvedInputs).sort(),
@@ -3825,7 +3825,7 @@ function createNativeLegalActionProvider({
         if (!envelopeCheck.affordable) {
           tokenBoundaryArrayPush(envelopeRejections, {
             targetId: spec.targetId == null ? null : String(spec.targetId),
-            targetIds: spec.targetIds.map(String),
+            targetIds: tokenBoundaryArrayMap(spec.targetIds, String),
             targetCount: spec.targetCount ?? null,
             reasonCode: 'action_envelope_unaffordable',
             tokenCost: tokenTransition?.cost ?? null,
@@ -3916,8 +3916,8 @@ function createNativeLegalActionProvider({
               || envelope.outcomeReasonCode !== contract.reasonCode
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(unresolvedInputs)
               || unresolvedInputs.length !== contract.inputs.length
-              || tokenBoundaryArraySome(contract.inputs, value => !unresolvedInputs.includes(value))lvedInputs, value))
-              || tokenBoundaryArraySome(unresolvedInputs, value => !contract.inputs.includes(value))act.inputs, value))
+              || tokenBoundaryArraySome(contract.inputs, value => !tokenBoundaryArrayIncludes(unresolvedInputs, value))
+              || tokenBoundaryArraySome(unresolvedInputs, value => !tokenBoundaryArrayIncludes(contract.inputs, value))
               || tokenBoundarySetFromArray(unresolvedInputs).size !== unresolvedInputs.length
               || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()) {
             fail('STRATEGY_ACTION_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
@@ -4225,9 +4225,9 @@ function createNativeLegalActionProvider({
         // validated exhaustive eligible set is the appropriate public target
         // set. Single-target candidates always retain their explicit targetId.
         const targetIds = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(action.targetIds) && action.targetIds.length
-          ? action.targetIds.map(String)
+          ? tokenBoundaryArrayMap(action.targetIds, String)
           : (action.targetId == null && Number(action.targetCount) > 1 && TOKEN_BOUNDARY_ARRAY_IS_ARRAY(coverageEligible)
-              ? coverageEligible.map(String) : undefined);
+              ? tokenBoundaryArrayMap(coverageEligible, String) : undefined);
         const projected = {
           actorId: String(action.actorId),
           skill: String(skill.name || ''),
@@ -4247,8 +4247,6 @@ function createNativeLegalActionProvider({
           } : {})
         };
         if (Number.isFinite(action.resourceCost)) projected.resourceCost = action.resourceCost;
-        return projected;
-      })st;
         return projected;
       });
       const evidence = TOKEN_BOUNDARY_OBJECT_FREEZE({
