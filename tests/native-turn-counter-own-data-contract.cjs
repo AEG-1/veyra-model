@@ -344,14 +344,14 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
 }
 
 // applyTaunt performs a target check before validating duration. A Proxy
-// getter in that target check can poison the ambient Number predicate, so the
+// descriptor trap in that target check can poison the ambient Number predicate, so the
 // duration check must use the module-captured safe-integer intrinsic as well.
 {
   const actor = makeActor('native-taunt-apply-poisons-safe-integer');
   const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
   let predicatePoisoned = false;
   const proxy = new Proxy(actor, {
-    get(target, key, receiver) {
+    getOwnPropertyDescriptor(target, key) {
       if (key === 'slotVacant' && !predicatePoisoned) {
         predicatePoisoned = true;
         Object.defineProperty(Number, 'isSafeInteger', {
@@ -361,7 +361,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
           configurable: originalSafeIntegerDescriptor.configurable
         });
       }
-      return Reflect.get(target, key, receiver);
+      return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
   try {
@@ -383,7 +383,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   assert.equal(actor.tauntSource, null);
 }
 
-// The target check may execute a caller Proxy getter. Taunt validation
+// The target check may execute a caller Proxy descriptor trap. Taunt validation
 // must not then consult page-replaced Array.isArray or Array.prototype.includes.
 {
   const actor = makeActor('native-taunt-apply-poisons-array-intrinsics');
@@ -401,7 +401,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   let arrayIsArrayCalls = 0;
   let poisonedTypeErrorCalls = 0;
   const proxy = new Proxy(actor, {
-    get(target, key, receiver) {
+    getOwnPropertyDescriptor(target, key) {
       if (key === 'slotVacant' && !poisonInstalled) {
         poisonInstalled = true;
         Object.defineProperty(Array.prototype, 'includes', {
@@ -426,7 +426,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
           configurable: originalTypeError.configurable
         });
       }
-      return Reflect.get(target, key, receiver);
+      return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
   try {
@@ -445,7 +445,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
     Object.defineProperty(globalThis, 'TypeError', originalTypeError);
   }
   assert.equal(poisonInstalled, true,
-    'the target preflight reached the caller-controlled getter');
+    'the target preflight reached the caller-controlled descriptor trap');
   assert.equal(includesCalls, 0,
     'Taunt source validation never dispatches through the page-installed includes');
   assert.equal(arrayIsArrayCalls, 0,
