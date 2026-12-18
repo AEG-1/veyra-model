@@ -207,24 +207,49 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  });
 }
 
-// A frozen queue with no matching row can be safely replaced after immediate
-// damage because its contents are copied to a new Engine-owned queue array.
+// Restored/caller-owned rows are detached during every queue publication.
+// This unrelated Proxy row must not be retained for its later owner-start tick:
+// get/set traps and external aliases cannot change the committed Engine row.
 {
- const owner=fighter({id:'black-sky-frozen-array-owner',side:'ally',className:'Archer'});
- const target=fighter({id:'black-sky-frozen-array-target',side:'enemy',className:'Paladin'});
- const unrelatedTarget=fighter({id:'black-sky-frozen-array-unrelated-target',side:'enemy',className:'Paladin'});
- api.effects.addRain(owner,unrelatedTarget,4,{turns:1,applyImmediately:false});
- const unrelated=owner.blackSkyRainQueue[0];
- const originalQueue=Object.freeze(owner.blackSkyRainQueue);
+ const owner=fighter({id:'black-sky-copied-row-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-copied-row-new-target',side:'enemy',className:'Paladin'});
+ const unrelatedTarget=fighter({id:'black-sky-copied-row-old-target',side:'enemy',className:'Paladin'});
+ const backingRow={
+  targetId:unrelatedTarget.id,damage:4,turnsRemaining:1,poisonedMultiplier:1.5
+ };
+ let getCalls=0;
+ let setCalls=0;
+ const proxyRow=new Proxy(backingRow,{
+  get(inner,key,receiver){getCalls+=1;return Reflect.get(inner,key,receiver);},
+  set(inner,key,value,receiver){setCalls+=1;return Reflect.set(inner,key,value,receiver);}
+ });
+ const originalQueue=Object.freeze([proxyRow]);
  owner.blackSkyRainQueue=originalQueue;
- const hpBefore=target.hp;
- const result=api.effects.addRain(owner,target,25);
+ const hpBefore=unrelatedTarget.hp;
+ const result=api.effects.addRain(owner,target,25,{applyImmediately:false});
  assert.equal(result.refreshed,false);
- assert.notStrictEqual(owner.blackSkyRainQueue,originalQueue);
- assert.strictEqual(owner.blackSkyRainQueue[0],unrelated,
-  'unrelated existing entries retain their row identity');
+ assert.notStrictEqual(owner.blackSkyRainQueue,originalQueue,
+  'caller-owned queue arrays are replaced by a prepared array');
+ assert.notStrictEqual(owner.blackSkyRainQueue[0],proxyRow,
+  'unrelated caller-owned rows are detached into new Engine-owned rows');
+ assert.deepEqual(owner.blackSkyRainQueue[0],{
+  targetId:unrelatedTarget.id,damage:4,turnsRemaining:1,poisonedMultiplier:1.5
+ });
  assert.equal(owner.blackSkyRainQueue[1].targetId,target.id);
- assert.equal(target.hp<hpBefore,true);
+ assert.strictEqual(originalQueue[0],proxyRow,
+  'the original queue and Proxy identity remain unchanged');
+ // Mutate the Proxy target through its original reference after commit. The
+ // Engine-owned copy must retain the pre-commit data snapshot.
+ backingRow.targetId=target.id;
+ backingRow.damage=999;
+ backingRow.turnsRemaining=50;
+ const tickEvents=api.effects.tickBlackSkyRainWhenDue(owner,[unrelatedTarget,target]);
+ assert.equal(getCalls,0,'later ticks never execute caller Proxy get traps');
+ assert.equal(setCalls,0,'later ticks never execute caller Proxy set traps');
+ assert.equal(unrelatedTarget.hp,hpBefore-4,
+  'the detached row ticks its captured target and damage, not its mutable caller alias');
+ assert.equal(target.hp,target.hp,'the unrelated tick must not retarget through the changed caller alias');
+ assert.equal(tickEvents[0].input,4);
 }
 
 // A queue destination that cannot be committed is rejected before damage.
