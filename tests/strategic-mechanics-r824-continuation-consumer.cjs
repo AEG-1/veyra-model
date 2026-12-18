@@ -145,8 +145,10 @@ function createNativeEmptyIssuedActionSet(roster, actorId, decisionContext = {})
   const actions = provider(roster, actorId, decisionContext);
   assert.equal(actions.length, 0,
     'the maintained Native provider must issue a genuine empty array after explicit cooldown exclusion');
-  assert.ok(NativeActionCatalog.readNativeDecisionMetadataForIssuedActionSet(actions),
-    'the exact array must carry the NativeActionCatalog module-private issuer brand');
+  const issuedMetadataDescriptor = Object.getOwnPropertyDescriptor(actions, '_nativeDecisionMetadata');
+  assert.ok(issuedMetadataDescriptor && NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
+    actions, issuedMetadataDescriptor.value
+  ), 'the exact array must pass the NativeActionCatalog module-private issuer verifier');
   return actions;
 }
 
@@ -277,8 +279,9 @@ function createLegalActionsProvider({
         const issuedActions = createNativeEmptyIssuedActionSet(
           roster, currentActorId, decisionContext
         );
-        const copiedMetadata =
-          NativeActionCatalog.readNativeDecisionMetadataForIssuedActionSet(issuedActions);
+        const copiedMetadataDescriptor =
+          Object.getOwnPropertyDescriptor(issuedActions, '_nativeDecisionMetadata');
+        const copiedMetadata = copiedMetadataDescriptor && copiedMetadataDescriptor.value;
         const callerArray = [];
         Object.defineProperty(callerArray, '_nativeDecisionMetadata', {
           value: copiedMetadata,
