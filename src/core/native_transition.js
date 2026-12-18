@@ -998,9 +998,7 @@ function validateTokenTransition(actor, transition, skillName, suppliedSkillCost
       error.actualCost = transition.cost;
       throw error;
     }
-  } else if (!allowCustomResolver
-      || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
-      || suppliedSkillCost < 0) {
+  } else if (!allowCustomResolver) {
     const error = new Error(`action ${skillName} has no canonical token cost or registered custom resolver`);
     error.code = 'STRATEGY_SKILL_COST_RULE_MISSING';
     throw error;
