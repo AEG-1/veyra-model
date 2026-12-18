@@ -2011,7 +2011,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
         alteredCandidate,
         { rng: new RandomStream(1800), eventKey: 'r244-revive-' + testCase.field }
       ), error => error instanceof TypeError
-        && /tokenTransition\\.gainPhase must be after_action/.test(error.message),
+        && /tokenTransition\.gainPhase must be after_action/.test(error.message),
       'Native execution must reject ' + testCase.label + ' in the generic transition parser');
       const currentActor = bridge.roster.find(unit => String(unit.id) === String(alteredCandidate.actorId));
       assert.ok(currentActor, 'the source-bound candidate actor must still exist');
