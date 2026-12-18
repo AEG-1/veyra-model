@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.26.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.26.0';
+const PROVIDER_VERSION = '1.27.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.27.0';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
@@ -204,6 +204,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   historicalEventScope: 'r246_same_response_actor_or_logged_target_bound_passive_status_resource_and_support_events_only_historical_not_current_state_and_not_decision_eligible',
   persistentProfilePromotion: 'forbidden_without_same_actor_current_profile_or_explicit_state_rule',
   worldLikelihoods: 'uncalibrated_not_assigned',
+  worldEnumeration: 'cartesian_exhaustive_when_bounded_else_complete_actor_marginals_without_cross_actor_interactions',
   engineProfileFields: ENGINE_PROFILE_FIELDS,
   auxiliaryProfileFields: AUXILIARY_PROFILE_FIELDS,
   directCombatStatFields: DIRECT_COMBAT_STAT_FIELDS,
@@ -3333,27 +3334,65 @@ function buildActorRuntimeState({
 
 function productAlternatives(opponents, maxWorlds, worldContext) {
   let theoreticalCount = 1;
+  let theoreticalCountSaturated = false;
   for (let opponentIndex = 0; opponentIndex < opponents.length; opponentIndex += 1) {
-    const opponent = opponents[opponentIndex];
-    theoreticalCount *= opponent.latentAlternatives.length;
+    const alternatives = opponents[opponentIndex].latentAlternatives || [];
+    theoreticalCount *= alternatives.length;
     if (!Number.isSafeInteger(theoreticalCount)) {
       theoreticalCount = Number.MAX_SAFE_INTEGER;
+      theoreticalCountSaturated = true;
       break;
     }
   }
-  if (theoreticalCount > maxWorlds) {
+
+  // The first alternative is the actor's current-source baseline. When the
+  // Cartesian product exceeds the cap, a bounded one-factor-at-a-time design
+  // retains each actor's alternatives while holding every other actor at that
+  // baseline. Cross-actor interactions remain explicitly unenumerated.
+  const factorPlan = [];
+  let factorPlanValid = true;
+  let singleFactorRequiredCount = 1;
+  for (let opponentIndex = 0; opponentIndex < opponents.length; opponentIndex += 1) {
+    const opponent = opponents[opponentIndex];
+    const alternatives = opponent.latentAlternatives || [];
+    if (!Array.isArray(alternatives) || alternatives.length === 0
+        || !alternatives[0] || typeof alternatives[0].id !== 'string') {
+      factorPlanValid = false;
+      break;
+    }
+    arrayPush(factorPlan, {
+      unitRef: opponent.ref,
+      baseline: alternatives[0],
+      alternatives
+    });
+    singleFactorRequiredCount += alternatives.length - 1;
+    if (!Number.isSafeInteger(singleFactorRequiredCount)) {
+      singleFactorRequiredCount = Number.MAX_SAFE_INTEGER;
+    }
+  }
+
+  const useFactorizedDesign = theoreticalCount > maxWorlds
+    && factorPlanValid && singleFactorRequiredCount <= maxWorlds;
+  if (theoreticalCount > maxWorlds && !useFactorizedDesign) {
     return {
       theoreticalCount,
       worlds: [],
       complete: false,
       status: 'incomplete_product_not_enumerated',
-      omittedCount: theoreticalCount
+      design: factorPlanValid ? 'not_enumerated_capacity_exceeded' : 'not_enumerated_baseline_unavailable',
+      singleFactorRequiredCount,
+      singleFactorWorldCount: 0,
+      factorCount: opponents.length,
+      factorCoverage: [],
+      omittedInteractionCount: null,
+      interactionCoverage: 'not_enumerated',
+      omittedCount: theoreticalCount,
+      omittedCountSaturated: theoreticalCountSaturated
     };
   }
   const worlds = [];
   const selected = [];
-  function visit(index) {
-    if (index === opponents.length) {
+  function emitSelectedWorld() {
       const alternatives = arrayMap(selected, (alternative, i) => ({
         unitRef: opponents[i].ref,
         alternativeId: alternative.id,
@@ -3718,6 +3757,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         probability: null,
         probabilityStatus: 'uncalibrated_not_assigned'
       });
+    }
+
+  function visit(index) {
+    if (index === opponents.length) {
+      emitSelectedWorld();
       return;
     }
     const latentAlternatives = opponents[index].latentAlternatives || [];
@@ -3727,13 +3771,49 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       arrayPop(selected);
     }
   }
-  visit(0);
+  let factorCoverage = [];
+  if (useFactorizedDesign) {
+    // Baseline first, then one changed actor factor per emitted world. Keep
+    // this indexed so the lazy browser path does not consume page iterators.
+    for (let opponentIndex = 0; opponentIndex < factorPlan.length; opponentIndex += 1) {
+      arrayPush(selected, factorPlan[opponentIndex].baseline);
+    }
+    emitSelectedWorld();
+    for (let opponentIndex = 0; opponentIndex < factorPlan.length; opponentIndex += 1) {
+      const factor = factorPlan[opponentIndex];
+      for (let alternativeIndex = 1; alternativeIndex < factor.alternatives.length; alternativeIndex += 1) {
+        selected[opponentIndex] = factor.alternatives[alternativeIndex];
+        emitSelectedWorld();
+        selected[opponentIndex] = factor.baseline;
+      }
+    }
+    factorCoverage = arrayMap(factorPlan, factor => ({
+      unitRef: factor.unitRef,
+      baselineAlternativeId: factor.baseline.id,
+      alternativeCount: factor.alternatives.length,
+      coveredAlternativeIds: arrayMap(factor.alternatives, alternative => alternative.id),
+      omittedAlternativeIds: []
+    }));
+  } else {
+    visit(0);
+  }
+
+  const omittedCount = theoreticalCount > worlds.length
+    ? theoreticalCount - worlds.length : 0;
   return {
     theoreticalCount,
     worlds,
     complete: worlds.length === theoreticalCount,
-    status: 'complete_enumeration',
-    omittedCount: 0
+    status: useFactorizedDesign ? 'factorized_single_factor' : 'complete_enumeration',
+    design: useFactorizedDesign ? 'one_factor_at_a_time' : 'cartesian_exhaustive',
+    singleFactorRequiredCount,
+    singleFactorWorldCount: useFactorizedDesign ? Math.max(0, worlds.length - 1) : 0,
+    factorCount: opponents.length,
+    factorCoverage,
+    omittedInteractionCount: useFactorizedDesign ? omittedCount : 0,
+    interactionCoverage: useFactorizedDesign ? 'not_enumerated' : 'complete',
+    omittedCount,
+    omittedCountSaturated: theoreticalCountSaturated
   };
 }
 
@@ -4233,10 +4313,18 @@ function buildOpponentRuntimeStateBelief({
     worlds: worldCoverage.worlds,
     worldCoverage: {
       status: worldCoverage.status,
+      design: worldCoverage.design,
       completeEnumeration: worldCoverage.complete,
       generatedCount: worldCoverage.worlds.length,
       theoreticalCount: worldCoverage.theoreticalCount,
+      singleFactorRequiredCount: worldCoverage.singleFactorRequiredCount,
+      singleFactorWorldCount: worldCoverage.singleFactorWorldCount,
+      factorCount: worldCoverage.factorCount,
+      factorCoverage: worldCoverage.factorCoverage,
+      omittedInteractionCount: worldCoverage.omittedInteractionCount,
+      interactionCoverage: worldCoverage.interactionCoverage,
       omittedCount: worldCoverage.omittedCount,
+      omittedCountSaturated: worldCoverage.omittedCountSaturated,
       likelihoodsAssigned: false
     },
     authority: {

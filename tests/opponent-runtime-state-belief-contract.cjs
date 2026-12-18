@@ -182,7 +182,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.26.0');
+  assert.equal(belief.provider.version, '1.27.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -876,6 +876,49 @@ function makeBelief(source, options = {}) {
   assert.equal(bounded.worldCoverage.generatedCount, 0);
   assert.equal(bounded.worldCoverage.theoreticalCount, 4);
   assert.equal(bounded.worldCoverage.omittedCount, 4);
+
+  const factorized = buildOpponentRuntimeStateBelief({
+    ...base, decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 }, maxWorlds: 3
+  });
+  assert.equal(factorized.worldCoverage.status, 'factorized_single_factor');
+  assert.equal(factorized.worldCoverage.design, 'one_factor_at_a_time');
+  assert.equal(factorized.worldCoverage.completeEnumeration, false);
+  assert.equal(factorized.worldCoverage.theoreticalCount, 4);
+  assert.equal(factorized.worldCoverage.generatedCount, 3);
+  assert.equal(factorized.worldCoverage.singleFactorRequiredCount, 3);
+  assert.equal(factorized.worldCoverage.singleFactorWorldCount, 2);
+  assert.equal(factorized.worldCoverage.factorCount, 2);
+  assert.equal(factorized.worldCoverage.omittedInteractionCount, 1,
+    'the joint change across both opponents remains explicitly omitted');
+  assert.equal(factorized.worldCoverage.interactionCoverage, 'not_enumerated');
+  assert.equal(factorized.worldCoverage.omittedCount, 1);
+  assert.equal(factorized.worldCoverage.likelihoodsAssigned, false);
+  assert.equal(factorized.worldCoverage.factorCoverage.length, 2);
+
+  const factorizedBaseline = new Map(factorized.worlds[0].alternatives.map(row =>
+    [row.unitRef, row.alternativeId]));
+  for (const factor of factorized.worldCoverage.factorCoverage) {
+    assert.equal(factor.baselineAlternativeId, factorizedBaseline.get(factor.unitRef));
+    assert.equal(factor.coveredAlternativeIds.length, factor.alternativeCount);
+    assert.deepEqual(factor.omittedAlternativeIds, [],
+      'every single-actor alternative is included in the marginal design');
+  }
+  for (let worldIndex = 0; worldIndex < factorized.worlds.length; worldIndex += 1) {
+    const world = factorized.worlds[worldIndex];
+    const changedFactors = world.alternatives.filter(row =>
+      row.alternativeId !== factorizedBaseline.get(row.unitRef));
+    assert.equal(changedFactors.length, worldIndex === 0 ? 0 : 1,
+      'each non-baseline world varies exactly one opponent actor');
+    assert.equal(world.probability, null);
+    assert.equal(world.probabilityStatus, 'uncalibrated_not_assigned');
+    assert.equal(world.decisionPointIdentity, null);
+  }
+  assert.equal(factorized.decisionPointReady, false);
+  assert.equal(factorized.worlds.every(world => world.decisionPointIdentity === null), true);
+  const factorizedFeatures = projectOpponentRuntimeStateFeatures(factorized);
+  assert.equal(factorizedFeatures.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
+  assert.equal(factorizedFeatures.wprReady, false);
+  assert.equal(factorizedFeatures.likelihoodsAssigned, false);
 }
 
 {
