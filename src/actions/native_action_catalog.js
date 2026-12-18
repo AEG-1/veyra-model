@@ -70,11 +70,21 @@ const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = tokenBoundarySetFromArray([
   'NONULTIMATE-ZERO-ADVANCED-RESOURCE-ACTION-PAIRING-R182',
   'SANCTIFIED-BREACH-POST-ACTION-ZERO-METER-READINESS-R187'
 ]);
-for (const ruleSet of NON_ULTIMATE_RESOURCE_RULE_SETS) {
+// This catalog is imported lazily in the page realm. Module initialization
+// must not invoke the page Array iterator while expanding the captured
+// readiness-rule allowlists.
+for (let ruleSetIndex = 0; ruleSetIndex < NON_ULTIMATE_RESOURCE_RULE_SETS.length; ruleSetIndex += 1) {
+  const ruleSet = NON_ULTIMATE_RESOURCE_RULE_SETS[ruleSetIndex];
   const defaultFiveVFiveScope = FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE.has(ruleSet.researchId);
-  for (const [skillName, rule] of Object.entries(ruleSet.skills || {})) {
+  const skillNames = TOKEN_BOUNDARY_OBJECT_KEYS(ruleSet.skills || {});
+  for (let skillIndex = 0; skillIndex < skillNames.length; skillIndex += 1) {
+    const skillName = skillNames[skillIndex];
+    const rule = ruleSet.skills[skillName];
     const current = NON_ULTIMATE_RESOURCE_SKILLS.get(skillName) || { scopesByResource: new Map() };
-    for (const resourceName of rule.resourceNames || []) {
+    const resourceNames = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rule.resourceNames)
+      ? rule.resourceNames : [];
+    for (let resourceIndex = 0; resourceIndex < resourceNames.length; resourceIndex += 1) {
+      const resourceName = resourceNames[resourceIndex];
       const scopes = current.scopesByResource.get(resourceName) || [];
       scopes.push({
         evidence: ruleSet.evidence,
