@@ -261,6 +261,105 @@ const zeroTotalResult=zeroTotalExchange.run([{
 assert.equal(zeroTotalResult.procs[0].applied.status,'no_frostfire_damage');
 assert.deepEqual(zeroTotalExchange.defender.frostfireEffects,[]);
 
+
+//
+// Public Frostfire refresh/tick calls run after caller-owned Proxy callbacks.
+// A callback can replace the ambient reflection API; subsequent snapshots and
+// parent commits must keep using the helpers captured when effects.js loaded.
+//
+{
+  const unit = makeCombatant({
+    id: 'frostfire-refresh-after-proxy-poisons-reflection',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 80, 2);
+  const before = unit.frostfireEffects;
+  const originalDescriptorMethod = Object.getOwnPropertyDescriptor;
+  const originalMethodDescriptor = originalDescriptorMethod(Object, 'getOwnPropertyDescriptor');
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  const poisonReflection = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+      value() {
+        poisonedCalls += 1;
+        throw new Error('ambient descriptor lookup must not run after Frostfire target preflight');
+      },
+      writable: originalMethodDescriptor.writable,
+      enumerable: originalMethodDescriptor.enumerable,
+      configurable: originalMethodDescriptor.configurable
+    });
+  };
+  const proxy = new Proxy(unit, {
+    get(target, key, receiver) {
+      if (key === 'slotVacant') poisonReflection();
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'slotVacant') poisonReflection();
+      return originalDescriptorMethod(target, key);
+    }
+  });
+  let result;
+  try {
+    result = addFrostfire(proxy, 120, 3);
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalMethodDescriptor);
+  }
+  assert.equal(poisonInstalled, true, 'Frostfire refresh reaches the caller-owned target callback');
+  assert.equal(poisonedCalls, 0, 'Frostfire refresh uses captured reflection after target callbacks');
+  assert.equal(result.refreshed, true);
+  assert.equal(result.replacedActiveCount, 1);
+  assert.notStrictEqual(unit.frostfireEffects, before, 'refresh replaces the target-scoped status container');
+  assert.equal(unit.frostfireEffects.length, 1);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 120);
+  assert.equal(unit.frostfireEffects[0].turnsRemaining, 3);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-after-proxy-poisons-reflection',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  const originalDescriptorMethod = Object.getOwnPropertyDescriptor;
+  const originalMethodDescriptor = originalDescriptorMethod(Object, 'getOwnPropertyDescriptor');
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'frostfireEffects' && !poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          value() {
+            poisonedCalls += 1;
+            throw new Error('ambient descriptor lookup must not run after Frostfire snapshot begins');
+          },
+          writable: originalMethodDescriptor.writable,
+          enumerable: originalMethodDescriptor.enumerable,
+          configurable: originalMethodDescriptor.configurable
+        });
+      }
+      return originalDescriptorMethod(target, key);
+    }
+  });
+  let events;
+  try {
+    events = tickFrostfireWhenDue(proxy);
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalMethodDescriptor);
+  }
+  assert.equal(poisonInstalled, true, 'Frostfire tick reaches the caller-owned parent descriptor trap');
+  assert.equal(poisonedCalls, 0, 'Frostfire tick uses captured reflection for all later snapshots');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].dealt, 50);
+  assert.equal(unit.hp, 950);
+  assert.equal(unit.frostfireEffects.length, 1);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 50);
+  assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
+}
+
 console.log('R548 real resolveAttack Frostfire proc boundary passed: own-data/accessor/inherited/element validation precedes all mutation; explicit totals and nullish two-turn default remain intact without source-formula inference');
 const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
 
