@@ -438,24 +438,27 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
       return descriptor;
     }
   });
-  const result = runPoisonedR423Fixture({
-    skillName: 'Aegis Intervention',
-    skillKind: 'atk',
-    targetType: 'enemy',
-    rows: [
-      { id: 'r423-native-actor', key: 'r423-source-actor', side: 'ally',
-        hp: 100, alive: true, aegisProtections: [] },
-      { id: 'r423-native-recipient', key: 'r423-source-recipient', side: 'ally',
-        hp: 80, alive: true, aegisProtections: [link] },
-      { id: 'r423-native-enemy', key: 'r423-source-enemy', side: 'enemy',
-        hp: 100, alive: true, aegisProtections: [] }
-    ]
-  });
-  assert.equal(changed, true);
-  assert.equal(rawLink.actionsRemaining, 1);
-  assert.equal(result.status, 'unresolved',
-    'a changed source protection link cannot produce an Aegis recipient combination');
-  assert.deepEqual(result.unresolvedInputs, ['sameSideRoster.aegisProtections']);
+  const actor = {
+    id: 'stale-link-actor', side: 'ally', alive: true, hp: 100,
+    slotVacant: false, aegisProtections: []
+  };
+  const recipient = {
+    id: 'stale-link-recipient', side: 'ally', alive: true, hp: 80,
+    slotVacant: false, aegisProtections: [link]
+  };
+  const enemy = {
+    id: 'stale-link-enemy', side: 'enemy', alive: true, hp: 100,
+    slotVacant: false, aegisProtections: []
+  };
+  assert.throws(() => AegisRecipientSets.listAegisRecipientSets(
+    [actor, recipient, enemy], actor
+  ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+    && error.field === 'aegisProtections'
+    && error.reason === 'read_set_changed');
+  assert.equal(changed, true,
+    'the source field trap must mutate a copied decision input during enumeration');
+  assert.equal(rawLink.actionsRemaining, 1,
+    'the original ledger now contains an active foreign protection');
 }
 
 // A later roster-slot reflection trap can change an earlier participant's
