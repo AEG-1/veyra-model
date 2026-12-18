@@ -122,23 +122,49 @@ const TARGET_DEFENSE_FIELDS = Object.freeze({
 });
 
 function flattenExchangeComponentFields(mapping, prefix = []) {
-  return Object.entries(mapping).flatMap(([component, source]) => {
-    const path = [...prefix, component];
-    return typeof source === 'string'
-      ? [{ componentPath: path.join('.'), sourceField: source }]
-      : flattenExchangeComponentFields(source, path);
-  });
+  // The lazy observation adapter is imported in the page realm after install.
+  // Build this static projection without destructuring, flatMap, or spread:
+  // each can consult the page-owned Array iterator during module evaluation.
+  const entries = Object.entries(mapping);
+  const rows = [];
+  for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+    const entry = entries[entryIndex];
+    const component = entry[0];
+    const source = entry[1];
+    const path = new Array(prefix.length + 1);
+    for (let prefixIndex = 0; prefixIndex < prefix.length; prefixIndex += 1) {
+      path[prefixIndex] = prefix[prefixIndex];
+    }
+    path[prefix.length] = component;
+    if (typeof source === 'string') {
+      rows[rows.length] = { componentPath: path.join('.'), sourceField: source };
+      continue;
+    }
+    const nestedRows = flattenExchangeComponentFields(source, path);
+    for (let nestedIndex = 0; nestedIndex < nestedRows.length; nestedIndex += 1) {
+      rows[rows.length] = nestedRows[nestedIndex];
+    }
+  }
+  return rows;
+}
+
+function combineIndexedRows(left, right) {
+  const combined = new Array(left.length + right.length);
+  for (let index = 0; index < left.length; index += 1) combined[index] = left[index];
+  for (let index = 0; index < right.length; index += 1) combined[left.length + index] = right[index];
+  for (let index = 0; index < combined.length; index += 1) Object.freeze(combined[index]);
+  return Object.freeze(combined);
 }
 
 const EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS = Object.freeze({
-  actor: Object.freeze([
-    ...flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row))),
-  target: Object.freeze([
-    ...flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
-    ...flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
-  ].map(row => Object.freeze(row)))
+  actor: combineIndexedRows(
+    flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
+    flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
+  ),
+  target: combineIndexedRows(
+    flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
+    flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
+  )
 });
 
 const EXCHANGE_FIELDS = Object.freeze({
