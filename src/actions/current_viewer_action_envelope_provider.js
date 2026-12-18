@@ -18,6 +18,25 @@ const ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const ACTION_ENVELOPE_STRING_TRIM = String.prototype.trim;
 const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
+const ACTION_ENVELOPE_SET_CONSTRUCTOR = Set;
+const ACTION_ENVELOPE_SET_ADD = Set.prototype.add;
+const ACTION_ENVELOPE_SET_HAS = Set.prototype.has;
+
+function actionEnvelopeSetAdd(set, value) {
+  ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_SET_ADD, set, [value]);
+}
+
+function actionEnvelopeSetHas(set, value) {
+  return ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_SET_HAS, set, [value]);
+}
+
+function actionEnvelopeSetFromArray(values) {
+  const result = new ACTION_ENVELOPE_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) {
+    actionEnvelopeSetAdd(result, values[index]);
+  }
+  return result;
+}
 const ACTION_ENVELOPE_TYPE_ERROR = TypeError;
 const ACTION_ENVELOPE_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
   ? globalThis.structuredClone : null;
@@ -471,7 +490,7 @@ const R190 = __require('data/nonultimate_advanced_resource_readiness_rules_resea
 const { readAdvancedResource } = __require('src/core/advanced_resource.js');
 
 const SCHEMA = 'veyra.current_viewer_native_action_envelope_provider.r447.v1';
-const FULL_METER_ULTIMATES = new Set([
+const FULL_METER_ULTIMATES = actionEnvelopeSetFromArray([
   'Astral Cataclysm', 'Eclipse Sever', 'Final Sentence', 'Final Wish',
   'Piercing Starshot', 'Ragnarok Cleave', 'Sanctified Verdict', 'Heaven Mercy'
 ]);
@@ -583,7 +602,7 @@ function judgmentBashScope(args) {
 function resolveAttackResourceTransition(args, canonical) {
   const { actor, skill, roster, context = {} } = args;
   if (!isResourceState(actor)) return { unresolved: ['actor.advancedResourceName', 'actor.resource', 'actor.resourceMax'] };
-  if (FULL_METER_ULTIMATES.has(skill.name)) {
+  if (actionEnvelopeSetHas(FULL_METER_ULTIMATES, skill.name)) {
     if (canonical.ultimate !== true || actor.resource !== 100) {
       return { unresolved: ['fullMeterUltimateReadiness'] };
     }
@@ -688,7 +707,7 @@ function buildHealEnvelope(args, binding, canonical) {
       ...baseEnvelope,
       outcomeStatus: 'unresolved',
       outcomeReasonCode: 'heal_multiplier_incomplete',
-      outcomeUnresolvedInputs: [...new Set(outcomeInputs)].sort(),
+      outcomeUnresolvedInputs: Shared.sortedUniqueUnresolvedInputs(outcomeInputs),
       outcomeEvidence: 'Heal target, availability and cost are independently validated; the event-time state-derived pre_poison multiplier required to simulate the HP outcome is unavailable. No multiplier is inferred or substituted.'
     };
   }
@@ -719,7 +738,7 @@ function conditionalOutcomeRosterScope(roster, actor) {
     sideCounts.set(unit.side, (sideCounts.get(unit.side) || 0) + 1);
     if (unit.id === actor.id && unit.side === actor.side) actorRows += 1;
   }
-  if (new Set(ids).size !== ids.length || actorRows !== 1
+  if (actionEnvelopeSetFromArray(ids).size !== ids.length || actorRows !== 1
       || !ids.includes(String(actor.id)) || !sideCounts.has(String(actor.side))) return null;
   if (roster.length === 2 && sideCounts.size === 2
       && [...sideCounts.values()].every(count => count === 1)) {
@@ -756,7 +775,7 @@ function validAppliedHealRows(roster, actor, rows, scope) {
         || !isLivingSameSideOutcomeRecipient(roster, actor, row.recipientId)) return false;
     ids.push(row.recipientId);
   }
-  if (new Set(ids).size !== ids.length) return false;
+  if (actionEnvelopeSetFromArray(ids).size !== ids.length) return false;
   return scope.mode !== 'solo'
     || (rows.length <= 1 && (rows.length === 0 || ids[0] === String(actor.id)));
 }
@@ -873,7 +892,7 @@ function buildAttackEnvelope(args, binding, canonical) {
     const recipientIds = recipientRows.map(unit => String(unit.id));
     if (recipientIds.length < 1 || recipientIds.length > 5
         || recipientRows.some(unit => unit.id == null || !String(unit.id).trim())
-        || new Set(recipientIds).size !== recipientIds.length
+        || actionEnvelopeSetFromArray(recipientIds).size !== recipientIds.length
         || !recipientIds.includes(String(actor?.id))) {
       inputs.push('livingSameSideDivineBarrierRecipientSet');
     } else {
@@ -902,7 +921,7 @@ function buildAttackEnvelope(args, binding, canonical) {
     envelope.outcomeHypotheses = structuredClone(CONDITIONAL_ATTACK_OUTCOME_HYPOTHESES[skill.name]);
     envelope.outcomeStatus = 'unresolved';
     envelope.outcomeReasonCode = outcomeReasonCode;
-    envelope.outcomeUnresolvedInputs = [...new Set(outcomeInputs)].sort();
+    envelope.outcomeUnresolvedInputs = Shared.sortedUniqueUnresolvedInputs(outcomeInputs);
     envelope.outcomeEvidence = outcomeEvidence;
   }
   if (riderOutcomes) envelope.riderOutcomes = riderOutcomes;
