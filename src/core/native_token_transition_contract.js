@@ -77,7 +77,8 @@ function prepareNativeTokenTransition({
   actorTokens,
   actorTokensMaxPresent = false,
   actorTokensMaxValue = undefined,
-  tokenLedgerStateErrorCode = null
+  tokenLedgerStateErrorCode = null,
+  tokenTransitionErrorLabel = null
 } = {}) {
   if (!transition || typeof transition !== 'object' || ARRAY_IS_ARRAY(transition)) {
     fail(ERROR, 'STRATEGY_TOKEN_TRANSITION_MISSING',
@@ -114,12 +115,15 @@ function prepareNativeTokenTransition({
       'tokenTransition for ' + skillName + ' missing ' + REFLECT_APPLY(ARRAY_JOIN, missing, [', ']));
   }
 
+  const transitionErrorLabel = typeof tokenTransitionErrorLabel === 'string'
+    && tokenTransitionErrorLabel ? tokenTransitionErrorLabel : 'tokenTransition';
+
   for (let fieldIndex = 0; fieldIndex < NUMERIC_FIELDS.length; fieldIndex += 1) {
     const field = NUMERIC_FIELDS[fieldIndex];
     const value = normalized[field];
     if (!NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
       fail(TYPE_ERROR, null,
-        'tokenTransition.' + field + ' must be a nonnegative safe integer');
+        transitionErrorLabel + '.' + field + ' must be a nonnegative safe integer');
     }
   }
 
