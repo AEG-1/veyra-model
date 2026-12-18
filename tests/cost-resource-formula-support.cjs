@@ -342,6 +342,10 @@ async function main() {
   // resolver/Effects lifecycle. Its same-realm descriptor-array predicate must
   // remain module-captured after caller code has replaced Array.isArray.
   {
+    // Resolve the exported projector before poisoning so a lazy API getter or
+    // module load cannot capture the already-poisoned Array.isArray function.
+    const defaultPublicOutcome = api.nativeTransition.defaultPublicOutcome;
+    assert.equal(typeof defaultPublicOutcome, 'function');
     const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
     let events;
     try {
@@ -349,7 +353,7 @@ async function main() {
         ...originalArrayIsArray,
         value() { throw new Error('ambient Array.isArray must not control Native event projection'); }
       });
-      events = api.nativeTransition.defaultPublicOutcome({
+      events = defaultPublicOutcome({
         action: {
           actorId: 'token-event-projection-actor',
           skill: { name: 'TokenProbe' },
