@@ -678,10 +678,11 @@ export function mountVeyraStatusPanel({
     }
 
     const candidateCount = boundedDisplayInteger(ownDataValue(result, 'legalActionCount'));
+    const coverageStatus = ownDataValue(result, 'candidateSetStatus');
+    const completeEmptyCandidateSet = candidateCount === 0
+      && coverageStatus === 'complete_for_current_viewer_inventory_no_candidates';
     if (candidateCount !== null) {
-      const coverageStatus = ownDataValue(result, 'candidateSetStatus');
-      if (candidateCount === 0
-          && coverageStatus === 'complete_for_current_viewer_inventory_no_candidates') {
+      if (completeEmptyCandidateSet) {
         lines.push('Engine candidates: none; same-response inventory coverage verified; no eligible actions.');
       } else {
         const coverage = coverageStatus === 'complete_for_current_viewer_inventory'
@@ -700,7 +701,9 @@ export function mountVeyraStatusPanel({
     const plannerRecommendationStatus = ownDataValue(multiWorld, 'recommendationStatus');
     const selectedAction = ownDataValue(result, 'selectedAction');
     const selectedStatus = ownDataValue(selectedAction, 'status');
-    if (selectedStatus === 'selected') {
+    if (completeEmptyCandidateSet) {
+      lines.push('Engine selection: unavailable because the verified inventory contains no eligible actions.');
+    } else if (selectedStatus === 'selected') {
       const actionType = ownDataValue(selectedAction, 'actionType');
       const actionLabel = actionType === 'skill' ? 'skill action'
         : actionType === 'other' ? 'other action' : 'action type not observed';
