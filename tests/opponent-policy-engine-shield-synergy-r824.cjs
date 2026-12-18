@@ -690,7 +690,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
     scenario: structuredClone(scenario),
     evidenceClass: 'simulator_assumption',
     evidenceRef: 'fixture://r824-r386/controlled-side-gameplay-change',
-    evidenceSha256: DIGEST('g')
+    evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
   }));
   alteredGameplayWorlds[1].scenario.initialState.find(unit => unit.side === 'ally').hp += 1;
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
