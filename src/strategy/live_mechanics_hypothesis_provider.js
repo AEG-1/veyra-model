@@ -811,10 +811,12 @@ const aegisObservedLogIds = [];
   const aegisRosterLedgerUnknownIds = [];
   const aegisActor = liveMechanicsMapGet(unitsById, actorId);
   const aegisActorSide = readOwnNonemptyText(aegisActor, 'side');
-  const aegisEventEvidenceRefs = aegisObservedLogIds.map(logId => liveRef(matchId, logId));
+  const aegisEventEvidenceRefs = [];
+  for (let logIndex = 0; logIndex < aegisObservedLogIds.length; logIndex += 1) {
+    liveMechanicsArrayAppend(aegisEventEvidenceRefs, liveRef(matchId, aegisObservedLogIds[logIndex]));
+  }
   if (aegisObservedLogIds.length > 0) {
-    const eventRecipientIds = new Set();
-    for (const recipientId of latestAegisByRecipient.keys()) eventRecipientIds.add(recipientId);
+    const eventRecipientIds = latestAegisByRecipient;
     for (let rosterIndex = 0; rosterIndex < currentRoster.length; rosterIndex += 1) {
       const unit = currentRoster[rosterIndex];
       if (!unit || typeof unit !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(unit)) return null;
@@ -878,9 +880,9 @@ const aegisObservedLogIds = [];
         && unitId !== actorId && alive.valid && alive.value === true
         && hp.valid && typeof hp.value === 'number'
         && LIVE_MECHANICS_NUMBER_IS_FINITE(hp.value) && hp.value > 0);
-      aegisRosterLedgerUnknownIds.push(unitId);
+      liveMechanicsArrayAppend(aegisRosterLedgerUnknownIds, unitId);
 
-      if (eventRecipientIds.has(unitId)) continue; // The event-duration group owns this row.
+      if (liveMechanicsMapHas(eventRecipientIds, unitId)) continue; // The event-duration group owns this row.
       if (!targetable) {
         // Actor/enemy/defeated rows are not current Aegis recipients, but the
         // strict shared provider still needs an explicit ledger to validate a
@@ -927,7 +929,7 @@ const aegisObservedLogIds = [];
       }];
       for (let protectorIndex = 0; protectorIndex < foreignPaladinIds.length; protectorIndex += 1) {
         const protectorId = foreignPaladinIds[protectorIndex];
-        options.push({
+        liveMechanicsArrayAppend(options, {
           id: 'possible_foreign_protector_' + protectorIndex,
           assumption: 'Simulator assumption: another same-side Paladin may still own an active Aegis link on this recipient. The one-action clock is only a candidate-availability probe; actual duration, refresh history and simultaneous protector overlap are unobserved.',
           evidenceClass: 'simulator_assumption',
@@ -944,7 +946,7 @@ const aegisObservedLogIds = [];
           }]
         });
       }
-      aegisRosterLedgerHypothesisGroups.push({
+      liveMechanicsArrayAppend(aegisRosterLedgerHypothesisGroups, {
         id: 'aegis-unprojected-recipient-' + rosterIndex,
         rationale: 'The R244 roster omits this recipient Aegis ledger. Enumerate the no-foreign-protection case and each known living same-side Paladin as a possible foreign protector; every option remains a simulator assumption.',
         evidenceRefs: aegisEventEvidenceRefs,
