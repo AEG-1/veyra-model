@@ -6485,7 +6485,7 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
       JSON.stringify(liveResult.decision.liveHypothesisAnalysisStatus));
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 240,
-      'the real R250 consumer fully enumerates the 3 × 2 × 2 × 4 × 5 Aegis/status product; every eligible same-side recipient is event-backed here, so no extra unprojected-ledger envelope is needed');
+      'the synthetic Engine-input fixture explicitly models every Aegis ledger, so the complete 3 × 2 × 2 × 4 × 5 Aegis/status product stays within the 256-world bound');
     const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
       .scenarioCoverage.optionCoverageByGroup;
     assert.equal(Object.keys(liveScenarioGroups).length, 5,
@@ -6496,7 +6496,7 @@ async function main() {
       'the live Engine path must retain its independent Aegis allocation uncertainty');
     assert.equal(Object.keys(liveScenarioGroups).some(groupId =>
       groupId === 'aegis-unprojected-whole-roster-ledger-envelope'), false,
-    'the whole-roster envelope is reserved for actually unprojected living same-side recipients; this fixture already has event-backed recipient rows');
+    'the whole-roster envelope is reserved for unprojected recipients; the positive fixture supplies explicit own-data ledgers for every row');
     assert.deepEqual(aegisAllocationGroup[1], [
       'cap_each_participant_at_available_hp',
       'redistribute_overflow_to_other_participant'
