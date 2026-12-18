@@ -140,16 +140,16 @@ function numericAmount(value, field, unitId) {
   return value;
 }
 
-function addLayer(layers, key, recordValue, metadataKeys, unitId) {
-  const record = shieldRecord(recordValue, key, unitId);
+function addLayer(layers, key, recordValue, metadataKeys, unitId, fieldPath = key) {
+  const record = shieldRecord(recordValue, fieldPath, unitId);
   const remaining = numericAmount(
-    readOwnData(record, 'remaining', key + '.remaining', unitId),
-    key + '.remaining',
+    readOwnData(record, 'remaining', fieldPath + '.remaining', unitId),
+    fieldPath + '.remaining',
     unitId
   );
   const layer = { key, remaining, active: remaining > SHIELD_EPSILON };
   for (const metadataKey of metadataKeys) {
-    layer[metadataKey] = readOwnData(record, metadataKey, key + '.' + metadataKey, unitId);
+    layer[metadataKey] = readOwnData(record, metadataKey, fieldPath + '.' + metadataKey, unitId);
   }
   shieldArrayPush(layers, layer);
 }
@@ -225,7 +225,7 @@ function inspectRadiantGuardSacredOathBundle(value, aggregateRaw, unitId, unitId
     components: snapshot.components,
     componentAllocation,
     expiryClock
-  }, ['grantedTotal', 'applierId', 'components', 'componentAllocation', 'expiryClock'], unitId);
+  }, ['grantedTotal', 'applierId', 'components', 'componentAllocation', 'expiryClock'], unitId, field);
 }
 
 function inspectRunicSkillCoGrantBundle(value, aggregateRaw, unitId, unitIdText, layers) {
@@ -275,7 +275,7 @@ function inspectRunicSkillCoGrantBundle(value, aggregateRaw, unitId, unitIdText,
     components: snapshot.components,
     componentAllocation,
     expiryClock
-  }, ['grantedTotal', 'applierId', 'kind', 'components', 'componentAllocation', 'expiryClock'], unitId);
+  }, ['grantedTotal', 'applierId', 'kind', 'components', 'componentAllocation', 'expiryClock'], unitId, field);
 }
 
 function inspectShieldLedger(unit) {
@@ -306,7 +306,7 @@ function inspectShieldLedger(unit) {
   ];
   for (const [field, key, metadataKeys] of layerFields) {
     const value = readOwnData(unit, field, field, unitId);
-    if (value != null) addLayer(layers, key, value, metadataKeys, unitId);
+    if (value != null) addLayer(layers, key, value, metadataKeys, unitId, field);
   }
 
   const radiantBundle = readOwnData(
@@ -336,7 +336,7 @@ function inspectShieldLedger(unit) {
   }
   if (reviveTurns > 0 || reviveAmount > 0) {
     addLayer(layers, 'revive', { remaining: reviveAmount, turnsRemaining: reviveTurns },
-      ['turnsRemaining'], unitId);
+      ['turnsRemaining'], unitId, 'revive');
   }
 
   let trackedTotal = 0;
