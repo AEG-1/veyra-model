@@ -480,6 +480,22 @@ function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIn
   // a page can poison it after module initialization. Reject only inherited
   // source-state names relevant to this ledger, without invoking accessors.
   if (prototype === MATERIAL_STATE_INTRINSICS.objectPrototype) {
+    // A page may extend Object.prototype itself. Checking only its own
+    // descriptors misses tags inherited from that parent; the later detached
+    // null-prototype snapshot would then erase the contradiction and make the
+    // field look absent. A normalized ordinary record is safe only while the
+    // intrinsic Object.prototype remains the root of the chain.
+    let objectPrototypeParent;
+    try {
+      objectPrototypeParent = MATERIAL_STATE_INTRINSICS.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'reflection_failure');
+      return { valid: false, value: undefined };
+    }
+    if (objectPrototypeParent !== null) {
+      recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'invalid_prototype_chain');
+      return { valid: false, value: undefined };
+    }
     for (let index = 0; index < fields.length; index += 1) {
       let inheritedDescriptor;
       try {
