@@ -4185,57 +4185,6 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     ...poisonObservation,
     logId: 47,
     effect: 'Frostfire',
-    formula: { target_damage_dealt: 1000 }
-  };
-  const frostfireEvidence = {
-    ...eventEvidence,
-    cursor: { ...eventEvidence.cursor, lastLogId: 47 },
-    logRows: [{ logId: 47, kind: 'status', hasDetails: true, hasFormula: true }],
-    supportObservations: [],
-    effectObservations: [frostfireObservation]
-  };
-  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
-  assert.equal(result.coverage.hypothesisGroupCount, 1);
-  assert.equal(result.coverage.generatedScenarioCount, 11,
-    'one expired world plus five rates at both possible active owner-turn clocks are emitted');
-  assert.equal(result.coverage.mechanicCoverageComplete, false,
-    'historical-rate sensitivities do not close current-loadout or source-chronology evidence');
-  assert.equal(result.hiddenStateSet.probabilitiesAssigned, false);
-  const fullClockTotals = [];
-  const oneTickRemainingDamage = [];
-  let expiredCount = 0;
-  for (const scenario of result.scenarios) {
-    const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
-    if (!Object.prototype.hasOwnProperty.call(recipient, 'frostfireEffects')) {
-      expiredCount += 1;
-      continue;
-    }
-    assert.equal(recipient.frostfireEffects.length, 1);
-    const effect = recipient.frostfireEffects[0];
-    assert.equal(effect.turns, 2);
-    if (effect.turnsRemaining === 2) {
-      assert.equal(effect.remainingDamage, effect.totalDamage);
-      fullClockTotals.push(effect.totalDamage);
-    } else {
-      assert.equal(effect.turnsRemaining, 1);
-      assert.equal(effect.remainingDamage, effect.totalDamage - Math.round(effect.totalDamage / 2),
-        'one remaining tick carries the exact Engine Math.round remainder');
-      oneTickRemainingDamage.push(effect.remainingDamage);
-    }
-  }
-  assert.equal(expiredCount, 1);
-  assert.deepEqual(fullClockTotals.sort((a, b) => a - b), [60, 80, 100, 120, 150]);
-  assert.deepEqual(oneTickRemainingDamage.sort((a, b) => a - b), [30, 40, 50, 60, 75]);
-  assert.ok(result.coverage.unmodeledMechanics.some(row =>
-    row.mechanic === 'Frostfire'
-      && row.disposition === 'application_total_damage_and_current_loadout_unresolved'));
-}
-
-{
-  const frostfireObservation = {
-    ...poisonObservation,
-    logId: 47,
-    effect: 'Frostfire',
     formula: {
       target_damage_dealt: 1000,
       aegis_redirected_protector_post_shield_hp_damage: 250
@@ -4249,22 +4198,21 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     effectObservations: [frostfireObservation]
   };
   const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
-  const fullClockTotals = [];
-  const oneTickRemainingDamage = [];
-  for (const scenario of result.scenarios) {
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    'an Aegis redirect must not create Frostfire sensitivity worlds without a source-bound formula-stage relationship');
+  assert.equal(result.coverage.generatedScenarioCount, 1,
+    'Aegis-redirected Frostfire remains an explicit unmodeled event over the independent baseline');
+  assert.equal(result.scenarios.every(scenario => {
     const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
-    const effect = recipient.frostfireEffects?.[0];
-    if (!effect) continue;
-    if (effect.turnsRemaining === 2) fullClockTotals.push(effect.totalDamage);
-    else oneTickRemainingDamage.push(effect.remainingDamage);
-  }
-  assert.deepEqual(fullClockTotals.sort((a, b) => a - b), [45, 60, 75, 90, 112],
-    'Aegis Frostfire uses the captured recipient-side post-redirect damage denominator');
-  assert.deepEqual(oneTickRemainingDamage.sort((a, b) => a - b), [22, 30, 37, 45, 56],
-    'Aegis one-tick alternatives use the Engine rounded remainder after redirect');
+    return !recipient.frostfireEffects || recipient.frostfireEffects.length === 0;
+  }), true, 'Aegis-redirected Frostfire must not be materialized with an assumed subtraction');
+  assert.ok(result.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.disposition === 'application_total_damage_and_current_loadout_unresolved'
+      && row.eventLogIds.includes(47)),
+  'the source-joined Aegis Frostfire row remains explicitly unmodeled');
 }
 
-{
   const first = {
     ...poisonObservation, logId: 47, effect: 'Frostfire',
     formula: { target_damage_dealt: 1000 }
