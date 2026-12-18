@@ -18,6 +18,7 @@ const FREEZE = Object.freeze;
 const NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const REFLECT_APPLY = Reflect.apply;
+const REFLECT_OWN_KEYS = Reflect.ownKeys;
 const ARRAY_JOIN = Array.prototype.join;
 const TYPE_ERROR = TypeError;
 const ERROR = Error;
@@ -40,7 +41,7 @@ function fail(ErrorType, code, message, details = null) {
   const error = new ErrorType(message);
   if (code) defineErrorDetail(error, 'code', code);
   if (details) {
-    const keys = Reflect.ownKeys(details);
+    const keys = REFLECT_OWN_KEYS(details);
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index];
       defineErrorDetail(error, key, details[key]);
