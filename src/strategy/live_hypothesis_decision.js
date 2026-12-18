@@ -1102,6 +1102,17 @@ function preflightSourceFieldStatesForClone(roster) {
     }
     const sidecarDescriptor = rowDescriptors.sourceFieldStates;
     if (!sidecarDescriptor) continue;
+    let rowPrototype;
+    try {
+      rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(row);
+    } catch (_rowPrototypeError) {
+      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+        'Taunt caster row prototype must be inspectable before hypothesis snapshotting');
+    }
+    if (rowPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && rowPrototype !== null) {
+      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+        'Taunt caster rows must be plain or null-prototype records before hypothesis snapshotting');
+    }
     if (!hasValueDescriptor(sidecarDescriptor) || sidecarDescriptor.enumerable !== true) {
       fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
         'sourceFieldStates must be an enumerable own-data property before hypothesis snapshotting');
@@ -1114,6 +1125,11 @@ function preflightSourceFieldStatesForClone(roster) {
     }
     let sidecarDescriptors;
     try {
+      const sidecarPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(sidecar);
+      if (sidecarPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && sidecarPrototype !== null) {
+        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+          'Taunt source-field ledgers must have a plain or null prototype before hypothesis snapshotting');
+      }
       sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
     } catch (_sidecarReflectionError) {
       fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
