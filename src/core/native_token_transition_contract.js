@@ -282,40 +282,59 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
     tokenReadinessFailure('decisionSourceBinding', 'descriptor_reflection_failed');
   }
 
-  const decisionBinding = decisionBindingDescriptor && hasOwn(decisionBindingDescriptor, 'value')
-    ? decisionBindingDescriptor.value : null;
-  const currentViewerDescriptor = currentViewerDescriptorDescriptor
-    && hasOwn(currentViewerDescriptorDescriptor, 'value')
-    ? currentViewerDescriptorDescriptor.value : null;
-  const providerId = decisionBinding && typeof decisionBinding === 'object'
-      && !ARRAY_IS_ARRAY(decisionBinding)
-    ? ownEnumerableDataValue(decisionBinding, 'providerId', 'runtimeDecisionBinding.providerId')
-    : null;
-  const isCurrentViewerDecision = providerId === CURRENT_VIEWER_TOKEN_PROVIDER_ID
-    || currentViewerDescriptor != null;
-  if (!isCurrentViewerDecision) return false;
+  let decisionBinding = null;
+  let providerId = null;
+  if (decisionBindingDescriptor) {
+    if (decisionBindingDescriptor.enumerable !== true || !hasOwn(decisionBindingDescriptor, 'value')) {
+      tokenReadinessFailure('runtimeDecisionBinding', 'not_own_enumerable_data');
+    }
+    decisionBinding = decisionBindingDescriptor.value;
+    if (!decisionBinding || typeof decisionBinding !== 'object' || ARRAY_IS_ARRAY(decisionBinding)) {
+      tokenReadinessFailure('runtimeDecisionBinding', 'missing_or_invalid');
+    }
+    providerId = ownEnumerableDataValue(decisionBinding, 'providerId', 'runtimeDecisionBinding.providerId');
+    if (typeof providerId !== 'string' || !providerId.trim()) {
+      tokenReadinessFailure('runtimeDecisionBinding.providerId', 'missing_or_invalid');
+    }
+  }
 
-  // The R244 decision hash and its current-viewer descriptor identity are one
-  // provenance pair. Neither half can stand alone as settlement authority.
-  if (!decisionBindingDescriptor || !currentViewerDescriptorDescriptor) {
+  let currentViewerDescriptor = null;
+  let currentViewerIdentityDescriptor = null;
+  if (currentViewerDescriptorDescriptor) {
+    if (currentViewerDescriptorDescriptor.enumerable !== true
+        || !hasOwn(currentViewerDescriptorDescriptor, 'value')) {
+      tokenReadinessFailure('currentViewerSkillDescriptor', 'not_own_enumerable_data');
+    }
+    currentViewerDescriptor = currentViewerDescriptorDescriptor.value;
+    if (!currentViewerDescriptor || typeof currentViewerDescriptor !== 'object'
+        || ARRAY_IS_ARRAY(currentViewerDescriptor)) {
+      tokenReadinessFailure('currentViewerSkillDescriptor', 'missing_or_invalid');
+    }
+    try {
+      currentViewerIdentityDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(currentViewerDescriptor, 'identity');
+    } catch (_reflectionError) {
+      tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'descriptor_reflection_failed');
+    }
+  }
+
+  const hasCurrentViewerIdentity = currentViewerIdentityDescriptor !== null;
+  const isCurrentViewerDecision = providerId === CURRENT_VIEWER_TOKEN_PROVIDER_ID
+    || hasCurrentViewerIdentity;
+  // A separate offline provider binding is not a current-viewer decision.
+  // A current-viewer binding and its actor/match identity are inseparable.
+  if (!isCurrentViewerDecision) return false;
+  if (!decisionBindingDescriptor || !currentViewerDescriptorDescriptor || !hasCurrentViewerIdentity) {
     tokenReadinessFailure('decisionSourceBinding', 'partial_current_viewer_binding');
   }
-  if (decisionBindingDescriptor.enumerable !== true
-      || !hasOwn(decisionBindingDescriptor, 'value')
-      || currentViewerDescriptorDescriptor.enumerable !== true
-      || !hasOwn(currentViewerDescriptorDescriptor, 'value')) {
-    tokenReadinessFailure('decisionSourceBinding', 'not_own_enumerable_data');
+  if (providerId !== CURRENT_VIEWER_TOKEN_PROVIDER_ID) {
+    tokenReadinessFailure('runtimeDecisionBinding.providerId', 'current_viewer_provider_identity_mismatch');
   }
-  if (!decisionBinding || typeof decisionBinding !== 'object' || ARRAY_IS_ARRAY(decisionBinding)
-      || providerId !== CURRENT_VIEWER_TOKEN_PROVIDER_ID
-      || !currentViewerDescriptor || typeof currentViewerDescriptor !== 'object'
-      || ARRAY_IS_ARRAY(currentViewerDescriptor)) {
-    tokenReadinessFailure('decisionSourceBinding', 'current_viewer_provider_identity_mismatch');
+  if (!currentViewerIdentityDescriptor.enumerable || !hasOwn(currentViewerIdentityDescriptor, 'value')) {
+    tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'not_own_enumerable_data');
   }
   const descriptorSource = ownEnumerableDataValue(
     currentViewerDescriptor, 'source', 'currentViewerSkillDescriptor.source');
-  const currentViewerIdentity = ownEnumerableDataValue(
-    currentViewerDescriptor, 'identity', 'currentViewerSkillDescriptor.identity');
+  const currentViewerIdentity = currentViewerIdentityDescriptor.value;
   if (typeof descriptorSource !== 'string' || !descriptorSource.trim()
       || !currentViewerIdentity || typeof currentViewerIdentity !== 'object'
       || ARRAY_IS_ARRAY(currentViewerIdentity)) {
