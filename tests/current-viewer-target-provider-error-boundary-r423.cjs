@@ -649,4 +649,63 @@ function runPoisonedR423Fixture({
     'source ledger slot updates remain visible after stale enumeration is rejected');
 }
 
+// Recipient life-state knownness must not be collapsed into a zero/dead
+// fallback by the shared enumerator. Only an explicit, consistent false/zero
+// pair establishes a defeated ally; absent, null, malformed and contradictory
+// values remain typed unresolved inputs.
+{
+  const cases = [
+    { name: 'missing alive', values: { hp: 80 }, field: 'alive', reason: 'invalid_value' },
+    { name: 'null alive', values: { alive: null, hp: 80 }, field: 'alive', reason: 'invalid_value' },
+    { name: 'missing hp', values: { alive: true }, field: 'hp', reason: 'invalid_value' },
+    { name: 'null hp', values: { alive: true, hp: null }, field: 'hp', reason: 'invalid_value' },
+    { name: 'numeric-string hp', values: { alive: true, hp: '80' }, field: 'hp', reason: 'invalid_value' },
+    { name: 'negative hp', values: { alive: true, hp: -1 }, field: 'hp', reason: 'invalid_value' },
+    { name: 'contradictory alive/hp', values: { alive: false, hp: 80 }, field: 'alive', reason: 'inconsistent_value' }
+  ];
+  for (const testCase of cases) {
+    const actor = {
+      id: 'knownness-actor', side: 'ally', alive: true, hp: 100,
+      slotVacant: false, aegisProtections: []
+    };
+    const recipient = {
+      id: 'knownness-recipient', side: 'ally',
+      slotVacant: false, aegisProtections: [],
+      ...testCase.values
+    };
+    const enemy = {
+      id: 'knownness-enemy', side: 'enemy', alive: true, hp: 100,
+      slotVacant: false, aegisProtections: []
+    };
+    assert.throws(() => AegisRecipientSets.listAegisRecipientSets(
+      [actor, recipient, enemy], actor
+    ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.field === testCase.field
+      && error.reason === testCase.reason,
+    testCase.name + ' must not be treated as a dead recipient');
+  }
+}
+
+// Explicit false/zero is established dead state and is not the same as an
+// absent or malformed life-state pair.
+{
+  const actor = {
+    id: 'dead-actor', side: 'ally', alive: true, hp: 100,
+    slotVacant: false, aegisProtections: []
+  };
+  const deadRecipient = {
+    id: 'dead-recipient', side: 'ally', alive: false, hp: 0,
+    slotVacant: false, aegisProtections: []
+  };
+  const enemy = {
+    id: 'dead-enemy', side: 'enemy', alive: true, hp: 100,
+    slotVacant: false, aegisProtections: []
+  };
+  assert.deepEqual(
+    AegisRecipientSets.listAegisRecipientSets([actor, deadRecipient, enemy], actor),
+    [],
+    'an explicit false/zero pair excludes a defeated ally without treating unknown as zero'
+  );
+}
+
 console.log('R423 target-provider error metadata boundary passed');
