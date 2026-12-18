@@ -566,6 +566,10 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
       observedState = actorObservableInheritedFieldState(unit, field);
     } else if (!actorObservationHasOwn(descriptor, 'value')) {
       observedState = 'accessor';
+    } else if (descriptor.enumerable !== true) {
+      // A non-enumerable runtime member is own data, but not a source-visible
+      // public observation. Do not promote it to the same certainty as JSON data.
+      observedState = 'non_enumerable';
     } else {
       present = true;
       value = descriptor.value;
@@ -638,8 +642,13 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
     if (typeof key !== 'string' || !actorObservationHasOwn(allowedFields, key)) continue;
     const entry = snapshot.descriptors[key];
     if (!entry) continue;
+    const isRuntimeStateField = actorObservationHasOwn(
+      ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES, key
+    );
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeSource, key, {
-      configurable: true, enumerable: true, writable: true,
+      configurable: true,
+      enumerable: isRuntimeStateField ? entry.enumerable === true : true,
+      writable: true,
       value: actorObservationHasOwn(entry, 'value') ? entry.value : undefined
     });
   }
@@ -777,12 +786,45 @@ function hasCompletePartyArmorPenSourceState(unit) {
   return true;
 }
 
+function projectPoisonStatusKnownness(unit) {
+  const knownness = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  let statesDescriptor;
+  try {
+    statesDescriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    statesDescriptor = null;
+  }
+  const states = statesDescriptor && actorObservationHasOwn(statesDescriptor, 'value')
+    ? statesDescriptor.value : null;
+  for (const field of ['poisonTurns', 'poisoned']) {
+    let stateDescriptor;
+    try {
+      stateDescriptor = states && typeof states === 'object'
+        ? ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(states, field) : null;
+    } catch (_reflectionError) {
+      stateDescriptor = null;
+    }
+    const state = stateDescriptor && stateDescriptor.enumerable === true
+      && actorObservationHasOwn(stateDescriptor, 'value')
+      && typeof stateDescriptor.value === 'string'
+      ? stateDescriptor.value : 'unknown';
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(knownness, field, {
+      configurable: false, enumerable: true, writable: false, value: state
+    });
+  }
+  return knownness;
+}
+
 function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, refs) {
   const output = {
     ref: refs.get(String(unit.id)),
     side: String(unit.side),
     public: {}
   };
+  // Preserve only the two same-response Poison source-state labels consumed by
+  // Engine-aligned target policies. Invalid counters are omitted as values but
+  // must not become indistinguishable from an actually absent legacy field.
+  output.public.poisonStatusKnownness = projectPoisonStatusKnownness(unit);
   for (const field of publicFields) {
     if (!actorObservationHasOwn(unit, field)) continue;
     if (field === 'effects') {

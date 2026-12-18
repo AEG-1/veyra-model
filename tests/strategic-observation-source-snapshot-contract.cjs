@@ -453,6 +453,8 @@ function projectedOpponent(input) {
   const opponent = projectedOpponent(input);
   assert.equal(opponent.public.poisonTurns, 2);
   assert.equal(opponent.public.poisoned, true);
+  assert.equal(opponent.public.poisonStatusKnownness.poisonTurns, 'number_positive');
+  assert.equal(opponent.public.poisonStatusKnownness.poisoned, 'boolean_true');
   assert.equal(opponent.public.bleedStacks, 2);
   assert.equal(opponent.public.bleedTurns, 3);
   assert.equal(opponent.public.reviveShieldAmount, 2.5,
@@ -555,6 +557,31 @@ function projectedOpponent(input) {
     assert.equal(Object.hasOwn(opponent.public, field), false,
       'malformed or mismatched runtime state must remain unknown: ' + field);
   }
+  assert.equal(opponent.public.poisonStatusKnownness.poisonTurns, 'nonempty_string',
+    'a sanitized-away malformed Poison turn counter retains its source-state label');
+  assert.equal(opponent.public.poisonStatusKnownness.poisoned, 'nonempty_string',
+    'a sanitized-away malformed compatibility flag retains its source-state label');
+}
+
+// Non-enumerable own-data runtime values remain unknown after projection.
+// Do not promote their descriptor into a source-observed JSON field merely
+// because the actor-observation snapshot needs a detached plain record.
+{
+  const target = makeUnit('enemy-1', 'enemy', {
+    position: 1,
+    poisoned: true
+  });
+  Object.defineProperty(target, 'poisonTurns', {
+    configurable: true, enumerable: false, writable: true, value: 2
+  });
+  const opponent = projectedOpponent(build([makeRoster()[0], target]));
+  assert.equal(Object.hasOwn(opponent.public, 'poisonTurns'), false,
+    'non-enumerable Poison clock stays unavailable');
+  assert.equal(opponent.public.poisonStatusKnownness.poisonTurns, 'non_enumerable',
+    'projection records that the clock was present but non-enumerable');
+  assert.equal(opponent.public.poisoned, true,
+    'an independently valid compatibility flag remains visible');
+  assert.equal(opponent.public.poisonStatusKnownness.poisoned, 'boolean_true');
 }
 
 // A getter inside the own-data sourceFieldStates map is untrusted too.
