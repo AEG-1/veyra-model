@@ -412,6 +412,8 @@ let presentationRanking;
     currentViewerSkillDescriptor: {
       ...baseAction.currentViewerSkillDescriptor,
       descriptor: {
+        id: 12345,
+        name: 'Slash',
         descriptorMetadata: {
           schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v1',
           cooldownRemaining: null, chargesRemaining: null, available: null,
