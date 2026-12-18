@@ -566,8 +566,8 @@ export function mountVeyraStatusPanel({
 
               const isPreviewSelection = selectedStatus === 'selected'
                 && ownDataValue(selectedAction, 'candidateHandle') === candidateHandle;
-              const label = 'Candidate ' + String(index + 1)
-                + (isPreviewSelection ? ' (preview selection)' : '');
+              const candidateLabel = 'Candidate ' + String(index + 1);
+              const label = candidateLabel + (isPreviewSelection ? ' (preview selection)' : '');
               const availability = ownDataValue(row, 'availability');
               const presentWorldCount = boundedDisplayInteger(
                 ownDataValue(availability, 'presentWorldCount'), 0, 512);
@@ -604,7 +604,7 @@ export function mountVeyraStatusPanel({
                 const readinessStatus = ownDataValue(presentation, 'readinessStatus');
                 const readinessLabel = ['ready', 'blocked', 'unknown', 'incomplete'].includes(readinessStatus)
                   ? readinessStatus : 'not observed';
-                candidateLines.push(label + ' action: ' + actionLabel + '; ' + targetLabel
+                candidateLines.push(candidateLabel + ' action: ' + actionLabel + '; ' + targetLabel
                   + '; token cost ' + (tokenCost === null ? 'not observed' : String(tokenCost))
                   + ' (' + tokenEvidence + '); readiness ' + readinessLabel + '.');
                 const gates = ownDataValue(presentation, 'readinessGates');
@@ -612,7 +612,7 @@ export function mountVeyraStatusPanel({
                   ['satisfied', 'blocked', 'not_applicable', 'unknown'].includes(ownDataValue(gates, name))
                 ).map(name => name + '=' + ownDataValue(gates, name));
                 if (gateDetails.length > 0) {
-                  candidateLines.push(label + ' readiness gates: ' + gateDetails.join(', ') + '.');
+                  candidateLines.push(candidateLabel + ' readiness gates: ' + gateDetails.join(', ') + '.');
                 }
               }
 
@@ -640,7 +640,7 @@ export function mountVeyraStatusPanel({
                   : targetStatus === 'excluded' ? 'target excluded'
                     : targetStatus === 'not_materialized' ? 'target not materialized'
                       : 'target disposition unknown';
-                candidateLines.push(label + ' world ' + String(worldIndex + 1) + ': '
+                candidateLines.push(candidateLabel + ' world ' + String(worldIndex + 1) + ': '
                   + (worldStatus === 'available' ? 'available'
                     : worldStatus === 'not_available' ? 'not available'
                       : worldStatus === 'outcome_unresolved' ? 'outcome unresolved' : 'status unknown')
@@ -656,7 +656,7 @@ export function mountVeyraStatusPanel({
                   const evidenceLabel = evidenceClass === 'simulator_assumption' ? 'simulator assumption'
                     : evidenceClass === 'cross_source_inference' ? 'cross-source inference'
                       : evidenceClass === 'observed_context' ? 'observed context' : 'evidence class unavailable';
-                  candidateLines.push(label + ' assumption (' + evidenceLabel + '): ' + assumption);
+                  candidateLines.push(candidateLabel + ' assumption (' + evidenceLabel + '): ' + assumption);
                   assumptionsRendered += 1;
                 }
               }
