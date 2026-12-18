@@ -1978,7 +1978,8 @@ function evaluateLiveCombatObservationWithPoisonedIterator() {
       'R246 emits its own-data event row while the page iterator remains poisoned');
     assert.equal(result.rosterState.length, 2,
       'R246 normalizes both team rosters while the page iterator remains poisoned');
-    assert.deepEqual(result.rosterState.map(unit => unit.unitKey).sort(), ['ally:1', 'enemy:1'],
+    assert.equal(result.rosterState.map(unit => unit.unitKey).sort().join(','),
+      'ally:1,enemy:1',
       'R246 preserves both source roster identities in the indexed projection');
     assert.equal(result.rosterState.find(unit => unit.unitKey === 'ally:1').fields.hp, 1000,
       'R246 preserves own-data HP values through the page-safe object projection');
