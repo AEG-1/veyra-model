@@ -3604,7 +3604,7 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   // already cleared burnDamagePenaltyActive. The native lifecycle sets the
   // one-action latch only after confirming the actor survives all owner-start DOT.
   if (unit.alive && burnStatus.turns > 0) {
-    events.push(tickBurnWhenDue(unit, {
+    events.push(tickBurnWhenDueWithSnapshot(unit, {
       outgoingPenaltyForAction: burnOutgoingPenaltyForAction,
       statusSnapshot: burnStatus
     }));
@@ -3615,11 +3615,11 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   }
   return events;
 }
-function tickBurnWhenDue(unit, {
+function tickBurnWhenDueWithSnapshot(unit, {
   outgoingPenaltyForAction = false,
-  statusSnapshot = null
+  statusSnapshot
 } = {}) {
-  const burnStatus = statusSnapshot || inspectBurnStatus(unit);
+  const burnStatus = statusSnapshot;
   if (!unit.alive || burnStatus.turns <= 0) return null;
   const turnsRemainingAtTick = burnStatus.turns;
   const e = applyDamage(unit, jsRound(unit.maxHP * 0.01), { source: 'burn', tag: 'burn_tick' });
@@ -3632,6 +3632,14 @@ function tickBurnWhenDue(unit, {
     turnsRemainingClock: 'recipient_owner_turn_end',
     outgoingDamageReduction: outgoingPenaltyActive ? 0.1 : 0,
     outgoingDamagePenaltyActive: outgoingPenaltyActive };
+}
+
+// The private snapshot path is used only by the owner-start transaction.
+// External Effects callers cannot forge a validated Burn duration/penalty
+// tuple; the public helper always inspects the actual target descriptors.
+function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
+  const statusSnapshot = inspectBurnStatus(unit);
+  return tickBurnWhenDueWithSnapshot(unit, { outgoingPenaltyForAction, statusSnapshot });
 }
 
 function finalWishBurst(target, { evaded = false } = {}) {
