@@ -5,11 +5,21 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.28.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.28.0';
+const PROVIDER_VERSION = '1.29.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.29.0';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
-const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
-const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
+const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
+const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v2';
+const SKILL_DESCRIPTOR_READINESS_FIELDS = Object.freeze([
+  'cooldownRemaining', 'chargesRemaining', 'available'
+]);
+const SKILL_DESCRIPTOR_READINESS_SOURCE_STATES = Object.freeze([
+  'absent', 'inherited', 'multiple_aliases', 'null', 'undefined', 'empty_string',
+  'whitespace_string', 'non_enumerable', 'boolean_true', 'boolean_false', 'number_zero',
+  'number_positive', 'number_negative', 'number_nonfinite', 'numeric_string_zero',
+  'numeric_string_positive', 'numeric_string_negative', 'non_numeric_string',
+  'object', 'function', 'symbol', 'malformed_type'
+]);
 const SKILL_DESCRIPTOR_SOURCE_FIELDS = Object.freeze([
   'id', 'name', 'target', 'cost', 'resource_cost', 'requires_full_resource',
   'advanced_skill_id', 'skill_numeric_id', 'type', 'effect_id', 'rate',
@@ -44,7 +54,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.12.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.13.0';
 const ISSUED_BELIEFS = new WeakSet();
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -2459,6 +2469,23 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
       || arraySome(sourceFields.value, field => typeof field !== 'string' || !field.trim())) {
     throw new TypeError(label + ' has an unsupported schema or malformed source descriptor');
   }
+  const readinessSourceStatesRead = ownField(metadata, 'readinessSourceStates');
+  if (!readinessSourceStatesRead.present || readinessSourceStatesRead.status !== 'present'
+      || !isRecord(readinessSourceStatesRead.value)) {
+    throw new TypeError(label + ' must include the R422 v2 readiness source-state record');
+  }
+  const readinessSourceStates = {};
+  for (let readinessIndex = 0;
+    readinessIndex < SKILL_DESCRIPTOR_READINESS_FIELDS.length; readinessIndex += 1) {
+    const field = SKILL_DESCRIPTOR_READINESS_FIELDS[readinessIndex];
+    const stateRead = ownField(readinessSourceStatesRead.value, field);
+    if (!stateRead.present || stateRead.status !== 'present'
+        || typeof stateRead.value !== 'string'
+        || !arrayIncludes(SKILL_DESCRIPTOR_READINESS_SOURCE_STATES, stateRead.value)) {
+      throw new TypeError(label + ' has malformed R422 readiness source state: ' + field);
+    }
+    readinessSourceStates[field] = stateRead.value;
+  }
   const raw = rawDescriptor.value;
   const sourcePresent = new Set();
   for (let sourceIndex = 0; sourceIndex < sourceFields.value.length; sourceIndex += 1) {
@@ -2469,6 +2496,42 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
     const spec = SKILL_DESCRIPTOR_FIELD_SPECS[specIndex];
     const sourceField = arrayFind(spec.sourceFields, field => sourcePresent.has(field));
     const sourcePath = sourceField ? 'me.skills[' + index + '].' + sourceField : null;
+    const readinessSourceState = Object.prototype.hasOwnProperty.call(readinessSourceStates, spec.field)
+      ? readinessSourceStates[spec.field] : null;
+    const expectedSourcePath = 'me.skills[' + index + '].' + spec.sourceFields[0];
+    if (readinessSourceState === 'absent' && sourceField) {
+      throw new TypeError(label + ' readiness source state conflicts with source field: ' + spec.field);
+    }
+    if (readinessSourceState === 'inherited' || readinessSourceState === 'non_enumerable'
+        || readinessSourceState === 'multiple_aliases' || readinessSourceState === 'undefined') {
+      const readinessKnownness = readinessSourceState === 'inherited' ? 'inherited_source_field'
+        : readinessSourceState === 'non_enumerable' ? 'non_enumerable_source_field'
+          : readinessSourceState === 'multiple_aliases' ? 'conflicting_source_aliases'
+            : 'explicit_undefined';
+      if ((readinessSourceState === 'inherited' || readinessSourceState === 'non_enumerable') && sourceField) {
+        throw new TypeError(label + ' inherited/non-enumerable readiness state conflicts with enumerable source fields: ' + spec.field);
+      }
+      if (readinessSourceState === 'undefined' && !sourceField) {
+        throw new TypeError(label + ' undefined readiness state is missing its source field: ' + spec.field);
+      }
+      fields[spec.field] = {
+        value: null,
+        knownness: readinessKnownness,
+        sourceField: readinessSourceState === 'undefined' ? sourceField : null,
+        sourcePath: sourcePath || expectedSourcePath,
+        temporalScope: 'current_same_response_actor_inventory',
+        evidenceClass: 'unknown',
+        evidenceRef,
+        decisionEligible: false,
+        sourceValueType: readinessSourceState,
+        sourceWireState: readinessSourceState
+      };
+      continue;
+    }
+    if (readinessSourceState === 'multiple_aliases'
+        && !spec.sourceFields.every(field => sourcePresent.has(field))) {
+      throw new TypeError(label + ' readiness alias conflict is missing a declared alias: ' + spec.field);
+    }
     if (!sourceField) {
       fields[spec.field] = {
         value: null,
@@ -2479,7 +2542,8 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
         evidenceClass: 'unknown',
         evidenceRef,
         decisionEligible: false,
-        sourceValueType: 'absent'
+        sourceValueType: 'absent',
+        sourceWireState: readinessSourceState
       };
       continue;
     }
@@ -2496,7 +2560,8 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
         evidenceClass: 'unknown',
         evidenceRef,
         decisionEligible: false,
-        sourceValueType: 'unavailable'
+        sourceValueType: 'unavailable',
+        sourceWireState: readinessSourceState
       };
       continue;
     }
@@ -2568,6 +2633,7 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
       sourceField,
       sourcePath,
       sourceValueType: Array.isArray(rawValue) ? 'array' : rawValue === null ? 'null' : typeof rawValue,
+      sourceWireState: readinessSourceState,
       temporalScope: 'current_same_response_actor_inventory',
       evidenceClass: knownness.startsWith('observed_') ? 'observed_context' : 'unknown',
       evidenceRef,
@@ -3620,7 +3686,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             descriptorMetadata: {
               schema: SKILL_DESCRIPTOR_PROJECTION_SCHEMA,
               fields: copyRecordEntries(skill.descriptorMetadata.fields,
-                row => fieldKnownnessForDigest(row.knownness)),
+                row => ({
+                  knownness: fieldKnownnessForDigest(row.knownness),
+                  sourceWireState: row.sourceWireState || null
+                })),
               unmodeledSourceFields: arraySlice(skill.descriptorMetadata.unmodeledSourceFields)
             }
           }))
@@ -4752,6 +4821,16 @@ function projectOpponentRuntimeStateFeatures(belief) {
             || !Array.isArray(skill.descriptorMetadata.unmodeledSourceFields)) {
           throw new TypeError('controlled actor skill descriptor metadata must retain its R422 observation contract');
         }
+        for (let readinessIndex = 0;
+          readinessIndex < SKILL_DESCRIPTOR_READINESS_FIELDS.length; readinessIndex += 1) {
+          const readinessField = SKILL_DESCRIPTOR_READINESS_FIELDS[readinessIndex];
+          const readinessItem = ownField(skill.descriptorMetadata.fields, readinessField);
+          if (!readinessItem.present || readinessItem.status !== 'present'
+              || !isRecord(readinessItem.value)
+              || !arrayIncludes(SKILL_DESCRIPTOR_READINESS_SOURCE_STATES, readinessItem.value.sourceWireState)) {
+            throw new TypeError('controlled actor readiness source state must remain typed and source-bound');
+          }
+        }
         const skillItems = {
           id: { value: skill.id, knownness: 'observed_text' },
           name: { value: skill.name, knownness: 'observed_text' },
@@ -4834,6 +4913,7 @@ function projectOpponentRuntimeStateFeatures(belief) {
             knownness: item.knownness,
             sourceField: item.sourceField,
             sourceValueType: item.sourceValueType,
+            sourceWireState: item.sourceWireState || null,
             evidenceClass: item.evidenceClass,
             temporalScope: item.temporalScope,
             sourcePath: item.sourcePath,
