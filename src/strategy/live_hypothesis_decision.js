@@ -1451,12 +1451,13 @@ function preflightSourceFieldStatesForClone(roster) {
         && (!hasValueDescriptor(frostfireKnownnessDescriptor)
           || frostfireKnownnessDescriptor.enumerable !== true)) {
       frostfireKnownnessUnknown = true;
-    } else if (!frostfireKnownnessDescriptor) {
-      try {
-        frostfireKnownnessUnknown = inheritedFrostfireSourceState(rowPrototype);
-      } catch (_frostfirePrototypeError) {
-        frostfireKnownnessUnknown = true;
-      }
+    }
+    // Check the prototype chain independently of an own sidecar. A forged
+    // own "absent" marker must not mask an inherited Frostfire ledger.
+    try {
+      if (inheritedFrostfireSourceState(rowPrototype)) frostfireKnownnessUnknown = true;
+    } catch (_frostfirePrototypeError) {
+      frostfireKnownnessUnknown = true;
     }
 
     // A safely inspectable own data tuple is source-present, including
