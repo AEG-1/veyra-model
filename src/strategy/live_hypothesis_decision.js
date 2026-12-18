@@ -1108,6 +1108,12 @@ function buildLiveHypothesisSet({
   ])].sort();
   const hypothesisSet = {
     schema: HYPOTHESIS_SET_SCHEMA,
+    // Retain source identity only inside the trusted set so informational
+    // current-viewer descriptor observations can be checked against this exact
+    // response without exposing match/actor identifiers in the UI projection.
+    matchId: String(matchId),
+    turnNo: Number(turnNo),
+    actorSide: baselineIdentity.find(unit => unit.id === actorId)?.side ?? null,
     hypothesisSetId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
     hiddenStateSet: {
       schema: 'veyra.research.hidden_state_completion_set.r267.v1',
@@ -1227,18 +1233,91 @@ function currentViewerDescriptorFieldObservation(metadata, sourceFieldsPresent, 
     : { status: 'invalid_value', value: null };
 }
 
-function currentViewerDescriptorObservationForAction(action) {
-  const binding = action?.currentViewerSkillDescriptor;
-  if (!binding || typeof binding !== 'object'
-      || binding.schema !== CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA
-      || binding.source !== CURRENT_VIEWER_DESCRIPTOR_SOURCE) return null;
-  const descriptor = binding.descriptor;
-  const metadata = descriptor && typeof descriptor === 'object'
-    ? descriptor.descriptorMetadata : null;
-  if (!metadata || typeof metadata !== 'object'
-      || metadata.schema !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) return null;
-  const sourceFieldsPresent = metadata.sourceFieldsPresent;
-  if (!Array.isArray(sourceFieldsPresent) || sourceFieldsPresent.length > 256) return null;
+function currentViewerDescriptorOwnDataRecord(value) {
+  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return null;
+  try {
+    return LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+  } catch (_reflectionError) {
+    return null;
+  }
+}
+
+function currentViewerDescriptorOwnDataValue(descriptors, key) {
+  const descriptor = descriptors && descriptors[key];
+  return descriptor
+      && descriptor.enumerable === true
+      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
+    ? descriptor.value : undefined;
+}
+
+function currentViewerDescriptorObservationForAction(action, hypothesisSet, actorSide) {
+  const actionDescriptors = currentViewerDescriptorOwnDataRecord(action);
+  const binding = currentViewerDescriptorOwnDataValue(actionDescriptors, 'currentViewerSkillDescriptor');
+  const bindingDescriptors = currentViewerDescriptorOwnDataRecord(binding);
+  if (currentViewerDescriptorOwnDataValue(bindingDescriptors, 'schema')
+        !== CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA
+      || currentViewerDescriptorOwnDataValue(bindingDescriptors, 'source')
+        !== CURRENT_VIEWER_DESCRIPTOR_SOURCE) return null;
+
+  const identity = currentViewerDescriptorOwnDataValue(bindingDescriptors, 'identity');
+  const identityDescriptors = currentViewerDescriptorOwnDataRecord(identity);
+  const descriptor = currentViewerDescriptorOwnDataValue(bindingDescriptors, 'descriptor');
+  const descriptorDescriptors = currentViewerDescriptorOwnDataRecord(descriptor);
+  const metadata = currentViewerDescriptorOwnDataValue(descriptorDescriptors, 'descriptorMetadata');
+  const metadataDescriptors = currentViewerDescriptorOwnDataRecord(metadata);
+  if (currentViewerDescriptorOwnDataValue(metadataDescriptors, 'schema')
+      !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) return null;
+
+  // The Native catalog preserves a reduced copy of the R420 identity in
+  // candidate legality evidence. Reconcile both copies and the exact response
+  // cursor before presenting any private current-viewer descriptor values.
+  const legalityEvidence = currentViewerDescriptorOwnDataValue(actionDescriptors, 'legalityEvidence');
+  const legalityDescriptors = currentViewerDescriptorOwnDataRecord(legalityEvidence);
+  const evidenceBinding = currentViewerDescriptorOwnDataValue(
+    legalityDescriptors, 'currentViewerSkillDescriptor'
+  );
+  const evidenceBindingDescriptors = currentViewerDescriptorOwnDataRecord(evidenceBinding);
+  const evidenceIdentity = currentViewerDescriptorOwnDataValue(
+    evidenceBindingDescriptors, 'identity'
+  );
+  const evidenceIdentityDescriptors = currentViewerDescriptorOwnDataRecord(evidenceIdentity);
+  if (!identityDescriptors || !evidenceIdentityDescriptors
+      || currentViewerDescriptorOwnDataValue(evidenceBindingDescriptors, 'source')
+        !== CURRENT_VIEWER_DESCRIPTOR_SOURCE) return null;
+
+  const requiredIdentityFields = [
+    'matchId', 'lastLogId', 'turnNo', 'actorBattleKey',
+    'viewerUserId', 'viewerSide', 'pageUserId', 'pageUserIdType'
+  ];
+  for (let index = 0; index < requiredIdentityFields.length; index += 1) {
+    const field = requiredIdentityFields[index];
+    const value = currentViewerDescriptorOwnDataValue(identityDescriptors, field);
+    const evidenceValue = currentViewerDescriptorOwnDataValue(evidenceIdentityDescriptors, field);
+    if (value === undefined || value !== evidenceValue) return null;
+  }
+
+  if (currentViewerDescriptorOwnDataValue(identityDescriptors, 'matchId') !== hypothesisSet?.matchId
+      || currentViewerDescriptorOwnDataValue(identityDescriptors, 'turnNo') !== hypothesisSet?.turnNo
+      || currentViewerDescriptorOwnDataValue(identityDescriptors, 'lastLogId')
+        !== hypothesisSet?.sourceCursor?.lastLogId
+      || currentViewerDescriptorOwnDataValue(identityDescriptors, 'viewerSide') !== actorSide
+      || actorSide !== hypothesisSet?.actorSide) return null;
+
+  const skill = currentViewerDescriptorOwnDataValue(actionDescriptors, 'skill');
+  const skillDescriptors = typeof skill === 'string' ? null : currentViewerDescriptorOwnDataRecord(skill);
+  const skillName = typeof skill === 'string' ? skill
+    : currentViewerDescriptorOwnDataValue(skillDescriptors, 'name');
+  const descriptorName = currentViewerDescriptorOwnDataValue(descriptorDescriptors, 'name');
+  const descriptorId = currentViewerDescriptorOwnDataValue(descriptorDescriptors, 'id');
+  if (typeof skillName !== 'string' || !skillName.trim()
+      || descriptorName !== skillName
+      || !((typeof descriptorId === 'string' && descriptorId.trim())
+        || (typeof descriptorId === 'number' && Number.isSafeInteger(descriptorId) && descriptorId > 0))) {
+    return null;
+  }
+
+  const sourceFieldsPresent = currentViewerDescriptorOwnDataValue(metadataDescriptors, 'sourceFieldsPresent');
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(sourceFieldsPresent) || sourceFieldsPresent.length > 256) return null;
   for (let index = 0; index < sourceFieldsPresent.length; index += 1) {
     if (typeof sourceFieldsPresent[index] !== 'string') return null;
   }
@@ -1258,8 +1337,7 @@ function currentViewerDescriptorObservationForAction(action) {
     )
   };
 }
-
-function candidatePresentationForAction(action) {
+function candidatePresentationForAction(action, hypothesisSet, actorSide) {
   const skill = action && action.skill && typeof action.skill === 'object'
     ? action.skill : null;
   const skillKindValue = action?.kind ?? skill?.kind;
@@ -1309,7 +1387,9 @@ function candidatePresentationForAction(action) {
     : hasUnknownGate ? 'unknown'
       : observedGateCount === gateNames.length ? 'ready'
         : observedGateCount > 0 ? 'incomplete' : 'not_observed';
-  const currentViewerDescriptorObservation = currentViewerDescriptorObservationForAction(action);
+  const currentViewerDescriptorObservation = currentViewerDescriptorObservationForAction(
+    action, hypothesisSet, actorSide
+  );
   return {
     actionType: skill ? 'skill' : 'other',
     skillKind,
@@ -1951,7 +2031,9 @@ function scoreLiveCandidatesAcrossHypotheses({
         nativeEmptySetDisposition: world.nativeEmptySetDisposition
           ? clone(world.nativeEmptySetDisposition) : null,
         hypothesisTrace: clone(hypothesisTrace),
-        ...(present ? { candidatePresentation: candidatePresentationForAction(action) } : {}),
+        ...(present ? {
+          candidatePresentation: candidatePresentationForAction(action, hypothesisSet, hypothesisSet.actorSide)
+        } : {}),
         candidateDisposition: candidateDispositionForWorld(
           action, worldCandidateMetadata[world.worldIndex], present, unresolved,
           { baselineAction, hypothesisTrace }

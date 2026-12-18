@@ -248,12 +248,24 @@ let presentationRanking;
     tokenTransition: { cost: 4, gain: 0, max: 10 },
     legalityEvidence: {
       tokenCost: { authority: 'canonical_fixed_game_rule', source: 'data/skill_book.json' },
-      availabilityGates: readinessGates
+      availabilityGates: readinessGates,
+      currentViewerSkillDescriptor: {
+        source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+        identity: {
+          matchId: '7001', lastLogId: 41, turnNo: 4, actorBattleKey: 'ally:1',
+          viewerUserId: 'private-viewer-id', viewerSide: 'ally',
+          pageUserId: 'private-page-user-id', pageUserIdType: 'string'
+        }
+      }
     },
     currentViewerSkillDescriptor: {
       schema: 'veyra.current_viewer_skill_descriptor_binding.r420.v1',
       source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
-      identity: { matchId: 'private-match-identity', turnNo: 4, actorBattleKey: 'private-actor-key' },
+      identity: {
+        matchId: '7001', lastLogId: 41, turnNo: 4, actorBattleKey: 'ally:1',
+        viewerUserId: 'private-viewer-id', viewerSide: 'ally',
+        pageUserId: 'private-page-user-id', pageUserIdType: 'string'
+      },
       descriptor: {
         id: 12345, name: 'Slash',
         descriptorMetadata: {
@@ -336,6 +348,11 @@ let presentationRanking;
     currentViewerSkillDescriptor: {
       schema: 'veyra.current_viewer_skill_descriptor_binding.r420.v1',
       source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+      identity: {
+        matchId: '7001', lastLogId: 41, turnNo: 4, actorBattleKey: 'ally:1',
+        viewerUserId: 'private-viewer-id', viewerSide: 'ally',
+        pageUserId: 'private-page-user-id', pageUserIdType: 'string'
+      },
       descriptor: {
         descriptorMetadata: {
           schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v1',
@@ -412,6 +429,83 @@ let presentationRanking;
   assert.deepEqual(absent.cooldownRemaining,{status:'absent',value:null});
   assert.deepEqual(absent.chargesRemaining,{status:'absent',value:null});
   assert.deepEqual(absent.available,{status:'absent',value:null});
+
+  // Descriptor display is bound to the exact current hypothesis response and
+  // candidate skill. Stale or transplanted R420 identity withholds only the
+  // informational sidecar; candidate scores and dispositions remain unchanged.
+  const validScoreRange = nullRanking.rankedCandidates[0].scoreRange;
+  function rankDescriptorAction(action) {
+    return LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: set, actorId: 'actor', legalActions: [action],
+      scoreScenario({ legalActions: candidates }) {
+        return { rankedActions: candidates.map(row => ({ action: row, decisionScore: 0.4 })) };
+      }
+    });
+  }
+  const staleIdentities = [
+    { label: 'match', field: 'matchId', value: '7002' },
+    { label: 'turn', field: 'turnNo', value: 5 },
+    { label: 'response cursor', field: 'lastLogId', value: 40 },
+    { label: 'actor side', field: 'viewerSide', value: 'enemy' }
+  ];
+  for (const stale of staleIdentities) {
+    const staleIdentity = {
+      ...baseAction.currentViewerSkillDescriptor.identity,
+      [stale.field]: stale.value
+    };
+    const staleAction = {
+      ...baseAction,
+      currentViewerSkillDescriptor: {
+        ...baseAction.currentViewerSkillDescriptor,
+        identity: staleIdentity
+      },
+      legalityEvidence: {
+        ...baseAction.legalityEvidence,
+        currentViewerSkillDescriptor: {
+          ...baseAction.legalityEvidence.currentViewerSkillDescriptor,
+          identity: { ...staleIdentity }
+        }
+      }
+    };
+    const staleRanking = rankDescriptorAction(staleAction);
+    const stalePresentation = staleRanking.rankedCandidates[0].availabilityByWorld[0].candidatePresentation;
+    assert.equal(Object.hasOwn(stalePresentation, 'currentViewerDescriptorObservation'), false,
+      stale.label + ' mismatch must withhold same-response descriptor claims');
+    assert.equal(staleRanking.rankedCandidates[0].status, 'ranked');
+    assert.deepEqual(staleRanking.rankedCandidates[0].scoreRange, validScoreRange,
+      stale.label + ' mismatch must not change candidate scoring');
+  }
+
+  const crossSkillAction = {
+    ...baseAction,
+    currentViewerSkillDescriptor: {
+      ...baseAction.currentViewerSkillDescriptor,
+      descriptor: {
+        ...baseAction.currentViewerSkillDescriptor.descriptor,
+        name: 'Power Slash'
+      }
+    }
+  };
+  const crossSkillRanking = rankDescriptorAction(crossSkillAction);
+  assert.equal(Object.hasOwn(
+    crossSkillRanking.rankedCandidates[0].availabilityByWorld[0].candidatePresentation,
+    'currentViewerDescriptorObservation'
+  ), false, 'a different R420 skill identity must not decorate this candidate');
+  assert.equal(crossSkillRanking.rankedCandidates[0].status, 'ranked');
+  assert.deepEqual(crossSkillRanking.rankedCandidates[0].scoreRange, validScoreRange);
+
+  const missingR420Identity = {
+    ...baseAction,
+    currentViewerSkillDescriptor: {
+      ...baseAction.currentViewerSkillDescriptor,
+      identity: null
+    }
+  };
+  const missingIdentityRanking = rankDescriptorAction(missingR420Identity);
+  assert.equal(Object.hasOwn(
+    missingIdentityRanking.rankedCandidates[0].availabilityByWorld[0].candidatePresentation,
+    'currentViewerDescriptorObservation'
+  ), false, 'a schema label without full R420 identity must not be displayed');
 }
 // Direct-consumer boundary: unresolved legal candidates remain in the
 // published identity set, but never cross the policy scorer callback.
