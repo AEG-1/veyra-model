@@ -1954,6 +1954,16 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
   return snapshot;
 }
 
+function nativeSnapshotStringHasSuffix(value, suffix) {
+  if (typeof value !== 'string' || typeof suffix !== 'string'
+      || suffix.length > value.length) return false;
+  const start = value.length - suffix.length;
+  for (let index = 0; index < suffix.length; index += 1) {
+    if (value[start + index] !== suffix[index]) return false;
+  }
+  return true;
+}
+
 function snapshotNativeActionValue(
   value, field, context = null, depth = 0,
   recordPrototype = NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE
@@ -1975,7 +1985,7 @@ function snapshotNativeActionValue(
     return value;
   }
   if (type !== 'object') nativeActionInputFailure(field, 'unsupported_value_type');
-  if (field.endsWith('.sourceFieldStates')) {
+  if (nativeSnapshotStringHasSuffix(field, '.sourceFieldStates')) {
     return snapshotNativeMechanicSourceFieldStates(value, state, depth);
   }
   if (depth > NATIVE_ACTION_SNAPSHOT_MAX_DEPTH) {
@@ -2087,7 +2097,7 @@ function snapshotNativeActionValue(
       }
       const nested = snapshotNativeActionValue(descriptor.value, field + '.' + key, state, depth + 1, recordPrototype);
       const preserveTokenDescriptor = key === 'tokens' || key === 'tokensMax'
-        || field.endsWith('.tokens') || field.endsWith('.tokensMax');
+        || nativeSnapshotStringHasSuffix(field, '.tokens') || nativeSnapshotStringHasSuffix(field, '.tokensMax');
       NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(output, key, {
         value: nested,
         writable: preserveTokenDescriptor ? descriptor.writable === true : true,

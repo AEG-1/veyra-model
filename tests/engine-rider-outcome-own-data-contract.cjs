@@ -531,6 +531,9 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     defender.sourceFieldStates = sourceFieldStates;
     const before = snapshotNativeRosterWithoutSourceFieldStates(roster);
     let descriptorReads = 0;
+    let endsWithPoisonCalls = 0;
+    let endsWithPoisonInstalled = false;
+    const originalEndsWithDescriptor = Object.getOwnPropertyDescriptor(String.prototype, 'endsWith');
     Object.defineProperty(defender, 'sourceFieldStates', {
       value: new Proxy(sourceFieldStates, {
         getOwnPropertyDescriptor(target, key) {
@@ -542,14 +545,37 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       enumerable: true,
       writable: true
     });
-    assert.throws(() => nativeTransition(roster, action, {
-      rng: new api.triggers.RandomStream(55819),
-      eventKey: 'native-mechanic-unregistered-source-tag'
-    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
-      && error.field === 'sourceFieldStates' && error.reason === 'unknown_member',
-    'an unregistered in-cap source tag must be rejected at the Native consumer boundary');
-    assert.equal(descriptorReads, 0,
-      'Native must reject an unregistered tag before per-key descriptor reads');
+    const hostileDefender = new Proxy(defender, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'sourceFieldStates' && !endsWithPoisonInstalled) {
+          endsWithPoisonInstalled = true;
+          Object.defineProperty(String.prototype, 'endsWith', {
+            ...originalEndsWithDescriptor,
+            value() {
+              endsWithPoisonCalls += 1;
+              throw new Error('Native source snapshot must not call page String.prototype.endsWith');
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      assert.throws(() => nativeTransition([actor, hostileDefender], action, {
+        rng: new api.triggers.RandomStream(55819),
+        eventKey: 'native-mechanic-unregistered-source-tag'
+      }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+        && error.field === 'sourceFieldStates' && error.reason === 'unknown_member',
+      'an unregistered in-cap source tag must be rejected at the Native consumer boundary');
+      assert.equal(endsWithPoisonInstalled, true,
+        'the caller descriptor trap must poison endsWith before recursive Native snapshot dispatch');
+      assert.equal(endsWithPoisonCalls, 0,
+        'Native snapshot suffix checks must not dispatch to page String.prototype.endsWith');
+      assert.equal(descriptorReads, 0,
+        'Native must reject an unregistered tag before per-key descriptor reads');
+    } finally {
+      Object.defineProperty(String.prototype, 'endsWith', originalEndsWithDescriptor);
+    }
     Object.defineProperty(defender, 'sourceFieldStates', {
       value: sourceFieldStates,
       configurable: true,
