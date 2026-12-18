@@ -1598,8 +1598,11 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   payload.me.skills[0].cost_base = 6;
   payload.me.skills[0].cost_scaled = 10;
   payload.me.skills[0].cost_multiplier = 1;
-  payload.me.skills[0].free_token_chance = 0.15;
-  payload.me.skills[0].free_token_chance_mode = 'fixture_only_uninterpreted';
+  // Keep the admitted Revive descriptor free of token-lifecycle fields.
+  // The envelope correctly quarantines a live candidate when free-token
+  // proc/chance fields are present but their settlement semantics are unknown.
+  // Their raw observation states are tested independently by the projector
+  // contract in tests/cost-resource-formula-support.cjs.
   payload.teams.ally.players_by_num['1'].advanced_class_name = 'Cleric';
   payload.teams.ally.players_by_num['1'].role = 'Cleric';
   payload.teams.ally.players_by_num['1'].advanced_resource_name = 'Grace';
@@ -1788,21 +1791,21 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
         },
         {
           field: 'free_token_chance',
-          sourcePresent: true,
-          rawOwnPropertyPresent: true,
-          rawOwnDataPresent: true,
+          sourcePresent: false,
+          rawOwnPropertyPresent: false,
+          rawOwnDataPresent: false,
           sourcePresenceMatchesSnapshot: true,
-          valueType: 'number',
-          value: 0.15
+          valueType: 'absent',
+          value: null
         },
         {
           field: 'free_token_chance_mode',
-          sourcePresent: true,
-          rawOwnPropertyPresent: true,
-          rawOwnDataPresent: true,
+          sourcePresent: false,
+          rawOwnPropertyPresent: false,
+          rawOwnDataPresent: false,
           sourcePresenceMatchesSnapshot: true,
-          valueType: 'string',
-          value: 'fixture_only_uninterpreted'
+          valueType: 'absent',
+          value: null
         }
       ]
     }
