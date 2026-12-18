@@ -384,9 +384,14 @@ assert.deepEqual(forgedObservedDurations, ['', '1', '2'],
     'the session must retain the descriptor-validated protector/recipient pair');
   assert.deepEqual(persistedGroup.evidenceRefs, ['live-response:7001:log:41'],
     'the session must retain the log cursor accepted by descriptor validation');
-  assert.equal(persistedGroup.options.every(option => option.patches.every(patch =>
-    patch.unitId === 'warrior-2')), true,
-  'the session must retain the recipient mapped from the validated target key');
+  assert.equal(persistedGroup.options.every(option =>
+    option.patches.filter(patch => patch.unitId === 'warrior-2').length === 1), true,
+  'each duration option must retain exactly one event-specific patch for the recipient mapped from the validated target key');
+  assert.equal(persistedGroup.options.every(option =>
+    option.patches.filter(patch => patch.unitId !== 'warrior-2').every(patch =>
+      patch.path.length === 1 && patch.path[0] === 'aegisProtections'
+        && patch.op === 'set' && Array.isArray(patch.value) && patch.value.length === 0)), true,
+  'the complete-world scaffolding may add only empty own-data ledgers to non-recipient rows');
   const retainedProtection = persistedGroup.options.find(option =>
     option.id === 'protector-action-duration-1').patches[0].value[0];
   assert.equal(retainedProtection.protectorId, 'paladin-1',
