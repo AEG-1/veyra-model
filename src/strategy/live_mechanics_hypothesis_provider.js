@@ -1062,24 +1062,6 @@ const aegisObservedLogIds = [];
     ]
   }];
 
-  const aegisLedgerCarrierGroup = aegisHypothesisGroups[0]
-    || aegisRosterLedgerHypothesisGroups[0]
-    || aegisOverkillPolicyGroups[0]
-    || null;
-  if (aegisLedgerCarrierGroup && aegisRosterLedgerScaffoldPatches.length > 0
-      && aegisRosterLedgerHypothesisGroups.length === 0) {
-    // If there is no foreign-protector alternative (for example a two-unit
-    // match), keep the non-candidate row scaffolding identical across every
-    // option of an existing Aegis group so the strict provider can inspect the
-    // whole cloned roster without creating a duplicate/no-op hypothesis axis.
-    for (let optionIndex = 0; optionIndex < aegisLedgerCarrierGroup.options.length; optionIndex += 1) {
-      const option = aegisLedgerCarrierGroup.options[optionIndex];
-      for (let patchIndex = 0; patchIndex < aegisRosterLedgerScaffoldPatches.length; patchIndex += 1) {
-        liveMechanicsArrayAppend(option.patches, aegisRosterLedgerScaffoldPatches[patchIndex]);
-      }
-    }
-  }
-
   // R246 status observations describe an application or refresh. The maintained
   // Engine preserves the larger existing clock for both Poison and Bleed, so
   // event duration is not a bound on current remaining state. Keep such rows
@@ -1116,7 +1098,7 @@ const aegisObservedLogIds = [];
     return true;
   }
 
-  if (aegisLedgerCarrierGroup && aegisRosterLedgerUnknownIds.length > 0) {
+  if (aegisRosterLedgerUnknownIds.length > 0) {
     // The exact event row anchors the current match, not every roster ledger.
     // Preserve this gap as unmodeled so scenario scores remain conditional and
     // can never qualify live submission or calibrated probabilities.
@@ -2613,6 +2595,21 @@ const tokenTransitionHypothesisGroups = [];
     const groupArray = hypothesisGroupArrays[groupArrayIndex];
     for (let groupIndex = 0; groupIndex < groupArray.length; groupIndex += 1) {
       hypothesisGroups[hypothesisGroups.length] = groupArray[groupIndex];
+    }
+  }
+
+  if (hypothesisGroups.length > 0 && aegisRosterLedgerScaffoldPatches.length > 0
+      && aegisRosterLedgerHypothesisGroups.length === 0) {
+    // Preserve strict whole-roster validation even when the only independent
+    // sensitivity axis is another observed mechanic (for example Poison). Put
+    // non-recipient Aegis ledger scaffolding on the first actual group, with
+    // identical patches in every option; do not create a duplicate no-op axis.
+    const scaffoldCarrier = hypothesisGroups[0];
+    for (let optionIndex = 0; optionIndex < scaffoldCarrier.options.length; optionIndex += 1) {
+      const option = scaffoldCarrier.options[optionIndex];
+      for (let patchIndex = 0; patchIndex < aegisRosterLedgerScaffoldPatches.length; patchIndex += 1) {
+        liveMechanicsArrayAppend(option.patches, aegisRosterLedgerScaffoldPatches[patchIndex]);
+      }
     }
   }
 
