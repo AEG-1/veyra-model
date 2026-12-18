@@ -3843,7 +3843,7 @@ for (const configure of [
 
   // Four observed Aegis recipients produce 81 duration combinations; the
   // independent two-policy allocation axis makes 162 complete worlds, which
-  // fit under the provider's 512-world bound. No extra roster-envelope axis is
+  // fit under the provider's 256-world bound. No extra roster-envelope axis is
   // needed because every living same-side recipient already has an event row.
   {
     const manyAegisRoster = [
@@ -3890,7 +3890,7 @@ for (const configure of [
     assert.deepEqual(builderCalls, [5],
       'four recipient lifecycle groups plus the shared two-option allocation-policy group reach the decision builder');
     assert.ok(expandedAegisSet,
-      'the complete 162-world Aegis lifecycle/allocation product fits under the 512-world ceiling');
+      'the complete 162-world Aegis lifecycle/allocation product fits under the 256-world ceiling');
     assert.equal(expandedAegisSet.coverage.hypothesisGroupCount, 5);
     assert.equal(expandedAegisSet.coverage.generatedScenarioCount, 162);
     assert.equal(expandedAegisSet.coverage.optionCoverageComplete, true);
@@ -3931,9 +3931,9 @@ for (const configure of [
         }
       }
     });
-    assert.deepEqual(overBudgetCalls, [{ groupCount: 8, maxScenarioCount: 512 }]);
+    assert.deepEqual(overBudgetCalls, [{ groupCount: 8, maxScenarioCount: 256 }]);
     assert.equal(overBudgetSet, null,
-      'the 6,480-world Aegis/status cross-product is withheld instead of truncating below the 512-world ceiling');
+      'the 6,480-world Aegis/status cross-product is withheld instead of truncating below the 256-world ceiling');
   }
 
   // Six unresolved Aegis recipients (three on each side) each have two
@@ -4002,7 +4002,7 @@ for (const configure of [
       decisionModule: LiveHypothesisDecision
     });
     assert.equal(fullSixRecipientSet, null,
-      'six recipient groups exceed the five-recipient session limit even though their full two-policy product is below the global 512-world ceiling; no prefix is scored');
+      'six recipient groups exceed the five-recipient session limit even though their full two-policy product is below the global 256-world ceiling; no prefix is scored');
     let builderCalls = 0;
     const sixRecipientSession = createLiveMechanicsHypothesisSession({
       decisionModule: {
@@ -4334,7 +4334,7 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(combined.coverage.hypothesisGroupCount, 5,
     'Aegis lifecycle/allocation, Bleed, Burn and Seal remain independent source-linked groups');
   assert.equal(combined.coverage.generatedScenarioCount, 240,
-    '3 Aegis lifecycle × 2 allocation × 2 Seal × 4 Bleed × 5 Burn alternatives are fully enumerated below the 512-world cap; active Poison remains known and unweighted');
+    '3 Aegis lifecycle × 2 allocation × 2 Seal × 4 Bleed × 5 Burn alternatives are fully enumerated below the 256-world cap; active Poison remains known and unweighted');
 
   assert.equal(combined.coverage.optionCoverageComplete, true);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
