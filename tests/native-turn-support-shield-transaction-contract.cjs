@@ -235,6 +235,53 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   }
 }
 
+
+// A failed non-identity descriptor read must report the already captured
+// recipient ID without re-entering the caller's ID descriptor trap.
+{
+  const actor = makeActor('r527-shield-diagnostic-snapshot-id');
+  const originalId = actor.id;
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  let idDescriptorReads = 0;
+  let shieldDescriptorReads = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'id') idDescriptorReads += 1;
+      if (field === 'shield') {
+        shieldDescriptorReads += 1;
+        if (shieldDescriptorReads === 1) {
+          nativeDefineProperty(target, 'id', {
+            ...nativeGetOwnPropertyDescriptor(target, 'id'),
+            value: 'r527-mutated-during-shield-reflection'
+          });
+          throw new Error('injected shield descriptor reflection failure');
+        }
+      }
+      return nativeGetOwnPropertyDescriptor(target, field);
+    }
+  });
+  assert.throws(() => effects.applyRadiantGuardShield(proxy, {
+    applierId: originalId, connectedHit: true
+  }), error => {
+    assert.equal(error.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+    assert.equal(error.field, 'shield');
+    assert.equal(error.reason, 'reflection_failure');
+    assert.equal(error.unitId, originalId,
+      'diagnostic identity comes from the captured source descriptor, not a later read');
+    return true;
+  });
+  assert.equal(idDescriptorReads, 1,
+    'reporting an unrelated descriptor failure must not invoke the recipient ID Proxy trap again');
+  assert.equal(shieldDescriptorReads, 1);
+  assert.equal(actor.id, 'r527-mutated-during-shield-reflection',
+    'the test callback demonstrates the backing ID was changed after the initial capture');
+  assert.equal(actor.shield, 0,
+    'failed snapshot reflection cannot grant an aggregate shield');
+  assert.equal(actor.radiantGuardShieldLayer, null,
+    'failed snapshot reflection cannot publish a shield source layer');
+}
+
 {
   const actor = makeActor('r527-shield-missing-recipient-id');
   delete actor.id;
