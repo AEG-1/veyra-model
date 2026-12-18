@@ -1518,7 +1518,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   const payload = battlePayload('Slash', 0);
   payload.me.tokens = 40;
   payload.teams.ally.players_by_num['1'].tokens = 40;
-      const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
@@ -1548,7 +1548,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   };
   const legal = provider(bridge.roster, bridge.actorId, context);
   assert.ok(legal.length > 0,
-    "an opponent own-undefined maximum must not suppress the controlled actor valid Slash candidate");
+    "an opponent own-undefined maximum must not suppress the controlled actor's valid Slash candidate");
   const disposition = legal._nativeDecisionMetadata.skillDispositionReport.find(row =>
     row.skillName === 'Slash');
   assert.ok(disposition);
