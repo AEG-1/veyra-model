@@ -21,7 +21,7 @@ function timedRow(turns, applierId = 'caster') {
 // Applier-owned timer identity is a primitive actor key, never an arbitrary
 // coercible object. Invalid grants reject before the destination is touched.
 {
-  const invalidIds = ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 2 ** 53, Symbol('caster')];
+  const invalidIds = ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 1n, Symbol('caster')];
   let coercionCalls = 0;
   const coercibleId = {
     toString() { coercionCalls += 1; return 'caster'; },
@@ -46,12 +46,19 @@ function timedRow(turns, applierId = 'caster') {
 // A numeric actor key remains compatible with the historical String-key
 // comparison, but malformed action identities are rejected without coercion.
 {
-  const target = fighter('timed-numeric-applier-key', 'enemy', [timedRow(2, 7)]);
-  assert.deepEqual(api.effects.advanceApplierAction([target], 7), []);
+  const target = fighter('timed-numeric-applier-key', 'enemy');
+  api.effects.applyTimedModifier(target, 'attack_core', 0.8, 2, 'numeric-applier', 7.5);
+  assert.equal(target.effects[0].applierId, 7.5);
+  assert.deepEqual(api.effects.advanceApplierAction([target], 7.5), []);
   assert.equal(target.effects[0].turns, 1);
 
+  const largeFiniteId = Number.MAX_SAFE_INTEGER + 2;
+  const largeTarget = fighter('timed-large-finite-applier-key', 'enemy', [timedRow(2, largeFiniteId)]);
+  assert.deepEqual(api.effects.advanceApplierAction([largeTarget], largeFiniteId), []);
+  assert.equal(largeTarget.effects[0].turns, 1);
+
   let coercionCalls = 0;
-  const invalidActorIds = ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 2 ** 53, Symbol('caster')];
+  const invalidActorIds = ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 1n, Symbol('caster')];
   const coercibleActorId = {
     toString() { coercionCalls += 1; return 'caster'; },
     valueOf() { coercionCalls += 1; return 'caster'; }
@@ -71,7 +78,7 @@ function timedRow(turns, applierId = 'caster') {
 
 // Malformed imported owner identities are rejected by both owner-end and
 // applier-action consumers; they cannot become immortal non-null owner rows.
-for (const invalidOwnerId of ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 2 ** 53]) {
+for (const invalidOwnerId of ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 1n]) {
   const ownerEndTarget = fighter('timed-invalid-owner-end', 'ally', [timedRow(2, invalidOwnerId)]);
   ownerEndTarget.burnTurns = 2;
   ownerEndTarget.burnDamagePenaltyActive = true;

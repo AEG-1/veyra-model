@@ -9835,13 +9835,13 @@ function advanceOwnerTurn(unit) {
 function isValidTimedModifierApplierId(value) {
   return (typeof value === 'string'
       && EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, value, []).length > 0)
-    || (typeof value === 'number' && EFFECTS_NUMBER_IS_SAFE_INTEGER(value));
+    || (typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value));
 }
 
 function assertTimedModifierApplierId(value) {
   if (isValidTimedModifierApplierId(value)) return value;
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
-    'Timed modifier applier ID must be a nonempty string or safe integer number'
+    'Timed modifier applier ID must be a nonempty string or finite number'
   );
   error.code = 'STRATEGY_TIMED_MODIFIER_APPLIER_ID_INVALID';
   error.field = 'applierId';
