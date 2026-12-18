@@ -904,4 +904,68 @@ function observeProviderSkills(skills) {
     'the public-value projection must not call the poisoned Array iterator');
 }
 
+// Source skill identity is not automatically public just because it was
+// attached to an effect/status log. The event projector must retain public
+// effect identity and structural refs while withholding private rider skills.
+{
+  const roster = makeRoster();
+  const passiveTaunt = {
+    kind: 'passive',
+    actorId: 'enemy-1',
+    targetId: 'ally-1',
+    skill: { name: 'PRIVATE_TAUNT_SKILL' },
+    skillName: 'PRIVATE_TAUNT_SKILL',
+    effect: 'Taunt'
+  };
+  const statusPoison = {
+    kind: 'status',
+    actorId: 'enemy-1',
+    targetId: 'ally-1',
+    skill: { name: 'PRIVATE_POISON_SKILL' },
+    skillName: 'PRIVATE_POISON_SKILL',
+    effect: 'Poison'
+  };
+  const attack = {
+    kind: 'attack',
+    actorId: 'ally-1',
+    targetId: 'enemy-1',
+    skill: { name: 'Slash' },
+    effect: 'Taunt'
+  };
+  const heal = {
+    type: 'heal',
+    actorId: 'ally-1',
+    targetId: 'ally-1',
+    skillName: 'Mend'
+  };
+  const observation = projectVeyraDecisionObservation({
+    roster,
+    actorId: 'ally-1',
+    publicHistory: [passiveTaunt, statusPoison, attack, heal],
+    turnObservation: { events: [passiveTaunt, statusPoison, attack, heal] }
+  });
+
+  for (const [collectionName, events] of [
+    ['publicHistory', observation.publicHistory],
+    ['turn.events', observation.turn.events]
+  ]) {
+    const [taunt, poison, slash, mend] = events;
+    assert.equal(taunt.effectName, 'Taunt');
+    assert.ok(taunt.actorRef && taunt.targetRef,
+      collectionName + ' preserves public structural refs for Taunt');
+    assert.equal(Object.hasOwn(taunt, 'skillName'), false,
+      collectionName + ' must not turn a private passive-rider skill into a public field');
+    assert.equal(JSON.stringify(taunt).includes('PRIVATE_TAUNT_SKILL'), false);
+    assert.equal(poison.effectName, 'Poison');
+    assert.equal(Object.hasOwn(poison, 'skillName'), false,
+      collectionName + ' must not expose the skill associated with a status effect');
+    assert.equal(JSON.stringify(poison).includes('PRIVATE_POISON_SKILL'), false);
+
+    assert.equal(slash.skillName, 'Slash',
+      collectionName + ' retains the skill label for an explicit attack event');
+    assert.equal(mend.skillName, 'Mend',
+      collectionName + ' retains a directly source-backed skillName on an explicit heal event');
+  }
+}
+
 console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');
