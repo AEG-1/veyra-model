@@ -313,8 +313,14 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   }
   const evidence = ownEnumerableDataValue(readiness, 'evidence', 'readiness.evidence');
   if (!ARRAY_IS_ARRAY(evidence)) tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
-  const lengthDescriptor = ownEnumerableDataValue(evidence, 'length', 'readiness.evidence.length');
-  if (lengthDescriptor !== undefined && (!NUMBER_IS_SAFE_INTEGER(lengthDescriptor) || lengthDescriptor !== 2)) {
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(evidence, 'length');
+  } catch (_reflectionError) {
+    tokenReadinessFailure('readiness.evidence.length', 'descriptor_reflection_failed');
+  }
+  if (!lengthDescriptor || !hasOwn(lengthDescriptor, 'value')
+      || !NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value !== 2) {
     tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
   }
   if (evidence.length !== 2
