@@ -3243,6 +3243,173 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
 
 }
 
+// Token settlement is a typed, unweighted Engine assumption carried by the
+// exact same private scenario capability as Aegis. Different assumption groups
+// compose in a world; they cannot be copied or forged by caller-owned objects.
+{
+  const tokenPolicies = [
+    {
+      id: 'canonical-before-no-gain',
+      policy: {
+        costMode: 'canonical',
+        costPhase: 'before_action',
+        gainMode: 'none',
+        gainOnlyIfActorAlive: true
+      }
+    },
+    {
+      id: 'refund-after-action',
+      policy: {
+        costMode: 'canonical',
+        costPhase: 'before_action',
+        gainMode: 'refund_cost',
+        gainOnlyIfActorAlive: false
+      }
+    }
+  ];
+  const combinedSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: [
+      {
+        id: 'aegis-allocation',
+        rationale: 'Compare bounded Aegis overflow allocation alternatives.',
+        evidenceRefs: ['live-response:7001:log:41'],
+        options: [
+          {
+            id: 'cap',
+            assumption: 'Cap each participant damage share.',
+            evidenceClass: 'simulator_assumption',
+            patches: [],
+            engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+          },
+          {
+            id: 'redistribute',
+            assumption: 'Redistribute excess damage to the other participant.',
+            evidenceClass: 'simulator_assumption',
+            patches: [],
+            engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+          }
+        ]
+      },
+      {
+        id: 'native-token-settlement',
+        rationale: 'Compare unweighted token debit/refund alternatives while preserving the observed ledger.',
+        evidenceRefs: ['live-response:7001:log:41:actor:actor:token-ledger'],
+        options: tokenPolicies.map(row => ({
+          id: row.id,
+          assumption: 'Simulator-only Native token settlement alternative.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { tokenTransitionPolicy: row.policy }
+        }))
+      }
+    ]
+  });
+  assert.equal(combinedSet.coverage.hypothesisGroupCount, 2);
+  assert.equal(combinedSet.coverage.generatedScenarioCount, 4);
+  assert.equal(combinedSet.coverage.probabilitiesAssigned, false);
+  assert.equal(combinedSet.scenarios.every(scenario => scenario.initialState
+    .find(unit => unit.id === 'recipient').hp === 70), true,
+  'typed token/Aegis assumptions must not modify the observed baseline roster');
+
+  const received = [];
+  let issuedScenario = null;
+  LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: combinedSet,
+    actorId: 'actor',
+    legalActions: policyCandidates,
+    scoreScenario({ scenario, legalActions: candidates }) {
+      if (issuedScenario === null) issuedScenario = scenario;
+      received.push({
+        aegis: LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario),
+        token: LiveHypothesis.resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario)
+      });
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  assert.equal(received.length, 4);
+  assert.deepEqual(new Set(received.map(row => row.aegis)), new Set([
+    'cap_at_each_participant_hp',
+    'redistribute_overflow_to_other_participant'
+  ]));
+  assert.deepEqual(received.map(row => row.token).map(policy => [
+    policy.costMode, policy.costPhase, policy.gainMode, policy.gainOnlyIfActorAlive
+  ].join('|')).sort(), [
+    'canonical|before_action|none|true',
+    'canonical|before_action|refund_cost|false',
+    'canonical|before_action|none|true',
+    'canonical|before_action|refund_cost|false'
+  ].sort(), 'each paired Aegis world carries exactly its own token settlement policy');
+  assert.throws(() => LiveHypothesis.resolveTrustedHypothesisScenarioTokenTransitionPolicy({
+    ...issuedScenario
+  }), /exact scenario issued by the maintained live hypothesis scorer/,
+  'copying a scorer-issued scenario does not copy the private token policy capability');
+
+  const malformedPolicies = [
+    {
+      evidenceClass: 'cross_source_inference',
+      engineAssumptions: { tokenTransitionPolicy: tokenPolicies[0].policy }
+    },
+    {
+      evidenceClass: 'simulator_assumption',
+      engineAssumptions: { tokenTransitionPolicy: { ...tokenPolicies[0].policy, probability: 0.5 } }
+    },
+    {
+      evidenceClass: 'simulator_assumption',
+      engineAssumptions: { tokenTransitionPolicy: { ...tokenPolicies[0].policy, costMode: 'always_free' } }
+    },
+    {
+      evidenceClass: 'simulator_assumption',
+      engineAssumptions: { tokenTransitionPolicy: { ...tokenPolicies[0].policy, gainOnlyIfActorAlive: 1 } }
+    }
+  ];
+  for (const malformed of malformedPolicies) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState,
+      sourceCursor,
+      hypothesisGroups: [{
+        id: 'malformed-token-settlement',
+        rationale: 'Malformed or source-promoted Engine assumptions must fail closed.',
+        evidenceRefs: ['live-response:7001:log:41'],
+        options: [malformed]
+      }]
+    }), /Engine assumptions/,
+    'malformed or non-simulator token assumptions must be rejected before scenario creation');
+  }
+
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: [
+      {
+        id: 'duplicate-token-policy-a',
+        rationale: 'First transition alternative.',
+        evidenceRefs: ['live-response:7001:log:41'],
+        options: [{ id: 'a', assumption: 'a', evidenceClass: 'simulator_assumption',
+          patches: [], engineAssumptions: { tokenTransitionPolicy: tokenPolicies[0].policy } }]
+      },
+      {
+        id: 'duplicate-token-policy-b',
+        rationale: 'Second transition alternative must not silently override the first.',
+        evidenceRefs: ['live-response:7001:log:41'],
+        options: [{ id: 'b', assumption: 'b', evidenceClass: 'simulator_assumption',
+          patches: [], engineAssumptions: { tokenTransitionPolicy: tokenPolicies[1].policy } }]
+      }
+    ]
+  }), /token transition Engine assumption is duplicated/,
+  'two token settlement policies cannot silently overwrite one another inside a single world');
+}
+
 // Transport execution identity is deliberately narrower than the
 // semantic candidate contract. Root and per-world actions may reuse a request
 // tuple only when their actual mechanics contract is identical.
