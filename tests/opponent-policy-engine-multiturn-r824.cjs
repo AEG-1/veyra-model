@@ -2928,9 +2928,9 @@ const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
   const tokenBalance = readOwnTokenInteger('tokens');
   const tokenMaximum = readOwnTokenInteger('tokensMax');
   let tokenLedgerState = 'known';
-  if (tokenBalance.state !== 'known') tokenLedgerState = 'tokens_' + tokenBalance.state;
-  else if (tokenMaximum.state !== 'known') tokenLedgerState = 'tokensMax_' + tokenMaximum.state;
-  else if (tokenBalance.value > tokenMaximum.value) tokenLedgerState = 'tokens_exceed_maximum';
+  if (tokenBalance.state !== 'known') tokenLedgerState = 'token_balance_' + tokenBalance.state;
+  else if (tokenMaximum.state !== 'known') tokenLedgerState = 'token_maximum_' + tokenMaximum.state;
+  else if (tokenBalance.value > tokenMaximum.value) tokenLedgerState = 'token_balance_exceeds_maximum';
   const tokenLedgerKnown = tokenLedgerState === 'known';
   const actorTokens = tokenLedgerKnown ? tokenBalance.value : null;
   const actorTokensMax = tokenLedgerKnown ? tokenMaximum.value : null;
@@ -2949,7 +2949,7 @@ const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
       let reason = 'The bounded R389 fixture exposes only the declared Archer fallback and readiness-gated ultimate.';
       if (skillName === 'Deadeye Release' || skillName === 'Piercing Starshot') {
         if (!tokenLedgerKnown) {
-          reasonCode = 'r389_fixture_native_tokens_' + tokenLedgerState;
+          reasonCode = 'r389_fixture_' + tokenLedgerState;
           reason = 'The Native token balance/max pair is not a consistent own-data ledger; charged response candidates are withheld.';
         } else if (actorTokens < skillRules.getSkill(skillName).cost) {
           reasonCode = 'r389_fixture_native_tokens_insufficient';
@@ -3105,7 +3105,7 @@ const r389AbsentTokenResult = r389ProviderResultForTokenState(actor => {
 }, 'absent');
 assert.deepEqual(r389ProviderSkills(r389AbsentTokenResult), ['Slash']);
 assert.equal(r389AbsentTokenResult.coverage.excludedSkills.find(row =>
-  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_tokens_absent',
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_token_balance_absent',
 'absent tokens remain distinct from an observed zero');
 const r389NullTokenResult = r389ProviderResultForTokenState(actor => {
   actor.tokens = null;
@@ -3113,7 +3113,7 @@ const r389NullTokenResult = r389ProviderResultForTokenState(actor => {
 }, 'null');
 assert.deepEqual(r389ProviderSkills(r389NullTokenResult), ['Slash']);
 assert.equal(r389NullTokenResult.coverage.excludedSkills.find(row =>
-  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_tokens_null',
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_token_balance_null',
 'explicit null tokens remain distinct from absent and zero');
 const r389MalformedTokenResult = r389ProviderResultForTokenState(actor => {
   actor.tokens = '40';
@@ -3121,7 +3121,7 @@ const r389MalformedTokenResult = r389ProviderResultForTokenState(actor => {
 }, 'malformed');
 assert.deepEqual(r389ProviderSkills(r389MalformedTokenResult), ['Slash']);
 assert.equal(r389MalformedTokenResult.coverage.excludedSkills.find(row =>
-  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_tokens_malformed',
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_token_balance_malformed',
 'string-valued token state remains malformed rather than being coerced');
 const r389InconsistentTokenResult = r389ProviderResultForTokenState(actor => {
   actor.tokens = 41;
@@ -3129,7 +3129,7 @@ const r389InconsistentTokenResult = r389ProviderResultForTokenState(actor => {
 }, 'inconsistent');
 assert.deepEqual(r389ProviderSkills(r389InconsistentTokenResult), ['Slash']);
 assert.equal(r389InconsistentTokenResult.coverage.excludedSkills.find(row =>
-  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_tokens_exceed_maximum',
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_token_balance_exceeds_maximum',
 'a token balance above its maximum is withheld as an inconsistent ledger');
 
 
