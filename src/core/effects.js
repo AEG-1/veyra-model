@@ -6181,13 +6181,111 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
     rootDescriptors.shield, allocation.aggregate,
     EFFECTS_MATH_MAX(0, allocation.aggregate - blocked), 'shield', snapshot.unitId);
 
-  // Validate every required descriptor before the first mutation. A malformed
-  // or non-writable source cannot partially consume a layer or aggregate.
-  for (let index = 0; index < writes.length; index += 1) {
-    const write = writes[index];
-    EFFECTS_OBJECT_DEFINE_PROPERTY(write.owner, write.key,
-      { ...write.descriptor, value: write.nextValue });
+  // A Proxy may acknowledge a write without storing it, or throw after an
+  // earlier destination has already changed. Commit the captured descriptors
+  // as one verified transaction: check every applied postcondition, then
+  // restore all attempted destinations in reverse order if any check fails.
+  let attemptedWrites = 0;
+  let commitFailure = null;
+  const expectedDescriptor = (descriptor, value) => ({
+    value,
+    writable: descriptor.writable,
+    enumerable: descriptor.enumerable,
+    configurable: descriptor.configurable
+  });
+  const descriptorMatches = (actual, expected) => Boolean(actual && expected
+    && effectsHasOwnProperty(actual, 'value')
+    && effectsHasOwnProperty(expected, 'value')
+    && EFFECTS_OBJECT_IS(actual.value, expected.value)
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable);
+  const readDescriptorMatches = (write, expected) => {
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(write.owner, write.key);
+    } catch (_reflectionError) {
+      return false;
+    }
+    return descriptorMatches(actual, expected);
+  };
+
+  try {
+    for (let index = 0; index < writes.length; index += 1) {
+      const write = writes[index];
+      const nextDescriptor = expectedDescriptor(write.descriptor, write.nextValue);
+      // Count the operation before invoking the Proxy-capable writer: a trap
+      // may mutate and then throw, so the failing destination also rolls back.
+      attemptedWrites = index + 1;
+      EFFECTS_OBJECT_DEFINE_PROPERTY(write.owner, write.key, nextDescriptor);
+
+      // Verify the complete committed prefix after each operation. This catches
+      // a later destination trap mutating an earlier layer behind our back.
+      for (let committed = 0; committed <= index; committed += 1) {
+        const prior = writes[committed];
+        if (!readDescriptorMatches(prior,
+          expectedDescriptor(prior.descriptor, prior.nextValue))) {
+          const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+            'Shield damage commit did not retain its expected own data descriptors');
+          error.reason = 'postcondition_mismatch';
+          error.field = prior.key;
+          throw error;
+        }
+      }
+    }
+
+    // One final complete sweep protects the transaction boundary even when a
+    // later Proxy trap changed an earlier destination after its local check.
+    for (let index = 0; index < writes.length; index += 1) {
+      const write = writes[index];
+      if (!readDescriptorMatches(write,
+        expectedDescriptor(write.descriptor, write.nextValue))) {
+        const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+          'Shield damage commit failed its final descriptor verification');
+        error.reason = 'final_postcondition_mismatch';
+        error.field = write.key;
+        throw error;
+      }
+    }
+  } catch (error) {
+    commitFailure = error;
   }
+
+  if (commitFailure) {
+    // Restoration errors are not conclusive by themselves: a Proxy can throw
+    // while rejecting an unnecessary restore of a destination that never
+    // changed. The final descriptor sweep determines whether rollback is
+    // actually proven.
+    for (let index = attemptedWrites - 1; index >= 0; index -= 1) {
+      const write = writes[index];
+      try {
+        EFFECTS_OBJECT_DEFINE_PROPERTY(write.owner, write.key, write.descriptor);
+      } catch (_restoreError) {
+        // Continue restoring other destinations; verification below decides.
+      }
+    }
+
+    let rollbackVerified = true;
+    for (let index = 0; index < writes.length; index += 1) {
+      const write = writes[index];
+      if (!readDescriptorMatches(write, write.descriptor)) rollbackVerified = false;
+    }
+
+    const failure = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      rollbackVerified
+        ? 'Shield damage commit failed; all captured descriptors were restored'
+        : 'Shield damage commit failed and rollback could not be verified');
+    failure.code = rollbackVerified
+      ? 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+      : 'STRATEGY_SHIELD_DAMAGE_COMMIT_ROLLBACK_FAILED';
+    failure.unitId = snapshot.unitId;
+    failure.field = commitFailure.field || null;
+    failure.reason = commitFailure.reason || 'write_failed';
+    failure.rollbackVerified = rollbackVerified;
+    failure.cause = commitFailure;
+    throw failure;
+  }
+
   return { blocked, source: activeSource || 'none' };
 }
 
