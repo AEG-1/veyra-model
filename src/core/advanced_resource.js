@@ -473,12 +473,13 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       }
     }
   } catch (cause) {
-    const commitFailure = resourceCauseCode(cause) === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+    const causeCode = resourceCauseCode(cause);
+    const commitFailure = causeCode === 'RESOURCE_TRANSITION_COMMIT_FAILED'
       ? cause
       : resourceCommitError(
         'Advanced resource alias commit failed',
         'RESOURCE_TRANSITION_COMMIT_FAILED',
-        { field: activeField, cause, causeCode: resourceCauseCode(cause) }
+        { field: activeField, cause, causeCode }
       );
 
     // Restore every captured alias in reverse order, including an operation
