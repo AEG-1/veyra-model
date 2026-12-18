@@ -61,6 +61,17 @@ function preflightOwnerShieldLedger(actor) {
     const actorId = typeof error?.unitId === 'string' ? error.unitId : null;
     const actorLabel = actorId || 'unit';
     const field = error && error.field;
+    // The canonical shield projection also reads the Revive duration. Preserve
+    // Native's established counter diagnostic (and its no-identity/no-value
+    // privacy contract) when that descriptor is the first failing observation.
+    if (field === 'reviveShieldTurns') {
+      const reason = error.reason === 'own_accessor' ? 'accessor'
+        : error.reason === 'inherited_property' ? 'missing_own_data'
+          : error.reason || 'invalid_value';
+      fail('NATIVE_TURN_STATUS_STATE_INVALID',
+        'Native turn status counter must be an own nonnegative integer data property',
+        { field, reason });
+    }
     const shieldLayerFields = [
       'oathShieldLayer',
       'manaShieldLayer',
