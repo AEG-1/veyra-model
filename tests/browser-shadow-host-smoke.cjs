@@ -1987,28 +1987,21 @@ async function main() {
     assert.equal(unresolvedMultiWorldJson.includes(secret),false,
       'withheld multi-world diagnostics omit raw world and missing-cell identities');
   }
-  assert.equal(unresolvedOutcomeDiagnostics.selectedAction.status,'withheld_unresolved_outcome',
-    'the host distinguishes safe policy abstention from a generic missing selection');
+  assert.equal(unresolvedOutcomeDiagnostics.sourceWatermark.status,'unresolved',
+    'this synchronous callback has no same-origin state GET watermark');
+  assert.equal(unresolvedOutcomeDiagnostics.selectedAction.status,'withheld_unbound_source',
+    'source binding takes precedence over any action-outcome abstention detail');
   assert.deepEqual({...unresolvedOutcomeDiagnostics.selectedAction},{
-    status:'withheld_unresolved_outcome',
+    status:'withheld_unbound_source',
     actionType:'not_observed',
     candidateHandle:null,
     selectionBasis:'not_observed',
-    targetCount:0
+    targetCount:null
   });
   assert.equal(unresolvedOutcomeDiagnostics.hypothesisAnalysis.recommendation.status,
-    'withheld_unresolved_action_outcomes');
-  assert.deepEqual({...unresolvedOutcomeDiagnostics.hypothesisAnalysis.rankedCandidates[0]},{
-    candidateHandle:'candidate:0',
-    status:'outcome_unresolved',
-    scoreRange:null,
-    rankRange:null
-  },'unresolved candidates remain visible without scores, ranks, or raw outcome evidence');
-  assert.deepEqual({...unresolvedOutcomeDiagnostics.hypothesisAnalysis.rankedCandidates[1]},{
-    candidateHandle:'candidate:1',
-    scoreRange:{min:-0.5,max:0.1},
-    rankRange:{best:2,worst:3}
-  },'the browser retains an independently scoreable sibling candidate');
+    'withheld_unbound_source');
+  assert.deepEqual(unresolvedOutcomeDiagnostics.hypothesisAnalysis.rankedCandidates,[],
+    'unbound source responses expose no candidate rows, even unresolved ones');
   assert.equal(unresolvedOutcomeDiagnostics.requestOutcome.requestSent,false);
   const coverageDiagnosticJson=JSON.stringify(coverageDiagnosticHost.getStatus())
     + JSON.stringify(coverageDiagnosticCallbacks);
