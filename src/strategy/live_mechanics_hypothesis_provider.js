@@ -7,12 +7,21 @@ function liveRef(matchId, logId) {
 }
 
 
-const PROJECTED_SOURCE_FIELD_STATES = new Set([
+// This module can be imported after the page replaces Array's iterator.
+// Keep the finite allowlist as a frozen indexed table; do not pass an array to
+// Set (which consumes its iterator) or dispatch Array#includes from the page.
+const PROJECTED_SOURCE_FIELD_STATES = Object.freeze([
   'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
   'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
   'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
   'empty_object', 'nonempty_object', 'malformed_type', 'accessor', 'inherited'
 ]);
+function isProjectedSourceFieldState(value) {
+  for (let index = 0; index < PROJECTED_SOURCE_FIELD_STATES.length; index += 1) {
+    if (PROJECTED_SOURCE_FIELD_STATES[index] === value) return true;
+  }
+  return false;
+}
 
 function inspectProjectedOwnField(unit, field) {
   try {
@@ -33,7 +42,7 @@ function inspectProjectedOwnField(unit, field) {
     if (!stateDescriptor
         || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
         || typeof stateDescriptor.value !== 'string'
-        || !PROJECTED_SOURCE_FIELD_STATES.has(stateDescriptor.value)) {
+        || !isProjectedSourceFieldState(stateDescriptor.value)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
     const sourceState = stateDescriptor.value;
