@@ -3060,11 +3060,15 @@ function makeHistoricalEventObservation(observation, eventKind, participantRole,
   }
   const actorIdentity = {
     ref: responseEvent.actorRef,
-    knownness: responseEvent.actorIdentityKnownness
+    // Preserve the belief provider's established normalized knownness taxonomy
+    // for downstream consumers; expose the finer R246 source label separately.
+    knownness: actorIdentityCheck.knownness,
+    sourceKnownness: responseEvent.actorIdentityKnownness
   };
   const targetIdentity = {
     ref: responseEvent.targetRef,
-    knownness: responseEvent.targetIdentityKnownness
+    knownness: targetIdentityCheck.knownness,
+    sourceKnownness: responseEvent.targetIdentityKnownness
   };
   const actorRef = actorIdentity.ref;
   const loggedTargetRef = targetIdentity.ref;
@@ -3100,9 +3104,11 @@ function makeHistoricalEventObservation(observation, eventKind, participantRole,
     },
     actorRef,
     actorIdentityKnownness: actorIdentity.knownness,
+    actorSourceIdentityKnownness: actorIdentity.sourceKnownness,
     actorSourcePath: 'new_logs[id=' + logIdRead.value + '].details.actor.key',
     loggedTargetRef,
     loggedTargetIdentityKnownness: targetIdentity.knownness,
+    loggedTargetSourceIdentityKnownness: targetIdentity.sourceKnownness,
     loggedTargetSourcePath: 'new_logs[id=' + logIdRead.value + '].details.target.key',
     skillName: skillName.value,
     skillNameSourcePath: 'new_logs[id=' + logIdRead.value + '].details.skill.name',
