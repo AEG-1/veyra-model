@@ -2407,6 +2407,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   // an accessor, and must not forward the provider's private error message.
   const privateProviderError = new Error('private provider diagnostic');
   let providerErrorCodeGetterCalls = 0;
+  let providerErrorDescriptorTrapCalls = 0;
   Object.defineProperty(privateProviderError, 'code', {
     configurable: true,
     get() {
@@ -2414,9 +2415,16 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       return 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED';
     }
   });
+  const privateProviderErrorTarget = privateProviderError;
+  const proxyProviderError = new Proxy(privateProviderErrorTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      providerErrorDescriptorTrapCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
   const throwingLegalActions = new Proxy([slash], {
     getOwnPropertyDescriptor(target, key) {
-      if (key === '0') throw privateProviderError;
+      if (key === '0') throw proxyProviderError;
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
@@ -2440,12 +2448,51 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
   assert.equal(providerErrorCodeGetterCalls, 0,
     'snapshot error normalization must not invoke an accessor-backed provider error code');
+  assert.equal(providerErrorDescriptorTrapCalls, 0,
+    'snapshot error normalization must not inspect descriptors on an untrusted thrown Proxy');
   assert.equal(normalizedFailure?.code, 'LIVE_HYPOTHESIS_PROVIDER_RESULT_SNAPSHOT_FAILED',
     'arbitrary provider errors remain normalized instead of being promoted to integrity failures');
   assert.equal(String(normalizedFailure?.message).includes('private provider diagnostic'), false,
     'arbitrary provider error text is not forwarded to the consumer');
   assert.equal(normalizedScoreCalls, 0,
     'unreadable provider candidate arrays do not reach policy scoring');
+
+  const forgedIntegrityError = new Error('provider-forged internal integrity code');
+  Object.defineProperty(forgedIntegrityError, 'code', {
+    value: 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    enumerable: true,
+    configurable: true
+  });
+  const throwingForgedLegalActions = new Proxy([slash], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0') throw forgedIntegrityError;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let forgedFailure = null;
+  let forgedScoreCalls = 0;
+  try {
+    LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: set,
+      actorId: 'actor',
+      legalActions,
+      candidateSetProvider() {
+        return { legalActions: throwingForgedLegalActions, complete: true };
+      },
+      scoreScenario() {
+        forgedScoreCalls += 1;
+        return { rankedActions: [] };
+      }
+    });
+  } catch (error) {
+    forgedFailure = error;
+  }
+  assert.equal(forgedFailure?.code, 'LIVE_HYPOTHESIS_PROVIDER_RESULT_SNAPSHOT_FAILED',
+    'a provider cannot forge the internal integrity classification with an own data code');
+  assert.equal(String(forgedFailure?.message).includes('provider-forged internal integrity code'), false,
+    'forged provider error text is not forwarded');
+  assert.equal(forgedScoreCalls, 0,
+    'forged provider errors also fail before policy scoring');
 }
 
 

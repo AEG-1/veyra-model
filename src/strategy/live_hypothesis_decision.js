@@ -79,6 +79,8 @@ const LIVE_PROVIDER_WEAK_MAP_SET = WeakMap.prototype.set;
 const LIVE_PROVIDER_WEAK_SET = WeakSet;
 const LIVE_PROVIDER_WEAK_SET_HAS = WeakSet.prototype.has;
 const LIVE_PROVIDER_WEAK_SET_ADD = WeakSet.prototype.add;
+// Only errors created by this module may carry the internal intrinsic-mutation classification.
+const LIVE_PROVIDER_INTERNAL_INTRINSIC_FAILURES = new LIVE_PROVIDER_WEAK_SET();
 const LIVE_PROVIDER_STRING_TRIM = String.prototype.trim;
 const LIVE_PROVIDER_STRING_STARTS_WITH = String.prototype.startsWith;
 
@@ -249,6 +251,7 @@ function failLiveProviderIntrinsicMutation(label) {
   const error = new LIVE_PROVIDER_TYPE_ERROR(
     'a current-viewer candidate provider changed same-realm intrinsics during ' + label);
   error.code = 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED';
+  liveProviderWeakSetAdd(LIVE_PROVIDER_INTERNAL_INTRINSIC_FAILURES, error);
   throw error;
 }
 
@@ -2617,7 +2620,8 @@ function scoreLiveCandidatesAcrossHypotheses({
         // security-boundary violation, not an ordinary untrusted snapshot
         // shape error. Preserve the explicit fail-closed code for callers and
         // regression contracts; normalize all other snapshot failures.
-        if (liveProviderOwnErrorCode(cause) === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
+        if (liveProviderWeakSetHas(LIVE_PROVIDER_INTERNAL_INTRINSIC_FAILURES, cause)
+            && liveProviderOwnErrorCode(cause) === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
           failLiveProviderIntrinsicMutation('candidate provider result snapshot');
         }
         const error = new LIVE_PROVIDER_TYPE_ERROR(
