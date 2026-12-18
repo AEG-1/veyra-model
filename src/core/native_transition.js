@@ -954,7 +954,14 @@ const NATIVE_TOKEN_TRANSITION_FIELDS = Object.freeze([
   'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
 ]);
 
-function validateTokenTransition(actor, transition, skillName) {
+function validateTokenTransition(
+  actor,
+  transition,
+  skillName,
+  suppliedSkillCost,
+  allowCustomResolver = false,
+  suppliedSkillCostDeclared = false
+) {
   if (!transition || typeof transition !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(transition)) {
     const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
     error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
@@ -974,6 +981,64 @@ function validateTokenTransition(actor, transition, skillName) {
       throw new TypeError(`tokenTransition.${key} must be a nonnegative safe integer`);
     }
   }
+
+  // NativeTransition is an independent transaction boundary. For maintained
+  // catalog skills, resolve the canonical cost from skill_book.json and require
+  // both advertised action cost and settlement ledger to agree. A deliberately
+  // custom skill may supply its own explicit cost only when a named resolver
+  // was registered by the caller; unknown unregistered skills cannot self-price.
+  const canonicalSkill = getSkill(skillName);
+  const canonicalCost = canonicalSkill && canonicalSkill.cost;
+  if (NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(canonicalCost) && canonicalCost >= 0) {
+    // The canonical transition ledger is authoritative even when a direct
+    // Native caller omits the redundant skill.cost metadata. If metadata is
+    // supplied, it must agree; the ledger must always match the skill book.
+    if (suppliedSkillCost !== undefined
+        && (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
+          || suppliedSkillCost !== canonicalCost)) {
+      const error = new Error(`action ${skillName} skill cost conflicts with the canonical skill book`);
+      error.code = 'STRATEGY_SKILL_COST_RULE_MISMATCH';
+      error.expectedCost = canonicalCost;
+      error.actualCost = suppliedSkillCost;
+      throw error;
+    }
+    if (transition.cost !== canonicalCost) {
+      const error = new Error(`action ${skillName} tokenTransition cost conflicts with the canonical skill book`);
+      error.code = 'STRATEGY_SKILL_COST_MISMATCH';
+      error.expectedCost = canonicalCost;
+      error.actualCost = transition.cost;
+      throw error;
+    }
+  } else if (allowCustomResolver) {
+    // A registered custom resolver owns its mechanic, not its price. Require
+    // an explicit own action cost and bind it to the independent settlement
+    // ledger before the resolver can run.
+    if (suppliedSkillCostDeclared !== true
+        || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
+        || suppliedSkillCost < 0) {
+      const error = new Error(
+        `custom action ${skillName} requires an own nonnegative safe-integer skill.cost`
+      );
+      error.code = 'STRATEGY_CUSTOM_SKILL_COST_INVALID';
+      error.expectedCostShape = 'own_nonnegative_safe_integer';
+      error.actualCost = suppliedSkillCost;
+      error.suppliedSkillCostDeclared = suppliedSkillCostDeclared === true;
+      throw error;
+    }
+    if (transition.cost !== suppliedSkillCost) {
+      const error = new Error(
+        `custom action ${skillName} skill cost conflicts with its tokenTransition ledger`
+      );
+      error.code = 'STRATEGY_CUSTOM_SKILL_COST_MISMATCH';
+      error.expectedCost = suppliedSkillCost;
+      error.actualCost = transition.cost;
+      throw error;
+    }
+  } else {
+    const error = new Error(`action ${skillName} has no canonical token cost or registered custom resolver`);
+    error.code = 'STRATEGY_SKILL_COST_RULE_MISSING';
+    throw error;
+  }
   if (transition.max <= 0) throw new RangeError('tokenTransition.max must be greater than zero');
   if (transition.costPhase !== 'before_action' && transition.costPhase !== 'after_action') {
     throw new TypeError('tokenTransition.costPhase must be before_action or after_action');
@@ -987,10 +1052,29 @@ function validateTokenTransition(actor, transition, skillName) {
   if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
     throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
   }
-  if (actor.tokensMax != null && actor.tokensMax !== transition.max) {
-    const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
-    error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
-    throw error;
+  const actorTokensMaxDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
+  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value === undefined) {
+    // Null is the established optional/unmaterialized sentinel. An own
+    // undefined value is different: it is malformed data, not that sentinel
+    // and not the same thing as an absent property.
+    throw tokenLedgerError(
+      'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'undefined_own_data'
+    );
+  }
+  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value !== null) {
+    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actorTokensMaxDescriptor.value)
+        || actorTokensMaxDescriptor.value < 0) {
+      throw tokenLedgerError(
+        'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'not_nonnegative_safe_integer'
+      );
+    }
+    if (actorTokensMaxDescriptor.value !== transition.max) {
+      const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
+      error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
+      error.expected = transition.max;
+      error.actual = actorTokensMaxDescriptor.value;
+      throw error;
+    }
   }
   if (transition.cost > actor.tokens) {
     const error = new Error(`action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`);
@@ -2546,7 +2630,14 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       error.code = 'STRATEGY_RESOURCE_TRANSITION_UNDECLARED';
       throw error;
     }
-    const token = validateTokenTransition(actor, action.tokenTransition, action.skill.name);
+    const token = validateTokenTransition(
+      actor,
+      action.tokenTransition,
+      action.skill.name,
+      action.skill.cost,
+      action.skill.kind !== 'atk' && Boolean(resolverTable[action.skill.name] || resolverTable[action.skill.kind]),
+      nativeSnapshotHasOwn(action.skill, 'cost')
+    );
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
