@@ -259,7 +259,8 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  });
  const hpBefore=target.hp;
  assert.throws(()=>api.effects.addRain(owner,target,25),error=>
-  error?.code==='STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED');
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='participant_prototype_invalid');
  assert.equal(inheritedGetterCalls,0);
  assert.equal(target.hp,hpBefore,
   'an inherited queue destination must be rejected before target HP mutation');
