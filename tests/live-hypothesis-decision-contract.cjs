@@ -240,6 +240,7 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
 
   const sourceTupleAlreadyPresent = structuredClone(tauntBaseline);
   sourceTupleAlreadyPresent[2].tauntTurnsRemaining = 0;
+  sourceTupleAlreadyPresent[2].sourceFieldStates.tauntTurnsRemaining = 'number_zero';
   assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     matchId: 7001, turnNo: 4, actorId: 'actor',
     baselineState: sourceTupleAlreadyPresent, sourceCursor, hypothesisGroups: tauntGroups
