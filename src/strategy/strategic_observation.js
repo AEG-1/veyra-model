@@ -966,7 +966,16 @@ function projectPublicEvent(event, refs) {
   if (!isRecord(event)) return null;
   const projected = {};
   const eventKind = actorObservationOwnDataValue(event, 'kind');
-  const effectOnlyEvent = eventKind === 'passive' || eventKind === 'status';
+  // Skill-derived attribution requires an explicitly recognized action row.
+  // Missing, accessor-backed, malformed and unknown kinds fail closed; an
+  // own public skillName scalar remains a separate allowlisted field.
+  const skillDerivedLabelAllowed = eventKind === 'attack'
+    || eventKind === 'support'
+    || eventKind === 'npc_support'
+    || eventKind === 'heal'
+    || eventKind === 'revive'
+    || eventKind === 'splash'
+    || eventKind === 'npc_skill_damage';
   for (const field of PUBLIC_EVENT_FIELDS) {
     const value = safeScalar(actorObservationOwnDataValue(event, field));
     if (value !== undefined) projected[field] = value;
@@ -981,7 +990,7 @@ function projectPublicEvent(event, refs) {
   // admissible, while underlying private skill attribution is suppressed for
   // effect-only observations.
   const skillValue = actorObservationOwnDataValue(event, 'skill');
-  if (!effectOnlyEvent) {
+  if (skillDerivedLabelAllowed) {
     if (typeof skillValue === 'string') projected.skillName ??= skillValue;
     else if (skillValue && typeof skillValue === 'object') {
       const nestedName = actorObservationOwnDataValue(skillValue, 'name');
