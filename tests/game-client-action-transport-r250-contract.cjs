@@ -6430,6 +6430,41 @@ async function main() {
       let conditionalProviderCalls = 0;
       let conditionalWorldAction = null;
       let conditionalSubmitCalls = 0;
+      const conditionalBaseAvailabilityProvider = R385.createCurrentViewerAvailabilityEvidenceProviderR385();
+      const conditionalTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
+        normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+        readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+        resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+      });
+      const conditionalActionEnvelopeProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
+      const conditionalNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
+        availabilityProvider(args) {
+          const result = conditionalBaseAvailabilityProvider(args);
+          const recipient = args.roster.find(unit =>
+            bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+          if (recipient?.poisonTurns === 1) return result;
+          return {
+            ...result,
+            status: 'unavailable',
+            gates: {
+              ...result.gates,
+              skillSpecificRestrictions: {
+                ...result.gates.skillSpecificRestrictions,
+                status: 'blocked',
+                reason: 'test-only per-world exclusion while the recipient poison clock is absent'
+              }
+            }
+          };
+        },
+        targetProvider: conditionalTargetProvider,
+        actionEnvelopeProvider: conditionalActionEnvelopeProvider,
+        runtimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider(),
+        runtimeSkillInventoryProviderId: CurrentViewerActionProvider.providerId,
+        runtimeSkillInventoryProviderConfigHash: CurrentViewerActionProvider.providerConfigSha256,
+        requireRuntimeSkillInventory: true,
+        requireDecisionBindingEcho: true,
+        unresolvedAvailabilityPolicy: 'exclude_skill'
+      });
       const conditionalResult = await actionTransport.runGameClientEngineTurn({
         payload: conditionalPayload,
         pageUserId: 'u-1',
@@ -6443,71 +6478,39 @@ async function main() {
             payload: state, pageUserId, myBattleSide
           }),
         legalActionsProvider(roster, actorId, context) {
-          const generated = provider(roster, actorId, context);
-          const metadata = generated._nativeDecisionMetadata;
+          // Use the real Native catalog and real same-response availability,
+          // target, inventory and envelope providers. The only test control is
+          // one explicit availability gate in worlds without the hypothesized
+          // poison clock. NativeActionCatalog itself must issue and return the
+          // exact candidate array; copying its sidecar onto a replacement array
+          // would not establish issuer provenance.
           const recipient = roster.find(unit =>
             bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
-          const includeCandidate = conditionalProviderCalls > 0
-            && recipient?.poisonTurns === 1;
+          const baseAvailability = conditionalBaseAvailability({
+            roster, recipient
+          });
+          const generated = conditionalNativeProvider(roster, actorId, {
+            ...context,
+            __testConditionalAvailability: baseAvailability
+          });
           conditionalProviderCalls += 1;
-          const selectedAction = includeCandidate ? generated[0] : null;
-          if (selectedAction) conditionalWorldAction = selectedAction;
-          const selectedSkillName = selectedAction
-            ? (typeof selectedAction.skill === 'string'
-              ? selectedAction.skill : selectedAction.skill?.name)
-            : null;
-          const skillDispositionReport = metadata.skillDispositionReport.map(row => {
-            if (!includeCandidate || String(row.skillName) !== String(selectedSkillName)) {
-              return {
-                ...row,
-                status: 'excluded',
-                reasonCode: 'conditional_hypothesis_world_excludes_skill',
-                reason: 'the complete test Native provider explicitly excludes this inventoried skill in this mechanics world',
-                evidence: {
-                  source: 'test-only per-world Native disposition',
-                  decisionBinding: metadata.decisionBinding
-                },
-                legalActionCount: 0,
-                unresolvedGates: [],
-                unresolvedInputs: [],
-                providerCallbackBindings: {
-                  availability: row.providerCallbackBindings?.availability ?? null,
-                  target: row.providerCallbackBindings?.target ?? null,
-                  actionEnvelopes: []
-                }
-              };
+          const includeCandidate = recipient?.poisonTurns === 1;
+          if (includeCandidate) {
+            assert.equal(generated.length, 1,
+              'the poison-clock world must receive the one exact Native-issued Slash candidate');
+            conditionalWorldAction = generated[0];
+          } else {
+            assert.equal(generated.length, 0,
+              'baseline and no-clock worlds must receive a complete Native-issued empty candidate array');
+            const inventoryNames = generated._nativeDecisionMetadata.runtimeInventory.skillNames;
+            const dispositions = generated._nativeDecisionMetadata.skillDispositionReport;
+            for (let index = 0; index < inventoryNames.length; index += 1) {
+              const row = dispositions.find(item => item.skillName === inventoryNames[index]);
+              assert.ok(row && row.status === 'excluded' && row.legalActionCount === 0,
+                'every runtime-inventoried skill must have an explicit Native exclusion');
             }
-            const evaluatedUnitIds = row.targetCoverage.evaluatedUnitIds.map(String);
-            const selectedTargetId = String(selectedAction.targetId);
-            const selectedTargetKey = evaluatedUnitIds.find(unitId =>
-              unitId === selectedTargetId
-              || bridge.nativeIdToBattleKey[unitId] === selectedTargetId
-              || bridge.nativeIdToBattleKey[selectedTargetId] === unitId);
-            assert.ok(selectedTargetKey,
-              'the selected Native target must belong to the provider-evaluated target partition');
-            return {
-              ...row,
-              status: 'legal_candidates',
-              reasonCode: null,
-              legalActionCount: 1,
-              targetCoverage: {
-                evaluatedUnitIds,
-                eligibleUnitIds: [selectedTargetKey],
-                excludedUnits: evaluatedUnitIds.filter(id => id !== selectedTargetKey).map(unitId => ({
-                  unitId,
-                  reasonCode: 'conditional_hypothesis_world_target_exclusion',
-                  reason: 'the target is excluded in this explicitly simulated mechanics world'
-                }))
-              }
-            };
-          });
-          const actions = selectedAction ? [selectedAction] : [];
-          Object.defineProperty(actions, '_nativeDecisionMetadata', {
-            value: { ...metadata, skillDispositionReport },
-            enumerable: false,
-            configurable: true
-          });
-          return actions;
+          }
+          return generated;
         },
         hypothesisAnalysisProvider(options) {
           const recipient = options.currentRoster.find(unit =>
