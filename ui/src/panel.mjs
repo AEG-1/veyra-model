@@ -655,6 +655,7 @@ export function mountVeyraStatusPanel({
                 const sourceWorldIndex = boundedDisplayInteger(
                   ownDataValue(world, 'worldIndex'), 0, 255);
                 const worldNumber = sourceWorldIndex === null ? worldIndex + 1 : sourceWorldIndex + 1;
+                const worldLabel = candidateLabel + ' world ' + String(worldNumber);
                 const origin = ownDataValue(disposition, 'candidateOrigin');
                 const originLabel = origin === 'baseline_current_viewer_candidate' ? 'baseline candidate'
                   : origin === 'hypothesis_modified_candidate' ? 'hypothesis-modified candidate'
@@ -713,7 +714,6 @@ export function mountVeyraStatusPanel({
                   const readinessLabel = readinessStatus === 'ready' || readinessStatus === 'blocked'
                       || readinessStatus === 'unknown' || readinessStatus === 'incomplete'
                     ? readinessStatus : 'not observed';
-                  const worldLabel = candidateLabel + ' world ' + String(worldNumber);
                   candidateLines.push(worldLabel + ' action: ' + actionLabel + '; ' + targetLabel
                     + '; token cost ' + (tokenCost === null ? 'not observed' : String(tokenCost))
                     + ' (' + tokenEvidence + '); readiness ' + readinessLabel + '.');
