@@ -381,9 +381,53 @@ function noMutationResolver({ state }) {
         testCase.name + ' alive descriptor must not execute an accessor');
       assert.equal(resolvedActor.tokens, 10,
         testCase.name + ' alive descriptor must reject before token settlement');
+      assert.equal(roster[0].tokens, 10,
+        testCase.name + ' rejection must preserve caller-owned token balance');
+      assert.equal(roster[0].resource, 0,
+        testCase.name + ' rejection must preserve caller-owned resource balance');
+      assert.equal(roster[0].resourceMax, 100);
       assert.deepEqual(roster, before,
         testCase.name + ' rejection must leave the caller-owned root unchanged');
     }
+  }
+
+  // Even when the resolver returns a Proxy around an own boolean data
+  // property, the gated validation must reuse the captured descriptor value
+  // rather than invoking the Proxy's ordinary get trap for `alive`.
+  {
+    const roster = makeRoster();
+    let aliveGetCalls = 0;
+    let resolvedActor = null;
+    const resolver = ({ state }) => {
+      const target = { ...state[0] };
+      resolvedActor = new Proxy(target, {
+        get(object, key, receiver) {
+          if (key === 'alive') {
+            aliveGetCalls += 1;
+            throw new Error('resolver Proxy alive get trap must not execute');
+          }
+          return Reflect.get(object, key, receiver);
+        }
+      });
+      const afterState = state.slice();
+      afterState[0] = resolvedActor;
+      return {
+        afterState,
+        mutations: [{ unitId: 'token-ledger-owner', fields: ['alive'] }],
+        uncertainty: []
+      };
+    };
+    const result = transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(764),
+      eventKey: 'native-token-life-proxy-own-data'
+    });
+    assert.equal(aliveGetCalls, 0,
+      'the Engine must use the own alive descriptor value, not a Proxy get trap');
+    assert.equal(result.afterState[0].tokens, 9,
+      'the confirmed-live actor completes the declared cost and gain once');
+    assert.equal(roster[0].tokens, 10);
+    assert.equal(roster[0].resource, 0);
+    assert.equal(roster[0].resourceMax, 100);
   }
 
   const ungatedAction = action();
