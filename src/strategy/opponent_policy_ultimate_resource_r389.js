@@ -44,8 +44,17 @@ function r389OwnEnumerableDataValue(record, key) {
   return { known: true, value: descriptor.value };
 }
 
+function r389InspectArray(value) {
+  try {
+    return { known: true, isArray: R389_ARRAY_IS_ARRAY(value) };
+  } catch (_reflectionError) {
+    return { known: false, isArray: false };
+  }
+}
+
 function r389OwnArrayLength(array, maximumLength, label) {
-  if (!R389_ARRAY_IS_ARRAY(array)) return null;
+  const arrayState = r389InspectArray(array);
+  if (!arrayState.known || !arrayState.isArray) return null;
   let descriptor;
   try {
     descriptor = R389_GET_OWN_PROPERTY_DESCRIPTOR(array, 'length');
@@ -102,7 +111,9 @@ function r389SnapshotCandidates(input) {
       );
     }
     const candidate = candidateEntry.value;
-    if (!candidate || typeof candidate !== 'object' || R389_ARRAY_IS_ARRAY(candidate)) {
+    const candidateArrayState = r389InspectArray(candidate);
+    if (!candidate || typeof candidate !== 'object'
+        || !candidateArrayState.known || candidateArrayState.isArray) {
       throw r389PolicyError(
         'R389_CANDIDATE_SET_INVALID',
         'R389 candidates must be own-data records',
@@ -154,11 +165,15 @@ function r389ActorHasFullResource(input) {
   if (!observationEntry.known || !observationEntry.value) return false;
 
   const observation = observationEntry.value;
-  if (typeof observation !== 'object' || R389_ARRAY_IS_ARRAY(observation)) return false;
+  const observationArrayState = r389InspectArray(observation);
+  if (typeof observation !== 'object'
+      || !observationArrayState.known || observationArrayState.isArray) return false;
   const perspectiveEntry = r389OwnEnumerableDataValue(observation, 'perspective');
   const unitsEntry = r389OwnEnumerableDataValue(observation, 'units');
+  const perspectiveArrayState = r389InspectArray(perspectiveEntry.value);
   if (!perspectiveEntry.known || !perspectiveEntry.value
-      || typeof perspectiveEntry.value !== 'object' || R389_ARRAY_IS_ARRAY(perspectiveEntry.value)) return false;
+      || typeof perspectiveEntry.value !== 'object'
+      || !perspectiveArrayState.known || perspectiveArrayState.isArray) return false;
 
   const units = unitsEntry.known ? unitsEntry.value : null;
   const unitCount = r389OwnArrayLength(units, 64, 'observation.units');
@@ -174,7 +189,9 @@ function r389ActorHasFullResource(input) {
     const unitEntry = r389OwnEnumerableDataValue(units, String(index));
     if (!unitEntry.known) return false;
     const unit = unitEntry.value;
-    if (!unit || typeof unit !== 'object' || R389_ARRAY_IS_ARRAY(unit)) return false;
+    const unitArrayState = r389InspectArray(unit);
+    if (!unit || typeof unit !== 'object'
+        || !unitArrayState.known || unitArrayState.isArray) return false;
     const refEntry = r389OwnEnumerableDataValue(unit, 'ref');
     if (!refEntry.known) return false;
     if (refEntry.value !== actorRefEntry.value) continue;
@@ -186,8 +203,10 @@ function r389ActorHasFullResource(input) {
   if (matchingUnitCount !== 1 || matchingUnit === null) return false;
 
   const publicEntry = r389OwnEnumerableDataValue(matchingUnit, 'public');
+  const publicArrayState = r389InspectArray(publicEntry.value);
   if (!publicEntry.known || !publicEntry.value
-      || typeof publicEntry.value !== 'object' || R389_ARRAY_IS_ARRAY(publicEntry.value)) return false;
+      || typeof publicEntry.value !== 'object'
+      || !publicArrayState.known || publicArrayState.isArray) return false;
   const resource = r389OwnEnumerableDataValue(publicEntry.value, 'resource');
   const resourceMax = r389OwnEnumerableDataValue(publicEntry.value, 'resourceMax');
   return resource.known && resourceMax.known
@@ -200,7 +219,9 @@ function r389ActorHasFullResource(input) {
 }
 
 function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
-  if (!options || typeof options !== 'object' || R389_ARRAY_IS_ARRAY(options)) {
+  const optionsArrayState = r389InspectArray(options);
+  if (!options || typeof options !== 'object'
+      || !optionsArrayState.known || optionsArrayState.isArray) {
     throw new TypeError('R389 descriptor options must be an own-data record');
   }
   const idEntry = r389OwnEnumerableDataValue(options, 'id');
@@ -256,7 +277,9 @@ function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
         return { decisionCount };
       },
       restoreState(snapshot) {
-        if (!snapshot || typeof snapshot !== 'object' || R389_ARRAY_IS_ARRAY(snapshot)) {
+        const snapshotArrayState = r389InspectArray(snapshot);
+        if (!snapshot || typeof snapshot !== 'object'
+            || !snapshotArrayState.known || snapshotArrayState.isArray) {
           throw r389PolicyError(
             'R389_POLICY_STATE_INVALID',
             'R389 snapshot must be an own-data record'
