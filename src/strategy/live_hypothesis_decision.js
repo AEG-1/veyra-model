@@ -879,7 +879,7 @@ function validateTauntStatePatch({ roster, unitId, path, op, value }) {
 
   let casterDescriptors;
   try {
-    casterDescriptors = LIVE_EMPTY_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(caster);
+    casterDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(caster);
   } catch (_reflectionError) {
     throw new TypeError('Taunt caster source descriptors must be safely readable');
   }
@@ -905,7 +905,7 @@ function validateTauntStatePatch({ roster, unitId, path, op, value }) {
         'Taunt alternatives require a safely readable own-data source-field ledger when present');
     }
     try {
-      sourceStateDescriptors = LIVE_EMPTY_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sourceStatesDescriptor.value);
+      sourceStateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sourceStatesDescriptor.value);
     } catch (_reflectionError) {
       throw new TypeError('Taunt source-field descriptors must be safely readable');
     }
@@ -936,7 +936,7 @@ function validateTauntStatePatch({ roster, unitId, path, op, value }) {
   try {
     valuePrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
     if (value && typeof value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
-      valueDescriptors = LIVE_EMPTY_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+      valueDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
     }
   } catch (_reflectionError) {
     throw new TypeError('Taunt state tuple must be safely inspectable own-data state');
