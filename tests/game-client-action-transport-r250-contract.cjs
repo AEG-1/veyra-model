@@ -6443,17 +6443,27 @@ async function main() {
           const recipient = args.roster.find(unit =>
             bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
           if (recipient?.poisonTurns === 1) return result;
+          const reason = 'test-only per-world exclusion while the recipient poison clock is absent';
+          const gates = {};
+          for (const gateName of Object.keys(result.gates)) {
+            const gate = result.gates[gateName];
+            // A complete explicit empty Native disposition needs every
+            // provider-owned gate resolved. One blocked gate does not erase
+            // unrelated unknowns. Keep Native-derived ultimate readiness as
+            // supplied; all other gates are explicitly blocked in this
+            // synthetic no-clock world.
+            gates[gateName] = gateName === 'ultimateReadiness'
+              ? gate
+              : {
+                status: 'blocked',
+                evidence: 'test-only per-world availability exclusion',
+                reason
+              };
+          }
           return {
             ...result,
             status: 'unavailable',
-            gates: {
-              ...result.gates,
-              skillSpecificRestrictions: {
-                ...result.gates.skillSpecificRestrictions,
-                status: 'blocked',
-                reason: 'test-only per-world exclusion while the recipient poison clock is absent'
-              }
-            }
+            gates
           };
         },
         targetProvider: conditionalTargetProvider,
