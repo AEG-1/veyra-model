@@ -398,6 +398,28 @@ let poisonedNativeObjectFreezeCalls = 0;
 let poisonedNativeArraySliceCalls = 0;
 let poisonedNativeArrayMapCalls = 0;
 let poisonedNativeMapGetCalls = 0;
+let poisonedNativeMapHasCalls = 0;
+let poisonedNativeSetHasCalls = 0;
+let poisonedNativeNumberConstructorCalls = 0;
+let poisonedNativeNumberIsIntegerCalls = 0;
+let poisonedNativeNumberIsFiniteCalls = 0;
+let poisonedNativeStringCalls = 0;
+const poisonedNativeNumber = function PoisonedNativeNumber() {
+  poisonedNativeNumberConstructorCalls += 1;
+  throw new Error('Native target validation must use the captured Number constructor');
+};
+poisonedNativeNumber.isInteger = function () {
+  poisonedNativeNumberIsIntegerCalls += 1;
+  throw new Error('Native target validation must use captured Number.isInteger');
+};
+poisonedNativeNumber.isFinite = function () {
+  poisonedNativeNumberIsFiniteCalls += 1;
+  throw new Error('Native target/envelope validation must use captured Number.isFinite');
+};
+const poisonedNativeString = function PoisonedNativeString() {
+  poisonedNativeStringCalls += 1;
+  throw new Error('Native target validation must use the captured String constructor');
+};
 const poisonedNativeCollectionCalls = Object.create(null);
 const nativeCollectionMethods = ['filter', 'some', 'every', 'find', 'includes', 'sort', 'join', 'push', 'splice', 'entries', 'flatMap'];
 const originalNativeCollectionDescriptors = Object.create(null);
@@ -409,6 +431,10 @@ const originalNativeObjectFreezeDescriptor = Object.getOwnPropertyDescriptor(Obj
 const originalNativeArraySliceDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'slice');
 const originalNativeArrayMapDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
 const originalNativeMapGetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'get');
+const originalNativeMapHasDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'has');
+const originalNativeSetHasDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'has');
+const originalNativeGlobalNumberDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Number');
+const originalNativeGlobalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
   catalog: nonEmptyNativeCatalog,
   availabilityProvider() {
@@ -487,7 +513,30 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
         throw new Error('Native post-target validation must use captured Map.prototype.get');
       }
     });
-    return { complete: true, evidence: nonEmptyNativeEvidence, targets: [{ targetId }], coverage };
+    Object.defineProperty(Map.prototype, 'has', {
+      ...originalNativeMapHasDescriptor,
+      value() {
+        poisonedNativeMapHasCalls += 1;
+        throw new Error('Native post-target validation must use captured Map.prototype.has');
+      }
+    });
+    Object.defineProperty(Set.prototype, 'has', {
+      ...originalNativeSetHasDescriptor,
+      value() {
+        poisonedNativeSetHasCalls += 1;
+        throw new Error('Native post-target validation must use captured Set.prototype.has');
+      }
+    });
+    Object.defineProperty(globalThis, 'Number', {
+      ...originalNativeGlobalNumberDescriptor,
+      value: poisonedNativeNumber
+    });
+    Object.defineProperty(globalThis, 'String', {
+      ...originalNativeGlobalStringDescriptor,
+      value: poisonedNativeString
+    });
+    return { complete: true, evidence: nonEmptyNativeEvidence,
+      targets: [{ targetId, targetCount: 1 }], coverage };
   },
   actionEnvelopeProvider({ actor, skill }) {
     return {
@@ -519,6 +568,10 @@ try {
   Object.defineProperty(Array.prototype, 'slice', originalNativeArraySliceDescriptor);
   Object.defineProperty(Array.prototype, 'map', originalNativeArrayMapDescriptor);
   Object.defineProperty(Map.prototype, 'get', originalNativeMapGetDescriptor);
+  Object.defineProperty(Map.prototype, 'has', originalNativeMapHasDescriptor);
+  Object.defineProperty(Set.prototype, 'has', originalNativeSetHasDescriptor);
+  Object.defineProperty(globalThis, 'Number', originalNativeGlobalNumberDescriptor);
+  Object.defineProperty(globalThis, 'String', originalNativeGlobalStringDescriptor);
   for (const method of nativeCollectionMethods) {
     Object.defineProperty(Array.prototype, method, originalNativeCollectionDescriptors[method]);
   }
@@ -535,6 +588,18 @@ for (const method of nativeCollectionMethods) {
 }
 assert.equal(poisonedNativeMapGetCalls, 0,
   'Native post-target validation and projection must use the captured Map.prototype.get intrinsic');
+assert.equal(poisonedNativeMapHasCalls, 0,
+  'Native target membership validation must use the captured Map.prototype.has intrinsic');
+assert.equal(poisonedNativeSetHasCalls, 0,
+  'Native target coverage validation must use the captured Set.prototype.has intrinsic');
+assert.equal(poisonedNativeNumberConstructorCalls, 0,
+  'Native target HP coercion must use the captured Number constructor');
+assert.equal(poisonedNativeNumberIsIntegerCalls, 0,
+  'Native targetCount validation must use captured Number.isInteger');
+assert.equal(poisonedNativeNumberIsFiniteCalls, 0,
+  'Native action-envelope numeric validation must use captured Number.isFinite');
+assert.equal(poisonedNativeStringCalls, 0,
+  'Native target identity and side validation must use the captured String constructor');
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];
