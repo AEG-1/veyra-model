@@ -407,6 +407,7 @@ function createRolloutContextProvider({
   reusePrevalidatedRootActionSet = false,
   emptyRootCandidateWorldIndex = null,
   omitNativeEmptyMetadata = false,
+  forgeNativeEmptyMetadata = false,
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderIdentity = null
