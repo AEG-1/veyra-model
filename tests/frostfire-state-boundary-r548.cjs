@@ -1540,6 +1540,101 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
   }, 'a rejected stale tick must not consume the original counters');
 }
 
+// Damage destination validation is part of the Frostfire owner-start
+// transaction. A readonly HP slot must reject before the parent ledger is
+// replaced, even though the Frostfire rows themselves are valid and writable.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-readonly-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
+  Object.defineProperty(unit, 'hp', {
+    value: 1000, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1000);
+  assert.strictEqual(unit.frostfireEffects, originalParent,
+    'invalid HP destination must not consume or replace the Frostfire parent');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// The full ordered owner-start sequence preflights its later DoT damage before
+// the earlier Frostfire tick can publish a replacement parent or marker.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-poison-owner-start-readonly-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  api.effects.addPoison(unit, 2);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
+  Object.defineProperty(unit, 'hp', {
+    value: 1000, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1000);
+  assert.strictEqual(unit.frostfireEffects, originalParent);
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(unit.poisonTurns, 2,
+    'the later Poison state remains unchanged when the shared owner-start preflight fails');
+  assert.equal(unit.poisoned, true);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// A parent defineProperty trap may re-enter and invalidate HP after the initial
+// read-side check. The post-publication preflight must restore the old parent
+// before reporting the new destination failure.
+{
+  const backing = makeCombatant({
+    id: 'frostfire-owner-start-parent-reentry-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(backing, 100, 2);
+  const originalParent = backing.frostfireEffects;
+  const originalRow = originalParent[0];
+  let hpRewritten = false;
+  const proxy = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects' && !hpRewritten) {
+        hpRewritten = true;
+        const hpDescriptor = Object.getOwnPropertyDescriptor(target, 'hp');
+        Object.defineProperty(target, 'hp', {
+          ...hpDescriptor,
+          writable: false
+        });
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(proxy), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(hpRewritten, true);
+  assert.equal(backing.hp, 1000);
+  assert.strictEqual(backing.frostfireEffects, originalParent,
+    'a re-entrant invalidation must roll the just-published Frostfire parent back');
+  assert.strictEqual(backing.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(backing.dotOwnerStartTicksApplied, false);
+}
+
 // Imported duplicate active records are not guessed/combined by the runtime.
 const duplicate = makeCombatant({
   id: 'frostfire-duplicate-target',
