@@ -1136,6 +1136,11 @@ assert.equal(evidenceDiagnostic.multiWorldAnalysis.recommendationStatus,'withhel
 assert.match(evidencePreviewText.textContent,
   /Engine candidates: none; same-response inventory coverage verified; no eligible actions\./,
   'the readable decision preview distinguishes a proven empty inventory from incomplete coverage');
+assert.match(evidencePreviewText.textContent,
+  /Engine selection: unavailable because the verified inventory contains no eligible actions\./);
+assert.doesNotMatch(evidencePreviewText.textContent,
+  /robust multi-world comparison was tied|action outcomes remain unresolved/,
+  'a verified empty candidate inventory is not misreported as a tie or unresolved candidate comparison');
 
 evidenceStatus = {
   ...evidenceStatus,
