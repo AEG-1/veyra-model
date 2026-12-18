@@ -8,14 +8,17 @@ const path = require('node:path');
 
 global.__require = id => require(path.join(__dirname, '..', id));
 
+const descriptorGraphIdentities = new WeakMap();
+let descriptorGraphNextIdentity = 1;
+
 function snapshotOwnDescriptorGraph(root) {
-  const identities = new WeakMap();
   const visited = new WeakSet();
-  let nextIdentity = 1;
 
   function identityOf(value) {
-    if (!identities.has(value)) identities.set(value, nextIdentity++);
-    return identities.get(value);
+    if (!descriptorGraphIdentities.has(value)) {
+      descriptorGraphIdentities.set(value, descriptorGraphNextIdentity++);
+    }
+    return descriptorGraphIdentities.get(value);
   }
 
   function visit(value) {
