@@ -173,7 +173,11 @@ function buildExpectedTranche(root) {
       assert.ok(skill, 'class kit refers to missing skill ' + className + '::' + skillName);
       for (const mode of ['1v1', '5v5']) {
         let target = { status: 'unresolved', consumer: null };
-        if (skill.kind === 'atk') target = {
+        if (skill.kind === 'atk' && skillName === 'Aegis Intervention') target = {
+          status: 'conditional',
+          consumer: 'src/actions/aegis_recipient_sets_shared.js + src/actions/current_viewer_action_envelope_provider.js'
+        };
+        else if (skill.kind === 'atk') target = {
           status: 'conditional', consumer: 'src/actions/current_viewer_target_provider.js'
         };
         else if (skill.kind === 'heal') target = {
