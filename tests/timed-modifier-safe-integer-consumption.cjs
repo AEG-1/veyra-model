@@ -789,8 +789,8 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'the final post-commit destination callback must publish the source update');
   assert.equal(publishedAtRead, 7,
     'the one-shot mutation must occur on the second post-commit destination sweep');
-  assert.equal(effectsDescriptorReads, 8,
-    'the third confirmation sweep must re-read the destination after the mutation');
+  assert.equal(effectsDescriptorReads, 11,
+    'the third confirmation sweep detects the mutation and three rollback sweeps verify restored destinations');
   assert.strictEqual(first.effects, firstParent,
     'rollback restores the original source parent pointer');
   assert.strictEqual(first.effects[1], appended,
