@@ -118,25 +118,25 @@ function projectedOpponent(input) {
   assert.deepEqual(observation.publicHistory, [
     {
       effectName: 'Taunt',
-      actorRef: 'opponent:1',
-      targetRef: 'self:1'
+      actorRef: 'enemy:1',
+      targetRef: 'ally:1'
     },
     {
       effectName: 'Poison',
-      actorRef: 'opponent:1',
-      targetRef: 'self:1'
+      actorRef: 'enemy:1',
+      targetRef: 'ally:1'
     },
     {
       skillName: 'Slash',
       effectName: 'Damage',
-      actorRef: 'self:1',
-      targetRef: 'opponent:1'
+      actorRef: 'ally:1',
+      targetRef: 'enemy:1'
     },
     {
       skillName: 'PubliclyAttributed Taunt',
       effectName: 'Taunt',
-      actorRef: 'opponent:1',
-      targetRef: 'self:1'
+      actorRef: 'enemy:1',
+      targetRef: 'ally:1'
     }
   ], 'only action event skill labels or explicitly public skillName values enter public history');
   const serialized = JSON.stringify(observation.publicHistory);
