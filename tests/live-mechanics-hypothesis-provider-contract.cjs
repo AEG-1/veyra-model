@@ -3836,9 +3836,10 @@ for (const configure of [
   if (typeof readCount === 'function') assert.equal(readCount(), 0);
 }
 
-  // Four eligible Aegis recipients produce 81 duration combinations; the
+  // Four observed Aegis recipients produce 81 duration combinations; the
   // independent two-policy allocation axis makes 162 complete worlds, which
-  // fit under the provider's explicit 256-world ceiling.
+  // fit under the provider's 512-world bound. No extra roster-envelope axis is
+  // needed because every living same-side recipient already has an event row.
   {
     const manyAegisRoster = [
       ...structuredClone(roster),
