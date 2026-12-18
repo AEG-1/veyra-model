@@ -103,7 +103,7 @@ function effectsHasInheritedOwnDescriptor(target, key) {
     } catch (_reflectionError) {
       return { status: 'reflection_failure', present: false };
     }
-    if (descriptor) return { status: 'present', present: true };
+    if (descriptor) return { status: 'present', present: true, descriptor };
     try {
       prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(prototype);
     } catch (_reflectionError) {
@@ -157,11 +157,61 @@ function assertRealCombatantTarget(target, operation = 'effect') {
     }
     return;
   }
-  if (target && typeof target === 'object' && target.slotVacant === true) {
-    const error = new EFFECTS_ERROR_CONSTRUCTOR(`${operation} cannot target a vacant initiative slot`);
-    error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
-    error.unitId = target.id == null ? null : String(target.id);
-    throw error;
+  if (target && typeof target === 'object') {
+    const invalidVacancyState = reason => {
+      const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+        `${operation} requires a descriptor-safe slotVacant state`);
+      error.code = 'STRATEGY_VACANT_SLOT_STATE_INVALID';
+      error.field = 'slotVacant';
+      error.reason = reason;
+      throw error;
+    };
+    let vacancyDescriptor;
+    try {
+      vacancyDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'slotVacant');
+    } catch (_reflectionError) {
+      invalidVacancyState('reflection_failure');
+    }
+
+    let slotVacantValue;
+    if (vacancyDescriptor) {
+      if (!effectsHasOwnProperty(vacancyDescriptor, 'value')) {
+        invalidVacancyState('own_accessor');
+      }
+      slotVacantValue = vacancyDescriptor.value;
+    } else {
+      const inherited = effectsHasInheritedOwnDescriptor(target, 'slotVacant');
+      if (inherited.status === 'reflection_failure') {
+        invalidVacancyState('reflection_failure');
+      }
+      if (inherited.present) {
+        if (!inherited.descriptor
+            || !effectsHasOwnProperty(inherited.descriptor, 'value')) {
+          invalidVacancyState('inherited_accessor');
+        }
+        slotVacantValue = inherited.descriptor.value;
+      }
+    }
+
+    if (slotVacantValue === true) {
+      const error = new EFFECTS_ERROR_CONSTRUCTOR(`${operation} cannot target a vacant initiative slot`);
+      error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
+      let unitId = null;
+      try {
+        const idDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'id');
+        if (idDescriptor && effectsHasOwnProperty(idDescriptor, 'value')) {
+          const idValue = idDescriptor.value;
+          if (typeof idValue === 'string') unitId = idValue;
+          else if (typeof idValue === 'number' && EFFECTS_NUMBER_IS_FINITE(idValue)) {
+            unitId = EFFECTS_STRING_CONSTRUCTOR(idValue);
+          }
+        }
+      } catch (_reflectionError) {
+        // A diagnostic identifier is optional; never invoke a target accessor.
+      }
+      error.unitId = unitId;
+      throw error;
+    }
   }
 }
 
