@@ -5,10 +5,13 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const {
   extractLiveCombatStatObservationsResearch246,
+  projectResponseEventSequenceR246,
   ACTOR_ATTACK_FIELDS,
   TARGET_DEFENSE_FIELDS,
   EXCHANGE_FIELDS
 } = require('../runtime/adapters/live_combat_stat_observation.js');
+const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const StrategicObservation = require('../src/strategy/strategic_observation.js');
 
 // These are the exact 43 named historical formula leaves that overlap the
 // R246 actor-attack, target-defense and exchange observation maps. This test
@@ -1309,3 +1312,150 @@ assert.deepEqual(auxiliaryNonAttack.effectObservations[0].formula, auxiliaryForm
   'the same unclassified leaves survive on non-attack events without attack semantics');
 
 console.log('R246 projection and canonical combat-math contracts passed; historical field observation remains distinct from model arithmetic');
+
+
+// R824 receives a source-bound, response-local event sequence. The ordinal
+// records only new_logs array position; actionIndex/eventOrder remain unknown,
+// and actor/target identities bind only when the same response roster resolves
+// them uniquely.
+{
+  const source = makePayload({});
+  source.last_log_id = 8;
+  source.new_logs = [
+    {
+      id: 4,
+      datetime: 'synthetic-clock-unverified',
+      content: 'PRIVATE DISPLAY TEXT MUST NOT ESCAPE',
+      details: {
+        kind: 'attack',
+        actor: { key: 'synthetic-actor', side: 'ally', name: 'PRIVATE ACTOR' },
+        target: { key: 'synthetic-target', side: 'enemy', name: 'PRIVATE TARGET' },
+        skill: { name: 'Slash' },
+        formula: { attack_core_effective: 123 }
+      }
+    },
+    {
+      id: 6,
+      datetime: 'synthetic-clock-unverified',
+      content: 'PRIVATE STATUS TEXT',
+      details: {
+        kind: 'status',
+        actor: { key: 'synthetic-target', side: 'enemy', name: 'PRIVATE ACTOR' },
+        target: { key: 'synthetic-actor', side: 'ally', name: 'PRIVATE TARGET' },
+        formula: { effect: 'Poison' }
+      }
+    },
+    {
+      id: 8,
+      datetime: 'synthetic-clock-unverified',
+      content: 'PRIVATE UNKNOWN TEXT',
+      details: {
+        kind: 'future_unknown_kind',
+        actor: { key: 'not-in-roster', side: 'enemy', name: 'PRIVATE ACTOR' },
+        target: { key: 'synthetic-actor', side: 'ally', name: 'PRIVATE TARGET' },
+        formula: {}
+      }
+    }
+  ];
+
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const normalizedR244 = GameClientState.normalizeGameClientBattleState(source, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user'
+  });
+  const sequence = projectResponseEventSequenceR246(batch, normalizedR244);
+  assert.equal(sequence.schema, 'veyra.live_response_event_sequence.r246.v1');
+  assert.deepEqual(sequence.sourceResponse, {
+    identityKnownness: 'same_exact_response_as_r244_snapshot',
+    matchId: 90210,
+    turnNo: 17,
+    lastLogId: 8
+  });
+  assert.deepEqual(sequence.responseCursor, {
+    assessed: true,
+    sinceLogId: 3,
+    lastLogId: 8,
+    status: 'response_batch_has_cursor_gaps',
+    expectedLogCount: 5,
+    observedLogCount: 3,
+    missingLogIds: [5, 7]
+  });
+  assert.deepEqual(sequence.events.map(row => [
+    row.responseOrdinal, row.logId, row.eventRef
+  ]), [
+    [0, 4, 'live-response:90210:log:4'],
+    [1, 6, 'live-response:90210:log:6'],
+    [2, 8, 'live-response:90210:log:8']
+  ], 'the ordinal is the response array position, not the numeric log ID');
+  assert.deepEqual(sequence.events.map(row => [row.actorRef, row.targetRef]), [
+    ['ally:1', 'enemy:1'],
+    ['enemy:1', 'ally:1'],
+    [null, 'ally:1']
+  ]);
+  assert.equal(sequence.events[0].actorIdentityKnownness,
+    'observed_same_response_roster_identity');
+  assert.equal(sequence.events[2].actorIdentityKnownness,
+    'not_found_in_same_response_roster');
+  assert.equal(sequence.events[2].eventKind, 'other_kind');
+  assert.equal(sequence.events[2].eventKindKnownness, 'observed_unrecognized_kind');
+  assert.equal(sequence.ordering.ordinalSource, 'new_logs_array_position');
+  assert.equal(sequence.ordering.actionChronologyAuthenticated, false);
+  assert.deepEqual(sequence.decisionCursor, {
+    turnNo: 17,
+    actionIndex: null,
+    eventOrder: null,
+    actionIndexKnownness: 'not_exposed_by_current_source_contract',
+    eventOrderKnownness: 'not_exposed_by_current_source_contract'
+  });
+  assert.deepEqual(sequence.readiness, {
+    decisionPointReady: false,
+    wprReady: false,
+    likelihoodsAssigned: false,
+    reason: 'response_array_position_is_not_an_authenticated_exclusive_owner_action_cursor'
+  });
+  assert.deepEqual(sequence.coverage, {
+    eventCount: 3,
+    actorRosterBoundCount: 2,
+    targetRosterBoundCount: 3,
+    actorIdentityUnresolvedCount: 1,
+    targetIdentityUnresolvedCount: 0
+  });
+  assert.equal(Object.isFrozen(sequence), true);
+  assert.equal(Object.isFrozen(sequence.events), true);
+  assert.equal(Object.isFrozen(sequence.events[0]), true);
+  assert.equal(JSON.stringify(sequence).includes('PRIVATE'), false,
+    'response projection must not export display text or participant names');
+  assert.deepEqual(
+    StrategicObservation.projectResponseEventSequenceR246(batch, normalizedR244),
+    sequence,
+    'the maintained strategic observation surface exposes the R824 event-sequence producer'
+  );
+
+  const differentSource = structuredClone(source);
+  const differentNormalizedR244 = GameClientState.normalizeGameClientBattleState(differentSource, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user'
+  });
+  assert.throws(() => projectResponseEventSequenceR246(batch, differentNormalizedR244),
+    error => error && error.code === 'R246_RESPONSE_EVENT_SEQUENCE_BATCH_NOT_ISSUED',
+    'a different source response must not reuse the original R246 event sequence');
+  assert.throws(() => projectResponseEventSequenceR246(structuredClone(batch)),
+    error => error && error.code === 'R246_RESPONSE_EVENT_SEQUENCE_BATCH_NOT_ISSUED',
+    'a structured clone cannot copy R246 issuer authority');
+}
+
+// A response-local event sequence remains available without the roster, but
+// participant refs stay explicitly unresolved instead of joining other data.
+{
+  const source = makePayload({});
+  const batch = extractLiveCombatStatObservationsResearch246(source, {
+    sinceLogId: 0,
+    includeRosterState: false
+  });
+  const sequence = projectResponseEventSequenceR246(batch);
+  assert.equal(sequence.events[0].actorRef, null);
+  assert.equal(sequence.events[0].actorIdentityKnownness, 'same_response_roster_not_included');
+  assert.equal(sequence.events[0].targetRef, null);
+  assert.equal(sequence.events[0].targetIdentityKnownness, 'same_response_roster_not_included');
+  assert.equal(sequence.readiness.decisionPointReady, false);
+}
