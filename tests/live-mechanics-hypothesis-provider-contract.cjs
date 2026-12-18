@@ -1607,6 +1607,91 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
       && row.eventLogIds.includes(50)));
 }
 
+// A repeated/ambiguous caster must not suppress a different caster whose
+// single candidate has complete identity, life and tuple-absence evidence.
+// The repeated caster remains unmodeled with both exact log IDs; only the
+// independent caster contributes a two-option group and two materialized
+// worlds. Response-array order is not used to resolve the repeated caster.
+{
+  const mixedCasterRoster = structuredClone(tauntInput.currentRoster);
+  mixedCasterRoster.push({
+    id: 'mage-2', side: 'enemy', position: 2, hp: 84, alive: true,
+    sourceFieldStates: {
+      alive: 'boolean_true',
+      hp: 'number_positive',
+      tauntTurnsRemaining: 'absent',
+      tauntSkipNextOwnerEnd: 'absent',
+      tauntSource: 'absent'
+    }
+  });
+  mixedCasterRoster.push({
+    id: 'healer-3', side: 'ally', position: 3, hp: 91, alive: true
+  });
+  const secondSameCasterEvent = {
+    ...tauntObservation,
+    logId: 48,
+    target: { key: 'ally:1', side: 'ally' }
+  };
+  const independentCasterEvent = {
+    ...tauntObservation,
+    logId: 49,
+    actor: { key: 'enemy:2', side: 'enemy' },
+    target: { key: 'ally:3', side: 'ally' }
+  };
+  const mixedCasterEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 49 },
+    logRows: [47, 48, 49].map(logId => ({
+      logId, kind: 'passive', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [
+      tauntObservation,
+      secondSameCasterEvent,
+      independentCasterEvent
+    ]
+  };
+  const mixedCasterSet = buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    currentRoster: mixedCasterRoster,
+    nativeIdToBattleKey: {
+      ...nativeIdToBattleKey,
+      'mage-2': 'enemy:2',
+      'healer-3': 'ally:3'
+    },
+    eventEvidence: mixedCasterEvidence
+  });
+  assert.equal(mixedCasterSet.coverage.hypothesisGroupCount, 1,
+    'only the single-event independent caster contributes a Taunt hypothesis group');
+  assert.equal(mixedCasterSet.coverage.generatedScenarioCount, 2,
+    'the valid caster remains fully enumerated despite another caster being ambiguous');
+  assert.equal(mixedCasterSet.coverage.theoreticalScenarioCount, 2);
+  assert.equal(mixedCasterSet.coverage.optionCoverageComplete, true);
+  assert.equal(mixedCasterSet.coverage.mechanicCoverageComplete, false);
+  assert.equal(mixedCasterSet.coverage.probabilitiesAssigned, false);
+  assert.deepEqual(mixedCasterSet.scenarios.map(scenario => [
+    scenario.hypothesisTrace.length,
+    scenario.hypothesisTrace[0].groupId,
+    scenario.hypothesisTrace[0].optionId,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'mage-2').tauntTurnsRemaining
+  ]), [
+    [1, 'taunt-caster-mage-2-log-49', 'not-applied-or-expired-before-decision', undefined, 0],
+    [1, 'taunt-caster-mage-2-log-49', 'active-caster-owned-one-action-taunt', undefined, 1]
+  ], 'only the independently supported caster gets its two Engine-shaped alternatives');
+  const ambiguousCasterEvents = mixedCasterSet.coverage.unmodeledMechanics.filter(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1');
+  assert.deepEqual([...new Set(ambiguousCasterEvents.flatMap(row => row.eventLogIds))].sort(),
+    [47, 48],
+    'both same-caster candidate event IDs remain explicitly unmodeled');
+  for (const scenario of mixedCasterSet.scenarios) {
+    const ambiguousCaster = scenario.initialState.find(unit => unit.id === 'rogue-1');
+    for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+      assert.equal(Object.hasOwn(ambiguousCaster, field), false,
+        'the repeated caster must not receive a guessed tuple in any independent world: ' + field);
+    }
+  }
+}
+
 // A present source-field ledger is a complete typed-knownness contract.
 // Missing entries do not mean absent tuple state or known caster life.
 for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
