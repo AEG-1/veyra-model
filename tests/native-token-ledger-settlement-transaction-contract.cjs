@@ -130,7 +130,53 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
- // The current-viewer candidate producer and Native Engine share this exact
+// StrategicPolicy has a separate deterministic simulator settlement path.
+// It must enforce the same R244 decision-time readiness receipt before its
+// resolver can see the working roster; it must not rank a stale candidate.
+{
+  const roster = makeRoster();
+  const supplied = action();
+  supplied.legalityEvidence = {
+    runtimeDecisionBinding: {
+      providerId: 'veyra-r244-current-viewer-me-skills-v1'
+    },
+    tokenCost: {
+      source: 'data/skill_book.json',
+      authority: 'canonical_fixed_game_rule',
+      readiness: {
+        status: 'satisfied',
+        currentTokens: 9,
+        requiredTokens: 5,
+        remainingAfterCost: 4,
+        evidence: [
+          'data/skill_book.json',
+          'data/skill_cost_reference_2026-11-06.json'
+        ]
+      }
+    }
+  };
+  let resolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [supplied],
+    actionResolvers: {
+      Heal(args) {
+        resolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'readiness.currentTokens',
+  'deterministic policy must reject a stale R244 readiness receipt before simulation');
+  assert.equal(resolverCalls, 0,
+    'a stale decision-time token receipt must not invoke the deterministic policy resolver');
+  assert.equal(roster[0].tokens, 10,
+    'rejected policy readiness must leave the input roster untouched');
+}
+
+// The current-viewer candidate producer and Native Engine share this exact
  // detached ledger contract. The helper reports affordability without choosing
  // whether the caller excludes a candidate or rejects an attempted execution.
 {
