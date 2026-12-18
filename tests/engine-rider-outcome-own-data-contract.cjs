@@ -521,21 +521,43 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     const actor = makeNativeCombatant('native-mechanic-unknown-sidecar-attacker', 'ally');
     const defender = makeNativeCombatant('native-mechanic-unknown-sidecar-defender', 'enemy');
     const action = makeNativeAttackAction(actor.id, defender.id);
-    let descriptorReads = 0;
+    const roster = [actor, defender];
     const sourceFieldStates = {
       ...makeStatusTags(defender),
       unregisteredSourceTag: 'absent'
     };
-    defender.sourceFieldStates = new Proxy(sourceFieldStates, {
-      getOwnPropertyDescriptor(target, key) {
-        descriptorReads += 1;
-        return Reflect.getOwnPropertyDescriptor(target, key);
-      }
+    // Establish the no-mutation baseline before adding the descriptor-counting
+    // Proxy so test-side reflection does not count as Native consumer activity.
+    defender.sourceFieldStates = sourceFieldStates;
+    const before = snapshotNativeRosterWithoutSourceFieldStates(roster);
+    let descriptorReads = 0;
+    Object.defineProperty(defender, 'sourceFieldStates', {
+      value: new Proxy(sourceFieldStates, {
+        getOwnPropertyDescriptor(target, key) {
+          descriptorReads += 1;
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        }
+      }),
+      configurable: true,
+      enumerable: true,
+      writable: true
     });
-    assertNativeMechanicRejected('unregistered source tag', [actor, defender], action,
-      'sourceFieldStates', 'unknown_member');
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55819),
+      eventKey: 'native-mechanic-unregistered-source-tag'
+    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+      && error.field === 'sourceFieldStates' && error.reason === 'unknown_member',
+    'an unregistered in-cap source tag must be rejected at the Native consumer boundary');
     assert.equal(descriptorReads, 0,
       'Native must reject an unregistered tag before per-key descriptor reads');
+    Object.defineProperty(defender, 'sourceFieldStates', {
+      value: sourceFieldStates,
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+    assert.deepEqual(snapshotNativeRosterWithoutSourceFieldStates(roster), before,
+      'unregistered source-tag rejection must leave the caller roster unchanged');
   }
 
   // The maintained R244 Native producer can emit exactly 32 tags across the
