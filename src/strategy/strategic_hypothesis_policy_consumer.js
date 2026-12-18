@@ -210,6 +210,7 @@ function scorePolicyWorld({
     safeMapSet(actionByExecutionKey, executionKey, action);
   }
   const seenExecutionKeys = new SAFE_SET_CONSTRUCTOR();
+  let seenExecutionKeyCount = 0;
   const rankedActions = [];
   const candidateScores = [];
   let nextEligibleRank = 1;
@@ -231,6 +232,7 @@ function scorePolicyWorld({
         'PolicyRuntime did not preserve a unique exact source candidate object');
     }
     safeSetAdd(seenExecutionKeys, executionKey);
+    seenExecutionKeyCount += 1;
     const decisionScore = row.decisionScore;
     if (hasQualifiedHeuristic && row.rankingEligible
         && (typeof decisionScore !== 'number' || !SAFE_NUMBER_IS_FINITE(decisionScore))) {
@@ -294,7 +296,7 @@ function scorePolicyWorld({
       rank: row.rankingEligible ? nextEligibleRank++ : null
     });
   }
-  if (seenExecutionKeys.size !== legalActions.length) {
+  if (seenExecutionKeyCount !== legalActions.length) {
     fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_COVERAGE_INCOMPLETE',
       'PolicyRuntime omitted or duplicated one or more source candidate rows');
   }
