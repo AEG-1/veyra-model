@@ -128,11 +128,15 @@ function inspectProjectedOwnField(unit, field) {
 function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
   try {
     const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
-    if (valueDescriptor && !LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, valueDescriptor, ['value'])) {
+    if (valueDescriptor
+        && (!LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
+          || valueDescriptor.enumerable !== true)) {
       return { valid: false, present: true, value: undefined };
     }
     const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, stateField);
-    if (!stateDescriptor || !LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, stateDescriptor, ['value'])
+    if (!stateDescriptor
+        || !LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, stateDescriptor, ['value'])
+        || stateDescriptor.enumerable !== true
         || typeof stateDescriptor.value !== 'string'
         || !isProjectedSourceFieldState(stateDescriptor.value)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
