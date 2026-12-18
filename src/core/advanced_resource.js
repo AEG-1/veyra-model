@@ -22,6 +22,10 @@ const RESOURCE_TRANSITION_MATH_MIN = Math.min;
 const RESOURCE_TRANSITION_MATH_MAX = Math.max;
 const RESOURCE_TRANSITION_REFLECT_APPLY = Reflect.apply;
 const RESOURCE_TRANSITION_ERROR = Error;
+const RESOURCE_TRANSITION_TYPE_ERROR = TypeError;
+const RESOURCE_TRANSITION_RANGE_ERROR = RangeError;
+const RESOURCE_TRANSITION_OBJECT_KEYS = Object.keys;
+const RESOURCE_TRANSITION_READ_SET_CAPACITY = 32;
 const RESOURCE_TRANSITION_OBJECT_IS = Object.is;
 const RESOURCE_TRANSITION_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
 const RESOURCE_TRANSITION_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
@@ -56,11 +60,105 @@ function resourceArrayIncludes(values, expected) {
 }
 
 
-function resourceOwnerTurnError(message, code, details = {}) {
-  const error = new Error(message);
-  error.code = code;
-  Object.assign(error, details);
+function resourceArrayJoin(values, separator) {
+  let output = '';
+  for (let index = 0; index < values.length; index += 1) {
+    if (index > 0) output += separator;
+    output += values[index];
+  }
+  return output;
+}
+
+function resourceCaptureOwnDescriptor(readSet, record, key, label, descriptor) {
+  if (!readSet) return true;
+  if (readSet.length >= RESOURCE_TRANSITION_READ_SET_CAPACITY) return false;
+  const present = descriptor !== undefined && descriptor !== null;
+  const isData = present && resourceTransitionHasOwn(descriptor, 'value');
+  resourceArrayAppend(readSet, {
+    record,
+    key,
+    label,
+    snapshot: present ? {
+      present: true,
+      enumerable: descriptor.enumerable,
+      configurable: descriptor.configurable,
+      isData,
+      writable: isData ? descriptor.writable : undefined,
+      value: isData ? descriptor.value : undefined,
+      get: isData ? undefined : descriptor.get,
+      set: isData ? undefined : descriptor.set
+    } : { present: false }
+  });
+  return true;
+}
+
+function resourceOwnDescriptorMatches(actual, expected) {
+  const present = actual !== undefined && actual !== null;
+  if (present !== expected.present) return false;
+  if (!present) return true;
+  const isData = resourceTransitionHasOwn(actual, 'value');
+  if (isData !== expected.isData
+      || actual.enumerable !== expected.enumerable
+      || actual.configurable !== expected.configurable) return false;
+  if (isData) {
+    return actual.writable === expected.writable
+      && RESOURCE_TRANSITION_OBJECT_IS(actual.value, expected.value);
+  }
+  return RESOURCE_TRANSITION_OBJECT_IS(actual.get, expected.get)
+    && RESOURCE_TRANSITION_OBJECT_IS(actual.set, expected.set);
+}
+
+function resourceSourceReadSetMismatch(readSet) {
+  // Descriptor reflection on caller Proxies is observable and may mutate a
+  // previously read field. These bounded confirmation sweeps detect the
+  // concrete single-shot drift cases covered by tests. They are not a claim
+  // of atomic isolation from arbitrary cross-object Proxy reentrancy; runtime
+  // combatants and resource-transition records are ordinary own-data values.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 2;
+    for (let offset = 0; offset < readSet.length; offset += 1) {
+      const index = reverse ? readSet.length - 1 - offset : offset;
+      const entry = readSet[index];
+      let current;
+      try {
+        current = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.key);
+      } catch (_reflectionError) {
+        return entry.label;
+      }
+      if (!resourceOwnDescriptorMatches(current, entry.snapshot)) return entry.label;
+    }
+  }
+  return null;
+}
+
+function resourceAssertReadSetStable(readSet, onMismatch) {
+  const mismatch = resourceSourceReadSetMismatch(readSet);
+  if (mismatch !== null) onMismatch(mismatch);
+}
+
+function resourceCreateTypedError(ErrorConstructor, message, code, details = {}) {
+  const error = new ErrorConstructor(message);
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'code', {
+    value: code,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+  const keys = RESOURCE_TRANSITION_OBJECT_KEYS(details);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, key, {
+      value: details[key],
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+  }
   return error;
+}
+
+function resourceOwnerTurnError(message, code, details = {}) {
+  return resourceCreateTypedError(RESOURCE_TRANSITION_ERROR, message, code, details);
 }
 
 /**
@@ -122,7 +220,7 @@ function previewInquisitorZealOwnerTurnGain(unit) {
     overflow: RESOURCE_TRANSITION_MATH_MAX(0, state.value + INQUISITOR_OWNER_TURN_ZEAL_GAIN - state.max),
     consumedBeforeGain: false
   };
-  Object.defineProperty(transition, RESOURCE_ALIAS_KEYS, {
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(transition, RESOURCE_ALIAS_KEYS, {
     value: resourceAliasKeys
   });
   return transition;
@@ -136,28 +234,35 @@ function applyInquisitorZealOwnerTurnGain(unit) {
 
 function finiteNonnegative(value, label) {
   if (typeof value !== 'number' || !RESOURCE_TRANSITION_NUMBER_IS_FINITE(value) || value < 0) {
-    throw new TypeError(`${label} must be a finite nonnegative number`);
+    throw new RESOURCE_TRANSITION_TYPE_ERROR(`${label} must be a finite nonnegative number`);
   }
   return value;
 }
 
 function unknownResourceField(field) {
-  const error = new RangeError(`Combatant ${field} is not backed by an own data property`);
-  error.code = 'RESOURCE_STATE_UNKNOWN';
-  error.unknownFields = [field];
-  error.unknownResourceFields = resourceArrayIncludes(RESOURCE_KEYS, field) ? [field] : [];
-  error.unknownResourceMaxFields = resourceArrayIncludes(RESOURCE_MAX_KEYS, field) ? [field] : [];
-  throw error;
+  throw resourceCreateTypedError(
+    RESOURCE_TRANSITION_RANGE_ERROR,
+    `Combatant ${field} is not backed by an own data property`,
+    'RESOURCE_STATE_UNKNOWN',
+    {
+      unknownFields: [field],
+      unknownResourceFields: resourceArrayIncludes(RESOURCE_KEYS, field) ? [field] : [],
+      unknownResourceMaxFields: resourceArrayIncludes(RESOURCE_MAX_KEYS, field) ? [field] : []
+    }
+  );
 }
 
 // Resource values are source observations, not arbitrary JavaScript property
 // lookups. Read descriptors once so inherited values and accessors cannot be
 // mistaken for numeric state or execute caller-controlled code during a read.
-function readOwnResourceField(record, key, field = key) {
+function readOwnResourceField(record, key, field = key, sourceReadSet = null) {
   let descriptor;
   try {
     descriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
   } catch (_reflectionError) {
+    unknownResourceField(field);
+  }
+  if (!resourceCaptureOwnDescriptor(sourceReadSet, record, key, field, descriptor)) {
     unknownResourceField(field);
   }
   if (!descriptor) {
@@ -172,45 +277,73 @@ function readOwnResourceField(record, key, field = key) {
   return { present: true, value: descriptor.value, descriptor };
 }
 
-function readOwnResourceAliases(unit, keys) {
+function readOwnResourceAliases(unit, keys, sourceReadSet = null) {
   const entries = [];
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
-    const field = readOwnResourceField(unit, key);
+    const field = readOwnResourceField(unit, key, key, sourceReadSet);
     resourceArrayAppend(entries, { key, present: field.present, value: field.value, descriptor: field.descriptor });
   }
   return entries;
 }
 
-function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false) {
+function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false, sourceReadSet = null) {
   const states = statesEntry.value;
   // Simulator-owned actors have no browser wire provenance and retain the
   // established in-memory numeric contract. R244 current-viewer actors carry
   // explicit source states, including absence and coercible non-number types.
   if (!statesEntry.present || !states || typeof states !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(states)) return;
-  const stateEntry = readOwnResourceField(states, sourceField, 'sourceFieldStates.' + sourceField);
+  const stateEntry = readOwnResourceField(states, sourceField, 'sourceFieldStates.' + sourceField, sourceReadSet);
   if (!stateEntry.present) return;
   if (resourceArrayIncludes(allowedStates, stateEntry.value)) return;
-  const error = new RangeError(`Combatant ${nativeField} is not backed by an explicit JSON-number source value`);
-  error.code = 'RESOURCE_STATE_UNKNOWN';
-  error.unknownFields = [nativeField];
-  error.unknownResourceFields = maxField ? [] : [nativeField];
-  error.unknownResourceMaxFields = maxField ? [nativeField] : [];
-  error.sourceFieldStates = { [sourceField]: stateEntry.value };
-  throw error;
+  throw resourceCreateTypedError(
+    RESOURCE_TRANSITION_RANGE_ERROR,
+    `Combatant ${nativeField} is not backed by an explicit JSON-number source value`,
+    'RESOURCE_STATE_UNKNOWN',
+    {
+      unknownFields: [nativeField],
+      unknownResourceFields: maxField ? [] : [nativeField],
+      unknownResourceMaxFields: maxField ? [nativeField] : [],
+      sourceFieldStates: { [sourceField]: stateEntry.value }
+    }
+  );
 }
 
 /** Read one canonical resource value without guessing when aliases conflict. */
-function readAdvancedResource(unit, { max: maxOverride } = {}) {
-  if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) throw new TypeError('unit must be a combatant object');
-  const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates');
-  assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'], 'resource');
-  assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource_max', ['number_positive'], 'resourceMax', true);
+function readAdvancedResourceWithReadSet(unit, options, sourceReadSet) {
+  if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) {
+    throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
+  }
+  if (options === null) {
+    throw new RESOURCE_TRANSITION_TYPE_ERROR('resource read options must be a record or undefined');
+  }
+  const ownsSourceReadSet = sourceReadSet === null;
+  const activeSourceReadSet = ownsSourceReadSet ? [] : sourceReadSet;
+  let maxOverride;
+  if ((typeof options === 'object' || typeof options === 'function') && options !== null) {
+    const maxEntry = readOwnResourceField(options, 'max', 'options.max', activeSourceReadSet);
+    if (maxEntry.present) maxOverride = maxEntry.value;
+  }
+  const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates', 'sourceFieldStates', activeSourceReadSet);
+  assertNumericResourceSourceState(
+    sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'],
+    'resource', false, activeSourceReadSet
+  );
+  assertNumericResourceSourceState(
+    sourceStatesEntry, 'advanced_resource_max', ['number_positive'],
+    'resourceMax', true, activeSourceReadSet
+  );
   // Null, undefined and missing aliases are all unknown observations.
   // Resource and maximum state must be explicit own values; an explicit max
   // override may supply the maximum when no stored maximum alias exists.
-  const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS);
-  const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS);
+  const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS, activeSourceReadSet);
+  const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS, activeSourceReadSet);
+  // A caller-supplied read set belongs to a larger atomic preview. Defer its
+  // confirmation until that caller has captured all related inputs (including
+  // transition operands and alive); standalone reads still validate here.
+  if (ownsSourceReadSet) {
+    resourceAssertReadSetStable(activeSourceReadSet, unknownResourceField);
+  }
   const unknownResourceFields = [];
   const unknownResourceMaxFields = [];
   for (let index = 0; index < resourceEntries.length; index += 1) {
@@ -229,12 +362,12 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     for (let index = 0; index < unknownResourceMaxFields.length; index += 1) {
       resourceArrayAppend(unknownFields, unknownResourceMaxFields[index]);
     }
-    const error = new RangeError('Combatant resource state contains explicitly unknown aliases');
-    error.code = 'RESOURCE_STATE_UNKNOWN';
-    error.unknownFields = unknownFields;
-    error.unknownResourceFields = unknownResourceFields;
-    error.unknownResourceMaxFields = unknownResourceMaxFields;
-    throw error;
+    throw resourceCreateTypedError(
+      RESOURCE_TRANSITION_RANGE_ERROR,
+      'Combatant resource state contains explicitly unknown aliases',
+      'RESOURCE_STATE_UNKNOWN',
+      { unknownFields, unknownResourceFields, unknownResourceMaxFields }
+    );
   }
   const present = [];
   const values = [];
@@ -250,16 +383,18 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     if (values[index] !== values[0]) resourceAliasConflict = true;
   }
   if (resourceAliasConflict) {
-    const error = new RangeError('Combatant resource aliases disagree');
-    error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
     const resourceFields = {};
     for (let index = 0; index < present.length; index += 1) {
-      Object.defineProperty(resourceFields, present[index].key, {
+      RESOURCE_TRANSITION_DEFINE_PROPERTY(resourceFields, present[index].key, {
         value: values[index], enumerable: true, configurable: true, writable: true
       });
     }
-    error.resourceFields = resourceFields;
-    throw error;
+    throw resourceCreateTypedError(
+      RESOURCE_TRANSITION_RANGE_ERROR,
+      'Combatant resource aliases disagree',
+      'RESOURCE_STATE_ALIAS_CONFLICT',
+      { resourceFields }
+    );
   }
   if (!values.length) unknownResourceField('resource');
   const value = values[0];
@@ -280,48 +415,56 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
     if (maxValues[index] !== maxValues[0]) maxAliasConflict = true;
   }
   if (maxAliasConflict) {
-    const error = new RangeError('Combatant resource maximum aliases disagree');
-    error.code = 'RESOURCE_STATE_ALIAS_CONFLICT';
     const resourceMaxFields = {};
     for (let index = 0; index < maxPresent.length; index += 1) {
-      Object.defineProperty(resourceMaxFields, maxPresent[index].key, {
+      RESOURCE_TRANSITION_DEFINE_PROPERTY(resourceMaxFields, maxPresent[index].key, {
         value: maxValues[index], enumerable: true, configurable: true, writable: true
       });
     }
-    error.resourceMaxFields = resourceMaxFields;
-    throw error;
+    throw resourceCreateTypedError(
+      RESOURCE_TRANSITION_RANGE_ERROR,
+      'Combatant resource maximum aliases disagree',
+      'RESOURCE_STATE_ALIAS_CONFLICT',
+      { resourceMaxFields }
+    );
   }
   const maxField = maxPresent.length ? { key: maxPresent[0].key, value: maxValues[0] } : null;
   if (!maxField && maxOverride == null) unknownResourceField('resourceMax');
   const storedMax = maxField ? maxField.value : null;
   const max = maxOverride == null ? storedMax : finiteNonnegative(maxOverride, 'max');
-  if (max <= 0) throw new RangeError('resource maximum must be greater than zero');
+  if (max <= 0) throw new RESOURCE_TRANSITION_RANGE_ERROR('resource maximum must be greater than zero');
   if (maxField && maxOverride != null && storedMax !== max) {
     throw resourceMismatch('Captured resource maximum differs from the stored maximum', { storedMax, capturedMax: max });
   }
-  if (value > max) throw new RangeError(`resource ${value} exceeds its maximum ${max}`);
+  if (value > max) throw new RESOURCE_TRANSITION_RANGE_ERROR(`resource ${value} exceeds its maximum ${max}`);
   const state = { value, max, sourceKey: present[0]?.key || 'resource' };
-  Object.defineProperty(state, RESOURCE_ALIAS_KEYS, {
-    value: Object.freeze({
-      resource: Object.freeze((() => {
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(state, RESOURCE_ALIAS_KEYS, {
+    value: RESOURCE_TRANSITION_FREEZE({
+      resource: RESOURCE_TRANSITION_FREEZE((() => {
         const rows = [];
         for (let index = 0; index < present.length; index += 1) {
           const entry = present[index];
-          resourceArrayAppend(rows, Object.freeze({ key: entry.key, descriptor: entry.descriptor }));
+          resourceArrayAppend(rows, RESOURCE_TRANSITION_FREEZE({ key: entry.key, descriptor: entry.descriptor }));
         }
         return rows;
       })()),
-      max: Object.freeze((() => {
+      max: RESOURCE_TRANSITION_FREEZE((() => {
         const rows = [];
         for (let index = 0; index < maxPresent.length; index += 1) {
           const entry = maxPresent[index];
-          resourceArrayAppend(rows, Object.freeze({ key: entry.key, descriptor: entry.descriptor }));
+          resourceArrayAppend(rows, RESOURCE_TRANSITION_FREEZE({ key: entry.key, descriptor: entry.descriptor }));
         }
         return rows;
       })())
     })
   });
   return state;
+}
+
+// Public reads always own and validate their complete source read set. The
+// shared-set form remains private to previewResourceTransition().
+function readAdvancedResource(unit, options = {}) {
+  return readAdvancedResourceWithReadSet(unit, options, null);
 }
 
 function resourceCommitError(message, code, details = {}) {
@@ -445,7 +588,7 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
     const { key, descriptor, nextValue } = operations[index];
     if (descriptor && !descriptor.configurable && !descriptor.writable
         && !RESOURCE_TRANSITION_OBJECT_IS(descriptor.value, nextValue)) {
-      throw new TypeError(`Combatant ${key} resource field is not writable`);
+      throw new RESOURCE_TRANSITION_TYPE_ERROR(`Combatant ${key} resource field is not writable`);
     }
   }
   let needsCreate = false;
@@ -457,10 +600,10 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
     try {
       extensible = RESOURCE_TRANSITION_OBJECT_IS_EXTENSIBLE(unit);
     } catch (_reflectionError) {
-      throw new TypeError('Combatant resource fields cannot be safely created');
+      throw new RESOURCE_TRANSITION_TYPE_ERROR('Combatant resource fields cannot be safely created');
     }
     if (!extensible) {
-      throw new TypeError('Combatant resource fields cannot be created on a non-extensible record');
+      throw new RESOURCE_TRANSITION_TYPE_ERROR('Combatant resource fields cannot be created on a non-extensible record');
     }
   }
 
@@ -562,10 +705,9 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
 }
 
 function resourceMismatch(message, details = {}) {
-  const error = new Error(message);
-  error.code = 'RESOURCE_TRANSITION_MISMATCH';
-  Object.assign(error, details);
-  return error;
+  return resourceCreateTypedError(
+    RESOURCE_TRANSITION_ERROR, message, 'RESOURCE_TRANSITION_MISMATCH', details
+  );
 }
 
 /**
@@ -580,8 +722,8 @@ function resourceMismatch(message, details = {}) {
 function applyAdvancedResourceAction(unit, { gain = 25, max = null, consumeAtMax = true, gainOnlyIfAlive = true } = {}) {
   const state = readAdvancedResource(unit, { max });
   finiteNonnegative(gain, 'gain');
-  if (typeof consumeAtMax !== 'boolean') throw new TypeError('consumeAtMax must be boolean');
-  if (typeof gainOnlyIfAlive !== 'boolean') throw new TypeError('gainOnlyIfAlive must be boolean');
+  if (typeof consumeAtMax !== 'boolean') throw new RESOURCE_TRANSITION_TYPE_ERROR('consumeAtMax must be boolean');
+  if (typeof gainOnlyIfAlive !== 'boolean') throw new RESOURCE_TRANSITION_TYPE_ERROR('gainOnlyIfAlive must be boolean');
   const consumedBeforeGain = consumeAtMax && state.value === state.max;
   const beforeGain = consumedBeforeGain ? 0 : state.value;
   // The terminal-capture residuals support the observed sequence: full meter
@@ -606,14 +748,14 @@ function applyAdvancedResourceAction(unit, { gain = 25, max = null, consumeAtMax
  * state). Mismatches throw; they are never corrected or normalized away.
  */
 function applyCapturedAdvancedResourceTransition(unit, formula) {
-  if (!formula || typeof formula !== 'object') throw new TypeError('captured resource formula is required');
+  if (!formula || typeof formula !== 'object') throw new RESOURCE_TRANSITION_TYPE_ERROR('captured resource formula is required');
   const required = ['before', 'after', 'max', 'consumed_before_gain'];
   const missing = [];
   for (let index = 0; index < required.length; index += 1) {
     const key = required[index];
     if (formula[key] == null) resourceArrayAppend(missing, key);
   }
-  if (missing.length) throw new TypeError(`captured resource formula missing: ${missing.join(', ')}`);
+  if (missing.length) throw new RESOURCE_TRANSITION_TYPE_ERROR(`captured resource formula missing: ${resourceArrayJoin(missing, ', ')}`);
   const state = readAdvancedResource(unit, { max: formula.max });
   const before = finiteNonnegative(formula.before, 'formula.before');
   const after = finiteNonnegative(formula.after, 'formula.after');
@@ -621,7 +763,7 @@ function applyCapturedAdvancedResourceTransition(unit, formula) {
   const consumedRaw = formula.consumed_before_gain;
   const consumed = consumedRaw === true || consumedRaw === 1;
   if (!(consumedRaw === false || consumedRaw === true || consumedRaw === 0 || consumedRaw === 1)) {
-    throw new TypeError('formula.consumed_before_gain must be boolean or 0/1');
+    throw new RESOURCE_TRANSITION_TYPE_ERROR('formula.consumed_before_gain must be boolean or 0/1');
   }
   if (max !== state.max) throw resourceMismatch('Captured resource maximum differs from current state', { currentMax: state.max, capturedMax: max });
   if (consumed && state.value !== max) {
@@ -653,21 +795,40 @@ const CAPTURED_RESOURCE_FORMULA_FIELDS = Object.freeze([
   'before', 'after', 'max', 'consumed_before_gain'
 ]);
 
-function invalidResourceTransitionInput(field) {
-  const error = new TypeError('resourceTransition ' + field + ' must be an own data property');
-  error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
-  error.field = field;
+function invalidResourceTransitionInput(field, reason = 'malformed') {
+  const error = new RESOURCE_TRANSITION_TYPE_ERROR('resourceTransition ' + field + ' must be an own data property');
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'field', {
+    value: field,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'reason', {
+    value: reason,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
   throw error;
 }
 
-function readOwnResourceTransitionField(record, field, path) {
+function readOwnResourceTransitionField(record, field, path, sourceReadSet = null) {
   let descriptor;
   try {
     descriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
   } catch (_reflectionError) {
     // Proxy reflection traps can execute here, but their exceptions are
     // normalized without reading caller-controlled error properties.
-    invalidResourceTransitionInput(path);
+    invalidResourceTransitionInput(path, 'reflection_failed');
+  }
+  if (!resourceCaptureOwnDescriptor(sourceReadSet, record, field, path, descriptor)) {
+    invalidResourceTransitionInput(path, 'snapshot_read_set_limit');
   }
   if (!descriptor) {
     let inherited;
@@ -675,13 +836,13 @@ function readOwnResourceTransitionField(record, field, path) {
       inherited = field in record;
     } catch (_reflectionError) {
       // The `in` operator can also invoke a Proxy has trap.
-      invalidResourceTransitionInput(path);
+      invalidResourceTransitionInput(path, 'reflection_failed');
     }
-    if (inherited) invalidResourceTransitionInput(path);
+    if (inherited) invalidResourceTransitionInput(path, 'inherited');
     return { present: false, value: undefined };
   }
   if (!resourceTransitionHasOwn(descriptor, 'value')) {
-    invalidResourceTransitionInput(path);
+    invalidResourceTransitionInput(path, 'accessor');
   }
   return { present: true, value: descriptor.value };
 }
@@ -692,14 +853,22 @@ function readOwnResourceTransitionField(record, field, path) {
  * caller-owned accessor or nested formula record would let those two reads
  * disagree after the exchange has mutated participants.
  */
-function snapshotResourceTransition(transition) {
+function snapshotResourceTransitionWithReadSet(transition, sourceReadSet) {
   if (transition == null) return transition;
-  if (typeof transition !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition)) {
-    throw new TypeError('resourceTransition must be an object');
+  let transitionIsArray;
+  try {
+    transitionIsArray = RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition);
+  } catch (_reflectionError) {
+    invalidResourceTransitionInput('transition', 'reflection_failed');
+  }
+  if (typeof transition !== 'object' || transitionIsArray) {
+    throw new RESOURCE_TRANSITION_TYPE_ERROR('resourceTransition must be an object');
   }
 
   const snapshot = RESOURCE_TRANSITION_CREATE(null);
-  const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula');
+  const ownsSourceReadSet = sourceReadSet === null;
+  const activeSourceReadSet = ownsSourceReadSet ? [] : sourceReadSet;
+  const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula', activeSourceReadSet);
   if (formulaEntry.present) {
     let formula = formulaEntry.value;
     // A truthy formula selects the captured replay path. The ordinary action
@@ -712,7 +881,7 @@ function snapshotResourceTransition(transition) {
       for (let formulaIndex = 0; formulaIndex < CAPTURED_RESOURCE_FORMULA_FIELDS.length; formulaIndex += 1) {
         const formulaField = CAPTURED_RESOURCE_FORMULA_FIELDS[formulaIndex];
         const formulaFieldEntry = readOwnResourceTransitionField(
-          formula, formulaField, 'formula.' + formulaField);
+          formula, formulaField, 'formula.' + formulaField, activeSourceReadSet);
         if (formulaFieldEntry.present) {
           RESOURCE_TRANSITION_DEFINE_PROPERTY(formulaSnapshot, formulaField, {
             value: formulaFieldEntry.value,
@@ -730,7 +899,13 @@ function snapshotResourceTransition(transition) {
       writable: false,
       configurable: false
     });
-    if (formula) return RESOURCE_TRANSITION_FREEZE(snapshot);
+    if (formula) {
+      if (ownsSourceReadSet) {
+        resourceAssertReadSetStable(activeSourceReadSet, field =>
+          invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+      }
+      return RESOURCE_TRANSITION_FREEZE(snapshot);
+    }
   }
 
   // Missing/falsy formula selects applyAdvancedResourceAction(), which only
@@ -739,7 +914,7 @@ function snapshotResourceTransition(transition) {
   const actionResourceFields = ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'];
   for (let fieldIndex = 0; fieldIndex < actionResourceFields.length; fieldIndex += 1) {
     const field = actionResourceFields[fieldIndex];
-    const entry = readOwnResourceTransitionField(transition, field, field);
+    const entry = readOwnResourceTransitionField(transition, field, field, activeSourceReadSet);
     if (entry.present) {
       RESOURCE_TRANSITION_DEFINE_PROPERTY(snapshot, field, {
         value: entry.value,
@@ -749,16 +924,87 @@ function snapshotResourceTransition(transition) {
       });
     }
   }
+  if (ownsSourceReadSet) {
+    resourceAssertReadSetStable(activeSourceReadSet, field =>
+      invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+  }
   return RESOURCE_TRANSITION_FREEZE(snapshot);
+}
+
+// Public snapshots always validate their own consumed source descriptors.
+// The shared-set variant is private and is used only by preview below.
+function snapshotResourceTransition(transition) {
+  return snapshotResourceTransitionWithReadSet(transition, null);
 }
 
 function applyResourceTransition(unit, transition) {
   if (transition == null) return null;
   if (!transition || typeof transition !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition)) {
-    throw new TypeError('resourceTransition must be an object');
+    throw new RESOURCE_TRANSITION_TYPE_ERROR('resourceTransition must be an object');
   }
   if (transition.formula) return applyCapturedAdvancedResourceTransition(unit, transition.formula);
   return applyAdvancedResourceAction(unit, transition);
+}
+
+/**
+ * Preview an action's deterministic Advanced Resource transition without
+ * mutating the caller-owned combatant. The same own-data snapshotter and
+ * reducer used by Native/StrategicPolicy are reused so training features do
+ * not maintain a second copy of consume-at-cap, gain, or captured-formula
+ * semantics.
+ */
+function previewResourceTransition(unit, transition) {
+  if (transition == null) return null;
+  const sourceReadSet = [];
+  const safeTransition = snapshotResourceTransitionWithReadSet(transition, sourceReadSet);
+  const formula = safeTransition && safeTransition.formula;
+  const maxOverride = formula && typeof formula === 'object'
+    ? formula.max ?? null
+    : (formula ? null : safeTransition.max ?? null);
+  const before = readAdvancedResourceWithReadSet(unit, { max: maxOverride }, sourceReadSet);
+  let alive;
+  const formulaTransition = !!formula;
+  const gainOnlyIfAlive = formulaTransition ? false : safeTransition.gainOnlyIfAlive;
+  if (!formulaTransition) {
+    if (gainOnlyIfAlive !== undefined && typeof gainOnlyIfAlive !== 'boolean') {
+      throw new RESOURCE_TRANSITION_TYPE_ERROR('gainOnlyIfAlive must be boolean');
+    }
+    // Survival-gated action gains consume an explicit same-actor boolean.
+    // Capture it in the same read set as transition operands/resource aliases;
+    // formula replay and explicitly ungated actions do not depend on alive and
+    // must not invoke its descriptor trap as an incidental side effect.
+    if (gainOnlyIfAlive !== false) {
+      const aliveEntry = readOwnResourceField(unit, 'alive', 'alive', sourceReadSet);
+      if (!aliveEntry.present || typeof aliveEntry.value !== 'boolean') {
+        unknownResourceField('alive');
+      }
+      alive = aliveEntry.value;
+    }
+  }
+  resourceAssertReadSetStable(sourceReadSet, field =>
+    invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+  const previewUnit = {
+    resource: before.value,
+    resourceMax: before.max,
+    alive
+  };
+  const transitionResult = applyResourceTransition(previewUnit, safeTransition);
+  const after = readAdvancedResource(previewUnit);
+  return RESOURCE_TRANSITION_FREEZE({
+    status: transitionResult?.status ?? 'applied',
+    before: before.value,
+    after: after.value,
+    delta: after.value - before.value,
+    max: after.max,
+    consumedBeforeGain: typeof transitionResult?.consumedBeforeGain === 'boolean'
+      ? transitionResult.consumedBeforeGain : null,
+    gainAllowed: typeof transitionResult?.gainAllowed === 'boolean'
+      ? transitionResult.gainAllowed : null,
+    requestedGain: typeof transitionResult?.requestedGain === 'number'
+      && RESOURCE_TRANSITION_NUMBER_IS_FINITE(transitionResult.requestedGain) ? transitionResult.requestedGain : null,
+    appliedGain: typeof transitionResult?.appliedGain === 'number'
+      && RESOURCE_TRANSITION_NUMBER_IS_FINITE(transitionResult.appliedGain) ? transitionResult.appliedGain : null
+  });
 }
 
 module.exports = {
@@ -768,6 +1014,7 @@ module.exports = {
   applyAdvancedResourceAction,
   applyCapturedAdvancedResourceTransition,
   snapshotResourceTransition,
-  applyResourceTransition
+  applyResourceTransition,
+  previewResourceTransition
 };
 
