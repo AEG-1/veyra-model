@@ -1312,12 +1312,15 @@ export function createVeyraBrowserShadowHost({
       hypothesisAssumptions: HOST_OBJECT_FREEZE(assumptions)
     });
     const worldStatus = ownDataValue(raw, 'status');
+    const presentation = summarizeHypothesisCandidatePresentation(
+      ownDataValue(raw, 'candidatePresentation'));
     return HOST_OBJECT_FREEZE({
       worldIndex: boundedDiagnosticInteger(ownDataValue(raw, 'worldIndex'), 0, 255),
       status: worldStatus === 'available' || worldStatus === 'not_available'
           || worldStatus === 'outcome_unresolved'
         ? worldStatus : 'not_observed',
       reasonCode: safeDiagnosticCode(ownDataValue(raw, 'reasonCode'), 'not_observed'),
+      ...(presentation ? { candidatePresentation: presentation } : {}),
       candidateDisposition: disposition
     });
   }
@@ -1346,9 +1349,6 @@ export function createVeyraBrowserShadowHost({
           best: ownDataValue(rankRange, 'best'), worst: ownDataValue(rankRange, 'worst')
         }) : null
     };
-    const presentation = summarizeHypothesisCandidatePresentation(
-      ownDataValue(raw, 'candidatePresentation'));
-    if (presentation) summary.candidatePresentation = presentation;
     const rawWorlds = ownDataValue(raw, 'availabilityByWorld');
     const worldCount = boundedDiagnosticArrayLength(rawWorlds, 256);
     if (worldCount !== null) {

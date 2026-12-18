@@ -1424,17 +1424,17 @@ async function main() {
                       scoreRange:{min:-0.25,max:0.75},
                       rankRange:{best:1,worst:2},
                       privateTargetId:'private-hypothesis-target',
-                      candidatePresentation:{
-                        actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
-                        tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
-                        readinessGates:{
-                          cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
-                          resourceReadiness:'satisfied',statusRestrictions:'satisfied',
-                          modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
-                        }
-                      },
                       availabilityByWorld:[{
                         worldIndex:0,status:'available',
+                        candidatePresentation:{
+                          actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+                          tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+                          readinessGates:{
+                            cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+                          }
+                        },
                         candidateDisposition:{
                           status:'available',candidateOrigin:'baseline_current_viewer_candidate',
                           candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
@@ -1633,18 +1633,18 @@ async function main() {
         candidateHandle:'candidate:0',
         scoreRange:{min:-0.25,max:0.75},
         rankRange:{best:1,worst:2},
-        candidatePresentation:{
-          actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
-          tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
-          readinessGates:{
-            cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
-            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
-            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
-          }
-        },
         availabilityByWorldCount:1,
         availabilityByWorld:[{
           worldIndex:0,status:'available',reasonCode:'not_observed',
+          candidatePresentation:{
+            actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+            tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+            readinessGates:{
+              cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+            }
+          },
           candidateDisposition:{
             status:'available',candidateOrigin:'baseline_current_viewer_candidate',
             candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
