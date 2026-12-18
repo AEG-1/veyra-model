@@ -3066,7 +3066,7 @@ const r389ProviderIdentity = {
     },
     nativeTokenLedger: {
       fields: ['tokens', 'tokensMax'],
-      knownness: 'own_data_nonnegative_safe_integers_with_tokens_lte_tokensMax',
+      knownness: 'own_data_tokens_nonnegative_safe_integer_tokensMax_positive_safe_integer_tokens_lte_tokensMax',
       unknownBehavior: 'withhold_charged_candidates_keep_slash',
       zeroBehavior: 'known_balance_but_unaffordable_for_charged_candidates'
     },
@@ -3132,6 +3132,15 @@ assert.deepEqual(r389ProviderSkills(r389InconsistentTokenResult), ['Slash']);
 assert.equal(r389InconsistentTokenResult.coverage.excludedSkills.find(row =>
   row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_token_balance_exceeds_maximum',
 'a token balance above its maximum is withheld as an inconsistent ledger');
+const r389ZeroMaximumTokenResult = r389ProviderResultForTokenState(actor => {
+  actor.tokens = 0;
+  actor.tokensMax = 0;
+}, 'zero-maximum');
+assert.deepEqual(r389ProviderSkills(r389ZeroMaximumTokenResult), ['Slash']);
+assert.equal(r389ZeroMaximumTokenResult.coverage.excludedSkills.find(row =>
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_token_maximum_malformed',
+'a zero Native token maximum is malformed rather than a usable ledger');
+
 
 
 
