@@ -52,6 +52,7 @@ function makeRoster({ tokensMax = 40 } = {}) {
   };
   const participants = [participant];
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let setterCalls = 0;
   let cloned = null;
   let failure = null;
@@ -70,6 +71,7 @@ function makeRoster({ tokensMax = 40 } = {}) {
     } else {
       delete Array.prototype[0];
     }
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
   }
 
   assert.equal(failure, null,
@@ -92,6 +94,8 @@ function makeRoster({ tokensMax = 40 } = {}) {
     'the cloned ledger is valid and branded for the detached Engine preview');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
     'restore the exact original inherited numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after the temporary numeric index setter');
 }
 
 function action() {
@@ -3359,6 +3363,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     poisonedStacks[method] = [];
   }
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let inheritedIndexSetterCalls = 0;
   let inheritedIndexSetterStack = null;
   let ownKeysCalls = 0;
@@ -3441,6 +3446,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     } else {
       delete Array.prototype[0];
     }
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
     roster[1] = originalLaterRow;
   }
 
@@ -3469,6 +3475,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   }], 'the public lifecycle event must retain the correct branded Aegis expiry identity');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
     'restore the exact original Array.prototype[0] descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after installing a numeric index setter');
   for (let index = 0; index < methodNames.length; index += 1) {
     const method = methodNames[index];
     assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, method), originalDescriptors[method],
@@ -3501,6 +3509,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     originals[method] = Object.getOwnPropertyDescriptor(Array.prototype, method);
   }
   const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let ownKeysCalls = 0;
   let failure = null;
   roster[1] = new Proxy(originalLaterRow, {
@@ -3538,6 +3547,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     }
     if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
     else delete Array.prototype[0];
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
     roster[1] = originalLaterRow;
   }
 
@@ -3552,6 +3562,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'restore the exact Array.prototype.every descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
     'restore the exact inherited numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after restoring the numeric-index descriptor');
 }
 
 // The exported combatant validator and stochastic runtime factory are
@@ -3789,6 +3801,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   const sourceLedger = recipient.aegisProtections;
   const sourceLink = sourceLedger[0];
   const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let setterCalls = 0;
   let cloned = null;
   let failure = null;
@@ -3806,6 +3819,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   } finally {
     if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
     else delete Array.prototype[0];
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
   }
 
   assert.equal(failure, null,
@@ -3814,6 +3828,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the outer participant array and nested Aegis ledger must use own-data index creation');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
     'the direct clone regression restores the exact original numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'the direct clone regression restores Array.prototype length as well as its index descriptor');
   assert.equal(Array.isArray(cloned), true);
   assert.equal(cloned.length, 2);
   assert.notEqual(cloned, source, 'the Engine owns a detached participant roster');
