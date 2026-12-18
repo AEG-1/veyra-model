@@ -1853,7 +1853,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     const expectedPairs = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
     const expectedPairsList = [];
     for (const targetId of eligible) for (const recipientKey of expectedSetKeys) {
-      const pairKey = String(targetId) + '\\u0000' + String(recipientKey);
+      const pairKey = String(targetId) + '\u0000' + String(recipientKey);
       if (!tokenBoundarySetHas(expectedPairs, pairKey)) {
         tokenBoundarySetAdd(expectedPairs, pairKey);
         expectedPairsList[expectedPairsList.length] = pairKey;
