@@ -802,7 +802,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
       initialState: [
         makeR388Combatant({
           id: ROOT_ID, side: 'ally', className: 'Paladin', position: 1,
-          hp: 40000, maxHP: 100000, poisonTurns: 0, poisoned: false,
+          hp: 20000, maxHP: 100000, poisonTurns: 0, poisoned: false,
           attackCore: 1200
         }),
         makeR388Combatant({
@@ -812,7 +812,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
         }),
         makeR388Combatant({
           id: POISONED_ID, side: 'ally', className: 'Paladin', position: 2,
-          hp: 80000, maxHP: 200000, poisonTurns: 2, poisoned: true,
+          hp: 150000, maxHP: 200000, poisonTurns: 2, poisoned: true,
           attackCore: 1200
         })
       ]
