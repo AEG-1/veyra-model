@@ -662,7 +662,10 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
 
 
 const beliefProjection = {
-  schema: CurrentBeliefProvider.FEATURE_SCHEMA,
+  // This fixture models the accepted R558 v1.11 WPR schema. The current
+  // R246 provider v1.12 projection remains WPR-unready until an authenticated
+  // exclusive action cursor exists; its rejection is tested below.
+  schema: 'veyra.opponent_runtime_state_features.v1.11.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
@@ -1038,7 +1041,7 @@ for (let index = 0; index < 32; index++) {
   });
 }
 const scaleProjection = {
-  schema: CurrentBeliefProvider.FEATURE_SCHEMA,
+  schema: 'veyra.opponent_runtime_state_features.v1.11.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
