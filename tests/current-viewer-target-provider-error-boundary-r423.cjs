@@ -446,15 +446,15 @@ function runPoisonedR423Fixture({
   let changed = false;
   const link = new Proxy(rawLink, {
     getOwnPropertyDescriptor(target, key) {
-      const descriptor = NativeReflect.getOwnPropertyDescriptor(target, key);
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
       if (key === 'source') {
         sourceReads += 1;
         // One initial snapshot plus two forward readset sweeps. Mutate after
         // actionsRemaining has already been checked in the second sweep.
         if (sourceReads === 3 && !changed) {
           changed = true;
-          NativeReflect.defineProperty(target, 'actionsRemaining', {
-            ...NativeReflect.getOwnPropertyDescriptor(target, 'actionsRemaining'),
+          nativeDefineProperty(target, 'actionsRemaining', {
+            ...nativeGetOwnPropertyDescriptor(target, 'actionsRemaining'),
             value: 1
           });
         }
@@ -488,11 +488,11 @@ function runPoisonedR423Fixture({
   let changed = false;
   const link = new Proxy(rawLink, {
     getOwnPropertyDescriptor(target, key) {
-      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
       if (key === 'sacredOathExtended' && !changed) {
         changed = true;
-        Reflect.defineProperty(target, 'actionsRemaining', {
-          ...Reflect.getOwnPropertyDescriptor(target, 'actionsRemaining'),
+        nativeDefineProperty(target, 'actionsRemaining', {
+          ...nativeGetOwnPropertyDescriptor(target, 'actionsRemaining'),
           value: 1
         });
       }
@@ -542,11 +542,11 @@ function runPoisonedR423Fixture({
       // This trap executes after the fixture intentionally poisons the page's
       // global Reflect binding. Use the test's captured intrinsic so the
       // caller-side mutation itself still completes.
-      const descriptor = NativeReflect.getOwnPropertyDescriptor(target, key);
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
       if (key === 'sacredOathExtended' && !changed) {
         changed = true;
-        NativeReflect.defineProperty(target, 'actionsRemaining', {
-          ...NativeReflect.getOwnPropertyDescriptor(target, 'actionsRemaining'),
+        nativeDefineProperty(target, 'actionsRemaining', {
+          ...nativeGetOwnPropertyDescriptor(target, 'actionsRemaining'),
           value: 1
         });
       }
@@ -578,10 +578,10 @@ function runPoisonedR423Fixture({
       assert.equal(recipient.id, 'stale-provider-recipient');
       // Attach the Proxy to the exact native roster object that the provider
       // will pass to listAegisRecipientSets, after fixture row construction.
-      NativeReflect.defineProperty(recipient, 'aegisProtections', {
+      nativeDefineProperty(recipient, 'aegisProtections', {
         value: [link], enumerable: true, writable: true, configurable: true
       });
-      const ledgerDescriptor = NativeReflect.getOwnPropertyDescriptor(
+      const ledgerDescriptor = nativeGetOwnPropertyDescriptor(
         recipient, 'aegisProtections'
       );
       assert.strictEqual(ledgerDescriptor.value[0], link,
@@ -631,11 +631,11 @@ function runPoisonedR423Fixture({
     getOwnPropertyDescriptor(target, key) {
       if (key === '2' && !published) {
         published = true;
-        Reflect.defineProperty(recipientLedger, '0', {
+        nativeDefineProperty(recipientLedger, '0', {
           value: replacementLink, enumerable: true, writable: true, configurable: true
         });
       }
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   assert.throws(() => AegisRecipientSets.listAegisRecipientSets(roster, actor), error =>
