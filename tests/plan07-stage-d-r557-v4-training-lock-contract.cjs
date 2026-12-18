@@ -47,6 +47,7 @@ for (const file of [
   'scripts/run_stage_d_model_selection.js',
   'scripts/run_stage_d_model_selection_r557_v4.js',
   'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
+  'tests/plan07-stage-d-training-runner-contract.cjs',
   'tests/plan07-stage-d-r557-v4-selection-contract.cjs',
   'src/strategy/strategic_observation.js',
   'src/strategy/strategic_value_observation.js',

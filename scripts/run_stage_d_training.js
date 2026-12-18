@@ -1784,11 +1784,8 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
   // same descriptor-only inspector classifies the candidate; a caller field
   // named resourceTransitionState is never used as evidence.
   const StrategicObservation = trainingModules().StrategicObservation;
-  let transitionDisposition =
+  const transitionDisposition =
     StrategicObservation.getActorObservableResourceTransitionDisposition(candidate);
-  if (!transitionDisposition) {
-    transitionDisposition = StrategicObservation.classifyActorObservableResourceTransition(candidate);
-  }
   const transitionDispositionNames = [
     'missing', 'explicit_null', 'own_data_valid',
     'inherited', 'accessor', 'malformed', 'reflection_failed'
