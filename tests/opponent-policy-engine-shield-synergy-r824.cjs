@@ -1031,7 +1031,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
       }),
       chaosOwnerStartProviderId: 'r824-r388-synthetic-chaos-owner-start-v1',
       chaosOwnerStartProviderConfigHash: DIGEST('a'),
-      horizonPlies: 32,
+      horizonPlies: 48,
       maxCandidates: 1,
       maxCells: 4,
       maxTotalBranches: 4
