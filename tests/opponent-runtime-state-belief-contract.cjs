@@ -1614,7 +1614,7 @@ function makeBelief(source, options = {}) {
   const targetEvent = controlled.historicalEventObservations.find(row => row.logId === 6);
   assert.equal(targetEvent.participantRole, 'target');
   assert.equal(targetEvent.actorRef, null);
-  assert.equal(targetEvent.actorIdentityKnownness, 'unmatched_same_response_roster_identity');
+  assert.equal(targetEvent.actorIdentityKnownness, 'not_found_in_same_response_roster');
   assert.equal(targetEvent.actorSourceIdentityKnownness, 'not_found_in_same_response_roster');
   assert.equal(targetEvent.loggedTargetRef, 'ally:1');
   assert.equal(targetEvent.loggedTargetIdentityKnownness, 'observed_same_response_roster_identity');
