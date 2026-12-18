@@ -586,7 +586,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         if (resolved.aegisOverkillPolicy !== null
             || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
               .includes(assumptions.aegisOverkillPolicy)) {
-          throw new TypeError('Aegis overkill Engine assumption is duplicated or unsupported');
+          throw new TypeError('Aegis overkill Engine assumptions are duplicated or unsupported');
         }
         resolved.aegisOverkillPolicy = assumptions.aegisOverkillPolicy;
         continue;
