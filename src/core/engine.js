@@ -17,6 +17,27 @@ const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
 const { readAdvancedResource, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 
+// Status-proc configuration is inspected during browser Engine setup, which
+// may occur after same-realm page code has poisoned Array iteration. Capture
+// the Set intrinsics before that boundary and populate sets by indexed reads.
+const ENGINE_SET_CONSTRUCTOR = Set;
+const ENGINE_SET_HAS = Set.prototype.has;
+const ENGINE_SET_ADD = Set.prototype.add;
+const ENGINE_REFLECT_APPLY = Reflect.apply;
+
+function engineSetHas(set, value) {
+  return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
+}
+function engineSetAdd(set, value) {
+  return ENGINE_REFLECT_APPLY(ENGINE_SET_ADD, set, [value]);
+}
+function engineSetFromArray(values) {
+  const result = new ENGINE_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) engineSetAdd(result, values[index]);
+  return result;
+}
+
+
 
 // Final Wish's poison burst is a separate, shield-piercing post-hit damage
 // transaction. Capture-backed Aegis cases split this burst independently of
@@ -194,7 +215,8 @@ function collectProcResolutionUncertainty(procResults) {
     if (effect.kind === 'value' && typeof effect.value === 'string' && effect.value.trim()) return effect.value;
     return 'unnamed';
   };
-  for (const procResult of procResults) {
+  for (let procIndex = 0; procIndex < procResults.length; procIndex += 1) {
+    const procResult = procResults[procIndex];
     const label = safeLabel(procResult);
     // trigger() and forcedTrigger() produce an explicit boolean. A false
     // result is a known non-trigger, not missing applied-outcome evidence.
@@ -248,21 +270,22 @@ function inspectStatusProcPrototype(proc, index, fields) {
     reject('prototype', 'must be inspectable');
   }
   const firstPrototype = prototype;
-  const visited = new Set([proc]);
-  const inheritedFields = new Set();
+  const visited = engineSetFromArray([proc]);
+  const inheritedFields = new ENGINE_SET_CONSTRUCTOR();
   for (let depth = 0; prototype !== null; depth += 1) {
-    if (depth >= STATUS_PROC_MAX_PROTOTYPE_DEPTH || visited.has(prototype)) {
+    if (depth >= STATUS_PROC_MAX_PROTOTYPE_DEPTH || engineSetHas(visited, prototype)) {
       reject('prototype', 'chain must be finite and acyclic');
     }
-    visited.add(prototype);
-    for (const field of fields) {
+    engineSetAdd(visited, prototype);
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(prototype, field);
       } catch (_reflectionError) {
         reject(field, 'descriptor must be inspectable');
       }
-      if (descriptor) inheritedFields.add(field);
+      if (descriptor) engineSetAdd(inheritedFields, field);
     }
     try {
       prototype = Object.getPrototypeOf(prototype);
@@ -354,7 +377,9 @@ function snapshotStatusProcConfig(procConfig) {
       ownDescriptors.set(field, descriptor);
       return descriptor;
     };
-    for (const field of STATUS_PROC_HEADER_FIELDS) readOwnDescriptor(field);
+    for (let fieldIndex = 0; fieldIndex < STATUS_PROC_HEADER_FIELDS.length; fieldIndex += 1) {
+      readOwnDescriptor(STATUS_PROC_HEADER_FIELDS[fieldIndex]);
+    }
     const effectDescriptor = ownDescriptors.get('effect');
     if (effectDescriptor && !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')) {
       const error = new TypeError('procConfig[' + index + '].effect must be an own data property');
@@ -378,15 +403,22 @@ function snapshotStatusProcConfig(procConfig) {
     const payloadFields = typeof effect === 'string'
       && Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, effect)
       ? STATUS_PROC_PAYLOAD_FIELDS[effect] : [];
-    for (const field of payloadFields) {
+    for (let fieldIndex = 0; fieldIndex < payloadFields.length; fieldIndex += 1) {
+      const field = payloadFields[fieldIndex];
       if (!ownDescriptors.has(field)) readOwnDescriptor(field);
     }
-    const fields = [...STATUS_PROC_HEADER_FIELDS, ...payloadFields];
+    const fields = [];
+    for (let fieldIndex = 0; fieldIndex < STATUS_PROC_HEADER_FIELDS.length; fieldIndex += 1) {
+      fields[fields.length] = STATUS_PROC_HEADER_FIELDS[fieldIndex];
+    }
+    for (let fieldIndex = 0; fieldIndex < payloadFields.length; fieldIndex += 1) {
+      fields[fields.length] = payloadFields[fieldIndex];
+    }
     // Inspect one bounded prototype snapshot for all relevant fields. Reusing
     // this result prevents repeated Proxy getPrototypeOf/descriptor traps from
     // presenting inconsistent inheritance between the discriminator/payload.
     const prototypeInfo = inspectStatusProcPrototype(proc, index, fields);
-    if (!effectDescriptor && prototypeInfo.inheritedFields.has('effect')) {
+    if (!effectDescriptor && prototypeInfo.engineSetHas(inheritedFields, 'effect')) {
       const error = new TypeError('procConfig[' + index + '].effect must not be inherited');
       error.code = 'STRATEGY_PROC_CONFIG_INVALID';
       error.index = index;
@@ -408,14 +440,15 @@ function snapshotStatusProcConfig(procConfig) {
 
     const snapshot = Object.create(null);
     const invalidStunFields = [];
-    for (const field of fields) {
+    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+      const field = fields[fieldIndex];
       const descriptor = ownDescriptors.get(field) ?? null;
       const manaShieldOperand = effect === 'mana_shield'
         && STATUS_PROC_PAYLOAD_FIELDS.mana_shield.includes(field);
       const stunOperand = effect === 'stun'
         && STATUS_PROC_PAYLOAD_FIELDS.stun.includes(field);
       if (!descriptor) {
-        if (prototypeInfo.inheritedFields.has(field)) {
+        if (engineSetHas(prototypeInfo.inheritedFields, field)) {
           if (stunOperand) {
             // Preserve the dedicated Stun/Oathshield validation code and
             // field ordering without retaining or reading inherited values.
@@ -749,7 +782,8 @@ function snapshotAttackModifiers(modifiers) {
   // unchanged; records and functions retain their own descriptor semantics.
   const source = Object(modifiers);
   const snapshot = Object.create(null);
-  for (const field of ATTACK_MODIFIER_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < ATTACK_MODIFIER_FIELDS.length; fieldIndex += 1) {
+    const field = ATTACK_MODIFIER_FIELDS[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(source, field);
@@ -788,8 +822,14 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
   'sourceFieldStates'
 ]);
 
-const ATTACKER_FORMULA_FIELDS = Object.freeze([
-  ...ATTACKER_PROBE_FIELDS,
+function engineAppendArrayValues(target, values) {
+  for (let index = 0; index < values.length; index += 1) target[target.length] = values[index];
+  return target;
+}
+
+const attackerFormulaFields = [];
+engineAppendArrayValues(attackerFormulaFields, ATTACKER_PROBE_FIELDS);
+engineAppendArrayValues(attackerFormulaFields, [
   'hp', 'maxHP', 'shield', 'attackCore', 'attackEquipment',
   'petAttackContribution', 'defenseCore', 'defenseEquipment',
   'petDefenseContribution', 'petDefenseRaw',
@@ -804,6 +844,7 @@ const ATTACKER_FORMULA_FIELDS = Object.freeze([
   'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
   'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
 ]);
+const ATTACKER_FORMULA_FIELDS = Object.freeze(attackerFormulaFields);
 
 function attackCombatantSnapshotFailure(field, reason, unitId = null) {
   const error = new TypeError('Attacker ' + field + ' must be an own data value before shield-action formula evaluation');
@@ -846,7 +887,8 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
       continue;
     }
     const detached = Object.create(null);
-    for (const name of effectFields) {
+    for (let fieldIndex = 0; fieldIndex < effectFields.length; fieldIndex += 1) {
+      const name = effectFields[fieldIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(row, name);
@@ -869,7 +911,9 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
 function snapshotAttackResourceSourceStates(value, unitId = null) {
   if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return value;
   const snapshot = Object.create(null);
-  for (const field of ['advanced_resource', 'advanced_resource_max']) {
+  const sourceStateFields = ['advanced_resource', 'advanced_resource_max'];
+  for (let fieldIndex = 0; fieldIndex < sourceStateFields.length; fieldIndex += 1) {
+    const field = sourceStateFields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -893,7 +937,8 @@ function snapshotAttackCombatantFields(unit, fields) {
   }
   const snapshot = Object.create(null);
   let unitId = null;
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(unit, field);
@@ -938,7 +983,9 @@ function cloneCombatantSnapshot(value) {
     }
     const safe = {};
     safeCopies.set(unit, safe);
-    for (const key of Reflect.ownKeys(unit)) {
+    const ownKeys = Reflect.ownKeys(unit);
+    for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+      const key = ownKeys[keyIndex];
       let descriptor;
       try {
         descriptor = Object.getOwnPropertyDescriptor(unit, key);
