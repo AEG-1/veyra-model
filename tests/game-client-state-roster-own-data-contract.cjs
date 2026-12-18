@@ -16,7 +16,7 @@ const effects = global.__require('src/core/effects.js');
 const combatEngine = global.__require('src/core/engine.js');
 const { RandomStream } = global.__require('src/core/random_triggers.js');
 const combatMath = require('../src/core/combat_math.js');
-const policyRuntime = global.__require('src/strategy/policy_runtime.js');
+const strategicPolicy = global.__require('src/strategy/strategic_policy.js');
 
 function battlePayload() {
   return {
@@ -2082,7 +2082,7 @@ function addCombatProfile(row, values = {}) {
   assert.equal(missingActor.currentCombatProfile.fields[0].state, 'absent');
   assert.equal(Object.hasOwn(missingActor, 'attackCore'), false);
   const missingTarget = missingBridge.roster.find(unit => unit.side === 'enemy');
-  const incompleteDecision = policyRuntime.chooseMechanicsMove({
+  const incompleteDecision = strategicPolicy.chooseStrategicMove({
     state: { combatants: missingBridge.roster },
     actorId: missingBridge.actorId,
     legalActions: [{
@@ -2111,7 +2111,7 @@ function addCombatProfile(row, values = {}) {
     payload: partialTargetPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const partialTarget = partialTargetBridge.roster.find(unit => unit.side === 'enemy');
-  const partialTargetDecision = policyRuntime.chooseMechanicsMove({
+  const partialTargetDecision = strategicPolicy.chooseStrategicMove({
     state: { combatants: partialTargetBridge.roster },
     actorId: partialTargetBridge.actorId,
     legalActions: [{
