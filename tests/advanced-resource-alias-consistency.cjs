@@ -449,6 +449,30 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   }
 }
 
+// A missing maximum may be materialized on successful settlement when
+// the caller supplies the explicit validated cap. The new descriptor is part
+// of the same verified commit as the current resource value.
+{
+  const backing = { resource: 50 };
+  const descriptorReads = { resource: 0, resourceMax: 0 };
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (Object.hasOwn(descriptorReads, key)) descriptorReads[key] += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const transition = applyAdvancedResourceAction(unit, { max: 100 });
+  assert.equal(transition.after, 75);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(backing, 'resource'), {
+    value: 75, writable: true, enumerable: true, configurable: true
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(backing, 'resourceMax'), {
+    value: 100, writable: true, enumerable: true, configurable: true
+  });
+  assert.deepEqual(descriptorReads, { resource: 2, resourceMax: 2 },
+    'both existing and newly created descriptors are verified after commit');
+}
+
 // A Proxy may acknowledge creation of a missing canonical maximum
 // without applying it. The post-commit descriptor sweep must detect the
 // absent alias and roll back the earlier current-resource write.
