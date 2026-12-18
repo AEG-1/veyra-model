@@ -1408,8 +1408,42 @@ function validateResolverState(beforeRoster, afterRoster, action) {
 }
 
 function prepareDeterministicTokenTransition(roster, action) {
+  const canonicalSkills = skillBook().skills;
+  const canonicalSkill = MATERIAL_STATE_INTRINSICS.objectHasOwn(
+    canonicalSkills, action.skill.name)
+    ? canonicalSkills[action.skill.name] : null;
+  if (!canonicalSkill || typeof canonicalSkill !== 'object') {
+    const error = new TypeError(
+      `action ${action.skill.name} has no canonical skill-cost rule`);
+    error.code = 'STRATEGY_SKILL_COST_RULE_MISSING';
+    throw error;
+  }
+  const canonicalCost = canonicalSkill.cost ?? 0;
+  if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(canonicalCost) || canonicalCost < 0) {
+    const error = new TypeError(
+      `canonical skill cost for ${action.skill.name} must be a nonnegative safe integer`);
+    error.code = 'STRATEGY_SKILL_COST_RULE_INVALID';
+    throw error;
+  }
+  if (action.skill.cost !== canonicalCost) {
+    const error = new TypeError(
+      `action ${action.skill.name} skill cost conflicts with the canonical skill book`);
+    error.code = 'STRATEGY_SKILL_COST_RULE_MISMATCH';
+    error.expectedCost = canonicalCost;
+    error.actualCost = action.skill.cost;
+    throw error;
+  }
   const transition = action.tokenTransition;
-  if (transition == null) return null;
+  if (transition == null) {
+    if (canonicalCost > 0) {
+      const error = new TypeError(
+        `action ${action.skill.name} requires an explicit tokenTransition for its canonical cost`);
+      error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
+      error.expectedCost = canonicalCost;
+      throw error;
+    }
+    return null;
+  }
   if (!transition || typeof transition !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(transition)) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
@@ -1433,8 +1467,13 @@ function prepareDeterministicTokenTransition(roster, action) {
       || transition.gainPhase !== 'after_action' || typeof transition.gainOnlyIfActorAlive !== 'boolean') {
     throw new TypeError(`action ${action.skill.name} tokenTransition phases, cap or survival policy are invalid`);
   }
-  if (transition.cost !== Number(action.skill.cost || 0)) {
-    throw new TypeError(`action ${action.skill.name} tokenTransition cost does not match its canonical skill cost`);
+  if (transition.cost !== canonicalCost) {
+    const error = new TypeError(
+      `action ${action.skill.name} tokenTransition cost conflicts with the canonical skill book`);
+    error.code = 'STRATEGY_SKILL_COST_MISMATCH';
+    error.expectedCost = canonicalCost;
+    error.actualCost = transition.cost;
+    throw error;
   }
   const beforeActor = findUnit(roster, action.actorId, 'token-ledger actor');
   if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(beforeActor.tokens) || !MATERIAL_STATE_INTRINSICS.isSafeInteger(beforeActor.tokensMax)

@@ -5,6 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const effects = require('../src/core/effects.js');
 const NativeTransition = require('../src/core/native_transition.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const skillRules = require('../src/core/skill_rules.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { readAdvancedResource } = require('../src/core/advanced_resource.js');
@@ -283,6 +284,80 @@ function noMutationResolver({ state }) {
     'the matching custom cost must settle exactly once');
   assert.equal(roster[0].tokens, 10,
     'successful custom settlement must not mutate the caller-owned roster');
+}
+
+// StrategicPolicy is a second consumer of the same canonical token rules.
+// It must not turn an advertised/catalog action price into a caller-controlled
+// free action, nor omit a positive-cost transition from the counterfactual.
+{
+  const healCost = skillRules.getSkill('Heal').cost;
+  assert.ok(Number.isSafeInteger(healCost) && healCost > 0,
+    'the policy parity probe requires a maintained positive-cost Heal rule');
+
+  function chooseHeal(suppliedAction) {
+    let resolverCalls = 0;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), events: [], uncertainty: [] };
+    };
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    let decision = null;
+    let failure = null;
+    try {
+      decision = StrategicPolicy.chooseStrategicMove({
+        state: { combatants: roster },
+        actorId: 'token-ledger-owner',
+        legalActions: [suppliedAction],
+        actionResolvers: { Heal: resolver },
+        luckSamples: 0,
+        nodeBudget: 16
+      });
+    } catch (error) {
+      failure = error;
+    }
+    return { decision, failure, resolverCalls, roster, before };
+  }
+
+  const underpriced = action();
+  underpriced.skill = { name: 'Heal', kind: 'heal', cost: 0 };
+  underpriced.tokenTransition.cost = 0;
+  const underpricedResult = chooseHeal(underpriced);
+  assert.equal(underpricedResult.failure?.code, 'STRATEGY_SKILL_COST_RULE_MISMATCH',
+    'the strategic simulator must not accept a zero-price override for canonical Heal');
+  assert.equal(underpricedResult.failure?.expectedCost, healCost);
+  assert.equal(underpricedResult.failure?.actualCost, 0);
+  assert.equal(underpricedResult.resolverCalls, 0,
+    'a forged canonical price must fail before the simulator invokes its resolver');
+  assert.deepEqual(underpricedResult.roster, underpricedResult.before,
+    'a forged price must not mutate the simulator root state');
+
+  const missingLedger = action();
+  missingLedger.skill = { name: 'Heal' };
+  delete missingLedger.tokenTransition;
+  const missingLedgerResult = chooseHeal(missingLedger);
+  assert.equal(missingLedgerResult.failure?.code, 'STRATEGY_TOKEN_TRANSITION_MISSING',
+    'a positive-cost canonical skill cannot be simulated without a token ledger');
+  assert.equal(missingLedgerResult.failure?.expectedCost, healCost);
+  assert.equal(missingLedgerResult.resolverCalls, 0,
+    'a missing positive-cost ledger must fail before the resolver');
+  assert.deepEqual(missingLedgerResult.roster, missingLedgerResult.before);
+
+  const matchingLedger = action();
+  matchingLedger.skill = { name: 'Heal' };
+  matchingLedger.tokenTransition.cost = healCost;
+  matchingLedger.tokenTransition.gain = 0;
+  const matchingResult = chooseHeal(matchingLedger);
+  assert.equal(matchingResult.failure, null,
+    'an action with the canonical price and matching ledger remains simulatable');
+  assert.equal(matchingResult.resolverCalls, 1);
+  const receipt = matchingResult.decision.rankedActions[0].deterministic.tokenTransition;
+  assert.equal(receipt.cost, healCost);
+  assert.equal(receipt.afterCost, 10 - healCost);
+  assert.equal(receipt.after, 10 - healCost,
+    'the strategic simulator must settle the same canonical debit as NativeTransition');
+  assert.deepEqual(matchingResult.roster, matchingResult.before,
+    'successful counterfactual settlement must not mutate caller-owned state');
 }
 
 // An own undefined actor maximum is malformed, not the established null
