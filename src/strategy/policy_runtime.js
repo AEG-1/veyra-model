@@ -586,7 +586,7 @@ function capturePolicyDecisionRequest(input) {
   } else {
     const stateSnapshot = policySnapshotOwnEnumerableRecord(stateField.value);
     if (stateSnapshot.status !== 'data') {
-      unknownInputs.push({ field: 'state', state: stateSnapshot.status });
+      unknownInputs.push({ field: stateSnapshot.field || 'state', state: stateSnapshot.status });
     } else {
       const combatantsField = policyReadOwnDataField(stateField.value, 'combatants');
       if (combatantsField.status !== 'data') {
