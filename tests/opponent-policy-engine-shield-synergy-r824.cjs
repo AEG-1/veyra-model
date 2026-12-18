@@ -999,13 +999,29 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
       // Keep the Engine's real owner-start threshold gate enabled and provide
       // explicit deterministic fixture inputs rather than truncating the
       // continuation horizon to hide the Eruption/Recovery transition.
-      chaosEruptionInputsProvider: () => ({
-        slashBase: 1,
-        turnBonus: 1,
-        evasionRolls: {},
-        evidenceRef: 'fixture://r824-r388/chaos-eruption',
-        evidenceSha256: DIGEST('8')
-      }),
+      chaosEruptionInputsProvider: ({ enemies }) => {
+        // Native requires one explicit evasion outcome for every living
+        // Assassin recipient. Bind the deterministic non-evaded fixture result
+        // to the same-response enemy IDs; an empty map would make Chaos
+        // Eruption unresolved despite the owner-start provider being present.
+        const evasionRolls = Object.create(null);
+        for (const enemy of enemies) {
+          const className = enemy.advanced_class_name || enemy.advancedClassName
+            || enemy.class || enemy.role;
+          if (className === 'Assassin' && enemy.alive === true) {
+            Object.defineProperty(evasionRolls, String(enemy.id), {
+              value: false, enumerable: true, configurable: true, writable: true
+            });
+          }
+        }
+        return {
+          slashBase: 1,
+          turnBonus: 1,
+          evasionRolls,
+          evidenceRef: 'fixture://r824-r388/chaos-eruption',
+          evidenceSha256: DIGEST('8')
+        };
+      },
       chaosRecoveryHealMultiplierProvider: () => ({
         complete: true,
         stage: 'pre_poison',
