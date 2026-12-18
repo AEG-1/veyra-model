@@ -23,6 +23,7 @@ const LIVE_MECHANICS_OBJECT_PROTOTYPE = Object.prototype;
 const LIVE_MECHANICS_NUMBER = Number;
 const LIVE_MECHANICS_NUMBER_IS_FINITE = Number.isFinite;
 const LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const LIVE_MECHANICS_MATH_FLOOR = Math.floor;
 const LIVE_MECHANICS_SET = Set;
 const LIVE_MECHANICS_SET_ADD = LIVE_MECHANICS_SET.prototype.add;
 const LIVE_MECHANICS_SET_HAS = LIVE_MECHANICS_SET.prototype.has;
@@ -1009,9 +1010,9 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       const formulaField = readOwnDataValue(row, 'formula');
       let formulaIsPlain = false;
       if (formulaField.valid && formulaField.value
-          && typeof formulaField.value === 'object' && !Array.isArray(formulaField.value)) {
+          && typeof formulaField.value === 'object' && !LIVE_MECHANICS_ARRAY_IS_ARRAY(formulaField.value)) {
         try {
-          formulaIsPlain = Object.getPrototypeOf(formulaField.value) === LIVE_MECHANICS_OBJECT_PROTOTYPE;
+          formulaIsPlain = LIVE_MECHANICS_GET_PROTOTYPE_OF(formulaField.value) === LIVE_MECHANICS_OBJECT_PROTOTYPE;
         } catch (_) {
           formulaIsPlain = false;
         }
@@ -1023,9 +1024,9 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         : { valid: false, present: false };
       let damageBasisAmount = null;
       if (formula && targetDamage.valid && targetDamage.present
-          && Number.isSafeInteger(targetDamage.value) && targetDamage.value > 0
+          && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(targetDamage.value) && targetDamage.value > 0
           && (!aegisRedirect.present
-            || (aegisRedirect.valid && Number.isSafeInteger(aegisRedirect.value)
+            || (aegisRedirect.valid && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(aegisRedirect.value)
               && aegisRedirect.value >= 0 && aegisRedirect.value <= targetDamage.value))) {
         damageBasisAmount = targetDamage.value - (aegisRedirect.present ? aegisRedirect.value : 0);
       }
@@ -1034,7 +1035,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       // historical source corpus supplies rates, not current actor loadout or
       // the number of recipient owner-turn ticks since application.
       if (frostfireSourceState !== 'absent' || !frostfireState.valid || frostfireState.present
-          || !durationIsSupported || !Number.isSafeInteger(damageBasisAmount)
+          || !durationIsSupported || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(damageBasisAmount)
           || damageBasisAmount < 1 || historicalFrostfireRates.length === 0) {
         sensitivity.patchEligible = false;
       } else {
@@ -1316,7 +1317,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     }];
     for (let rateIndex = 0; rateIndex < historicalFrostfireRates.length; rateIndex += 1) {
       const rate = historicalFrostfireRates[rateIndex];
-      const totalDamage = Math.floor(event.damageBasisAmount * rate);
+      const totalDamage = LIVE_MECHANICS_MATH_FLOOR(event.damageBasisAmount * rate);
       if (!Number.isSafeInteger(totalDamage) || totalDamage < 1) continue;
       const rateLabel = String(Math.round(rate * 10000));
       liveMechanicsArrayAppend(options, {
