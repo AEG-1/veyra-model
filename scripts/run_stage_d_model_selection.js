@@ -20,15 +20,15 @@ const TRAINING_LOCK_SCHEMA = IS_R557_V4
   ? 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1'
   : 'veyra.plan07.stage_d.training_run_lock.r557_v3.v2';
 const PLAN_SCHEMA = IS_R557_V4
-  ? 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v1'
+  ? 'veyra.plan07.stage_d.model_selection_plan.r494_v4.v2'
   : 'veyra.plan07.stage_d.model_selection_plan.r494.v1';
 const ATTEMPT_SCHEMA = IS_R557_V4
   ? 'veyra.plan07.stage_d.model_selection_attempt.r494_v4.v1'
   : 'veyra.plan07.stage_d.model_selection_attempt.r494.v1';
 const RECEIPT_SCHEMA = IS_R557_V4
-  ? 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v1'
+  ? 'veyra.plan07.stage_d.model_selection_receipt.r494_v4.v2'
   : 'veyra.plan07.stage_d.model_selection_receipt.r494.v1';
-const PRESELECTION_GATE_SCHEMA = 'veyra.plan07.stage_d.preselection_gate.r494_v4.v1';
+const PRESELECTION_GATE_SCHEMA = 'veyra.plan07.stage_d.preselection_gate.r494_v4.v2';
 const PROVIDER_ID = 'veyra-public-state-win-features';
 const POPULATIONS = Object.freeze([
   'engine_vs_defense_ai',
@@ -392,270 +392,18 @@ function verifyTrainingReceipt(training, lock, Stack) {
   return true;
 }
 function validateTrainingRootManifest(training, lock, Stack = loadModules()) {
-  const manifest = training?.source?.rootClusterManifest;
-  const source = manifest?.source;
-  const split = manifest?.splitManifest;
-  const requiredSplitFields = ['trainingClusters', 'modelSelectionClusters', 'calibrationClusters', 'finalTestClusters'];
-  if (!isRecord(manifest) || manifest.schema !== Stack.RootSource.ROOT_CLUSTER_MANIFEST_SCHEMA
-      || manifest.splitPartitionScope !== 'training' || !isRecord(source)
-      || source.splitPartitionScope !== 'training' || !isRecord(split)
-      || requiredSplitFields.some(key => !Array.isArray(split[key]))) {
-    fail('R557.4 training receipt must carry the complete source-backed training-only root manifest',
-      'R494_MODEL_SELECTION_TRAINING_ROOT_MANIFEST_INVALID');
+  // Selection consumes the exact training receipt produced by protected-main
+  // #487. Validate its root/row receipt graph by digest and immutable identity;
+  // never regenerate the twenty training roots or 120 population projections.
+  const trainingInventory = Stack.RootSource.getTrainingSeedInventory(ROOT_GENERATOR_VERSION);
+  const lockCells = new Map(lock.cells.map(cell => [cell.cellKey, cell]));
+  if (typeof Stack.RootSource.validateR557V4TrainingRootReceipts !== 'function') {
+    fail('R557.4 receipt-only root validator is unavailable',
+      'R494_MODEL_SELECTION_TRAINING_ROOT_VALIDATOR_UNAVAILABLE');
   }
-
-  const manifestCore = { ...manifest };
-  delete manifestCore.sha256;
-  if (Stack.Learning.digest(manifestCore) !== requireSha(manifest.sha256, 'training.rootClusterManifest.sha256')) {
-    fail('R557.4 training root manifest digest does not reproduce',
-      'R494_MODEL_SELECTION_TRAINING_ROOT_MANIFEST_DIGEST_MISMATCH');
-  }
-  const splitCore = Object.fromEntries(requiredSplitFields.map(key => [key, split[key]]));
-  if (Stack.Learning.digest(splitCore) !== requireSha(split.sha256, 'training.rootClusterManifest.splitManifest.sha256')) {
-    fail('R557.4 split manifest digest does not reproduce',
-      'R494_MODEL_SELECTION_TRAINING_SPLIT_MANIFEST_DIGEST_MISMATCH');
-  }
-  const sortedUnique = (values, label) => {
-    if (!Array.isArray(values) || values.some(value => typeof value !== 'string' || !value.trim())
-        || new Set(values).size !== values.length) {
-      fail(label + ' must be a duplicate-free list of nonempty identities',
-        'R494_MODEL_SELECTION_TRAINING_ROOT_MANIFEST_INVALID');
-    }
-    return values.slice().sort();
-  };
-  const trainingClusters = sortedUnique(split.trainingClusters, 'trainingClusters');
-  if (trainingClusters.length !== TRAINING_ROOT_COUNT
-      || split.modelSelectionClusters.length !== 0
-      || split.calibrationClusters.length !== 0
-      || split.finalTestClusters.length !== 0) {
-    fail('R557.4 source manifest must contain exactly 20 training clusters and no later-split roots',
-      'R494_MODEL_SELECTION_TRAINING_PARTITION_INVALID');
-  }
-
-  if (source.rootGeneratorId !== lock.r557.rootGeneratorId
-      || source.rootGeneratorVersion !== lock.r557.rootGeneratorVersion
-      || source.rootGeneratorConfigSha256 !== lock.r557.rootGeneratorConfigSha256
-      || source.seedManifestSha256 !== lock.r557.seedManifestSha256
-      || source.simulatorVersion !== Stack.Counterfactual.SIMULATION_VERSION
-      || source.seedManifestSha256 !== Stack.RootSource.getSeedManifestSha256(ROOT_GENERATOR_VERSION)) {
-    fail('R557.4 training root source identity differs from the exact pinned generator/seed/simulator',
-      'R494_MODEL_SELECTION_TRAINING_ROOT_SOURCE_MISMATCH');
-  }
-
-  const seedInventory = Stack.RootSource.getTrainingSeedInventory(ROOT_GENERATOR_VERSION);
-  if (!isRecord(seedInventory)
-      || seedInventory.schema !== 'veyra.plan07.simulator_root_seed_inventory.r557.v4.training.v1'
-      || seedInventory.rootGeneratorId !== lock.r557.rootGeneratorId
-      || seedInventory.rootGeneratorVersion !== lock.r557.rootGeneratorVersion
-      || seedInventory.simulatorVersion !== Stack.Counterfactual.SIMULATION_VERSION
-      || seedInventory.seedProtocol !== 'deterministic_no_luck'
-      || seedInventory.splitProtocol !== 'frozen_root_cluster_partition_v4'
-      || seedInventory.splitPartitionScope !== 'training'
-      || seedInventory.seedManifestSha256 !== lock.r557.seedManifestSha256
-      || !Array.isArray(seedInventory.seeds)
-      || seedInventory.seeds.length !== TRAINING_ROOT_COUNT
-      || seedInventory.seeds.some(row => row.splitPartition !== 'training')) {
-    fail('R557.4 source API did not return the exact pinned training-only seed inventory',
-      'R494_MODEL_SELECTION_TRAINING_SEED_INVENTORY_MISMATCH');
-  }
-  const trainingSeeds = seedInventory.seeds;
-  const expectedSeedIds = sortedUnique(lock.r557.trainingSeedIds, 'lock.r557.trainingSeedIds');
-  const seedById = new Map(trainingSeeds.map(row => [row.seedId, row]));
-  if (trainingSeeds.length !== TRAINING_ROOT_COUNT
-      || expectedSeedIds.length !== TRAINING_ROOT_COUNT
-      || !same(trainingSeeds.map(row => row.seedId).sort(), expectedSeedIds)) {
-    fail('R557.4 training seed inventory differs from the exact preregistered 20-root set',
-      'R494_MODEL_SELECTION_TRAINING_SEED_INVENTORY_MISMATCH');
-  }
-
-  const expectedCellKeys = POPULATIONS.flatMap(populationId =>
-    MODES.map(matchMode => normalizeCellKey(populationId, matchMode)));
-  if (!Array.isArray(manifest.cells) || manifest.cells.length !== expectedCellKeys.length) {
-    fail('R557.4 training root manifest must contain exactly the six preregistered population/mode cells',
-      'R494_MODEL_SELECTION_TRAINING_ROOT_CELL_MATRIX_INVALID');
-  }
-  const manifestCells = new Map();
-  for (const cell of manifest.cells) {
-    const key = normalizeCellKey(cell?.populationId, cell?.matchMode);
-    if (!expectedCellKeys.includes(key) || manifestCells.has(key)) {
-      fail('R557.4 training root manifest contains an unknown or duplicated population/mode cell',
-        'R494_MODEL_SELECTION_TRAINING_ROOT_CELL_MATRIX_INVALID');
-    }
-    manifestCells.set(key, cell);
-  }
-
-  const sourceRootsByIdentity = new Map();
-  const sourceRootIdentityByCluster = new Map();
-  const seedIdBySourceRootIdentity = new Map();
-  const rootsByCell = new Map();
-  const sourceRootRegistry = [];
-  const populationRootReceiptRegistry = [];
-  for (const populationId of POPULATIONS) {
-    for (const matchMode of MODES) {
-      const cellKey = normalizeCellKey(populationId, matchMode);
-      const manifestCell = manifestCells.get(cellKey);
-      const lockCell = lock.cells.find(row => row.cellKey === cellKey);
-      if (!manifestCell || !lockCell
-          || manifestCell.populationContractSha256 !== lockCell.populationContractSha256
-          || !Array.isArray(manifestCell.roots)
-          || manifestCell.roots.length !== TRAINING_ROOT_COUNT) {
-        fail('R557.4 training root cell does not match its exact preregistered population contract/root count: ' + cellKey,
-          'R494_MODEL_SELECTION_TRAINING_ROOT_CELL_MISMATCH');
-      }
-
-      const rootsByCluster = new Map();
-      const identities = new Set();
-      const seedIds = new Set();
-      const stateClusterByHash = new Map();
-      for (const rawRoot of manifestCell.roots) {
-        const identitySha256 = requireSha(rawRoot?.sourceRootIdentitySha256,
-          cellKey + '.sourceRootIdentitySha256');
-        const clusterId = requireSha(rawRoot?.clusterId, cellKey + '.clusterId');
-        const initialStateSha256 = requireSha(rawRoot?.initialStateSha256, cellKey + '.initialStateSha256');
-        if (identities.has(identitySha256) || rootsByCluster.has(clusterId)) {
-          fail('R557.4 training root cell duplicates a source-root or independent-cluster identity: ' + cellKey,
-            'R494_MODEL_SELECTION_TRAINING_ROOT_DUPLICATE');
-        }
-        identities.add(identitySha256);
-        const seedId = rawRoot.sourceRootReceipt?.identity?.seedId;
-        const seed = seedById.get(seedId);
-        if (!seed || seed.splitPartition !== 'training' || seedIds.has(seedId)) {
-          fail('R557.4 training root receipt does not bind a unique seed in the pinned training partition: ' + cellKey,
-            'R494_MODEL_SELECTION_TRAINING_ROOT_SEED_MISMATCH');
-        }
-        seedIds.add(seedId);
-
-        const sourceRoot = Stack.RootSource.generateSourceRoot(seedId, {
-          rootGeneratorVersion: ROOT_GENERATOR_VERSION,
-          seedInventory
-        });
-        const populationScenario = Stack.RootSource.generatePopulationRoot({
-          seedId,
-          populationContract: {
-            contract: lockCell.populationContract,
-            sha256: lockCell.populationContractSha256
-          },
-          rootGeneratorVersion: ROOT_GENERATOR_VERSION,
-          seedInventory
-        });
-        if (populationScenario.splitPartition !== 'training'
-            || sourceRoot.sourceRootIdentitySha256 !== identitySha256
-            || sourceRoot.clusterId !== clusterId
-            || sourceRoot.sourceRootReceipt.sha256 !== rawRoot.sourceRootReceiptSha256
-            || !same(sourceRoot.sourceRootReceipt, rawRoot.sourceRootReceipt)
-            || populationScenario.initialStateSha256 !== initialStateSha256
-            || populationScenario.initialStateCluster !== clusterId
-            || populationScenario.sourceRootIdentitySha256 !== identitySha256
-            || populationScenario.sourceRootReceiptSha256 !== rawRoot.sourceRootReceiptSha256
-            || populationScenario.populationRootReceiptSha256 !== rawRoot.populationRootReceiptSha256
-            || !same(populationScenario.populationRootReceipt, rawRoot.populationRootReceipt)) {
-          fail('R557.4 training root receipt or population snapshot does not reproduce from its pinned seed and exact cell contract: ' + cellKey,
-            'R494_MODEL_SELECTION_TRAINING_ROOT_RECEIPT_MISMATCH');
-        }
-
-        const previousCluster = stateClusterByHash.get(initialStateSha256);
-        if (previousCluster !== undefined && previousCluster !== clusterId) {
-          fail('identical training initial states cannot be counted as distinct independent source-root clusters',
-            'R494_MODEL_SELECTION_TRAINING_ROOT_ALIAS');
-        }
-        stateClusterByHash.set(initialStateSha256, clusterId);
-        const priorIdentityForCluster = sourceRootIdentityByCluster.get(clusterId);
-        if (priorIdentityForCluster !== undefined && priorIdentityForCluster !== identitySha256) {
-          fail('one training source-root cluster cannot alias multiple pinned source-root identities',
-            'R494_MODEL_SELECTION_TRAINING_ROOT_ALIAS');
-        }
-        const priorSource = sourceRootsByIdentity.get(identitySha256);
-        if (priorSource && (priorSource.clusterId !== clusterId
-            || priorSource.seedId !== seedId
-            || !same(priorSource.sourceRootReceipt, sourceRoot.sourceRootReceipt))) {
-          fail('the same source-root identity changed across population/mode cells',
-            'R494_MODEL_SELECTION_TRAINING_ROOT_CROSS_CELL_MISMATCH');
-        }
-        if (priorSource && !same(priorSource.seedEntry, sourceRoot.seedEntry)) {
-          fail('the same source-root identity changed its pinned seed entry across cells',
-            'R494_MODEL_SELECTION_TRAINING_ROOT_CROSS_CELL_MISMATCH');
-        }
-        if (!priorSource) {
-          sourceRootsByIdentity.set(identitySha256, {
-            clusterId,
-            seedId,
-            seedEntry: sourceRoot.seedEntry,
-            sourceRootReceipt: sourceRoot.sourceRootReceipt
-          });
-        }
-        sourceRootIdentityByCluster.set(clusterId, identitySha256);
-        seedIdBySourceRootIdentity.set(identitySha256, seedId);
-        rootsByCluster.set(clusterId, {
-          sourceRootIdentitySha256: identitySha256,
-          clusterId,
-          initialStateSha256,
-          sourceRootReceiptSha256: rawRoot.sourceRootReceiptSha256,
-          populationRootReceiptSha256: rawRoot.populationRootReceiptSha256,
-          sourceRootReceipt: sourceRoot.sourceRootReceipt,
-          populationRootReceipt: populationScenario.populationRootReceipt,
-          initialStateSnapshot: populationScenario.initialState,
-          scenario: populationScenario
-        });
-        populationRootReceiptRegistry.push({
-          cellKey,
-          sourceRootIdentitySha256: identitySha256,
-          populationRootReceiptSha256: rawRoot.populationRootReceiptSha256,
-          initialStateSha256
-        });
-      }
-      if (seedIds.size !== TRAINING_ROOT_COUNT
-          || !same([...seedIds].sort(), expectedSeedIds)
-          || !same([...rootsByCluster.keys()].sort(), trainingClusters)) {
-        fail('R557.4 cell roots do not reconcile to the complete 20-root training seed/cluster inventory: ' + cellKey,
-          'R494_MODEL_SELECTION_TRAINING_ROOT_CELL_INVENTORY_MISMATCH');
-      }
-      const referenceIdentities = new Set([...sourceRootsByIdentity.keys()]);
-      if (referenceIdentities.size !== TRAINING_ROOT_COUNT) {
-        fail('R557.4 source-root identity registry is not exactly 20 roots',
-          'R494_MODEL_SELECTION_TRAINING_ROOT_REGISTRY_INVALID');
-      }
-      rootsByCell.set(cellKey, rootsByCluster);
-      if (cellKey === expectedCellKeys[0]) {
-        for (const root of rootsByCluster.values()) {
-          sourceRootRegistry.push({
-            sourceRootIdentitySha256: root.sourceRootIdentitySha256,
-            clusterId: root.clusterId,
-            sourceRootReceiptSha256: root.sourceRootReceiptSha256
-          });
-        }
-      } else if (!same([...rootsByCluster.keys()].sort(), trainingClusters)) {
-        fail('R557.4 cross-cell source-root clusters are not aligned',
-          'R494_MODEL_SELECTION_TRAINING_ROOT_CROSS_CELL_MISMATCH');
-      }
-    }
-  }
-
-  sourceRootRegistry.sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
-  populationRootReceiptRegistry.sort((a, b) =>
-    (a.cellKey + '::' + a.sourceRootIdentitySha256)
-      .localeCompare(b.cellKey + '::' + b.sourceRootIdentitySha256));
-  const sourceRootRegistrySha256 = Stack.Learning.digest(sourceRootRegistry);
-  const populationRootReceiptRegistrySha256 = Stack.Learning.digest(populationRootReceiptRegistry);
-  const populationMatrixSha256 = Stack.Learning.digest(manifest.cells.map(cell => ({
-    populationId: cell.populationId,
-    matchMode: cell.matchMode,
-    populationContractSha256: cell.populationContractSha256
-  })).sort((left, right) =>
-    normalizeCellKey(left.populationId, left.matchMode)
-      .localeCompare(normalizeCellKey(right.populationId, right.matchMode))));
-  if (source.sourceRootRegistrySha256 !== sourceRootRegistrySha256
-      || training.source.sourceRootRegistrySha256 !== sourceRootRegistrySha256
-      || training.source.populationRootReceiptRegistrySha256 !== populationRootReceiptRegistrySha256
-      || manifest.populationMatrixSha256 !== populationMatrixSha256) {
-    fail('R557.4 training root, source-root and population-root receipt registries do not reconcile',
-      'R494_MODEL_SELECTION_TRAINING_ROOT_REGISTRY_MISMATCH');
-  }
-  return Object.freeze({
-    manifestSha256: manifest.sha256,
-    source,
-    trainingClusters: Object.freeze(trainingClusters),
-    rootsByCell
-  });
+  return Stack.RootSource.validateR557V4TrainingRootReceipts(
+    training, lock, trainingInventory, lockCells
+  );
 }
 
 function validatePrerequisites(training, lock, Stack) {
@@ -747,6 +495,9 @@ function validateTrainingModelRows(cell, policyKey, modelEntry, lockCell, manife
       const existingStateHash = stateHashByCluster.get(row.initialStateCluster);
       const existingCluster = clusterByStateHash.get(stateHash);
       if (!root || row.rootProvenanceStatus !== 'source_generated_r557'
+          || root.syntheticOnly !== true
+          || row.syntheticOnly !== true
+          || row.sourceEvidenceSha256 !== null
           || row.cluster !== row.initialStateCluster
           || stateHash !== root.initialStateSha256
           || row.sourceRootIdentitySha256 !== root.sourceRootIdentitySha256
@@ -754,7 +505,6 @@ function validateTrainingModelRows(cell, policyKey, modelEntry, lockCell, manife
           || row.populationRootReceiptSha256 !== root.populationRootReceiptSha256
           || !same(row.sourceRootReceipt, root.sourceRootReceipt)
           || !same(row.populationRootReceipt, root.populationRootReceipt)
-          || !same(row.initialStateSnapshot, root.initialStateSnapshot)
           || Stack.Learning.digest(row.initialStateSnapshot) !== stateHash
           || row.rootClusterManifestSha256 !== rootInventory.manifestSha256
           || row.seedManifestSha256 !== rootInventory.source.seedManifestSha256
@@ -907,7 +657,9 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
               trainingClusterIds,
               trainingClusterIdsSha256: Stack.Learning.digest(trainingClusterIds),
               trainingRootIdentities,
-              trainingRootIdentitiesSha256: Stack.Learning.digest(trainingRootIdentities)
+              trainingRootIdentitiesSha256: Stack.Learning.digest(trainingRootIdentities),
+              evidenceScope: 'engine_simulator',
+              observedSourceMatchClusterCount: 0
             });
             continue;
           }
@@ -980,6 +732,7 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
           }
           const candidateCore = {
             candidateId: key + '::' + item.policyKey + '::lambda-' + lambda.toFixed(3),
+            cellKey: key,
             policyKey: item.policyKey,
             policyIdentity: {
               id: candidateModel.policyId,
@@ -1013,6 +766,8 @@ function buildCandidateShortlist(training, lock, Stack = loadModules()) {
         const candidateDescriptors = candidates.map(row => row.descriptor);
         const groupCore = {
           cellKey: key,
+          populationId,
+          matchMode,
           policyKey: item.policyKey,
           policyIdentity: candidateDescriptors[0].policyIdentity,
           populationContractSha256: cell.populationContract.sha256,
@@ -1230,6 +985,9 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
             || clusterIds.some(value => typeof value !== 'string' || !value.trim())
             || new Set(clusterIds).size !== clusterIds.length
             || clusterIds.length < MIN_V4_TRAINING_SOURCE_CLUSTERS
+            || row.evidenceScope !== 'engine_simulator'
+            || !Number.isSafeInteger(row.observedSourceMatchClusterCount)
+            || row.observedSourceMatchClusterCount !== 0
             || row.trainingClusterCount !== clusterIds.length
             || !Array.isArray(rootIdentities)
             || rootIdentities.length !== clusterIds.length
@@ -1243,7 +1001,7 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
             || group.descriptor.cellKey !== cellKey
             || group.descriptor.policyKey !== expected.policyKey
             || !same(group.descriptor.policyIdentity, expected.policyIdentity)) {
-          fail('R557.4 READY policy lacks 12 validated independent source clusters, row digest or exact candidate group: ' + cellKey,
+          fail('R557.4 READY policy lacks 12 validated independent training source-root clusters, simulator evidence scope, row digest or exact candidate group: ' + cellKey,
             'R494_PRESELECTION_GATE_POLICY_LINEAGE_INVALID');
         }
         const seenRootIdentities = new Set();
@@ -1389,13 +1147,17 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
           trainingRowsSha256: row.trainingRowsSha256.toLowerCase(),
           trainingBaselineModelSha256: row.trainingBaselineModelSha256.toLowerCase(),
           trainingClusterIds: clusterIds.slice().sort(),
+          trainingClusterIdsSha256: row.trainingClusterIdsSha256.toLowerCase(),
           trainingRootIdentities: rootIdentities.map(root => ({
             cluster: root.cluster,
             initialStateSha256: root.initialStateSha256.toLowerCase()
           })).sort((left, right) => left.cluster.localeCompare(right.cluster)),
+          trainingRootIdentitiesSha256: row.trainingRootIdentitiesSha256.toLowerCase(),
           candidateGroupSha256: group.descriptor.groupSha256,
           candidateSetSha256: group.descriptor.candidateSetSha256,
-          candidateCount: group.candidates.length
+          candidateCount: group.candidates.length,
+          evidenceScope: row.evidenceScope,
+          observedSourceMatchClusterCount: row.observedSourceMatchClusterCount
         });
       } else if (row.disposition === 'NOT_QUALIFIED' || row.disposition === 'NOT_RUN') {
         if (group || typeof row.reasonCode !== 'string' || !row.reasonCode.trim()
@@ -1472,7 +1234,12 @@ function buildR557V4PreselectionGate(training, lock, shortlist, Stack = loadModu
       manifest.populationMatrixSha256, 'training.rootClusterManifest.populationMatrixSha256'
     ),
     trainingRootCount: TRAINING_ROOT_COUNT,
-    minimumIndependentSourceClustersPerPolicy: MIN_V4_TRAINING_SOURCE_CLUSTERS,
+    minimumIndependentTrainingRootClustersPerPolicy: MIN_V4_TRAINING_SOURCE_CLUSTERS,
+    evidenceScope: 'engine_simulator',
+    // v4's roots and their admitted WPR rows are all synthetic simulator
+    // evidence; never represent their cluster IDs as observed game matches.
+    observedSourceMatchClusterCount: 0,
+    observedGameWprQualification: 'NOT_QUALIFIED',
     trainingRootManifestSha256: requireSha(manifest.sha256, 'training.rootClusterManifest.sha256'),
     trainingSplitManifestSha256: requireSha(split.sha256, 'training.rootClusterManifest.splitManifest.sha256'),
     sourceRootRegistrySha256: requireSha(source.sourceRootRegistrySha256, 'training.rootClusterManifest.source.sourceRootRegistrySha256'),
@@ -1505,7 +1272,10 @@ function validateSelectionSeedInventory(seedManifest, lock, Stack = loadModules(
   if (IS_R557_V4) {
     const selection = seedManifest?.seeds;
     if (!isRecord(seedManifest)
-        || seedManifest.schema !== 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v1'
+        || seedManifest.schema !== 'veyra.plan07.simulator_root_seed_inventory.r557.v4.model_selection.v2'
+        || seedManifest.evidenceScope !== 'engine_simulator'
+        || seedManifest.observedSourceMatchClusterCount !== 0
+        || seedManifest.observedGameWprQualification !== 'NOT_QUALIFIED'
         || seedManifest.rootGeneratorId !== lock.r557.rootGeneratorId
         || seedManifest.rootGeneratorVersion !== lock.r557.rootGeneratorVersion
         || seedManifest.simulatorVersion !== Stack.Counterfactual.SIMULATION_VERSION
@@ -1658,6 +1428,11 @@ function buildSelectionPlan(training, lock, runtime = loadModules(), trainingRec
   }
   const planCore = {
     schema: PLAN_SCHEMA,
+    ...(IS_R557_V4 ? {
+      evidenceScope: 'engine_simulator',
+      observedSourceMatchClusterCount: 0,
+      observedGameWprQualification: 'NOT_QUALIFIED'
+    } : {}),
     status: 'frozen_pre_read',
     sourceCommit: training.sourceCommit,
     selectionRunnerCommit: process.env.GITHUB_SHA || null,
@@ -1701,6 +1476,7 @@ function buildSelectionPlan(training, lock, runtime = loadModules(), trainingRec
     floors: {
       minimumDecisiveRollouts: MIN_DECISIVE_ROLLOUTS,
       minimumDecisiveRootClusters: MIN_DECISIVE_CLUSTERS,
+      ...(IS_R557_V4 ? { minimumIndependentTrainingRootClustersPerPolicy: MIN_V4_TRAINING_SOURCE_CLUSTERS } : {}),
       requirePolicySideWins: true,
       requireOpponentSideWins: true,
       insufficientDisposition: 'NOT_QUALIFIED_NO_WINNER'
@@ -1751,7 +1527,10 @@ function getR557V4SelectionTrainingAuthorization(plan) {
   return authorization;
 }
 function validateSelectionPlan(plan, training, lock, runtime = loadModules(), trainingReceiptPath = null) {
-  if (!isRecord(plan) || plan.schema !== PLAN_SCHEMA || plan.status !== 'frozen_pre_read') {
+  if (!isRecord(plan) || plan.schema !== PLAN_SCHEMA || plan.status !== 'frozen_pre_read'
+      || (IS_R557_V4 && (plan.evidenceScope !== 'engine_simulator'
+        || plan.observedSourceMatchClusterCount !== 0
+        || plan.observedGameWprQualification !== 'NOT_QUALIFIED'))) {
     fail('one-shot selection requires the exact frozen pre-read model-selection plan',
       'R494_MODEL_SELECTION_PLAN_INVALID');
   }
@@ -2286,6 +2065,11 @@ function executeSelection(training, lock, plan, marker, outputPath, api,
     selectionRunnerCommit: frozenPlan.selectionRunnerCommit,
     selectionWorkflowCommit: process.env.VEYRA_SELECTION_WORKFLOW_COMMIT || null,
     evidenceClassification: 'engine_self_play_model_selection_development',
+    ...(IS_R557_V4 ? {
+      evidenceScope: frozenPlan.evidenceScope,
+      observedSourceMatchClusterCount: frozenPlan.observedSourceMatchClusterCount,
+      observedGameWprQualification: frozenPlan.observedGameWprQualification
+    } : {}),
     qualificationEligible: false,
     actionSelectionQualified: false,
     actionSubmissionEnabled: false,

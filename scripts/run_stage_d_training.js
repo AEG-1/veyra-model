@@ -38,6 +38,9 @@ const ENGINE_LAST_VERSION = 'stage-d-engine-last-legal-baseline-v1';
 const ACTION_FEATURE_SCHEMA = 'veyra.stage_d.actor_observable_action_features.v1';
 
 let STACK = null;
+function resetTrainingModulesForTest() {
+  STACK = null;
+}
 function trainingModules() {
   if (STACK) return STACK;
   global.nativeRequire = require;
@@ -601,7 +604,7 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
     },
     budgets: {
       selfPlay: {
-        maxPairs: 12,
+        maxPairs: TRAINING_ROOT_COUNT,
         maxPlies: 160,
         seatSwapped: true
       },
@@ -1521,7 +1524,19 @@ function buildTrainingOnlyRootBundle(populationContracts, trainingSeedRows = nul
       sourceRootReceiptSha256: scenario.sourceRootReceiptSha256,
       populationRootReceiptSha256: scenario.populationRootReceiptSha256,
       sourceRootReceipt: scenario.sourceRootReceipt,
-      populationRootReceipt: scenario.populationRootReceipt
+      populationRootReceipt: scenario.populationRootReceipt,
+      // Preserve the exact training-time projection needed for receipt-only
+      // selection validation. The selection workflow must not regenerate roots
+      // to reconstruct a blocked pair's initial state or scenario identity.
+      scenarioId: scenario.scenarioId,
+      initialActorId: scenario.initialActorId,
+      initiativeOrder: scenario.initiativeOrder,
+      initiativeOrderSha256: LearningDigest(Stack, scenario.initiativeOrder),
+      randomSeed: scenario.randomSeed,
+      initialStateSnapshot: scenario.initialState,
+      syntheticOnly: scenario.syntheticOnly === true,
+      sourceEvidenceSha256: scenario.syntheticOnly === true
+        ? null : String(scenario.sourceEvidenceSha256 || '').toLowerCase()
     })).sort((a, b) => a.sourceRootIdentitySha256.localeCompare(b.sourceRootIdentitySha256));
     cells.push({
       populationId: descriptor.contract.populationId,
@@ -2266,7 +2281,7 @@ function runPreparedCell(api, cell, options) {
     rolloutFeatureProvider: featureProvider.provider,
     rolloutFeatureProviderIdentity: featureIdentity,
     maxPlies: options.maxPlies,
-    maxPairs: Number.isSafeInteger(options.maxPairs) ? options.maxPairs : 12
+    maxPairs: Number.isSafeInteger(options.maxPairs) ? options.maxPairs : TRAINING_ROOT_COUNT
   });
   const wpr = {};
   for (const [policyKey, rows] of Object.entries(tournament.rolloutsByPolicy || {})) {
@@ -2773,6 +2788,8 @@ module.exports = Object.freeze({
   projectPrimaryActionTerminalOutcome,
   prepareTrainingRunInputs,
   prepareTrainingRunInputsForIntegrationTest,
+  buildTrainingOnlyRootBundleForTest: buildTrainingOnlyRootBundle,
+  resetTrainingModulesForTest,
   runTrainingRun,
   parseArgs,
   main
