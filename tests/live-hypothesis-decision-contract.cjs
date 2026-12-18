@@ -510,6 +510,9 @@ let presentationRanking;
     return LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
       hypothesisSet: set, actorId: 'actor', legalActions: [action],
       scoreScenario({ legalActions: candidates }) {
+        assert.equal(candidates.every(row => !Object.prototype.hasOwnProperty.call(
+          row, 'currentViewerSkillDescriptor'
+        )), true, 'policy scoring receives mechanics-only action snapshots');
         return { rankedActions: candidates.map(row => ({ action: row, decisionScore: 0.4 })) };
       }
     });
