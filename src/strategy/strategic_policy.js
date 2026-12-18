@@ -62,8 +62,14 @@ const MATERIAL_STATE_INTRINSICS = Object.freeze({
   arrayEvery: Array.prototype.every,
   max: Math.max,
   min: Math.min,
-  round: Math.round
+  round: Math.round,
+  stringTrim: String.prototype.trim
 });
+
+function materialStringTrim(value) {
+  return MATERIAL_STATE_INTRINSICS.reflectApply(
+    MATERIAL_STATE_INTRINSICS.stringTrim, value, []);
+}
 
 // If hostile ownKeys reflection prevents enumerating a combatant, read only this
 // bounded set of fields that the maintained policy/Engine may consume. Each
@@ -294,7 +300,7 @@ function readMaterialOwnIdentity(unit, field) {
   const observed = inspectMaterialOwnField(unit, field);
   const value = observed.value;
   const valid = observed.state === 'value'
-    && ((typeof value === 'string' && value.trim() !== '')
+    && ((typeof value === 'string' && materialStringTrim(value) !== '')
       || (typeof value === 'number' && MATERIAL_STATE_INTRINSICS.isFinite(value)));
   if (!valid) {
     const reason = observed.state === 'value' ? 'invalid_identity_value' : materialFieldReason(observed);
@@ -310,7 +316,7 @@ function readMaterialOwnValue(unit, field) {
 
 function readMaterialOwnText(unit, field) {
   const observed = inspectMaterialOwnField(unit, field);
-  if (observed.state !== 'value' || typeof observed.value !== 'string' || !observed.value.trim()) {
+  if (observed.state !== 'value' || typeof observed.value !== 'string' || !observed.materialStringTrim(value)) {
     return null;
   }
   return observed.value;
@@ -384,7 +390,7 @@ function readMaterialArraySnapshot(unit, field, { required = false, code } = {})
 }
 
 function idKey(value) {
-  if (value == null || String(value).trim() === '') throw new TypeError('combatant/action ID is required');
+  if (value == null || materialStringTrim(String(value)) === '') throw new TypeError('combatant/action ID is required');
   return String(value);
 }
 
@@ -1280,7 +1286,7 @@ function normalizeAction(action, expectedActorId = null) {
   const targetIds = action.targetIds == null ? []
     : materialArrayMap(snapshotMaterialArray(action.targetIds, 'action.targetIds'), id => idKey(id));
   const skillInput = typeof action.skill === 'string' ? { name: action.skill } : action.skill;
-  if (!skillInput || typeof skillInput !== 'object' || typeof skillInput.name !== 'string' || !skillInput.name.trim()) {
+  if (!skillInput || typeof skillInput !== 'object' || typeof skillInput.name !== 'string' || !materialStringTrim(skillInput.name)) {
     throw new TypeError(`action ${actorId} requires skill.name`);
   }
   if (!skillBook().skills[skillInput.name]) {
@@ -1308,7 +1314,7 @@ function normalizeAction(action, expectedActorId = null) {
       validUnresolvedInputs = true;
       for (let index = 0; index < outcomeUnresolvedInputs.length; index += 1) {
         const value = outcomeUnresolvedInputs[index];
-        if (typeof value !== 'string' || !value.trim()) {
+        if (typeof value !== 'string' || !materialStringTrim(value)) {
           validUnresolvedInputs = false;
           break;
         }
@@ -1324,9 +1330,9 @@ function normalizeAction(action, expectedActorId = null) {
       validUnresolvedInputs = false;
     }
     if (action.outcomeStatus !== 'unresolved'
-        || typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
+        || typeof action.outcomeReasonCode !== 'string' || !materialStringTrim(action.outcomeReasonCode)
         || !validUnresolvedInputs
-        || typeof action.outcomeEvidence !== 'string' || !action.outcomeEvidence.trim()) {
+        || typeof action.outcomeEvidence !== 'string' || !materialStringTrim(action.outcomeEvidence)) {
       throw new TypeError('action outcomeStatus requires a complete unresolved-outcome reason, input list and evidence');
     }
   }
