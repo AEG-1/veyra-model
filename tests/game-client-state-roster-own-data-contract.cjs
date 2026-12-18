@@ -114,6 +114,81 @@ function normalize(payload) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originalIterator);
 }
 
+// An effect-row descriptor trap can run after the R244 adapter has begun
+// reading the response graph. The subsequent normalized source-knownness map
+// must not resolve Object.defineProperty from the caller-mutated page realm.
+{
+  const payload = battlePayload();
+  const effect = {
+    key: 'poison',
+    kind: 'status',
+    label: 'Poison',
+    turns: 2,
+    value: 'poison'
+  };
+  const originalDefineProperty = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  let normalized = null;
+  let failure = null;
+
+  const effectProxy = new Proxy(effect, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'key' && !poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty = function poisonedDefineProperty() {
+          poisonedCalls += 1;
+          throw new Error('R244 must use its captured Object.defineProperty after effect descriptor traps');
+        };
+      }
+      return nativeGetOwnPropertyDescriptor(target, field);
+    }
+  });
+  payload.teams.ally.players_by_num['1'].effects = [effectProxy];
+
+  try {
+    normalized = normalize(payload);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(Object, 'defineProperty', originalDefineProperty);
+  }
+
+  assert.equal(failure, null,
+    'R244 effect normalization and source-knownness projection survive Object.defineProperty poisoning');
+  assert.equal(poisonInstalled, true,
+    'the effect descriptor trap must install the hostile page intrinsic during normalization');
+  assert.equal(poisonedCalls, 0,
+    'all adapter property-definition paths must use the module-captured primitive');
+  assert.equal(normalized.me.skills.length, 1,
+    'the full R244 normalizer must continue through current-viewer skill metadata cloning after the effect descriptor trap');
+  assert.equal(normalized.me.skills[0].name, 'Slash');
+  assert.equal(normalized.me.skills[0].descriptorMetadata.rawDescriptor.id, 'live-skill-1',
+    'the captured R420 clone writer must retain the exact source skill descriptor');
+  assert.equal(normalized.me.skills[0].descriptorMetadata.rawDescriptor.name, 'Slash');
+  const actor = normalized.teams.ally[0];
+  assert.deepEqual(actor.effects[0], {
+    key: 'poison',
+    kind: 'status',
+    label: 'Poison',
+    turns: 2,
+    value: 'poison'
+  });
+  const observation = actor.effectMemberFieldObservations[0];
+  assert.equal(observation.unmodeledMemberCount, 0);
+  for (const field of ['key', 'kind', 'label', 'turns', 'value']) {
+    assert.equal(typeof observation.sourceFieldStates[field], 'string',
+      field + ' must retain its source-field classification');
+  }
+  assert.deepEqual(
+    nativeGetOwnPropertyDescriptor(Object, 'defineProperty'),
+    originalDefineProperty,
+    'the page intrinsic must be restored exactly after the regression'
+  );
+}
+
 function assertRefused(payload, path, expectedValueType, expectedCode = 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID') {
   assert.throws(
     () => normalize(payload),
