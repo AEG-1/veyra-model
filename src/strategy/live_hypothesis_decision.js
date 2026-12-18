@@ -516,7 +516,7 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
        || !trustedScenarioAegisOverkillPolicy.has(scenario)) {
      throw new TypeError('Aegis overkill policy requires an exact scenario issued by the maintained live hypothesis scorer');
    }
-   return trustedScenarioAegisOverkillPolicy.get(scenario);
+   return liveProviderWeakMapGet(trustedScenarioAegisOverkillPolicy, scenario);
  }
 
 
@@ -661,7 +661,7 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
     if (!protector || protector.side !== recipient.side || String(protector.id) === String(recipient.id)
         || !Number.isSafeInteger(link.actionsRemaining) || link.actionsRemaining < 1
         || typeof link.sacredOathExtended !== 'boolean'
-        || typeof link.source !== 'string' || !link.source.trim()) {
+        || typeof link.source !== 'string' || !liveProviderStringTrim(link.source)) {
       throw new TypeError('Aegis hypothesis link must bind a distinct same-side protector and bounded action clock');
     }
   }
@@ -1026,7 +1026,7 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   const applierDead = hasSourceBoundDeadLifeState(applier);
   if (normalized.key !== 'damage_taken' || normalized.multiplier !== 1.32
       || normalized.turns !== 1 || normalized.source !== 'Judgment Seal'
-      || typeof normalized.applierId !== 'string' || !normalized.applierId.trim()
+      || typeof normalized.applierId !== 'string' || !liveProviderStringTrim(normalized.applierId)
       || !applier || String(applier.id) === String(recipient.id)
       || applier.side === recipient.side || (!applierAlive && !applierDead)
       || recipient.alive !== true || !Number.isFinite(recipient.hp) || recipient.hp <= 0) {
@@ -1071,7 +1071,7 @@ function buildLiveHypothesisSet({
 } = {}) {
   if (!Number.isSafeInteger(Number(matchId)) || Number(matchId) < 1
       || !Number.isSafeInteger(Number(turnNo)) || Number(turnNo) < 0
-      || typeof actorId !== 'string' || !actorId.trim()) {
+      || typeof actorId !== 'string' || !liveProviderStringTrim(actorId)) {
     throw new TypeError('live hypothesis identity requires a positive match, nonnegative turn and actor');
   }
   if (!Number.isSafeInteger(maxScenarioCount) || maxScenarioCount < 2 || maxScenarioCount > 256) {
@@ -1096,17 +1096,17 @@ function buildLiveHypothesisSet({
     const targetIdentityValid = targetScope === 'global'
       ? item.recipientId === null
       : targetScope === 'recipient'
-        && typeof item.recipientId === 'string' && item.recipientId.trim().length > 0;
-    if (typeof item.mechanic !== 'string' || !item.mechanic.trim()
+        && typeof item.recipientId === 'string' && liveProviderStringTrim(item.recipientId).length > 0;
+    if (typeof item.mechanic !== 'string' || !liveProviderStringTrim(item.mechanic)
         || !targetIdentityValid
-        || typeof item.disposition !== 'string' || !item.disposition.trim()
-        || typeof item.rationale !== 'string' || !item.rationale.trim()
+        || typeof item.disposition !== 'string' || !liveProviderStringTrim(item.disposition)
+        || typeof item.rationale !== 'string' || !liveProviderStringTrim(item.rationale)
         || !Array.isArray(item.eventLogIds) || item.eventLogIds.length === 0
         || !item.eventLogIds.every(id => Number.isSafeInteger(id) && id > 0)
         || !Array.isArray(item.evidenceRefs) || item.evidenceRefs.length === 0
-        || !item.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())
+        || !item.evidenceRefs.every(ref => typeof ref === 'string' && liveProviderStringTrim(ref))
         || (item.sourceActorId != null
-          && (typeof item.sourceActorId !== 'string' || !item.sourceActorId.trim()))) {
+          && (typeof item.sourceActorId !== 'string' || !liveProviderStringTrim(item.sourceActorId)))) {
       throw new TypeError('unmodeled mechanic entries require a typed target scope, disposition, rationale, event ids and evidence refs');
     }
     return {
@@ -1125,16 +1125,16 @@ function buildLiveHypothesisSet({
       || (hypothesisGroups.length === 0 && normalizedUnmodeledMechanics.length === 0)) return null;
   const groups = hypothesisGroups.map((group, groupIndex) => {
     record(group, 'hypothesisGroups[' + groupIndex + ']');
-    if (typeof group.id !== 'string' || !group.id.trim()
-        || typeof group.rationale !== 'string' || !group.rationale.trim()
+    if (typeof group.id !== 'string' || !liveProviderStringTrim(group.id)
+        || typeof group.rationale !== 'string' || !liveProviderStringTrim(group.rationale)
         || !Array.isArray(group.evidenceRefs) || group.evidenceRefs.length === 0
         || !Array.isArray(group.options) || group.options.length < 2) {
       throw new TypeError('each live hypothesis group requires identity, rationale, evidence refs and at least two options');
     }
     const options = group.options.map((option, optionIndex) => {
       record(option, 'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']');
-      if (typeof option.id !== 'string' || !option.id.trim()
-          || typeof option.assumption !== 'string' || !option.assumption.trim()
+      if (typeof option.id !== 'string' || !liveProviderStringTrim(option.id)
+          || typeof option.assumption !== 'string' || !liveProviderStringTrim(option.assumption)
           || !EVIDENCE_CLASSES.has(option.evidenceClass)
           || !Array.isArray(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
@@ -1363,7 +1363,7 @@ function candidateContractIdentity(action) {
 function candidateExecutionIdentity(action) {
   record(action, 'candidate action');
   const skillName = typeof action.skill === 'string' ? action.skill : action.skill?.name;
-  if (typeof skillName !== 'string' || !skillName.trim()) {
+  if (typeof skillName !== 'string' || !liveProviderStringTrim(skillName)) {
     throw new TypeError('candidate action must have a stable skill name');
   }
   const targetIds = LIVE_EMPTY_ARRAY_IS_ARRAY(action.targetIds)
@@ -1553,9 +1553,9 @@ function currentViewerDescriptorObservationForAction(action, hypothesisSet, acto
     : currentViewerDescriptorOwnDataValue(skillDescriptors, 'name');
   const descriptorName = currentViewerDescriptorOwnDataValue(descriptorDescriptors, 'name');
   const descriptorId = currentViewerDescriptorOwnDataValue(descriptorDescriptors, 'id');
-  if (typeof skillName !== 'string' || !skillName.trim()
+  if (typeof skillName !== 'string' || !liveProviderStringTrim(skillName)
       || descriptorName !== skillName
-      || !((typeof descriptorId === 'string' && descriptorId.trim())
+      || !((typeof descriptorId === 'string' && liveProviderStringTrim(descriptorId))
         || (typeof descriptorId === 'number' && Number.isSafeInteger(descriptorId) && descriptorId > 0))) {
     return null;
   }
@@ -1956,7 +1956,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   scoreScenario
 } = {}) {
   if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
-      || hypothesisSet === null || !liveProviderWeakSetHas(trustedHypothesisSets, hypothesisSet)) {
+      || hypothesisSet === null || !trustedHypothesisSets.has(hypothesisSet)) {
     const error = new TypeError('hypothesisSet must be the exact immutable result of buildLiveHypothesisSet');
     error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
     throw error;
@@ -2236,7 +2236,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       }
       liveProviderSetAdd(seen, executionKey);
       if (row.rankingEligible === false) {
-        const decisionBasis = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
+        const decisionBasis = typeof row.decisionBasis === 'string' && liveProviderStringTrim(row.decisionBasis)
           ? row.decisionBasis : null;
         const inputValidationCode = typeof row.inputValidation?.code === 'string'
           ? row.inputValidation.code : null;
@@ -2350,7 +2350,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         value => value.worldIndex === world.worldIndex) || null;
       const present = liveProviderMapHas(world.actionByExecution, row.executionKey);
       const hypothesisTrace = hypothesisSet.scenarios[world.worldIndex].hypothesisTrace || [];
-      const baselineAction = baselineActionByExecution.get(row.executionKey) || null;
+      const baselineAction = liveProviderMapGet(baselineActionByExecution, row.executionKey) || null;
       return {
         worldIndex: world.worldIndex,
         scenarioId: world.scenarioId,
@@ -2540,7 +2540,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: {
       complete: false,
       probabilitiesAssigned: false,
-      evidenceRefs: hiddenStateSet.evidenceRefs.slice(),
+      evidenceRefs: liveProviderArraySlice(hiddenStateSet.evidenceRefs, 0),
       scenarioCoverage: {
         complete: scenarioCoverageComplete,
         truncated: coverage.truncated === true,
@@ -2563,7 +2563,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         }]))).values()]
     },
     worldCount,
-    worldRecommendations: worldBestHandles.map((handle, worldIndex) => ({
+    worldRecommendations: liveProviderArrayMap(worldBestHandles, (handle, worldIndex) => ({
       worldIndex,
       candidateHandle: handle
     })),
