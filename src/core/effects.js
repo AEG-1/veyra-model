@@ -6948,7 +6948,9 @@ function assertShieldLedgerSourceStable(unit, sourceReadSet, knownUnitId = undef
   }
 }
 
-function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } = {}) {
+function validateCompleteShieldLedgerState(unit, {
+  deferReviveOverlap = false, verifyIdentityStability = false
+} = {}) {
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
   }
@@ -6997,10 +6999,15 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
         shieldLedgerInputFailure(unit, field, 'reflection_failure');
       }
     }
-    effectsAppendArrayValue(sourceReadSet, {
-      field,
-      descriptor: descriptor || null
-    });
+    // Preserve the established one-read identity contract for older
+    // Divine Barrier consumers. Only the three legacy self-attributed support
+    // grants opt into post-snapshot ID verification.
+    if (field !== 'id' || verifyIdentityStability) {
+      effectsAppendArrayValue(sourceReadSet, {
+        field,
+        descriptor: descriptor || null
+      });
+    }
     if (!descriptor) {
       // Required shield ledgers/counters are deliberately left absent so their
       // existing validators emit the established source-specific missing-state
@@ -7712,7 +7719,7 @@ function applyRadiantGuardShield(owner, { applierId, connectedHit = false } = {}
     const error = new Error('Radiant Guard shield requires a living Paladin, connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_OUTCOME_UNRESOLVED'; throw error;
   }
-  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { verifyIdentityStability: true });
   const snapshot = shieldLedger.sourceSnapshot;
   const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Paladin'
@@ -7771,7 +7778,7 @@ function applySacredOathShield(owner, { applierId, connectedHit = false } = {}) 
     const error = new Error('Sacred Oath shield requires a living Paladin, connected non-evaded hit, and explicit self attribution');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED'; throw error;
   }
-  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { verifyIdentityStability: true });
   const snapshot = shieldLedger.sourceSnapshot;
   const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Paladin'
@@ -7802,7 +7809,7 @@ function applyRadiantGuardSacredOathBundle(owner, { applierId, connectedHit = fa
     const error = new Error('Radiant Guard/Sacred Oath composite requires a living Paladin, connected hit, and self attribution');
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OUTCOME_UNRESOLVED'; throw error;
   }
-  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { verifyIdentityStability: true });
   const snapshot = shieldLedger.sourceSnapshot;
   const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Paladin'
