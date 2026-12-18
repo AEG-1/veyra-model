@@ -22,7 +22,7 @@ assert.equal(Consumer.scoreStrategicMovesAcrossMechanicsHypotheses,
   ConsumerModule.scoreStrategicMovesAcrossMechanicsHypotheses,
   'the public kernel delegates to the maintained consumer implementation');
 const SourceEffects = require('../src/core/effects.js');
-const { getSkill } = require('../src/core/skill_rules.js');
+const { getSkill, skillBook } = require('../src/core/skill_rules.js');
 
 const baselineState = [
   {
@@ -2472,6 +2472,180 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'the multi-ply Engine continuation must complete rather than silently falling back to one-ply scoring');
   assert.equal(decision.rankedActions[0].search.nodes, 1,
     'the scheduled reply candidate must count as an evaluated Engine search node');
+}
+
+
+// Native token settlement assumptions must reach the maintained real policy
+// consumer, preserve the root action/affordability proof, and settle only the
+// detached Engine world. All alternatives remain unweighted and unauthorized.
+{
+  const tokenActor = SourceEffects.makeCombatant({
+    id: 'token-phase-actor', side: 'ally', class: 'Paladin',
+    hp: 80, maxHP: 100, shield: 0, tokens: 20, tokensMax: 40,
+    chaosMarks: 0, petDefenseRaw: 0, attackCore: 10,
+    attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const tokenAlly = SourceEffects.makeCombatant({
+    id: 'token-phase-ally', side: 'ally', class: 'Warrior',
+    hp: 100, maxHP: 100, shield: 0, tokens: 0, tokensMax: 40,
+    chaosMarks: 0, petDefenseRaw: 0, attackCore: 5,
+    attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const tokenEnemy = SourceEffects.makeCombatant({
+    id: 'token-phase-enemy', side: 'enemy', class: 'Rogue',
+    hp: 100, maxHP: 100, shield: 0, tokens: 0, tokensMax: 40,
+    chaosMarks: 0, petDefenseRaw: 0, attackCore: 5,
+    attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0, resource: 0, resourceMax: 100,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const tokenBaseline = [tokenActor, tokenAlly, tokenEnemy];
+  const tokenBaselineBefore = structuredClone(tokenBaseline);
+  const tokenSkill = getSkill('Heal');
+  assert.equal(tokenSkill.kind, 'heal');
+  assert.equal(tokenSkill.cost, skillBook().skills.Heal.cost);
+  assert.ok(Number.isSafeInteger(tokenSkill.cost) && tokenSkill.cost > 0);
+
+  const tokenAction = {
+    actionId: 'same-r244-token-candidate',
+    actorId: tokenActor.id,
+    targetId: tokenAlly.id,
+    skill: tokenSkill,
+    kind: tokenSkill.kind,
+    tokenTransition: {
+      cost: tokenSkill.cost,
+      gain: 0,
+      max: tokenActor.tokensMax,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const tokenPolicies = [
+    {
+      id: 'r244-baseline-before-action-no-gain',
+      policy: { costMode: 'canonical', costPhase: 'before_action', gainMode: 'none', gainOnlyIfActorAlive: true }
+    },
+    {
+      id: 'canonical-cost-after-action',
+      policy: { costMode: 'canonical', costPhase: 'after_action', gainMode: 'none', gainOnlyIfActorAlive: true }
+    },
+    {
+      id: 'eligible-free-proc-no-debit',
+      policy: { costMode: 'free_proc', costPhase: 'before_action', gainMode: 'none', gainOnlyIfActorAlive: true }
+    },
+    {
+      id: 'full-cost-refund-only-if-actor-alive',
+      policy: { costMode: 'canonical', costPhase: 'before_action', gainMode: 'refund_cost', gainOnlyIfActorAlive: true }
+    },
+    {
+      id: 'full-cost-refund-even-if-actor-dies',
+      policy: { costMode: 'canonical', costPhase: 'before_action', gainMode: 'refund_cost', gainOnlyIfActorAlive: false }
+    }
+  ];
+  const tokenHypotheses = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 82505,
+    turnNo: 4,
+    actorId: tokenActor.id,
+    baselineState: tokenBaseline,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'native-token-settlement',
+      rationale: 'Same-response actor balance/cap is observed, but debit chronology and refund/free-proc/death settlement remain unproven.',
+      evidenceRefs: ['live-response:82505:log:41:actor:token-phase-actor:token-ledger'],
+      options: tokenPolicies.map(row => ({
+        id: row.id,
+        assumption: 'Simulator-only Native token settlement alternative.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs: ['live-response:82505:log:41:actor:token-phase-actor:token-ledger'],
+        patches: [],
+        engineAssumptions: { tokenTransitionPolicy: row.policy }
+      }))
+    }]
+  });
+  const resolverBalances = [];
+  const tokenActionResolvers = {
+    Heal({ state, actor }) {
+      resolverBalances.push(actor.tokens);
+      return { afterState: structuredClone(state), events: [], uncertainty: [] };
+    }
+  };
+  const tokenResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: tokenHypotheses,
+    actorId: tokenActor.id,
+    legalActions: [tokenAction],
+    policyOptions: { actionResolvers: tokenActionResolvers }
+  });
+  assert.deepEqual(tokenResult.worldPolicyEvaluations.map(row => row.status),
+    ['scored', 'scored', 'scored', 'scored', 'scored'],
+    'each typed token policy must reach the real consumer Engine resolver');
+  assert.deepEqual(resolverBalances, [
+    tokenActor.tokens - tokenSkill.cost,
+    tokenActor.tokens,
+    tokenActor.tokens,
+    tokenActor.tokens - tokenSkill.cost,
+    tokenActor.tokens - tokenSkill.cost
+  ], 'the per-world resolver sees its exact pre-action or after-action token balance');
+  assert.equal(tokenResult.worldCount, 5);
+  assert.equal(tokenResult.probabilitiesAssigned, false);
+  assert.equal(tokenResult.liveSubmissionAuthorized, false);
+  assert.deepEqual(tokenBaseline, tokenBaselineBefore,
+    'hypothesis policy scoring must not mutate observed balances or the original Native receipt');
+
+  // Exercise the transition result itself with an action resolver that kills
+  // the actor: an alive-gated refund is suppressed, while the distinct
+  // death-independent refund alternative is explicit and bounded by the cap.
+  const deadActorResolver = {
+    Heal({ state, actor }) {
+      const afterState = structuredClone(state);
+      const afterActor = afterState.find(unit => unit.id === actor.id);
+      afterActor.hp = 0;
+      afterActor.alive = false;
+      return { afterState, events: [], uncertainty: [] };
+    }
+  };
+  const settled = tokenHypotheses.scenarios.map(scenario => {
+    const decision = StrategicPolicy.chooseStrategicMove({
+      state: { combatants: tokenBaseline },
+      actorId: tokenActor.id,
+      legalActions: [tokenAction],
+      actionResolvers: deadActorResolver,
+      luckSamples: 0,
+      hypothesisScenario: scenario
+    });
+    return decision.rankedActions[0].deterministic.tokenTransition;
+  });
+  assert.deepEqual(settled.map(row => row.cost), [
+    tokenSkill.cost, tokenSkill.cost, 0, tokenSkill.cost, tokenSkill.cost
+  ]);
+  assert.deepEqual(settled.map(row => row.after), [
+    tokenActor.tokens - tokenSkill.cost,
+    tokenActor.tokens - tokenSkill.cost,
+    tokenActor.tokens,
+    tokenActor.tokens - tokenSkill.cost,
+    tokenActor.tokens
+  ], 'the dead-actor settlement ledger distinguishes no refund, gated refund and death-independent refund');
+  assert.deepEqual(settled.map(row => row.gainAllowed), [true, true, true, false, true]);
+  assert.deepEqual(tokenBaseline, tokenBaselineBefore,
+    'both the consumer and direct Engine policy evaluation must preserve the observed token ledger');
 }
 
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
