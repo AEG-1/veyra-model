@@ -1000,7 +1000,8 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     map: {
       has: Object.getOwnPropertyDescriptor(Map.prototype, 'has'),
       get: Object.getOwnPropertyDescriptor(Map.prototype, 'get'),
-      set: Object.getOwnPropertyDescriptor(Map.prototype, 'set')
+      set: Object.getOwnPropertyDescriptor(Map.prototype, 'set'),
+      size: Object.getOwnPropertyDescriptor(Map.prototype, 'size')
     },
     weakSetPrototype: WeakSet.prototype,
     weakMapPrototype: WeakMap.prototype,
@@ -1065,6 +1066,10 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     Object.defineProperty(Set.prototype, 'size', {
       ...originals.set.size,
       get: fail('Set.prototype.size')
+    });
+    Object.defineProperty(Map.prototype, 'size', {
+      ...originals.map.size,
+      get: fail('Map.prototype.size')
     });
     const setMethodNames = ['has','add'];
     for (let index = 0; index < setMethodNames.length; index += 1) {
@@ -1152,6 +1157,7 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
       Object.defineProperty(originals.setPrototype, name, originals.set[name]);
     }
     Object.defineProperty(originals.setPrototype, 'size', originals.set.size);
+    Object.defineProperty(originals.mapPrototype, 'size', originals.map.size);
     const mapMethodNames = ['has','get','set'];
     for (let index = 0; index < mapMethodNames.length; index += 1) {
       const name = mapMethodNames[index];
@@ -1208,6 +1214,8 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     assert.deepEqual(Object.getOwnPropertyDescriptor(originals.mapPrototype, name), originals.map[name],
       'restore the exact Map.prototype.' + name + ' descriptor');
   }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(originals.mapPrototype, 'size'), originals.map.size,
+    'restore the exact Map.prototype.size accessor descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'trim'), originals.trim,
     'restore the exact String.prototype.trim descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'), originals.startsWith,
