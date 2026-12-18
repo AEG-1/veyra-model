@@ -531,7 +531,7 @@ function cloneNativeSnapshotCombatants(value) {
 // Preserve the private ownership marker only for exact source identities that
 // already belong to this Engine module. A Proxy wrapper or caller-created
 // record never inherits that trust merely because it is included in a roster.
-function cloneCombatantsPreservingExistingOwnership(value) {
+function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
   let isArray;
   try {
     isArray = EFFECTS_ARRAY_IS_ARRAY(value);
@@ -606,7 +606,7 @@ function cloneCombatantsPreservingExistingOwnership(value) {
     effectsWriteArrayIndex(ledgerOwnership, index, ownedLedger);
     if (owned) hasOwnedParticipant = true;
   }
-  if (!hasOwnedParticipant) return null;
+  if (requireOwnedParticipant && !hasOwnedParticipant) return null;
   let cloned;
   try {
     cloned = cloneAegisEngineSnapshotValue(cloneInput, {
@@ -663,6 +663,20 @@ function cloneCombatantsPreservingExistingOwnership(value) {
   }
   return cloned;
 }
+
+function cloneCombatantsPreservingExistingOwnership(value) {
+  return cloneCombatantsWithExistingOwnership(value, true);
+}
+
+// Snapshot the combatant graph before feature-knownness checks and the
+// strategic Engine inspect it. The snapshot is bounded and own-data-only,
+// and carries private Effects capabilities only for exact source combatants
+// already issued by this module. Caller-owned rows are detached but never
+// branded as Engine-owned.
+function snapshotCombatantsPreservingExistingOwnership(value) {
+  return cloneCombatantsWithExistingOwnership(value, false);
+}
+
 const TAUNT_STATUS_FIELDS = Object.freeze([
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
 ]);
@@ -9159,7 +9173,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
-module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, isEngineOwnedAegisProtectionLedger, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
+module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, snapshotCombatantsPreservingExistingOwnership, isEngineOwnedAegisProtectionLedger, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
