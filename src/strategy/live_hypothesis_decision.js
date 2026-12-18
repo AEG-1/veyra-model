@@ -1206,9 +1206,6 @@ function candidateContractIdentity(action) {
     });
   }
   const material = clone(identityInput);
-  // Preserve the existing identity normalization for the skill display name.
-  const skillName = typeof material.skill === 'string' ? material.skill : material.skill?.name;
-  if (material.skill && typeof material.skill === 'object') material.skill = skillName;
   return stableJson(material);
 }
 
