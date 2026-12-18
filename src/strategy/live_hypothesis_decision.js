@@ -449,10 +449,26 @@ function stableJson(value) {
 }
 function candidateIdentity(action) {
   record(action, 'candidate action');
-  const material = clone(action);
-  delete material.actionId;
-  delete material.legalityEvidence;
-  delete material.tokenTransitionEvidence;
+  // Same-response current-viewer descriptor metadata is presentation-only.
+  // It must not contribute to candidate identity, and a page-owned accessor
+  // in that observation must never execute during identity normalization.
+  const actionDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(action);
+  const actionKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(actionDescriptors);
+  const identityInput = {};
+  for (let index = 0; index < actionKeys.length; index += 1) {
+    const key = actionKeys[index];
+    if (key === 'currentViewerSkillDescriptor'
+        || key === 'actionId'
+        || key === 'legalityEvidence'
+        || key === 'tokenTransitionEvidence') continue;
+    const descriptor = actionDescriptors[key];
+    if (!descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) continue;
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(identityInput, key, {
+      value: descriptor.value, enumerable: true, configurable: true, writable: true
+    });
+  }
+  const material = clone(identityInput);
   const skillName = typeof material.skill === 'string' ? material.skill : material.skill?.name;
   if (typeof skillName !== 'string' || !skillName.trim()) {
     throw new TypeError('candidate action must have a stable skill name');
@@ -1533,25 +1549,53 @@ function buildLiveHypothesisSet({
 
 function candidateContractIdentity(action) {
   record(action, 'candidate action');
-  const material = clone(action);
   // Decision keys, callback echoes and source receipts are invocation-bound
-  // evidence, not execution semantics. Compare the actual action contract:
-  // actor/skill/target, gates already validated by the caller, resource/token
-  // transitions, proc rules and action parameters.
-  delete material.actionId;
-  delete material.legalityEvidence;
-  delete material.tokenTransitionEvidence;
-  delete material.currentViewerSkillDescriptor;
-  delete material.providerCallbackBinding;
-  delete material.decisionBinding;
-  if (material.skill && typeof material.skill === 'object') {
-    delete material.skill.costEvidence;
+  // evidence, not execution semantics. Exclude them before cloning so the
+  // presentation-only current-viewer descriptor (and its page-owned nested
+  // accessors) cannot execute during candidate contract identity construction.
+  const actionDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(action);
+  const actionKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(actionDescriptors);
+  const identityInput = {};
+  for (let index = 0; index < actionKeys.length; index += 1) {
+    const key = actionKeys[index];
+    if (key === 'actionId' || key === 'legalityEvidence'
+        || key === 'tokenTransitionEvidence' || key === 'currentViewerSkillDescriptor'
+        || key === 'providerCallbackBinding' || key === 'decisionBinding'
+        || key === 'outcomeStatus' || key === 'outcomeReasonCode'
+        || key === 'outcomeUnresolvedInputs' || key === 'outcomeEvidence'
+        || key === 'hypothesisCandidateEvidence') continue;
+    const descriptor = actionDescriptors[key];
+    if (!descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) continue;
+    let value = descriptor.value;
+    if (key === 'skill' && value && typeof value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
+      const skillDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+      const skillKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(skillDescriptors);
+      const skillIdentity = {};
+      for (let skillIndex = 0; skillIndex < skillKeys.length; skillIndex += 1) {
+        const skillKey = skillKeys[skillIndex];
+        if (skillKey === 'costEvidence') continue;
+        const skillDescriptor = skillDescriptors[skillKey];
+        if (!skillDescriptor || skillDescriptor.enumerable !== true
+            || !LIVE_EMPTY_REFLECT_APPLY(
+              LIVE_EMPTY_HAS_OWN_PROPERTY, skillDescriptor, ['value'])) continue;
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(skillIdentity, skillKey, {
+          value: skillDescriptor.value,
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      }
+      value = skillIdentity;
+    }
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(identityInput, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
   }
-  delete material.outcomeStatus;
-  delete material.outcomeReasonCode;
-  delete material.outcomeUnresolvedInputs;
-  delete material.outcomeEvidence;
-  delete material.hypothesisCandidateEvidence;
+  const material = clone(identityInput);
   return stableJson(material);
 }
 
@@ -1590,6 +1634,244 @@ function unresolvedOutcome(action) {
   return {
     reasonCode: action.outcomeReasonCode,
     unresolvedInputs: inputs.slice()
+  };
+}
+
+
+const CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
+const CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
+const CURRENT_VIEWER_DESCRIPTOR_SOURCE = 'same-response pvp_battle_state.php me.skills; viewer-private current actor only';
+
+function currentViewerDescriptorFieldObservation(metadataDescriptors, sourceFieldSet, normalizedField, aliases, valueKind) {
+  let aliasCount = 0;
+  for (let index = 0; index < aliases.length; index += 1) {
+    if (LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, sourceFieldSet, [aliases[index]])) {
+      aliasCount += 1;
+    }
+  }
+  if (aliasCount === 0) return { status: 'absent', value: null };
+  if (aliasCount > 1) return { status: 'multiple_aliases', value: null };
+
+  // The descriptor is read from the detached own-descriptor table. Accessor
+  // backed, inherited and non-enumerable normalized values are never invoked.
+  const descriptor = metadataDescriptors && metadataDescriptors[normalizedField];
+  if (!descriptor) return { status: 'present_without_value', value: null };
+  if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
+      || descriptor.enumerable !== true) {
+    return { status: 'invalid_value', value: null };
+  }
+  const value = descriptor.value;
+  if (value === null || value === undefined) return { status: 'present_without_value', value: null };
+  if (valueKind === 'boolean') {
+    return typeof value === 'boolean'
+      ? { status: 'observed', value }
+      : { status: 'invalid_value', value: null };
+  }
+  return LIVE_PROVIDER_NUMBER_IS_FINITE(value) && typeof value === 'number' && value >= 0 && value <= 100000
+    ? { status: 'observed', value }
+    : { status: 'invalid_value', value: null };
+}
+
+function currentViewerDescriptorSourceFieldSet(value) {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return null;
+  try {
+    const prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
+    const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+    const lengthDescriptor = descriptors.length;
+    if (prototype !== LIVE_EMPTY_ARRAY_PROTOTYPE
+        || !lengthDescriptor
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+        || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0 || lengthDescriptor.value > 256
+        || keys.length !== lengthDescriptor.value + 1) return null;
+
+    const sourceFields = LIVE_PROVIDER_OBJECT_CREATE(null);
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor
+          || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
+          || descriptor.enumerable !== true
+          || typeof descriptor.value !== 'string') return null;
+      if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, sourceFields, [descriptor.value])) {
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(sourceFields, descriptor.value, {
+          value: true, enumerable: true, writable: false, configurable: false
+        });
+      }
+    }
+    return sourceFields;
+  } catch (_reflectionError) {
+    return null;
+  }
+}
+
+function currentViewerDescriptorOwnDataRecord(value) {
+  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return null;
+  try {
+    return LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+  } catch (_reflectionError) {
+    return null;
+  }
+}
+
+function currentViewerDescriptorOwnDataValue(descriptors, key) {
+  const descriptor = descriptors && descriptors[key];
+  return descriptor
+      && descriptor.enumerable === true
+      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
+    ? descriptor.value : undefined;
+}
+
+function currentViewerDescriptorObservationForAction(action, hypothesisSet, actorSide) {
+  const actionDescriptors = currentViewerDescriptorOwnDataRecord(action);
+  const binding = currentViewerDescriptorOwnDataValue(actionDescriptors, 'currentViewerSkillDescriptor');
+  const bindingDescriptors = currentViewerDescriptorOwnDataRecord(binding);
+  if (currentViewerDescriptorOwnDataValue(bindingDescriptors, 'schema')
+        !== CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA
+      || currentViewerDescriptorOwnDataValue(bindingDescriptors, 'source')
+        !== CURRENT_VIEWER_DESCRIPTOR_SOURCE) return null;
+
+  const identity = currentViewerDescriptorOwnDataValue(bindingDescriptors, 'identity');
+  const identityDescriptors = currentViewerDescriptorOwnDataRecord(identity);
+  const descriptor = currentViewerDescriptorOwnDataValue(bindingDescriptors, 'descriptor');
+  const descriptorDescriptors = currentViewerDescriptorOwnDataRecord(descriptor);
+  const metadata = currentViewerDescriptorOwnDataValue(descriptorDescriptors, 'descriptorMetadata');
+  const metadataDescriptors = currentViewerDescriptorOwnDataRecord(metadata);
+  if (currentViewerDescriptorOwnDataValue(metadataDescriptors, 'schema')
+      !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) return null;
+
+  // The Native catalog preserves a reduced copy of the R420 identity in
+  // candidate legality evidence. Reconcile both copies and the exact response
+  // cursor before presenting any private current-viewer descriptor values.
+  const legalityEvidence = currentViewerDescriptorOwnDataValue(actionDescriptors, 'legalityEvidence');
+  const legalityDescriptors = currentViewerDescriptorOwnDataRecord(legalityEvidence);
+  const evidenceBinding = currentViewerDescriptorOwnDataValue(
+    legalityDescriptors, 'currentViewerSkillDescriptor'
+  );
+  const evidenceBindingDescriptors = currentViewerDescriptorOwnDataRecord(evidenceBinding);
+  const evidenceIdentity = currentViewerDescriptorOwnDataValue(
+    evidenceBindingDescriptors, 'identity'
+  );
+  const evidenceIdentityDescriptors = currentViewerDescriptorOwnDataRecord(evidenceIdentity);
+  if (!identityDescriptors || !evidenceIdentityDescriptors
+      || currentViewerDescriptorOwnDataValue(evidenceBindingDescriptors, 'source')
+        !== CURRENT_VIEWER_DESCRIPTOR_SOURCE) return null;
+
+  const requiredIdentityFields = [
+    'matchId', 'lastLogId', 'turnNo', 'actorBattleKey',
+    'viewerUserId', 'viewerSide', 'pageUserId', 'pageUserIdType'
+  ];
+  for (let index = 0; index < requiredIdentityFields.length; index += 1) {
+    const field = requiredIdentityFields[index];
+    const value = currentViewerDescriptorOwnDataValue(identityDescriptors, field);
+    const evidenceValue = currentViewerDescriptorOwnDataValue(evidenceIdentityDescriptors, field);
+    if (value === undefined || value !== evidenceValue) return null;
+  }
+
+  if (currentViewerDescriptorOwnDataValue(identityDescriptors, 'matchId') !== hypothesisSet?.matchId
+      || currentViewerDescriptorOwnDataValue(identityDescriptors, 'turnNo') !== hypothesisSet?.turnNo
+      || currentViewerDescriptorOwnDataValue(identityDescriptors, 'lastLogId')
+        !== hypothesisSet?.sourceCursor?.lastLogId
+      || currentViewerDescriptorOwnDataValue(identityDescriptors, 'viewerSide') !== actorSide
+      || actorSide !== hypothesisSet?.actorSide) return null;
+
+  const skill = currentViewerDescriptorOwnDataValue(actionDescriptors, 'skill');
+  const skillDescriptors = typeof skill === 'string' ? null : currentViewerDescriptorOwnDataRecord(skill);
+  const skillName = typeof skill === 'string' ? skill
+    : currentViewerDescriptorOwnDataValue(skillDescriptors, 'name');
+  const descriptorName = currentViewerDescriptorOwnDataValue(descriptorDescriptors, 'name');
+  const descriptorId = currentViewerDescriptorOwnDataValue(descriptorDescriptors, 'id');
+  if (typeof skillName !== 'string' || !skillName.trim()
+      || descriptorName !== skillName
+      || !((typeof descriptorId === 'string' && descriptorId.trim())
+        || (typeof descriptorId === 'number' && Number.isSafeInteger(descriptorId) && descriptorId > 0))) {
+    return null;
+  }
+
+  const sourceFieldsPresent = currentViewerDescriptorSourceFieldSet(
+    currentViewerDescriptorOwnDataValue(metadataDescriptors, 'sourceFieldsPresent')
+  );
+  if (!sourceFieldsPresent) return null;
+  return {
+    source: 'same_response_current_viewer_me_skills',
+    authority: 'observational_only_not_legality',
+    cooldownRemaining: currentViewerDescriptorFieldObservation(
+      metadataDescriptors, sourceFieldsPresent, 'cooldownRemaining',
+      ['cooldown_remaining', 'cooldownRemaining'], 'number'
+    ),
+    chargesRemaining: currentViewerDescriptorFieldObservation(
+      metadataDescriptors, sourceFieldsPresent, 'chargesRemaining',
+      ['charges_remaining', 'chargesRemaining'], 'number'
+    ),
+    available: currentViewerDescriptorFieldObservation(
+      metadataDescriptors, sourceFieldsPresent, 'available', ['available'], 'boolean'
+    )
+  };
+}
+function candidatePresentationForAction(action, hypothesisSet, actorSide) {
+  const skill = action && action.skill && typeof action.skill === 'object'
+    ? action.skill : null;
+  const skillKindValue = action?.kind ?? skill?.kind;
+  const skillKind = skillKindValue === 'atk' || skillKindValue === 'heal'
+      || skillKindValue === 'revive' || skillKindValue === 'support'
+    ? skillKindValue : 'unknown';
+  const targetIds = Array.isArray(action?.targetIds) ? action.targetIds : null;
+  const explicitTargetCount = Number.isSafeInteger(action?.targetCount)
+      && action.targetCount >= 0 && action.targetCount <= 512
+    ? action.targetCount : null;
+  const targetCount = explicitTargetCount !== null ? explicitTargetCount
+    : targetIds !== null ? targetIds.length
+      : action?.targetId != null ? 1 : null;
+  const targetBinding = action?.targetId != null ? 'single_target'
+    : targetIds !== null ? targetIds.length > 1 ? 'multiple_targets'
+      : targetIds.length === 1 ? 'single_target'
+        : targetCount > 0 ? 'count_only' : 'none'
+      : targetCount > 0 ? 'count_only'
+        : targetCount === 0 ? 'none' : 'not_observed';
+  const tokenCostValue = action?.tokenTransition?.cost;
+  const tokenCost = Number.isSafeInteger(tokenCostValue) && tokenCostValue >= 0
+      && tokenCostValue <= 100000
+    ? tokenCostValue : null;
+  const tokenCostEvidence = action?.legalityEvidence?.tokenCost?.authority
+      === 'canonical_fixed_game_rule'
+    ? 'canonical_fixed_game_rule' : 'not_observed';
+  const gateNames = [
+    'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+    'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+  ];
+  const rawGates = action?.legalityEvidence?.availabilityGates;
+  const readinessGates = {};
+  let observedGateCount = 0;
+  let hasBlockedGate = false;
+  let hasUnknownGate = false;
+  for (let index = 0; index < gateNames.length; index += 1) {
+    const name = gateNames[index];
+    const status = rawGates?.[name]?.status;
+    if (status !== 'satisfied' && status !== 'blocked'
+        && status !== 'not_applicable' && status !== 'unknown') continue;
+    readinessGates[name] = status;
+    observedGateCount += 1;
+    if (status === 'blocked') hasBlockedGate = true;
+    if (status === 'unknown') hasUnknownGate = true;
+  }
+  const readinessStatus = hasBlockedGate ? 'blocked'
+    : hasUnknownGate ? 'unknown'
+      : observedGateCount === gateNames.length ? 'ready'
+        : observedGateCount > 0 ? 'incomplete' : 'not_observed';
+  const currentViewerDescriptorObservation = currentViewerDescriptorObservationForAction(
+    action, hypothesisSet, actorSide
+  );
+  return {
+    actionType: skill ? 'skill' : 'other',
+    skillKind,
+    targetCount,
+    targetBinding,
+    tokenCost,
+    tokenCostEvidence,
+    readinessStatus,
+    readinessGates,
+    ...(currentViewerDescriptorObservation
+      ? { currentViewerDescriptorObservation } : {})
   };
 }
 
@@ -2221,6 +2503,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         nativeEmptySetDisposition: world.nativeEmptySetDisposition
           ? clone(world.nativeEmptySetDisposition) : null,
         hypothesisTrace: clone(hypothesisTrace),
+        candidatePresentation: candidatePresentationForAction(action, hypothesisSet, hypothesisSet.actorSide),
         candidateDisposition: candidateDispositionForWorld(
           action, worldCandidateMetadata[world.worldIndex], present, unresolved,
           { baselineAction, hypothesisTrace }

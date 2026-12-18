@@ -169,6 +169,10 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
     turnNo:4,
     stateReadTurnNo:4,
     localStateReadAgeMs:175,
+    sourceWatermark:{
+      status:'same_response_bound',source:'same_origin_state_get',pageMatchBound:true,
+      actorSide:'ally',responseTurnNo:4,decisionTurnNo:4,localStateReadAgeMs:175
+    },
     candidateAvailability:'available',
     candidateSetStatus:'completeness_unverified',
     legalActionCount:2,
@@ -194,7 +198,65 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
           status:'ranked',
           scoreRange:{min:-0.25,max:0.75},
           rankRange:{best:1,worst:2},
-          availability:{presentWorldCount:3,totalWorldCount:3}
+          availability:{presentWorldCount:3,totalWorldCount:3},
+          availabilityByWorld:[{
+            worldIndex:0,status:'available',
+            candidatePresentation:{
+              actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+              tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+              readinessGates:{
+                cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              }
+            ,
+              currentViewerDescriptorObservation:{
+                source:'same_response_current_viewer_me_skills',
+                authority:'observational_only_not_legality',
+                cooldownRemaining:{status:'observed',value:0},
+                chargesRemaining:{status:'observed',value:2},
+                available:{status:'observed',value:false}
+              }},
+            candidateDisposition:{
+              status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+              candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+              skillStatus:'available',targetStatus:'eligible',
+              readinessGates:{
+                cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              },
+              hypothesisAssumptions:[{
+                assumption:'Poison may be active in this mechanics world.',
+                evidenceClass:'simulator_assumption'
+              }]
+            }
+          }, {
+            worldIndex:1,status:'available',
+            candidatePresentation:{
+              actionType:'skill',skillKind:'atk',targetCount:1,targetBinding:'single_target',
+              tokenCost:0,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'unknown',
+              readinessGates:{
+                cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              }
+            },
+            candidateDisposition:{
+              status:'available',candidateOrigin:'hypothesis_modified_candidate',
+              candidateDerivedFromHypothesis:true,legalityStatus:'conditional_inferred_hypothesis_candidate',
+              skillStatus:'available',targetStatus:'eligible',
+              readinessGates:{
+                cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              },
+              hypothesisAssumptions:[{
+                assumption:'A second mechanics world modifies target and readiness conditions.',
+                evidenceClass:'simulator_assumption'
+              }]
+            }
+          }]
         },
         ...Array.from({length:4},(_,index)=>({
           candidateHandle:'candidate:' + String(index + 1),
@@ -260,13 +322,22 @@ assert.equal(host.children[3].textContent.includes('"requestOutcome"'),true,
   'the panel shows request outcome');
 assert.equal(host.children[3].textContent.includes('"actionType": "skill"'),true,
   'the panel shows only the fixed action category');
+assert.equal(host.children[3].textContent.includes('"sourceWatermark"'),true,
+  'the diagnostic JSON exposes a minimized same-response source watermark');
+assert.equal(host.children[3].textContent.includes('"tokenCost": 4'),true,
+  'the diagnostic JSON retains fixed-rule token cost without exposing action names');
 assert.equal(host.children[3].textContent.includes('"Slash"'),false,
   'the panel does not display a private skill identity');
+assert.equal(decisionPreviewText.textContent.includes('candidate:0'),false,
+  'opaque candidate handles stay out of the visible evidence preview');
+assert.equal(decisionPreviewText.textContent.includes('private-target-id'),false,
+  'private target identities stay out of the visible evidence preview');
 assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),true,
   'the panel shows reconciliation status');
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
   'Actor mapping: verified for turn 4.',
+  'Source watermark: same-origin state GET; page match pinned; actor side ally; response turn 4 = Engine turn 4.',
   'Engine candidates: 2 returned; candidate-set completeness unverified.',
   'Preview selection: skill action to 1 target.',
   'Selection basis: conditional choice across modeled worlds.',
@@ -274,6 +345,14 @@ for (const expected of [
   'Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.',
   'Modeled candidate summaries (rank and score ranges across the analyzed set):',
   'Candidate 1 (preview selection): rank 1–2; score -0.25 to 0.75; availability 3/3 modeled worlds.',
+  'Candidate 1 world 1 current-viewer descriptor (same-response; informational only): cooldown remaining 0; charges remaining 2; UI availability hint false; not used as a legality gate.',
+  'Candidate 1 world 1 action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
+  'Candidate 1 world 1 readiness gates: cooldown=satisfied, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
+  'Candidate 1 world 1: available; baseline candidate; legality verified by current-viewer provider; target eligible.',
+  'Candidate 1 world 2: available; hypothesis-modified candidate; legality inferred conditionally in this hypothesis world; target eligible.',
+  'Candidate 1 world 2 action: attack skill; 1 target (target IDs hidden); token cost 0 (canonical fixed rule); readiness unknown.',
+  'Candidate 1 world 2 readiness gates: cooldown=unknown, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
+  'Candidate 1 assumption (simulator assumption): Poison may be active in this mechanics world.',
   'Candidate 2: rank 2–4; score -0.2 to 0.3; availability 2/3 modeled worlds; ranges cover present worlds only.',
   'Continuation grid: 2 state worlds × 3 opponent policies; 6/6 cells completed (complete); 12 candidate outcomes.',
   'Continuation horizon: 4 plies.',
@@ -283,7 +362,8 @@ for (const expected of [
   'Last decoded state response: 175 ms ago (local elapsed time).',
   'Gameplay action request: not sent.'
 ]) {
-  assert.ok(readablePreview.includes(expected), 'decision preview should explain: ' + expected);
+  assert.ok(readablePreview.includes(expected),
+    'decision preview should explain: ' + expected + '\nActual preview:\n' + readablePreview);
 }
   assert.ok(readablePreview.includes('Candidate 2: rank 2–4; score -0.2 to 0.3; availability 2/3 modeled worlds; ranges cover present worlds only.'),
   'the preview includes the next candidate and qualifies its partial-world range');
@@ -291,6 +371,137 @@ for (const expected of [
     'the preview renders all five available host-bounded candidates');
   assert.ok(readablePreview.includes('Candidate 5: rank 2–4; score -0.17 to 0.33; availability 2/3 modeled worlds; ranges cover present worlds only.'),
     'the fifth summary remains visible at the end of the five-row display bound');
+
+// Mechanics attached to a candidate union may differ by hypothesis world.
+// Render every retained row and preserve the world-specific targets, costs,
+// readiness gates and evidence disposition.
+{
+  const baseStatus = status;
+  const baseCandidate = baseStatus.lastResult.hypothesisAnalysis.rankedCandidates[0];
+  const world0 = baseCandidate.availabilityByWorld[0];
+  const world1 = {
+    ...world0,
+    worldIndex:1,
+    candidatePresentation:{
+      ...world0.candidatePresentation,
+      targetCount:1,
+      targetBinding:'single_target',
+      tokenCost:6,
+      readinessStatus:'unknown',
+      readinessGates:{
+        ...world0.candidatePresentation.readinessGates,
+        charges:'unknown'
+      }
+    ,
+      currentViewerDescriptorObservation:{
+        source:'same_response_current_viewer_me_skills',
+        authority:'observational_only_not_legality',
+        cooldownRemaining:{status:'observed',value:0},
+        chargesRemaining:{status:'observed',value:2},
+        available:{status:'observed',value:false}
+      }},
+    candidateDisposition:{
+      ...world0.candidateDisposition,
+      candidateOrigin:'hypothesis_modified_candidate',
+      candidateDerivedFromHypothesis:true,
+      legalityStatus:'conditional_inferred_hypothesis_candidate',
+      hypothesisAssumptions:[{
+        assumption:'Token cost and target availability may differ in this mechanics world.',
+        evidenceClass:'cross_source_inference'
+      }]
+    }
+  };
+  const world2 = { ...world0, worldIndex:2 };
+  status = {
+    ...baseStatus,
+    lastResult:{
+      ...baseStatus.lastResult,
+      hypothesisAnalysis:{
+        ...baseStatus.lastResult.hypothesisAnalysis,
+        rankedCandidates:[
+          {
+            ...baseCandidate,
+            availability:{presentWorldCount:3,totalWorldCount:3},
+            availabilityByWorldCount:3,
+            availabilityByWorld:[world0,world1,world2]
+          },
+          ...baseStatus.lastResult.hypothesisAnalysis.rankedCandidates.slice(1)
+        ]
+      }
+    }
+  };
+  panel.refresh();
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 world 2 action: attack skill; 1 target \(target IDs hidden\); token cost 6 \(canonical fixed rule\); readiness unknown\./,
+    'the preview shows the modified world’s own target/cost/readiness');
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 world 2 readiness gates: .*charges=unknown/,
+    'the preview shows that world’s distinct readiness gate');
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 world 3: available;/,
+    'the preview does not truncate the candidate union after two worlds');
+  status = baseStatus;
+  panel.refresh();
+}
+
+// The host bounds candidate world detail at 16 rows. The panel renders the
+// entire retained prefix and tells the user when more modeled worlds exist.
+{
+  const baseStatus = status;
+  const baseCandidate = baseStatus.lastResult.hypothesisAnalysis.rankedCandidates[0];
+  const firstWorld = baseCandidate.availabilityByWorld[0];
+  const eighteenWorlds = Array.from({length:18},(_,index)=>({ ...firstWorld, worldIndex:index }));
+  status = {
+    ...baseStatus,
+    lastResult:{
+      ...baseStatus.lastResult,
+      hypothesisAnalysis:{
+        ...baseStatus.lastResult.hypothesisAnalysis,
+        rankedCandidates:[{
+          ...baseCandidate,
+          availability:{presentWorldCount:18,totalWorldCount:18},
+          availabilityByWorldCount:18,
+          availabilityByWorld:eighteenWorlds
+        },...baseStatus.lastResult.hypothesisAnalysis.rankedCandidates.slice(1)]
+      }
+    }
+  };
+  panel.refresh();
+  assert.match(decisionPreviewText.textContent,/Candidate 1 world 16: available;/,
+    'the final host-retained world row is rendered');
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 world details: 16 of 18 modeled worlds shown; display is capped at 16\./,
+    'the panel discloses the omitted detail tail');
+  assert.doesNotMatch(decisionPreviewText.textContent,/Candidate 1 world 17:/,
+    'the panel does not exceed the 16-world host bound');
+  status = baseStatus;
+  panel.refresh();
+}
+
+
+// A stale or unbound source watermark makes the panel withhold all ranked
+// candidates even when a caller supplies candidate rows alongside it.
+{
+  const boundSnapshot = status;
+  status = {
+    ...boundSnapshot,
+    lastResult: {
+      ...boundSnapshot.lastResult,
+      sourceWatermark: {
+        ...boundSnapshot.lastResult.sourceWatermark,
+        status:'turn_mismatch',responseTurnNo:4,decisionTurnNo:5
+      }
+    }
+  };
+  panel.refresh();
+  assert.ok(decisionPreviewText.textContent.includes(
+    'Source watermark: not verified for this exact response; ranked candidates and selection withheld.'));
+  assert.equal(decisionPreviewText.textContent.includes('Candidate 1 ('),false,
+    'a stale source never renders an actionable-looking candidate ranking');
+  assert.equal(decisionPreviewText.textContent.includes('Gameplay action request: not sent.'),true);
+  status = boundSnapshot;
+  panel.refresh();
+}
 
 let largeUnionStatusProjection;
 
@@ -493,13 +704,74 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
       status:'ranked',
       scoreRange:{min:-0.25,max:0.75},
       rankRange:{best:1,worst:2},
-      availability:{presentWorldCount:3,totalWorldCount:3}
+      availability:{presentWorldCount:3,totalWorldCount:3},
+      availabilityByWorldCount:null,
+      availabilityByWorld:[{
+        worldIndex:0,status:'available',
+        candidatePresentation:{
+          actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+          tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+          readinessGates:{
+            cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          },
+          currentViewerDescriptorObservation:{
+            source:'same_response_current_viewer_me_skills',
+            authority:'observational_only_not_legality',
+            cooldownRemaining:{status:'observed',value:0},
+            chargesRemaining:{status:'observed',value:2},
+            available:{status:'observed',value:false}
+          }
+            },
+        candidateDisposition:{
+          status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+          candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+          skillStatus:'available',targetStatus:'eligible',
+          readinessGates:{
+            cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          },
+          hypothesisAssumptions:[{
+            assumption:'Poison may be active in this mechanics world.',
+            evidenceClass:'simulator_assumption'
+          }]
+        }
+      }, {
+        worldIndex:1,status:'available',
+        candidatePresentation:{
+          actionType:'skill',skillKind:'atk',targetCount:1,targetBinding:'single_target',
+          tokenCost:0,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'unknown',
+          readinessGates:{
+            cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          }
+        },
+        candidateDisposition:{
+          status:'available',candidateOrigin:'hypothesis_modified_candidate',
+          candidateDerivedFromHypothesis:true,legalityStatus:'conditional_inferred_hypothesis_candidate',
+          skillStatus:'available',targetStatus:'eligible',
+          readinessGates:{
+            cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          },
+          hypothesisAssumptions:[{
+            assumption:'A second mechanics world modifies target and readiness conditions.',
+            evidenceClass:'simulator_assumption'
+          }]
+        }
+      }]
     },
     ...Array.from({length:4},(_,index)=>({
       status:'conditionally_available_or_unscored',
       scoreRange:{min:-0.2 + index * 0.01,max:0.3 + index * 0.01},
       rankRange:{best:2,worst:4},
-      availability:{presentWorldCount:2,totalWorldCount:3}
+      availability:{presentWorldCount:2,totalWorldCount:3},
+      availabilityByWorldCount:null,
+      availabilityByWorld:[]
     }))
   ]
 }, 'diagnostic JSON retains bounded candidate ranges and availability without handles or unbounded assumptions');
@@ -565,7 +837,9 @@ assert.deepEqual(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.rankedC
   status:'outcome_unresolved',
   scoreRange:null,
   rankRange:null,
-  availability:{presentWorldCount:1,totalWorldCount:2}
+  availability:{presentWorldCount:1,totalWorldCount:2},
+  availabilityByWorldCount:null,
+  availabilityByWorld:[]
 }]);
 assert.equal(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.recommendation.status,
   'withheld_unresolved_action_outcomes');
