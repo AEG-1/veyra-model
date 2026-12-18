@@ -4226,6 +4226,13 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         label + ' length must be an own bounded safe integer', { field, reason: 'invalid_length' });
     }
     const entries = new EFFECTS_ARRAY_CONSTRUCTOR();
+    const slotDescriptors = new EFFECTS_ARRAY_CONSTRUCTOR();
+    const lengthSnapshot = {
+      value: lengthDescriptor.value,
+      writable: lengthDescriptor.writable,
+      enumerable: lengthDescriptor.enumerable,
+      configurable: lengthDescriptor.configurable
+    };
     for (let index = 0; index < lengthDescriptor.value; index += 1) {
       let slot;
       try {
@@ -4236,27 +4243,88 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           { field, index, reason: 'reflection_failure' });
       }
       if (!slot) {
-        if (sparsePolicy === 'skip') continue;
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          label + '[' + index + '] must be a dense own-data entry',
-          { field, index, reason: 'missing_own_data' });
+        if (sparsePolicy !== 'skip') {
+          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+            label + '[' + index + '] must be a dense own-data entry',
+            { field, index, reason: 'missing_own_data' });
+        }
+        effectsAppendArrayValue(slotDescriptors, { index, descriptor: null });
+        continue;
       }
       if (!effectsHasOwnProperty(slot, 'value')) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           label + '[' + index + '] must be an own data property',
           { field, index, reason: 'accessor' });
       }
+      const descriptorSnapshot = {
+        value: slot.value,
+        writable: slot.writable,
+        enumerable: slot.enumerable,
+        configurable: slot.configurable
+      };
+      effectsAppendArrayValue(slotDescriptors, { index, descriptor: descriptorSnapshot });
       effectsAppendArrayValue(entries, { index, value: slot.value });
     }
-    return { field, label, parentDescriptor: parent.descriptor, array, entries };
+    return {
+      field, label, parentDescriptor: parent.descriptor, array, entries,
+      lengthSnapshot, slotDescriptors
+    };
   };
 
   const sameParentDescriptor = (actual, expected, expectedValue) => !!actual
     && effectsHasOwnProperty(actual, 'value')
-    && actual.value === expectedValue
+    && EFFECTS_OBJECT_IS(actual.value, expectedValue)
     && actual.writable === expected.writable
     && actual.enumerable === expected.enumerable
     && actual.configurable === expected.configurable;
+
+  const sameArrayDataDescriptor = (actual, expected) => {
+    if (expected === null) return actual == null;
+    return !!actual && effectsHasOwnProperty(actual, 'value')
+      && effectsHasOwnProperty(expected, 'value')
+      && EFFECTS_OBJECT_IS(actual.value, expected.value)
+      && actual.writable === expected.writable
+      && actual.enumerable === expected.enumerable
+      && actual.configurable === expected.configurable;
+  };
+
+  // Proxy reflection traps are caller-controlled callbacks. A later slot read
+  // may mutate an earlier slot after it was captured, so validate the entire
+  // bounded descriptor set twice before and after replacing the parent array.
+  const parentArraySnapshotMismatch = snapshot => {
+    for (let pass = 0; pass < 2; pass += 1) {
+      let actualLength;
+      try {
+        actualLength = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.array, 'length');
+      } catch (_reflectionError) {
+        return { field: snapshot.field, reason: 'array_length_reflection_failure' };
+      }
+      if (!sameArrayDataDescriptor(actualLength, snapshot.lengthSnapshot)) {
+        return { field: snapshot.field, reason: 'array_length_changed' };
+      }
+      for (let index = 0; index < snapshot.slotDescriptors.length; index += 1) {
+        const expected = snapshot.slotDescriptors[index];
+        let actual;
+        try {
+          actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+            snapshot.array, EFFECTS_STRING_CONSTRUCTOR(expected.index)
+          ) || null;
+        } catch (_reflectionError) {
+          return {
+            field: snapshot.field, index: expected.index,
+            reason: 'array_entry_reflection_failure'
+          };
+        }
+        if (!sameArrayDataDescriptor(actual, expected.descriptor)) {
+          return {
+            field: snapshot.field, index: expected.index,
+            reason: 'array_entry_changed'
+          };
+        }
+      }
+    }
+    return null;
+  };
 
   const commitParentArray = (snapshot, retainedValues) => {
     if (snapshot.parentDescriptor.writable !== true) {
@@ -4280,6 +4348,16 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         'recipient.' + snapshot.field + ' changed during cleanse preflight',
         { field: snapshot.field, reason: 'destination_changed' });
+    }
+    const beforeWriteMismatch = parentArraySnapshotMismatch(snapshot);
+    if (beforeWriteMismatch) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' entries changed during cleanse preflight',
+        {
+          field: snapshot.field,
+          ...(beforeWriteMismatch.index == null ? {} : { index: beforeWriteMismatch.index }),
+          reason: 'array_changed_during_preflight'
+        });
     }
     const restoreOriginalDescriptor = () => {
       try {
@@ -4329,10 +4407,22 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     } catch (_reflectionError) {
       after = null;
     }
-    if (!sameParentDescriptor(after, snapshot.parentDescriptor, nextArray)) {
+    const afterWriteMismatch = parentArraySnapshotMismatch(snapshot);
+    if (!sameParentDescriptor(after, snapshot.parentDescriptor, nextArray) || afterWriteMismatch) {
       // A Proxy may report a successful defineProperty trap without retaining
-      // the requested value. Restore the exact original descriptor.
+      // the requested value, or mutate the detached source array while the new
+      // parent descriptor is being installed. Restore the exact original
+      // descriptor so any caller-published source update remains reachable.
       restoreOriginalDescriptor();
+      if (afterWriteMismatch) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          'recipient.' + snapshot.field + ' entries changed during cleanse commit',
+          {
+            field: snapshot.field,
+            ...(afterWriteMismatch.index == null ? {} : { index: afterWriteMismatch.index }),
+            reason: 'array_changed_during_commit'
+          });
+      }
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         'recipient.' + snapshot.field + ' did not retain the requested cleanse replacement',
         { field: snapshot.field, reason: 'commit_mismatch' });
