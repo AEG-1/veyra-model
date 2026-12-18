@@ -968,7 +968,9 @@ function applyTaunt(unit, options = {}) {
     tauntSource: source
   }, before);
   return { recipientId, source, turns, expiryClock: 'caster_owner_action_end_after_full_opposing_turn' };
-}function makeCombatant(options = {}) {
+}
+
+function makeCombatant(options = {}) {
   if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     throw new TypeError('Combatant options must be an object');
   }
