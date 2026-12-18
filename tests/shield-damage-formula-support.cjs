@@ -426,6 +426,59 @@ async function main() {
     assert.equal(target.hp, 90);
   }
 
+  {
+    const target = makeCombatant('apply-damage-slot-vacant-get-trap', {
+      hp: 100, maxHP: 100, shield: 0
+    });
+    let slotVacantGetCalls = 0;
+    const proxy = new Proxy(target, {
+      get(record, key, receiver) {
+        if (key === 'slotVacant') {
+          slotVacantGetCalls += 1;
+          return true;
+        }
+        return Reflect.get(record, key, receiver);
+      }
+    });
+    const result = api.effects.applyDamage(proxy, 10);
+    assert.equal(slotVacantGetCalls, 0,
+      'the generic Effects target guard must not dispatch through Proxy [[Get]] for slotVacant');
+    assert.equal(result.dealt, 10,
+      'descriptor-backed slot vacancy remains authoritative when a Proxy get trap fabricates a value');
+    assert.equal(target.hp, 90);
+  }
+
+  {
+    const target = makeCombatant('apply-damage-slot-vacant-reflection-failure', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    let slotVacantGetCalls = 0;
+    const proxy = new Proxy(target, {
+      getOwnPropertyDescriptor(record, key) {
+        if (key === 'slotVacant') throw new Error('synthetic vacancy reflection failure');
+        return Reflect.getOwnPropertyDescriptor(record, key);
+      },
+      get(record, key, receiver) {
+        if (key === 'slotVacant') {
+          slotVacantGetCalls += 1;
+          return false;
+        }
+        return Reflect.get(record, key, receiver);
+      }
+    });
+    assert.throws(
+      () => api.effects.applyDamage(proxy, 10),
+      error => error.code === 'STRATEGY_VACANT_SLOT_STATE_INVALID'
+        && error.field === 'slotVacant'
+        && error.reason === 'reflection_failure',
+      'a failed vacancy descriptor read must fail closed before damage mutation'
+    );
+    assert.equal(slotVacantGetCalls, 0,
+      'a failed vacancy descriptor read must not fall back to Proxy [[Get]]');
+    assert.equal(target.hp, 100, 'vacancy reflection failure must not mutate HP');
+    assert.equal(target.shield, 20, 'vacancy reflection failure must not mutate aggregate shield');
+  }
+
   // A Proxy that acknowledges a shield-layer write without storing it
   // must fail the postcondition and leave both the layer and aggregate intact.
   {
