@@ -2296,10 +2296,10 @@ function addCombatProfile(row, values = {}) {
     'prototype validation and fail-closed snapshotting must never invoke inherited getters');
 }
 
-// An ordinary record is not safe when the captured Object.getPrototypeOf
-// reports that Object.prototype itself has a parent. Object.prototype is
-// immutable in Node, so simulate a page-poisoned reflection intrinsic during
-// module initialization; the policy must fail closed on the captured result.
+// Ordinary source-state objects inherit directly from Object.prototype.
+// If the page adds an R244 field tag there, the snapshot must reject both
+// data and accessor descriptors rather than copy the record and erase the
+// contradictory inherited evidence.
 {
   const payload = battlePayload();
   payload.teams.ally.players_by_num['1'].shield = 0;
@@ -2312,7 +2312,6 @@ function addCombatProfile(row, values = {}) {
   const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
   const target = bridge.roster.find(unit => unit.side === 'enemy');
   delete actor.sourceFieldStates.attack_core_effective;
-
   const request = {
     state: { combatants: bridge.roster },
     actorId: bridge.actorId,
@@ -2324,49 +2323,53 @@ function addCombatProfile(row, values = {}) {
     }],
     luckSamples: 0
   };
-  const inheritedPrototypeTags = Object.create(null);
-  Object.defineProperty(inheritedPrototypeTags, 'attack_core_effective', {
-    configurable: true, enumerable: true, writable: false, value: 'number_positive'
-  });
-  let inheritedGetterCalls = 0;
-  Object.defineProperty(inheritedPrototypeTags, 'source_state_probe', {
-    configurable: true, enumerable: true,
-    get() {
-      inheritedGetterCalls += 1;
-      throw new Error('extended Object.prototype getter must never execute');
-    }
-  });
 
-  const policyPath = require.resolve('../src/strategy/strategic_policy');
-  const cachedPolicyModule = require.cache[policyPath];
-  const nativeGetPrototypeOf = Object.getPrototypeOf;
-  let poisonedIntrinsicPolicy;
+  const previousDescriptor = Object.getOwnPropertyDescriptor(
+    Object.prototype, 'attack_core_effective'
+  );
+  let inheritedGetterCalls = 0;
+  let dataDecision;
+  let accessorDecision;
   try {
-    delete require.cache[policyPath];
-    Object.getPrototypeOf = function capturedHostileGetPrototypeOf(value) {
-      return value === Object.prototype
-        ? inheritedPrototypeTags
-        : nativeGetPrototypeOf(value);
-    };
-    poisonedIntrinsicPolicy = require('../src/strategy/strategic_policy');
+    Object.defineProperty(Object.prototype, 'attack_core_effective', {
+      configurable: true, enumerable: true, writable: false, value: 'number_positive'
+    });
+    dataDecision = strategicPolicy.chooseStrategicMove(request);
+
+    Object.defineProperty(Object.prototype, 'attack_core_effective', {
+      configurable: true, enumerable: true,
+      get() {
+        inheritedGetterCalls += 1;
+        throw new Error('inherited source-state getter must never execute');
+      }
+    });
+    accessorDecision = strategicPolicy.chooseStrategicMove(request);
   } finally {
-    Object.getPrototypeOf = nativeGetPrototypeOf;
-    delete require.cache[policyPath];
-    if (cachedPolicyModule) require.cache[policyPath] = cachedPolicyModule;
+    if (previousDescriptor) {
+      Object.defineProperty(Object.prototype, 'attack_core_effective', previousDescriptor);
+    } else {
+      delete Object.prototype.attack_core_effective;
+    }
   }
 
-  const decision = poisonedIntrinsicPolicy.chooseStrategicMove(request);
-  assert.equal(decision.chosenAction, null,
-    'an extended Object.prototype source chain must make the action unresolved');
-  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
-  assert.equal(decision.rankedActions.length, 1,
-    'the legal candidate remains visible when Object.prototype has a reported parent');
-  assert.equal(decision.rankedActions[0].rankingEligible, false,
-    'the source sidecar cannot be downgraded to absent and ranked');
-  assert.ok(decision.rankedActions[0].deterministic.unresolvedInputs.includes(
-    'attacker.sourceFieldStates'));
+  for (const decision of [dataDecision, accessorDecision]) {
+    assert.equal(decision.chosenAction, null,
+      'an Object.prototype combat tag must make source provenance unresolved');
+    assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+    assert.equal(decision.rankedActions.length, 1,
+      'the legal Slash candidate remains visible as an unrankable row');
+    assert.equal(decision.rankedActions[0].rankingEligible, false);
+    assert.ok(decision.rankedActions[0].deterministic.unresolvedInputs.includes(
+      'attacker.sourceFieldStates'
+    ));
+  }
   assert.equal(inheritedGetterCalls, 0,
-    'hostile Object.prototype data/accessors are rejected without property reads');
+    'Object.prototype accessor descriptors are rejected without property reads');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Object.prototype, 'attack_core_effective'),
+    previousDescriptor,
+    'the test restores the exact prior own-property descriptor'
+  );
 }
 
 // A one-sided R244 receipt is mixed provenance, not the offline legacy
