@@ -46,8 +46,6 @@ function makeInput(skillName, rows, actorClass = 'Grand Mage') {
       else target.maxHP = Object.prototype.hasOwnProperty.call(row, 'maxHP') ? row.maxHP : 1000;
     }
     if (Object.prototype.hasOwnProperty.call(row, 'shield')) target.shield = row.shield;
-    if (Object.prototype.hasOwnProperty.call(row, 'poisonTurns')) target.poisonTurns = row.poisonTurns;
-    if (Object.prototype.hasOwnProperty.call(row, 'poisoned')) target.poisoned = row.poisoned;
     else if (row.shieldNonEnumerable === true) Object.defineProperty(target, 'shield', {
       value: row.shieldValue, enumerable: false, configurable: true
     });
@@ -57,6 +55,8 @@ function makeInput(skillName, rows, actorClass = 'Grand Mage') {
         return row.shieldValue;
       }
     });
+    if (Object.prototype.hasOwnProperty.call(row, 'poisonTurns')) target.poisonTurns = row.poisonTurns;
+    if (Object.prototype.hasOwnProperty.call(row, 'poisoned')) target.poisoned = row.poisoned;
     roster.push(target);
     legalActions.push({
       actionId: 'r386:' + skillName + ':' + row.id,
