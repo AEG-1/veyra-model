@@ -1945,7 +1945,7 @@ function buildGameClientNativeEngineInput({
           actorUnitKey: battleKey,
           actorSide: side,
           status: combatProfileComplete ? 'complete' : 'incomplete',
-          decisionEligible: combatProfileComplete,
+          combatStatChannelsComplete: combatProfileComplete,
           fields: combatProfileFieldEvidence
         };
       }
