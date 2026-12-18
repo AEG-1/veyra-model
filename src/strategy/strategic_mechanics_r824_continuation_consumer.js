@@ -918,7 +918,30 @@ function ownSideDigest(roster, side) {
   const ownSide = [];
   for (let index = 0; index < roster.length; index += 1) {
     const unit = roster[index];
-    if (unit && unit.side === side) r824ArrayWrite(ownSide, ownSide.length, unit);
+    if (!unit || unit.side !== side) continue;
+    // R244 Frostfire knownness is provenance metadata, not combat state.
+    // Hypothesis preflight may conservatively rewrite an ambiguous sidecar
+    // to "uninspectable" before cloning. That must not make an otherwise
+    // identical controlled-side Engine state look like a different world.
+    // The actual frostfireEffects ledger remains in the digest and therefore
+    // any gameplay-state difference is still detected.
+    const gameStateUnit = R824_CAPTURED_OBJECT_CREATE(null);
+    const keys = R824_CAPTURED_REFLECT_OWN_KEYS(unit);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      if (typeof key !== 'string' || key === 'frostfireEffectsFieldState') continue;
+      const descriptor = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, key);
+      if (!descriptor || descriptor.enumerable !== true) continue;
+      if (!R824_CAPTURED_REFLECT_APPLY(
+        R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+        fail('STRATEGIC_R824_CONTROLLED_SIDE_STATE_MISMATCH',
+          'controlled-side combat state must contain enumerable own-data fields');
+      }
+      R824_CAPTURED_OBJECT_DEFINE_PROPERTY(gameStateUnit, key, {
+        value: descriptor.value, enumerable: true, configurable: true, writable: true
+      });
+    }
+    r824ArrayWrite(ownSide, ownSide.length, gameStateUnit);
   }
   return Runner.hashJson(ownSide);
 }
