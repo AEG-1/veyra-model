@@ -2904,9 +2904,19 @@ const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
     'R389 response provider must bind only the declared Archer actor');
   const declaredSkillNames = runner.listCatalogAttackSkills('Archer');
   const declaredNativeActionNames = runner.listCatalogNativeActionSkills('Archer');
-  const responseSkills = actor.resource === 100 && actor.resourceMax === 100
-    ? ['Deadeye Release', 'Piercing Starshot']
-    : ['Deadeye Release'];
+  // The fixture must preserve both resource readiness and the independent
+  // Native token-affordability gate on every continuation, not just at root.
+  // Slash is a zero-cost legal fallback when the actor has spent its tokens.
+  const actorTokens = Number.isSafeInteger(actor.tokens) && actor.tokens >= 0
+    ? actor.tokens : 0;
+  const deadeyeCost = skillRules.getSkill('Deadeye Release').cost;
+  const piercingCost = skillRules.getSkill('Piercing Starshot').cost;
+  const responseSkills = ['Slash'];
+  if (actorTokens >= deadeyeCost) responseSkills.unshift('Deadeye Release');
+  if (actor.resource === 100 && actor.resourceMax === 100
+      && actorTokens >= piercingCost) {
+    responseSkills.splice(responseSkills.length - 1, 0, 'Piercing Starshot');
+  }
   const excludedSkills = declaredSkillNames
     .filter(skillName => !responseSkills.includes(skillName))
     .map(skillName => ({
