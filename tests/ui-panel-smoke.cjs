@@ -326,7 +326,8 @@ for (const expected of [
   'Last decoded state response: 175 ms ago (local elapsed time).',
   'Gameplay action request: not sent.'
 ]) {
-  assert.ok(readablePreview.includes(expected), 'decision preview should explain: ' + expected);
+  assert.ok(readablePreview.includes(expected),
+    'decision preview should explain: ' + expected + '\nActual preview:\n' + readablePreview);
 }
   assert.ok(readablePreview.includes('Candidate 2: rank 2–4; score -0.2 to 0.3; availability 2/3 modeled worlds; ranges cover present worlds only.'),
   'the preview includes the next candidate and qualifies its partial-world range');
