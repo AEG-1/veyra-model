@@ -28,6 +28,7 @@ const LIVE_EMPTY_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const LIVE_EMPTY_NUMBER = Number;
 const LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER = LIVE_EMPTY_NUMBER.isSafeInteger;
 const LIVE_EMPTY_NUMBER_MAX_SAFE_INTEGER = LIVE_EMPTY_NUMBER.MAX_SAFE_INTEGER;
+const LIVE_EMPTY_MATH_ROUND = Math.round;
 const LIVE_EMPTY_STRING = String;
 const LIVE_EMPTY_JSON = JSON;
 const LIVE_EMPTY_JSON_STRINGIFY = JSON.stringify;
@@ -601,6 +602,85 @@ function record(value, label) {
   if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) throw new TypeError(label + ' must be an object');
   return value;
 }
+
+function snapshotHypothesisPatchPath(path) {
+  let isArray;
+  let prototype;
+  let descriptors;
+  let keys;
+  try {
+    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(path);
+    if (isArray) prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(path);
+    if (isArray) descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(path);
+    if (isArray) keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+  } catch (_reflectionError) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path must be safely inspectable own-data state');
+  }
+  if (!isArray || prototype !== LIVE_EMPTY_ARRAY_PROTOTYPE) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path must be a native array');
+  }
+  const lengthDescriptor = descriptors.length;
+  if (!lengthDescriptor || lengthDescriptor.enumerable !== false
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 1 || lengthDescriptor.value > 3
+      || keys.length !== lengthDescriptor.value + 1) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path must be a bounded dense own-data array');
+  }
+  const detachedPath = new LIVE_PROVIDER_ARRAY(lengthDescriptor.value);
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const descriptor = descriptors[LIVE_EMPTY_STRING(index)];
+    if (!descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path entries must be enumerable own data');
+    }
+    detachedPath[index] = descriptor.value;
+  }
+  return detachedPath;
+}
+
+function snapshotHypothesisPatchEnvelope(value) {
+  let isArray;
+  let prototype;
+  let descriptors;
+  let keys;
+  try {
+    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(value);
+    if (!isArray) prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
+    if (!isArray) descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    if (!isArray) keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+  } catch (_reflectionError) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope must be safely inspectable own-data state');
+  }
+  if (!value || typeof value !== 'object' || isArray
+      || (prototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && prototype !== null)
+      || keys.length > 32) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope must be a bounded plain own-data record');
+  }
+  const snapshot = LIVE_PROVIDER_OBJECT_CREATE(null);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (typeof key !== 'string') {
+      throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope keys must be strings');
+    }
+    const descriptor = descriptors[key];
+    if (!descriptor) {
+      throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope descriptors must be complete');
+    }
+    if (descriptor.enumerable !== true) continue;
+    if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope fields must be enumerable own data');
+    }
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(snapshot, key, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  snapshot.path = snapshotHypothesisPatchPath(snapshot.path);
+  return snapshot;
+}
 function clone(value) {
   return structuredClone(value);
 }
@@ -911,13 +991,50 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   }
   const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Frostfire hypothesis patch requires an existing recipient');
-  const sourceFieldStates = recipient.sourceFieldStates;
-  const sourcePresent = Object.prototype.hasOwnProperty.call(recipient, 'frostfireEffects')
-    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'frostfireEffects')
-      && sourceFieldStates.frostfireEffects !== 'absent');
+  // R244's own top-level Frostfire sidecar is the only permission to
+  // hypothesize an absent ledger. Do not infer absence from a missing value or
+  // from the bounded legacy sourceFieldStates map.
+  let sourcePresent = true;
+  try {
+    const ledgerDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'frostfireEffects');
+    const knownnessDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+      recipient, 'frostfireEffectsFieldState'
+    );
+    if (knownnessDescriptor
+        && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, knownnessDescriptor, ['value'])
+        && knownnessDescriptor.enumerable === true
+        && knownnessDescriptor.value === 'absent'
+        && !ledgerDescriptor) {
+      sourcePresent = false;
+      const sourceStatesDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+        recipient, 'sourceFieldStates'
+      );
+      if (sourceStatesDescriptor) {
+        if (!LIVE_EMPTY_REFLECT_APPLY(
+          LIVE_EMPTY_HAS_OWN_PROPERTY, sourceStatesDescriptor, ['value'])
+            || !sourceStatesDescriptor.value
+            || typeof sourceStatesDescriptor.value !== 'object'
+            || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
+          sourcePresent = true;
+        } else {
+          const legacyStateDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+            sourceStatesDescriptor.value, 'frostfireEffects'
+          );
+          if (legacyStateDescriptor
+              && (!LIVE_EMPTY_REFLECT_APPLY(
+                LIVE_EMPTY_HAS_OWN_PROPERTY, legacyStateDescriptor, ['value'])
+                || legacyStateDescriptor.value !== 'absent')) {
+            sourcePresent = true;
+          }
+        }
+      }
+    }
+  } catch (_reflectionError) {
+    sourcePresent = true;
+  }
   if (sourcePresent) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
-      'a Frostfire hypothesis may not overwrite a source-present frostfireEffects field');
+      'a Frostfire hypothesis requires an own-data R244 frostfireEffectsFieldState of absent and may not overwrite a present or unknown target ledger');
   }
 
   let arrayKeys;
@@ -931,10 +1048,12 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
     arrayKeys = Reflect.ownKeys(value);
     lengthDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
     slotDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, '0');
-    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+    if (!lengthDescriptor || lengthDescriptor.enumerable !== false
+        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
         || lengthDescriptor.value !== 1 || arrayKeys.length !== 2
         || !arrayKeys.includes('0') || !arrayKeys.includes('length')
-        || !slotDescriptor || !Object.prototype.hasOwnProperty.call(slotDescriptor, 'value')) {
+        || !slotDescriptor || slotDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(slotDescriptor, 'value')) {
       throw new TypeError('Frostfire patch must contain exactly one dense own-data effect record');
     }
     effectRecord = slotDescriptor.value;
@@ -957,19 +1076,28 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
     const key = expectedKeys[keyIndex];
     const descriptor = recordDescriptors[key];
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      throw new TypeError('Frostfire effect fields must be own data properties');
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError('Frostfire effect fields must be enumerable own data properties');
     }
     effect[key] = descriptor.value;
   }
   if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.remainingDamage) || effect.remainingDamage < 1
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.totalDamage) || effect.totalDamage < 1
-      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.turns) || effect.turns < 1
-      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.turnsRemaining) || effect.turnsRemaining < 1
-      || effect.remainingDamage !== effect.totalDamage
-      || effect.turnsRemaining !== effect.turns) {
-    throw new TypeError('Frostfire application state requires matching positive safe-integer damage and duration counters');
+      || effect.turns !== 2
+      || (effect.turnsRemaining !== 1 && effect.turnsRemaining !== 2)) {
+    throw new TypeError('Frostfire application state requires positive safe-integer damage and a supported two-turn clock');
   }
+  const expectedRemainingDamage = effect.turnsRemaining === 2
+    ? effect.totalDamage
+    : effect.totalDamage - LIVE_EMPTY_MATH_ROUND(effect.totalDamage / 2);
+  if (expectedRemainingDamage < 1 || effect.remainingDamage !== expectedRemainingDamage) {
+    throw new TypeError('Frostfire remainingDamage must match the Engine rounded owner-start tick remainder');
+  }
+  // Return the detached descriptor snapshot. The source array/effect may be a
+  // Proxy; clone(option) must receive the validated plain value, never the
+  // caller's original object.
+  return [effect];
 }
 
 function hasSourceBoundDeadLifeState(unit) {
@@ -1605,6 +1733,18 @@ function preflightSourceFieldStatesForClone(roster) {
     return false;
   }
 
+  function inheritedFrostfireSourceState(prototype) {
+    let current = prototype;
+    for (let depth = 0; current !== null; depth += 1) {
+      if (depth >= 64) return true;
+      if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffectsFieldState')
+          || LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffects')
+          || LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'sourceFieldStates')) return true;
+      current = LIVE_EMPTY_GET_PROTOTYPE_OF(current);
+    }
+    return false;
+  }
+
   for (let rowIndex = 0; rowIndex < lengthDescriptor.value; rowIndex += 1) {
     const rowDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_EMPTY_STRING(rowIndex));
     if (!hasValueDescriptor(rowDescriptor)) {
@@ -1638,11 +1778,35 @@ function preflightSourceFieldStatesForClone(roster) {
 
     let tauntUnknown = false;
     let rowPrototype = null;
+    let rowPrototypeInspectable = true;
     try {
       rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(row);
       tauntUnknown = inheritedTauntState(rowPrototype);
     } catch (_rowPrototypeError) {
       tauntUnknown = true;
+      rowPrototypeInspectable = false;
+    }
+    // Frostfire's current R244 sidecar is independent of the older
+    // sourceFieldStates map. Quarantine ambiguous values before structuredClone
+    // can invoke a getter or erase inherited ledger state.
+    let frostfireKnownnessUnknown = !rowPrototypeInspectable;
+    const frostfireKnownnessDescriptor = rowDescriptors.frostfireEffectsFieldState;
+    if (frostfireKnownnessDescriptor
+        && (!hasValueDescriptor(frostfireKnownnessDescriptor)
+          || frostfireKnownnessDescriptor.enumerable !== true)) {
+      frostfireKnownnessUnknown = true;
+    } else if (frostfireKnownnessDescriptor
+        && frostfireKnownnessDescriptor.value === 'absent') {
+      const ownLedgerDescriptor = rowDescriptors.frostfireEffects;
+      if (ownLedgerDescriptor
+          && (!hasValueDescriptor(ownLedgerDescriptor) || ownLedgerDescriptor.enumerable !== true)) {
+        frostfireKnownnessUnknown = true;
+      }
+    }
+    try {
+      if (inheritedFrostfireSourceState(rowPrototype)) frostfireKnownnessUnknown = true;
+    } catch (_frostfirePrototypeError) {
+      frostfireKnownnessUnknown = true;
     }
     const currentCombatProfileSnapshot = snapshotCurrentViewerCombatProfileForClone(
       rowDescriptors, rowPrototype
@@ -1670,6 +1834,7 @@ function preflightSourceFieldStatesForClone(roster) {
           || !sidecarDescriptor.value || typeof sidecarDescriptor.value !== 'object'
           || LIVE_EMPTY_ARRAY_IS_ARRAY(sidecarDescriptor.value)) {
         tauntUnknown = true;
+        frostfireKnownnessUnknown = true;
       } else {
         const sidecar = sidecarDescriptor.value;
         try {
@@ -1682,6 +1847,17 @@ function preflightSourceFieldStatesForClone(roster) {
           // caller-owned prototype.
           sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
           if (inheritedTauntState(sidecarPrototype)) tauntUnknown = true;
+          if (inheritedFrostfireSourceState(sidecarPrototype)) {
+            frostfireKnownnessUnknown = true;
+          }
+          const legacyFrostfireDescriptor = sidecarDescriptors.frostfireEffects;
+          const misplacedFrostfireStateDescriptor = sidecarDescriptors.frostfireEffectsFieldState;
+          if ((legacyFrostfireDescriptor
+              && (!hasValueDescriptor(legacyFrostfireDescriptor)
+                || legacyFrostfireDescriptor.enumerable !== true))
+              || misplacedFrostfireStateDescriptor) {
+            frostfireKnownnessUnknown = true;
+          }
           // A present accessor/non-enumerable tuple tag is unknown, not absent.
           for (let index = 0; index < tauntFields.length; index += 1) {
             const descriptor = sidecarDescriptors[tauntFields[index]];
@@ -1752,7 +1928,7 @@ function preflightSourceFieldStatesForClone(roster) {
     // If no sidecar or inherited Taunt state needs detaching, keep the original
     // row. Otherwise build a plain own-data row so clone cannot erase inherited
     // Taunt state before the explicit 'unverified' tags are materialized.
-    if (!safeSidecar && !currentCombatProfileSnapshot.present) {
+    if (!safeSidecar && !frostfireKnownnessUnknown && !currentCombatProfileSnapshot.present) {
       detachedRoster[rowIndex] = row;
       continue;
     }
@@ -1762,6 +1938,7 @@ function preflightSourceFieldStatesForClone(roster) {
     for (let keyIndex = 0; keyIndex < rowKeys.length; keyIndex += 1) {
       const key = rowKeys[keyIndex];
       if (typeof key !== 'string' || key === 'sourceFieldStates'
+          || (frostfireKnownnessUnknown && key === 'frostfireEffectsFieldState')
           || key === 'currentCombatProfile' || key === 'currentCombatProfileSourceState'
           || (isTauntField(key) && (!sourceTuplePresent || tauntUnknown))) continue;
       const descriptor = rowDescriptors[key];
@@ -1778,6 +1955,11 @@ function preflightSourceFieldStatesForClone(roster) {
     if (safeSidecar) {
       LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
         value: safeSidecar, enumerable: true, configurable: true, writable: true
+      });
+    }
+    if (frostfireKnownnessUnknown) {
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'frostfireEffectsFieldState', {
+        value: 'uninspectable', enumerable: true, configurable: true, writable: true
       });
     }
     if (currentCombatProfileSnapshot.status === 'observed') {
@@ -1883,12 +2065,22 @@ function buildLiveHypothesisSet({
           || !LIVE_EMPTY_ARRAY_IS_ARRAY(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
+      const normalizedPatches = [];
       for (let patchIndex = 0; patchIndex < option.patches.length; patchIndex += 1) {
-        const patch = option.patches[patchIndex];
-        record(patch, 'hypothesis patch');
-        validateHypothesisPatch({ ...patch, roster: baseline });
+        const patch = snapshotHypothesisPatchEnvelope(option.patches[patchIndex]);
+        const normalizedValue = validateHypothesisPatch({ ...patch, roster: baseline });
+        if (patch.path[0] === 'frostfireEffects') {
+          normalizedPatches[patchIndex] = {
+            unitId: patch.unitId,
+            path: ['frostfireEffects'],
+            op: patch.op,
+            value: normalizedValue
+          };
+        } else {
+          normalizedPatches[patchIndex] = clone(patch);
+        }
       }
-      return clone(option);
+      return clone({ ...option, patches: normalizedPatches });
     });
     return { id: group.id, rationale: group.rationale, evidenceRefs: liveProviderArraySlice(group.evidenceRefs, 0), options };
   });
