@@ -1048,6 +1048,134 @@ function materialScore(units, weights = {}) {
       'R455 target-index parsing must use the captured String.prototype.match intrinsic');
   }
 
+  // The knownness check and every downstream consumer must receive the
+  // same descriptor-captured request. Proxies may report own data A while
+  // returning substituted B values from ordinary [[Get]] operations.
+  {
+    const actorA = r455ActorFeatureRecord('r455-snapshot-actor-a');
+    const actorB = r455ActorFeatureRecord('r455-snapshot-actor-b');
+    const stateA = { combatants: [actorA], marker: 'descriptor-state-a' };
+    const stateB = { combatants: [actorB], marker: 'get-substituted-state-b' };
+    let stateGetCalls = 0;
+    let inputGetCalls = 0;
+    let rosterGetCalls = 0;
+    let legalArrayGetCalls = 0;
+    const stateProxy = new Proxy(stateA, {
+      get(target, key, receiver) {
+        stateGetCalls += 1;
+        if (key === 'combatants') return stateB.combatants;
+        if (key === 'marker') return stateB.marker;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const legalActions = new Proxy([{}], {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          legalArrayGetCalls += 1;
+          throw new Error('R455 legalActions array get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const inputTarget = {
+      state: stateProxy,
+      actorId: actorA.id,
+      legalActions
+    };
+    const inputProxy = new Proxy(inputTarget, {
+      get(target, key, receiver) {
+        inputGetCalls += 1;
+        if (key === 'state') return stateB;
+        if (key === 'actorId') return actorB.id;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const captured = PolicyRuntime.assertActorFeatureKnownness(inputProxy);
+    assert.equal(captured.actorId, actorA.id,
+      'the detached request must retain the actor ID from its own data descriptor');
+    assert.equal(captured.state.marker, 'descriptor-state-a',
+      'the detached request must retain the state record from its own data descriptor');
+    assert.strictEqual(captured.state.combatants[0], actorA,
+      'roster snapshotting must preserve exact Engine combatant identity while detaching the array');
+    assert.equal(captured.legalActions.length, 1);
+    assert.equal(inputGetCalls, 0,
+      'request capture and actor validation must not perform any outer Proxy property gets');
+    assert.equal(stateGetCalls, 0,
+      'request capture must not re-read the original state Proxy after descriptor inspection');
+    assert.equal(rosterGetCalls, 0);
+    assert.equal(legalArrayGetCalls, 0,
+      'request capture must snapshot the legal-action array without get traps');
+  }
+
+  {
+    let legalActionsGetterCalls = 0;
+    const actor = r455ActorFeatureRecord('r455-accessor-legal-actions-actor');
+    const request = {
+      state: { combatants: [actor] },
+      actorId: actor.id
+    };
+    Object.defineProperty(request, 'legalActions', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        legalActionsGetterCalls += 1;
+        throw new Error('R455 legalActions getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(request), error =>
+      error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+        && error.unknownInputs.some(row => row.field === 'legalActions'
+          && row.state === 'accessor'));
+    assert.equal(legalActionsGetterCalls, 0,
+      'the exported decision-request snapshot must reject legalActions accessors before handoff');
+  }
+
+  {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    const actor = r455ActorFeatureRecord('r455-revoked-legal-actions-actor');
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [actor] },
+      actorId: actor.id,
+      legalActions: revoked.proxy
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'legalActions'
+        && row.state === 'reflection_failure'),
+    'a revoked legalActions array must fail closed during request capture');
+  }
+
+  {
+    const actor = r455ActorFeatureRecord('r455-mechanics-request-actor');
+    const legalActions = new Proxy([{}], {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          throw new Error('R455 mechanics legalActions get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    let inputGetCalls = 0;
+    const request = new Proxy({
+      state: { combatants: [actor] },
+      actorId: actor.id,
+      legalActions
+    }, {
+      get(target, key, receiver) {
+        inputGetCalls += 1;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    try {
+      PolicyRuntime.chooseMechanicsMove(request);
+    } catch (_expectedEngineValidationError) {
+      // This fixture deliberately supplies a placeholder action. The contract
+      // under test is that the chooser snapshots request/array inputs before
+      // the Engine's ordinary action validation can reject that placeholder.
+    }
+    assert.equal(inputGetCalls, 0,
+      'chooseMechanicsMove must not spread or read the original caller request');
+  }
+
   let poisonGetterCalls = 0;
   const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
   const poisonProxy = new Proxy(poisonSource, {
