@@ -114,10 +114,14 @@ function sourceDescriptorMatches(actual, expected) {
 }
 
 function validateSourceReadSet(readSet) {
-  // A Proxy descriptor trap can mutate a field already inspected earlier in
-  // this same pass. A second bounded pass detects that cross-field reentry.
-  for (let pass = 0; pass < 2; pass += 1) {
-    for (let index = 0; index < readSet.length; index += 1) {
+  // Proxy descriptor traps can mutate a field already inspected earlier in
+  // the same validation sweep. Two forward sweeps catch changes triggered
+  // during the original snapshot; a reverse-order confirmation sweep also
+  // catches a one-shot mutation triggered by the final field read of sweep 2.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 2;
+    for (let step = 0; step < readSet.length; step += 1) {
+      const index = reverse ? readSet.length - 1 - step : step;
       const entry = readSet[index];
       let current;
       try {
