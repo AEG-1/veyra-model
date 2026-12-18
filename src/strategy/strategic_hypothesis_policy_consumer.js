@@ -209,7 +209,7 @@ function scorePolicyWorld({
     }
     safeMapSet(actionByExecutionKey, executionKey, action);
   }
-  const seenExecutionKeys = new Set();
+  const seenExecutionKeys = new SAFE_SET_CONSTRUCTOR();
   const rankedActions = [];
   const candidateScores = [];
   let nextEligibleRank = 1;
@@ -397,7 +397,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     }
   });
 
-  const handleByExecutionKey = new Map();
+  const handleByExecutionKey = new SAFE_MAP_CONSTRUCTOR();
   for (let index = 0; index < ranking.rankedCandidates.length; index += 1) {
     const row = ranking.rankedCandidates[index];
     safeMapSet(handleByExecutionKey, row.executionKey, row.candidateHandle);

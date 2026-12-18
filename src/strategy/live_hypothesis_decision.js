@@ -42,6 +42,7 @@ const LIVE_PROVIDER_TYPE_ERROR = TypeError;
 const LIVE_PROVIDER_STRING = String;
 const LIVE_PROVIDER_NUMBER_IS_FINITE = Number.isFinite;
 const LIVE_PROVIDER_OBJECT_IS = Object.is;
+const LIVE_PROVIDER_OBJECT_FREEZE = Object.freeze;
 
 // Capture collection operations used by the shared hypothesis scorer. Provider
 // callbacks may run same-realm Proxy traps before scoring resumes, so no later
@@ -492,9 +493,9 @@ function snapshotLiveCandidateProviderResult(providerResult, integrityBaseline =
 const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
 const trustedHypothesisSets = new WeakSet();
 
-function freezeHypothesisGraph(value, seen = new WeakSet()) {
-  if (!value || typeof value !== 'object' || seen.has(value)) return value;
-  seen.add(value);
+function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
+  if (!value || typeof value !== 'object' || liveProviderWeakSetHas(seen, value)) return value;
+  liveProviderWeakSetAdd(seen, value);
   const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(value);
   for (let index = 0; index < keys.length; index += 1) {
     const descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, keys[index]);
@@ -504,7 +505,7 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
     }
     freezeHypothesisGraph(descriptor.value, seen);
   }
-  return Object.freeze(value);
+  return LIVE_PROVIDER_OBJECT_FREEZE(value);
 }
 
  function aegisOverkillPolicyFromTrustedTrace(trace) {
@@ -538,7 +539,7 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
  function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
    if (scenario == null) return null;
    if ((typeof scenario !== 'object' && typeof scenario !== 'function')
-       || !trustedScenarioAegisOverkillPolicy.has(scenario)) {
+       || !liveProviderWeakMapHas(trustedScenarioAegisOverkillPolicy, scenario)) {
      throw new TypeError('Aegis overkill policy requires an exact scenario issued by the maintained live hypothesis scorer');
    }
    return liveProviderWeakMapGet(trustedScenarioAegisOverkillPolicy, scenario);

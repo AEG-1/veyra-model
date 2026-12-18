@@ -1002,7 +1002,19 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     trim: Object.getOwnPropertyDescriptor(String.prototype, 'trim'),
     startsWith: Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'),
     safeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
-    arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray')
+    arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    weakSet: {
+      has: Object.getOwnPropertyDescriptor(WeakSet.prototype, 'has'),
+      add: Object.getOwnPropertyDescriptor(WeakSet.prototype, 'add')
+    },
+    weakMap: {
+      has: Object.getOwnPropertyDescriptor(WeakMap.prototype, 'has'),
+      get: Object.getOwnPropertyDescriptor(WeakMap.prototype, 'get'),
+      set: Object.getOwnPropertyDescriptor(WeakMap.prototype, 'set')
+    },
+    objectFreeze: Object.getOwnPropertyDescriptor(Object, 'freeze'),
+    globalSet: Object.getOwnPropertyDescriptor(globalThis, 'Set'),
+    globalMap: Object.getOwnPropertyDescriptor(globalThis, 'Map')
   };
   let trapCalls = 0;
   let poisonedMethodCalls = 0;
@@ -1071,6 +1083,29 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     Object.defineProperty(Array, 'isArray', {
       ...originals.arrayIsArray, value: fail('Array.isArray')
     });
+    const weakSetMethodNames = ['has','add'];
+    for (let index = 0; index < weakSetMethodNames.length; index += 1) {
+      const name = weakSetMethodNames[index];
+      Object.defineProperty(WeakSet.prototype, name, {
+        ...originals.weakSet[name], value: fail('WeakSet.prototype.' + name)
+      });
+    }
+    const weakMapMethodNames = ['has','get','set'];
+    for (let index = 0; index < weakMapMethodNames.length; index += 1) {
+      const name = weakMapMethodNames[index];
+      Object.defineProperty(WeakMap.prototype, name, {
+        ...originals.weakMap[name], value: fail('WeakMap.prototype.' + name)
+      });
+    }
+    Object.defineProperty(Object, 'freeze', {
+      ...originals.objectFreeze, value: fail('Object.freeze')
+    });
+    Object.defineProperty(globalThis, 'Set', {
+      ...originals.globalSet, value: fail('global Set constructor')
+    });
+    Object.defineProperty(globalThis, 'Map', {
+      ...originals.globalMap, value: fail('global Map constructor')
+    });
   };
   const hostileOptions = new Proxy(policyOptionsBacking, {
     getOwnPropertyDescriptor(target, key) {
@@ -1115,6 +1150,19 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     Object.defineProperty(String.prototype, 'startsWith', originals.startsWith);
     Object.defineProperty(Number, 'isSafeInteger', originals.safeInteger);
     Object.defineProperty(Array, 'isArray', originals.arrayIsArray);
+    const weakSetMethodNames = ['has','add'];
+    for (let index = 0; index < weakSetMethodNames.length; index += 1) {
+      const name = weakSetMethodNames[index];
+      Object.defineProperty(WeakSet.prototype, name, originals.weakSet[name]);
+    }
+    const weakMapMethodNames = ['has','get','set'];
+    for (let index = 0; index < weakMapMethodNames.length; index += 1) {
+      const name = weakMapMethodNames[index];
+      Object.defineProperty(WeakMap.prototype, name, originals.weakMap[name]);
+    }
+    Object.defineProperty(Object, 'freeze', originals.objectFreeze);
+    Object.defineProperty(globalThis, 'Set', originals.globalSet);
+    Object.defineProperty(globalThis, 'Map', originals.globalMap);
   }
   // Verify exact restoration of every same-realm descriptor before running
   // any assertion or follow-up test that relies on those shared intrinsics.
@@ -1146,6 +1194,24 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     'restore the exact Number.isSafeInteger descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), originals.arrayIsArray,
     'restore the exact Array.isArray descriptor');
+  const restoredWeakSetNames = ['has','add'];
+  for (let index = 0; index < restoredWeakSetNames.length; index += 1) {
+    const name = restoredWeakSetNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(WeakSet.prototype, name), originals.weakSet[name],
+      'restore the exact WeakSet.prototype.' + name + ' descriptor');
+  }
+  const restoredWeakMapNames = ['has','get','set'];
+  for (let index = 0; index < restoredWeakMapNames.length; index += 1) {
+    const name = restoredWeakMapNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(WeakMap.prototype, name), originals.weakMap[name],
+      'restore the exact WeakMap.prototype.' + name + ' descriptor');
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'freeze'), originals.objectFreeze,
+    'restore the exact Object.freeze descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Set'), originals.globalSet,
+    'restore the exact global Set binding descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Map'), originals.globalMap,
+    'restore the exact global Map binding descriptor');
 
   assert.equal(trapCalls, 1, 'the caller Proxy descriptor trap must poison intrinsics during normalization');
   assert.equal(poisonedMethodCalls, 0,
