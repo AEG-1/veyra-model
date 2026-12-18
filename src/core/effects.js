@@ -1182,6 +1182,38 @@ function captureDamageOwnDataField(target, field) {
   return { status: 'data', descriptor, value: descriptor.value };
 }
 
+function damageCommitStateFailure(field, reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Damage requires writable own-data HP/alive destinations before shield mutation: ' + field
+  );
+  error.code = 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function captureDamageCommitDestination(target, field, valueType, requireWritable) {
+  const snapshot = captureDamageOwnDataField(target, field);
+  if (snapshot.status !== 'data') {
+    damageCommitStateFailure(field, snapshot.status);
+  }
+  if (snapshot.descriptor.enumerable !== true) {
+    damageCommitStateFailure(field, 'non_enumerable');
+  }
+  if (valueType === 'number') {
+    if (typeof snapshot.value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(snapshot.value)
+        || snapshot.value < 0) {
+      damageCommitStateFailure(field, 'invalid_value');
+    }
+  } else if (typeof snapshot.value !== valueType) {
+    damageCommitStateFailure(field, 'invalid_type');
+  }
+  if (requireWritable && snapshot.descriptor.writable !== true) {
+    damageCommitStateFailure(field, 'not_writable');
+  }
+  return snapshot;
+}
+
 function miracleThreadDamageStateFailure(field, reason) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
     'Lethal Saint damage requires safely captured Miracle Thread state: ' + field
@@ -1241,13 +1273,25 @@ function applyDamage(target, amount, options = {}) {
   const { source = 'unknown', tag = 'damage' } = options;
   assertRealCombatantTarget(target, 'damage');
   if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount)) throw new TypeError('Damage must be finite and non-negative');
-  if (!target.alive) return { source, tag, input: amount, blocked: 0, postShieldDamage: 0, dealt: 0, hpDelta: 0, killed: false, ignored: true };
+  // HP/alive are written after shield consumption. Capture and validate both
+  // destinations before the first shield write so accessors, inherited state,
+  // or non-writable own fields cannot leave a partial damage transaction.
+  // Keep these captured values for the full transition; do not [[Get]] them.
+  const aliveState = captureDamageCommitDestination(target, 'alive', 'boolean', false);
+  if (aliveState.value === false) {
+    return { source, tag, input: amount, blocked: 0, postShieldDamage: 0, dealt: 0,
+      hpDelta: 0, killed: false, ignored: true };
+  }
+  if (aliveState.descriptor.writable !== true) {
+    damageCommitStateFailure('alive', 'not_writable');
+  }
+  const hpState = captureDamageCommitDestination(target, 'hp', 'number', true);
+  const before = hpState.value;
   // Revive's recipient-owned shield clock is consulted again after a lethal
   // hit. Capture it through descriptors before shield or HP mutation so an
   // accessor, inherited field or untrusted active-state wrapper cannot throw
   // after the damage transaction has partially committed.
   captureReviveShieldDamageState(target);
-  const before = target.hp;
   let left = amount, blocked = 0, shieldAllocation = null;
   let shieldDamageSnapshot = null;
   if (!ignoreShield) {
@@ -1320,11 +1364,13 @@ function applyDamage(target, amount, options = {}) {
     reviveShieldDeathLedger = inspectShieldLedger(target);
   }
   const hpDamage = EFFECTS_MATH_MIN(before, left);
-  target.hp = expectedHpAfter;
+  let hpAfterDamage = expectedHpAfter;
+  target.hp = hpAfterDamage;
   let revived = false, revivedHP = 0;
-  if (target.hp <= 0 && targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage) {
+  if (expectedHpAfter <= 0 && targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage) {
     target.miracleThreadUsed = true; revivedHP = EFFECTS_MATH_ROUND(miracleThreadMaxHp * 0.20);
-    target.hp = revivedHP; target.shield = 0;
+    hpAfterDamage = revivedHP;
+    target.hp = hpAfterDamage; target.shield = 0;
     target.reviveShieldAmount = 0; target.reviveShieldTurns = 0;
     target.oathShieldLayer = null;
     target.manaShieldLayer = null; target.manaShieldTurns = 0;
@@ -1337,7 +1383,8 @@ function applyDamage(target, amount, options = {}) {
     target.radiantGuardSacredOathBundle = null;
     target.miracleThreadHealCut = 3; revived = true;
   }
-  target.alive = target.hp > 0;
+  const aliveAfterDamage = hpAfterDamage > 0;
+  target.alive = aliveAfterDamage;
   // Capture-backed death lifecycle: R399 established that an already-empty
   // Revive layer clock is retired on death. R400 adds two positive-residual
   // captures where shield-ignoring lethal hits leave the entire Revive layer
@@ -1352,7 +1399,7 @@ function applyDamage(target, amount, options = {}) {
   let reviveShieldDeathCleanupUnresolved = false;
   const reviveTurnsAtDeath = reviveShieldStateAtDamage.turns;
   const reviveAmountAtDeath = reviveShieldStateAtDamage.amount;
-  if (!target.alive && reviveTurnsAtDeath > 0) {
+  if (!aliveAfterDamage && reviveTurnsAtDeath > 0) {
     if (reviveAmountAtDeath <= SHIELD_EPSILON) {
       target.reviveShieldTurns = 0;
       reviveShieldClockClearedOnDeath = true;
@@ -1393,10 +1440,10 @@ function applyDamage(target, amount, options = {}) {
     }
   }
   return { source, tag, input: amount, blocked, postShieldDamage: left, dealt: hpDamage, hpBefore: before,
-    hpAfter: target.hp, hpDelta: target.hp - before, revived, revivedHP,
+    hpAfter: hpAfterDamage, hpDelta: hpAfterDamage - before, revived, revivedHP,
     reviveShieldClockClearedOnDeath, reviveShieldLayerClearedOnDeath,
     reviveShieldAmountClearedOnDeath, reviveShieldDeathCleanupUnresolved,
-    killed: !target.alive };
+    killed: !aliveAfterDamage };
 }
 
 /**
