@@ -16,7 +16,7 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
-  cloneNativeSnapshotCombatants, advanceAegisProtectionAction,
+  cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, advanceAegisProtectionAction,
   advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
@@ -2981,10 +2981,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       });
       // Aegis is source-action-owned: even a non-attack action by the protector
       // consumes one unit of its remaining protection duration after the action.
-      // Resolver outputs are detached simulation records, not Engine-branded
-      // participants. Only when a ledger exists do we take a private plain-data
-      // Engine snapshot, brand that graph, and advance/commit its expiry state.
-      // A non-Aegis partial scenario stays on its existing path.
+      // Resolver outputs are detached simulation records, not necessarily
+      // Engine-branded participants. Revive and other Effects lifecycle
+      // consumers still require an exact Engine-owned identity after this
+      // resolver boundary, even when the roster has no Aegis links.
       let hasAegisLedger = false;
       for (let unitIndex = 0; unitIndex < output.afterState.length && !hasAegisLedger; unitIndex += 1) {
         const unit = output.afterState[unitIndex];
@@ -3049,7 +3049,18 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         lifecycleUncertainty: nativeSnapshotCopyArrayValues(lifecycleUncertainty) };
       const afterActor = byId(output.afterState, action.actorId, 'post-action actor');
       result.resourceEvent = applyResourceTransition(afterActor, action.resourceTransition);
-      return finish(output.afterState, action, result, token, uncertainty, beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
+      const finished = finish(output.afterState, action, result, token, uncertainty,
+        beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
+      if (!hasAegisLedger) {
+        // Preserve resolver setter/Proxy postconditions through finish(): token
+        // settlement must still reject a destination that acknowledges but
+        // drops a write. Only after settlement and event projection commit do
+        // we brand the detached own-data roster for later Effects consumers.
+        // The Native snapshotter preserves source absence; it does not invent
+        // or normalize an Aegis ledger.
+        finished.afterState = cloneNativeSnapshotCombatants(finished.afterState);
+      }
+      return finished;
     }
 
     return finish(roster, action, result, token, uncertainty, beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
@@ -3131,7 +3142,8 @@ function createNativeStochasticSearchRuntime({
     order, legalActionsProvider, prepareActorTurn: resolvedPrepareActorTurn,
     initialActorId, initialActorIdProvider, maxCycles,
     cycleEligibility, initialCycleEligibleActorIds,
-    initialCycleEligibleActorIdsProvider, cycleStartConfirmed
+    initialCycleEligibleActorIdsProvider, cycleStartConfirmed,
+    cloneOwnedRoster: cloneCombatantsPreservingExistingOwnership
   });
   return {
     order,
