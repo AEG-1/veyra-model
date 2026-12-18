@@ -1237,19 +1237,32 @@ export function createVeyraBrowserShadowHost({
 
   function summarizeCandidateSetCoverage(value, legalActionCount) {
     if (!value || typeof value !== 'object' || hostArrayIsArray(value)
-        || value.status !== 'complete_for_current_viewer_inventory'
+        || (value.status !== 'complete_for_current_viewer_inventory'
+          && value.status !== 'complete_for_current_viewer_inventory_no_candidates')
         || value.scope !== 'same_response_me_skills_inventory') return null;
     const fields = [
       'inventorySkillCount', 'legalSkillCount', 'excludedSkillCount',
       'legalActionCount', 'evaluatedTargetEntries', 'eligibleTargetEntries', 'excludedTargetEntries'
     ];
+    const noLegalCandidates = value.status === 'complete_for_current_viewer_inventory_no_candidates';
     if (hasInvalidNonnegativeIntegerFields(fields, value)
         || value.inventorySkillCount < 1
-        || value.legalSkillCount < 1
         || value.legalSkillCount + value.excludedSkillCount !== value.inventorySkillCount
         || value.legalActionCount !== legalActionCount
-        || value.legalActionCount < 1
         || value.eligibleTargetEntries + value.excludedTargetEntries !== value.evaluatedTargetEntries) {
+      return null;
+    }
+    if (noLegalCandidates) {
+      // The maintained provider has a distinct complete receipt for an
+      // inventory whose every skill is excluded. Preserve that evidence rather
+      // than degrading a proven empty set to "completeness unverified".
+      if (value.legalSkillCount !== 0
+          || value.excludedSkillCount !== value.inventorySkillCount
+          || value.legalActionCount !== 0
+          || value.evaluatedTargetEntries !== 0
+          || value.eligibleTargetEntries !== 0
+          || value.excludedTargetEntries !== 0) return null;
+    } else if (value.legalSkillCount < 1 || value.legalActionCount < 1) {
       return null;
     }
     return HOST_OBJECT_FREEZE({
