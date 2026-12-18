@@ -1178,8 +1178,12 @@ function applyDamage(target, amount, options = {}) {
   // accessor, inherited field or untrusted active-state wrapper cannot throw
   // after the damage transaction has partially committed.
   captureReviveShieldDamageState(target);
-  const targetCombatClass = resolveCombatClass(target);
-  const miracleThreadUsedBeforeDamage = target.miracleThreadUsed;
+  const before = target.hp;
+  // Mirror the existing lethal-path short circuit: non-Saint targets must
+  // never read their private Miracle Thread clock.
+  const targetCombatClass = amount >= before ? resolveCombatClass(target) : null;
+  const miracleThreadUsedBeforeDamage = targetCombatClass === 'Saint'
+    ? target.miracleThreadUsed : false;
   const miracleThreadMaxHp = targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage
     ? target.maxHP : null;
   let left = amount, blocked = 0, shieldAllocation = null;
@@ -1202,7 +1206,6 @@ function applyDamage(target, amount, options = {}) {
   // transition. Re-read only own data descriptors after absorption, then
   // snapshot the post-absorption ledger before any HP/alive write.
   const reviveShieldStateAtDamage = captureReviveShieldDamageState(target);
-  const before = target.hp;
   const expectedHpAfter = EFFECTS_MATH_MAX(0, before - left);
   const miracleThreadWillTrigger = expectedHpAfter <= 0
     && targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage;
