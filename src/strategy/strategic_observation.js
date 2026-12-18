@@ -54,6 +54,17 @@ function actorObservationSetHas(set, value) {
   return ACTOR_OBSERVATION_REFLECT_APPLY(ACTOR_OBSERVATION_SET_HAS, set, [value]);
 }
 
+function actorObservationOwnDataValue(record, field) {
+  if (record == null || (typeof record !== 'object' && typeof record !== 'function')) return undefined;
+  try {
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    if (!descriptor || !actorObservationHasOwn(descriptor, 'value')) return undefined;
+    return descriptor.value;
+  } catch (_reflectionError) {
+    return undefined;
+  }
+}
+
 function actorObservationSetFromArray(values) {
   const result = new ACTOR_OBSERVATION_SET();
   for (let index = 0; index < values.length; index += 1) {
@@ -954,38 +965,32 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
 function projectPublicEvent(event, refs) {
   if (!isRecord(event)) return null;
   const projected = {};
-  let eventKind = null;
-  try {
-    const kindDescriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(event, 'kind');
-    // The event kind is a routing discriminator, not a public output field.
-    // Read it only as an own data value; a caller accessor is never invoked.
-    if (kindDescriptor && actorObservationHasOwn(kindDescriptor, 'value')
-        && typeof kindDescriptor.value === 'string') {
-      eventKind = kindDescriptor.value;
-    }
-  } catch (_reflectionError) {
-    eventKind = null;
-  }
+  const eventKind = actorObservationOwnDataValue(event, 'kind');
   const effectOnlyEvent = eventKind === 'passive' || eventKind === 'status';
   for (const field of PUBLIC_EVENT_FIELDS) {
-    if (!actorObservationHasOwn(event, field)) continue;
-    const value = safeScalar(event[field]);
+    const value = safeScalar(actorObservationOwnDataValue(event, field));
     if (value !== undefined) projected[field] = value;
   }
-  const actor = targetRef(event.actorId, refs);
-  const target = targetRef(event.targetId, refs);
+  const actor = targetRef(actorObservationOwnDataValue(event, 'actorId'), refs);
+  const target = targetRef(actorObservationOwnDataValue(event, 'targetId'), refs);
   if (actor) projected.actorRef = actor;
   if (target) projected.targetRef = target;
   // A passive/status row may name the skill that produced a public effect.
-  // That internal attribution is useful to mechanics inference, but is not a
-  // public action choice. Keep any already-public own skillName field copied
-  // above, while suppressing only the derivation from event.skill.
+  // Skill labels are read only from own data descriptors; getters and Proxy
+  // get traps are never invoked. Existing source-backed skillName remains
+  // admissible, while underlying private skill attribution is suppressed for
+  // effect-only observations.
+  const skillValue = actorObservationOwnDataValue(event, 'skill');
   if (!effectOnlyEvent) {
-    if (typeof event.skill === 'string') projected.skillName ??= event.skill;
-    else if (typeof event.skill?.name === 'string') projected.skillName ??= event.skill.name;
+    if (typeof skillValue === 'string') projected.skillName ??= skillValue;
+    else if (skillValue && typeof skillValue === 'object') {
+      const nestedName = actorObservationOwnDataValue(skillValue, 'name');
+      if (typeof nestedName === 'string') projected.skillName ??= nestedName;
+    }
   }
-  if (typeof event.effect === 'string') projected.effectName ??= event.effect;
-  if (Object.keys(projected).length === 0) return null;
+  const effect = actorObservationOwnDataValue(event, 'effect');
+  if (typeof effect === 'string') projected.effectName ??= effect;
+  if (ACTOR_OBSERVATION_OBJECT_KEYS(projected).length === 0) return null;
   return projected;
 }
 
