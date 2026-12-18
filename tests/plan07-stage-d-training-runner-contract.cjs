@@ -1348,13 +1348,21 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     candidate_resource_transition_present: 1,
     candidate_resource_transition_delta_known: 0
   });
-  assertState({
+  const semanticallyInvalid = featureFromSelector({
     ...baseAction(), resourceTransition: { gain: 'invalid', max: 100 }
-  }, 'malformed', {
-    candidate_resource_transition_known: 1,
-    candidate_resource_transition_present: 1,
-    candidate_resource_transition_delta_known: 0
   });
+  assert.equal(
+    StrategicObservation.getActorObservableResourceTransitionDisposition(semanticallyInvalid.candidate),
+    'own_data_valid',
+    'the selector sidecar records descriptor-safe structure before reducer operand validation'
+  );
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_state_known, 1);
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_state_malformed, 1,
+    'the feature builder reclassifies semantically invalid own-data operands through the shared reducer');
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_state_own_data_valid, 0);
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_known, 1);
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_present, 1);
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_delta_known, 0);
 
   const reflectionFailureAction = new Proxy({
     ...baseAction(), resourceTransition: validTransition
