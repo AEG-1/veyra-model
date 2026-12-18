@@ -12,7 +12,15 @@ global.nativeRequire = require;
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const PolicyRuntime = require('../src/strategy/policy_runtime.js');
-const Consumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
+const ConsumerModule = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
+const DecisionKernel = require('../src/entry/player_decision_kernel.js');
+const Consumer = DecisionKernel.strategicHypothesisPolicy;
+assert.ok(Consumer && typeof Consumer === 'object',
+  'the browser/headless decision kernel exposes the mechanics-hypothesis policy consumer');
+assert.equal(Consumer.RESULT_SCHEMA, ConsumerModule.RESULT_SCHEMA);
+assert.equal(Consumer.scoreStrategicMovesAcrossMechanicsHypotheses,
+  ConsumerModule.scoreStrategicMovesAcrossMechanicsHypotheses,
+  'the public kernel delegates to the maintained consumer implementation');
 const SourceEffects = require('../src/core/effects.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 
@@ -960,6 +968,273 @@ assert.ok(Math.abs((actorWorldOne.decisionScore - actorWorldZero.decisionScore) 
   'one hypothesized enemy poison turn changes the same candidate score by the configured reference penalty');
 assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   'world scoring never mutates the observed baseline roster');
+
+// Exercise the public kernel consumer across the complete normalization and
+// multi-world scoring call while a caller-owned Proxy poisons same-realm
+// intrinsics from its descriptor trap. The normalized options and all
+// per-world candidate identity/disposition rows must remain deterministic.
+{
+  const expectedWorlds = JSON.parse(JSON.stringify(result.worldPolicyEvaluations));
+  const expectedCandidates = JSON.parse(JSON.stringify(result.ranking.rankedCandidates.map(row => ({
+    candidateHandle: row.candidateHandle,
+    status: row.status,
+    rankingEligible: row.rankingEligible,
+    availability: row.availability,
+    availabilityByWorld: row.availabilityByWorld.map(world => ({
+      worldIndex: world.worldIndex,
+      status: world.status
+    }))
+  }))));
+  const originals = {
+    array: Object.fromEntries(['map','filter','find','flatMap','slice','push'].map(name => [
+      name, Object.getOwnPropertyDescriptor(Array.prototype, name)
+    ])),
+    iterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    set: {
+      has: Object.getOwnPropertyDescriptor(Set.prototype, 'has'),
+      add: Object.getOwnPropertyDescriptor(Set.prototype, 'add')
+    },
+    map: {
+      has: Object.getOwnPropertyDescriptor(Map.prototype, 'has'),
+      get: Object.getOwnPropertyDescriptor(Map.prototype, 'get'),
+      set: Object.getOwnPropertyDescriptor(Map.prototype, 'set')
+    },
+    trim: Object.getOwnPropertyDescriptor(String.prototype, 'trim'),
+    startsWith: Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'),
+    safeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    weakSet: {
+      has: Object.getOwnPropertyDescriptor(WeakSet.prototype, 'has'),
+      add: Object.getOwnPropertyDescriptor(WeakSet.prototype, 'add')
+    },
+    weakMap: {
+      has: Object.getOwnPropertyDescriptor(WeakMap.prototype, 'has'),
+      get: Object.getOwnPropertyDescriptor(WeakMap.prototype, 'get'),
+      set: Object.getOwnPropertyDescriptor(WeakMap.prototype, 'set')
+    },
+    objectFreeze: Object.getOwnPropertyDescriptor(Object, 'freeze'),
+    globalSet: Object.getOwnPropertyDescriptor(globalThis, 'Set'),
+    globalMap: Object.getOwnPropertyDescriptor(globalThis, 'Map')
+  };
+  let trapCalls = 0;
+  let poisonedMethodCalls = 0;
+  const fail = label => function () {
+    poisonedMethodCalls += 1;
+    throw new Error('public consumer used caller-poisoned ' + label);
+  };
+  const policyOptionsBacking = {
+    weights: { poisonTurnPenalty: 0.1 },
+    actionResolvers: {
+      Heal({ state, action }) {
+        const afterState = structuredClone(state);
+        let target = null;
+        for (let index = 0; index < afterState.length; index += 1) {
+          if (String(afterState[index].id) === String(action.targetId)) {
+            target = afterState[index];
+            break;
+          }
+        }
+        if (!target) throw new Error('Heal resolver target must exist in the supplied state');
+        const amount = target.id === 'actor' ? 20 : 10;
+        target.hp += amount;
+        if (target.hp > target.maxHP) target.hp = target.maxHP;
+        target.alive = target.hp > 0;
+        return { afterState };
+      }
+    }
+  };
+  const poisonRealm = () => {
+    if (trapCalls++ > 0) return;
+    const arrayMethodNames = Object.keys(originals.array);
+    for (let index = 0; index < arrayMethodNames.length; index += 1) {
+      const name = arrayMethodNames[index];
+      Object.defineProperty(Array.prototype, name, {
+        ...originals.array[name],
+        value: fail('Array.prototype.' + name)
+      });
+    }
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...originals.iterator,
+      value: fail('Array.prototype[Symbol.iterator]')
+    });
+    const setMethodNames = ['has','add'];
+    for (let index = 0; index < setMethodNames.length; index += 1) {
+      const name = setMethodNames[index];
+      Object.defineProperty(Set.prototype, name, {
+        ...originals.set[name], value: fail('Set.prototype.' + name)
+      });
+    }
+    const mapMethodNames = ['has','get','set'];
+    for (let index = 0; index < mapMethodNames.length; index += 1) {
+      const name = mapMethodNames[index];
+      Object.defineProperty(Map.prototype, name, {
+        ...originals.map[name], value: fail('Map.prototype.' + name)
+      });
+    }
+    Object.defineProperty(String.prototype, 'trim', {
+      ...originals.trim, value: fail('String.prototype.trim')
+    });
+    Object.defineProperty(String.prototype, 'startsWith', {
+      ...originals.startsWith, value: fail('String.prototype.startsWith')
+    });
+    Object.defineProperty(Number, 'isSafeInteger', {
+      ...originals.safeInteger, value: fail('Number.isSafeInteger')
+    });
+    Object.defineProperty(Array, 'isArray', {
+      ...originals.arrayIsArray, value: fail('Array.isArray')
+    });
+    const weakSetMethodNames = ['has','add'];
+    for (let index = 0; index < weakSetMethodNames.length; index += 1) {
+      const name = weakSetMethodNames[index];
+      Object.defineProperty(WeakSet.prototype, name, {
+        ...originals.weakSet[name], value: fail('WeakSet.prototype.' + name)
+      });
+    }
+    const weakMapMethodNames = ['has','get','set'];
+    for (let index = 0; index < weakMapMethodNames.length; index += 1) {
+      const name = weakMapMethodNames[index];
+      Object.defineProperty(WeakMap.prototype, name, {
+        ...originals.weakMap[name], value: fail('WeakMap.prototype.' + name)
+      });
+    }
+    Object.defineProperty(Object, 'freeze', {
+      ...originals.objectFreeze, value: fail('Object.freeze')
+    });
+    Object.defineProperty(globalThis, 'Set', {
+      ...originals.globalSet, value: fail('global Set constructor')
+    });
+    Object.defineProperty(globalThis, 'Map', {
+      ...originals.globalMap, value: fail('global Map constructor')
+    });
+  };
+  const hostileOptions = new Proxy(policyOptionsBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      poisonRealm();
+      return Object.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let poisonedResult;
+  try {
+    poisonedResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+      hypothesisSet,
+      actorId: 'actor',
+      legalActions,
+      candidateSetProvider({ scenario }) {
+        const optionId = scenario.hypothesisTrace[0].optionId;
+        return {
+          legalActions: optionId === 'no-poison' ? [healActor]
+            : optionId === 'one-turn' ? [healActor, healRecipient] : [healRecipient],
+          complete: true
+        };
+      },
+      policyOptions: hostileOptions
+    });
+  } finally {
+    const arrayMethodNames = Object.keys(originals.array);
+    for (let index = 0; index < arrayMethodNames.length; index += 1) {
+      const name = arrayMethodNames[index];
+      Object.defineProperty(Array.prototype, name, originals.array[name]);
+    }
+    Object.defineProperty(Array.prototype, Symbol.iterator, originals.iterator);
+    const setMethodNames = ['has','add'];
+    for (let index = 0; index < setMethodNames.length; index += 1) {
+      const name = setMethodNames[index];
+      Object.defineProperty(Set.prototype, name, originals.set[name]);
+    }
+    const mapMethodNames = ['has','get','set'];
+    for (let index = 0; index < mapMethodNames.length; index += 1) {
+      const name = mapMethodNames[index];
+      Object.defineProperty(Map.prototype, name, originals.map[name]);
+    }
+    Object.defineProperty(String.prototype, 'trim', originals.trim);
+    Object.defineProperty(String.prototype, 'startsWith', originals.startsWith);
+    Object.defineProperty(Number, 'isSafeInteger', originals.safeInteger);
+    Object.defineProperty(Array, 'isArray', originals.arrayIsArray);
+    const weakSetMethodNames = ['has','add'];
+    for (let index = 0; index < weakSetMethodNames.length; index += 1) {
+      const name = weakSetMethodNames[index];
+      Object.defineProperty(WeakSet.prototype, name, originals.weakSet[name]);
+    }
+    const weakMapMethodNames = ['has','get','set'];
+    for (let index = 0; index < weakMapMethodNames.length; index += 1) {
+      const name = weakMapMethodNames[index];
+      Object.defineProperty(WeakMap.prototype, name, originals.weakMap[name]);
+    }
+    Object.defineProperty(Object, 'freeze', originals.objectFreeze);
+    Object.defineProperty(globalThis, 'Set', originals.globalSet);
+    Object.defineProperty(globalThis, 'Map', originals.globalMap);
+  }
+  // Verify exact restoration of every same-realm descriptor before running
+  // any assertion or follow-up test that relies on those shared intrinsics.
+  const restoredArrayNames = Object.keys(originals.array);
+  for (let index = 0; index < restoredArrayNames.length; index += 1) {
+    const name = restoredArrayNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, name), originals.array[name],
+      'restore the exact Array.prototype.' + name + ' descriptor');
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originals.iterator,
+    'restore the exact Array.prototype iterator descriptor');
+  const restoredSetNames = ['has','add'];
+  for (let index = 0; index < restoredSetNames.length; index += 1) {
+    const name = restoredSetNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, name), originals.set[name],
+      'restore the exact Set.prototype.' + name + ' descriptor');
+  }
+  const restoredMapNames = ['has','get','set'];
+  for (let index = 0; index < restoredMapNames.length; index += 1) {
+    const name = restoredMapNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, name), originals.map[name],
+      'restore the exact Map.prototype.' + name + ' descriptor');
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'trim'), originals.trim,
+    'restore the exact String.prototype.trim descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'), originals.startsWith,
+    'restore the exact String.prototype.startsWith descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originals.safeInteger,
+    'restore the exact Number.isSafeInteger descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), originals.arrayIsArray,
+    'restore the exact Array.isArray descriptor');
+  const restoredWeakSetNames = ['has','add'];
+  for (let index = 0; index < restoredWeakSetNames.length; index += 1) {
+    const name = restoredWeakSetNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(WeakSet.prototype, name), originals.weakSet[name],
+      'restore the exact WeakSet.prototype.' + name + ' descriptor');
+  }
+  const restoredWeakMapNames = ['has','get','set'];
+  for (let index = 0; index < restoredWeakMapNames.length; index += 1) {
+    const name = restoredWeakMapNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(WeakMap.prototype, name), originals.weakMap[name],
+      'restore the exact WeakMap.prototype.' + name + ' descriptor');
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'freeze'), originals.objectFreeze,
+    'restore the exact Object.freeze descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Set'), originals.globalSet,
+    'restore the exact global Set binding descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Map'), originals.globalMap,
+    'restore the exact global Map binding descriptor');
+
+  assert.equal(trapCalls, 1, 'the caller Proxy descriptor trap must poison intrinsics during normalization');
+  assert.equal(poisonedMethodCalls, 0,
+    'the public consumer must use captured intrinsics after the caller Proxy trap returns');
+  assert.deepEqual(poisonedResult, result,
+    'the entire public result—including world dispositions, candidate identities, rankings and coverage receipts—matches the ordinary call');
+  assert.deepEqual(poisonedResult.worldPolicyEvaluations, expectedWorlds,
+    'per-world dispositions, evaluator qualification and candidate scores remain deterministic');
+  assert.deepEqual(poisonedResult.ranking.rankedCandidates.map(row => ({
+    candidateHandle: row.candidateHandle,
+    status: row.status,
+    rankingEligible: row.rankingEligible,
+    availability: row.availability,
+    availabilityByWorld: row.availabilityByWorld.map(world => ({
+      worldIndex: world.worldIndex,
+      status: world.status
+    }))
+  })), expectedCandidates,
+  'candidate identity, aggregate presence and per-world status remain equal to the ordinary public consumer result');
+  assert.equal(poisonedResult.probabilitiesAssigned, false);
+  assert.equal(poisonedResult.liveSubmissionAuthorized, false);
+}
+
 
 // The integrated Aegis × allocation × Poison × Bleed × Burn product has
 // 240 complete worlds. The downstream Native/StrategicPolicy consumer must

@@ -8,7 +8,53 @@
 // Any skipped/declined transition permanently invalidates incremental continuity;
 // later callbacks cannot silently restart from a partial prefix.
 
-const UNAVAILABLE_BRANCH_HISTORY = Object.freeze({
+const BRANCH_HISTORY_INTRINSICS = Object.freeze({
+  arrayIsArray: Array.isArray,
+  numberIsSafeInteger: Number.isSafeInteger,
+  numberIsInteger: Number.isInteger,
+  numberMax: Math.max,
+  objectFreeze: Object.freeze,
+  getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  hasOwnProperty: Object.prototype.hasOwnProperty,
+  objectKeys: Object.keys,
+  objectHasOwn: Object.hasOwn,
+  reflectApply: Reflect.apply,
+  stringTrim: String.prototype.trim,
+  structuredClone
+});
+
+function branchHistoryApply(method, receiver, args) {
+  return BRANCH_HISTORY_INTRINSICS.reflectApply(method, receiver, args);
+}
+function branchHistoryIsArray(value) {
+  return branchHistoryApply(BRANCH_HISTORY_INTRINSICS.arrayIsArray, null, [value]);
+}
+function branchHistoryIsSafeInteger(value) {
+  return branchHistoryApply(BRANCH_HISTORY_INTRINSICS.numberIsSafeInteger, null, [value]);
+}
+function branchHistoryIsInteger(value) {
+  return branchHistoryApply(BRANCH_HISTORY_INTRINSICS.numberIsInteger, null, [value]);
+}
+function branchHistoryHasOwn(value, key) {
+  return branchHistoryApply(BRANCH_HISTORY_INTRINSICS.hasOwnProperty, value, [key]);
+}
+function branchHistoryHasOwnStatic(value, key) {
+  return branchHistoryApply(BRANCH_HISTORY_INTRINSICS.objectHasOwn, null, [value, key]);
+}
+function branchHistoryTrim(value) {
+  return branchHistoryApply(BRANCH_HISTORY_INTRINSICS.stringTrim, value, []);
+}
+function branchHistoryFreeze(value) {
+  return BRANCH_HISTORY_INTRINSICS.objectFreeze(value);
+}
+function branchHistoryClone(value) {
+  return BRANCH_HISTORY_INTRINSICS.branchHistoryClone(value);
+}
+function branchHistoryKeys(value) {
+  return BRANCH_HISTORY_INTRINSICS.objectKeys(value);
+}
+
+const UNAVAILABLE_BRANCH_HISTORY = branchHistoryFreeze({
   complete: false,
   visibility: 'unavailable',
   evidence: null,
@@ -23,22 +69,24 @@ function cursor(value, label) {
   }
   let isArray;
   try {
-    isArray = Array.isArray(value);
+    isArray = branchHistoryIsArray(value);
   } catch (_reflectionError) {
     throw new TypeError(`${label} must be a cursor object`);
   }
   if (isArray) throw new TypeError(`${label} must be a cursor object`);
 
   const result = {};
-  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+  const cursorFields = ['turnNo', 'actionIndex', 'eventOrder'];
+  for (let fieldIndex = 0; fieldIndex < cursorFields.length; fieldIndex += 1) {
+    const field = cursorFields[fieldIndex];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(value, field);
+      descriptor = BRANCH_HISTORY_INTRINSICS.getOwnPropertyDescriptor(value, field);
     } catch (_reflectionError) {
       throw new RangeError(`${label}.${field} must be a nonnegative safe integer own data property`);
     }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+    if (!descriptor || !branchHistoryHasOwn(descriptor, 'value')
+        || !branchHistoryIsSafeInteger(descriptor.value) || descriptor.value < 0) {
       throw new RangeError(`${label}.${field} must be a nonnegative safe integer own data property`);
     }
     result[field] = descriptor.value;
@@ -52,7 +100,9 @@ function compareCursor(left, right) {
   // so already: unsafe integers can collapse distinct source cursors.
   const leftCursor = cursor(left, 'left branch public history cursor');
   const rightCursor = cursor(right, 'right branch public history cursor');
-  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+  const cursorFields = ['turnNo', 'actionIndex', 'eventOrder'];
+  for (let fieldIndex = 0; fieldIndex < cursorFields.length; fieldIndex += 1) {
+    const field = cursorFields[fieldIndex];
     if (leftCursor[field] < rightCursor[field]) return -1;
     if (leftCursor[field] > rightCursor[field]) return 1;
   }
@@ -60,15 +110,15 @@ function compareCursor(left, right) {
 }
 
 function hasEvidence(value) {
-  return (typeof value === 'string' && value.trim().length > 0)
-    || (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0);
+  return (typeof value === 'string' && branchHistoryTrim(value).length > 0)
+    || (value && typeof value === 'object' && !branchHistoryIsArray(value) && branchHistoryKeys(value).length > 0);
 }
 
 function createBranchPublicHistoryState(rootValueContext = null) {
   const initial = rootValueContext?.publicHistoryContext ?? null;
-  return Object.freeze({
+  return branchHistoryFreeze({
     rootHistorySupplied: initial != null,
-    context: initial == null ? null : structuredClone(initial),
+    context: initial == null ? null : branchHistoryClone(initial),
     transitions: 0,
     continuityLost: false,
     status: initial == null ? 'root_history_not_supplied' : 'root_history_available'
@@ -84,9 +134,9 @@ function advanceBranchPublicHistoryState(previousState, projector, transition) {
   }
   const transitions = previousState.transitions + 1;
   if (previousState.continuityLost) {
-    return Object.freeze({
+    return branchHistoryFreeze({
       rootHistorySupplied: previousState.rootHistorySupplied,
-      context: structuredClone(UNAVAILABLE_BRANCH_HISTORY),
+      context: branchHistoryClone(UNAVAILABLE_BRANCH_HISTORY),
       transitions,
       continuityLost: true,
       status: 'history_continuity_lost'
@@ -94,9 +144,9 @@ function advanceBranchPublicHistoryState(previousState, projector, transition) {
   }
   if (projector == null) {
     const invalidated = previousState.rootHistorySupplied || previousState.context != null;
-    return Object.freeze({
+    return branchHistoryFreeze({
       rootHistorySupplied: previousState.rootHistorySupplied,
-      context: invalidated ? structuredClone(UNAVAILABLE_BRANCH_HISTORY) : null,
+      context: invalidated ? branchHistoryClone(UNAVAILABLE_BRANCH_HISTORY) : null,
       transitions,
       // Even without a root window, skipping this transition means later
       // incremental events cannot reconstruct a complete branch history.
@@ -106,22 +156,22 @@ function advanceBranchPublicHistoryState(previousState, projector, transition) {
   }
 
   const raw = projector(
-    previousState.context == null ? null : structuredClone(previousState.context),
-    structuredClone(transition)
+    previousState.context == null ? null : branchHistoryClone(previousState.context),
+    branchHistoryClone(transition)
   );
   if (raw == null) {
-    return Object.freeze({
+    return branchHistoryFreeze({
       rootHistorySupplied: previousState.rootHistorySupplied,
-      context: structuredClone(UNAVAILABLE_BRANCH_HISTORY),
+      context: branchHistoryClone(UNAVAILABLE_BRANCH_HISTORY),
       transitions,
       continuityLost: true,
       status: 'projector_declined_branch'
     });
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!raw || typeof raw !== 'object' || branchHistoryIsArray(raw)) {
     throw new TypeError('publicHistoryBranchProjector must return a complete public history context or null');
   }
-  if (raw.complete !== true || raw.visibility !== 'public' || !hasEvidence(raw.evidence) || !Array.isArray(raw.events)) {
+  if (raw.complete !== true || raw.visibility !== 'public' || !hasEvidence(raw.evidence) || !branchHistoryIsArray(raw.events)) {
     const error = new TypeError('branch history projector must explicitly return complete public history with evidence and events');
     error.code = 'STRATEGIC_BRANCH_HISTORY_NOT_CERTIFIED';
     throw error;
@@ -162,28 +212,42 @@ function advanceBranchPublicHistoryState(previousState, projector, transition) {
   }
 
   const previousEvents = previousState.context?.events ?? [];
-  const combinedEvents = [...previousEvents.map(event => structuredClone(event)), ...raw.events.map(event => structuredClone(event))];
+  const combinedEvents = [];
+  for (let index = 0; index < previousEvents.length; index += 1) {
+    combinedEvents[combinedEvents.length] = branchHistoryClone(previousEvents[index]);
+  }
+  for (let index = 0; index < raw.events.length; index += 1) {
+    combinedEvents[combinedEvents.length] = branchHistoryClone(raw.events[index]);
+  }
   const requestedWindow = raw.windowEvents ?? previousState.context?.windowEvents ?? 64;
-  if (!Number.isInteger(requestedWindow) || requestedWindow < 1 || requestedWindow > 128) {
+  if (!branchHistoryIsInteger(requestedWindow) || requestedWindow < 1 || requestedWindow > 128) {
     throw new RangeError('branch public history windowEvents must be an integer from 1 through 128');
   }
-  const dropped = Math.max(0, combinedEvents.length - requestedWindow);
+  const dropped = BRANCH_HISTORY_INTRINSICS.numberMax(0, combinedEvents.length - requestedWindow);
   const context = {
     ...raw,
     evidence: {
       kind: 'branch_public_history_evidence_chain',
       parent: previousState.context?.evidence == null
-        ? null : structuredClone(previousState.context.evidence),
-      transition: structuredClone(raw.evidence)
+        ? null : branchHistoryClone(previousState.context.evidence),
+      transition: branchHistoryClone(raw.evidence)
     },
     asOf: nextCursor,
-    events: combinedEvents.slice(-requestedWindow),
+    events: (() => {
+      const output = [];
+      const start = combinedEvents.length > requestedWindow
+        ? combinedEvents.length - requestedWindow : 0;
+      for (let index = start; index < combinedEvents.length; index += 1) {
+        output[output.length] = combinedEvents[index];
+      }
+      return output;
+    })(),
     windowEvents: requestedWindow,
     truncated: Boolean(previousState.context?.truncated || raw.truncated || dropped > 0)
   };
-  return Object.freeze({
+  return branchHistoryFreeze({
     rootHistorySupplied: previousState.rootHistorySupplied,
-    context: structuredClone(context),
+    context: branchHistoryClone(context),
     transitions,
     continuityLost: false,
     status: 'branch_history_projected'
@@ -193,21 +257,21 @@ function advanceBranchPublicHistoryState(previousState, projector, transition) {
 function resolveBranchValueContext(valueContextProvider, roster, metadata, branchHistoryState) {
   const supplied = valueContextProvider == null
     ? null
-    : valueContextProvider(structuredClone(roster), structuredClone({
+    : valueContextProvider(branchHistoryClone(roster), branchHistoryClone({
       ...metadata,
       branchHistoryTransitions: branchHistoryState?.transitions ?? 0,
       branchHistoryStatus: branchHistoryState?.status ?? 'not_tracked',
       branchPublicHistoryContext: branchHistoryState?.context == null
-        ? null : structuredClone(branchHistoryState.context)
+        ? null : branchHistoryClone(branchHistoryState.context)
     }));
   if (supplied == null && branchHistoryState?.context == null) return null;
-  if (supplied != null && (typeof supplied !== 'object' || Array.isArray(supplied))) {
+  if (supplied != null && (typeof supplied !== 'object' || branchHistoryIsArray(supplied))) {
     throw new TypeError('valueContextProvider must return a public turn/decision/history context object or null');
   }
-  let combined = supplied == null ? {} : structuredClone(supplied);
-  const isComposite = Object.hasOwn(combined, 'turnContext')
-    || Object.hasOwn(combined, 'decisionContext')
-    || Object.hasOwn(combined, 'publicHistoryContext');
+  let combined = supplied == null ? {} : branchHistoryClone(supplied);
+  const isComposite = branchHistoryHasOwnStatic(combined, 'turnContext')
+    || branchHistoryHasOwnStatic(combined, 'decisionContext')
+    || branchHistoryHasOwnStatic(combined, 'publicHistoryContext');
   if (branchHistoryState?.context == null) {
     if ((branchHistoryState?.transitions ?? 0) > 0) {
       // A provider must not re-attach a cached root history after the branch
@@ -216,7 +280,7 @@ function resolveBranchValueContext(valueContextProvider, roster, metadata, branc
       // adding publicHistoryContext; otherwise the scorer sees a composite
       // object and would discard its top-level scheduler fields.
       if (supplied != null && !isComposite) combined = { turnContext: combined };
-      combined.publicHistoryContext = structuredClone(UNAVAILABLE_BRANCH_HISTORY);
+      combined.publicHistoryContext = branchHistoryClone(UNAVAILABLE_BRANCH_HISTORY);
       return combined;
     }
     return supplied;
@@ -225,7 +289,7 @@ function resolveBranchValueContext(valueContextProvider, roster, metadata, branc
   // composite context. Normalize the legacy direct-turn shape in either case
   // so scoreRoster never drops its public scheduler fields.
   if (supplied != null && !isComposite) combined = { turnContext: combined };
-  combined.publicHistoryContext = structuredClone(branchHistoryState.context);
+  combined.publicHistoryContext = branchHistoryClone(branchHistoryState.context);
   return combined;
 }
 

@@ -12,6 +12,7 @@ const currentViewerNativeLegalActionProvider = __require('src/actions/current_vi
 const liveMechanicsHypotheses = __require('src/strategy/live_mechanics_hypothesis_provider.js');
 const liveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
 const wprModelInference = __require('src/strategy/wpr_model_inference.js');
+const strategicHypothesisPolicyConsumer = __require('src/strategy/strategic_hypothesis_policy_consumer.js');
 const buildLiveMechanicsHypothesisSet = options => liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
   ...options,
   decisionModule: liveHypothesisDecision
@@ -45,6 +46,14 @@ module.exports = Object.freeze({
   policy: Object.freeze({ chooseStrategicMove: policyRuntime.chooseStrategicMove,
     buildFeatures: policyRuntime.buildActionValueFeatures, assertActorKnownness: policyRuntime.assertActorFeatureKnownness,
     model: policyRuntime.model, modelInfo }),
+  // Expose the maintained per-world deterministic mechanics policy consumer
+  // beside hypothesis construction so browser/headless callers can evaluate
+  // the same world-specific candidate sets without importing private modules.
+  strategicHypothesisPolicy: Object.freeze({
+    RESULT_SCHEMA: strategicHypothesisPolicyConsumer.RESULT_SCHEMA,
+    scoreStrategicMovesAcrossMechanicsHypotheses:
+      strategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses
+  }),
   engine, nativeActions, availability, targetProvider, actionEnvelope, sha256: __require('src/core/sha256.js'),
   modelInference: __require('src/strategy/model_inference.js'),
   wprModelInference,

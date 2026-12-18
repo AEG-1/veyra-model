@@ -1,4 +1,75 @@
 'use strict';
+const POLICY_RUNTIME_INTRINSICS = Object.freeze({
+  reflectApply: Reflect.apply,
+  arrayIsArray: Array.isArray,
+  arrayMap: Array.prototype.map,
+  arrayFilter: Array.prototype.filter,
+  arrayFlatMap: Array.prototype.flatMap,
+  arraySlice: Array.prototype.slice,
+  arrayIncludes: Array.prototype.includes,
+  setConstructor: Set,
+  setHas: Set.prototype.has,
+  setAdd: Set.prototype.add,
+  stringTrim: String.prototype.trim,
+  stringStartsWith: String.prototype.startsWith,
+  numberIsSafeInteger: Number.isSafeInteger
+});
+function runtimeArrayIsArray(value) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(
+    POLICY_RUNTIME_INTRINSICS.arrayIsArray, Array, [value]);
+}
+function runtimeArrayMap(value, callback) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayMap, value, [callback]);
+}
+function runtimeArrayFilter(value, callback) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayFilter, value, [callback]);
+}
+function runtimeArrayFlatMap(value, callback) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayFlatMap, value, [callback]);
+}
+function runtimeArraySlice(value) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arraySlice, value, []);
+}
+function runtimeArrayIncludes(value, item) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayIncludes, value, [item]);
+}
+function runtimeSetHas(value, item) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.setHas, value, [item]);
+}
+function runtimeSetAdd(value, item) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.setAdd, value, [item]);
+}
+function runtimeStringTrim(value) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.stringTrim, value, []);
+}
+function runtimeStringStartsWith(value, prefix) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.stringStartsWith, value, [prefix]);
+}
+function runtimeArrayConcat(left, right) {
+  const output = new Array(left.length + right.length);
+  for (let index = 0; index < left.length; index += 1) output[index] = left[index];
+  for (let index = 0; index < right.length; index += 1) output[left.length + index] = right[index];
+  return output;
+}
+function runtimeBuildSet(values) {
+  const result = new POLICY_RUNTIME_INTRINSICS.setConstructor();
+  if (values) {
+    for (let index = 0; index < values.length; index += 1) runtimeSetAdd(result, values[index]);
+  }
+  return result;
+}
+function runtimeUniqueStrings(values) {
+  const output = [];
+  const seen = new POLICY_RUNTIME_INTRINSICS.setConstructor();
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (typeof value === 'string' && !runtimeSetHas(seen, value)) {
+      runtimeSetAdd(seen, value);
+      output[output.length] = value;
+    }
+  }
+  return output;
+}
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
@@ -9,8 +80,8 @@ if (!model || model.modelSha256 !== MODEL_SHA256 || model.featureNames?.length !
   throw error;
 }
 const slug = value => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-const actorClassFeatures = model.featureNames.filter(name => name.startsWith('actorClass_'));
-const skillFeatures = model.featureNames.filter(name => name.startsWith('skill_'));
+const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
+const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
 ]);
@@ -18,10 +89,11 @@ const POSITIVE_ACTOR_FEATURE_MAXIMA = new Set(['maxHP', 'resourceMax', 'tokensMa
 
 function collectUnknownActorFeatureInputs(actor) {
   const unknownInputs = [];
-  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) {
+  if (!actor || typeof actor !== 'object' || runtimeArrayIsArray(actor)) {
     return [{ field: 'actor', state: 'missing_actor_profile' }];
   }
-  for (const field of REQUIRED_ACTOR_FEATURE_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < REQUIRED_ACTOR_FEATURE_FIELDS.length; fieldIndex += 1) {
+    const field = REQUIRED_ACTOR_FEATURE_FIELDS[fieldIndex];
     if (!Object.prototype.hasOwnProperty.call(actor, field)) {
       unknownInputs.push({ field, state: 'missing' });
       continue;
@@ -35,7 +107,7 @@ function collectUnknownActorFeatureInputs(actor) {
       unknownInputs.push({ field, state: 'malformed' });
       continue;
     }
-    if (POSITIVE_ACTOR_FEATURE_MAXIMA.has(field) && value <= 0) {
+    if (runtimeSetHas(POSITIVE_ACTOR_FEATURE_MAXIMA, field) && value <= 0) {
       unknownInputs.push({ field, state: 'nonpositive_maximum' });
     }
   }
@@ -44,9 +116,9 @@ function collectUnknownActorFeatureInputs(actor) {
       && actor.tokens > actor.tokensMax) {
     unknownInputs.push({ field: 'tokens', state: 'exceeds_maximum' });
   }
-  if (typeof actor.class !== 'string' || !actor.class.trim()) {
+  if (typeof actor.class !== 'string' || !runtimeStringTrim(actor.class)) {
     unknownInputs.push({ field: 'class', state: 'missing_or_malformed' });
-  } else if (!actorClassFeatures.includes('actorClass_' + slug(actor.class))) {
+  } else if (!runtimeArrayIncludes(actorClassFeatures, 'actorClass_' + slug(actor.class))) {
     unknownInputs.push({ field: 'class', state: 'not_in_model_vocabulary' });
   }
   return unknownInputs;
@@ -61,11 +133,11 @@ function throwActorFeatureKnownnessError(unknownInputs) {
 }
 
 function buildActionValueFeatures(observation, candidate) {
-  const units = Array.isArray(observation?.units) ? observation.units : [];
+  const units = runtimeArrayIsArray(observation?.units) ? observation.units : [];
   const actorRef = observation?.perspective?.actorRef;
-  const hasActorRef = typeof actorRef === 'string' && actorRef.trim().length > 0;
+  const hasActorRef = typeof actorRef === 'string' && runtimeStringTrim(actorRef).length > 0;
   const actorMatches = hasActorRef
-    ? units.filter(unit => unit && typeof unit.ref === 'string' && unit.ref === actorRef)
+    ? runtimeArrayFilter(units, unit => unit && typeof unit.ref === 'string' && unit.ref === actorRef)
     : [];
   const actor = actorMatches.length === 1 ? actorMatches[0] : null;
   const actorPublic = actor?.public;
@@ -76,13 +148,14 @@ function buildActionValueFeatures(observation, candidate) {
   // Living fractions are learned features, so unknown life state must not be
   // collapsed into "dead". Every observed unit needs an explicit boolean;
   // false is a known defeated state and true is a known living state.
-  for (const unit of units) {
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+    const unit = units[unitIndex];
+    if (!unit || typeof unit !== 'object' || runtimeArrayIsArray(unit)) {
       unknownInputs.push({ field: 'alive', state: 'malformed_unit' });
       continue;
     }
     const publicState = unit.public;
-    if (!publicState || typeof publicState !== 'object' || Array.isArray(publicState)) {
+    if (!publicState || typeof publicState !== 'object' || runtimeArrayIsArray(publicState)) {
       unknownInputs.push({ field: 'alive', state: 'missing' });
       continue;
     }
@@ -94,21 +167,21 @@ function buildActionValueFeatures(observation, candidate) {
       unknownInputs.push({ field: 'alive', state: 'malformed' });
     }
   }
-  const opponents = units.filter(unit => unit?.side === 'opponent' && unit.public?.alive === true);
-  const own = units.filter(unit => unit?.side === 'self' && unit.public?.alive === true);
+  const opponents = runtimeArrayFilter(units, unit => unit?.side === 'opponent' && unit.public?.alive === true);
+  const own = runtimeArrayFilter(units, unit => unit?.side === 'self' && unit.public?.alive === true);
   const skill = typeof candidate?.skill === 'string' ? candidate.skill : (candidate?.skill?.name || candidate?.skillName || '');
   const skillFeature = 'skill_' + slug(skill);
-  if (typeof skill !== 'string' || !skill.trim()) {
+  if (typeof skill !== 'string' || !runtimeStringTrim(skill)) {
     unknownInputs.push({ field: 'skill', state: 'missing_or_malformed' });
-  } else if (!skillFeatures.includes(skillFeature)) {
+  } else if (!runtimeArrayIncludes(skillFeatures, skillFeature)) {
     unknownInputs.push({ field: 'skill', state: 'not_in_model_vocabulary' });
   }
   throwActorFeatureKnownnessError(unknownInputs);
 
   const target = String(candidate?.target || '');
-  const targetCount = Array.isArray(candidate?.targets) && candidate.targets.length > 0
+  const targetCount = runtimeArrayIsArray(candidate?.targets) && candidate.targets.length > 0
     ? candidate.targets.length
-    : Number.isSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0
+    : POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0
       ? candidate.targetCount
       : typeof candidate?.target === 'string' && candidate.target.length > 0 ? 1 : 0;
   const features = {
@@ -121,20 +194,26 @@ function buildActionValueFeatures(observation, candidate) {
     actorShieldFraction: actorPublic.shield / actorPublic.maxHP,
     actorResourceFraction: actorPublic.resource / actorPublic.resourceMax,
     actorTokenFraction: actorPublic.tokens / actorPublic.tokensMax,
-    ownLivingFraction: own.length / Math.max(1, units.filter(unit => unit.side === 'self').length),
-    opponentLivingFraction: opponents.length / Math.max(1, units.filter(unit => unit.side === 'opponent').length),
+    ownLivingFraction: own.length / Math.max(1, runtimeArrayFilter(units, unit => unit.side === 'self').length),
+    opponentLivingFraction: opponents.length / Math.max(1, runtimeArrayFilter(units, unit => unit.side === 'opponent').length),
     targetIndex: Number((target.match(/:(\d+)$/) || [])[1] || 0),
     targetCount,
     is5v5: units.length === 10 ? 1 : 0
   };
-  for (const feature of actorClassFeatures) features[feature] = feature === 'actorClass_' + slug(actorPublic.class) ? 1 : 0;
-  for (const feature of skillFeatures) features[feature] = feature === skillFeature ? 1 : 0;
+  for (let index = 0; index < actorClassFeatures.length; index += 1) {
+    const feature = actorClassFeatures[index];
+    features[feature] = feature === 'actorClass_' + slug(actorPublic.class) ? 1 : 0;
+  }
+  for (let index = 0; index < skillFeatures.length; index += 1) {
+    const feature = skillFeatures[index];
+    features[feature] = feature === skillFeature ? 1 : 0;
+  }
   return features;
 }
 function assertActorFeatureKnownness(input) {
   const roster = input.state?.combatants;
   const actorId = input.actorId == null ? '' : String(input.actorId);
-  const matches = Array.isArray(roster) ? roster.filter(unit => unit && String(unit.id) === actorId) : [];
+  const matches = runtimeArrayIsArray(roster) ? runtimeArrayFilter(roster, unit => unit && String(unit.id) === actorId) : [];
   const actor = matches.length === 1 ? matches[0] : null;
   const unknownInputs = collectUnknownActorFeatureInputs(actor);
   if (matches.length !== 1) {
@@ -155,7 +234,7 @@ function ownDataValue(object, field) {
 }
 
 function unresolvedActionOutcomeBlockers(actions) {
-  return actions.flatMap(action => {
+  return runtimeArrayFlatMap(actions, action => {
     if (ownDataValue(action, 'outcomeStatus') !== 'unresolved') return [];
     const skill = ownDataValue(action, 'skill');
     const skillName = ownDataValue(skill, 'name');
@@ -164,8 +243,8 @@ function unresolvedActionOutcomeBlockers(actions) {
     return [{
       skillName: typeof skillName === 'string' ? skillName : 'unknown',
       reasonCode: typeof reasonCode === 'string' ? reasonCode : 'action_outcome_unresolved',
-      unresolvedInputs: Array.isArray(unresolvedInputs)
-        ? unresolvedInputs.filter(value => typeof value === 'string') : []
+      unresolvedInputs: runtimeArrayIsArray(unresolvedInputs)
+        ? runtimeArrayFilter(unresolvedInputs, value => typeof value === 'string') : []
     }];
   });
 }
@@ -173,7 +252,7 @@ function unresolvedActionOutcomeBlockers(actions) {
 function incompleteEngineStateDecision(input, error) {
   const mechanicStateFailure = error.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
     || error.code === 'STRATEGY_MECHANIC_STATE_INVALID';
-  const actions = Array.isArray(input.legalActions) ? input.legalActions : [];
+  const actions = runtimeArrayIsArray(input.legalActions) ? input.legalActions : [];
   const unresolvedOutcomes = unresolvedActionOutcomeBlockers(actions);
   const selectionStatus = unresolvedOutcomes.length > 0
     ? 'abstain_unresolved_action_outcomes'
@@ -181,10 +260,10 @@ function incompleteEngineStateDecision(input, error) {
   const decisionBasis = unresolvedOutcomes.length > 0
     ? 'unresolved_action_outcome'
     : mechanicStateFailure ? 'incomplete_mechanic_state_abstention' : 'incomplete_engine_input_abstention';
-  const fields = Array.isArray(error.missingFields) && error.missingFields.length
-    ? [...new Set(error.missingFields.filter(field => typeof field === 'string'))]
+  const fields = runtimeArrayIsArray(error.missingFields) && error.missingFields.length
+    ? runtimeUniqueStrings(runtimeArrayFilter(error.missingFields, field => typeof field === 'string'))
     : [typeof error.field === 'string' ? error.field : 'unknown'];
-  const mechanicBlockers = fields.map(field => ({
+  const mechanicBlockers = runtimeArrayMap(fields, field => ({
     field,
     code: error.code,
     reason: typeof error.reason === 'string' ? error.reason : 'input_unavailable'
@@ -192,15 +271,15 @@ function incompleteEngineStateDecision(input, error) {
   // Keep the pre-existing action-outcome blockers primary, but never discard
   // the independent missing/malformed mechanic-state blockers that prevented
   // the sibling candidate from being scored.
-  const blockers = [...unresolvedOutcomes, ...mechanicBlockers];
-  const unresolvedOutcomeKeys = new Set(unresolvedOutcomes.map(row =>
+  const blockers = runtimeArrayConcat(unresolvedOutcomes, mechanicBlockers);
+  const unresolvedOutcomeKeys = runtimeBuildSet(runtimeArrayMap(unresolvedOutcomes, row =>
     row.skillName + '::' + row.reasonCode));
-  const rankedActions = actions.map((action, index) => {
+  const rankedActions = runtimeArrayMap(actions, (action, index) => {
     const skill = ownDataValue(action, 'skill');
     const skillName = ownDataValue(skill, 'name');
     const outcomeReasonCode = ownDataValue(action, 'outcomeReasonCode');
     const isUnresolvedOutcome = ownDataValue(action, 'outcomeStatus') === 'unresolved'
-      && unresolvedOutcomeKeys.has(
+      && runtimeSetHas(unresolvedOutcomeKeys, 
         (typeof skillName === 'string' ? skillName : 'unknown') + '::'
         + (typeof outcomeReasonCode === 'string' ? outcomeReasonCode : 'action_outcome_unresolved'));
     const rowBasis = isUnresolvedOutcome ? 'unresolved_action_outcome'
@@ -217,9 +296,9 @@ function incompleteEngineStateDecision(input, error) {
         utilityDelta: null,
         reasonCode: rowCode,
         unresolvedInputs: isUnresolvedOutcome
-          ? (Array.isArray(ownDataValue(action, 'outcomeUnresolvedInputs'))
-            ? ownDataValue(action, 'outcomeUnresolvedInputs').slice() : [])
-          : mechanicBlockers.map(item => ({ ...item }))
+          ? (runtimeArrayIsArray(ownDataValue(action, 'outcomeUnresolvedInputs'))
+            ? runtimeArraySlice(ownDataValue(action, 'outcomeUnresolvedInputs')) : [])
+          : runtimeArrayMap(mechanicBlockers, item => ({ ...item }))
       },
       luck: {
         inputs: null,
@@ -234,8 +313,8 @@ function incompleteEngineStateDecision(input, error) {
       inputValidation: {
         status: isUnresolvedOutcome ? 'unresolved_action_outcome' : 'rejected',
         code: rowCode,
-        fields: isUnresolvedOutcome ? [] : fields.slice(),
-        reasons: isUnresolvedOutcome ? [] : mechanicBlockers.map(item => ({ ...item }))
+        fields: isUnresolvedOutcome ? [] : runtimeArraySlice(fields),
+        reasons: isUnresolvedOutcome ? [] : runtimeArrayMap(mechanicBlockers, item => ({ ...item }))
       },
       search: null,
       learnedActionValue: null,
@@ -300,10 +379,10 @@ function chooseStrategicMove(input = {}) {
 // unchanged and expose the deterministic Engine utility as a separate,
 // explicitly heuristic hypothesis scorer.
 function chooseMechanicsMove(input = {}) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!input || typeof input !== 'object' || runtimeArrayIsArray(input)) {
     throw new TypeError('mechanics hypothesis move input must be an object');
   }
-  if (!Array.isArray(input.legalActions) || input.legalActions.length === 0) {
+  if (!runtimeArrayIsArray(input.legalActions) || input.legalActions.length === 0) {
     throw new TypeError('mechanics hypothesis chooser requires the caller-verified legal candidate array');
   }
   let result;
@@ -317,16 +396,16 @@ function chooseMechanicsMove(input = {}) {
     if (!isIncompleteEngineStateError(error)) throw error;
     result = incompleteEngineStateDecision(input, error);
   }
-  if (!Array.isArray(result.rankedActions) || result.rankedActions.length !== input.legalActions.length) {
+  if (!runtimeArrayIsArray(result.rankedActions) || result.rankedActions.length !== input.legalActions.length) {
     throw new TypeError('mechanics hypothesis chooser must score the complete caller-verified candidate array');
   }
-  const seen = new Set();
-  const rankedActions = result.rankedActions.map(row => {
+  const seen = new POLICY_RUNTIME_INTRINSICS.setConstructor();
+  const rankedActions = runtimeArrayMap(result.rankedActions, row => {
     const index = row?._sourceCandidateIndex;
-    if (!Number.isSafeInteger(index) || index < 0 || index >= input.legalActions.length || seen.has(index)) {
+    if (!POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(index) || index < 0 || index >= input.legalActions.length || runtimeSetHas(seen, index)) {
       throw new TypeError('mechanics hypothesis chooser returned an invalid source candidate index');
     }
-    seen.add(index);
+    runtimeSetAdd(seen, index);
     // The policy evaluates its normalized copy, but hypothesis aggregation
     // must see the exact object from the independent current-viewer provider.
     return { ...row, action: input.legalActions[index] };
@@ -343,7 +422,7 @@ function chooseMechanicsMove(input = {}) {
   };
 }
 function withPolicySelector(options = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || runtimeArrayIsArray(options)) {
     throw new TypeError('runtime factory options must be an object');
   }
   const configured = { ...options };
@@ -352,7 +431,7 @@ function withPolicySelector(options = {}) {
     throw new TypeError('hypothesisChooseMove must be a function when supplied');
   }
   if (Object.hasOwn(configured, 'hypothesisScoreBasis')
-      && (typeof configured.hypothesisScoreBasis !== 'string' || !configured.hypothesisScoreBasis.trim())) {
+      && (typeof configured.hypothesisScoreBasis !== 'string' || !runtimeStringTrim(configured.hypothesisScoreBasis))) {
     throw new TypeError('hypothesisScoreBasis must be a nonempty string when supplied');
   }
   if (typeof configured.chooseMove !== 'function') configured.chooseMove = chooseStrategicMove;
@@ -366,7 +445,7 @@ function withPolicySelector(options = {}) {
 }
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
-    featureCount: model.featureNames.length, featureNames: [...model.featureNames], status: 'frozen_synthetic_research_policy',
+    featureCount: model.featureNames.length, featureNames: runtimeArraySlice(model.featureNames), status: 'frozen_synthetic_research_policy',
     sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
 }
 module.exports = Object.freeze({
