@@ -494,6 +494,7 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'src/strategy/strategic_policy.js',
   'src/strategy/opponent_runtime_state_belief.js',
   'src/strategy/opponent_policy_ensemble.js',
+  'src/strategy/strategic_mechanics_r824_continuation_consumer.js',
   'tests/frostfire-profile-current-loadout-gate-r549.cjs',
   'tests/game-client-state-roster-own-data-contract.cjs',
   'tests/live-hypothesis-decision-contract.cjs',
