@@ -52,6 +52,13 @@ function effectsSetHas(value, item) {
 function effectsSetAdd(value, item) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_SET_ADD, value, [item]);
 }
+function effectsSetFromArray(values) {
+  const result = new EFFECTS_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) {
+    effectsSetAdd(result, values[index]);
+  }
+  return result;
+}
 const EFFECTS_NATIVE_SNAPSHOT_MAX_DEPTH = 16;
 const EFFECTS_NATIVE_SNAPSHOT_MAX_NODES = 2048;
 const EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS = 128;
@@ -163,7 +170,7 @@ function resolveCombatClass(unit) {
 
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
-const TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const TAUNT_SOURCES = effectsSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
 function assertEngineOwnedAegisParticipant(participant, label) {
   const reject = () => {
@@ -1081,7 +1088,7 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     } catch (_reflectionError) {
       reject(code, label + ' prototype chain could not be inspected');
     }
-    const visited = new Set([options]);
+    const visited = effectsSetFromArray([options]);
     const maxPrototypeDepth = 64;
     let prototypeDepth = 0;
     while (prototype !== null) {
@@ -3189,7 +3196,7 @@ function addFrostfire(target, totalDamage, turns = 2) {
     // authoritative even when imported legacy state contains duplicate active
     // records. Preserve inactive historical bookkeeping in its original order.
     const firstActiveIndex = activeIndexes[0];
-    const activeSet = new Set(activeIndexes);
+    const activeSet = effectsSetFromArray(activeIndexes);
     const next = [];
     for (let index = 0; index < effectRecords.length; index += 1) {
       if (index === firstActiveIndex) next.push(effect);
@@ -3313,7 +3320,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       const removed = active.map(effect => ({
         remainingDamage: effect.remainingDamage, turnsRemaining: effect.turnsRemaining
       }));
-      const activeSet = new Set(active);
+      const activeSet = effectsSetFromArray(active);
       recipient.frostfireEffects = recipient.frostfireEffects.filter(effect => !activeSet.has(effect));
       return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
         recipientId, effectName, removed, stateAfter: recipient.frostfireEffects.length };
@@ -3863,7 +3870,7 @@ const WITCH_HUNT_DAMAGE_PRECONDITION_FIELDS = Object.freeze([
   'miracleThreadUsed',
   'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
 ]);
-const WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS = new Set([
+const WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS = effectsSetFromArray([
   'advanced_class_name', 'advancedClassName', 'class', 'role', 'slotVacant'
 ]);
 
@@ -4397,7 +4404,7 @@ function kaelanHealRetaliation(target, options = {}) {
       } catch (_reflectionError) {
         return { valid: false };
       }
-      const seen = new Set([options]);
+      const seen = effectsSetFromArray([options]);
       const maxPrototypeDepth = 64;
       let depth = 0;
       let inherited = false;
@@ -5331,7 +5338,7 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   const snapshots = recipientStates.map(state => state.sourceSnapshot);
   const recipientIds = snapshots.map(snapshot => normalizeShieldGrantIdentity(snapshot.id, 'id'));
   const applierId = normalizeShieldGrantIdentity(applierSnapshot.id, 'applierId');
-  if (recipientIds.some(id => !id || id === 'undefined') || new Set(recipientIds).size !== recipients.length) {
+  if (recipientIds.some(id => !id || id === 'undefined') || effectsSetFromArray(recipientIds).size !== recipients.length) {
     const error = new Error('Divine Barrier recipient set must contain unique, identified combatants');
     error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
   }
@@ -8016,7 +8023,7 @@ function hasInheritedCriticalCurseOption(options, key) {
   // code. Walk the prototype chain through descriptors only, with a hard
   // bound and cycle detection so hostile getPrototypeOf traps cannot loop.
   const maxPrototypeDepth = 32;
-  const seenPrototypes = new Set([options]);
+  const seenPrototypes = effectsSetFromArray([options]);
   let prototype;
   try {
     prototype = Object.getPrototypeOf(options);
@@ -8106,7 +8113,7 @@ function applyVarkhorynCurse(target, options = {}) {
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
   if (curse != null && typeof curse !== 'string') throw new TypeError('Varkhoryn curse outcome must be a string or nullish');
   if (source != null && typeof source !== 'string') throw new TypeError('Varkhoryn curse source must be a string or nullish');
-  const known = new Set(['attack_down', 'defense_down', 'final_damage_down',
+  const known = effectsSetFromArray(['attack_down', 'defense_down', 'final_damage_down',
     'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn']);
   if (!known.has(curse)) return { applied: false, status: 'unknown_curse_outcome', curse: curse || null };
   switch (curse) {
