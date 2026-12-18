@@ -1047,7 +1047,8 @@ const aegisObservedLogIds = [];
       }
     }
   }
- The maintained
+
+  // R246 status observations describe an application or refresh. The maintained
   // Engine preserves the larger existing clock for both Poison and Bleed, so
   // event duration is not a bound on current remaining state. Keep such rows
   // visible as unmodeled mechanics instead of inventing a finite clock range.
