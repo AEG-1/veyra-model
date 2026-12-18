@@ -3001,6 +3001,28 @@ const r389ProviderIdentity = {
     }
   })
 };
+
+// The R389 synthetic continuations can cross the existing Chaos threshold
+// after an attack, even when the root begins below nine marks. Supply the same
+// explicit fixture-only owner-start inputs used by the established R824
+// lifecycle contract. These are simulator parameters, not observed combat
+// evidence or a claim about live Chaos chronology.
+const r389ChaosEruptionInputsProvider = () => ({
+  slashBase: 1,
+  turnBonus: 1,
+  evasionRolls: {},
+  evidenceRef: 'fixture://r824/r389-chaos-ergonomic-branch-eruption',
+  evidenceSha256: DIGEST('r389-chaos-eruption')
+});
+const r389ChaosRecoveryHealMultiplierProvider = () => ({
+  complete: true,
+  stage: 'pre_poison',
+  multiplier: 1,
+  evidenceRef: 'fixture://r824/r389-chaos-owner-start-recovery',
+  evidenceSha256: DIGEST('r389-chaos-recovery')
+});
+const r389ChaosOwnerStartProviderId = 'r824-r389-test-only-chaos-owner-start';
+const r389ChaosOwnerStartProviderConfigHash = DIGEST('r389-chaos-owner-start-config');
 const r389RootPreflight = runner.runCounterfactualActionComparison({
   scenarios: [r389Worlds[0].scenario],
   legalActionsProvider: r389ResponseLegalActionsProvider,
@@ -3017,7 +3039,11 @@ const r389RootPreflight = runner.runCounterfactualActionComparison({
   nodeBudget: 1,
   maxPlies: 32,
   maxCandidates: 3,
-  maxTotalBranches: 3
+  maxTotalBranches: 3,
+  chaosEruptionInputsProvider: r389ChaosEruptionInputsProvider,
+  chaosRecoveryHealMultiplierProvider: r389ChaosRecoveryHealMultiplierProvider,
+  chaosOwnerStartProviderId: r389ChaosOwnerStartProviderId,
+  chaosOwnerStartProviderConfigHash: r389ChaosOwnerStartProviderConfigHash
 });
 assert.equal(r389RootPreflight.decisions.length, 1);
 const r389PreparedRootCandidates = r389RootPreflight.decisions[0].rootLegalActions;
@@ -3233,7 +3259,11 @@ try {
     horizonPlies: 32,
     maxCandidates: 32,
     maxCells: 4,
-    maxTotalBranches: 256
+    maxTotalBranches: 256,
+    chaosEruptionInputsProvider: r389ChaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider: r389ChaosRecoveryHealMultiplierProvider,
+    chaosOwnerStartProviderId: r389ChaosOwnerStartProviderId,
+    chaosOwnerStartProviderConfigHash: r389ChaosOwnerStartProviderConfigHash
   });
 } finally {
   runner.runCounterfactualActionComparison = r389OriginalComparison;
