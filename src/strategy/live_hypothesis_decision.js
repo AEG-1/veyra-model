@@ -252,6 +252,22 @@ function failLiveProviderIntrinsicMutation(label) {
   throw error;
 }
 
+function liveProviderOwnErrorCode(error) {
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) {
+    return undefined;
+  }
+  try {
+    const descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(error, 'code');
+    if (!descriptor
+        || !LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_EMPTY_SET_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      return undefined;
+    }
+    return descriptor.value;
+  } catch (_reflectionError) {
+    return undefined;
+  }
+}
+
 function captureLiveProviderIntegrityBaseline() {
   const snapshots = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_INTRINSIC_TARGETS.length);
   for (let index = 0; index < LIVE_PROVIDER_INTRINSIC_TARGETS.length; index += 1) {
@@ -2601,8 +2617,8 @@ function scoreLiveCandidatesAcrossHypotheses({
         // security-boundary violation, not an ordinary untrusted snapshot
         // shape error. Preserve the explicit fail-closed code for callers and
         // regression contracts; normalize all other snapshot failures.
-        if (cause && cause.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
-          throw cause;
+        if (liveProviderOwnErrorCode(cause) === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
+          failLiveProviderIntrinsicMutation('candidate provider result snapshot');
         }
         const error = new LIVE_PROVIDER_TYPE_ERROR(
           'live hypothesis candidate provider result snapshot failed');
