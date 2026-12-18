@@ -1865,7 +1865,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   // The Engine must revalidate the exact token-readiness receipt that admitted
   // this same-response candidate. A stale/edited receipt cannot authorize a
   // debit against a different actor balance or skill cost.
-  const beforeRejectedReadiness = structuredClone(bridge.roster);
+  const beforeRejectedReadiness = JSON.stringify(bridge.roster);
   const staleReadinessCandidate = structuredClone(candidate);
   staleReadinessCandidate.legalityEvidence.tokenCost.readiness.currentTokens -= 1;
   assert.throws(() => NativeTransition.createNativeActionTransition()(
@@ -1875,7 +1875,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
     && error.field === 'readiness.currentTokens',
   'Native execution must reject a candidate whose decision-time token balance no longer matches the execution actor');
-  assert.deepEqual(bridge.roster, beforeRejectedReadiness,
+  assert.equal(JSON.stringify(bridge.roster), beforeRejectedReadiness,
     'rejected decision-time token readiness must leave the caller-owned roster unchanged');
 
   for (const partialBindingCase of ['missingDecisionBinding', 'missingCurrentViewerIdentity']) {
@@ -1885,7 +1885,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     } else {
       delete partialCandidate.legalityEvidence.currentViewerSkillDescriptor.identity;
     }
-    const partialBefore = structuredClone(bridge.roster);
+    const partialBefore = JSON.stringify(bridge.roster);
     assert.throws(() => NativeTransition.createNativeActionTransition()(
       bridge.roster,
       partialCandidate,
@@ -1894,7 +1894,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       && error.field === 'decisionSourceBinding'
       && error.reason === 'partial_current_viewer_binding',
     'Native execution must reject a partial R244 decision/descriptor identity pair: ' + partialBindingCase);
-    assert.deepEqual(bridge.roster, partialBefore,
+    assert.equal(JSON.stringify(bridge.roster), partialBefore,
       'a partial R244 binding must be rejected before token or recipient state mutates');
   }
 
