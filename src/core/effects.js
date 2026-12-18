@@ -4525,7 +4525,7 @@ function tickFrostfireWhenDue(unit) {
   }
 }
 
-const DOT_OWNER_START_ROOT_FIELDS = [
+var DOT_OWNER_START_ROOT_FIELDS = [
   'hp', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
   'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
   'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
@@ -4533,7 +4533,7 @@ const DOT_OWNER_START_ROOT_FIELDS = [
   'miracleThreadUsed', 'miracleThreadHealCut', 'frostfireEffects',
   'dotOwnerStartTicksApplied', 'burnActionPending'
 ];
-const DOT_OWNER_START_LAYER_FIELDS = [
+var DOT_OWNER_START_LAYER_FIELDS = [
   'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
   'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
   'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
