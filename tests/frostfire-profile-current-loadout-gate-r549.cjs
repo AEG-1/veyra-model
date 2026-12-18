@@ -11,7 +11,8 @@ global.__require = modulePath => require(path.join(__dirname, '..', modulePath))
 const {
   observedFrostfireRate,
   requireCurrentLoadoutConfirmation,
-  runtimeFrostfireRate
+  runtimeFrostfireRate,
+  historicalFrostfireRateCandidates
 } = require('../src/core/frostfire_profiles.js');
 
 const historical = observedFrostfireRate('12484');
@@ -45,6 +46,14 @@ const currentConfirmed = requireCurrentLoadoutConfirmation({
 assert.equal(currentConfirmed.status, 'resolved');
 assert.equal(currentConfirmed.rate, 0.08);
 assert.equal(currentConfirmed.currentLoadoutConfirmed, true);
+
+// The simulator can use distinct historical per-unit rates as unweighted
+// sensitivity alternatives, without turning them into current-loadout truth.
+const historicalCandidates = historicalFrostfireRateCandidates();
+assert.deepEqual(historicalCandidates.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
+assert.equal(historicalCandidates.resolvedUnitCount, 361);
+assert.equal(historicalCandidates.historical, true);
+assert.equal(historicalCandidates.currentLoadoutConfirmed, false);
 
 // Unknown identities remain unobserved rather than inheriting another unit's rate.
 assert.equal(runtimeFrostfireRate('not-in-pinned-profile').status, 'not_observed');

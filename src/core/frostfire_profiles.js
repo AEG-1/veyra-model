@@ -45,9 +45,41 @@ function runtimeFrostfireRate(unitId) {
   return requireCurrentLoadoutConfirmation(observedFrostfireRate(unitId));
 }
 
+// Research-only sensitivity candidates. These are distinct unique historical
+// per-unit observations from the pinned corpus, not a current actor/loadout
+// identity, a probability distribution, or permission for runtime Engine use.
+function historicalFrostfireRateCandidates() {
+  const units = FROSTFIRE_PROFILES.units || {};
+  const unitIds = Object.keys(units);
+  const rates = [];
+  let resolvedUnitCount = 0;
+  for (let index = 0; index < unitIds.length; index += 1) {
+    const profile = units[unitIds[index]];
+    if (!profile || profile.status !== 'resolved_unique_observed_rate'
+        || typeof profile.rate !== 'number' || !Number.isFinite(profile.rate)
+        || profile.rate <= 0) continue;
+    resolvedUnitCount += 1;
+    let seen = false;
+    for (let rateIndex = 0; rateIndex < rates.length; rateIndex += 1) {
+      if (rates[rateIndex] === profile.rate) { seen = true; break; }
+    }
+    if (!seen) rates[rates.length] = profile.rate;
+  }
+  rates.sort((left, right) => left - right);
+  return Object.freeze({
+    schema: 'veyra.frostfire.historical_rate_candidates.v1',
+    rates: Object.freeze(rates),
+    resolvedUnitCount,
+    unitCount: unitIds.length,
+    historical: true,
+    currentLoadoutConfirmed: false
+  });
+}
+
 module.exports = {
   observedFrostfireRate,
   requireCurrentLoadoutConfirmation,
-  runtimeFrostfireRate
+  runtimeFrostfireRate,
+  historicalFrostfireRateCandidates
 };
 

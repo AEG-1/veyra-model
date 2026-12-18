@@ -52,7 +52,7 @@ const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'reviveShieldAmount', 'reviveShieldTurns',
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
-  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource', 'frostfireEffects'
 ]);
 // Only direct same-response roster fields are eligible to seed the Native
 // combat profile. These are current effective channels, not exchange-log
@@ -1772,6 +1772,7 @@ function buildGameClientNativeEngineInput({
       // source-state proof from the value copied into the Native roster.
       const reviveShieldAmountSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldAmount');
       const reviveShieldTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldTurns');
+      const frostfireEffectsSource = readNormalizedR244StatusFieldSnapshot(unit, 'frostfireEffects');
       const mechanicStateFields = [
         'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
       ];
@@ -1816,6 +1817,7 @@ function buildGameClientNativeEngineInput({
       sourceFieldStates.bleedTurns = bleedTurnsSource.state;
       sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
       sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
+      sourceFieldStates.frostfireEffects = frostfireEffectsSource.state;
       for (let stateIndex = 0; stateIndex < mechanicStateFields.length; stateIndex += 1) {
         const field = mechanicStateFields[stateIndex];
         sourceFieldStates[field] = mechanicStateSources[field].state;

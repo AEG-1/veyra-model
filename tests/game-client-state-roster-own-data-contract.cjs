@@ -1191,6 +1191,39 @@ for (const [label, configure, path] of [
   assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
 }
 
+// R244 captures explicit absence/accessor state for the Engine Frostfire
+// ledger field without inventing an empty active ledger from a UI effect label.
+{
+  const payload = battlePayload();
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.frostfireEffects, 'absent');
+  assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
+}
+
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(enemyRow, 'frostfireEffects', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('Frostfire ledger accessor must not execute');
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.frostfireEffects, 'accessor');
+  assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
+  assert.equal(getterCalls, 0);
+}
+
 {
   const payload = battlePayload();
   const enemyRow = payload.teams.enemy.players_by_num['1'];

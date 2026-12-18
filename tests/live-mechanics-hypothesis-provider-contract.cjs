@@ -17,7 +17,8 @@ const roster = [
     sourceFieldStates: {
       poisonTurns: 'absent', poisoned: 'absent',
       bleedStacks: 'absent', bleedTurns: 'absent',
-      burnTurns: 'absent', burnDamagePenaltyActive: 'absent', burnActionPending: 'absent'
+      burnTurns: 'absent', burnDamagePenaltyActive: 'absent', burnActionPending: 'absent',
+      frostfireEffects: 'absent'
     },
     effects: [], effectsFieldPresent: false, effectsFieldState: 'missing'
   },
@@ -4174,6 +4175,120 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     'Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [43, 44],
     ['live-response:7001:log:43', 'live-response:7001:log:44']
   ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
+}
+
+// A fully joined current-response Frostfire event can seed unweighted
+// historical-rate sensitivities when the source damage denominator and
+// explicit target-ledger absence are known. No current-loadout rate is inferred.
+{
+  const frostfireObservation = {
+    ...poisonObservation,
+    logId: 47,
+    effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 47 },
+    logRows: [{ logId: 47, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [frostfireObservation]
+  };
+  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 6,
+    'one expired world plus five distinct historical per-unit rates are emitted');
+  assert.equal(result.coverage.mechanicCoverageComplete, false,
+    'historical-rate sensitivities do not close current-loadout or remaining-clock evidence');
+  assert.equal(result.hiddenStateSet.probabilitiesAssigned, false);
+  const totals = [];
+  let expiredCount = 0;
+  for (const scenario of result.scenarios) {
+    const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    if (!Object.prototype.hasOwnProperty.call(recipient, 'frostfireEffects')) {
+      expiredCount += 1;
+      continue;
+    }
+    assert.equal(recipient.frostfireEffects.length, 1);
+    assert.equal(recipient.frostfireEffects[0].turns, 2);
+    assert.equal(recipient.frostfireEffects[0].turnsRemaining, 2);
+    totals.push(recipient.frostfireEffects[0].totalDamage);
+  }
+  assert.equal(expiredCount, 1);
+  assert.deepEqual(totals.sort((a, b) => a - b), [60, 80, 100, 120, 150]);
+  assert.ok(result.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.disposition === 'application_total_damage_and_current_loadout_unresolved'));
+}
+
+{
+  const frostfireObservation = {
+    ...poisonObservation,
+    logId: 47,
+    effect: 'Frostfire',
+    formula: {
+      target_damage_dealt: 1000,
+      aegis_redirected_protector_post_shield_hp_damage: 250
+    }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 47 },
+    logRows: [{ logId: 47, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [frostfireObservation]
+  };
+  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
+  const totals = result.scenarios.map(scenario => {
+    const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return recipient.frostfireEffects?.[0]?.totalDamage;
+  }).filter(Number.isSafeInteger).sort((a, b) => a - b);
+  assert.deepEqual(totals, [45, 60, 75, 90, 112],
+    'Aegis Frostfire uses the captured recipient-side post-redirect damage denominator');
+}
+
+{
+  const first = {
+    ...poisonObservation, logId: 47, effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const second = {
+    ...first, logId: 48, formula: { target_damage_dealt: 1200 }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 48 },
+    logRows: [47, 48].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true })),
+    supportObservations: [],
+    effectObservations: [first, second]
+  };
+  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    'repeated Frostfire events suppress a single-row remaining-ledger sensitivity');
+  assert.equal(result.coverage.generatedScenarioCount, 1);
+}
+
+{
+  const frostfireObservation = {
+    ...poisonObservation,
+    logId: 47,
+    effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 47 },
+    logRows: [{ logId: 47, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [frostfireObservation]
+  };
+  const sourceStateRoster = structuredClone(roster);
+  sourceStateRoster.find(unit => unit.id === 'warrior-2').sourceFieldStates.frostfireEffects = 'nonempty_array';
+  const result = buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: sourceStateRoster, eventEvidence: frostfireEvidence
+  });
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    'a source-present or ambiguous Frostfire ledger is never overwritten');
 }
 
 // Frostfire application events are part of the live evidence denominator, but

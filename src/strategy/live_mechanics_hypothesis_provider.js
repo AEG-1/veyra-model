@@ -1,6 +1,7 @@
 'use strict';
 
 const Effects = __require('src/core/effects.js');
+const FrostfireProfiles = __require('src/core/frostfire_profiles.js');
 
 // Capture page-realm reflection primitives before any source-owned descriptor
 // or Proxy trap is inspected in the Taunt hypothesis path.
@@ -484,9 +485,11 @@ function buildLiveMechanicsHypothesisSet({
     liveMechanicsMapSet(unitsById, LIVE_MECHANICS_STRING(unit?.id ?? ''), unit);
   }
   const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
+  const historicalFrostfireRates = FrostfireProfiles.historicalFrostfireRateCandidates().rates;
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = [];
   const statusSensitivityByMechanicRecipient = new Map();
+  const frostfireSensitivityByRecipient = new Map();
   const tauntCandidateEvents = [];
   const incompleteStatusRecipients = new LIVE_MECHANICS_SET();
   let hasUnscopedIncompleteStatusObservation = false;
@@ -871,7 +874,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
-        || row.effect === 'Judgment Seal' || row.effect === 'Taunt'
+        || row.effect === 'Judgment Seal' || row.effect === 'Taunt' || row.effect === 'Frostfire'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -985,8 +988,62 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       if (!sourceActor || !recipient
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
+
+      let sensitivity = liveMechanicsMapGet(frostfireSensitivityByRecipient, recipientId);
+      if (!sensitivity) {
+        sensitivity = { recipientId, events: [], patchEligible: true };
+        liveMechanicsMapSet(frostfireSensitivityByRecipient, recipientId, sensitivity);
+      }
+      liveMechanicsArrayAppend(sensitivity.events, {
+        sourceActorId,
+        logId: row.logId,
+        evidenceRef: liveRef(matchId, row.logId)
+      });
+
+      const frostfireSourceState = readProjectedSourceFieldState(recipient, 'frostfireEffects');
+      const frostfireState = inspectProjectedOwnField(recipient, 'frostfireEffects');
+      const durationIsSupported = durationSource?.status === 'single_field'
+        && ['duration_full_turns', 'duration_turns'].includes(durationSource.field)
+        && durationSource.fieldState === 'number_positive'
+        && row.durationFullTurns === 2;
+      const formulaField = readOwnDataValue(row, 'formula');
+      let formulaIsPlain = false;
+      if (formulaField.valid && formulaField.value
+          && typeof formulaField.value === 'object' && !Array.isArray(formulaField.value)) {
+        try {
+          formulaIsPlain = Object.getPrototypeOf(formulaField.value) === LIVE_MECHANICS_OBJECT_PROTOTYPE;
+        } catch (_) {
+          formulaIsPlain = false;
+        }
+      }
+      const formula = formulaIsPlain ? formulaField.value : null;
+      const targetDamage = formula ? readOwnDataValue(formula, 'target_damage_dealt') : { valid: false };
+      const aegisRedirect = formula
+        ? readOwnDataValue(formula, 'aegis_redirected_protector_post_shield_hp_damage')
+        : { valid: false, present: false };
+      let damageBasisAmount = null;
+      if (formula && targetDamage.valid && targetDamage.present
+          && Number.isSafeInteger(targetDamage.value) && targetDamage.value > 0
+          && (!aegisRedirect.present
+            || (aegisRedirect.valid && Number.isSafeInteger(aegisRedirect.value)
+              && aegisRedirect.value >= 0 && aegisRedirect.value <= targetDamage.value))) {
+        damageBasisAmount = targetDamage.value - (aegisRedirect.present ? aegisRedirect.value : 0);
+      }
+
+      // Only an explicitly absent target ledger may be materialized. The
+      // historical source corpus supplies rates, not current actor loadout or
+      // the number of recipient owner-turn ticks since application.
+      if (frostfireSourceState !== 'absent' || !frostfireState.valid || frostfireState.present
+          || !durationIsSupported || !Number.isSafeInteger(damageBasisAmount)
+          || damageBasisAmount < 1 || historicalFrostfireRates.length === 0) {
+        sensitivity.patchEligible = false;
+      } else {
+        sensitivity.events[sensitivity.events.length - 1].damageBasisAmount = damageBasisAmount;
+        sensitivity.events[sensitivity.events.length - 1].durationFullTurns = 2;
+      }
+
       recordUnmodeledMechanic('Frostfire', recipientId, row.logId,
-        'A same-response Frostfire application/refresh event binds its source actor, recipient, match and log cursor. Its application-time duration is not a current remaining clock. The event does not establish the per-event total damage or a current-loadout-confirmed rate; historical per-unit rates remain research evidence only. The Engine requires an explicit positive safe-integer total damage before it can build the target-scoped Frostfire ledger, so no Frostfire state patch or candidate is emitted.',
+        'A same-response Frostfire application/refresh binds the source actor, recipient, match and log cursor. The historical corpus contributes unweighted 6%–15% per-unit rate sensitivities over the captured damage denominator; it does not establish this actor current loadout, exact rate, remaining owner-turn clock, or whether an Aegis redirect applied.',
         sourceActorId, 'application_total_damage_and_current_loadout_unresolved');
       continue;
     }
@@ -1240,6 +1297,60 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         options
       });
     }
+  // The source event is real, but historical per-unit rates are not a
+  // current actor/loadout fact. Preserve an expired baseline and one active
+  // simulator alternative per distinct rate observed in the pinned corpus.
+  const frostfireHypothesisGroups = [];
+  for (const sensitivity of frostfireSensitivityByRecipient.values()) {
+    if (!sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
+    const event = sensitivity.events[0];
+    const evidenceRefs = [event.evidenceRef, 'data/unit_frostfire_profiles.json',
+      'src/core/effects.js#addFrostfire'];
+    const options = [{
+      id: 'expired-before-decision-cursor',
+      assumption: 'Simulator alternative: the same-response Frostfire application has expired before this decision cursor; no current remaining ledger is assumed.',
+      evidenceClass: 'simulator_assumption',
+      confidenceBand: 'unrated',
+      evidenceRefs,
+      patches: []
+    }];
+    for (let rateIndex = 0; rateIndex < historicalFrostfireRates.length; rateIndex += 1) {
+      const rate = historicalFrostfireRates[rateIndex];
+      const totalDamage = Math.floor(event.damageBasisAmount * rate);
+      if (!Number.isSafeInteger(totalDamage) || totalDamage < 1) continue;
+      const rateLabel = String(Math.round(rate * 10000));
+      liveMechanicsArrayAppend(options, {
+        id: 'active-historical-rate-' + rateLabel,
+        assumption: 'Simulator alternative: one two-owner-turn Frostfire ledger remains active at historical corpus rate '
+          + String(rate) + ' over the captured ' + String(event.damageBasisAmount)
+          + ' HP-damage denominator. The rate is not this actor current-loadout fact and no probability is assigned.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs,
+        patches: [{
+          unitId: sensitivity.recipientId,
+          path: ['frostfireEffects'],
+          op: 'set',
+          value: [{
+            remainingDamage: totalDamage,
+            totalDamage,
+            turns: 2,
+            turnsRemaining: 2
+          }]
+        }]
+      });
+    }
+    if (options.length > 1) {
+      liveMechanicsArrayAppend(frostfireHypothesisGroups, {
+        id: 'frostfire-recipient-' + sensitivity.recipientId + '-log-' + event.logId,
+        rationale: 'One joined event binds source actor ' + event.sourceActorId
+          + ', recipient ' + sensitivity.recipientId + ', response cursor and positive damage denominator. Distinct historical per-unit rates are sensitivity bounds only; no actor/loadout identity or owner-turn chronology is inferred.',
+        evidenceRefs,
+        options
+      });
+    }
+  }
+
   // A Taunt event is useful for conditional target reasoning even though
   // it does not prove application. The Engine's known rule is caster-owned:
   // compare the explicit inactive tuple with the one-owner-action active
@@ -1787,7 +1898,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
 
   const hypothesisGroupArrays = [
     aegisHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
-    judgmentSealHypothesisGroups, tauntHypothesisGroups
+    frostfireHypothesisGroups, judgmentSealHypothesisGroups, tauntHypothesisGroups
   ];
   const hypothesisGroups = [];
   for (let groupArrayIndex = 0; groupArrayIndex < hypothesisGroupArrays.length; groupArrayIndex += 1) {
