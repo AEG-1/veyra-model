@@ -289,19 +289,24 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  const beforeProxyTargetDescriptors=Object.getOwnPropertyDescriptors(originalRow);
  const hpBefore=target.hp;
  const shieldBefore=target.shield;
- assert.throws(()=>api.effects.addRain(owner,target,25),error=>
-  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
-    && error.reason==='queue_row_untrusted');
+ const result=api.effects.addRain(owner,target,25);
+ assert.equal(result.refreshed,true,
+  'a caller-owned Proxy row is refreshed through a staged replacement');
  assert.equal(definePropertyCalls,0,
-  'untrusted Proxy rows are rejected by identity before any defineProperty trap can run');
- assert.strictEqual(owner.blackSkyRainQueue,originalQueue,
-  'a rejected Proxy-row refresh must leave the exact queue array installed');
- assert.strictEqual(owner.blackSkyRainQueue[0],proxyRow);
+  'an untrusted Proxy row is never passed to defineProperty');
+ assert.notStrictEqual(owner.blackSkyRainQueue,originalQueue,
+  'a caller-owned Proxy row is replaced only in the staged queue');
+ assert.strictEqual(originalQueue[0],proxyRow,
+  'the prior queue array and Proxy row remain unchanged');
+ assert.notStrictEqual(owner.blackSkyRainQueue[0],proxyRow,
+  'the committed queue contains a fresh module-issued row');
  assert.deepEqual(Object.getOwnPropertyDescriptors(originalRow),beforeProxyTargetDescriptors,
-  'the Proxy target descriptor graph must remain unchanged');
+  'the Proxy backing row descriptor graph remains unchanged');
  assert.deepEqual(beforeRowDescriptors,beforeProxyTargetDescriptors);
- assert.equal(target.hp,hpBefore,'rejected Proxy-row refresh must not change target HP');
- assert.equal(target.shield,shieldBefore,'rejected Proxy-row refresh must not change target shield');
+ assert.equal(target.hp<hpBefore,true,
+  'the successful staged refresh applies the immediate damage');
+ assert.equal(target.shield,shieldBefore,
+  'the refresh does not change shield state when no shield is present');
 }
 
 function cast(rig,seed){
