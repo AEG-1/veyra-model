@@ -8,6 +8,56 @@ const path = require('node:path');
 
 global.__require = id => require(path.join(__dirname, '..', id));
 
+function snapshotOwnDescriptorGraph(root) {
+  const identities = new WeakMap();
+  const visited = new WeakSet();
+  let nextIdentity = 1;
+
+  function identityOf(value) {
+    if (!identities.has(value)) identities.set(value, nextIdentity++);
+    return identities.get(value);
+  }
+
+  function visit(value) {
+    if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+      return { kind: typeof value, value };
+    }
+    const identity = identityOf(value);
+    if (typeof value === 'function') return { kind: 'function', identity };
+    if (visited.has(value)) return { kind: 'reference', identity };
+    visited.add(value);
+
+    const prototype = Object.getPrototypeOf(value);
+    const keys = Reflect.ownKeys(value);
+    const descriptors = keys.map(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      const row = {
+        key,
+        enumerable: descriptor.enumerable,
+        configurable: descriptor.configurable
+      };
+      if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        row.kind = 'data';
+        row.writable = descriptor.writable;
+        row.value = visit(descriptor.value);
+      } else {
+        row.kind = 'accessor';
+        row.getIdentity = descriptor.get ? identityOf(descriptor.get) : null;
+        row.setIdentity = descriptor.set ? identityOf(descriptor.set) : null;
+      }
+      return row;
+    });
+    return {
+      kind: Array.isArray(value) ? 'array' : 'object',
+      identity,
+      prototypeIdentity: prototype === null ? null : identityOf(prototype),
+      descriptors
+    };
+  }
+
+  return visit(root);
+}
+
 // The counterfactual runner is a Node-only module with one captured native
 // dependency (crypto). Install that bridge only for module initialization and
 // restore the caller's exact global descriptor immediately afterward.
@@ -1889,7 +1939,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     }
   ];
   for (const testCase of readinessTamperCases) {
-    const beforeRejectedReadiness = JSON.stringify(bridge.roster);
+    const beforeRejectedReadiness = snapshotOwnDescriptorGraph(bridge.roster);
     const alteredCandidate = structuredClone(candidate);
     testCase.mutate(alteredCandidate.legalityEvidence.tokenCost.readiness);
     assert.throws(() => NativeTransition.createNativeActionTransition()(
@@ -1899,7 +1949,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
       && error.field === testCase.field,
     'Native execution must reject ' + testCase.label);
-    assert.equal(JSON.stringify(bridge.roster), beforeRejectedReadiness,
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedReadiness,
       testCase.label + ': rejected decision-time readiness must leave the caller-owned roster unchanged');
   }
 
@@ -1910,7 +1960,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     } else {
       delete partialCandidate.legalityEvidence.currentViewerSkillDescriptor.identity;
     }
-    const partialBefore = JSON.stringify(bridge.roster);
+    const partialBefore = snapshotOwnDescriptorGraph(bridge.roster);
     assert.throws(() => NativeTransition.createNativeActionTransition()(
       bridge.roster,
       partialCandidate,
@@ -1919,7 +1969,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       && error.field === 'decisionSourceBinding'
       && error.reason === 'partial_current_viewer_binding',
     'Native execution must reject a partial R244 decision/descriptor identity pair: ' + partialBindingCase);
-    assert.equal(JSON.stringify(bridge.roster), partialBefore,
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), partialBefore,
       'a partial R244 binding must be rejected before token or recipient state mutates');
   }
 
