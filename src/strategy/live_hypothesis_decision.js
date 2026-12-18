@@ -1761,7 +1761,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     availabilityGates: gateStatus,
     ...(unresolved ? {
       outcomeReasonCode: unresolved.reasonCode,
-      outcomeUnresolvedInputs: unresolved.unresolvedInputs.slice()
+      outcomeUnresolvedInputs: liveProviderArraySlice(unresolved.unresolvedInputs, 0)
     } : {})
   };
 }
