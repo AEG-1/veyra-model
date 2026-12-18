@@ -156,6 +156,77 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   }
 }
 
+
+// A later recipient descriptor trap must not change the actor identity after
+// the grant's earlier self-attribution check. The shield ledger validator
+// revalidates its full bounded own-descriptor snapshot before returning.
+{
+  const cases = [
+    {
+      label: 'Radiant Guard',
+      grant: actor => effects.applyRadiantGuardShield(actor, {
+        applierId: actor.id, connectedHit: true
+      })
+    },
+    {
+      label: 'Sacred Oath',
+      grant: actor => effects.applySacredOathShield(actor, {
+        applierId: actor.id, connectedHit: true
+      })
+    },
+    {
+      label: 'Radiant Guard/Sacred Oath bundle',
+      grant: actor => effects.applyRadiantGuardSacredOathBundle(actor, {
+        applierId: actor.id, connectedHit: true
+      })
+    }
+  ];
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  for (const row of cases) {
+    const actor = makeActor('r527-shield-snapshot-coherence-' + row.label.replace(/[^a-z]+/gi, '-').toLowerCase());
+    const before = structuredClone(actor);
+    let changed = false;
+    let trapCalls = 0;
+    const proxy = new Proxy(actor, {
+      getOwnPropertyDescriptor(target, field) {
+        trapCalls += 1;
+        const descriptor = nativeGetOwnPropertyDescriptor(target, field);
+        if (field === 'shield' && !changed) {
+          changed = true;
+          nativeDefineProperty(target, 'id', {
+            ...nativeGetOwnPropertyDescriptor(target, 'id'),
+            value: 'r527-mutated-recipient-id'
+          });
+        }
+        return descriptor;
+      }
+    });
+    assert.throws(() => row.grant(proxy), error => {
+      assert.equal(error.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+      assert.equal(error.field, 'id');
+      assert.equal(error.reason, 'source_changed_during_snapshot');
+      return true;
+    }, row.label + ': changed recipient identity must invalidate the whole grant snapshot');
+    assert.equal(changed, true,
+      row.label + ': the fixture must mutate recipient ID during later shield descriptor reflection');
+    assert.ok(trapCalls > 0);
+    assert.equal(actor.id, 'r527-mutated-recipient-id',
+      row.label + ': the only state change observed is the caller-published Proxy mutation');
+    assert.equal(actor.shield, 0,
+      row.label + ': the invalidated snapshot must not grant aggregate shield');
+    assert.equal(actor.radiantGuardShieldLayer, null);
+    assert.equal(actor.sacredOathShieldLayer, null);
+    assert.equal(actor.radiantGuardSacredOathBundle, null);
+    nativeDefineProperty(actor, 'id', {
+      ...nativeGetOwnPropertyDescriptor(actor, 'id'),
+      value: before.id
+    });
+    assert.deepEqual(actor, before,
+      row.label + ': restoring the test's external ID mutation shows no Engine grant writes occurred');
+  }
+}
+
 {
   const actor = makeActor('r527-shield-missing-recipient-id');
   delete actor.id;
