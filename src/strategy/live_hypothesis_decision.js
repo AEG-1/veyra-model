@@ -1159,25 +1159,56 @@ function buildLiveHypothesisSet({
 
 function candidateContractIdentity(action) {
   record(action, 'candidate action');
-  const material = clone(action);
   // Decision keys, callback echoes and source receipts are invocation-bound
-  // evidence, not execution semantics. Compare the actual action contract:
-  // actor/skill/target, gates already validated by the caller, resource/token
-  // transitions, proc rules and action parameters.
-  delete material.actionId;
-  delete material.legalityEvidence;
-  delete material.tokenTransitionEvidence;
-  delete material.currentViewerSkillDescriptor;
-  delete material.providerCallbackBinding;
-  delete material.decisionBinding;
-  if (material.skill && typeof material.skill === 'object') {
-    delete material.skill.costEvidence;
+  // evidence, not execution semantics. Exclude them before cloning so the
+  // presentation-only current-viewer descriptor (and its page-owned nested
+  // accessors) cannot execute during candidate contract identity construction.
+  const actionDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(action);
+  const actionKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(actionDescriptors);
+  const identityInput = {};
+  for (let index = 0; index < actionKeys.length; index += 1) {
+    const key = actionKeys[index];
+    if (key === 'actionId' || key === 'legalityEvidence'
+        || key === 'tokenTransitionEvidence' || key === 'currentViewerSkillDescriptor'
+        || key === 'providerCallbackBinding' || key === 'decisionBinding'
+        || key === 'outcomeStatus' || key === 'outcomeReasonCode'
+        || key === 'outcomeUnresolvedInputs' || key === 'outcomeEvidence'
+        || key === 'hypothesisCandidateEvidence') continue;
+    const descriptor = actionDescriptors[key];
+    if (!descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) continue;
+    let value = descriptor.value;
+    if (key === 'skill' && value && typeof value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
+      const skillDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+      const skillKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(skillDescriptors);
+      const skillIdentity = {};
+      for (let skillIndex = 0; skillIndex < skillKeys.length; skillIndex += 1) {
+        const skillKey = skillKeys[skillIndex];
+        if (skillKey === 'costEvidence') continue;
+        const skillDescriptor = skillDescriptors[skillKey];
+        if (!skillDescriptor || skillDescriptor.enumerable !== true
+            || !LIVE_EMPTY_REFLECT_APPLY(
+              LIVE_EMPTY_HAS_OWN_PROPERTY, skillDescriptor, ['value'])) continue;
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(skillIdentity, skillKey, {
+          value: skillDescriptor.value,
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      }
+      value = skillIdentity;
+    }
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(identityInput, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
   }
-  delete material.outcomeStatus;
-  delete material.outcomeReasonCode;
-  delete material.outcomeUnresolvedInputs;
-  delete material.outcomeEvidence;
-  delete material.hypothesisCandidateEvidence;
+  const material = clone(identityInput);
+  // Preserve the existing identity normalization for the skill display name.
+  const skillName = typeof material.skill === 'string' ? material.skill : material.skill?.name;
+  if (material.skill && typeof material.skill === 'object') material.skill = skillName;
   return stableJson(material);
 }
 
