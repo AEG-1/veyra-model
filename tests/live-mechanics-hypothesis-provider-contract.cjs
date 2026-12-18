@@ -1334,6 +1334,115 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
   assert.equal(incomplete.coverage.generatedScenarioCount, 1);
 }
 
+// Inherited or accessor-backed source-sidecar tags never prove absence.
+{
+  const inheritedRoster = structuredClone(tauntInput.currentRoster);
+  const inheritedCaster = inheritedRoster.find(unit => unit.id === 'rogue-1');
+  inheritedCaster.sourceFieldStates = Object.assign(
+    Object.create({ tauntTurnsRemaining: 'absent' }),
+    {
+      alive: 'boolean_true', hp: 'number_positive',
+      tauntSkipNextOwnerEnd: 'absent', tauntSource: 'absent'
+    }
+  );
+  const inherited = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: inheritedRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(inherited.coverage.hypothesisGroupCount, 0);
+  assert.equal(inherited.coverage.generatedScenarioCount, 1);
+
+  let accessorCalls = 0;
+  const accessorRoster = structuredClone(tauntInput.currentRoster);
+  const accessorCaster = accessorRoster.find(unit => unit.id === 'rogue-1');
+  const accessorTags = {
+    alive: 'boolean_true', hp: 'number_positive',
+    tauntSkipNextOwnerEnd: 'absent', tauntSource: 'absent'
+  };
+  Object.defineProperty(accessorTags, 'tauntTurnsRemaining', {
+    enumerable: true,
+    configurable: true,
+    get() { accessorCalls += 1; throw new Error('Taunt source sidecar getter must not execute'); }
+  });
+  accessorCaster.sourceFieldStates = accessorTags;
+  const accessor = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: accessorRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(accessor.coverage.hypothesisGroupCount, 0);
+  assert.equal(accessor.coverage.generatedScenarioCount, 1);
+  assert.equal(accessorCalls, 0);
+}
+
+// The Taunt decision path captures reflection primitives before touching a
+// source-owned sidecar Proxy. A descriptor trap may replace page globals, but
+// must not replace the operations used by the model.
+{
+  const proxyRoster = structuredClone(tauntInput.currentRoster);
+  const proxyCaster = proxyRoster.find(unit => unit.id === 'rogue-1');
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalGetPrototypeOf = Object.getOwnPropertyDescriptor(Object, 'getPrototypeOf');
+  const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const nativeReflectGetOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
+  let poisonedCalls = 0;
+  let poisoned = false;
+  const poison = () => {
+    poisonedCalls += 1;
+    throw new Error('mutable page reflection intrinsic must not be called');
+  };
+  const proxyTags = new Proxy({ ...proxyCaster.sourceFieldStates,
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  }, {
+    getPrototypeOf(target) {
+      if (!poisoned) {
+        poisoned = true;
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Object, 'getPrototypeOf', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Array, 'isArray', {
+          configurable: true, writable: true, value: poison
+        });
+      }
+      return Object.prototype;
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (!poisoned) {
+        poisoned = true;
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Object, 'getPrototypeOf', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Array, 'isArray', {
+          configurable: true, writable: true, value: poison
+        });
+      }
+      return nativeReflectGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  proxyCaster.sourceFieldStates = proxyTags;
+  let result;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...tauntInput, currentRoster: proxyRoster, eventEvidence: tauntEvidence
+    });
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalGetOwnPropertyDescriptor);
+    Object.defineProperty(Object, 'getPrototypeOf', originalGetPrototypeOf);
+    Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+  }
+  assert.equal(poisoned, true);
+  assert.equal(poisonedCalls, 0);
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 2);
+}
+
 // Multiple Taunt events can represent refreshes or a consumed owner-action
 // boundary. Do not invent one current clock from that sequence.
 {
