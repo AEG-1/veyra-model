@@ -6218,7 +6218,12 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
     } catch (cause) {
       // Keep only internally authored metadata. Never inspect properties on
       // the arbitrary value thrown by a caller-controlled Proxy trap.
-      commitFailure = { field: write.key, reason: 'write_failed', cause };
+      commitFailure = {
+        field: write.key,
+        reason: 'write_failed',
+        cause,
+        causePresent: true
+      };
       break;
     }
 
@@ -6294,7 +6299,7 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
     EFFECTS_OBJECT_DEFINE_PROPERTY(failure, 'rollbackVerified', {
       value: rollbackVerified, writable: true, enumerable: true, configurable: true
     });
-    if (commitFailure.cause !== null) {
+    if (commitFailure.causePresent === true) {
       EFFECTS_OBJECT_DEFINE_PROPERTY(failure, 'cause', {
         value: commitFailure.cause, writable: true, enumerable: true, configurable: true
       });
