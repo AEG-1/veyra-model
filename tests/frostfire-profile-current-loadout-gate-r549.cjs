@@ -55,6 +55,67 @@ assert.equal(historicalCandidates.resolvedUnitCount, 361);
 assert.equal(historicalCandidates.historical, true);
 assert.equal(historicalCandidates.currentLoadoutConfirmed, false);
 
+// The research-only candidate helper may run after live source descriptor
+// callbacks. Its own Object/Number/Array intrinsics must therefore be captured
+// at module load rather than re-dispatched through page-replaced built-ins.
+{
+  const originals = {
+    objectKeys: Object.getOwnPropertyDescriptor(Object, 'keys'),
+    numberFinite: Object.getOwnPropertyDescriptor(Number, 'isFinite'),
+    arraySort: Object.getOwnPropertyDescriptor(Array.prototype, 'sort'),
+    objectFreeze: Object.getOwnPropertyDescriptor(Object, 'freeze')
+  };
+  const calls = { objectKeys: 0, numberFinite: 0, arraySort: 0, objectFreeze: 0 };
+  let result;
+  try {
+    Object.defineProperty(Object, 'keys', {
+      ...originals.objectKeys,
+      value() {
+        calls.objectKeys += 1;
+        throw new Error('Frostfire profile helper must use captured Object.keys');
+      }
+    });
+    Object.defineProperty(Number, 'isFinite', {
+      ...originals.numberFinite,
+      value() {
+        calls.numberFinite += 1;
+        throw new Error('Frostfire profile helper must use captured Number.isFinite');
+      }
+    });
+    Object.defineProperty(Array.prototype, 'sort', {
+      ...originals.arraySort,
+      value() {
+        calls.arraySort += 1;
+        throw new Error('Frostfire profile helper must not dispatch through Array.prototype.sort');
+      }
+    });
+    Object.defineProperty(Object, 'freeze', {
+      ...originals.objectFreeze,
+      value() {
+        calls.objectFreeze += 1;
+        throw new Error('Frostfire profile helper must use captured Object.freeze');
+      }
+    });
+    result = historicalFrostfireRateCandidates();
+  } finally {
+    Object.defineProperty(Object, 'keys', originals.objectKeys);
+    Object.defineProperty(Number, 'isFinite', originals.numberFinite);
+    Object.defineProperty(Array.prototype, 'sort', originals.arraySort);
+    Object.defineProperty(Object, 'freeze', originals.objectFreeze);
+  }
+  assert.deepEqual(calls, {
+    objectKeys: 0, numberFinite: 0, arraySort: 0, objectFreeze: 0
+  }, 'historical rate materialization must not dispatch through page-replaced profile intrinsics');
+  assert.deepEqual(result.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
+  assert.equal(result.resolvedUnitCount, 361);
+  assert.equal(Object.isFrozen(result), true);
+  assert.equal(Object.isFrozen(result.rates), true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'keys'), originals.objectKeys);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isFinite'), originals.numberFinite);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'sort'), originals.arraySort);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'freeze'), originals.objectFreeze);
+}
+
 // Unknown identities remain unobserved rather than inheriting another unit's rate.
 assert.equal(runtimeFrostfireRate('not-in-pinned-profile').status, 'not_observed');
 
