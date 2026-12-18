@@ -454,6 +454,11 @@ function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
           'roster token-ledger fields must be enumerable so cloning preserves their values',
           { unitIndex, field, reason: 'non_enumerable' });
       }
+      if (descriptor && field === 'tokensMax' && descriptor.value === undefined) {
+        fail('STRATEGY_TOKEN_STATE_INVALID',
+          'actor token maximum must be a valid numeric value, the established null sentinel, or genuinely absent',
+          { unitIndex, field, reason: 'undefined_own_data' });
+      }
       if (!descriptor) {
         const inherited = inspectInheritedTokenLedgerField(unit, field);
         if (inherited.status !== 'absent') {
@@ -2006,6 +2011,13 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   }
   if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
     fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a safe-integer token balance compatible with ${skill.name}`);
+  }
+  const actorTokensMaxDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'tokensMax');
+  if (actorTokensMaxDescriptor && tokenBoundaryHasOwn(actorTokensMaxDescriptor, 'value')
+      && actorTokensMaxDescriptor.value === undefined) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      `actor ${actor.id} token maximum is present as undefined rather than a valid value or nullable sentinel`,
+      { field: 'tokensMax', reason: 'undefined_own_data' });
   }
   if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
     fail('STRATEGY_TOKEN_MAX_MISMATCH', `actor ${actor.id} token maximum conflicts with ${skill.name} ledger`);
