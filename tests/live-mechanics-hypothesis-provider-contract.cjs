@@ -200,13 +200,13 @@ assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id 
 assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id === 'warrior-2')
   .aegisProtections.every(link => link.protectorId === 'paladin-1')), true);
 
-assert.equal(set.coverage.mechanicCoverageComplete, false,
-  'the logged Aegis event does not establish whole-roster ledger completeness');
-assert.ok(set.coverage.unmodeledMechanics.some(row =>
+assert.equal(set.coverage.mechanicCoverageComplete, true,
+  'the event actor has no distinct living Paladin who could protect another unprojected recipient, so actor/enemy scaffolds do not create a false whole-roster uncertainty');
+assert.equal(set.coverage.unmodeledMechanics.some(row =>
   row.mechanic === 'Aegis Intervention'
     && row.targetScope === 'global'
-    && row.disposition === 'whole_roster_aegis_ledgers_not_projected'),
-'R244 whole-roster Aegis ledger absence remains a visible global uncertainty');
+    && row.disposition === 'whole_roster_aegis_ledgers_not_projected'), false,
+'no global recipient uncertainty is recorded when no distinct living same-side Paladin can protect an unprojected recipient');
 assert.equal(set.scenarios.every(scenario =>
   scenario.initialState.every(unit => Array.isArray(unit.aegisProtections))),
 true,
