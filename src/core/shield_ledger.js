@@ -316,6 +316,11 @@ function inspectShieldLedger(unit, includeSourceReferences = false) {
     includeSourceReferences ? shieldCapture : null);
   if (includeSourceReferences) rootDescriptors.shield = shieldCapture.descriptor;
   const aggregate = numericAmount(shieldValue == null ? 0 : shieldValue, 'shield', unitId);
+  if (includeSourceReferences) {
+    const manaTurnsCapture = {};
+    readOwnData(unit, 'manaShieldTurns', 'manaShieldTurns', unitId, manaTurnsCapture);
+    rootDescriptors.manaShieldTurns = manaTurnsCapture.descriptor;
+  }
   const layers = [];
 
   const layerFields = [
