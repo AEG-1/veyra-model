@@ -275,6 +275,27 @@ assert.equal(staleResult.recommendation.status, 'withheld_incomplete_readiness_e
 assert.equal(staleResult.readinessHypotheses[1].status, 'unique_best_under_interpretation',
   'a stale positive cooldown cannot block the current candidate');
 
+const originalActorProfile = hypothesisSet.actorCombatProfileObservation;
+hypothesisSet.actorCombatProfileObservation = {
+  actorUnitKey: 'different-actor-key',
+  status: 'complete',
+  knownFieldCount: 7,
+  fieldCount: 7,
+  fields: []
+};
+const mismatchedActorKeyResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [positiveCooldown],
+  policyOptions
+});
+hypothesisSet.actorCombatProfileObservation = originalActorProfile;
+assert.equal(mismatchedActorKeyResult.observationCoverage.complete, false,
+  'a descriptor whose battle key conflicts with the current actor profile is not consumed');
+assert.equal(mismatchedActorKeyResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
+assert.equal(mismatchedActorKeyResult.readinessHypotheses[1].status, 'unique_best_under_interpretation',
+  'a mismatched actor profile cannot turn the positive cooldown into a block');
+
 let getterCalls = 0;
 const hostile = descriptorAction({
   cooldownRemaining: 2,
