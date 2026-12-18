@@ -141,9 +141,7 @@ function makeRosterWithOwner(){
 function assertRainQueueUnchangedOnRejectedImmediateDamage({ refresh }) {
  const owner=fighter({id:'black-sky-atomic-owner-'+(refresh?'refresh':'new'),side:'ally',className:'Archer',resource:0});
  const target=fighter({id:'black-sky-atomic-target-'+(refresh?'refresh':'new'),side:'enemy',className:'Paladin',resource:25});
- if(refresh) owner.blackSkyRainQueue=[{
-  targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5
- }];
+ if(refresh) api.effects.addRain(owner,target,7,{turns:1,applyImmediately:false});
  const queueBefore=structuredClone(owner.blackSkyRainQueue);
  const priorRow=owner.blackSkyRainQueue[0] || null;
  const hpBefore=target.hp;
@@ -172,8 +170,8 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
 {
  const owner=fighter({id:'black-sky-refresh-identity-owner',side:'ally',className:'Archer'});
  const target=fighter({id:'black-sky-refresh-identity-target',side:'enemy',className:'Paladin'});
- const priorRow={targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5};
- owner.blackSkyRainQueue=[priorRow];
+ api.effects.addRain(owner,target,7,{turns:1,applyImmediately:false});
+ const priorRow=owner.blackSkyRainQueue[0];
  const oldQueue=owner.blackSkyRainQueue;
  const hpBefore=target.hp;
  const result=api.effects.addRain(owner,target,25,{turns:2});
@@ -193,10 +191,9 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
 {
  const owner=fighter({id:'black-sky-frozen-row-owner',side:'ally',className:'Archer'});
  const target=fighter({id:'black-sky-frozen-row-target',side:'enemy',className:'Paladin'});
- const priorRow=Object.freeze({
-  targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5
- });
- const originalQueue=Object.freeze([priorRow]);
+ api.effects.addRain(owner,target,7,{turns:1,applyImmediately:false});
+ const priorRow=Object.freeze(owner.blackSkyRainQueue[0]);
+ const originalQueue=Object.freeze(owner.blackSkyRainQueue);
  owner.blackSkyRainQueue=originalQueue;
  const hpBefore=target.hp;
  assert.throws(()=>api.effects.addRain(owner,target,25,{turns:2}),error=>
@@ -216,10 +213,10 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
 {
  const owner=fighter({id:'black-sky-frozen-array-owner',side:'ally',className:'Archer'});
  const target=fighter({id:'black-sky-frozen-array-target',side:'enemy',className:'Paladin'});
- const unrelated=Object.freeze({
-  targetId:'unrelated-target',damage:4,turnsRemaining:1,poisonedMultiplier:1.5
- });
- const originalQueue=Object.freeze([unrelated]);
+ const unrelatedTarget=fighter({id:'black-sky-frozen-array-unrelated-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,unrelatedTarget,4,{turns:1,applyImmediately:false});
+ const unrelated=owner.blackSkyRainQueue[0];
+ const originalQueue=Object.freeze(owner.blackSkyRainQueue);
  owner.blackSkyRainQueue=originalQueue;
  const hpBefore=target.hp;
  const result=api.effects.addRain(owner,target,25);
@@ -247,23 +244,65 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.equal(owner.blackSkyRainQueue,undefined);
 }
 
-// An inherited queue destination is rejected by the Engine-owned participant
-// capability before an inherited getter or value can be observed.
+// An inherited queue destination is rejected before the getter can run.
 {
  const owner=fighter({id:'black-sky-inherited-queue-owner',side:'ally',className:'Archer'});
  const target=fighter({id:'black-sky-inherited-queue-target',side:'enemy',className:'Paladin'});
  delete owner.blackSkyRainQueue;
  let inheritedGetterCalls=0;
- Object.setPrototypeOf(owner,{
-  get blackSkyRainQueue(){inheritedGetterCalls+=1;return [];}
+ const originalDescriptor=Object.getOwnPropertyDescriptor(Object.prototype,'blackSkyRainQueue');
+ Object.defineProperty(Object.prototype,'blackSkyRainQueue',{
+  configurable:true,
+  get(){inheritedGetterCalls+=1;return [];}
  });
+ try {
+  const hpBefore=target.hp;
+  assert.throws(()=>api.effects.addRain(owner,target,25),error=>
+   error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+     && error.reason==='owner_inherited_or_uninspectable');
+  assert.equal(inheritedGetterCalls,0);
+  assert.equal(target.hp,hpBefore,
+   'an inherited queue destination must be rejected before target HP mutation');
+ } finally {
+  if(originalDescriptor)Object.defineProperty(Object.prototype,'blackSkyRainQueue',originalDescriptor);
+  else delete Object.prototype.blackSkyRainQueue;
+ }
+}
+
+// A Proxy wrapper around a genuine Engine-issued row is not itself
+// Engine-owned. Its mutate-then-throw defineProperty trap must never run.
+{
+ const owner=fighter({id:'black-sky-proxy-row-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-proxy-row-target',side:'enemy',className:'Paladin'});
+ api.effects.addRain(owner,target,7,{turns:1,applyImmediately:false});
+ const originalQueue=owner.blackSkyRainQueue;
+ const originalRow=originalQueue[0];
+ const beforeRowDescriptors=Object.getOwnPropertyDescriptors(originalRow);
+ let definePropertyCalls=0;
+ const proxyRow=new Proxy(originalRow,{
+  defineProperty(inner,key,descriptor){
+   definePropertyCalls+=1;
+   Reflect.defineProperty(inner,key,descriptor);
+   throw new Error('caller Proxy mutate-then-throw trap must not execute');
+  }
+ });
+ originalQueue[0]=proxyRow;
+ const beforeProxyTargetDescriptors=Object.getOwnPropertyDescriptors(originalRow);
  const hpBefore=target.hp;
+ const shieldBefore=target.shield;
  assert.throws(()=>api.effects.addRain(owner,target,25),error=>
   error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
-    && error.reason==='participant_prototype_invalid');
- assert.equal(inheritedGetterCalls,0);
- assert.equal(target.hp,hpBefore,
-  'an inherited queue destination must be rejected before target HP mutation');
+    && error.reason==='queue_row_untrusted');
+ assert.equal(definePropertyCalls,0,
+  'untrusted Proxy rows are rejected by identity before any defineProperty trap can run');
+ assert.strictEqual(owner.blackSkyRainQueue,originalQueue,
+  'a rejected Proxy-row refresh must leave the exact queue array installed');
+ assert.strictEqual(owner.blackSkyRainQueue[0],proxyRow);
+ assert.deepEqual(Object.getOwnPropertyDescriptors(originalRow),beforeProxyTargetDescriptors,
+  'the Proxy target descriptor graph must remain unchanged');
+ assert.deepEqual(beforeRowDescriptors,beforeProxyTargetDescriptors);
+ assert.equal(target.hp,hpBefore,'rejected Proxy-row refresh must not change target HP');
+ assert.equal(target.shield,shieldBefore,'rejected Proxy-row refresh must not change target shield');
 }
 
 function cast(rig,seed){
