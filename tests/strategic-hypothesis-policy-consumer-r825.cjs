@@ -993,7 +993,8 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     setPrototype: Set.prototype,
     set: {
       has: Object.getOwnPropertyDescriptor(Set.prototype, 'has'),
-      add: Object.getOwnPropertyDescriptor(Set.prototype, 'add')
+      add: Object.getOwnPropertyDescriptor(Set.prototype, 'add'),
+      size: Object.getOwnPropertyDescriptor(Set.prototype, 'size')
     },
     mapPrototype: Map.prototype,
     map: {
@@ -1060,6 +1061,10 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     Object.defineProperty(Array.prototype, Symbol.iterator, {
       ...originals.iterator,
       value: fail('Array.prototype[Symbol.iterator]')
+    });
+    Object.defineProperty(Set.prototype, 'size', {
+      ...originals.set.size,
+      get: fail('Set.prototype.size')
     });
     const setMethodNames = ['has','add'];
     for (let index = 0; index < setMethodNames.length; index += 1) {
@@ -1146,6 +1151,7 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
       // global Set is still poisoned until the captured binding is restored below.
       Object.defineProperty(originals.setPrototype, name, originals.set[name]);
     }
+    Object.defineProperty(originals.setPrototype, 'size', originals.set.size);
     const mapMethodNames = ['has','get','set'];
     for (let index = 0; index < mapMethodNames.length; index += 1) {
       const name = mapMethodNames[index];
@@ -1190,6 +1196,8 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     assert.deepEqual(Object.getOwnPropertyDescriptor(originals.setPrototype, name), originals.set[name],
       'restore the exact Set.prototype.' + name + ' descriptor');
   }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(originals.setPrototype, 'size'), originals.set.size,
+    'restore the exact Set.prototype.size accessor descriptor');
   assert.strictEqual(Map, originals.globalMap.value,
     'restore the original global Map constructor identity');
   assert.strictEqual(Map.prototype, originals.mapPrototype,
