@@ -3387,7 +3387,7 @@ assert.equal(r389RevokedUnitRowGets, 0,
     [Object, 'getOwnPropertyDescriptor'],
     [Object.prototype, 'hasOwnProperty'],
     [globalThis, 'TypeError'],
-    [RegExp.prototype, 'test'],
+    [RegExp.prototype, 'exec'],
     [Reflect, 'apply'],
     [skillRules, 'skillBook']
   ];
@@ -3408,7 +3408,7 @@ assert.equal(r389RevokedUnitRowGets, 0,
     getOwnPropertyDescriptor: 0,
     hasOwnProperty: 0,
     typeError: 0,
-    regexpTest: 0,
+    regexpExec: 0,
     reflectApply: 0,
     skillBook: 0
   };
@@ -3434,7 +3434,7 @@ assert.equal(r389RevokedUnitRowGets, 0,
       poisonedCalls.typeError += 1;
       return new Error('poisoned TypeError');
     },
-    function poisonedRegExpTest() { poisonedCalls.regexpTest += 1; return false; },
+    function poisonedRegExpExec() { poisonedCalls.regexpExec += 1; return null; },
     function poisonedReflectApply() {
       poisonedCalls.reflectApply += 1;
       throw new Error('poisoned Reflect.apply');
@@ -3534,7 +3534,7 @@ assert.equal(r389RevokedUnitRowGets, 0,
     getOwnPropertyDescriptor: 0,
     hasOwnProperty: 0,
     typeError: 0,
-    regexpTest: 0,
+    regexpExec: 0,
     reflectApply: 0,
     skillBook: 0
   }, 'no poisoned same-realm intrinsic or late canonical-catalog lookup may execute after the caller Proxy trap');
