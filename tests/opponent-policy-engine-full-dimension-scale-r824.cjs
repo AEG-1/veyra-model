@@ -1068,7 +1068,21 @@ function runUniqueTopDecisionChoiceProbe() {
   // the local variable inside bindProbeWorld() is not visible in this scope.
   const probeLegalActions = candidateSet.legalActions;
   const probeDecisionPointIdentity = createDecisionPointIdentity(world, candidateSet);
-  const probePolicies = policies.slice(0, 2);
+  // This isolated decision-choice canary pins a maintained R376 Slash
+  // response profile. The benchmark-wide R376 profile uses Judgment Bash,
+  // whose defensive-family damage consumes defenseCore rather than the
+  // attackCore threat channel configured in this probe. The paired R377
+  // Engine policy independently selects the same zero-cost Slash action.
+  const responsePolicyDefinition = definition.responsePolicy;
+  assert.equal(responsePolicyDefinition.family, 'r376_game_managed');
+  assert.deepEqual(responsePolicyDefinition.defaultProfile.rotationSlots, ['Slash']);
+  const probeR376Policy = Ensemble.createR376OpponentPolicyDescriptor({
+    id: responsePolicyDefinition.id,
+    version: responsePolicyDefinition.version,
+    seed: responsePolicyDefinition.seed,
+    defaultProfile: responsePolicyDefinition.defaultProfile
+  });
+  const probePolicies = [probeR376Policy, policies[1]];
   const result = Ensemble.runOpponentPolicyEnsemble({
     worlds: probeWorlds,
     opponentPolicies: probePolicies,
