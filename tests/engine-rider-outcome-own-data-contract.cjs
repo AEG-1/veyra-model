@@ -492,6 +492,31 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
     'every copied record is normalized to a null-prototype object');
   assert.equal(Object.isFrozen(detachedForged), true,
     'the canonical snapshot remains immutable regardless of caller input mutability');
+
+  // Dangerous-looking property names are ordinary JSON data keys here. The
+  // null-prototype destination plus own defineProperty copies them as data
+  // without invoking the legacy __proto__ setter or changing snapshot ancestry.
+  const specialKeys = Object.create(null);
+  Object.defineProperty(specialKeys, '__proto__', {
+    value: { retained: true }, enumerable: true, configurable: true, writable: true
+  });
+  Object.defineProperty(specialKeys, 'constructor', {
+    value: 'observed-constructor-key', enumerable: true, configurable: true, writable: true
+  });
+  Object.defineProperty(specialKeys, 'prototype', {
+    value: ['observed-prototype-key'], enumerable: true, configurable: true, writable: true
+  });
+  const specialKeySnapshot = snapshotRiderOutcomes(specialKeys);
+  assert.equal(Object.getPrototypeOf(specialKeySnapshot), null);
+  assert.equal(Object.getOwnPropertyDescriptor(specialKeySnapshot, '__proto__').value.retained, true,
+    '__proto__ remains an ordinary own data key, not a prototype mutation');
+  assert.equal(Object.getOwnPropertyDescriptor(specialKeySnapshot, 'constructor').value,
+    'observed-constructor-key');
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(specialKeySnapshot, 'prototype').value,
+    ['observed-prototype-key']
+  );
+  assert.equal(Object.isFrozen(specialKeySnapshot), true);
 }
 
 // The Native transition must validate the enclosing action's riderOutcomes
