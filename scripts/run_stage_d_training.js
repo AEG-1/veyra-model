@@ -1884,7 +1884,8 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
             const actorResourceFields = [
               'resource', 'advancedResource', 'advanced_resource',
               'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
-              'alive'
+              'sourceFieldStates', 'sourceFieldStates.advanced_resource',
+              'sourceFieldStates.advanced_resource_max', 'alive'
             ];
             const actorSourceReadSetRejected =
               error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'

@@ -9,6 +9,7 @@ async function main() {
 
 const ROOT = path.resolve(__dirname, '..');
 const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const nativeDefineProperty = Object.defineProperty;
 
 // Stage-D's broad R550/R273/R369 suite is deliberately expensive. Draft PRs
 // are still batching coherent changes; their lightweight Engine preflight
@@ -1363,6 +1364,61 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
       'actor snapshot drift does not misclassify the valid transition descriptor');
     assert.equal(coherentFeatures.candidate_resource_transition_preview_blocked_by_actor_state, 1,
       'the Engine reports the drift as an actor-state preview block');
+    assert.equal(coherentFeatures.candidate_resource_transition_delta_known, 0);
+  }
+
+  // The reducer also validates same-response provenance alongside the
+  // numeric aliases. A later resourceMax descriptor trap can publish a
+  // provenance change after advanced_resource was captured. That is actor
+  // source drift, not a malformed candidate transition.
+  {
+    const sourceFieldStatesBacking = {
+      advanced_resource: 'number_positive',
+      advanced_resource_max: 'number_positive'
+    };
+    const sourceFieldStates = new Proxy(sourceFieldStatesBacking, {
+      getOwnPropertyDescriptor(target, key) {
+        return nativeGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    const backingPublic = {
+      alive: true,
+      resource: 100,
+      resourceMax: 100,
+      sourceFieldStates
+    };
+    let published = false;
+    const publicState = new Proxy(backingPublic, {
+      getOwnPropertyDescriptor(target, key) {
+        const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+        if (key === 'resourceMax' && !published) {
+          published = true;
+          nativeDefineProperty(sourceFieldStatesBacking, 'advanced_resource', {
+            ...nativeGetOwnPropertyDescriptor(sourceFieldStatesBacking, 'advanced_resource'),
+            value: 'number_null'
+          });
+        }
+        return descriptor;
+      }
+    });
+    const coherentFeatures = Runner.buildActionFeatures({
+      perspective: { actorRef: 'self:1' },
+      units: [{ ref: 'self:1', side: 'self', public: publicState }]
+    }, {
+      skill: 'Slash', kind: 'attack',
+      resourceTransition: validTransition
+    }, '1v1', featureNames, skillNames);
+    assert.equal(published, true,
+      'the actor max descriptor trap must publish a same-response provenance change');
+    assert.equal(sourceFieldStatesBacking.advanced_resource, 'number_null',
+      'the caller-published provenance update remains visible');
+    assert.equal(coherentFeatures.actor_resource_known, 0,
+      'a changed actor provenance read set cannot leave a prior meter feature in the vector');
+    assert.equal(coherentFeatures.actor_resource_fraction, 0);
+    assert.equal(coherentFeatures.candidate_resource_transition_state_own_data_valid, 1,
+      'actor provenance drift does not misclassify the candidate transition descriptor');
+    assert.equal(coherentFeatures.candidate_resource_transition_preview_blocked_by_actor_state, 1,
+      'source provenance drift must use the actor-state block feature');
     assert.equal(coherentFeatures.candidate_resource_transition_delta_known, 0);
   }
 
