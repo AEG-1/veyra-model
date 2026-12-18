@@ -55,8 +55,27 @@ function makeInput(skillName, rows, actorClass = 'Grand Mage') {
         return row.shieldValue;
       }
     });
-    if (Object.prototype.hasOwnProperty.call(row, 'poisonTurns')) target.poisonTurns = row.poisonTurns;
-    if (Object.prototype.hasOwnProperty.call(row, 'poisoned')) target.poisoned = row.poisoned;
+    if (row.poisonTurnsNonEnumerable === true) Object.defineProperty(target, 'poisonTurns', {
+      value: row.poisonTurnsValue, enumerable: false, configurable: true
+    });
+    else if (row.poisonTurnsAccessor === true) Object.defineProperty(target, 'poisonTurns', {
+      enumerable: true, configurable: true, get() {
+        row.poisonTurnsGetterCalls = (row.poisonTurnsGetterCalls || 0) + 1;
+        return row.poisonTurnsValue;
+      }
+    });
+    else if (Object.prototype.hasOwnProperty.call(row, 'poisonTurns')) target.poisonTurns = row.poisonTurns;
+
+    if (row.poisonedNonEnumerable === true) Object.defineProperty(target, 'poisoned', {
+      value: row.poisonedValue, enumerable: false, configurable: true
+    });
+    else if (row.poisonedAccessor === true) Object.defineProperty(target, 'poisoned', {
+      enumerable: true, configurable: true, get() {
+        row.poisonedGetterCalls = (row.poisonedGetterCalls || 0) + 1;
+        return row.poisonedValue;
+      }
+    });
+    else if (Object.prototype.hasOwnProperty.call(row, 'poisoned')) target.poisoned = row.poisoned;
     roster.push(target);
     legalActions.push({
       actionId: 'r386:' + skillName + ':' + row.id,
@@ -190,6 +209,22 @@ for (const [label, rows] of [
   ['contradictory Poison state', [
     { id: 'r388-known-clear-2', hp: 10, maxHP: 1000, poisonTurns: 0, poisoned: false },
     { id: 'r388-conflicting-poison', hp: 800, maxHP: 2000, poisonTurns: 0, poisoned: true }
+  ]],
+  ['malformed Poison turn counter', [
+    { id: 'r388-known-clear-3', hp: 10, maxHP: 1000, poisonTurns: 0, poisoned: false },
+    { id: 'r388-malformed-poison-turns', hp: 800, maxHP: 2000, poisonTurns: '2', poisoned: true }
+  ]],
+  ['malformed legacy Poison flag', [
+    { id: 'r388-known-clear-4', hp: 10, maxHP: 1000, poisonTurns: 0, poisoned: false },
+    { id: 'r388-malformed-poison-flag', hp: 800, maxHP: 2000, poisonTurns: 2, poisoned: 'true' }
+  ]],
+  ['non-enumerable Poison turn counter', [
+    { id: 'r388-known-clear-5', hp: 10, maxHP: 1000, poisonTurns: 0, poisoned: false },
+    { id: 'r388-hidden-poison-turns', hp: 800, maxHP: 2000, poisonTurnsNonEnumerable: true, poisonTurnsValue: 2, poisoned: true }
+  ]],
+  ['non-enumerable legacy Poison flag', [
+    { id: 'r388-known-clear-6', hp: 10, maxHP: 1000, poisonTurns: 0, poisoned: false },
+    { id: 'r388-hidden-poison-flag', hp: 800, maxHP: 2000, poisonTurns: 2, poisonedNonEnumerable: true, poisonedValue: true }
   ]]
 ]) {
   const input = makeInput('Venom Rend', rows, 'Assassin');
@@ -205,6 +240,31 @@ for (const [label, rows] of [
   assertSelected(makeR388Policy('Venom Rend'), input, 'candidate:0',
     'R388 accessor-backed maxHP cannot establish a rider preference');
   assert.equal(rows[0].maxHPGetterCalls || 0, 0, 'the R388 maxHP getter must never execute');
+}
+
+// Neither the Poison turn counter nor the legacy boolean may be read through
+// an accessor while establishing an R388 target-value preference. An
+// enumerable own-data twin cannot make the accessor-backed field irrelevant:
+// Engine.inspectPoisonStatus rejects either accessor at the same boundary.
+for (const [label, rows] of [
+  ['Poison turn-counter accessor', [
+    { id: 'r388-accessor-poison-turns', hp: 10, maxHP: 1000,
+      poisonTurnsAccessor: true, poisonTurnsValue: 2, poisoned: true },
+    { id: 'r388-known-clear-7', hp: 800, maxHP: 2000, poisonTurns: 0, poisoned: false }
+  ]],
+  ['legacy Poison-flag accessor', [
+    { id: 'r388-accessor-poison-flag', hp: 10, maxHP: 1000,
+      poisonTurns: 2, poisonedAccessor: true, poisonedValue: true },
+    { id: 'r388-known-clear-8', hp: 800, maxHP: 2000, poisonTurns: 0, poisoned: false }
+  ]]
+]) {
+  const input = makeInput('Venom Rend', rows, 'Assassin');
+  assertSelected(makeR388Policy('Venom Rend'), input, 'candidate:0',
+    label + ' must preserve baseline targeting');
+  assert.equal(rows[0].poisonTurnsGetterCalls || 0, 0,
+    label + ': poisonTurns getter must never execute');
+  assert.equal(rows[0].poisonedGetterCalls || 0, 0,
+    label + ': poisoned getter must never execute');
 }
 
 // Skills without the selected-defender shield rider preserve R376 targeting.
