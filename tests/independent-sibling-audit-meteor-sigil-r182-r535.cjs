@@ -187,7 +187,6 @@ function assertMeteorTargetShieldAccessor({ nested }) {
  const originalHp=target.hp;
  const originalQueue=structuredClone(owner.meteorQueue);
  api.effects.applyRadiantGuardShield(target,{connectedHit:true});
- const shieldAfterLayer=target.shield;
  const layer=target.radiantGuardShieldLayer;
  let getterCalls=0;
  if(nested){

@@ -254,7 +254,7 @@ function assertBlackSkyTargetShieldAccessor({ nested }) {
   const originalRemaining=layer.remaining;
   Object.defineProperty(layer,'remaining',{configurable:true,enumerable:true,get(){getterCalls+=1;return originalRemaining;}});
  }else{
-  Object.defineProperty(target,'shield',{configurable:true,enumerable:true,get(){getterCalls+=1;return originalShield;}});
+  Object.defineProperty(target,'shield',{configurable:true,enumerable:true,get(){getterCalls+=1;throw new Error('Black Sky target shield getter must not run');}});
  }
  const shieldDescriptor=Object.getOwnPropertyDescriptor(target,'shield');
  const remainingDescriptor=Object.getOwnPropertyDescriptor(layer,'remaining');
