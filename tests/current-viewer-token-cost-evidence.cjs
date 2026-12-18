@@ -1588,7 +1588,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
 // infer a general gain, refund or free-token-proc rule.
 {
   const payload = battlePayload('Revive', 10);
-  payload.me.skills[0].target = 'ally';
+  payload.me.skills[0].target = 'ally_dead';
   payload.teams.ally.players_by_num['1'].advanced_class_name = 'Cleric';
   payload.teams.ally.players_by_num['1'].role = 'Cleric';
   payload.teams.ally.players_by_num['1'].advanced_resource_name = 'Grace';
