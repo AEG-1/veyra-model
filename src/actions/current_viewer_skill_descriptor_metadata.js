@@ -15,8 +15,8 @@
   const R420_ERROR = Error;
   const R420_DEFINE_PROPERTY = Object.defineProperty;
   const R420_NUMBER = Number;
-  const R420_NUMBER_IS_FINITE = R420_NUMBER_IS_FINITE;
-  const R420_NUMBER_IS_SAFE_INTEGER = R420_NUMBER_IS_SAFE_INTEGER;
+  const R420_NUMBER_IS_FINITE = Number.isFinite;
+  const R420_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
   const R420_STRING = String;
   const R420_STRING_TRIM = String.prototype.trim;
 
@@ -622,7 +622,7 @@
       if (metadata.schema !== METADATA_SCHEMA) throw error('R420_DESCRIPTOR_BINDING_METADATA_SCHEMA', `skills[${index}] has an unexpected descriptor metadata schema`);
       return {
         id, name,
-        targetType: skill.targetType == null ? null : String(skill.targetType),
+        targetType: skill.targetType == null ? null : R420_STRING(skill.targetType),
         tokenCost: skill.tokenCost == null ? null : optionalNumber(skill.tokenCost, `skills[${index}].tokenCost`, { min: 0 }),
         resourceCost: skill.resourceCost == null ? null : optionalNumber(skill.resourceCost, `skills[${index}].resourceCost`, { min: 0 }),
         requiresFullResource: skill.requiresFullResource === true,
@@ -672,7 +672,7 @@
       // source battle keys (for example `ally:1`) are distinct namespaces.
       // Validate the native actor argument against its explicit mapping, then
       // bind that mapping to the page/source identity instead of conflating them.
-      ['contextActorNativeId', R420_STRING(context.gameClientActorId ?? actorId ?? ''), String(actorId ?? '')],
+      ['contextActorNativeId', R420_STRING(context.gameClientActorId ?? actorId ?? ''), R420_STRING(actorId ?? '')],
       ['contextActorBattleKey', R420_STRING(context.gameClientActorBattleKey ?? actorId ?? ''), identity.actorBattleKey],
       ['contextActorUserId', R420_STRING(context.gameClientActorUserId ?? ''), identity.viewerUserId],
       ['contextSide', R420_STRING(context.gameClientBattleSide ?? ''), identity.viewerSide],
