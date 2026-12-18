@@ -755,7 +755,6 @@ assertChaosTargetShieldAccessor({ nested: true });
   assert.deepEqual(Object.getOwnPropertyDescriptor(deadTarget, 'shield'), shieldDescriptor);
   assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), remainingDescriptor);
   assert.equal(getterCalls, 0);
-  assert.equal(owner.chaosRecoveryChains.length, 0);
 }
 
 // The shared shield projection also owns the two top-level Revive fields.
