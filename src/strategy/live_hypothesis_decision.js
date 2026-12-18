@@ -2596,7 +2596,14 @@ function scoreLiveCandidatesAcrossHypotheses({
       try {
         providerResult = snapshotLiveCandidateProviderResult(
           suppliedProviderResult, providerIntegrityBaseline);
-      } catch (_) {
+      } catch (cause) {
+        // A provider that mutates a protected same-realm intrinsic is a
+        // security-boundary violation, not an ordinary untrusted snapshot
+        // shape error. Preserve the explicit fail-closed code for callers and
+        // regression contracts; normalize all other snapshot failures.
+        if (cause && cause.code === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
+          throw cause;
+        }
         const error = new LIVE_PROVIDER_TYPE_ERROR(
           'live hypothesis candidate provider result snapshot failed');
         error.code = 'LIVE_HYPOTHESIS_PROVIDER_RESULT_SNAPSHOT_FAILED';
