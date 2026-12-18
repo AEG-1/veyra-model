@@ -954,7 +954,7 @@ const NATIVE_TOKEN_TRANSITION_FIELDS = Object.freeze([
   'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
 ]);
 
-function validateTokenTransition(actor, transition, skillName, suppliedSkillCost) {
+function validateTokenTransition(actor, transition, skillName, suppliedSkillCost, allowCustomResolver = false) {
   if (!transition || typeof transition !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(transition)) {
     const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
     error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
@@ -967,41 +967,43 @@ function validateTokenTransition(actor, transition, skillName, suppliedSkillCost
     if (!nativeSnapshotHasOwn(transition, key)) nativeSnapshotAppendArrayValue(missing, key);
   }
   if (missing.length) throw new TypeError(`tokenTransition for ${skillName} missing ${missing.join(', ')}`);
-
-  // The Native bridge is an independent transaction boundary. Do not trust a
-  // candidate's advertised skill.cost or its tokenTransition.cost: both are
-  // caller data. Resolve the canonical cost from the maintained skill book,
-  // then require the action and settlement ledger to agree with it before the
-  // resolver can observe or mutate the detached Engine state.
-  const canonicalSkill = getSkill(skillName);
-  const canonicalCost = canonicalSkill && canonicalSkill.cost;
-  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(canonicalCost) || canonicalCost < 0) {
-    const error = new Error(`action ${skillName} has no canonical token cost in data/skill_book.json`);
-    error.code = 'STRATEGY_SKILL_COST_RULE_MISSING';
-    throw error;
-  }
-  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
-      || suppliedSkillCost !== canonicalCost) {
-    const error = new Error(`action ${skillName} skill cost conflicts with the canonical skill book`);
-    error.code = 'STRATEGY_SKILL_COST_RULE_MISMATCH';
-    error.expectedCost = canonicalCost;
-    error.actualCost = suppliedSkillCost;
-    throw error;
-  }
-  if (transition.cost !== canonicalCost) {
-    const error = new Error(`action ${skillName} tokenTransition cost conflicts with the canonical skill book`);
-    error.code = 'STRATEGY_SKILL_COST_MISMATCH';
-    error.expectedCost = canonicalCost;
-    error.actualCost = transition.cost;
-    throw error;
-  }
-
   const numericFields = ['cost', 'gain', 'max'];
   for (let fieldIndex = 0; fieldIndex < numericFields.length; fieldIndex += 1) {
     const key = numericFields[fieldIndex];
     if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(transition[key]) || transition[key] < 0) {
       throw new TypeError(`tokenTransition.${key} must be a nonnegative safe integer`);
     }
+  }
+
+  // NativeTransition is an independent transaction boundary. For maintained
+  // catalog skills, resolve the canonical cost from skill_book.json and require
+  // both advertised action cost and settlement ledger to agree. A deliberately
+  // custom skill may supply its own explicit cost only when a named resolver
+  // was registered by the caller; unknown unregistered skills cannot self-price.
+  const canonicalSkill = getSkill(skillName);
+  const canonicalCost = canonicalSkill && canonicalSkill.cost;
+  if (NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(canonicalCost) && canonicalCost >= 0) {
+    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
+        || suppliedSkillCost !== canonicalCost) {
+      const error = new Error(`action ${skillName} skill cost conflicts with the canonical skill book`);
+      error.code = 'STRATEGY_SKILL_COST_RULE_MISMATCH';
+      error.expectedCost = canonicalCost;
+      error.actualCost = suppliedSkillCost;
+      throw error;
+    }
+    if (transition.cost !== canonicalCost) {
+      const error = new Error(`action ${skillName} tokenTransition cost conflicts with the canonical skill book`);
+      error.code = 'STRATEGY_SKILL_COST_MISMATCH';
+      error.expectedCost = canonicalCost;
+      error.actualCost = transition.cost;
+      throw error;
+    }
+  } else if (!allowCustomResolver
+      || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
+      || suppliedSkillCost < 0) {
+    const error = new Error(`action ${skillName} has no canonical token cost or registered custom resolver`);
+    error.code = 'STRATEGY_SKILL_COST_RULE_MISSING';
+    throw error;
   }
   if (transition.max <= 0) throw new RangeError('tokenTransition.max must be greater than zero');
   if (transition.costPhase !== 'before_action' && transition.costPhase !== 'after_action') {
@@ -2594,7 +2596,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       error.code = 'STRATEGY_RESOURCE_TRANSITION_UNDECLARED';
       throw error;
     }
-    const token = validateTokenTransition(actor, action.tokenTransition, action.skill.name, action.skill.cost);
+    const token = validateTokenTransition(actor, action.tokenTransition, action.skill.name, action.skill.cost, typeof resolverTable[action.skill.name] === 'function');
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
