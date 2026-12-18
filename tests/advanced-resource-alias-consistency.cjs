@@ -3,8 +3,67 @@
 const assert = require('node:assert/strict');
 const {
   readAdvancedResource,
-  applyAdvancedResourceAction
+  applyAdvancedResourceAction,
+  previewResourceTransition
 } = require('../src/core/advanced_resource.js');
+
+// Preview uses the same reducer as Engine settlement but only mutates a
+// detached resource ledger. It is suitable for bounded action-value features.
+{
+  const fullMeter = { resource: 100, resourceMax: 100, alive: true };
+  const fullMeterBefore = structuredClone(fullMeter);
+  const consumed = previewResourceTransition(fullMeter, {
+    gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+  });
+  assert.equal(consumed.before, 100);
+  assert.equal(consumed.after, 25);
+  assert.equal(consumed.delta, -75);
+  assert.equal(consumed.max, 100);
+  assert.equal(consumed.consumedBeforeGain, true);
+  assert.equal(consumed.gainAllowed, true);
+  assert.equal(consumed.requestedGain, 25);
+  assert.equal(consumed.appliedGain, 25);
+  assert.deepEqual(fullMeter, fullMeterBefore, 'preview must not mutate the caller-owned actor');
+
+  const partial = previewResourceTransition(
+    { resource: 40, resourceMax: 100, alive: true },
+    { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true }
+  );
+  assert.equal(partial.delta, 25);
+  assert.equal(partial.consumedBeforeGain, false);
+  assert.equal(partial.gainAllowed, true);
+
+  const dead = previewResourceTransition(
+    { resource: 40, resourceMax: 100, alive: false },
+    { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true }
+  );
+  assert.equal(dead.delta, 0);
+  assert.equal(dead.gainAllowed, false);
+
+  const captured = previewResourceTransition(fullMeter, {
+    formula: { before: 0, after: 25, max: 100, consumed_before_gain: true }
+  });
+  assert.equal(captured.status, 'replayed');
+  assert.equal(captured.delta, -75);
+  assert.equal(captured.consumedBeforeGain, true);
+  assert.equal(previewResourceTransition(fullMeter, null), null);
+
+  let getterCalls = 0;
+  const unsafeTransition = {};
+  Object.defineProperty(unsafeTransition, 'gain', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('resource preview must not invoke a transition getter');
+    }
+  });
+  assert.throws(
+    () => previewResourceTransition(fullMeter, unsafeTransition),
+    error => error.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+  );
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(fullMeter, fullMeterBefore, 'rejected preview must preserve the caller-owned actor');
+}
 
 const MAX_KEYS = [
   'resourceMax',

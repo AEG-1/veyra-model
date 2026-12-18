@@ -8,6 +8,7 @@ const path = require('node:path');
 async function main() {
 
 const ROOT = path.resolve(__dirname, '..');
+const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 
 // Stage-D's broad R550/R273/R369 suite is deliberately expensive. Draft PRs
 // are still batching coherent changes; their lightweight Engine preflight
@@ -623,7 +624,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
         allowlistLengthDescriptorCalls += 1;
         throw new Error('synthetic allowlist length descriptor trap');
       }
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   const throwingAllowlistProvider = Runner.createCoverageBoundLegalActionsProvider(
@@ -643,7 +644,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
         actionsLengthDescriptorCalls += 1;
         throw new Error('synthetic action length descriptor trap');
       }
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   const throwingActionsLengthProvider = Runner.createCoverageBoundLegalActionsProvider(
@@ -663,7 +664,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
         actionIndexDescriptorCalls += 1;
         throw new Error('synthetic action index descriptor trap');
       }
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   const throwingActionIndexProvider = Runner.createCoverageBoundLegalActionsProvider(
@@ -1127,6 +1128,9 @@ assert.equal(zeroFeatures.candidate_cost_known, 1);
 assert.equal(zeroFeatures.candidate_cost, 0);
 assert.equal(zeroFeatures.candidate_resource_cost_known, 1);
 assert.equal(zeroFeatures.candidate_resource_cost, 0);
+assert.equal(zeroFeatures.candidate_resource_transition_known, 0,
+  'missing transition remains unknown rather than being learned as no transition');
+assert.equal(zeroFeatures.candidate_resource_transition_delta_known, 0);
 assert.equal(zeroFeatures.candidate_target_is_opponent, 1);
 assert.equal(zeroFeatures.skill_slash, 1);
 
@@ -1140,9 +1144,620 @@ assert.equal(unknownFeatures.actor_tokens_known, 0, 'missing tokens must remain 
 assert.equal(unknownFeatures.actor_resource_known, 0, 'missing resource must remain unknown');
 assert.equal(unknownFeatures.candidate_cost_known, 0, 'missing cost must remain unknown');
 assert.equal(unknownFeatures.candidate_resource_cost_known, 0, 'missing resource cost must remain unknown');
+assert.equal(unknownFeatures.candidate_resource_transition_known, 0,
+  'missing resource transition remains unknown');
+assert.equal(unknownFeatures.candidate_resource_transition_delta_known, 0);
 assert.equal(unknownFeatures.candidate_kind_known, 0, 'missing kind must remain unknown');
 assert.equal(unknownFeatures.candidate_target_known, 0, 'missing target must remain unknown');
 assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target count must remain unknown');
+
+// Resource aliases must obey the same conflict/unknown semantics as Engine
+// settlement. A valid sibling alias cannot hide an explicit null or conflict.
+{
+  const resourceFeatureObservation = publicValues => ({
+    perspective: { actorRef: 'self:1' },
+    units: [{ ref: 'self:1', side: 'self', public: { alive: true, ...publicValues } }]
+  });
+  const conflict = Runner.buildActionFeatures(
+    resourceFeatureObservation({ resource: 40, advancedResource: 60, resourceMax: 100 }),
+    { skill: 'Slash' }, '1v1', featureNames, skillNames
+  );
+  assert.equal(conflict.actor_resource_known, 0,
+    'conflicting current resource aliases remain unknown instead of selecting the first alias');
+  assert.equal(conflict.actor_resource_fraction, 0);
+
+  const explicitNull = Runner.buildActionFeatures(
+    resourceFeatureObservation({ resource: null, advancedResource: 40, resourceMax: 100 }),
+    { skill: 'Slash' }, '1v1', featureNames, skillNames
+  );
+  assert.equal(explicitNull.actor_resource_known, 0,
+    'an explicit-null resource alias is not hidden by a valid sibling alias');
+  assert.equal(explicitNull.actor_resource_fraction, 0);
+
+  const conflictingMaximum = Runner.buildActionFeatures(
+    resourceFeatureObservation({ resource: 40, resourceMax: 100, advancedResourceMax: 80 }),
+    { skill: 'Slash' }, '1v1', featureNames, skillNames
+  );
+  assert.equal(conflictingMaximum.actor_resource_known, 0,
+    'conflicting current resource maximum aliases remain unknown');
+
+  const alternateCanonicalAliases = Runner.buildActionFeatures(
+    resourceFeatureObservation({ advancedResource: 40, advancedResourceMax: 100 }),
+    { skill: 'Slash' }, '1v1', featureNames, skillNames
+  );
+  assert.equal(alternateCanonicalAliases.actor_resource_known, 1,
+    'a consistent alternate Engine alias pair remains a valid resource observation');
+  assert.equal(alternateCanonicalAliases.actor_resource_fraction, 0.4);
+}
+
+// End-to-end selector → feature callback coverage for source disposition and
+// the complete bounded AdvancedResource alias set.
+{
+  const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
+  const makeRoster = publicValues => [
+    {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      ...publicValues
+    },
+    {
+      id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0
+    }
+  ];
+  const baseAction = () => ({
+    actorId: 'actor-1', targetId: 'target-1',
+    skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+  });
+  const featureFromSelector = (action, publicValues = {
+    resource: 100, resourceMax: 100
+  }) => {
+    const input = StrategicObservation.buildActorObservableSelectorInput({
+      roster: makeRoster(publicValues),
+      actorId: 'actor-1',
+      perspectiveSide: 'ally',
+      legalActions: [action],
+      ply: 0
+    });
+    assert.equal(input.candidates.length, 1,
+      'unsafe transition metadata must not remove an otherwise-valid legal candidate');
+    const actorRow = input.observation.units.find(unit => unit.side === 'self');
+    const features = Runner.buildActionFeatures(
+      input.observation, input.candidates[0], '1v1', featureNames, skillNames
+    );
+    return { input, candidate: input.candidates[0], actorRow, features };
+  };
+  const assertState = (action, state, expected, publicValues) => {
+    const result = featureFromSelector(action, publicValues);
+    assert.equal(
+      StrategicObservation.getActorObservableResourceTransitionDisposition(result.candidate),
+      state,
+      'only the internally derived selector disposition reaches the feature callback'
+    );
+    assert.equal(result.features.candidate_resource_transition_state_known, 1);
+    for (const name of [
+      'missing', 'explicit_null', 'own_data_valid',
+      'inherited', 'accessor', 'malformed', 'reflection_failed'
+    ]) {
+      assert.equal(
+        result.features['candidate_resource_transition_state_' + name],
+        name === state ? 1 : 0,
+        'exactly one distinct transition state must be encoded: ' + state
+      );
+    }
+    for (const [name, value] of Object.entries(expected || {})) {
+      assert.equal(result.features[name], value, state + ' -> ' + name);
+    }
+    return result;
+  };
+
+  const callerSidecarOnly = baseAction();
+  Object.defineProperty(callerSidecarOnly, 'resourceTransitionState', {
+    value: 'own_data_valid', enumerable: true, configurable: true, writable: true
+  });
+  const missing = assertState(callerSidecarOnly, 'missing', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 0,
+    candidate_resource_transition_delta_known: 0
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(missing.candidate, 'resourceTransition'), false);
+
+  // An unknown producer disposition must take the feature builder's bounded
+  // malformed fallback instead of throwing across a selector/feature version
+  // mismatch. Restore the exact export descriptor before continuing.
+  {
+    const key = 'getActorObservableResourceTransitionDisposition';
+    const originalDescriptor = Object.getOwnPropertyDescriptor(StrategicObservation, key);
+    assert.ok(originalDescriptor && typeof originalDescriptor.value === 'function');
+    assert.equal(originalDescriptor.writable, true);
+    try {
+      Object.defineProperty(StrategicObservation, key, {
+        ...originalDescriptor,
+        value: () => 'future_unrecognized_disposition'
+      });
+      const normalized = featureFromSelector(baseAction());
+      assert.equal(normalized.features.candidate_resource_transition_state_known, 1);
+      assert.equal(normalized.features.candidate_resource_transition_state_malformed, 1,
+        'unknown producer values map to the stable malformed disposition');
+      assert.equal(normalized.features.candidate_resource_transition_state_missing, 0);
+      assert.equal(normalized.features.candidate_resource_transition_known, 1);
+      assert.equal(normalized.features.candidate_resource_transition_present, 1);
+      assert.equal(normalized.features.candidate_resource_transition_delta_known, 0);
+    } finally {
+      Object.defineProperty(StrategicObservation, key, originalDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(StrategicObservation, key), originalDescriptor,
+      'the temporary producer-version canary restores the exact module export descriptor');
+  }
+
+  assert.equal(Object.prototype.hasOwnProperty.call(missing.candidate, 'resourceTransitionState'), true);
+  assert.equal(missing.candidate.resourceTransitionState, 'missing',
+    'projected state must replace, not trust, a caller-supplied sidecar');
+
+  assertState({
+    ...baseAction(), resourceTransition: null
+  }, 'explicit_null', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 0,
+    candidate_resource_transition_delta_known: 1,
+    candidate_resource_transition_delta: 0
+  });
+
+  const validTransition = {
+    gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+  };
+  assertState({
+    ...baseAction(), resourceTransition: validTransition
+  }, 'own_data_valid', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 1,
+    candidate_resource_transition_delta: -75,
+    candidate_resource_transition_preview_blocked_by_actor_state: 0
+  });
+
+  assertState({
+    ...baseAction(), resourceTransition: validTransition
+  }, 'own_data_valid', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0,
+    candidate_resource_transition_preview_blocked_by_actor_state: 1
+  }, { alive: true });
+
+  const inheritedAction = Object.assign(Object.create({
+    resourceTransition: validTransition
+  }), baseAction());
+  assertState(inheritedAction, 'inherited', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+
+  let outerGetterCalls = 0;
+  const accessorAction = baseAction();
+  Object.defineProperty(accessorAction, 'resourceTransition', {
+    enumerable: true,
+    get() {
+      outerGetterCalls += 1;
+      return validTransition;
+    }
+  });
+  assertState(accessorAction, 'accessor', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+  assert.equal(outerGetterCalls, 0);
+
+  let nestedGetterCalls = 0;
+  const nestedAccessor = {};
+  Object.defineProperty(nestedAccessor, 'gain', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 25;
+    }
+  });
+  assertState({ ...baseAction(), resourceTransition: nestedAccessor }, 'accessor', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+  assert.equal(nestedGetterCalls, 0);
+
+  const nestedInherited = Object.assign(Object.create({ gain: 25 }), { max: 100 });
+  assertState({ ...baseAction(), resourceTransition: nestedInherited }, 'inherited', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+
+  assertState({ ...baseAction(), resourceTransition: 7 }, 'malformed', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+  const semanticallyInvalid = featureFromSelector({
+    ...baseAction(), resourceTransition: { gain: 'invalid', max: 100 }
+  });
+  assert.equal(
+    StrategicObservation.getActorObservableResourceTransitionDisposition(semanticallyInvalid.candidate),
+    'own_data_valid',
+    'the selector sidecar records descriptor-safe structure before reducer operand validation'
+  );
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_state_known, 1);
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_state_malformed, 1,
+    'the feature builder reclassifies semantically invalid own-data operands through the shared reducer');
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_state_own_data_valid, 0);
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_known, 1);
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_present, 1);
+  assert.equal(semanticallyInvalid.features.candidate_resource_transition_delta_known, 0);
+
+  let reflectionDescriptorCalls = 0;
+  const reflectionFailureAction = new Proxy({
+    ...baseAction(), resourceTransition: validTransition
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'resourceTransition') {
+        reflectionDescriptorCalls += 1;
+        throw new Error('descriptor failure');
+      }
+      return nativeGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertState(reflectionFailureAction, 'reflection_failed', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 0,
+    candidate_resource_transition_delta_known: 0
+  });
+  assert.equal(reflectionDescriptorCalls, 1,
+    'the captured reflection-failure disposition must not re-enter the transition descriptor trap while cloning');
+
+  const nestedReflectionFailure = new Proxy({ gain: 25, max: 100 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'gain') throw new Error('nested descriptor failure');
+      return nativeGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertState({
+    ...baseAction(), resourceTransition: nestedReflectionFailure
+  }, 'reflection_failed', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 0,
+    candidate_resource_transition_delta_known: 0
+  });
+
+  // Exercise alternate aliases through the actual bounded actor snapshot.
+  const alternate = featureFromSelector(baseAction(), {
+    alive: true, advancedResource: 40, advancedResourceMax: 100
+  });
+  assert.equal(alternate.actorRow.public.advancedResource, 40);
+  assert.equal(alternate.actorRow.public.advancedResourceMax, 100);
+  assert.equal(alternate.features.actor_resource_known, 1);
+  assert.equal(alternate.features.actor_resource_fraction, 0.4);
+  const canonical = featureFromSelector(baseAction(), {
+    alive: true, resource: 40, resourceMax: 100
+  });
+  assert.equal(canonical.features.actor_resource_known, 1);
+  assert.equal(canonical.features.actor_resource_fraction, alternate.features.actor_resource_fraction);
+
+  // The same bounded selector path must not let a usable canonical alias hide
+  // an accessor-backed alternate alias. The getter remains unexecuted, while
+  // the reducer sees the explicit unknown sentinel and withholds the fraction.
+  {
+    let aliasGetterCalls = 0;
+    const actor = {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100
+    };
+    Object.defineProperty(actor, 'advancedResource', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        aliasGetterCalls += 1;
+        return 60;
+      }
+    });
+    const input = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [actor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1',
+      perspectiveSide: 'ally',
+      legalActions: [baseAction()],
+      ply: 0
+    });
+    const actorRow = input.observation.units.find(unit => unit.side === 'self');
+    const accessorFeatures = Runner.buildActionFeatures(
+      input.observation, input.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.equal(aliasGetterCalls, 0,
+      'the bounded actor projection must not execute alternate resource alias getters');
+    assert.equal(Object.prototype.hasOwnProperty.call(actorRow.public, 'advancedResource'), true);
+    assert.equal(actorRow.public.advancedResource, undefined,
+      'accessor-backed alias must survive as an explicit unknown sentinel, never the getter result');
+    assert.equal(accessorFeatures.actor_resource_known, 0,
+      'a valid canonical resource alias cannot mask an accessor-backed alternate alias');
+    assert.equal(accessorFeatures.actor_resource_fraction, 0);
+  }
+
+  // An inherited alternate alias and a prototype-reflection failure must
+  // remain explicit unknowns when a canonical own pair is also present.
+  {
+    const inheritedActor = Object.assign(Object.create({
+      advancedResource: 60
+    }), {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100
+    });
+    const inheritedInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [inheritedActor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1', perspectiveSide: 'ally',
+      legalActions: [baseAction()], ply: 0
+    });
+    const inheritedRow = inheritedInput.observation.units.find(unit => unit.side === 'self');
+    const inheritedFeatures = Runner.buildActionFeatures(
+      inheritedInput.observation, inheritedInput.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.equal(Object.prototype.hasOwnProperty.call(inheritedRow.public, 'advancedResource'), true);
+    assert.equal(inheritedRow.public.advancedResource, undefined,
+      'an inherited alternate alias is never promoted to public resource state');
+    assert.equal(inheritedFeatures.actor_resource_known, 0,
+      'an own canonical pair cannot mask an inherited alternate alias');
+
+    const reflectionActor = new Proxy({
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100
+    }, {
+      getPrototypeOf() {
+        throw new Error('resource alias prototype inspection failed');
+      }
+    });
+    const reflectionInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [reflectionActor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1', perspectiveSide: 'ally',
+      legalActions: [baseAction()], ply: 0
+    });
+    const reflectionRow = reflectionInput.observation.units.find(unit => unit.side === 'self');
+    const reflectionFeatures = Runner.buildActionFeatures(
+      reflectionInput.observation, reflectionInput.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.equal(Object.prototype.hasOwnProperty.call(reflectionRow.public, 'advancedResource'), true);
+    assert.equal(reflectionRow.public.advancedResource, undefined,
+      'uninspectable prototype provenance must not disappear behind a canonical alias');
+    assert.equal(reflectionFeatures.actor_resource_known, 0);
+  }
+
+  // A descriptor trap isolated to one supported own resource alias must not
+  // discard the actor row or its otherwise-valid legal candidates. Preserve
+  // that alias as unknown and keep the reducer from trusting a canonical
+  // sibling; descriptor failures on other actor fields remain fatal.
+  {
+    const rawActor = {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100, advancedResource: 60
+    };
+    let aliasDescriptorFailures = 0;
+    const descriptorFailureActor = new Proxy(rawActor, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'advancedResource') {
+          aliasDescriptorFailures += 1;
+          throw new Error('advancedResource descriptor reflection failed');
+        }
+        return nativeGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    const input = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [descriptorFailureActor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1', perspectiveSide: 'ally',
+      legalActions: [baseAction()], ply: 0
+    });
+    const actorRow = input.observation.units.find(unit => unit.side === 'self');
+    const features = Runner.buildActionFeatures(
+      input.observation, input.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.ok(aliasDescriptorFailures > 0,
+      'the fixture must exercise a failing own-alias descriptor lookup');
+    assert.equal(input.candidates.length, 1,
+      'an ancillary resource alias descriptor failure must not remove a valid legal candidate');
+    assert.equal(Object.prototype.hasOwnProperty.call(actorRow.public, 'advancedResource'), true);
+    assert.equal(actorRow.public.advancedResource, undefined,
+      'a failed own-alias descriptor lookup is retained as explicit unknown evidence');
+    assert.equal(features.actor_resource_known, 0,
+      'a failed alternate alias cannot be hidden by a readable canonical resource pair');
+    assert.equal(features.actor_resource_fraction, 0);
+  }
+
+  // Uncloneable own resource aliases must also survive as explicit unknowns.
+  // Otherwise sanitization could drop a function/symbol and promote a valid
+  // canonical sibling into a falsely complete AdvancedResource ledger.
+  {
+    for (const unsafeValue of [() => 60, Symbol('opaque-resource-alias')]) {
+      const actor = {
+        id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+        resource: 40, resourceMax: 100
+      };
+      Object.defineProperty(actor, 'advanced_resource', {
+        value: unsafeValue, enumerable: true, configurable: true, writable: true
+      });
+      const input = StrategicObservation.buildActorObservableSelectorInput({
+        roster: [actor, {
+          id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+          hp: 100, maxHP: 100, alive: true, shield: 0
+        }],
+        actorId: 'actor-1', perspectiveSide: 'ally',
+        legalActions: [baseAction()], ply: 0
+      });
+      const actorRow = input.observation.units.find(unit => unit.side === 'self');
+      const features = Runner.buildActionFeatures(
+        input.observation, input.candidates[0], '1v1', featureNames, skillNames
+      );
+      assert.equal(Object.prototype.hasOwnProperty.call(actorRow.public, 'advanced_resource'), true,
+        'an uncloneable own resource alias must remain an explicit unknown source');
+      assert.equal(actorRow.public.advanced_resource, undefined);
+      assert.equal(features.actor_resource_known, 0,
+        'a valid canonical alias cannot mask a non-cloneable alternate alias');
+      assert.equal(features.actor_resource_fraction, 0);
+    }
+  }
+
+  // Non-enumerable own data is retained as an Engine alias and must still
+  // participate in conflict detection after the bounded selector projection.
+  {
+    const actor = {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100
+    };
+    Object.defineProperty(actor, 'advancedResource', {
+      value: 60, enumerable: false, configurable: true, writable: true
+    });
+    const input = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [actor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1',
+      perspectiveSide: 'ally',
+      legalActions: [baseAction()],
+      ply: 0
+    });
+    const actorRow = input.observation.units.find(unit => unit.side === 'self');
+    const conflictFeatures = Runner.buildActionFeatures(
+      input.observation, input.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.equal(actorRow.public.advancedResource, undefined,
+      'non-enumerable own resource data remains explicitly unknown, not promoted into public state');
+    assert.equal(conflictFeatures.actor_resource_known, 0,
+      'a canonical alias cannot mask the non-enumerable alternate source');
+  }
+
+  // An unknown selector/feature status value must fail closed into the
+  // explicit malformed feature class rather than throwing during fallback.
+  const originalDispositionReader =
+    StrategicObservation.getActorObservableResourceTransitionDisposition;
+  try {
+    StrategicObservation.getActorObservableResourceTransitionDisposition =
+      () => 'unsupported_selector_disposition';
+    const unknownDisposition = featureFromSelector(baseAction());
+    assert.equal(unknownDisposition.features.candidate_resource_transition_state_known, 1);
+    assert.equal(unknownDisposition.features.candidate_resource_transition_state_malformed, 1);
+    assert.equal(unknownDisposition.features.candidate_resource_transition_state_missing, 0);
+    assert.equal(unknownDisposition.features.candidate_resource_transition_state_own_data_valid, 0);
+  } finally {
+    StrategicObservation.getActorObservableResourceTransitionDisposition = originalDispositionReader;
+  }
+}
+
+// The action-value model sees the deterministic resource settlement effect of
+// a current Native candidate, computed by the exact shared Engine reducer.
+{
+  const resourceObservation = {
+    perspective: { actorRef: 'self:1' },
+    units: [{
+      ref: 'self:1', side: 'self',
+      public: {
+        alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 10,
+        resource: 100, resourceMax: 100
+      }
+    }]
+  };
+  const fullMeterCandidate = {
+    skill: 'Sanctified Breach',
+    kind: 'support',
+    tokenCost: 3,
+    resourceCost: 0,
+    resourceTransition: {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+    }
+  };
+  const fullMeterFeatures = Runner.buildActionFeatures(
+    resourceObservation, fullMeterCandidate, '5v5', featureNames, skillNames
+  );
+  assert.equal(fullMeterFeatures.candidate_resource_transition_known, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_present, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_delta_known, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_delta, -75,
+    'a full meter action is represented as consume-then-gain, not a naive +25');
+  assert.equal(fullMeterFeatures.candidate_resource_transition_consumed_before_gain_known, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_consumed_before_gain, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_gain_allowed, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_requested_gain, 25);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_applied_gain, 25);
+
+  const noTransitionFeatures = Runner.buildActionFeatures(
+    resourceObservation,
+    { skill: 'Slash', kind: 'attack', resourceTransition: null },
+    '5v5', featureNames, skillNames
+  );
+  assert.equal(noTransitionFeatures.candidate_resource_transition_known, 1);
+  assert.equal(noTransitionFeatures.candidate_resource_transition_present, 0);
+  assert.equal(noTransitionFeatures.candidate_resource_transition_delta_known, 1);
+  assert.equal(noTransitionFeatures.candidate_resource_transition_delta, 0);
+
+  const unknownResourceFeatures = Runner.buildActionFeatures(
+    {
+      perspective: { actorRef: 'self:1' },
+      units: [{ ref: 'self:1', side: 'self', public: { alive: true } }]
+    },
+    { skill: 'Support', kind: 'support', resourceTransition: { gain: 25 } },
+    '1v1', featureNames, skillNames
+  );
+  assert.equal(unknownResourceFeatures.candidate_resource_transition_known, 1);
+  assert.equal(unknownResourceFeatures.candidate_resource_transition_present, 1);
+  assert.equal(unknownResourceFeatures.candidate_resource_transition_delta_known, 0,
+    'an incomplete actor ledger must not produce a fabricated resource delta');
+
+  const unknownAliveFeatures = Runner.buildActionFeatures(
+    {
+      perspective: { actorRef: 'self:1' },
+      units: [{
+        ref: 'self:1', side: 'self',
+        public: { resource: 40, resourceMax: 100 }
+      }]
+    },
+    { skill: 'Support', kind: 'support', resourceTransition: { gain: 25, max: 100 } },
+    '1v1', featureNames, skillNames
+  );
+  assert.equal(unknownAliveFeatures.candidate_resource_transition_known, 1);
+  assert.equal(unknownAliveFeatures.candidate_resource_transition_present, 1);
+  assert.equal(unknownAliveFeatures.candidate_resource_transition_delta_known, 0,
+    'gain-only-if-alive transitions need an observed alive bit before their effect is learned');
+
+  const noAliveGateFeatures = Runner.buildActionFeatures(
+    {
+      perspective: { actorRef: 'self:1' },
+      units: [{
+        ref: 'self:1', side: 'self',
+        public: { resource: 40, resourceMax: 100 }
+      }]
+    },
+    {
+      skill: 'Ungated Support', kind: 'support',
+      resourceTransition: { gain: 25, max: 100, gainOnlyIfAlive: false }
+    },
+    '1v1', featureNames, skillNames
+  );
+  assert.equal(noAliveGateFeatures.candidate_resource_transition_delta_known, 1);
+  assert.equal(noAliveGateFeatures.candidate_resource_transition_delta, 25,
+    'explicitly ungated gains do not require the alive observation');
+}
 
 // Unknown terminal diagnostics must survive the runner-to-receipt boundary
 // without acquiring an outcome or invoking caller-controlled accessors.

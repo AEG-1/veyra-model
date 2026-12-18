@@ -74,6 +74,245 @@ function projectedOpponent(input) {
   return row;
 }
 
+// Candidate resource transitions are part of the actor's own current legal
+// action, but evidence labels and unrelated action metadata stay private.
+{
+  const observation = projectVeyraDecisionObservation({
+    roster: makeRoster(),
+    actorId: 'ally-1',
+    legalActions: [
+      {
+        actorId: 'ally-1', targetId: 'enemy-1',
+        skill: { name: 'Sanctified Breach', kind: 'support' }, kind: 'support',
+        resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true },
+        resourceTransitionEvidence: 'private-validation-proof'
+      },
+      {
+        actorId: 'ally-1', targetId: 'enemy-1',
+        skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+        resourceTransition: null
+      },
+      {
+        actorId: 'ally-1', targetId: 'enemy-1',
+        skill: { name: 'Piercing Starshot', kind: 'atk' }, kind: 'atk',
+        resourceTransition: {
+          formula: { before: 0, after: 25, max: 100, consumed_before_gain: true }
+        }
+      }
+    ]
+  });
+  const [gain, none, formula] = observation.legalActions;
+  assert.deepEqual({
+    gain: gain.resourceTransition.gain,
+    max: gain.resourceTransition.max,
+    consumeAtMax: gain.resourceTransition.consumeAtMax,
+    gainOnlyIfAlive: gain.resourceTransition.gainOnlyIfAlive
+  }, { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true });
+  assert.equal(Object.prototype.hasOwnProperty.call(none, 'resourceTransition'), true);
+  assert.equal(none.resourceTransition, null, 'explicit null remains known no-transition evidence');
+  assert.equal(formula.resourceTransition.formula.before, 0);
+  assert.equal(formula.resourceTransition.formula.after, 25);
+  assert.equal(formula.resourceTransition.formula.consumed_before_gain, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(gain, 'resourceTransitionEvidence'), false,
+    'resource evidence labels are not exposed as action features');
+
+  let getterCalls = 0;
+  const accessorAction = {
+    actorId: 'ally-1', targetId: 'enemy-1',
+    skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+  };
+  Object.defineProperty(accessorAction, 'resourceTransition', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true };
+    }
+  });
+  const accessorProjection = projectVeyraDecisionObservation({
+    roster: makeRoster(), actorId: 'ally-1', legalActions: [accessorAction]
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(accessorProjection.legalActions[0], 'resourceTransition'), false,
+    'accessor-backed transition is not promoted into a model candidate');
+  assert.equal(getterCalls, 0);
+
+  let nestedGetterCalls = 0;
+  const malformedTransition = {};
+  Object.defineProperty(malformedTransition, 'gain', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 25;
+    }
+  });
+  const malformedProjection = projectVeyraDecisionObservation({
+    roster: makeRoster(),
+    actorId: 'ally-1',
+    legalActions: [{
+      actorId: 'ally-1', targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+      resourceTransition: malformedTransition
+    }]
+  });
+  assert.equal(malformedProjection.legalActions.length, 1,
+    'invalid transition metadata cannot remove an otherwise legal candidate');
+  assert.equal(Object.prototype.hasOwnProperty.call(malformedProjection.legalActions[0],
+    'resourceTransition'), false,
+    'nested accessor transition data remains unknown instead of aborting projection');
+  assert.equal(nestedGetterCalls, 0);
+}
+
+// Exercise the actual selector-input wrapper: it clones raw actions before
+// their final legal-action projection, so resourceTransition must be sanitized
+// before that clone can invoke an outer or nested getter.
+{
+  function selectorInputFor(action) {
+    return buildActorObservableSelectorInput({
+      roster: makeRoster(),
+      actorId: 'ally-1',
+      perspectiveSide: 'ally',
+      legalActions: [action],
+      ply: 0
+    });
+  }
+  let outerGetterCalls = 0;
+  const outerAccessorAction = {
+    actorId: 'ally-1', targetId: 'enemy-1',
+    skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+  };
+  Object.defineProperty(outerAccessorAction, 'resourceTransition', {
+    enumerable: true,
+    get() {
+      outerGetterCalls += 1;
+      return { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true };
+    }
+  });
+  const outerInput = selectorInputFor(outerAccessorAction);
+  assert.equal(outerInput.candidates.length, 1,
+    'an outer transition accessor cannot remove an otherwise-valid selector candidate');
+  assert.equal(Object.prototype.hasOwnProperty.call(outerInput.candidates[0], 'resourceTransition'), false);
+  assert.equal(outerGetterCalls, 0,
+    'the selector wrapper sanitizes an outer transition accessor before structuredClone');
+
+  let nestedGetterCalls = 0;
+  const nestedTransition = {};
+  Object.defineProperty(nestedTransition, 'gain', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 25;
+    }
+  });
+  const nestedInput = selectorInputFor({
+    actorId: 'ally-1', targetId: 'enemy-1',
+    skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+    resourceTransition: nestedTransition
+  });
+  assert.equal(nestedInput.candidates.length, 1,
+    'nested transition accessors cannot abort or remove selector candidates');
+  assert.equal(Object.prototype.hasOwnProperty.call(nestedInput.candidates[0], 'resourceTransition'), false);
+  assert.equal(nestedGetterCalls, 0,
+    'the selector wrapper does not clone an unsafe nested transition object');
+
+  // A caller descriptor trap must not replace the global clone function before
+  // the selector's next clone. The guard rejects the changed binding, the
+  // captured intrinsic is never redirected, and the original descriptor is
+  // restored exactly after this hostile-source regression.
+  {
+    const originalStructuredCloneDescriptor =
+      Object.getOwnPropertyDescriptor(globalThis, 'structuredClone');
+    assert.ok(originalStructuredCloneDescriptor
+      && typeof originalStructuredCloneDescriptor.value === 'function');
+    let poisonedStructuredCloneCalls = 0;
+    let poisoned = false;
+    const poisonAction = new Proxy({
+      actorId: 'ally-1', targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+      resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true }
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'resourceTransition' && !poisoned) {
+          poisoned = true;
+          Object.defineProperty(globalThis, 'structuredClone', {
+            ...originalStructuredCloneDescriptor,
+            value: function(...args) {
+              poisonedStructuredCloneCalls += 1;
+              return Reflect.apply(originalStructuredCloneDescriptor.value, globalThis, args);
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      assert.throws(() => selectorInputFor(poisonAction),
+        /actor-observable snapshot global binding changed during caller reflection/);
+      assert.equal(poisoned, true);
+      assert.equal(poisonedStructuredCloneCalls, 0,
+        'the selector must not dispatch through a structuredClone replacement installed by a caller trap');
+    } finally {
+      Object.defineProperty(globalThis, 'structuredClone', originalStructuredCloneDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'structuredClone'),
+      originalStructuredCloneDescriptor,
+      'the hostile intrinsic canary restores the exact original global descriptor');
+  }
+
+  // A transition descriptor callback must not be followed by ambient array
+  // iteration after the page realm has been modified. The selector rejects
+  // the poisoned iterator before traversing Object.keys(action)'s result.
+  {
+    const originalIteratorDescriptor =
+      Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+    assert.ok(originalIteratorDescriptor
+      && typeof originalIteratorDescriptor.value === 'function');
+    let poisonedIteratorCalls = 0;
+    let poisoned = false;
+    const poisonIteratorAction = new Proxy({
+      actorId: 'ally-1', targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+      resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true }
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'resourceTransition' && !poisoned) {
+          poisoned = true;
+          Object.defineProperty(Array.prototype, Symbol.iterator, {
+            ...originalIteratorDescriptor,
+            value: function(...args) {
+              poisonedIteratorCalls += 1;
+              return Reflect.apply(originalIteratorDescriptor.value, this, args);
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    let selectorError = null;
+    let iteratorCallsBeforeCleanup = null;
+    try {
+      try {
+        selectorInputFor(poisonIteratorAction);
+      } catch (error) {
+        selectorError = error;
+      }
+      // Capture this before running assertion helpers: Node's own assertion
+      // machinery may legitimately use the ambient array iterator.
+      iteratorCallsBeforeCleanup = poisonedIteratorCalls;
+    } finally {
+      Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+    }
+    assert.ok(selectorError,
+      'the selector must reject a changed intrinsic before processing the candidate');
+    assert.match(selectorError.message,
+      /actor-observable snapshot intrinsic changed during caller reflection/);
+    assert.equal(poisoned, true);
+    assert.equal(iteratorCallsBeforeCleanup, 0,
+      'the selector must detect a poisoned iterator before ambient traversal');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+      originalIteratorDescriptor,
+      'the hostile iterator canary restores the exact original descriptor');
+  }
+}
+
 // Public event observations must not expose the private skill that produced
 // a passive/status effect. Action events retain their skill label, and an
 // already-public own skillName field remains distinct from a skill-derived name.
