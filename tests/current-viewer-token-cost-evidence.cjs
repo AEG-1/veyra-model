@@ -1509,6 +1509,55 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     'token affordability must be decided before availability and action-envelope callbacks');
 }
 
+// A malformed token maximum on an unrelated opponent is not part of the
+// owner's affordability ledger. Keep roster-wide descriptor safety, but scope
+// token-ledger value rejection to the controlled actor whose turn is being
+// evaluated. This paired positive case prevents an unused opponent field from
+// suppressing an otherwise valid own-turn candidate set.
+{
+  const payload = battlePayload('Fireball', 6);
+  payload.me.tokens = 40;
+  payload.teams.ally.players_by_num['1'].tokens = 40;
+  payload.teams.ally.players_by_num['1'].advanced_class_name = 'Mage';
+  payload.teams.ally.players_by_num['1'].role = 'Mage';
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  const opponent = bridge.roster.find(unit => unit.side === 'enemy');
+  assert.ok(actor && opponent);
+  assert.equal(actor.tokens, 40);
+  Object.defineProperty(opponent, 'tokensMax', {
+    value: undefined, enumerable: true, configurable: true, writable: true
+  });
+  const provider =
+    CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const context = {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientNormalizedState: normalized,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const legal = provider(bridge.roster, bridge.actorId, context);
+  assert.ok(legal.length > 0,
+    'an opponent own-undefined maximum must not suppress the owner's valid Fireball candidate');
+  const disposition = legal._nativeDecisionMetadata.skillDispositionReport.find(row =>
+    row.skillName === 'Fireball');
+  assert.ok(disposition);
+  assert.equal(disposition.status, 'available',
+    'the actor's own valid token ledger remains eligible when only an unused opponent max is malformed');
+}
+
 // Exercise the same affordability boundary through the maintained R244
 // current-viewer factory. The R244 inventory capability is built from the same
 // response snapshot, while the Native catalog must still reject Fireball
