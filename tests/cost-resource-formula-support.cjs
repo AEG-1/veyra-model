@@ -514,6 +514,7 @@ async function main() {
       currentViewerDescriptorSource: null,
       currentViewerCostFieldPresent: null,
       currentViewerTokenDescriptorObservations: null,
+      decisionSourceBinding: null,
       transitionEvidence: null
     }
   }, 'after-action debit chronology remains explicit and unbound direct actions do not fabricate provenance');
