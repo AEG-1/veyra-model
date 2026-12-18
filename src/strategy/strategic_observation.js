@@ -41,6 +41,8 @@ const ACTOR_OBSERVATION_MAX_NESTED_KEYS = 128;
 const ACTOR_OBSERVATION_MAX_SOURCE_STATE_KEYS = 32;
 const ACTOR_OBSERVATION_MAX_GRAPH_DEPTH = 64;
 const ACTOR_OBSERVATION_MAX_ARRAY_LENGTH = 100000;
+const ACTOR_OBSERVATION_MAX_RESOURCE_TRANSITION_PROTOTYPE_DEPTH = 32;
+const ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATUS_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservationHasOwn(object, key) {
   return ACTOR_OBSERVATION_REFLECT_APPLY(
@@ -65,6 +67,111 @@ function actorObservationOwnDataValue(record, field) {
   } catch (_reflectionError) {
     return undefined;
   }
+}
+
+const ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATES = Object.freeze([
+  'missing',
+  'explicit_null',
+  'own_data_valid',
+  'accessor',
+  'inherited',
+  'reflection_failed',
+  'malformed'
+]);
+
+function actorObservationResourceTransitionFailureReason(error) {
+  if (!error || (typeof error !== 'object' && typeof error !== 'function')) return null;
+  try {
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'reason');
+    actorObservationAssertIntrinsicsIntact();
+    if (descriptor && actorObservationHasOwn(descriptor, 'value')
+        && typeof descriptor.value === 'string') return descriptor.value;
+  } catch (_reflectionError) {
+    actorObservationAssertIntrinsicsIntact();
+  }
+  return null;
+}
+
+function actorObservationInspectResourceTransition(action) {
+  if (!action || typeof action !== 'object') return { state: 'malformed', value: undefined };
+
+  let descriptor;
+  let ownDescriptorFailed = false;
+  try {
+    descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, 'resourceTransition');
+  } catch (_reflectionError) {
+    ownDescriptorFailed = true;
+  }
+  actorObservationAssertIntrinsicsIntact();
+  if (ownDescriptorFailed) return { state: 'reflection_failed', value: undefined };
+
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(action);
+    } catch (_reflectionError) {
+      return { state: 'reflection_failed', value: undefined };
+    }
+    actorObservationAssertIntrinsicsIntact();
+    for (let depth = 0; prototype !== null
+        && depth < ACTOR_OBSERVATION_MAX_RESOURCE_TRANSITION_PROTOTYPE_DEPTH; depth += 1) {
+      let inheritedDescriptor;
+      try {
+        inheritedDescriptor =
+          ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, 'resourceTransition');
+      } catch (_reflectionError) {
+        return { state: 'reflection_failed', value: undefined };
+      }
+      actorObservationAssertIntrinsicsIntact();
+      if (inheritedDescriptor) return { state: 'inherited', value: undefined };
+      try {
+        prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(prototype);
+      } catch (_reflectionError) {
+        return { state: 'reflection_failed', value: undefined };
+      }
+      actorObservationAssertIntrinsicsIntact();
+    }
+    if (prototype !== null) return { state: 'reflection_failed', value: undefined };
+    return { state: 'missing', value: undefined };
+  }
+
+  if (!descriptor.enumerable) return { state: 'malformed', value: undefined };
+  if (!actorObservationHasOwn(descriptor, 'value')) {
+    return { state: 'accessor', value: undefined };
+  }
+  if (descriptor.value === null) return { state: 'explicit_null', value: null };
+  if (descriptor.value === undefined) return { state: 'malformed', value: undefined };
+
+  let snapshot;
+  try {
+    snapshot = snapshotResourceTransition(descriptor.value);
+  } catch (error) {
+    actorObservationAssertIntrinsicsIntact();
+    const reason = actorObservationResourceTransitionFailureReason(error);
+    if (reason === 'accessor' || reason === 'inherited' || reason === 'reflection_failed') {
+      return { state: reason, value: undefined };
+    }
+    return { state: 'malformed', value: undefined };
+  }
+  actorObservationAssertIntrinsicsIntact();
+  if (snapshot === null) return { state: 'explicit_null', value: null };
+  return { state: 'own_data_valid', value: snapshot };
+}
+
+function actorObservationResourceTransitionInfo(action) {
+  if (action && typeof action === 'object') {
+    try {
+      const info = ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_GET,
+        ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATUS_BY_ACTION,
+        [action]
+      );
+      if (info && ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATES.includes(info.state)) return info;
+    } catch (_weakMapError) {
+      actorObservationAssertIntrinsicsIntact();
+    }
+  }
+  return actorObservationInspectResourceTransition(action);
 }
 
 function actorObservationSetFromArray(values) {
@@ -974,19 +1081,16 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       const value = safeScalar(action[field] ?? action.skill?.[field]);
       if (value !== undefined) projected[field] = value;
     }
-    // Carry only the own-data operands the shared AdvancedResource reducer
-    // consumes. Explicit null means a known no-transition action; missing,
-    // inherited and accessor-backed slots remain unknown. Evidence strings
-    // and unrelated action metadata never enter the actor-observable view.
-    const resourceTransition = actorObservationOwnDataValue(action, 'resourceTransition');
-    if (resourceTransition !== undefined) {
-      try {
-        projected.resourceTransition = snapshotResourceTransition(resourceTransition);
-      } catch (_invalidTransitionError) {
-        // Resource-transition metadata does not determine whether the
-        // caller-certified candidate is legal. Keep malformed/accessor-backed
-        // transition operands unknown without rejecting the whole action set.
-      }
+    // Preserve a non-sensitive disposition for the source slot. The reducer
+    // operands themselves cross this boundary only when a complete own-data
+    // snapshot succeeded; invalid transition metadata never removes a legal
+    // candidate and never masquerades as an explicit no-transition action.
+    const resourceTransitionInfo = actorObservationResourceTransitionInfo(action);
+    projected.resourceTransitionState = resourceTransitionInfo.state;
+    if (resourceTransitionInfo.state === 'explicit_null') {
+      projected.resourceTransition = null;
+    } else if (resourceTransitionInfo.state === 'own_data_valid') {
+      projected.resourceTransition = resourceTransitionInfo.value;
     }
     if (Array.isArray(action.targetIds)) {
       projected.targets = action.targetIds.map(id => targetRef(id, refs)).filter(Boolean);
@@ -1195,33 +1299,11 @@ function deepFreezeSelectorInput(value) {
 function cloneActorObservableLegalAction(action) {
   if (!action || typeof action !== 'object') return ACTOR_OBSERVATION_STRUCTURED_CLONE(action);
 
-  // structuredClone reads enumerable getters. Snapshot the transition slot
-  // first, omit it from the clone source, then reattach only validated reducer
-  // operands. This keeps outer/nested resourceTransition accessors out of the
-  // pre-projection clone boundary while retaining the established clone
-  // semantics for the action's other fields.
-  let safeResourceTransition;
-  let hasSafeResourceTransition = false;
-  let transitionDescriptor;
-  try {
-    transitionDescriptor =
-      ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, 'resourceTransition');
-  } catch (_transitionDescriptorError) {
-    transitionDescriptor = null;
-  }
-  actorObservationAssertIntrinsicsIntact();
-  if (transitionDescriptor && transitionDescriptor.enumerable
-      && actorObservationHasOwn(transitionDescriptor, 'value')
-      && transitionDescriptor.value !== undefined) {
-    try {
-      safeResourceTransition = snapshotResourceTransition(transitionDescriptor.value);
-      hasSafeResourceTransition = true;
-    } catch (_invalidTransitionError) {
-      // Invalid transition metadata is unknown and does not remove a candidate.
-    }
-  }
-  // The reducer snapshot also executes caller Proxy reflection traps. Do not
-  // traverse another source value until captured realm intrinsics are checked.
+  // structuredClone reads enumerable getters. Inspect and snapshot the
+  // resourceTransition slot before cloning the rest of the action. Keep its
+  // bounded disposition in a private WeakMap so caller-supplied sidecar fields
+  // cannot forge knownness or cross into the actor-observable projection.
+  const transitionInfo = actorObservationInspectResourceTransition(action);
   actorObservationAssertIntrinsicsIntact();
 
   const cloneSource = ACTOR_OBSERVATION_OBJECT_CREATE(null);
@@ -1229,7 +1311,7 @@ function cloneActorObservableLegalAction(action) {
   actorObservationAssertIntrinsicsIntact();
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
-    if (key === 'resourceTransition') continue;
+    if (key === 'resourceTransition' || key === 'resourceTransitionState') continue;
     const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
     actorObservationAssertIntrinsicsIntact();
     if (!descriptor || !descriptor.enumerable) continue;
@@ -1240,7 +1322,14 @@ function cloneActorObservableLegalAction(action) {
   // changed globals before the captured clone intrinsic is used.
   actorObservationAssertIntrinsicsIntact();
   const safe = ACTOR_OBSERVATION_STRUCTURED_CLONE(cloneSource);
-  if (hasSafeResourceTransition) safe.resourceTransition = safeResourceTransition;
+  if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
+    safe.resourceTransition = transitionInfo.value;
+  }
+  ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_SET,
+    ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATUS_BY_ACTION,
+    [safe, transitionInfo]
+  );
   return safe;
 }
 
