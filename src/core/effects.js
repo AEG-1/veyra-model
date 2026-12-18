@@ -8835,7 +8835,15 @@ function blackSkyRainQueueFailure(reason, message) {
   error.reason = reason;
   throw error;
 }
+const BLACK_SKY_RAIN_ROW_FIELDS = [
+  'targetId', 'damage', 'turnsRemaining', 'poisonedMultiplier'
+];
 function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
+  // Queue publication happens after immediate damage, so the only possible
+  // post-damage write is to this exact Engine-owned, non-Proxy combatant.
+  // A Proxy wrapper is not admitted by the private WeakSet capability.
+  assertEngineOwnedAegisParticipant(owner, 'Black Sky rain owner');
+
   const field = 'blackSkyRainQueue';
   let ownerDescriptor;
   try {
@@ -8844,8 +8852,6 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
     blackSkyRainQueueFailure('owner_reflection_failure',
       'Black Sky rain owner queue destination could not be inspected');
   }
-
-  let originalQueue;
   if (ownerDescriptor) {
     if (!effectsHasOwnProperty(ownerDescriptor, 'value')) {
       blackSkyRainQueueFailure('owner_accessor',
@@ -8855,7 +8861,6 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
       blackSkyRainQueueFailure('owner_not_writable',
         'Black Sky rain owner queue destination must be writable before target damage');
     }
-    originalQueue = ownerDescriptor.value;
   } else {
     const inherited = effectsHasInheritedOwnDescriptor(owner, field);
     if (inherited.status !== 'absent') {
@@ -8873,20 +8878,14 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
       blackSkyRainQueueFailure('owner_not_extensible',
         'Black Sky rain owner must be extensible before creating its queue');
     }
-    originalQueue = null;
   }
 
-  let queueIsArray = false;
-  try {
-    queueIsArray = EFFECTS_ARRAY_IS_ARRAY(originalQueue);
-  } catch (_reflectionError) {
-    blackSkyRainQueueFailure('queue_reflection_failure',
-      'Black Sky rain queue array state could not be inspected');
-  }
-
+  const originalQueue = ownerDescriptor && EFFECTS_ARRAY_IS_ARRAY(ownerDescriptor.value)
+    ? ownerDescriptor.value : null;
   const stagedQueue = new EFFECTS_ARRAY_CONSTRUCTOR();
-  let refreshed = false;
-  if (queueIsArray) {
+  let prior = null;
+  let priorDescriptors = null;
+  if (originalQueue) {
     let queuePrototype;
     let lengthDescriptor;
     try {
@@ -8908,7 +8907,8 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
     for (let index = 0; index < lengthDescriptor.value; index += 1) {
       let slot;
       try {
-        slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(originalQueue, EFFECTS_STRING_CONSTRUCTOR(index));
+        slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          originalQueue, EFFECTS_STRING_CONSTRUCTOR(index));
       } catch (_reflectionError) {
         blackSkyRainQueueFailure('queue_reflection_failure',
           'Black Sky rain queue row could not be inspected');
@@ -8918,67 +8918,171 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
           'Black Sky rain queue rows must be dense own-data entries');
       }
       const row = slot.value;
-      let rowTargetDescriptor = null;
-      if (row != null && (typeof row === 'object' || typeof row === 'function')) {
+      if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)) {
+        blackSkyRainQueueFailure('queue_row_invalid',
+          'Black Sky rain queue rows must be ordinary own-data records');
+      }
+      let rowPrototype;
+      try {
+        rowPrototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(row);
+      } catch (_reflectionError) {
+        blackSkyRainQueueFailure('queue_row_reflection_failure',
+          'Black Sky rain queue row prototype could not be inspected');
+      }
+      if (rowPrototype !== EFFECTS_OBJECT_PROTOTYPE && rowPrototype !== null) {
+        blackSkyRainQueueFailure('queue_row_shape_invalid',
+          'Black Sky rain queue rows must have an ordinary or null prototype');
+      }
+
+      const rowDescriptors = EFFECTS_OBJECT_CREATE(null);
+      for (let fieldIndex = 0; fieldIndex < BLACK_SKY_RAIN_ROW_FIELDS.length; fieldIndex += 1) {
+        const rowField = BLACK_SKY_RAIN_ROW_FIELDS[fieldIndex];
+        let rowDescriptor;
         try {
-          rowTargetDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row, 'targetId');
+          rowDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row, rowField);
         } catch (_reflectionError) {
           blackSkyRainQueueFailure('queue_row_reflection_failure',
-            'Black Sky rain queue target identity could not be inspected');
+            'Black Sky rain queue row fields could not be inspected');
         }
+        if (!rowDescriptor || rowDescriptor.enumerable !== true
+            || !effectsHasOwnProperty(rowDescriptor, 'value')) {
+          blackSkyRainQueueFailure('queue_row_invalid',
+            'Black Sky rain queue rows require enumerable own-data fields');
+        }
+        rowDescriptors[rowField] = rowDescriptor;
       }
-      if (rowTargetDescriptor && !effectsHasOwnProperty(rowTargetDescriptor, 'value')) {
-        blackSkyRainQueueFailure('queue_row_accessor',
-          'Black Sky rain queue target identities must be own data properties');
+      const rowTargetId = rowDescriptors.targetId.value;
+      if (typeof rowTargetId !== 'string'
+          || !(rowDescriptors.damage.value >= 0)
+          || !EFFECTS_NUMBER_IS_FINITE(rowDescriptors.damage.value)
+          || !EFFECTS_NUMBER_IS_SAFE_INTEGER(rowDescriptors.turnsRemaining.value)
+          || rowDescriptors.turnsRemaining.value < 0
+          || !(rowDescriptors.poisonedMultiplier.value >= 0)
+          || !EFFECTS_NUMBER_IS_FINITE(rowDescriptors.poisonedMultiplier.value)) {
+        blackSkyRainQueueFailure('queue_row_invalid',
+          'Black Sky rain queue row values do not satisfy the lifecycle contract');
       }
-      if (!refreshed && rowTargetDescriptor && rowTargetDescriptor.value === targetId) {
-        effectsAppendArrayValue(stagedQueue, effect);
-        refreshed = true;
-      } else {
-        effectsAppendArrayValue(stagedQueue, row);
+      if (!prior && rowTargetId === targetId) {
+        for (let fieldIndex = 0; fieldIndex < BLACK_SKY_RAIN_ROW_FIELDS.length; fieldIndex += 1) {
+          const rowField = BLACK_SKY_RAIN_ROW_FIELDS[fieldIndex];
+          if (rowDescriptors[rowField].writable !== true) {
+            blackSkyRainQueueFailure('queue_row_not_writable',
+              'A matching Black Sky rain row must be writable before target damage');
+          }
+        }
+        prior = row;
+        priorDescriptors = rowDescriptors;
       }
+      effectsAppendArrayValue(stagedQueue, row);
     }
   }
-  if (!refreshed) effectsAppendArrayValue(stagedQueue, effect);
-
+  if (prior) {
+    // The staged array retains the exact previous row object. Refresh it in
+    // place before damage, with descriptor rollback if target preflight rejects.
+    // This preserves the old Object.assign identity contract without allowing
+    // a frozen/accessor row to fail after HP/shield mutation.
+  } else {
+    effectsAppendArrayValue(stagedQueue, effect);
+  }
   return {
-    descriptor: ownerDescriptor,
+    ownerDescriptor,
     stagedQueue,
-    refreshed
+    prior,
+    priorDescriptors,
+    effect,
+    updatedFields: [],
+    ownerCommitted: false
   };
+}
+function restoreBlackSkyRainPriorRow(prepared) {
+  if (!prepared.prior) return;
+  for (let index = prepared.updatedFields.length - 1; index >= 0; index -= 1) {
+    const field = prepared.updatedFields[index];
+    try {
+      EFFECTS_OBJECT_DEFINE_PROPERTY(prepared.prior, field, prepared.priorDescriptors[field]);
+    } catch (_rollbackError) {
+      blackSkyRainQueueFailure('queue_row_rollback_failed',
+        'Black Sky rain row refresh could not be rolled back after rejected target damage');
+    }
+  }
+  prepared.updatedFields.length = 0;
+}
+function updateBlackSkyRainPriorRow(prepared) {
+  if (!prepared.prior) return;
+  for (let index = 0; index < BLACK_SKY_RAIN_ROW_FIELDS.length; index += 1) {
+    const field = BLACK_SKY_RAIN_ROW_FIELDS[index];
+    const descriptor = prepared.priorDescriptors[field];
+    try {
+      EFFECTS_OBJECT_DEFINE_PROPERTY(prepared.prior, field, {
+        ...descriptor,
+        value: prepared.effect[field]
+      });
+      prepared.updatedFields.push(field);
+    } catch (_writeError) {
+      restoreBlackSkyRainPriorRow(prepared);
+      blackSkyRainQueueFailure('queue_row_commit_failed',
+        'Black Sky rain matching row could not be safely refreshed');
+    }
+  }
+  // Do not trust a Proxy trap's successful return alone: verify the exact
+  // descriptor/value set that will be retained by the staged queue.
+  for (let index = 0; index < BLACK_SKY_RAIN_ROW_FIELDS.length; index += 1) {
+    const field = BLACK_SKY_RAIN_ROW_FIELDS[index];
+    const actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prepared.prior, field);
+    const expected = { ...prepared.priorDescriptors[field], value: prepared.effect[field] };
+    if (!actual || !effectsHasOwnProperty(actual, 'value')
+        || actual.value !== expected.value || actual.writable !== expected.writable
+        || actual.enumerable !== expected.enumerable
+        || actual.configurable !== expected.configurable) {
+      restoreBlackSkyRainPriorRow(prepared);
+      blackSkyRainQueueFailure('queue_row_commit_mismatch',
+        'Black Sky rain matching row did not retain the exact refreshed own-data descriptors');
+    }
+  }
 }
 function commitBlackSkyRainQueue(owner, prepared) {
   const field = 'blackSkyRainQueue';
-  const descriptor = prepared.descriptor;
+  const descriptor = prepared.ownerDescriptor;
   const nextDescriptor = descriptor
     ? { ...descriptor, value: prepared.stagedQueue }
     : { value: prepared.stagedQueue, writable: true, enumerable: true, configurable: true };
-  try {
-    EFFECTS_OBJECT_DEFINE_PROPERTY(owner, field, nextDescriptor);
-  } catch (_writeError) {
-    blackSkyRainQueueFailure('owner_commit_failed',
-      'Black Sky rain owner queue destination changed before commit');
-  }
+  // prepareBlackSkyRainQueueCommit proved owner is a plain Engine-owned
+  // participant and this own slot is writable (or safely creatable). The
+  // captured defineProperty therefore has no caller Proxy/setter path.
+  EFFECTS_OBJECT_DEFINE_PROPERTY(owner, field, nextDescriptor);
+  prepared.ownerCommitted = true;
 }
 function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, applyImmediately = true } = {}) {
-  if (!owner || typeof owner !== 'object' || !target || !target.id) {
+  if (!owner || !target) {
     throw new TypeError('Black Sky rain requires an owner and a target');
+  }
+  assertEngineOwnedAegisParticipant(target, 'Black Sky rain target');
+  const targetIdDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'id');
+  if (!targetIdDescriptor || !effectsHasOwnProperty(targetIdDescriptor, 'value')
+      || (typeof targetIdDescriptor.value !== 'string'
+        && !(typeof targetIdDescriptor.value === 'number' && EFFECTS_NUMBER_IS_FINITE(targetIdDescriptor.value)))) {
+    blackSkyRainQueueFailure('target_identity_invalid',
+      'Black Sky rain requires an own data target identity');
   }
   if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount) || !EFFECTS_NUMBER_IS_INTEGER(turns) || turns < 1
       || !(poisonedMultiplier >= 0) || !EFFECTS_NUMBER_IS_FINITE(poisonedMultiplier)) throw new TypeError('Invalid rain input');
   const targetPoisoned = isPoisonActive(target);
-  const targetId = EFFECTS_STRING_CONSTRUCTOR(target.id);
+  const targetId = EFFECTS_STRING_CONSTRUCTOR(targetIdDescriptor.value);
   const effect = { targetId, damage: amount, turnsRemaining: turns, poisonedMultiplier };
-  // Stage a complete replacement queue and prove the owner destination is
-  // writable before target HP/shield state can change. Frozen queue arrays and
-  // frozen matching rows are safe because no caller-owned queue data is
-  // mutated; the refreshed row is replaced at its original position.
   const preparedQueue = prepareBlackSkyRainQueueCommit(owner, targetId, effect);
-  const immediate = applyImmediately
-    ? applyDamage(target, amount * (targetPoisoned ? poisonedMultiplier : 1), { source: 'Black Sky Volley', tag: 'rain' })
-    : null;
+  let immediate = null;
+  try {
+    updateBlackSkyRainPriorRow(preparedQueue);
+    immediate = applyImmediately
+      ? applyDamage(target, amount * (targetPoisoned ? poisonedMultiplier : 1),
+        { source: 'Black Sky Volley', tag: 'rain' })
+      : null;
+  } catch (error) {
+    restoreBlackSkyRainPriorRow(preparedQueue);
+    throw error;
+  }
   commitBlackSkyRainQueue(owner, preparedQueue);
-  return { rainDamage: amount, turns, queued: true, refreshed: preparedQueue.refreshed, immediate };
+  return { rainDamage: amount, turns, queued: true, refreshed: Boolean(preparedQueue.prior), immediate };
 }
 function tickBlackSkyRainWhenDue(owner, combatants) {
   if (!owner || !EFFECTS_ARRAY_IS_ARRAY(owner.blackSkyRainQueue) || !owner.blackSkyRainQueue.length) return [];
