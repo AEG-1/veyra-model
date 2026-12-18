@@ -6211,10 +6211,11 @@ async function main() {
         advanced_resource: 0,
         advanced_resource_max: 100,
         advanced_resource_name: 'Rage',
-        // A living same-side Paladin makes the missing-ledger outer envelope
-        // nontrivial in the negative completeness case below.
-        role: slot === 3 ? 'Paladin' : 'Warrior',
-        advanced_class_name: slot === 3 ? 'Paladin' : 'Warrior',
+        // The observed Aegis event is cast by the current actor, so keep the
+        // simulator catalog pairing coherent; its missing own ledger is not a
+        // recipient, while other unprojected allies can have a foreign link.
+        role: slot === 1 ? 'Paladin' : 'Warrior',
+        advanced_class_name: slot === 1 ? 'Paladin' : 'Warrior',
         effects: []
       };
       enemies[String(slot)] = {
