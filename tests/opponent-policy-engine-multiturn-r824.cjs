@@ -3209,7 +3209,32 @@ const r389UltimatePolicy = R389UltimatePolicy.createR389FullMeterUltimateDischar
 assert.equal(skillRules.getSkill('Deadeye Release').ultimate, false);
 assert.equal(skillRules.getSkill('Piercing Starshot').ultimate, true);
 assert.equal(R389UltimatePolicy.R389_SUPPORTED_ULTIMATES.includes('Piercing Starshot'), true);
+const r389CanonicalUltimateNames = Object.keys(skillRules.skillBook().skills)
+  .filter(skillName => skillRules.skillBook().skills[skillName]?.ult === true)
+  .sort();
+assert.deepEqual(
+  Array.from(R389UltimatePolicy.R389_SUPPORTED_ULTIMATES).sort(),
+  r389CanonicalUltimateNames,
+  'R389 supported ultimate allowlist must account for every canonical skill-book ultimate exactly once'
+);
 const r389DirectPolicy = r389UltimatePolicy.createPolicy();
+for (const ultimateSkillName of r389CanonicalUltimateNames) {
+  const input = {
+    observation: {
+      perspective: { actorRef: 'self:archer' },
+      units: [{
+        ref: 'self:archer',
+        public: { resource: 100, resourceMax: 100 }
+      }]
+    },
+    candidates: [
+      { handle: 'candidate:0', skill: 'Deadeye Release' },
+      { handle: 'candidate:1', skill: ultimateSkillName }
+    ]
+  };
+  assert.equal(r389DirectPolicy.selectAction(input), 'candidate:1',
+    'R389 must select every canonical supported ultimate from the exact current candidate set: ' + ultimateSkillName);
+}
 const r389DirectInput = {
   observation: {
     perspective: { actorRef: 'self:archer' },
