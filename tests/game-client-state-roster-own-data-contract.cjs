@@ -169,12 +169,13 @@ function normalize(payload) {
   let poisonedCalls = 0;
   let result = null;
   const descriptor = new Proxy({
+    skill_numeric_id: '7',
     cooldown_remaining: '  ',
     charges_remaining: '2',
     available: '1'
   }, {
     getOwnPropertyDescriptor(target, key) {
-      if (key === 'cooldown_remaining' && !trapTriggered) {
+      if (key === 'skill_numeric_id' && !trapTriggered) {
         trapTriggered = true;
         String.prototype.trim = function poisonedTrim() {
           poisonedCalls += 1;
@@ -207,6 +208,8 @@ function normalize(payload) {
   assert.equal(trapTriggered, true);
   assert.equal(poisonedCalls, 0,
     'readiness normalization uses captured numeric and trim intrinsics after source descriptor callbacks');
+  assert.equal(result.skillNumericId, 7,
+    'captured integer validation must survive the same descriptor callback');
   assert.equal(result.cooldownRemaining, 0);
   assert.equal(result.chargesRemaining, 2);
   assert.equal(result.available, true);
