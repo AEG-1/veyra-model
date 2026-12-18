@@ -22,6 +22,16 @@ const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
 const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
   ? globalThis.structuredClone : null;
+const TOKEN_BOUNDARY_SET_CONSTRUCTOR = Set;
+const TOKEN_BOUNDARY_SET_ADD = Set.prototype.add;
+
+function tokenBoundarySetFromArray(values) {
+  const result = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) {
+    TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
 
 function tokenBoundaryHasOwn(target, key) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_HAS_OWN_PROPERTY, target, [key]);
@@ -56,7 +66,7 @@ const NON_ULTIMATE_RESOURCE_SKILLS = new Map();
 // skill rows list exact resource names but omit a per-skill mode field; do not
 // widen those observed pairs into solo 1v1 readiness waivers. R188/R190 carry
 // their own explicit, distinct solo/team scopes and are not changed here.
-const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = new Set([
+const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = tokenBoundarySetFromArray([
   'NONULTIMATE-ZERO-ADVANCED-RESOURCE-ACTION-PAIRING-R182',
   'SANCTIFIED-BREACH-POST-ACTION-ZERO-METER-READINESS-R187'
 ]);
@@ -178,8 +188,8 @@ const AVAILABILITY_GATES = Object.freeze([
   'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
   'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
 ]);
-const AVAILABILITY_GATE_STATUSES = new Set(['satisfied', 'blocked', 'not_applicable', 'unknown']);
-const RESERVED_ENVELOPE_FIELDS = new Set([
+const AVAILABILITY_GATE_STATUSES = tokenBoundarySetFromArray(['satisfied', 'blocked', 'not_applicable', 'unknown']);
+const RESERVED_ENVELOPE_FIELDS = tokenBoundarySetFromArray([
   'actorId', 'targetId', 'targetIds', 'targetCount', 'skill', 'legalityEvidence', 'catalogSource'
 ]);
 
