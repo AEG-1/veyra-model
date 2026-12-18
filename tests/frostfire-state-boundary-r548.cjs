@@ -1540,6 +1540,141 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
   }, 'a rejected stale tick must not consume the original counters');
 }
 
+// Damage destination validation is part of the Frostfire owner-start
+// transaction. A readonly HP slot must reject before the parent ledger is
+// replaced, even though the Frostfire rows themselves are valid and writable.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-readonly-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
+  Object.defineProperty(unit, 'hp', {
+    value: 1000, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1000);
+  assert.strictEqual(unit.frostfireEffects, originalParent,
+    'invalid HP destination must not consume or replace the Frostfire parent');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// A direct Frostfire HP setter can mutate the backing combatant and still
+// throw. The standalone public tick must roll back both the HP write and the
+// already-published Frostfire parent/counters.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-standalone-mutating-hp-setter-rollback',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  const originalEffects = unit.frostfireEffects;
+  const originalRow = originalEffects[0];
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    set(target, key, value) {
+      if (key === 'hp' && !injected) {
+        injected = true;
+        Reflect.set(target, key, value, target);
+        throw new Error('HP setter mutated backing state before rejecting Frostfire damage');
+      }
+      return Reflect.set(target, key, value, target);
+    }
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(proxy),
+    /HP setter mutated backing state before rejecting Frostfire damage/);
+  assert.equal(injected, true,
+    'the hostile HP setter must run after Frostfire has published its consumed parent');
+  assert.equal(unit.hp, 1000,
+    'standalone Frostfire rollback restores HP even after a setter mutates then throws');
+  assert.strictEqual(unit.frostfireEffects, originalEffects,
+    'standalone Frostfire rollback restores the original parent identity');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  });
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// The full ordered owner-start sequence preflights its later DoT damage before
+// the earlier Frostfire tick can publish a replacement parent or marker.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-poison-owner-start-readonly-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  api.effects.addPoison(unit, 2);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
+  Object.defineProperty(unit, 'hp', {
+    value: 1000, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1000);
+  assert.strictEqual(unit.frostfireEffects, originalParent);
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(unit.poisonTurns, 2,
+    'the later Poison state remains unchanged when the shared owner-start preflight fails');
+  assert.equal(unit.poisoned, true);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// A parent defineProperty trap may re-enter and invalidate HP after the initial
+// read-side check. The post-publication preflight must restore the old parent
+// before reporting the new destination failure.
+{
+  const backing = makeCombatant({
+    id: 'frostfire-owner-start-parent-reentry-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(backing, 100, 2);
+  const originalParent = backing.frostfireEffects;
+  const originalRow = originalParent[0];
+  let hpRewritten = false;
+  const proxy = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects' && !hpRewritten) {
+        hpRewritten = true;
+        const hpDescriptor = Object.getOwnPropertyDescriptor(target, 'hp');
+        Object.defineProperty(target, 'hp', {
+          ...hpDescriptor,
+          writable: false
+        });
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(proxy), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(hpRewritten, true);
+  assert.equal(backing.hp, 1000);
+  assert.strictEqual(backing.frostfireEffects, originalParent,
+    'a re-entrant invalidation must roll the just-published Frostfire parent back');
+  assert.strictEqual(backing.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(backing.dotOwnerStartTicksApplied, false);
+}
+
 // Imported duplicate active records are not guessed/combined by the runtime.
 const duplicate = makeCombatant({
   id: 'frostfire-duplicate-target',
@@ -1559,5 +1694,269 @@ assert.throws(
   () => tickFrostfireWhenDue(duplicate),
   error => error.code === 'FROSTFIRE_ACTIVE_STACK_STATE_UNSUPPORTED'
 );
+
+
+// A later Bleed failure occurs after Burn has successfully set its one-action
+// latch. The outer owner-start rollback must restore that action-facing state.
+{
+  const unit = makeCombatant({
+    id: 'owner-start-burn-latch-cross-tick-rollback',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 1,
+    poisoned: true,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false,
+    bleedStacks: 1,
+    bleedTurns: 1
+  });
+  addFrostfire(unit, 100, 2);
+  const originalEffects = unit.frostfireEffects;
+  const originalRow = originalEffects[0];
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'hp' && inner.hp === 930 && inner.burnActionPending === true && !injected) {
+        injected = true;
+        throw new Error('opaque later Bleed HP descriptor failure after Burn latch');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy, {
+    burnOutgoingPenaltyForAction: true
+  }), error => error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+    && error.field === 'hp' && error.reason === 'reflection_failure');
+  assert.equal(injected, true,
+    'the later failure must occur after Frostfire, Poison, Burn and the Burn action latch');
+  assert.equal(unit.hp, 1000);
+  assert.strictEqual(unit.frostfireEffects, originalEffects);
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  });
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+  assert.equal(unit.poisonTurns, 1);
+  assert.equal(unit.burnTurns, 1);
+  assert.equal(unit.burnActionPending, false,
+    'the Burn one-action latch must roll back when a later owner-start tick fails');
+  assert.equal(unit.bleedTurns, 1);
+  assert.equal(unit.bleedStacks, 1);
+}
+
+// Owner-start spans several individually transactional damage calls. If a
+// later Poison/Burn/Bleed destination fails after an earlier Frostfire tick
+// and Poison tick have committed, the complete owner-start write set rolls back.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-cross-tick-rollback',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 2,
+    poisoned: true,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  addFrostfire(unit, 100, 2);
+  const originalEffects = unit.frostfireEffects;
+  const originalRow = originalEffects[0];
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(inner, key) {
+      // Frostfire (50) and Poison (10) have already committed when HP reaches
+      // 940. Fail the subsequent Burn HP preflight exactly once.
+      if (key === 'hp' && inner.hp === 940 && !injected) {
+        injected = true;
+        throw new Error('opaque later Burn HP descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'reflection_failure');
+  assert.equal(injected, true,
+    'the injected later-tick failure must occur after Frostfire and Poison damage');
+  assert.equal(unit.hp, 1000,
+    'the prior Frostfire and Poison HP commits must be rolled back');
+  assert.strictEqual(unit.frostfireEffects, originalEffects,
+    'the original target-scoped Frostfire parent must be restored');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow,
+    'the original Frostfire row identity must be restored');
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  }, 'the earlier Frostfire tick must not consume its row');
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'the failed owner-start phase must remain retryable');
+  assert.equal(unit.poisonTurns, 2);
+  assert.equal(unit.poisoned, true);
+  assert.equal(unit.burnTurns, 2);
+  assert.equal(unit.burnDamagePenaltyActive, true);
+  assert.equal(unit.burnActionPending, false);
+}
+
+
+// The same cross-tick rollback includes nested source-owned shield balances.
+// Frostfire and Poison consume the Oath layer to 40 before the Burn HP
+// descriptor fails; both the aggregate shield and original layer object must
+// return to their exact pre-owner-start values.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-nested-shield-rollback',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 2,
+    poisoned: true,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  unit.shield = 100;
+  unit.oathShieldLayer = {
+    remaining: 100,
+    capacity: 100,
+    turnsRemaining: 2
+  };
+  addFrostfire(unit, 100, 2);
+  const originalEffects = unit.frostfireEffects;
+  const originalRow = originalEffects[0];
+  const originalLayer = unit.oathShieldLayer;
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(inner, key) {
+      // The first two ordered ticks have consumed 60 shield in total; fail the
+      // later Burn HP preflight once the nested Oath balance reaches 40.
+      if (key === 'hp' && inner.shield === 40 && !injected) {
+        injected = true;
+        throw new Error('opaque later Burn HP descriptor failure with active shield');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.message === 'opaque later Burn HP descriptor failure with active shield');
+  assert.equal(injected, true,
+    'the injected failure must occur after Frostfire and Poison consumed the Oath layer');
+  assert.equal(unit.hp, 1000);
+  assert.equal(unit.shield, 100,
+    'the aggregate shield must be restored after earlier tick consumption');
+  assert.strictEqual(unit.oathShieldLayer, originalLayer,
+    'the original Oath layer object must remain linked after rollback');
+  assert.equal(originalLayer.remaining, 100,
+    'the nested source-owned remaining balance must be restored');
+  assert.equal(originalLayer.turnsRemaining, 2);
+  assert.strictEqual(unit.frostfireEffects, originalEffects);
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  });
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+  assert.equal(unit.poisonTurns, 2);
+  assert.equal(unit.poisoned, true);
+  assert.equal(unit.burnTurns, 2);
+  assert.equal(unit.burnDamagePenaltyActive, true);
+  assert.equal(unit.burnActionPending, false);
+}
+
+// Owner-start also protects the DoT inputs, not only the HP/shield write set.
+// A callback during destination preflight that changes a captured source clock
+// or maxHP must abort before any stale tick commits, while preserving the
+// caller's newly published input value.
+for (const mutation of [
+  { field: 'bleedStacks', nextValue: 2, initialValue: 1 },
+  { field: 'maxHP', nextValue: 2000, initialValue: 1000 }
+]) {
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-read-set-' + mutation.field,
+    side: 'enemy',
+    maxHP: mutation.initialValue,
+    hp: 1000,
+    poisonTurns: 0,
+    poisoned: false,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: false
+  });
+  unit.bleedStacks = 1;
+  unit.bleedTurns = 2;
+  let shieldDescriptorReads = 0;
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(inner, key) {
+      // The owner-start write-set snapshot reads the shield destination once
+      // and verifies it twice. The next shield descriptor belongs to the
+      // no-commit damage preflight; mutate the DoT read set from that callback.
+      if (key === 'shield') {
+        shieldDescriptorReads += 1;
+        if (shieldDescriptorReads === 4 && !injected) {
+          injected = true;
+          inner[mutation.field] = mutation.nextValue;
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === mutation.field
+      && error.reason === 'read_set_changed_after_preflight');
+  assert.equal(injected, true,
+    mutation.field + ' must change during the callback-capable damage preflight');
+  assert.ok(shieldDescriptorReads >= 4);
+  assert.equal(unit.hp, 1000,
+    'no Frostfire, Poison, Burn or Bleed damage may commit from stale input');
+  assert.equal(unit.bleedStacks, mutation.field === 'bleedStacks' ? 2 : 1,
+    'the caller-published Bleed source input is preserved');
+  assert.equal(unit.maxHP, mutation.field === 'maxHP' ? 2000 : 1000,
+    'the caller-published maxHP source input is preserved');
+  assert.equal(unit.bleedTurns, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'an owner-start with a changed read set remains retryable');
+}
+
+// A Proxy may lie about maxHP through ordinary property reads while the
+// own-data descriptor remains unchanged. Burn must use the exact maxHP scalar
+// already included in the cumulative damage preflight, never a fresh [[Get]].
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-burn-captured-maxhp',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 0,
+    poisoned: false,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  unit.bleedStacks = 0;
+  unit.bleedTurns = 0;
+  let maxHPGetCalls = 0;
+  const proxy = new Proxy(unit, {
+    get(inner, key, receiver) {
+      if (key === 'maxHP') {
+        maxHPGetCalls += 1;
+        return 2000;
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const events = api.effects.tickStartOfOwnerTurn(proxy);
+  const burnEvent = events.find(event => event.source === 'burn' && event.tag === 'burn_tick');
+  assert.ok(burnEvent);
+  assert.equal(burnEvent.dealt, 10,
+    'Burn uses the captured 1% of descriptor maxHP (1000), not the Proxy get value (2000)');
+  assert.equal(unit.hp, 990);
+  assert.equal(maxHPGetCalls, 0,
+    'the owner-start Burn resolver must not reread maxHP after preflight');
+}
 
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');
