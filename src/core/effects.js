@@ -231,6 +231,11 @@ function resolveCombatClass(unit) {
 
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
+// Rain queue/row identities are separate capabilities. Only rows created by
+// this module may be refreshed in place; caller wrappers and Proxy rows fail
+// closed before an attacker-controlled defineProperty trap can run.
+const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES = new WeakSet();
+const ENGINE_OWNED_BLACK_SKY_RAIN_ROWS = new WeakSet();
 const TAUNT_SOURCES = effectsSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
 function assertEngineOwnedAegisParticipant(participant, label) {
@@ -571,6 +576,7 @@ function cloneCombatantsPreservingExistingOwnership(value) {
   if (cloneInput === null) return null;
   const ownership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   const ledgerOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
+  const rainQueueOwnership = new EFFECTS_ARRAY_CONSTRUCTOR(sourceParticipants.length);
   let hasOwnedParticipant = false;
   for (let index = 0; index < sourceParticipants.length; index += 1) {
     const sourceSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceParticipants, String(index));
@@ -604,6 +610,48 @@ function cloneCombatantsPreservingExistingOwnership(value) {
         && effectsWeakSetHas(ENGINE_OWNED_AEGIS_LEDGERS, ledgerDescriptor.value));
     }
     effectsWriteArrayIndex(ledgerOwnership, index, ownedLedger);
+    let ownedRainQueue = null;
+    if (owned) {
+      let rainQueueDescriptor;
+      try {
+        rainQueueDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          participant, 'blackSkyRainQueue'
+        );
+      } catch (_reflectionError) {
+        return null;
+      }
+      if (rainQueueDescriptor && aegisEngineSnapshotHasOwn(rainQueueDescriptor, 'value')
+          && rainQueueDescriptor.value != null
+          && EFFECTS_ARRAY_IS_ARRAY(rainQueueDescriptor.value)
+          && effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, rainQueueDescriptor.value)) {
+        const sourceQueue = rainQueueDescriptor.value;
+        let queueLengthDescriptor;
+        try {
+          queueLengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceQueue, 'length');
+        } catch (_reflectionError) {
+          return null;
+        }
+        if (!queueLengthDescriptor || !aegisEngineSnapshotHasOwn(queueLengthDescriptor, 'value')
+            || !EFFECTS_NUMBER_IS_SAFE_INTEGER(queueLengthDescriptor.value)
+            || queueLengthDescriptor.value < 0
+            || queueLengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH) return null;
+        const rowFlags = new EFFECTS_ARRAY_CONSTRUCTOR(queueLengthDescriptor.value);
+        for (let rowIndex = 0; rowIndex < queueLengthDescriptor.value; rowIndex += 1) {
+          let rowSlot;
+          try {
+            rowSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceQueue, String(rowIndex));
+          } catch (_reflectionError) {
+            return null;
+          }
+          if (!rowSlot || !aegisEngineSnapshotHasOwn(rowSlot, 'value')) return null;
+          effectsWriteArrayIndex(rowFlags, rowIndex,
+            !!(rowSlot.value && typeof rowSlot.value === 'object'
+              && effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_ROWS, rowSlot.value)));
+        }
+        ownedRainQueue = { queueOwned: true, rowFlags };
+      }
+    }
+    effectsWriteArrayIndex(rainQueueOwnership, index, ownedRainQueue);
     if (owned) hasOwnedParticipant = true;
   }
   if (!hasOwnedParticipant) return null;
@@ -658,6 +706,43 @@ function cloneCombatantsPreservingExistingOwnership(value) {
           enumerable: clonedLedgerDescriptor.enumerable,
           configurable: clonedLedgerDescriptor.configurable
         });
+      }
+      const rainOwnershipSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        rainQueueOwnership, String(index)
+      );
+      const rainOwnership = rainOwnershipSlot?.value;
+      if (rainOwnership?.queueOwned === true) {
+        const clonedQueueDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          participant, 'blackSkyRainQueue'
+        );
+        const clonedQueue = clonedQueueDescriptor && aegisEngineSnapshotHasOwn(
+          clonedQueueDescriptor, 'value'
+        ) ? clonedQueueDescriptor.value : null;
+        if (!EFFECTS_ARRAY_IS_ARRAY(clonedQueue)
+            || clonedQueue.length !== rainOwnership.rowFlags.length) {
+          aegisEngineSnapshotFailure(
+            'enginePreviewCombatants[' + String(index) + '].blackSkyRainQueue',
+            'owned_rain_queue_snapshot_invalid'
+          );
+        }
+        effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, clonedQueue);
+        for (let rowIndex = 0; rowIndex < rainOwnership.rowFlags.length; rowIndex += 1) {
+          const rowFlagSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+            rainOwnership.rowFlags, String(rowIndex)
+          );
+          if (rowFlagSlot?.value !== true) continue;
+          const clonedRowSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+            clonedQueue, String(rowIndex)
+          );
+          if (!clonedRowSlot || !aegisEngineSnapshotHasOwn(clonedRowSlot, 'value')
+              || !clonedRowSlot.value || typeof clonedRowSlot.value !== 'object') {
+            aegisEngineSnapshotFailure(
+              'enginePreviewCombatants[' + String(index) + '].blackSkyRainQueue[' + String(rowIndex) + ']',
+              'owned_rain_row_snapshot_invalid'
+            );
+          }
+          effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_ROWS, clonedRowSlot.value);
+        }
       }
     }
   }
@@ -1026,6 +1111,7 @@ function makeCombatant(options = {}) {
   if (!EFFECTS_NUMBER_IS_FINITE(initialResource) || initialResource < 0 || !EFFECTS_NUMBER_IS_FINITE(initialResourceMax) || initialResourceMax <= 0 || initialResource > initialResourceMax) {
     throw new RangeError('Combatant resource must be finite and within its positive maximum');
   }
+  const initialBlackSkyRainQueue = new EFFECTS_ARRAY_CONSTRUCTOR();
   const unit = { id, side, maxHP, hp: clamp(hp, 0, maxHP), shield: EFFECTS_MATH_MAX(0, shield), resource: initialResource, resourceMax: initialResourceMax, alive: hp > 0,
     slotVacant: false,
     poisonTurns: 0, poisoned: false, bleedStacks: 0, bleedTurns: 0, burnTurns: 0, dotOwnerStartTicksApplied: false, burnDamagePenaltyActive: Number(rest.burnTurns || 0) > 0, burnActionPending: false, stunTurns: 0, frostfireEffects: [],
@@ -1034,7 +1120,7 @@ function makeCombatant(options = {}) {
     // flag prevents the casting action's own finalizer consuming its duration.
     tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null,
     witchMarks: 0, witchHuntEnabled: false, chaosMarks: 0, chaosRecoveryTurns: 0, chaosRecoveryRate: null, chaosRecoveryChains: [],
-    targetMarks: [], blackSkyRainQueue: [], meteorQueue: [], manaShieldTurns: 0, oathShieldCooldown: 0, miracleThreadUsed: false,
+    targetMarks: [], blackSkyRainQueue: initialBlackSkyRainQueue, meteorQueue: [], manaShieldTurns: 0, oathShieldCooldown: 0, miracleThreadUsed: false,
     miracleThreadHealCut: 0, partyArmorPenBuff: 0, partyArmorPenTurns: 0,
     reviveShieldAmount: 0, reviveShieldTurns: 0, oathShieldLayer: oathShieldLayer == null ? null : { ...oathShieldLayer },
     manaShieldLayer: manaShieldLayer == null ? null : { ...manaShieldLayer },
@@ -1071,6 +1157,9 @@ function makeCombatant(options = {}) {
   validateAegisProtectionState(unit);
   inspectShieldLedger(unit);
   effectsWeakSetAdd(ENGINE_OWNED_AEGIS_COMBATANTS, unit);
+  if (unit.blackSkyRainQueue === initialBlackSkyRainQueue) {
+    effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, initialBlackSkyRainQueue);
+  }
   return unit;
 }
 
