@@ -551,6 +551,9 @@ for (const unsafe of [
   ];
   const originalParent = recipient.frostfireEffects;
   const originalDescriptor = Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects');
+  const callerPublishedParent = [
+    { remainingDamage: 999, turnsRemaining: 9, totalDamage: 999, turns: 9 }
+  ];
   let hijacked = false;
   const proxy = new Proxy(recipient, {
     defineProperty(target, key, descriptor) {
@@ -558,7 +561,7 @@ for (const unsafe of [
         hijacked = true;
         return Reflect.defineProperty(target, key, {
           ...descriptor,
-          value: [{ remainingDamage: 999, turnsRemaining: 9, totalDamage: 999, turns: 9 }]
+          value: callerPublishedParent
         });
       }
       return Reflect.defineProperty(target, key, descriptor);
@@ -568,10 +571,11 @@ for (const unsafe of [
     owner, proxy, 'Frostfire'
   ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID');
   assert.equal(hijacked, true);
-  assert.strictEqual(recipient.frostfireEffects, originalParent,
-    'the failed mismatched commit must restore the exact original array identity');
-  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects'),
-    originalDescriptor, 'the failed mismatched commit must restore the original property descriptor');
+  assert.strictEqual(recipient.frostfireEffects, callerPublishedParent,
+    'a caller-published replacement parent must not be overwritten by cleanse rollback');
+  assert.notStrictEqual(recipient.frostfireEffects, originalParent);
+  assert.notDeepEqual(Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects'),
+    originalDescriptor, 'the caller-published parent descriptor remains in place');
 }
 
 // The same rollback applies when the Proxy trap reports failure after
@@ -588,6 +592,9 @@ for (const unsafe of [
   ];
   const originalParent = recipient.frostfireEffects;
   const originalDescriptor = Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects');
+  const callerPublishedParent = [
+    { remainingDamage: 999, turnsRemaining: 9, totalDamage: 999, turns: 9 }
+  ];
   let firstWrite = true;
   const proxy = new Proxy(recipient, {
     defineProperty(target, key, descriptor) {
@@ -595,7 +602,7 @@ for (const unsafe of [
         firstWrite = false;
         Reflect.defineProperty(target, key, {
           ...descriptor,
-          value: [{ remainingDamage: 999, turnsRemaining: 9, totalDamage: 999, turns: 9 }]
+          value: callerPublishedParent
         });
         return false;
       }
@@ -606,16 +613,17 @@ for (const unsafe of [
     owner, proxy, 'Frostfire'
   ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID');
   assert.equal(firstWrite, false);
-  assert.strictEqual(recipient.frostfireEffects, originalParent,
-    'a false commit result after target mutation must restore original array identity');
-  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects'),
-    originalDescriptor, 'a false commit result must restore the exact original property descriptor');
+  assert.strictEqual(recipient.frostfireEffects, callerPublishedParent,
+    'a false commit must preserve a caller-published replacement parent');
+  assert.notStrictEqual(recipient.frostfireEffects, originalParent);
+  assert.notDeepEqual(Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects'),
+    originalDescriptor, 'a false commit must not overwrite the caller-published descriptor');
 }
 
 // A caller-owned parent descriptor trap may mutate a previously validated
 // status row after the cleanse decision but before the parent-array commit.
-// The transaction must detect the changed read set and restore the exact row
-// descriptor without replacing or losing the original parent array.
+// The transaction must detect the changed read set, abort, and preserve the
+// caller-published row update without replacing the original parent array.
 {
   const owner = fighter({
     id: 'cleanse-readset-owner', side: 'ally', className: 'Saint', resource: 0
@@ -659,10 +667,12 @@ for (const unsafe of [
     && error.reason === 'read_set_changed');
   assert.equal(lateMutationApplied, true,
     'the parent descriptor trap must mutate the row after its original snapshot');
-  assert.equal(row.remainingDamage, 20,
-    'the cleanse transaction restores the original row value after read-set failure');
-  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'remainingDamage'),
-    originalRowDescriptor, 'the original row descriptor is restored exactly');
+  assert.equal(row.remainingDamage, 0,
+    'the source row update published by the caller trap must remain reachable');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'remainingDamage'), {
+    ...originalRowDescriptor,
+    value: 0
+  }, 'the caller-published row descriptor is preserved exactly');
   assert.strictEqual(recipient.frostfireEffects, originalParent,
     'a failed late-mutation preflight leaves the original parent array identity intact');
 }
