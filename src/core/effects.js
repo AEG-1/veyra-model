@@ -38,6 +38,7 @@ const EFFECTS_SET_HAS = Set.prototype.has;
 const EFFECTS_SET_ADD = Set.prototype.add;
 const EFFECTS_MATH_MIN = Math.min;
 const EFFECTS_MATH_MAX = Math.max;
+const EFFECTS_MATH_ROUND = Math.round;
 
 function effectsHasOwnProperty(value, key) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_OBJECT_HAS_OWN_PROPERTY, value, [key]);
@@ -980,7 +981,7 @@ function applyDamage(target, amount, options = {}) {
   target.hp = EFFECTS_MATH_MAX(0, before - left);
   let revived = false, revivedHP = 0;
   if (target.hp <= 0 && resolveCombatClass(target) === 'Saint' && !target.miracleThreadUsed) {
-    target.miracleThreadUsed = true; revivedHP = Math.round(target.maxHP * 0.20);
+    target.miracleThreadUsed = true; revivedHP = EFFECTS_MATH_ROUND(target.maxHP * 0.20);
     target.hp = revivedHP; target.shield = 0;
     target.reviveShieldAmount = 0; target.reviveShieldTurns = 0;
     target.oathShieldLayer = null;
