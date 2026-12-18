@@ -1495,13 +1495,8 @@ function applyDamageInternal(target, amount, options = {}, transactionGuard = nu
     }
   }
   // All lethal Saint inputs and every Miracle Thread reset destination are
-  // descriptor-captured before any shield write.
-  // write. Commit exactly the previously calculated shield allocation next.
-  if (!ignoreShield && shieldDamageSnapshot.aggregate > 0 && left > 0) {
-    const allocation = consumeShieldDamageFromSnapshot(shieldDamageSnapshot, shieldAllocation, left);
-    blocked = allocation.blocked;
-    left -= blocked;
-  }
+  // descriptor-captured before any shield write. Commit the planned absorption
+  // only after the transaction-context guard below has passed.
   // All callback-capable reflection is completed against the original
   // descriptor snapshot before the first shield/HP mutation. The projected
   // Revive residual and death ledger below account for the planned absorption
