@@ -3187,7 +3187,8 @@ const RIDER_SNAPSHOT_GUARDED_PROTOTYPES = [
   ['Set.prototype', Set.prototype], ['Date.prototype', Date.prototype],
   ['Promise.prototype', Promise.prototype], ['WeakMap.prototype', WeakMap.prototype],
   ['WeakSet.prototype', WeakSet.prototype], ['Error.prototype', Error.prototype],
-  ['TypeError.prototype', TypeError.prototype], ['RangeError.prototype', RangeError.prototype]
+  ['TypeError.prototype', TypeError.prototype], ['RangeError.prototype', RangeError.prototype],
+  ['Symbol.prototype', Symbol.prototype]
 ];
 const RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS = [
   ['Object', Object], ['Array', Array], ['String', String], ['RegExp', RegExp],
@@ -3271,7 +3272,9 @@ function riderSnapshotDescriptorSetMismatch(snapshot) {
       for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
         if (currentKeys[currentIndex] === key) { present = true; break; }
       }
-      const safeKey = typeof key === 'symbol' ? 'symbol:' + (key.description || 'unnamed') : 'string:' + key;
+      // Do not read Symbol.prototype.description here: a caller Proxy trap may
+      // have replaced that getter before the integrity sweep reaches symbols.
+      const safeKey = typeof key === 'symbol' ? 'symbol_key_' + index : 'string:' + key;
       if (!present) return 'missing_key:' + safeKey;
       const current = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
       if (!riderSnapshotSameOwnDescriptor(current, snapshot.descriptors[index])) {
