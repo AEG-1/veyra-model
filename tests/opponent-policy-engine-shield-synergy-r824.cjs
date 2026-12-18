@@ -672,7 +672,41 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
       horizonPlies: 32,
       maxCandidates: 1,
       maxCells: 4,
-      maxTotalBranches: 4
+      maxTotalBranches: 4,
+      // The bounded multi-turn fixture reaches the maintained nine-mark
+      // threshold. Supply explicit synthetic owner-start inputs so the
+      // simulator exercises the real Chaos lifecycle instead of omitting a
+      // branch or weakening the horizon around a required mechanic.
+      chaosEruptionInputsProvider({ enemies }) {
+        const evasionRolls = Object.create(null);
+        for (const enemy of enemies) {
+          const className = enemy.advanced_class_name || enemy.advancedClassName
+            || enemy.class || enemy.role;
+          if (className === 'Assassin' && enemy.alive === true) {
+            Object.defineProperty(evasionRolls, String(enemy.id), {
+              value: false, enumerable: true, configurable: true, writable: true
+            });
+          }
+        }
+        return {
+          evidenceRef: CHAOS_EVIDENCE_REF,
+          evidenceSha256: CHAOS_EVIDENCE_SHA256,
+          slashBase: 10,
+          turnBonus: 1,
+          evasionRolls
+        };
+      },
+      chaosRecoveryHealMultiplierProvider() {
+        return {
+          evidenceRef: CHAOS_EVIDENCE_REF,
+          evidenceSha256: CHAOS_EVIDENCE_SHA256,
+          complete: true,
+          stage: 'pre_poison',
+          multiplier: 1
+        };
+      },
+      chaosOwnerStartProviderId: CHAOS_OWNER_START_PROVIDER_ID,
+      chaosOwnerStartProviderConfigHash: CHAOS_EVIDENCE_SHA256
     });
   } finally {
     runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
@@ -763,6 +797,9 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
     'TEST-ONLY synthetic R824 R388 max-HP-rider world; not observed opponent behavior or source-backed legality evidence';
   const POLICY_SEED = 38801;
   const DIGEST = value => String(value).repeat(64);
+  const CHAOS_EVIDENCE_REF = 'TEST-ONLY:r824-r388-chaos-owner-start-inputs';
+  const CHAOS_EVIDENCE_SHA256 = DIGEST('8');
+  const CHAOS_OWNER_START_PROVIDER_ID = 'r824-r388-synthetic-chaos-owner-start';
 
   function makeR388Combatant({
     id, side, className, position, hp, maxHP, poisonTurns = 0, poisoned = poisonTurns > 0,
