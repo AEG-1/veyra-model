@@ -2220,15 +2220,26 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     hypothesisEvidenceClasses,
     ...(trace.length > 0 ? { hypothesisAssumptions } : {})
   };
-  if (!metadata || !LIVE_EMPTY_ARRAY_IS_ARRAY(metadata.skillDispositionReport)) {
-    return { status: 'unresolved_provider_disposition', ...provenance };
+  // NativeActionCatalog's issuer report is proof-bearing. R824's
+  // candidateDispositionReport is only the per-world display projection;
+  // never substitute it when validating explicit-empty source proof.
+  const dispositionReportSource = LIVE_EMPTY_ARRAY_IS_ARRAY(metadata?.candidateDispositionReport)
+    ? 'candidate_disposition_report' : 'issuer_skill_disposition_report';
+  const dispositionReport = dispositionReportSource === 'candidate_disposition_report'
+    ? metadata.candidateDispositionReport : metadata?.skillDispositionReport;
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(dispositionReport)) {
+    return {
+      status: 'unresolved_provider_disposition',
+      dispositionReportSource,
+      ...provenance
+    };
   }
   const skillName = typeof action?.skill === 'string'
     ? action.skill : action?.skill?.name;
-  const rows = liveProviderArrayFilter(metadata.skillDispositionReport,
+  const rows = liveProviderArrayFilter(dispositionReport,
     row => LIVE_EMPTY_STRING(row?.skillName ?? '') === LIVE_EMPTY_STRING(skillName ?? ''));
   if (rows.length !== 1) {
-    return { status: 'unresolved_provider_disposition', ...provenance };
+    return { status: 'unresolved_provider_disposition', dispositionReportSource, ...provenance };
   }
   const row = rows[0];
   const targetId = action?.targetId == null ? null : LIVE_EMPTY_STRING(action.targetId);
@@ -2251,6 +2262,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
       status: 'not_available',
       legalityStatus: 'not_available_in_world',
       providerDispositionStatus: 'current_viewer_provider_excluded_or_unavailable',
+      dispositionReportSource,
       ...provenance,
       skillStatus: row.status ?? null,
       reasonCode: row.reasonCode ?? null,
@@ -2290,6 +2302,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
         ? 'verified_current_viewer_provider'
         : 'unattributed_per_world_provider_candidate',
     providerDispositionStatus: 'current_viewer_provider_returned_candidate',
+    dispositionReportSource,
     ...provenance,
     skillStatus: row.status ?? null,
     targetDisposition,
