@@ -19,6 +19,7 @@ const ROOT_SKILL = 'Slash';
 const HYPOTHESIS_SKILL = 'Power Slash';
 const RESPONSE_SKILL = 'Judgment Bash';
 const EVIDENCE = 'Synthetic full-dimension R824 capacity fixture; not source legality, R509 acceptance, WPR qualification or live-action authority.';
+const ROOT_ACTOR_CONTINUATION_HP = 1000000;
 const DIGEST = value => String(value).repeat(64);
 const BENCHMARK_MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname,
   'fixtures/r824-multiworld-rollout-benchmark-r1389.json'), 'utf8'));
@@ -94,7 +95,11 @@ function makeStateScenario(stateIndex, mechanicsId) {
   for (let position = 1; position <= 5; position += 1) {
     const allyId = 'ally-paladin-' + position;
     const enemyId = 'enemy-paladin-' + position;
-    const allyHp = position <= 2 ? 80 + position * 10 : 0;
+    // This scale fixture measures multi-turn response and receipt production.
+    // Keep its controlled root actor alive across the first full initiative
+    // cycle; ordinary allied/opponent HP variation remains in the other rows.
+    const allyHp = position === 1 ? ROOT_ACTOR_CONTINUATION_HP
+      : position === 2 ? 100 : 0;
     const enemyHp = position <= 3 ? 100 + position * 10 + hpOffset : 0;
     initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
     initialState.push(fighter(enemyId, 'enemy', position, equipment, enemyHp));
@@ -735,9 +740,19 @@ function runWorkload({
       && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
   const unavailableReceipts = allCells.flatMap(cell => cell.candidateOutcomes)
     .filter(row => row.continuationReceiptStatus !== 'issued');
+  const unavailableReceiptDiagnostics = allCells.flatMap(cell =>
+    cell.candidateOutcomes
+      .filter(row => row.continuationReceiptStatus !== 'issued')
+      .map(row => ({
+        worldId: cell.worldId,
+        policyId: cell.opponentPolicyIdentity.id,
+        candidateHandle: row.candidateHandle,
+        reason: row.continuationReceiptUnavailableReason
+      }))
+  );
   assert.equal(candidateOutcomeCount, expectedCandidateOutcomes);
   assert.equal(issuedReceipts.length, expectedCandidateOutcomes,
-    'every candidate × state × mechanics × policy branch must issue its terminal continuation receipt');
+    'every candidate × state × mechanics × policy branch must issue its terminal continuation receipt; unavailable=' + JSON.stringify(unavailableReceiptDiagnostics));
   assert.equal(unavailableReceipts.length, 0);
   assert.equal(providerCalls.rootPreflight, expectedCellCount,
     'each world-policy cell must still independently preflight its exact root candidate set');
