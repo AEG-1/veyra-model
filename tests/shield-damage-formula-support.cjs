@@ -443,8 +443,8 @@ async function main() {
       'the commit must roll back a later destination changed by an earlier Proxy side effect'
     );
     assert.equal(aggregateSideEffect, true);
-    assert.equal(remainingWriteCalls, 2,
-      'the failed layer write and its defensive restore both execute');
+    assert.equal(remainingWriteCalls, 1,
+      'the forward layer write is intercepted; rollback restores the unchanged layer descriptor');
     assert.equal(unit.hp, 100);
     assert.deepEqual(Object.getOwnPropertyDescriptor(unit, 'shield'), originalShieldDescriptor,
       'rollback must restore the not-yet-attempted aggregate destination');
