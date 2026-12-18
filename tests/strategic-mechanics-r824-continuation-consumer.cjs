@@ -399,6 +399,7 @@ let poisonedNativeArraySliceCalls = 0;
 let poisonedNativeArrayMapCalls = 0;
 let poisonedNativeMapGetCalls = 0;
 let poisonedNativeMapHasCalls = 0;
+let poisonedNativeMapSetCalls = 0;
 let poisonedNativeSetHasCalls = 0;
 let poisonedNativeWeakSetAddCalls = 0;
 let poisonedNativeWeakSetHasCalls = 0;
@@ -435,6 +436,7 @@ const originalNativeArraySliceDescriptor = Object.getOwnPropertyDescriptor(Array
 const originalNativeArrayMapDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
 const originalNativeMapGetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'get');
 const originalNativeMapHasDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'has');
+const originalNativeMapSetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'set');
 const originalNativeSetHasDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'has');
 const originalNativeWeakSetAddDescriptor = Object.getOwnPropertyDescriptor(WeakSet.prototype, 'add');
 const originalNativeWeakSetHasDescriptor = Object.getOwnPropertyDescriptor(WeakSet.prototype, 'has');
@@ -526,6 +528,13 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
         throw new Error('Native post-target validation must use captured Map.prototype.has');
       }
     });
+    Object.defineProperty(Map.prototype, 'set', {
+      ...originalNativeMapSetDescriptor,
+      value() {
+        poisonedNativeMapSetCalls += 1;
+        throw new Error('Native post-target disposition updates must use captured Map.prototype.set');
+      }
+    });
     Object.defineProperty(Set.prototype, 'has', {
       ...originalNativeSetHasDescriptor,
       value() {
@@ -596,6 +605,7 @@ try {
   Object.defineProperty(Array.prototype, 'map', originalNativeArrayMapDescriptor);
   Object.defineProperty(Map.prototype, 'get', originalNativeMapGetDescriptor);
   Object.defineProperty(Map.prototype, 'has', originalNativeMapHasDescriptor);
+  Object.defineProperty(Map.prototype, 'set', originalNativeMapSetDescriptor);
   Object.defineProperty(Set.prototype, 'has', originalNativeSetHasDescriptor);
   Object.defineProperty(WeakSet.prototype, 'add', originalNativeWeakSetAddDescriptor);
   Object.defineProperty(WeakSet.prototype, 'has', originalNativeWeakSetHasDescriptor);
@@ -620,6 +630,8 @@ assert.equal(poisonedNativeMapGetCalls, 0,
   'Native post-target validation and projection must use the captured Map.prototype.get intrinsic');
 assert.equal(poisonedNativeMapHasCalls, 0,
   'Native target membership validation must use the captured Map.prototype.has intrinsic');
+assert.equal(poisonedNativeMapSetCalls, 0,
+  'Native post-target disposition updates must use the captured Map.prototype.set intrinsic');
 assert.equal(poisonedNativeSetHasCalls, 0,
   'Native target coverage validation must use the captured Set.prototype.has intrinsic');
 assert.equal(poisonedNativeWeakSetAddCalls, 0,

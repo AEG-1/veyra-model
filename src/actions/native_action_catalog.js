@@ -37,6 +37,7 @@ const TOKEN_BOUNDARY_JSON_STRINGIFY = JSON.stringify;
 const TOKEN_BOUNDARY_OBJECT_FROM_ENTRIES = Object.fromEntries;
 const TOKEN_BOUNDARY_MAP_GET = Map.prototype.get;
 const TOKEN_BOUNDARY_MAP_HAS = Map.prototype.has;
+const TOKEN_BOUNDARY_MAP_SET = Map.prototype.set;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
 const TOKEN_BOUNDARY_OBJECT_IS_FROZEN = Object.isFrozen;
 const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
@@ -125,6 +126,10 @@ function tokenBoundaryMapGet(map, key) {
 
 function tokenBoundaryMapHas(map, key) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_MAP_HAS, map, [key]);
+}
+
+function tokenBoundaryMapSet(map, key, value) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_MAP_SET, map, [key, value]);
 }
 function tokenBoundaryArrayPush(array, value) {
   TOKEN_BOUNDARY_DEFINE_PROPERTY(array, array.length, {
@@ -231,9 +236,9 @@ for (let ruleSetIndex = 0; ruleSetIndex < NON_ULTIMATE_RESOURCE_RULE_SETS.length
         explicitResourceMaxRequired: rule.explicitResourceMaxRequired === true,
         resourceMax: rule.resourceMax == null ? null : rule.resourceMax
       });
-      current.scopesByResource.set(resourceName, scopes);
+      tokenBoundaryMapSet(current.scopesByResource, resourceName, scopes);
     }
-    NON_ULTIMATE_RESOURCE_SKILLS.set(skillName, current);
+    tokenBoundaryMapSet(NON_ULTIMATE_RESOURCE_SKILLS, skillName, current);
   }
 }
 
@@ -799,7 +804,7 @@ function unitMap(roster) {
       fail('STRATEGY_ROSTER_VACANCY_STATE_INVALID',
         `vacant roster unit ${id} must remain explicitly defeated with hp=0`, { unitId: id, alive: unit.alive, hp: unit.hp });
     }
-    map.set(id, unit);
+    tokenBoundaryMapSet(map, id, unit);
   }
   return map;
 }
@@ -2039,7 +2044,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_EVIDENCE_MISSING',
         `${skill.name} excluded unit ${id} requires a reason and evidence`, { unitId: id });
     }
-    excluded.set(id, { reason: row.reason, evidence: row.evidence });
+    tokenBoundaryMapSet(excluded, id, { reason: row.reason, evidence: row.evidence });
     tokenBoundaryArrayPush(excludedIds, id);
   }
 
@@ -3289,7 +3294,7 @@ function createNativeLegalActionProvider({
       const skillName = classKitSkillNames[classKitIndex];
       if (!tokenBoundaryArrayIncludes(skillNames, skillName)) {
         const row = catalogSnapshot.skills[skillName];
-        skillDispositionByName.set(skillName, {
+        tokenBoundaryMapSet(skillDispositionByName, skillName, {
           skillName,
           kind: row?.kind || 'unknown',
           status: 'excluded',
@@ -3332,7 +3337,7 @@ function createNativeLegalActionProvider({
       // or target enumeration. The later envelope ledger remains independent.
       const tokenReadiness = deriveTokenAffordabilityPreflight(actor, skill, actorId);
       if (tokenReadiness.status === 'blocked') {
-        skillDispositionByName.set(skillName, {
+        tokenBoundaryMapSet(skillDispositionByName, skillName, {
           skillName, kind: skill.kind, status: 'excluded',
           reasonCode: 'token_affordability_blocked',
           reason: `actor has ${tokenReadiness.currentTokens} tokens; ${skillName} requires ${tokenReadiness.requiredTokens}`,
@@ -3372,7 +3377,7 @@ function createNativeLegalActionProvider({
       );
       if (availability.status === 'unknown') {
         const unresolvedGates = tokenBoundaryArraySlice(availability.unresolvedGates);
-        skillDispositionByName.set(skillName, {
+        tokenBoundaryMapSet(skillDispositionByName, skillName, {
           skillName, kind: skill.kind, status: 'unresolved',
           reasonCode: 'unknown_availability_gate',
           reason: `one or more eligibility gates for ${skillName} cannot be established from this decision state`,
@@ -3402,7 +3407,7 @@ function createNativeLegalActionProvider({
             tokenBoundaryArrayPush(blockedGates, { gateName, reason: gate.reason, evidence: gate.evidence });
           }
         }
-        skillDispositionByName.set(skillName, {
+        tokenBoundaryMapSet(skillDispositionByName, skillName, {
           skillName, kind: skill.kind, status: 'excluded',
           reasonCode: 'availability_gate_blocked',
           reason: `one or more explicit availability gates block ${skillName}`,
@@ -3505,7 +3510,7 @@ function createNativeLegalActionProvider({
           }
           const unresolvedTargetSet = validateUnresolvedTargetSet(targetSet, skillName);
           if (unresolvedTargetSet) {
-            skillDispositionByName.set(skillName, {
+            tokenBoundaryMapSet(skillDispositionByName, skillName, {
               skillName, kind: skill.kind, status: 'unresolved',
               reasonCode: unresolvedTargetSet.reasonCode,
               reason: 'current-viewer Sanctified Breach target semantics are not established by the same-response skill descriptor',
@@ -3546,7 +3551,7 @@ function createNativeLegalActionProvider({
           const recipients = tokenBoundaryArrayFilter(roster, unit => TOKEN_BOUNDARY_STRING(unit.side) === TOKEN_BOUNDARY_STRING(actor.side)
             && unit.alive === true && TOKEN_BOUNDARY_NUMBER(unit.hp) > 0);
           if (!recipients.length || recipients.length > 5) {
-            skillDispositionByName.set(skillName, {
+            tokenBoundaryMapSet(skillDispositionByName, skillName, {
               skillName, kind: skill.kind, status: 'excluded',
               reasonCode: 'support_recipient_count_out_of_scope',
               reason: 'Sanctified Breach requires one to five living same-side recipients',
@@ -3558,7 +3563,7 @@ function createNativeLegalActionProvider({
             continue;
           }
           if (tokenBoundaryArraySome(recipients, unit => TOKEN_BOUNDARY_NUMBER(unit.partyArmorPenTurns) > 0)) {
-            skillDispositionByName.set(skillName, {
+            tokenBoundaryMapSet(skillDispositionByName, skillName, {
               skillName, kind: skill.kind, status: 'excluded',
               reasonCode: 'support_recipient_refresh_unresolved',
               reason: 'Sanctified Breach recipient refresh/stacking is outside the native catalog contract',
@@ -3598,7 +3603,7 @@ function createNativeLegalActionProvider({
           || typeof unit.hp !== 'number' || !TOKEN_BOUNDARY_NUMBER_IS_FINITE(unit.hp) || unit.hp < 0
           || unit.alive !== (unit.hp > 0));
         if (invalidLifeState.length) {
-          skillDispositionByName.set(skillName, {
+          tokenBoundaryMapSet(skillDispositionByName, skillName, {
             skillName, kind: skill.kind, status: 'unresolved',
             reasonCode: 'revive_target_life_state_unknown',
             reason: 'Revive candidate completeness cannot be established because one or more same-side combatants have absent, null, or inconsistent life/HP state; independently validated sibling actions remain available',
@@ -3649,7 +3654,7 @@ function createNativeLegalActionProvider({
             ...(tokenBoundaryArraySome(deadAllies, unit => tokenBoundaryMapGet(reviveShieldClockStates, unit).status === 'invalid')
               ? ['sameSideRoster.reviveShieldTurns'] : [])
           ];
-          skillDispositionByName.set(skillName, {
+          tokenBoundaryMapSet(skillDispositionByName, skillName, {
             skillName, kind: skill.kind, status: 'unresolved',
             reasonCode: 'revive_target_state_unknown',
             reason: 'Revive recipients are identifiable, but defeated-target HP-maximum/shield values or a supplied prior Revive shield clock lack complete valid state; independently validated sibling actions remain available',
@@ -3679,7 +3684,7 @@ function createNativeLegalActionProvider({
         invokeReviveTargetProvider();
         const unresolvedTargetSet = reviveTargetSetUnresolved;
         if (unresolvedTargetSet) {
-          skillDispositionByName.set(skillName, {
+          tokenBoundaryMapSet(skillDispositionByName, skillName, {
             skillName, kind: skill.kind, status: 'unresolved',
             reasonCode: unresolvedTargetSet.reasonCode,
             reason: `target candidate enumeration for ${skillName} contains inputs that are not established by the current response`,
@@ -3737,7 +3742,7 @@ function createNativeLegalActionProvider({
         }
         const unresolvedTargetSet = validateUnresolvedTargetSet(targetSet, skillName);
         if (unresolvedTargetSet) {
-          skillDispositionByName.set(skillName, {
+          tokenBoundaryMapSet(skillDispositionByName, skillName, {
             skillName, kind: skill.kind, status: 'unresolved',
             reasonCode: unresolvedTargetSet.reasonCode,
             reason: `target candidate enumeration for ${skillName} contains inputs that are not established by the current response`,
@@ -3796,7 +3801,7 @@ function createNativeLegalActionProvider({
           });
         if (shieldRejections.length) {
           const unresolvedTargetIds = tokenBoundaryArraySort(tokenBoundaryArrayMap(shieldRejections, row => row.targetId));
-          skillDispositionByName.set(skillName, {
+          tokenBoundaryMapSet(skillDispositionByName, skillName, {
             skillName, kind: skill.kind, status: 'unresolved',
             reasonCode: 'revive_target_shield_state_unknown',
             reason: 'Revive candidate enumeration is complete, but one or more eligible defeated recipients retain shield state or an active prior Revive clock whose regrant behavior is unresolved; quarantine this native action while preserving independent sibling actions',
@@ -4122,7 +4127,7 @@ function createNativeLegalActionProvider({
           tokenBoundaryArrayFlatMap(tokenBoundaryArrayFilter(envelopeRejections,
             row => tokenBoundaryArrayIncludes(['heal_multiplier_incomplete', 'action_envelope_input_unknown'], row.reasonCode)),
           row => row.unresolvedInputs || [])));
-        skillDispositionByName.set(skillName, {
+        tokenBoundaryMapSet(skillDispositionByName, skillName, {
           skillName, kind: skill.kind, status: 'unresolved',
           reasonCode: 'action_envelope_input_unknown',
           reason: `the exhaustive ${skillName} candidate set was quarantined because at least one action envelope contains explicitly unresolved event-time inputs`,
@@ -4203,7 +4208,7 @@ function createNativeLegalActionProvider({
           actionEnvelopes: tokenBoundaryClone(envelopeCallbackBindings)
         } } : {})
       };
-      skillDispositionByName.set(skillName, disposition);
+      tokenBoundaryMapSet(skillDispositionByName, skillName, disposition);
     }
     // The private issuer brand is meaningful only while every decision-bearing
     // action value remains exactly the value that Native validated. Freeze each
