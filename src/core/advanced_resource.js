@@ -349,6 +349,19 @@ function resourceCommitError(message, code, details = {}) {
   return error;
 }
 
+function resourceCauseCode(cause) {
+  if (cause === null || (typeof cause !== 'object' && typeof cause !== 'function')) return null;
+  try {
+    const descriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(cause, 'code');
+    if (!descriptor || !resourceTransitionHasOwn(descriptor, 'value')) return null;
+    return typeof descriptor.value === 'string' ? descriptor.value : null;
+  } catch (_reflectionError) {
+    // The original thrown value is untrusted: a Proxy or accessor must not
+    // interrupt rollback merely because diagnostics inspect its error code.
+    return null;
+  }
+}
+
 function resourceDescriptorMatches(actual, expected) {
   if (actual === null || expected === null) return actual === expected;
   return actual.configurable === expected.configurable
@@ -448,7 +461,7 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
         throw resourceCommitError(
           'Advanced resource alias commit could not be verified',
           'RESOURCE_TRANSITION_COMMIT_FAILED',
-          { field: operation.key, cause, causeCode: cause?.code || null }
+          { field: operation.key, cause, causeCode: resourceCauseCode(cause) }
         );
       }
       if (!resourceDescriptorMatches(actual, operation.nextDescriptor)) {
@@ -460,12 +473,12 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       }
     }
   } catch (cause) {
-    const commitFailure = cause?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+    const commitFailure = resourceCauseCode(cause) === 'RESOURCE_TRANSITION_COMMIT_FAILED'
       ? cause
       : resourceCommitError(
         'Advanced resource alias commit failed',
         'RESOURCE_TRANSITION_COMMIT_FAILED',
-        { field: activeField, cause, causeCode: cause?.code || null }
+        { field: activeField, cause, causeCode: resourceCauseCode(cause) }
       );
 
     // Restore every captured alias in reverse order, including an operation
