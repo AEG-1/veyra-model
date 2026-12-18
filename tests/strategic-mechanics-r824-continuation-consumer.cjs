@@ -12,6 +12,7 @@ const Ensemble = global.__require('src/strategy/opponent_policy_ensemble.js');
 const LiveHypothesis = global.__require('src/strategy/live_hypothesis_decision.js');
 const MechanicsR824 = global.__require('src/strategy/strategic_mechanics_r824_continuation_consumer.js');
 const SkillRules = global.__require('src/core/skill_rules.js');
+const NativeActionCatalog = global.__require('src/actions/native_action_catalog.js');
 
 const actorId = 'ally-paladin-1';
 const rootSkill = 'Slash';
@@ -95,12 +96,67 @@ assert.ok(baseScenario.initialState.every(unit =>
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'ally').length, 5);
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').length, 5);
 
+function createNativeEmptyIssuedActionSet(roster, actorId, decisionContext = {}) {
+  const catalog = structuredClone(SkillRules.skillBook());
+  // The fixture exposes one complete Paladin skill inventory. NativeActionCatalog
+  // itself records the explicit cooldown exclusion and issues the empty set.
+  catalog.kits.Paladin = [rootSkill];
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog,
+    requireRuntimeSkillInventory: true,
+    runtimeSkillInventoryProviderId: 'r824-test-native-empty-inventory',
+    runtimeSkillInventoryProviderConfigHash: DIGEST('a'),
+    requireDecisionBindingEcho: true,
+    runtimeSkillInventoryProvider() {
+      return {
+        complete: true,
+        evidence: FIXTURE_EVIDENCE,
+        skillNames: [rootSkill]
+      };
+    },
+    availabilityProvider({ context }) {
+      const evidence = FIXTURE_EVIDENCE;
+      return {
+        status: 'unavailable',
+        evidence,
+        gates: {
+          cooldown: {
+            status: 'blocked',
+            evidence,
+            reason: 'the synthetic Native fixture explicitly blocks Slash cooldown'
+          },
+          charges: { status: 'satisfied', evidence },
+          ultimateReadiness: { status: 'not_applicable', evidence },
+          resourceReadiness: { status: 'satisfied', evidence },
+          statusRestrictions: { status: 'satisfied', evidence },
+          modeRestrictions: { status: 'satisfied', evidence },
+          skillSpecificRestrictions: { status: 'satisfied', evidence }
+        },
+        decisionBinding: context.runtimeProviderCallbackBinding
+      };
+    },
+    targetProvider() {
+      throw new Error('a blocked Native action must not invoke targetProvider');
+    },
+    actionEnvelopeProvider() {
+      throw new Error('a blocked Native action must not invoke actionEnvelopeProvider');
+    }
+  });
+  const actions = provider(roster, actorId, decisionContext);
+  assert.equal(actions.length, 0,
+    'the maintained Native provider must issue a genuine empty array after explicit cooldown exclusion');
+  assert.ok(NativeActionCatalog.readNativeDecisionMetadataForIssuedActionSet(actions),
+    'the exact array must carry the NativeActionCatalog module-private issuer brand');
+  return actions;
+}
+
 function createLegalActionsProvider({
   enableRootPowerSlash = false,
   excludeRootTargetId = null,
   markUnresolvedTargetId = null,
   emptyRootCandidateSet = false,
-  omitNativeEmptyMetadata = false
+  omitNativeEmptyMetadata = false,
+  forgeNativeEmptyMetadata = false
 } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
   const declaredNativeActionNames = Runner.listCatalogNativeActionSkills('Paladin');
@@ -214,57 +270,28 @@ function createLegalActionsProvider({
       },
       actions
     };
-    if (isRootActor && emptyRootCandidateSet === true && omitNativeEmptyMetadata !== true) {
-      const decisionStateSha256 = typeof decisionContext.decisionStateSha256 === 'string'
-        ? decisionContext.decisionStateSha256 : DIGEST('8');
-      const decisionKey = 'r824-test-native-empty:' + String(currentActorId) + ':' + decisionStateSha256;
-      const skillDispositionReport = declaredSkillNames.map(skillName => ({
-        skillName,
-        status: 'excluded',
-        reasonCode: 'test_native_empty_set_no_legal_candidate',
-        reason: 'The complete synthetic Native fixture explicitly excluded this runtime skill in this decision world.',
-        evidence: FIXTURE_EVIDENCE,
-        legalActionCount: 0,
-        unresolvedGates: [],
-        unresolvedInputs: [],
-        providerCallbackBindings: {
-          availability: null,
-          target: null,
-          actionEnvelopes: []
-        }
-      }));
-      const nativeDecisionMetadata = {
-        actorId: String(currentActorId),
-        decisionKey,
-        decisionBinding: {
-          decisionKey,
-          decisionStateSha256,
-          invocation: 1,
-          providerId: 'veyra-r824-test-native-empty-provider',
-          providerConfigSha256: DIGEST('9')
-        },
-        providerCallbackBindingEchoRequired: true,
-        runtimeInventory: {
-          mode: 'decision_bound_runtime_inventory',
-          skillNames: declaredSkillNames.slice(),
-          candidateSkillNames: declaredSkillNames.slice(),
-          unrecognizedSkillNames: [],
-          unrecognizedSkillDispositions: [],
-          evidence: {
-            complete: true,
-            actorId: String(currentActorId),
-            decisionKey,
-            source: 'fixture-only R824 Native empty-set inventory'
-          }
-        },
-        skillDispositionReport
-      };
-      Object.defineProperty(actions, '_nativeDecisionMetadata', {
-        value: nativeDecisionMetadata,
-        enumerable: false,
-        configurable: false,
-        writable: false
-      });
+    if (isRootActor && emptyRootCandidateSet === true) {
+      if (omitNativeEmptyMetadata === true) {
+        provided.actions = [];
+      } else if (forgeNativeEmptyMetadata === true) {
+        const issuedActions = createNativeEmptyIssuedActionSet(
+          roster, currentActorId, decisionContext
+        );
+        const copiedMetadata =
+          NativeActionCatalog.readNativeDecisionMetadataForIssuedActionSet(issuedActions);
+        const callerArray = [];
+        Object.defineProperty(callerArray, '_nativeDecisionMetadata', {
+          value: copiedMetadata,
+          enumerable: false,
+          configurable: false,
+          writable: false
+        });
+        provided.actions = callerArray;
+      } else {
+        provided.actions = createNativeEmptyIssuedActionSet(
+          roster, currentActorId, decisionContext
+        );
+      }
     }
     return provided;
   };
@@ -321,7 +348,7 @@ assert.ok(Array.isArray(baselineLegalActions) && baselineLegalActions.length > 0
 
 const directNativeProofRow =
   directNativeEmptyProvided.actions._nativeDecisionMetadata.skillDispositionReport[0];
-assert.equal(directNativeProofRow?.reasonCode, 'test_native_empty_set_no_legal_candidate',
+assert.equal(directNativeProofRow?.reasonCode, 'availability_gate_blocked',
   'the issuer proof report must retain its Native-specific exclusion reason');
 
 const lowTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
@@ -394,7 +421,8 @@ function createRolloutContextProvider({
       enableRootPowerSlash,
       excludeRootTargetId,
       emptyRootCandidateSet: emptyRootCandidateWorldIndex === worldIndex,
-      omitNativeEmptyMetadata
+      omitNativeEmptyMetadata,
+      forgeNativeEmptyMetadata
     });
     const stateWorlds = [];
     for (let stateIndex = 0; stateIndex < stateWorldCount; stateIndex += 1) {
@@ -577,7 +605,7 @@ const issuerProofForCandidate = nativeEmptyWorldCandidate.availabilityByWorld[0]
   .nativeEmptySetDisposition.excludedSkillDispositions.find(row =>
     row.skillName === (typeof baselineLegalActions[0].skill === 'string'
       ? baselineLegalActions[0].skill : baselineLegalActions[0].skill?.name));
-assert.equal(issuerProofForCandidate?.reasonCode, 'test_native_empty_set_no_legal_candidate',
+assert.equal(issuerProofForCandidate?.reasonCode, 'availability_gate_blocked',
   'the explicit-empty proof summary must retain the issuer reason code');
 assert.equal(nativeEmptyCandidateDisposition.dispositionReportSource, 'candidate_disposition_report',
   'LiveHypothesis must consume the separate R824 candidate/target projection for display, while the Native issuer report remains the empty-set proof');
@@ -586,9 +614,20 @@ assert.deepEqual(nativeEmptyCandidateDisposition.targetDisposition, { status: 'e
 assert.equal(nativeEmptyWorldResult.ranking.probabilitiesAssigned, false);
 assert.equal(nativeEmptyWorldResult.ranking.liveSubmissionAuthorized, false);
 
-// An empty array or caller-injected lookalike metadata is not an empty-set
-// receipt. The root preflight's opt-in must fail closed when the hidden Native
-// array sidecar is missing.
+// A caller can copy the exact metadata object from a genuine Native array,
+// but attaching it to a different array does not reproduce issuer identity.
+assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    emptyRootCandidateWorldIndex: 0,
+    forgeNativeEmptyMetadata: true
+  })
+}), error => error?.code === 'STRATEGIC_R824_NATIVE_EMPTY_SET_ISSUER_INVALID',
+'copying a genuine Native sidecar onto a caller-created array must not reproduce issuer identity');
+
+// An empty array without a Native issuer sidecar is also not an empty-set receipt.
 assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
   hypothesisSet,
   actorId,
