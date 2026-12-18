@@ -446,6 +446,8 @@ for (const cell of evaluation.evaluation.worldCells) {
   const firstRootBefore = firstEnemyResponse.stateBeforeSnapshot.find(unit => String(unit.id) === ROOT_ID);
   assert.equal(firstRootBefore.tauntTurnsRemaining, 1,
     'the first opposing action must observe the full active Taunt duration');
+  assert.equal(firstRootBefore.tauntSkipNextOwnerEnd, false,
+    'the opposing decision must observe the post-cast state after the casting action finalizer consumed the fresh latch');
   assert.ok(firstEnemyResponse.stateBeforeSnapshot.find(unit => String(unit.id) === LOW_HP_ID).hp > 0,
     'both allied response targets must remain living during the initial Taunt choice');
 

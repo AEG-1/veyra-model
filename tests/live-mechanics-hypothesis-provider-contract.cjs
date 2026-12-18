@@ -1228,6 +1228,30 @@ const judgmentSealEvidence = {
     { ...judgmentSealAttackObservation, logId: 45 }
   ]
 };
+// The maintained Effects/Engine owner-end transition consumes the fresh
+// skip latch during the caster's own action, leaving one active action for
+// the opposing response; the next caster owner-end expires the aura.
+{
+  const caster = effects.makeCombatant({
+    id: 'taunt-engine-caster',
+    side: 'enemy',
+    hp: 90,
+    maxHP: 100
+  });
+  effects.applyTaunt(caster, { source: 'Taunt', turns: 1 });
+  assert.deepEqual([
+    caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+  ], [1, true, 'Taunt'], 'casting Taunt begins with the protected fresh-action latch');
+  effects.advanceOwnerTurn(caster);
+  assert.deepEqual([
+    caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+  ], [1, false, 'Taunt'], 'the caster owner-end consumes the latch but preserves the opposing response');
+  effects.advanceOwnerTurn(caster);
+  assert.deepEqual([
+    caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+  ], [0, false, null], 'the next caster owner-end expires the one-action aura');
+}
+
 const tauntObservation = {
   ...poisonObservation,
   logId: 47,
@@ -1246,9 +1270,19 @@ const tauntEvidence = {
   supportObservations: [],
   effectObservations: [tauntObservation]
 };
-const tauntOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: tauntEvidence });
-assert.equal(tauntOnly.coverage.hypothesisGroupCount, 0);
-assert.equal(tauntOnly.coverage.generatedScenarioCount, 1);
+const tauntCasterRoster = structuredClone(roster);
+const tauntCaster = tauntCasterRoster.find(unit => unit.id === 'rogue-1');
+tauntCaster.sourceFieldStates = {
+  alive: 'boolean_true',
+  hp: 'number_positive',
+  tauntTurnsRemaining: 'absent',
+  tauntSkipNextOwnerEnd: 'absent',
+  tauntSource: 'absent'
+};
+const tauntInput = { ...input, currentRoster: tauntCasterRoster };
+const tauntOnly = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: tauntEvidence });
+assert.equal(tauntOnly.coverage.hypothesisGroupCount, 1);
+assert.equal(tauntOnly.coverage.generatedScenarioCount, 2);
 assert.equal(tauntOnly.coverage.mechanicCoverageComplete, false);
 assert.equal(tauntOnly.hiddenStateSet.probabilitiesAssigned, false);
 assert.deepEqual(tauntOnly.coverage.unmodeledMechanics.map(row => [
@@ -1257,16 +1291,357 @@ assert.deepEqual(tauntOnly.coverage.unmodeledMechanics.map(row => [
 ]), [[
   'Taunt', 'rogue-1', 'warrior-2', 'application_and_taunt_lifecycle_unresolved',
   [47], ['live-response:7001:log:47']
-]], 'Taunt remains an actor/logged-target/cursor-bound unresolved effect, not a proven aura or state transition');
-assert.equal(tauntOnly.scenarios[0].hypothesisTrace.length, 0,
-  'Taunt evidence must not emit a finite lifecycle patch or action recommendation');
-const tauntLoggedTarget = tauntOnly.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
-for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
-  assert.equal(Object.hasOwn(tauntLoggedTarget, field), false,
-    'the logged target must not be assigned inferred Taunt aura state: ' + field);
+]], 'Taunt application remains unresolved alongside bounded Engine-shaped alternatives');
+assert.deepEqual(tauntOnly.scenarios.map(scenario => ({
+  option: scenario.hypothesisTrace[0].optionId,
+  evidenceClass: scenario.hypothesisTrace[0].evidenceClass,
+  casterTuple: [
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]
+})), [
+  {
+    option: 'not-applied-or-expired-before-decision',
+    evidenceClass: 'simulator_assumption',
+    casterTuple: [0, false, null]
+  },
+  {
+    option: 'active-caster-owned-one-action-taunt',
+    evidenceClass: 'simulator_assumption',
+    casterTuple: [1, false, 'Taunt']
+  }
+]);
+for (const scenario of tauntOnly.scenarios) {
+  const tauntLoggedTarget = scenario.initialState.find(unit => unit.id === 'warrior-2');
+  for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+    assert.equal(Object.hasOwn(tauntLoggedTarget, field), false,
+      'the logged target must not be assigned inferred Taunt aura state: ' + field);
+  }
+}
+assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly === true), true);
+
+// A present source-field ledger is a complete typed-knownness contract.
+// Missing entries do not mean absent tuple state or known caster life.
+for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+  const incompleteRoster = structuredClone(tauntInput.currentRoster);
+  delete incompleteRoster.find(unit => unit.id === 'rogue-1').sourceFieldStates[missingField];
+  const incomplete = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: incompleteRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(incomplete.coverage.hypothesisGroupCount, 0,
+    'missing typed source-field evidence must suppress Taunt hypotheses: ' + missingField);
+  assert.equal(incomplete.coverage.generatedScenarioCount, 1);
 }
 
-const observedTauntRoster = structuredClone(roster);
+// The provider must detach baseline-only diagnostics after Taunt suppression.
+// An invalid inherited sidecar is omitted from the materialized roster while
+// the candidate event remains visible as unmodeled evidence.
+for (const inheritedTag of ['absent', 'number_positive', 'malformed_type']) {
+  const inheritedRoster = structuredClone(tauntInput.currentRoster);
+  const caster = inheritedRoster.find(unit => unit.id === 'rogue-1');
+  const ownStates = caster.sourceFieldStates;
+  const inheritedStates = Object.create({ tauntTurnsRemaining: inheritedTag });
+  for (const key of Object.keys(ownStates)) {
+    if (key === 'tauntTurnsRemaining') continue;
+    Object.defineProperty(inheritedStates, key, {
+      value: ownStates[key], enumerable: true, configurable: true, writable: true
+    });
+  }
+  caster.sourceFieldStates = inheritedStates;
+  const suppressed = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: inheritedRoster, eventEvidence: tauntEvidence
+  });
+  assert.ok(suppressed, 'an inherited sidecar must not make provider baseline materialization throw');
+  assert.equal(suppressed.coverage.hypothesisGroupCount, 0);
+  assert.equal(suppressed.coverage.generatedScenarioCount, 1);
+  assert.ok(suppressed.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(47)),
+  'the Taunt candidate must remain in unmodeled coverage: ' + inheritedTag);
+  const safeCaster = suppressed.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
+  assert.equal(Object.hasOwn(safeCaster, 'sourceFieldStates'), false,
+    'the unsafe inherited sidecar must be omitted from the detached baseline');
+}
+
+let providerInheritedGetterCalls = 0;
+{
+  const inheritedRoster = structuredClone(tauntInput.currentRoster);
+  const caster = inheritedRoster.find(unit => unit.id === 'rogue-1');
+  const ownStates = caster.sourceFieldStates;
+  const inheritedPrototype = {};
+  Object.defineProperty(inheritedPrototype, 'tauntTurnsRemaining', {
+    enumerable: true,
+    get() {
+      providerInheritedGetterCalls += 1;
+      throw new Error('inherited Taunt source-field getter must not execute');
+    }
+  });
+  const inheritedStates = Object.create(inheritedPrototype);
+  for (const key of Object.keys(ownStates)) {
+    if (key === 'tauntTurnsRemaining') continue;
+    Object.defineProperty(inheritedStates, key, {
+      value: ownStates[key], enumerable: true, configurable: true, writable: true
+    });
+  }
+  caster.sourceFieldStates = inheritedStates;
+  const suppressed = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: inheritedRoster, eventEvidence: tauntEvidence
+  });
+  assert.ok(suppressed, 'an inherited accessor sidecar must not escape the provider boundary');
+  assert.equal(suppressed.coverage.hypothesisGroupCount, 0);
+  assert.equal(suppressed.coverage.generatedScenarioCount, 1);
+  assert.ok(suppressed.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(47)));
+}
+assert.equal(providerInheritedGetterCalls, 0,
+  'provider source-field sanitization must never invoke inherited getters');
+
+// An uninspectable Proxy sidecar is a provider-level unknown, not a reason to
+// drop the source event or pass the unsafe roster into the direct materializer.
+{
+  const proxyFailureRoster = structuredClone(tauntInput.currentRoster);
+  const caster = proxyFailureRoster.find(unit => unit.id === 'rogue-1');
+  let prototypeTrapCalls = 0;
+  let propertyReads = 0;
+  caster.sourceFieldStates = new Proxy({
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  }, {
+    get() {
+      propertyReads += 1;
+      throw new Error('provider must not read Proxy sidecar properties');
+    },
+    getPrototypeOf() {
+      prototypeTrapCalls += 1;
+      throw new Error('Proxy source-sidecar prototype is uninspectable');
+    }
+  });
+  const suppressed = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: proxyFailureRoster, eventEvidence: tauntEvidence
+  });
+  assert.ok(suppressed, 'an uninspectable Proxy sidecar must leave a baseline-only result');
+  assert.equal(suppressed.coverage.hypothesisGroupCount, 0);
+  assert.equal(suppressed.coverage.generatedScenarioCount, 1);
+  assert.ok(suppressed.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(47)),
+  'the source Taunt candidate must remain in unmodeled coverage');
+  assert.ok(prototypeTrapCalls > 0, 'the failing Proxy prototype trap must be exercised');
+  assert.equal(propertyReads, 0, 'provider sanitization must not read Proxy sidecar properties');
+  const safeCaster = suppressed.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
+  assert.equal(Object.hasOwn(safeCaster, 'sourceFieldStates'), false,
+    'the uninspectable Proxy sidecar must be omitted from the detached baseline');
+}
+
+
+// Null-prototype own-data sidecars are a valid representation; prototype
+// inheritance is not.
+{
+  const nullPrototypeRoster = structuredClone(tauntInput.currentRoster);
+  const caster = nullPrototypeRoster.find(unit => unit.id === 'rogue-1');
+  caster.sourceFieldStates = Object.assign(Object.create(null), {
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  });
+  const result = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: nullPrototypeRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 2);
+}
+
+// Inherited or accessor-backed source-sidecar tags never prove absence.
+{
+  const inheritedRoster = structuredClone(tauntInput.currentRoster);
+  const inheritedCaster = inheritedRoster.find(unit => unit.id === 'rogue-1');
+  inheritedCaster.sourceFieldStates = Object.assign(
+    Object.create({ tauntTurnsRemaining: 'absent' }),
+    {
+      alive: 'boolean_true', hp: 'number_positive',
+      tauntSkipNextOwnerEnd: 'absent', tauntSource: 'absent'
+    }
+  );
+  const inherited = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: inheritedRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(inherited.coverage.hypothesisGroupCount, 0);
+  assert.equal(inherited.coverage.generatedScenarioCount, 1);
+
+  let accessorCalls = 0;
+  const accessorRoster = structuredClone(tauntInput.currentRoster);
+  const accessorCaster = accessorRoster.find(unit => unit.id === 'rogue-1');
+  const accessorTags = {
+    alive: 'boolean_true', hp: 'number_positive',
+    tauntSkipNextOwnerEnd: 'absent', tauntSource: 'absent'
+  };
+  Object.defineProperty(accessorTags, 'tauntTurnsRemaining', {
+    enumerable: true,
+    configurable: true,
+    get() { accessorCalls += 1; throw new Error('Taunt source sidecar getter must not execute'); }
+  });
+  accessorCaster.sourceFieldStates = accessorTags;
+  const accessor = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: accessorRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(accessor.coverage.hypothesisGroupCount, 0);
+  assert.equal(accessor.coverage.generatedScenarioCount, 1);
+  assert.equal(accessorCalls, 0);
+}
+
+// The Taunt decision path captures reflection primitives before touching a
+// source-owned sidecar Proxy. A descriptor trap may replace page globals, but
+// must not replace the operations used by the model.
+{
+  const proxyRoster = structuredClone(tauntInput.currentRoster);
+  const proxyCaster = proxyRoster.find(unit => unit.id === 'rogue-1');
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  const originalGetPrototypeOf = Object.getOwnPropertyDescriptor(Object, 'getPrototypeOf');
+  const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const originalNumberIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
+  const nativeReflectGetOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
+  let poisonedCalls = 0;
+  let poisoned = false;
+  const poison = () => {
+    poisonedCalls += 1;
+    throw new Error('mutable page reflection intrinsic must not be called');
+  };
+  const proxyTags = new Proxy({ ...proxyCaster.sourceFieldStates,
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  }, {
+    getPrototypeOf(target) {
+      if (!poisoned) {
+        poisoned = true;
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Object, 'getPrototypeOf', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Array, 'isArray', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Number, 'isFinite', {
+          configurable: true, writable: true, value: poison
+        });
+      }
+      return Object.prototype;
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (!poisoned) {
+        poisoned = true;
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Object, 'getPrototypeOf', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Array, 'isArray', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Number, 'isFinite', {
+          configurable: true, writable: true, value: poison
+        });
+      }
+      return nativeReflectGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  proxyCaster.sourceFieldStates = proxyTags;
+  let result;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...tauntInput, currentRoster: proxyRoster, eventEvidence: tauntEvidence
+    });
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalGetOwnPropertyDescriptor);
+    assert.equal(Object.getOwnPropertyDescriptor, originalGetOwnPropertyDescriptor.value,
+      'the original descriptor primitive must be restored before subsequent provider contracts run');
+    Object.defineProperty(Object, 'getPrototypeOf', originalGetPrototypeOf);
+    Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+    Object.defineProperty(Number, 'isFinite', originalNumberIsFinite);
+  }
+  assert.equal(poisoned, true);
+  assert.equal(poisonedCalls, 0);
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 2);
+}
+
+// Multiple Taunt events can represent refreshes or a consumed owner-action
+// boundary. Do not invent one current clock from that sequence.
+{
+  const repeatedTauntEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
+    // Unique, ordered, contiguous source rows are required for the event join.
+    // The two Taunt observations must not duplicate log 47 in the indexed batch.
+    logRows: Array.from({ length: 8 }, (_, index) => ({
+      logId: 41 + index,
+      kind: index >= 6 ? 'passive' : 'other',
+      hasDetails: true,
+      hasFormula: true
+    })),
+    effectObservations: [tauntObservation, { ...tauntObservation, logId: 48 }]
+  };
+  assert.deepEqual(repeatedTauntEvidence.logRows.map(row => row.logId),
+    [41, 42, 43, 44, 45, 46, 47, 48],
+    'repeated Taunt rows must join unique contiguous source identities in order');
+  const repeated = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: repeatedTauntEvidence });
+  assert.equal(repeated.coverage.hypothesisGroupCount, 0);
+  assert.equal(repeated.coverage.generatedScenarioCount, 1);
+  assert.equal(repeated.coverage.unmodeledMechanics[0].eventLogIds.length, 2);
+}
+
+// A Taunt event before the final response cursor does not establish its
+// application/expiry state at the current decision boundary.
+{
+  const staleTauntEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
+    // Keep one unique contiguous response interval. Taunt remains at 47, but
+    // the final cursor is a different event and must not create a lifecycle world.
+    logRows: Array.from({ length: 8 }, (_, index) => ({
+      logId: 41 + index,
+      kind: index === 6 ? 'passive' : 'other',
+      hasDetails: true,
+      hasFormula: true
+    }))
+  };
+  assert.deepEqual(staleTauntEvidence.logRows.map(row => row.logId),
+    [41, 42, 43, 44, 45, 46, 47, 48]);
+  const stale = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, eventEvidence: staleTauntEvidence
+  });
+  assert.ok(stale, 'a valid stale event remains visible as an unmodeled diagnostic');
+  assert.equal(stale.coverage.hypothesisGroupCount, 0);
+  assert.equal(stale.coverage.generatedScenarioCount, 1);
+  assert.deepEqual(stale.coverage.unmodeledMechanics[0].eventLogIds, [47]);
+}
+
+// Unknown/dead caster life state is not repaired by the Taunt hypothesis.
+{
+  const deadCasterRoster = structuredClone(roster);
+  const deadCaster = deadCasterRoster.find(unit => unit.id === 'rogue-1');
+  deadCaster.alive = false;
+  deadCaster.hp = 0;
+  const deadCasterSet = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: deadCasterRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(deadCasterSet.coverage.hypothesisGroupCount, 0);
+  assert.equal(deadCasterSet.coverage.generatedScenarioCount, 1);
+}
+
+const observedTauntRoster = structuredClone(tauntInput.currentRoster);
 const observedTauntCaster = observedTauntRoster.find(unit => unit.id === 'rogue-1');
 assert.ok(observedTauntCaster);
 Object.assign(observedTauntCaster, {
@@ -1281,7 +1656,7 @@ observedTauntCaster.sourceFieldStates = {
   tauntSource: 'nonempty_string'
 };
 const tauntWithObservedCasterState = buildLiveMechanicsHypothesisSet({
-  ...input, currentRoster: observedTauntRoster, eventEvidence: tauntEvidence
+  ...tauntInput, currentRoster: observedTauntRoster, eventEvidence: tauntEvidence
 });
 assert.equal(tauntWithObservedCasterState.coverage.hypothesisGroupCount, 0);
 assert.equal(tauntWithObservedCasterState.coverage.generatedScenarioCount, 1);
