@@ -36,6 +36,8 @@ const EFFECTS_OBJECT_FREEZE = Object.freeze;
 const EFFECTS_SET_CONSTRUCTOR = Set;
 const EFFECTS_SET_HAS = Set.prototype.has;
 const EFFECTS_SET_ADD = Set.prototype.add;
+const EFFECTS_MATH_MIN = Math.min;
+const EFFECTS_MATH_MAX = Math.max;
 
 function effectsHasOwnProperty(value, key) {
   return EFFECTS_REFLECT_APPLY(EFFECTS_OBJECT_HAS_OWN_PROPERTY, value, [key]);
@@ -6000,7 +6002,7 @@ function expireRadiantGuardSacredOathBundleAtOwnerTurnStart(unit) {
   };
 }
 
-const SHIELD_DAMAGE_LAYER_PROPERTIES = Object.freeze({
+const SHIELD_DAMAGE_LAYER_PROPERTIES = EFFECTS_OBJECT_FREEZE({
   oathshield: 'oathShieldLayer',
   mana_shield: 'manaShieldLayer',
   divine_barrier: 'divineBarrierLayer',
@@ -6089,7 +6091,7 @@ function createShieldDamageValidationSnapshot(snapshot) {
   return validation;
 }
 
-function defineShieldDamageSourceValue(owner, key, descriptor, expectedValue, nextValue, field, unitId) {
+function validateShieldDamageSourceDescriptor(descriptor, expectedValue, field, unitId) {
   if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')) {
     const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
       'Shield damage commit requires an own data property: ' + field);
@@ -6117,7 +6119,12 @@ function defineShieldDamageSourceValue(owner, key, descriptor, expectedValue, ne
     error.reason = 'snapshot_changed';
     throw error;
   }
-  EFFECTS_OBJECT_DEFINE_PROPERTY(owner, key, { ...descriptor, value: nextValue });
+}
+
+function stageShieldDamageSourceWrite(writes, owner, key, descriptor,
+  expectedValue, nextValue, field, unitId) {
+  validateShieldDamageSourceDescriptor(descriptor, expectedValue, field, unitId);
+  writes.push({ owner, key, descriptor, nextValue });
 }
 
 function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
@@ -6134,16 +6141,18 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
   }
   const remaining = activeSource === 'generic'
     ? allocation.genericRemaining : layer?.remaining || 0;
-  const blocked = Math.min(remaining, amount);
+  const blocked = EFFECTS_MATH_MIN(remaining, amount);
   if (blocked <= 0) return { blocked: 0, source: activeSource || 'none' };
 
   const sourceReferences = snapshot.sourceReferences;
   const rootDescriptors = sourceReferences.rootDescriptors;
+  const writes = [];
   if (activeSource && activeSource !== 'generic') {
     if (activeSource === 'revive') {
-      defineShieldDamageSourceValue(sourceReferences.root, 'reviveShieldAmount',
+      stageShieldDamageSourceWrite(writes, sourceReferences.root, 'reviveShieldAmount',
         rootDescriptors.reviveShieldAmount, layer.remaining,
-        Math.max(0, layer.remaining - blocked), 'reviveShieldAmount', snapshot.unitId);
+        EFFECTS_MATH_MAX(0, layer.remaining - blocked),
+        'reviveShieldAmount', snapshot.unitId);
     } else {
       const property = SHIELD_DAMAGE_LAYER_PROPERTIES[activeSource];
       const layerReference = property ? sourceReferences.layerReferences[property] : null;
@@ -6156,21 +6165,29 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
         error.reason = 'missing_own_data';
         throw error;
       }
-      const nextRemaining = Math.max(0, layer.remaining - blocked);
-      defineShieldDamageSourceValue(layerReference.record, 'remaining',
+      const nextRemaining = EFFECTS_MATH_MAX(0, layer.remaining - blocked);
+      stageShieldDamageSourceWrite(writes, layerReference.record, 'remaining',
         layerReference.remainingDescriptor, layer.remaining, nextRemaining,
         property + '.remaining', snapshot.unitId);
       if (nextRemaining <= SHIELD_EPSILON
           && effectsSetHas(SHIELD_DAMAGE_CLEAR_ON_EMPTY, activeSource)) {
-        defineShieldDamageSourceValue(sourceReferences.root, property,
+        stageShieldDamageSourceWrite(writes, sourceReferences.root, property,
           rootDescriptors[property], layerReference.record, null, property, snapshot.unitId);
       }
     }
   }
 
-  defineShieldDamageSourceValue(sourceReferences.root, 'shield',
-    rootDescriptors.shield, allocation.aggregate, Math.max(0, allocation.aggregate - blocked),
-    'shield', snapshot.unitId);
+  stageShieldDamageSourceWrite(writes, sourceReferences.root, 'shield',
+    rootDescriptors.shield, allocation.aggregate,
+    EFFECTS_MATH_MAX(0, allocation.aggregate - blocked), 'shield', snapshot.unitId);
+
+  // Validate every required descriptor before the first mutation. A malformed
+  // or non-writable source cannot partially consume a layer or aggregate.
+  for (let index = 0; index < writes.length; index += 1) {
+    const write = writes[index];
+    EFFECTS_OBJECT_DEFINE_PROPERTY(write.owner, write.key,
+      { ...write.descriptor, value: write.nextValue });
+  }
   return { blocked, source: activeSource || 'none' };
 }
 
