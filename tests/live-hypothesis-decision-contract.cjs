@@ -383,6 +383,72 @@ let presentationRanking;
   assert.equal(nullRanking.rankedCandidates[0].status,'ranked',
     'null and zero UI descriptor observations remain non-authoritative');
 
+  // Candidate presentation is a consumer boundary: never call an accessor on
+  // normalized metadata, and never index a source-field array through [[Get]].
+  let cooldownGetterCalls = 0;
+  const accessorMetadata = {
+    ...baseAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata
+  };
+  Object.defineProperty(accessorMetadata, 'cooldownRemaining', {
+    enumerable: true,
+    configurable: true,
+    get() { cooldownGetterCalls += 1; return 9; }
+  });
+  const accessorAction = {
+    ...baseAction,
+    currentViewerSkillDescriptor: {
+      ...baseAction.currentViewerSkillDescriptor,
+      descriptor: {
+        ...baseAction.currentViewerSkillDescriptor.descriptor,
+        descriptorMetadata: accessorMetadata
+      }
+    }
+  };
+  const accessorRanking = rankDescriptorAction(accessorAction);
+  const accessorObservation = accessorRanking.rankedCandidates[0].availabilityByWorld[0]
+    .candidatePresentation.currentViewerDescriptorObservation;
+  assert.equal(cooldownGetterCalls, 0,
+    'descriptor presentation must not execute an accessor-backed normalized value');
+  assert.deepEqual(accessorObservation.cooldownRemaining,{status:'invalid_value',value:null});
+  assert.equal(accessorRanking.rankedCandidates[0].status,'ranked');
+
+  let sourceFieldGetCalls = 0;
+  const proxiedSourceFields = new Proxy(
+    baseAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata.sourceFieldsPresent,
+    {
+      get(target, key, receiver) {
+        if (key === '0') {
+          sourceFieldGetCalls += 1;
+          return 'untrusted_field';
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    }
+  );
+  const proxiedMetadata = {
+    ...baseAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata,
+    sourceFieldsPresent: proxiedSourceFields
+  };
+  const proxiedAction = {
+    ...baseAction,
+    currentViewerSkillDescriptor: {
+      ...baseAction.currentViewerSkillDescriptor,
+      descriptor: {
+        ...baseAction.currentViewerSkillDescriptor.descriptor,
+        descriptorMetadata: proxiedMetadata
+      }
+    }
+  };
+  const proxiedRanking = rankDescriptorAction(proxiedAction);
+  const proxiedObservation = proxiedRanking.rankedCandidates[0].availabilityByWorld[0]
+    .candidatePresentation.currentViewerDescriptorObservation;
+  assert.equal(sourceFieldGetCalls, 0,
+    'source-field alias resolution must consume own descriptors, not array [[Get]]');
+  assert.deepEqual(proxiedObservation.cooldownRemaining,{status:'present_without_value',value:null});
+  assert.deepEqual(proxiedObservation.chargesRemaining,{status:'observed',value:0});
+  assert.deepEqual(proxiedObservation.available,{status:'present_without_value',value:null});
+
+
   const conflictAction = {
     ...baseAction,
     currentViewerSkillDescriptor: {

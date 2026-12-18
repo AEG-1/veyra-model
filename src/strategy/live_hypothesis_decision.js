@@ -1208,29 +1208,66 @@ const CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA = 'veyra.current_viewer_skill_des
 const CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const CURRENT_VIEWER_DESCRIPTOR_SOURCE = 'same-response pvp_battle_state.php me.skills; viewer-private current actor only';
 
-function currentViewerDescriptorFieldObservation(metadata, sourceFieldsPresent, normalizedField, aliases, valueKind) {
+function currentViewerDescriptorFieldObservation(metadataDescriptors, sourceFieldSet, normalizedField, aliases, valueKind) {
   let aliasCount = 0;
   for (let index = 0; index < aliases.length; index += 1) {
-    const alias = aliases[index];
-    for (let fieldIndex = 0; fieldIndex < sourceFieldsPresent.length; fieldIndex += 1) {
-      if (sourceFieldsPresent[fieldIndex] === alias) {
-        aliasCount += 1;
-        break;
-      }
+    if (LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, sourceFieldSet, [aliases[index]])) {
+      aliasCount += 1;
     }
   }
   if (aliasCount === 0) return { status: 'absent', value: null };
   if (aliasCount > 1) return { status: 'multiple_aliases', value: null };
-  const value = metadata[normalizedField];
+
+  // The descriptor is read from the detached own-descriptor table. Accessor
+  // backed, inherited and non-enumerable normalized values are never invoked.
+  const descriptor = metadataDescriptors && metadataDescriptors[normalizedField];
+  if (!descriptor || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+    return { status: 'present_without_value', value: null };
+  }
+  if (descriptor.enumerable !== true) return { status: 'invalid_value', value: null };
+  const value = descriptor.value;
   if (value === null || value === undefined) return { status: 'present_without_value', value: null };
   if (valueKind === 'boolean') {
     return typeof value === 'boolean'
       ? { status: 'observed', value }
       : { status: 'invalid_value', value: null };
   }
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100000
+  return LIVE_PROVIDER_NUMBER_IS_FINITE(value) && typeof value === 'number' && value >= 0 && value <= 100000
     ? { status: 'observed', value }
     : { status: 'invalid_value', value: null };
+}
+
+function currentViewerDescriptorSourceFieldSet(value) {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return null;
+  try {
+    const prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
+    const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+    const lengthDescriptor = descriptors.length;
+    if (prototype !== LIVE_EMPTY_ARRAY_PROTOTYPE
+        || !lengthDescriptor
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+        || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0 || lengthDescriptor.value > 256
+        || keys.length !== lengthDescriptor.value + 1) return null;
+
+    const sourceFields = LIVE_PROVIDER_OBJECT_CREATE(null);
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor
+          || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
+          || descriptor.enumerable !== true
+          || typeof descriptor.value !== 'string') return null;
+      if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, sourceFields, [descriptor.value])) {
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(sourceFields, descriptor.value, {
+          value: true, enumerable: true, writable: false, configurable: false
+        });
+      }
+    }
+    return sourceFields;
+  } catch (_reflectionError) {
+    return null;
+  }
 }
 
 function currentViewerDescriptorOwnDataRecord(value) {
@@ -1316,24 +1353,23 @@ function currentViewerDescriptorObservationForAction(action, hypothesisSet, acto
     return null;
   }
 
-  const sourceFieldsPresent = currentViewerDescriptorOwnDataValue(metadataDescriptors, 'sourceFieldsPresent');
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(sourceFieldsPresent) || sourceFieldsPresent.length > 256) return null;
-  for (let index = 0; index < sourceFieldsPresent.length; index += 1) {
-    if (typeof sourceFieldsPresent[index] !== 'string') return null;
-  }
+  const sourceFieldsPresent = currentViewerDescriptorSourceFieldSet(
+    currentViewerDescriptorOwnDataValue(metadataDescriptors, 'sourceFieldsPresent')
+  );
+  if (!sourceFieldsPresent) return null;
   return {
     source: 'same_response_current_viewer_me_skills',
     authority: 'observational_only_not_legality',
     cooldownRemaining: currentViewerDescriptorFieldObservation(
-      metadata, sourceFieldsPresent, 'cooldownRemaining',
+      metadataDescriptors, sourceFieldsPresent, 'cooldownRemaining',
       ['cooldown_remaining', 'cooldownRemaining'], 'number'
     ),
     chargesRemaining: currentViewerDescriptorFieldObservation(
-      metadata, sourceFieldsPresent, 'chargesRemaining',
+      metadataDescriptors, sourceFieldsPresent, 'chargesRemaining',
       ['charges_remaining', 'chargesRemaining'], 'number'
     ),
     available: currentViewerDescriptorFieldObservation(
-      metadata, sourceFieldsPresent, 'available', ['available'], 'boolean'
+      metadataDescriptors, sourceFieldsPresent, 'available', ['available'], 'boolean'
     )
   };
 }
