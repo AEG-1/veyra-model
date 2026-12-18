@@ -3693,10 +3693,22 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
 // exact same private scenario capability as Aegis. Different assumption groups
 // compose in a world; they cannot be copied or forged by caller-owned objects.
 {
+  const tokenPolicyCandidate = {
+    actionId: 'native-token-settlement-contract-slash',
+    actorId: 'actor',
+    skill: { name: 'Slash' },
+    kind: 'atk',
+    targetId: 'enemy'
+  };
+  const tokenPolicyCandidateIdentity =
+    LiveHypothesis.candidateExecutionIdentity(tokenPolicyCandidate);
   const tokenPolicies = [
     {
       id: 'canonical-before-no-gain',
       policy: {
+        actorId: 'actor',
+        candidateExecutionIdentity: tokenPolicyCandidateIdentity,
+        canonicalCost: 3,
         costMode: 'canonical',
         costPhase: 'before_action',
         gainMode: 'none',
@@ -3706,6 +3718,9 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     {
       id: 'refund-after-action',
       policy: {
+        actorId: 'actor',
+        candidateExecutionIdentity: tokenPolicyCandidateIdentity,
+        canonicalCost: 3,
         costMode: 'canonical',
         costPhase: 'before_action',
         gainMode: 'refund_cost',
@@ -3762,19 +3777,12 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     .find(unit => unit.id === 'recipient').hp === 70), true,
   'typed token/Aegis assumptions must not modify the observed baseline roster');
 
-  const tokenPolicyCandidates = [{
-    actionId: 'native-token-settlement-contract-slash',
-    actorId: 'actor',
-    skill: { name: 'Slash' },
-    kind: 'atk',
-    targetId: 'enemy'
-  }];
   const received = [];
   let issuedScenario = null;
   LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: combinedSet,
     actorId: 'actor',
-    legalActions: tokenPolicyCandidates,
+    legalActions: [tokenPolicyCandidate],
     scoreScenario({ scenario, legalActions: candidates }) {
       if (issuedScenario === null) issuedScenario = scenario;
       received.push({
@@ -3785,8 +3793,10 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     }
   });
   assert.equal(received.length, 4);
-  assert.ok(received.every(row => row.token.actorId === 'actor'),
-    'the private token transition capability remains bound to the issuing controlled actor');
+  assert.ok(received.every(row => row.token.actorId === 'actor'
+      && row.token.candidateExecutionIdentity === tokenPolicyCandidateIdentity
+      && row.token.canonicalCost === 3),
+    'the private token transition capability remains bound to actor, exact candidate and canonical cost');
   assert.deepEqual(new Set(received.map(row => row.aegis)), new Set([
     'cap_at_each_participant_hp',
     'redistribute_overflow_to_other_participant'

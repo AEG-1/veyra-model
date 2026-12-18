@@ -598,7 +598,13 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         const policy = assumptions.tokenTransitionPolicy;
         if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
             || Object.keys(policy).sort().join('|')
-              !== 'costMode|costPhase|gainMode|gainOnlyIfActorAlive'
+              !== 'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive'
+            || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
+            || policy.actorId.length > 256
+            || typeof policy.candidateExecutionIdentity !== 'string'
+            || !liveProviderStringTrim(policy.candidateExecutionIdentity)
+            || policy.candidateExecutionIdentity.length > 4096
+            || !Number.isSafeInteger(policy.canonicalCost) || policy.canonicalCost < 0
             || !['canonical', 'free_proc'].includes(policy.costMode)
             || !['before_action', 'after_action'].includes(policy.costPhase)
             || !['none', 'declared_gain', 'refund_cost'].includes(policy.gainMode)
@@ -606,6 +612,9 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
           throw new TypeError('token transition Engine assumptions are malformed or unsupported');
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
+          actorId: policy.actorId,
+          candidateExecutionIdentity: policy.candidateExecutionIdentity,
+          canonicalCost: policy.canonicalCost,
           costMode: policy.costMode,
           costPhase: policy.costPhase,
           gainMode: policy.gainMode,

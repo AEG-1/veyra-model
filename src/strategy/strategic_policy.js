@@ -18,6 +18,7 @@ const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolve
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const {
+  candidateExecutionIdentity,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
   resolveTrustedHypothesisScenarioTokenTransitionPolicy
 } = __require("src/strategy/live_hypothesis_decision.js");
@@ -1537,13 +1538,22 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
       && (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
         || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
         || typeof tokenTransitionPolicy.actorId !== 'string'
-        || tokenTransitionPolicy.actorId.length === 0)) {
-    throw new TypeError('trusted token transition hypothesis must be bound to one actor');
+        || !materialStringTrim(tokenTransitionPolicy.actorId)
+        || typeof tokenTransitionPolicy.candidateExecutionIdentity !== 'string'
+        || !materialStringTrim(tokenTransitionPolicy.candidateExecutionIdentity)
+        || tokenTransitionPolicy.candidateExecutionIdentity.length > 4096
+        || !MATERIAL_STATE_INTRINSICS.isSafeInteger(tokenTransitionPolicy.canonicalCost)
+        || tokenTransitionPolicy.canonicalCost < 0)) {
+    throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
   }
-  // A live hypothesis set is rooted in one controlled actor. Multi-ply
-  // continuations also resolve teammate/opponent actions; this actor's token
-  // settlement assumptions must not alter another combatant's ledger.
-  if (tokenTransitionPolicy != null && action.actorId === tokenTransitionPolicy.actorId) {
+  // A scenario's token alternative is limited to one exact current Native
+  // candidate. Multi-ply continuation actions—including other token-bearing
+  // skills used by the same actor—retain the canonical Native settlement.
+  const tokenPolicyMatchesCandidate = tokenTransitionPolicy != null
+    && action.actorId === tokenTransitionPolicy.actorId
+    && canonicalCost === tokenTransitionPolicy.canonicalCost
+    && candidateExecutionIdentity(action) === tokenTransitionPolicy.candidateExecutionIdentity;
+  if (tokenPolicyMatchesCandidate) {
     if (!['canonical', 'free_proc'].includes(tokenTransitionPolicy.costMode)
         || !['before_action', 'after_action'].includes(tokenTransitionPolicy.costPhase)
         || !['none', 'declared_gain', 'refund_cost'].includes(tokenTransitionPolicy.gainMode)
@@ -1575,7 +1585,7 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
       gainPhase: 'after_action',
       gainOnlyIfActorAlive: effectiveGainOnlyIfActorAlive,
       evidence: action.tokenTransitionEvidence ?? null,
-      hypothesisApplied: tokenTransitionPolicy != null
+      hypothesisApplied: tokenPolicyMatchesCandidate
     }
   };
 }

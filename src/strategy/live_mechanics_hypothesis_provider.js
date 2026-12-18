@@ -534,7 +534,8 @@ function readProjectedCombatClass(unit) {
 }
 
 function buildLiveMechanicsHypothesisSet({
-  matchId, turnNo, actorId, currentRoster, nativeIdToBattleKey, eventEvidence, decisionModule
+  matchId, turnNo, actorId, currentRoster, currentLegalActions = [],
+  nativeIdToBattleKey, eventEvidence, decisionModule
 } = {}) {
   if (matchId == null || !Number.isSafeInteger(Number(matchId)) || Number(matchId) < 1) {
     throw new TypeError('live hypothesis provider requires the pinned positive match id');
@@ -546,6 +547,7 @@ function buildLiveMechanicsHypothesisSet({
     throw new TypeError('live hypothesis provider requires the bound current actor id');
   }
   if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(currentRoster) || currentRoster.length === 0
+      || !LIVE_MECHANICS_ARRAY_IS_ARRAY(currentLegalActions)
       || !nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object'
       || !eventEvidence || typeof eventEvidence !== 'object') {
     throw new TypeError('live hypothesis provider requires the current roster, native/page mapping and same-response event evidence');
@@ -2174,29 +2176,98 @@ const tokenTransitionHypothesisGroups = [];
     : { valid: false, present: false, value: undefined };
   const actorTokensMax = tokenActor ? inspectProjectedOwnField(tokenActor, 'tokensMax')
     : { valid: false, present: false, value: undefined };
+  const tokenCandidateBindings = [];
+  const tokenCandidateIdentities = new LIVE_MECHANICS_SET();
+
   if (actorTokens.valid && actorTokens.present
       && actorTokensMax.valid && actorTokensMax.present
       && Number.isSafeInteger(actorTokens.value) && actorTokens.value >= 0
       && Number.isSafeInteger(actorTokensMax.value) && actorTokensMax.value > 0
       && actorTokens.value <= actorTokensMax.value) {
+    if (currentLegalActions.length > 0
+        && typeof decisionModule?.candidateExecutionIdentity !== 'function') {
+      throw new TypeError('token settlement hypotheses require the maintained candidate execution identity');
+    }
+    for (let actionIndex = 0; actionIndex < currentLegalActions.length; actionIndex += 1) {
+      const action = currentLegalActions[actionIndex];
+      const candidateActor = readOwnDataValue(action, 'actorId');
+      if (!candidateActor.valid) {
+        throw new TypeError('current Native candidate must expose an own-data actor identity');
+      }
+      if (candidateActor.value !== actorId) continue;
+
+      const skillField = readOwnDataValue(action, 'skill');
+      if (!skillField.valid || !skillField.value || typeof skillField.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(skillField.value)) {
+        throw new TypeError('current Native token candidate has an invalid skill record');
+      }
+      const skillName = readOwnDataValue(skillField.value, 'name');
+      const skillCost = readOwnDataValue(skillField.value, 'cost');
+      const transitionField = readOwnDataValue(action, 'tokenTransition');
+      if (!transitionField.present) continue;
+      if (!transitionField.valid || !transitionField.value
+          || typeof transitionField.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(transitionField.value)) {
+        throw new TypeError('current Native token candidate has an invalid own-data transition');
+      }
+
+      const transition = transitionField.value;
+      const cost = readOwnDataValue(transition, 'cost');
+      const gain = readOwnDataValue(transition, 'gain');
+      const max = readOwnDataValue(transition, 'max');
+      const costPhase = readOwnDataValue(transition, 'costPhase');
+      const gainPhase = readOwnDataValue(transition, 'gainPhase');
+      const gainOnlyIfActorAlive = readOwnDataValue(transition, 'gainOnlyIfActorAlive');
+      if (!skillName.valid || typeof skillName.value !== 'string' || !skillName.value.trim()
+          || !skillCost.valid || !Number.isSafeInteger(skillCost.value) || skillCost.value < 0
+          || !cost.valid || !Number.isSafeInteger(cost.value) || cost.value < 0
+          || !gain.valid || !Number.isSafeInteger(gain.value) || gain.value < 0
+          || !max.valid || max.value !== actorTokensMax.value
+          || !costPhase.valid || costPhase.value !== 'before_action'
+          || !gainPhase.valid || gainPhase.value !== 'after_action'
+          || !gainOnlyIfActorAlive.valid || gainOnlyIfActorAlive.value !== true
+          || cost.value !== skillCost.value || actorTokens.value < cost.value) {
+        throw new TypeError('current Native token candidate does not bind an affordable canonical cost and fixed R244 ledger');
+      }
+      if (cost.value === 0 && gain.value === 0) continue;
+
+      const executionIdentity = decisionModule.candidateExecutionIdentity(action);
+      if (typeof executionIdentity !== 'string' || !executionIdentity.trim()
+          || executionIdentity.length > 4096
+          || liveMechanicsSetHas(tokenCandidateIdentities, executionIdentity)) {
+        throw new TypeError('current Native token candidates require unique bounded execution identities');
+      }
+      if (tokenCandidateBindings.length >= 32) {
+        throw new RangeError('current Native token candidate scope exceeds the bounded hypothesis capacity');
+      }
+      liveMechanicsSetAdd(tokenCandidateIdentities, executionIdentity);
+      tokenCandidateBindings.push({
+        actorId,
+        candidateExecutionIdentity: executionIdentity,
+        canonicalCost: cost.value,
+        declaredGain: gain.value,
+        skillName: skillName.value
+      });
+    }
+  }
+
+  if (tokenCandidateBindings.length > 0) {
     const tokenEvidenceRef = 'live-response:' + LIVE_MECHANICS_STRING(matchId)
       + ':cursor:' + LIVE_MECHANICS_STRING(eventEvidence.cursor.lastLogId)
       + ':actor:' + actorId + ':token-ledger';
     const tokenEvidenceRefs = [tokenEvidenceRef];
-    const tokenPolicies = [
-      {
-        id: 'r244-baseline-before-action-no-gain',
-        assumption: 'Simulator baseline: debit canonical skill cost before resolution; no post-action gain; no refund or free proc. This is the current maintained Native transition contract, retained as the comparison world.',
-        policy: {
-          costMode: 'canonical',
-          costPhase: 'before_action',
-          gainMode: 'none',
-          gainOnlyIfActorAlive: true
-        }
-      },
+    const tokenOptions = [{
+      id: 'r244-baseline-canonical-before-action-no-gain',
+      assumption: 'Maintain the exact current Native candidate transitions: canonical cost before action, no gain and no refund. No settlement policy is applied to any other candidate in this world.',
+      evidenceClass: 'simulator_assumption',
+      confidenceBand: 'unrated',
+      evidenceRefs: tokenEvidenceRefs,
+      patches: []
+    }];
+    const settlementAlternatives = [
       {
         id: 'canonical-cost-after-action',
-        assumption: 'Simulator alternative: the same canonical cost is charged after successful action resolution instead of before action. Candidate admission still uses the current Native provider proof and this world does not make an unaffordable action eligible.',
+        assumption: 'Simulator alternative: charge this exact candidate canonical cost after successful resolution.',
         policy: {
           costMode: 'canonical',
           costPhase: 'after_action',
@@ -2206,7 +2277,7 @@ const tokenTransitionHypothesisGroups = [];
       },
       {
         id: 'eligible-free-proc-no-debit',
-        assumption: 'Simulator alternative: a conditional free-proc waives the canonical debit for this action. The current observed Native candidate and cost receipt are not rewritten, and no probability is assigned to the proc.',
+        assumption: 'Simulator alternative: waive this exact candidate canonical debit as an unweighted free-proc case; current Native admission remains unchanged.',
         policy: {
           costMode: 'free_proc',
           costPhase: 'before_action',
@@ -2216,7 +2287,8 @@ const tokenTransitionHypothesisGroups = [];
       },
       {
         id: 'eligible-declared-gain-only-if-actor-alive',
-        assumption: 'Simulator alternative: apply only the post-action gain already declared on the exact candidate Native transition, and only if the actor survives. No gain amount is invented by the world.',
+        assumption: 'Simulator alternative: apply only this candidate already-declared post-action gain and only if its actor survives.',
+        requiresDeclaredGain: true,
         policy: {
           costMode: 'canonical',
           costPhase: 'before_action',
@@ -2226,7 +2298,7 @@ const tokenTransitionHypothesisGroups = [];
       },
       {
         id: 'full-cost-refund-only-if-actor-alive',
-        assumption: 'Simulator alternative: debit the full canonical cost before action, then refund that canonical amount after resolution only if the actor survives. This is a separate hypothesis, not a claimed game rule.',
+        assumption: 'Simulator alternative: refund this candidate canonical cost after resolution only if its actor survives.',
         policy: {
           costMode: 'canonical',
           costPhase: 'before_action',
@@ -2236,7 +2308,7 @@ const tokenTransitionHypothesisGroups = [];
       },
       {
         id: 'full-cost-refund-even-if-actor-dies',
-        assumption: 'Simulator alternative: debit the full canonical cost before action, then refund that canonical amount after resolution even if the actor dies. Death/terminal settlement is unresolved; this remains an unweighted comparison world.',
+        assumption: 'Simulator alternative: refund this candidate canonical cost after resolution even if its actor dies.',
         policy: {
           costMode: 'canonical',
           costPhase: 'before_action',
@@ -2245,23 +2317,40 @@ const tokenTransitionHypothesisGroups = [];
         }
       }
     ];
+
+    for (let candidateIndex = 0; candidateIndex < tokenCandidateBindings.length; candidateIndex += 1) {
+      const candidate = tokenCandidateBindings[candidateIndex];
+      for (let alternativeIndex = 0; alternativeIndex < settlementAlternatives.length; alternativeIndex += 1) {
+        const alternative = settlementAlternatives[alternativeIndex];
+        if (alternative.requiresDeclaredGain && candidate.declaredGain <= 0) continue;
+        tokenOptions.push({
+          id: 'candidate-' + candidateIndex + '-' + alternative.id,
+          assumption: alternative.assumption + ' Candidate skill: ' + candidate.skillName
+            + '; canonical cost: ' + candidate.canonicalCost + '.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs: tokenEvidenceRefs,
+          patches: [],
+          engineAssumptions: {
+            tokenTransitionPolicy: {
+              actorId: candidate.actorId,
+              candidateExecutionIdentity: candidate.candidateExecutionIdentity,
+              canonicalCost: candidate.canonicalCost,
+              ...alternative.policy
+            }
+          }
+        });
+      }
+    }
+
     liveMechanicsArrayAppend(tokenTransitionHypothesisGroups, {
       id: 'native-token-settlement-actor-' + actorId,
-      rationale: 'The current controlled actor has an own-data token balance and cap in this same-response snapshot. The six-field Native contract provides canonical cost/readiness binding, but existing source evidence does not establish debit timing, free-proc/refund behavior or death-time gains. Compare bounded Engine settlement alternatives without changing captured values, candidate identity, legality proof or probability.',
+      rationale: 'The current Native action snapshot contains exact token-bearing candidates for this controlled actor. Each unweighted alternative is bound to one candidate execution identity and canonical cost; all other candidates retain current R244 settlement.',
       evidenceRefs: tokenEvidenceRefs,
-      options: tokenPolicies.map(row => ({
-        id: row.id,
-        assumption: row.assumption,
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs: tokenEvidenceRefs,
-        patches: [],
-        engineAssumptions: {
-          tokenTransitionPolicy: row.policy
-        }
-      }))
+      options: tokenOptions
     });
   }
+
 
     const hypothesisGroupArrays = [
     aegisHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,

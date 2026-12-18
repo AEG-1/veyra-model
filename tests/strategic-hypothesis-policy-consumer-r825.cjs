@@ -518,6 +518,853 @@ function materialScore(units, weights = {}) {
   assert.equal(policyEntryHpGetterCalls, 0,
     'policy entry must not read actor HP before the descriptor-backed material-state check');
 
+  // R455 policy feature knownness is an inference boundary: required actor
+  // inputs must be captured from own data descriptors, never read through
+  // caller getters or inherited class values.
+  function r455ActorFeatureRecord(id = 'r455-knownness-actor') {
+    return {
+      id,
+      hp: 100,
+      maxHP: 100,
+      shield: 0,
+      resource: 0,
+      resourceMax: 100,
+      tokens: 40,
+      tokensMax: 40,
+      class: 'Warrior'
+    };
+  }
+
+  {
+    let hpGetterCalls = 0;
+    const accessorActor = r455ActorFeatureRecord();
+    Object.defineProperty(accessorActor, 'hp', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        hpGetterCalls += 1;
+        throw new Error('R455 actor HP accessor must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [accessorActor] },
+      actorId: accessorActor.id
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'hp' && row.state === 'accessor'));
+    assert.equal(hpGetterCalls, 0,
+      'R455 actor knownness must reject accessor-backed numeric inputs without invoking getters');
+  }
+
+  {
+    const inheritedClassActor = Object.assign(
+      Object.create({ class: 'Warrior' }),
+      r455ActorFeatureRecord('r455-inherited-class-actor')
+    );
+    delete inheritedClassActor.class;
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [inheritedClassActor] },
+      actorId: inheritedClassActor.id
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'class'
+        && row.state === 'inherited'),
+    'an inherited class label must be diagnosed as inherited and cannot establish the R455 actor feature vocabulary');
+  }
+
+  {
+    const inheritedHpActor = Object.assign(
+      Object.create({ hp: 100 }),
+      r455ActorFeatureRecord('r455-inherited-hp-actor')
+    );
+    delete inheritedHpActor.hp;
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [inheritedHpActor] },
+      actorId: inheritedHpActor.id
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'hp' && row.state === 'inherited'),
+    'an inherited numeric actor feature must be classified as inherited rather than missing');
+  }
+
+  {
+    const actorPublic = r455ActorFeatureRecord();
+    let publicHpGetterCalls = 0;
+    Object.defineProperty(actorPublic, 'hp', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        publicHpGetterCalls += 1;
+        throw new Error('R455 observation HP accessor must not execute');
+      }
+    });
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        { ref: 'r455-actor-ref', side: 'self', public: actorPublic },
+        { ref: 'r455-opponent-ref', side: 'opponent', public: { alive: true } }
+      ]
+    };
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'hp' && row.state === 'accessor'));
+    assert.equal(publicHpGetterCalls, 0,
+      'R455 feature extraction must use the same captured actor profile as its knownness check');
+  }
+
+  {
+    let publicGetterCalls = 0;
+    const accessorPublicRow = { ref: 'r455-actor-ref', side: 'self' };
+    Object.defineProperty(accessorPublicRow, 'public', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        publicGetterCalls += 1;
+        throw new Error('R455 unit public accessor must not execute');
+      }
+    });
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        accessorPublicRow,
+        { ref: 'r455-opponent-ref', side: 'opponent', public: { alive: true } }
+      ]
+    };
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'public' && row.state === 'accessor'));
+    assert.equal(publicGetterCalls, 0,
+      'R455 observation feature extraction must not read a unit public accessor');
+  }
+
+  {
+    let stateGetterCalls = 0;
+    const knownActor = r455ActorFeatureRecord();
+    const input = { actorId: knownActor.id };
+    Object.defineProperty(input, 'state', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        stateGetterCalls += 1;
+        throw new Error('R455 knownness state getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(input), error =>
+      error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+        && error.unknownInputs.some(row => row.field === 'state'
+          && row.state === 'accessor'));
+    assert.equal(stateGetterCalls, 0,
+      'the exported R455 knownness boundary must descriptor-read its state wrapper');
+  }
+
+  {
+    let combatantsGetterCalls = 0;
+    const knownActor = r455ActorFeatureRecord();
+    const state = {};
+    Object.defineProperty(state, 'combatants', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        combatantsGetterCalls += 1;
+        throw new Error('R455 knownness combatants getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state,
+      actorId: knownActor.id
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'combatants' && row.state === 'accessor'));
+    assert.equal(combatantsGetterCalls, 0,
+      'the exported R455 knownness boundary must descriptor-read state.combatants');
+  }
+
+  {
+    let actorIdGetterCalls = 0;
+    const knownActor = r455ActorFeatureRecord();
+    const input = { state: { combatants: [knownActor] } };
+    Object.defineProperty(input, 'actorId', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        actorIdGetterCalls += 1;
+        throw new Error('R455 knownness actorId getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(input), error =>
+      error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+        && error.unknownInputs.some(row => row.field === 'actorId'
+          && row.state === 'accessor'));
+    assert.equal(actorIdGetterCalls, 0,
+      'the exported R455 knownness boundary must descriptor-read its actor reference');
+  }
+
+  {
+    let idCoercionCalls = 0;
+    const coerciveId = {};
+    Object.defineProperty(coerciveId, 'toString', {
+      get() {
+        idCoercionCalls += 1;
+        throw new Error('R455 actor id coercion must not execute');
+      }
+    });
+    const actor = r455ActorFeatureRecord();
+    actor.id = coerciveId;
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [actor] },
+      actorId: 'r455-knownness-actor'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'actor'
+        && row.state === 'missing_actor'));
+    assert.equal(idCoercionCalls, 0,
+      'actor identity normalization must reject object IDs without coercion hooks');
+  }
+
+  // Proxy arrays are captured through their own length/index descriptors.
+  // Array#filter, direct indexing and length reads on the input are forbidden:
+  // even a Proxy whose target is a real Array can trap all three operations.
+  {
+    let observationArrayGetCalls = 0;
+    const rows = [
+      {
+        ref: 'r455-actor-ref',
+        side: 'self',
+        public: { ...r455ActorFeatureRecord(), alive: true }
+      },
+      {
+        ref: 'r455-opponent-ref',
+        side: 'opponent',
+        public: { alive: true }
+      }
+    ];
+    const proxyUnits = new Proxy(rows, {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0' || key === '1') {
+          observationArrayGetCalls += 1;
+          throw new Error('R455 observation units array get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const features = PolicyRuntime.buildActionValueFeatures({
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: proxyUnits
+    }, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    });
+    assert.equal(features.is5v5, 0);
+    assert.equal(features.actorHpFraction, 1);
+    assert.equal(observationArrayGetCalls, 0,
+      'R455 observation.units must be copied using descriptors without array get traps');
+  }
+
+  {
+    let rosterArrayGetCalls = 0;
+    const actor = r455ActorFeatureRecord('r455-roster-array-actor');
+    const rows = [actor];
+    const proxyRoster = new Proxy(rows, {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          rosterArrayGetCalls += 1;
+          throw new Error('R455 combatants array get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    assert.doesNotThrow(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: proxyRoster },
+      actorId: actor.id
+    }));
+    assert.equal(rosterArrayGetCalls, 0,
+      'R455 state.combatants must be copied using descriptors without array get traps');
+  }
+
+  {
+    const originalString = globalThis.String;
+    const first = r455ActorFeatureRecord('r455-captured-string-first');
+    const second = r455ActorFeatureRecord('r455-captured-string-second');
+    let firstDescriptorCalls = 0;
+    const rows = [first, second];
+    const proxyRoster = new Proxy(rows, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === '0') {
+          firstDescriptorCalls += 1;
+          if (firstDescriptorCalls === 1) globalThis.String = () => '0';
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      assert.doesNotThrow(() => PolicyRuntime.assertActorFeatureKnownness({
+        state: { combatants: proxyRoster },
+        actorId: second.id
+      }), 'a roster descriptor trap must not replace the captured String intrinsic between rows');
+      assert.equal(firstDescriptorCalls, 1,
+        'the input roster index is read once while materializing the detached array');
+    } finally {
+      globalThis.String = originalString;
+    }
+  }
+
+  {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(revoked.proxy), error =>
+      error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+        && error.unknownInputs.some(row => row.state === 'reflection_failure'),
+    'a revoked Proxy at the exported knownness input boundary must fail closed');
+  }
+
+  {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: revoked.proxy },
+      actorId: 'r455-knownness-actor'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'combatants'
+        && row.state === 'reflection_failure'),
+    'a revoked combatants array must be classified as a reflection failure');
+  }
+
+  {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures({
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: revoked.proxy
+    }, { skill: 'Slash', kind: 'atk', target: 'r455-opponent-ref' }),
+    error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'units'
+        && row.state === 'reflection_failure'),
+    'a revoked observation.units array must be classified as a reflection failure');
+  }
+
+  {
+    const accessorUnits = [{}];
+    Object.defineProperty(accessorUnits, '0', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        throw new Error('R455 observation units index accessor must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures({
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: accessorUnits
+    }, { skill: 'Slash', kind: 'atk', target: 'r455-opponent-ref' }),
+    error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'units' && row.state === 'accessor'),
+    'an accessor-backed observation.units index must fail closed without invoking its getter');
+  }
+
+  {
+    const revokedPublic = Proxy.revocable({}, {});
+    revokedPublic.revoke();
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        { ref: 'r455-actor-ref', side: 'self', public: revokedPublic.proxy },
+        { ref: 'r455-opponent-ref', side: 'opponent', public: { alive: true } }
+      ]
+    };
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'alive'
+        && row.state === 'reflection_failure'),
+    'a revoked actor public record must preserve its reflection_failure diagnosis');
+  }
+
+  {
+    const revokedActorRow = Proxy.revocable({
+      ref: 'r455-actor-ref',
+      side: 'self',
+      public: { ...r455ActorFeatureRecord(), alive: true }
+    }, {});
+    revokedActorRow.revoke();
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        revokedActorRow.proxy,
+        { ref: 'r455-opponent-ref', side: 'opponent', public: { alive: true } }
+      ]
+    };
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'alive'
+        && row.state === 'reflection_failure'),
+    'a revoked unit row must fail closed at the actor/roster boundary');
+  }
+
+  {
+    const sparseUnits = new Array(1);
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures({
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: sparseUnits
+    }, { skill: 'Slash', kind: 'atk', target: 'r455-opponent-ref' }),
+    error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'units' && row.state === 'sparse'),
+    'a sparse observation.units array must fail closed');
+  }
+
+  {
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        {
+          ref: 'r455-actor-ref',
+          side: 'self',
+          public: { ...r455ActorFeatureRecord(), alive: true }
+        },
+        {
+          ref: 'r455-opponent-ref',
+          side: 'opponent',
+          public: { alive: true }
+        }
+      ]
+    };
+    const accessorFields = [
+      ['skill', 'Slash'],
+      ['kind', 'atk'],
+      ['target', 'r455-opponent-ref'],
+      ['targets', ['r455-opponent-ref']],
+      ['targetCount', 1]
+    ];
+    for (const [field, value] of accessorFields) {
+      let getterCalls = 0;
+      const candidate = {
+        skill: 'Slash',
+        kind: 'atk',
+        target: 'r455-opponent-ref',
+        targets: ['r455-opponent-ref'],
+        targetCount: 1
+      };
+      Object.defineProperty(candidate, field, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          throw new Error('R455 candidate accessor must not execute: ' + field);
+        }
+      });
+      assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, candidate),
+        error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+          && error.unknownInputs.some(row => row.field === field && row.state === 'accessor'),
+        'candidate ' + field + ' accessor must fail closed');
+      assert.equal(getterCalls, 0,
+        'R455 candidate ' + field + ' descriptor validation must not invoke its getter');
+    }
+  }
+
+  {
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        {
+          ref: 'r455-actor-ref',
+          side: 'self',
+          public: { ...r455ActorFeatureRecord(), alive: true }
+        },
+        {
+          ref: 'r455-opponent-ref',
+          side: 'opponent',
+          public: { alive: true }
+        }
+      ]
+    };
+    let skillNameGetterCalls = 0;
+    const skill = {};
+    Object.defineProperty(skill, 'name', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        skillNameGetterCalls += 1;
+        throw new Error('R455 nested candidate skill name getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill,
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'skill' && row.state === 'accessor'));
+    assert.equal(skillNameGetterCalls, 0,
+      'R455 nested skill name must be read through its own data descriptor');
+  }
+
+  {
+    let targetArrayGetCalls = 0;
+    const targets = new Proxy(['r455-opponent-ref'], {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          targetArrayGetCalls += 1;
+          throw new Error('R455 candidate targets array get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        {
+          ref: 'r455-actor-ref',
+          side: 'self',
+          public: { ...r455ActorFeatureRecord(), alive: true }
+        },
+        {
+          ref: 'r455-opponent-ref',
+          side: 'opponent',
+          public: { alive: true }
+        }
+      ]
+    };
+    const features = PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      targets
+    });
+    assert.equal(features.targetCount, 1);
+    assert.equal(targetArrayGetCalls, 0,
+      'R455 candidate targets must be copied with descriptors before counting');
+  }
+
+  {
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        {
+          ref: 'r455-actor-ref',
+          side: 'self',
+          public: { ...r455ActorFeatureRecord(), alive: true }
+        },
+        {
+          ref: 'r455-opponent-ref',
+          side: 'opponent',
+          public: { alive: true }
+        }
+      ]
+    };
+    const originalMatch = String.prototype.match;
+    let ambientMatchCalls = 0;
+    let features;
+    try {
+      String.prototype.match = function () {
+        ambientMatchCalls += 1;
+        throw new Error('ambient String.prototype.match must not execute');
+      };
+      features = PolicyRuntime.buildActionValueFeatures(observation, {
+        skill: 'Slash',
+        kind: 'atk',
+        target: 'r455-opponent:2'
+      });
+    } finally {
+      String.prototype.match = originalMatch;
+    }
+    assert.equal(features.targetIndex, 2);
+    assert.equal(ambientMatchCalls, 0,
+      'R455 target-index parsing must use the captured String.prototype.match intrinsic');
+  }
+
+  {
+    const actor = r455ActorFeatureRecord('r455-large-legal-set-actor');
+    const legalActions = [];
+    for (let index = 0; index < 65; index += 1) {
+      legalActions[index] = { candidateIndex: index };
+    }
+    assert.doesNotThrow(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [actor] },
+      actorId: actor.id,
+      legalActions
+    }), 'the legal-action snapshot bound must be independent of the 64-row roster/observation bound');
+  }
+
+  {
+    let legalActionsGetterCalls = 0;
+    const actor = r455ActorFeatureRecord('r455-accessor-legal-actions-actor');
+    const request = {
+      state: { combatants: [actor] },
+      actorId: actor.id
+    };
+    Object.defineProperty(request, 'legalActions', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        legalActionsGetterCalls += 1;
+        throw new Error('R455 legalActions getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(request), error =>
+      error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+        && error.unknownInputs.some(row => row.field === 'legalActions'
+          && row.state === 'accessor'));
+    assert.equal(legalActionsGetterCalls, 0,
+      'the exported decision-request snapshot must reject legalActions accessors before handoff');
+  }
+
+  {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    const actor = r455ActorFeatureRecord('r455-revoked-legal-actions-actor');
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [actor] },
+      actorId: actor.id,
+      legalActions: revoked.proxy
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'legalActions'
+        && row.state === 'reflection_failure'),
+    'a revoked legalActions array must fail closed during request capture');
+  }
+
+  {
+    const actor = r455ActorFeatureRecord('r455-mechanics-request-actor');
+    const legalActions = new Proxy([{}], {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          throw new Error('R455 mechanics legalActions get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    let inputGetCalls = 0;
+    const request = new Proxy({
+      state: { combatants: [actor] },
+      actorId: actor.id,
+      legalActions
+    }, {
+      get(target, key, receiver) {
+        inputGetCalls += 1;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    try {
+      PolicyRuntime.chooseMechanicsMove(request);
+    } catch (_expectedEngineValidationError) {
+      // This fixture deliberately supplies a placeholder action. The contract
+      // under test is that the chooser snapshots request/array inputs before
+      // the Engine's ordinary action validation can reject that placeholder.
+    }
+    assert.equal(inputGetCalls, 0,
+      'chooseMechanicsMove must not spread or read the original caller request');
+  }
+
+  // Both the normal chooser and its incomplete-state fallback must receive
+  // the same detached request snapshot. A Proxy whose own descriptors carry
+  // state/actor/actions A but whose [[Get]] returns B must not change the
+  // request between knownness and the StrategicPolicy handoff.
+  {
+    const actorA = r455ActorFeatureRecord('r455-handoff-actor-a');
+    const actorB = r455ActorFeatureRecord('r455-handoff-actor-b');
+    const candidateA = { skill: { name: 'Slash' }, target: 'enemy-a' };
+    const candidateB = { skill: { name: 'Piercing Starshot' }, target: 'enemy-b' };
+    const stateA = { combatants: [actorA], marker: 'state-A' };
+    const stateB = { combatants: [actorB], marker: 'state-B' };
+    let outerGetCalls = 0;
+    let stateGetCalls = 0;
+    let actionArrayGetCalls = 0;
+    const stateProxy = new Proxy(stateA, {
+      get(target, key, receiver) {
+        stateGetCalls += 1;
+        if (key === 'combatants') return stateB.combatants;
+        if (key === 'marker') return stateB.marker;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const legalActionsProxy = new Proxy([candidateA], {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          actionArrayGetCalls += 1;
+          throw new Error('R455 downstream legalActions get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const inputProxy = new Proxy({
+      state: stateProxy,
+      actorId: actorA.id,
+      legalActions: legalActionsProxy
+    }, {
+      get(target, key, receiver) {
+        outerGetCalls += 1;
+        if (key === 'state') return stateB;
+        if (key === 'actorId') return actorB.id;
+        if (key === 'legalActions') return [candidateB];
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const originalChoose = StrategicPolicy.chooseStrategicMove;
+    let handedOffRequest = null;
+    try {
+      StrategicPolicy.chooseStrategicMove = request => {
+        handedOffRequest = request;
+        return { rankedActions: [], chosenAction: null, observedRequest: true };
+      };
+      const result = PolicyRuntime.chooseStrategicMove(inputProxy);
+      assert.equal(result.observedRequest, true);
+    } finally {
+      StrategicPolicy.chooseStrategicMove = originalChoose;
+    }
+    assert.equal(handedOffRequest.actorId, actorA.id);
+    assert.equal(handedOffRequest.state.marker, 'state-A');
+    assert.notStrictEqual(handedOffRequest.state.combatants[0], actorA,
+      'the downstream Engine must receive a detached combatant row, not the caller object');
+    assert.equal(handedOffRequest.state.combatants[0].id, actorA.id);
+    assert.equal(handedOffRequest.state.combatants[0].hp, actorA.hp);
+    assert.strictEqual(handedOffRequest.legalActions[0], candidateA);
+    assert.equal(outerGetCalls, 0,
+      'the normal R455 chooser must not spread or read the original request Proxy');
+    assert.equal(stateGetCalls, 0,
+      'the normal R455 chooser must not re-read the original state Proxy');
+    assert.equal(actionArrayGetCalls, 0,
+      'the normal R455 chooser must not read caller legalActions array indices or length');
+  }
+
+  {
+    const actorA = r455ActorFeatureRecord('r455-fallback-actor-a');
+    const actorB = r455ActorFeatureRecord('r455-fallback-actor-b');
+    const candidateA = { skill: { name: 'Slash' }, target: 'enemy-a' };
+    const candidateB = { skill: { name: 'Piercing Starshot' }, target: 'enemy-b' };
+    const stateA = { combatants: [actorA], marker: 'fallback-A' };
+    const stateB = { combatants: [actorB], marker: 'fallback-B' };
+    let outerGetCalls = 0;
+    let stateGetCalls = 0;
+    const inputProxy = new Proxy({
+      state: new Proxy(stateA, {
+        get(target, key, receiver) {
+          stateGetCalls += 1;
+          if (key === 'combatants') return stateB.combatants;
+          return Reflect.get(target, key, receiver);
+        }
+      }),
+      actorId: actorA.id,
+      legalActions: [candidateA]
+    }, {
+      get(target, key, receiver) {
+        outerGetCalls += 1;
+        if (key === 'state') return stateB;
+        if (key === 'actorId') return actorB.id;
+        if (key === 'legalActions') return [candidateB];
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const originalChoose = StrategicPolicy.chooseStrategicMove;
+    try {
+      StrategicPolicy.chooseStrategicMove = () => {
+        const error = new TypeError('synthetic incomplete mechanic state');
+        error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
+        error.field = 'hp';
+        throw error;
+      };
+      const result = PolicyRuntime.chooseStrategicMove(inputProxy);
+      assert.equal(result.selectionStatus, 'abstain_incomplete_mechanic_state');
+      assert.equal(result.perspective.actorId, actorA.id);
+      assert.strictEqual(result.rankedActions[0].action, candidateA);
+    } finally {
+      StrategicPolicy.chooseStrategicMove = originalChoose;
+    }
+    assert.equal(outerGetCalls, 0,
+      'the incomplete-state fallback must not read its original request Proxy');
+    assert.equal(stateGetCalls, 0,
+      'the incomplete-state fallback must use the captured state/roster snapshot');
+  }
+
+  // The roster array snapshot must also detach every combatant row. These
+  // stateful descriptor traps report actor A / full HP on the first read and
+  // swap the actor identity and HP on the second. The maintained StrategicPolicy
+  // consumer must receive only the first descriptor snapshot; source Proxy rows
+  // must not survive the R455 feature gate.
+  {
+    const actorId = 'r455-row-snapshot-actor';
+    const enemyId = 'r455-row-snapshot-enemy';
+    const actorBacking = {
+      ...r455ActorFeatureRecord(actorId),
+      side: 'ally',
+      position: 1,
+      alive: true,
+      hp: 83
+    };
+    const enemyBacking = {
+      ...r455ActorFeatureRecord(enemyId),
+      side: 'enemy',
+      position: 1,
+      alive: true,
+      hp: 91
+    };
+    const actorReads = { id: 0, hp: 0, get: 0 };
+    const enemyReads = { id: 0, hp: 0, get: 0 };
+    const makeStatefulRow = (backing, changedValues, counters) => new Proxy(backing, {
+      get(target, field, receiver) {
+        counters.get += 1;
+        throw new Error('R455 source combatant Proxy must not be read after snapshot: ' + String(field));
+      },
+      getOwnPropertyDescriptor(target, field) {
+        if (field === 'id' || field === 'hp') {
+          counters[field] += 1;
+          const descriptor = Reflect.getOwnPropertyDescriptor(target, field);
+          if (!descriptor) return descriptor;
+          return {
+            ...descriptor,
+            value: counters[field] === 1 ? descriptor.value : changedValues[field]
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(target, field);
+      }
+    });
+    const actorProxy = makeStatefulRow(actorBacking, {
+      id: 'r455-swapped-actor-id',
+      hp: 7
+    }, actorReads);
+    const enemyProxy = makeStatefulRow(enemyBacking, {
+      id: actorId,
+      hp: 8
+    }, enemyReads);
+    const originalChoose = StrategicPolicy.chooseStrategicMove;
+    let downstreamRequest = null;
+    let result;
+    try {
+      StrategicPolicy.chooseStrategicMove = request => {
+        downstreamRequest = request;
+        return originalChoose(request);
+      };
+      result = PolicyRuntime.chooseStrategicMove({
+        state: { combatants: [actorProxy, enemyProxy] },
+        actorId,
+        legalActions: [{
+          actionId: 'r455-row-snapshot-slash',
+          actorId,
+          targetId: enemyId,
+          skill: { name: 'Slash', kind: 'atk' },
+          kind: 'atk'
+        }]
+      });
+    } finally {
+      StrategicPolicy.chooseStrategicMove = originalChoose;
+    }
+    assert.ok(result && result.task === 'strategic_move_selection',
+      'the maintained StrategicPolicy scorer must complete using the captured roster');
+    assert.ok(downstreamRequest);
+    const downstreamRows = downstreamRequest.state.combatants;
+    assert.notStrictEqual(downstreamRows[0], actorProxy);
+    assert.notStrictEqual(downstreamRows[1], enemyProxy);
+    assert.equal(downstreamRows[0].id, actorId);
+    assert.equal(downstreamRows[0].hp, 83);
+    assert.equal(downstreamRows[1].id, enemyId);
+    assert.equal(downstreamRows[1].hp, 91);
+    assert.deepEqual(actorReads, { id: 1, hp: 1, get: 0 },
+      'actor ID and HP descriptors must be consumed exactly once, before R455 and Engine share the detached row');
+    assert.deepEqual(enemyReads, { id: 1, hp: 1, get: 0 },
+      'opponent ID and HP descriptors must be consumed exactly once in the same roster snapshot');
+  }
+
   let poisonGetterCalls = 0;
   const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
   const poisonProxy = new Proxy(poisonSource, {
@@ -2475,6 +3322,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
 }
 
 
+
 // Native token settlement assumptions must reach the maintained real policy
 // consumer, preserve the root action/affordability proof, and settle only the
 // detached Engine world. All alternatives remain unweighted and unauthorized.
@@ -2537,30 +3385,56 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       gainOnlyIfActorAlive: true
     }
   };
+  const tokenCandidateExecutionIdentity = LiveHypothesis.candidateExecutionIdentity(tokenAction);
+  const secondTokenSkill = getSkill('Revive');
+  assert.equal(secondTokenSkill.kind, 'revive');
+  assert.equal(secondTokenSkill.cost, skillBook().skills.Revive.cost);
+  const secondTokenAction = {
+    actionId: 'same-actor-second-token-transition-candidate',
+    actorId: tokenActor.id,
+    targetId: tokenAlly.id,
+    skill: secondTokenSkill,
+    kind: secondTokenSkill.kind,
+    tokenTransition: {
+      cost: secondTokenSkill.cost,
+      gain: 0,
+      max: tokenActor.tokensMax,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
   const tokenPolicies = [
     {
       id: 'r244-baseline-before-action-no-gain',
-      policy: { costMode: 'canonical', costPhase: 'before_action', gainMode: 'none', gainOnlyIfActorAlive: true }
+      policy: { actorId: tokenActor.id, candidateExecutionIdentity: tokenCandidateExecutionIdentity,
+        canonicalCost: tokenSkill.cost, costMode: 'canonical', costPhase: 'before_action',
+        gainMode: 'none', gainOnlyIfActorAlive: true }
     },
     {
       id: 'canonical-cost-after-action',
-      policy: { costMode: 'canonical', costPhase: 'after_action', gainMode: 'none', gainOnlyIfActorAlive: true }
+      policy: { actorId: tokenActor.id, candidateExecutionIdentity: tokenCandidateExecutionIdentity,
+        canonicalCost: tokenSkill.cost, costMode: 'canonical', costPhase: 'after_action', gainMode: 'none', gainOnlyIfActorAlive: true }
     },
     {
       id: 'eligible-free-proc-no-debit',
-      policy: { costMode: 'free_proc', costPhase: 'before_action', gainMode: 'none', gainOnlyIfActorAlive: true }
+      policy: { actorId: tokenActor.id, candidateExecutionIdentity: tokenCandidateExecutionIdentity,
+        canonicalCost: tokenSkill.cost, costMode: 'free_proc', costPhase: 'before_action', gainMode: 'none', gainOnlyIfActorAlive: true }
     },
     {
       id: 'eligible-declared-gain-only-if-actor-alive',
-      policy: { costMode: 'canonical', costPhase: 'before_action', gainMode: 'declared_gain', gainOnlyIfActorAlive: true }
+      policy: { actorId: tokenActor.id, candidateExecutionIdentity: tokenCandidateExecutionIdentity,
+        canonicalCost: tokenSkill.cost, costMode: 'canonical', costPhase: 'before_action', gainMode: 'declared_gain', gainOnlyIfActorAlive: true }
     },
     {
       id: 'full-cost-refund-only-if-actor-alive',
-      policy: { costMode: 'canonical', costPhase: 'before_action', gainMode: 'refund_cost', gainOnlyIfActorAlive: true }
+      policy: { actorId: tokenActor.id, candidateExecutionIdentity: tokenCandidateExecutionIdentity,
+        canonicalCost: tokenSkill.cost, costMode: 'canonical', costPhase: 'before_action', gainMode: 'refund_cost', gainOnlyIfActorAlive: true }
     },
     {
       id: 'full-cost-refund-even-if-actor-dies',
-      policy: { costMode: 'canonical', costPhase: 'before_action', gainMode: 'refund_cost', gainOnlyIfActorAlive: false }
+      policy: { actorId: tokenActor.id, candidateExecutionIdentity: tokenCandidateExecutionIdentity,
+        canonicalCost: tokenSkill.cost, costMode: 'canonical', costPhase: 'before_action', gainMode: 'refund_cost', gainOnlyIfActorAlive: false }
     }
   ];
   const tokenHypotheses = LiveHypothesis.buildLiveHypothesisSet({
@@ -2591,7 +3465,11 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   const resolverBalances = [];
   const tokenActionResolvers = {
     Heal({ state, actor }) {
-      resolverBalances.push(actor.tokens);
+      resolverBalances.push({ skill: 'Heal', tokens: actor.tokens });
+      return { afterState: structuredClone(state), events: [], uncertainty: [] };
+    },
+    Revive({ state, actor }) {
+      resolverBalances.push({ skill: 'Revive', tokens: actor.tokens });
       return { afterState: structuredClone(state), events: [], uncertainty: [] };
     }
   };
@@ -2600,43 +3478,55 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   const tokenResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
     hypothesisSet: tokenHypotheses,
     actorId: tokenActor.id,
-    legalActions: [tokenAction],
+    legalActions: [tokenAction, secondTokenAction],
     candidateSetProvider({ initialState, scenario, baselineLegalActions }) {
       trustedTokenScenarios.push(scenario);
       const tokenTrace = scenario.hypothesisTrace.find(row =>
         row.engineAssumptions && row.engineAssumptions.tokenTransitionPolicy);
       assert.ok(tokenTrace, 'each candidate world receives its own trusted token-settlement trace');
+      const tokenPolicy = tokenTrace.engineAssumptions.tokenTransitionPolicy;
+      assert.equal(tokenPolicy.actorId, tokenActor.id);
+      assert.equal(tokenPolicy.candidateExecutionIdentity, tokenCandidateExecutionIdentity);
+      assert.equal(tokenPolicy.canonicalCost, tokenSkill.cost);
       const sourceActor = initialState.find(unit => String(unit.id) === String(tokenActor.id));
-      const admitted = Boolean(sourceActor
-        && sourceActor.tokens >= tokenAction.tokenTransition.cost);
+      const admittedActions = sourceActor
+        ? baselineLegalActions.filter(action =>
+            sourceActor.tokens >= action.tokenTransition.cost)
+        : [];
       candidateWorlds.push({
-        gainMode: tokenTrace.engineAssumptions.tokenTransitionPolicy.gainMode,
-        admitted
+        gainMode: tokenPolicy.gainMode,
+        candidateExecutionIdentity: tokenPolicy.candidateExecutionIdentity,
+        admitted: admittedActions.length === baselineLegalActions.length
       });
-      // Free-proc and settlement hypotheses cannot bypass current Native
-      // balance/readiness admission. Re-derive the candidate from this world's
-      // own same-response actor balance and canonical candidate cost.
-      return { legalActions: admitted ? baselineLegalActions : [], complete: true };
+      // Re-derive both current candidate sets from this world's observed
+      // balance. A free-proc assumption for Heal cannot admit unaffordable Revive.
+      return { legalActions: admittedActions, complete: true };
     },
     policyOptions: { actionResolvers: tokenActionResolvers }
   });
   assert.deepEqual(tokenResult.worldPolicyEvaluations.map(row => row.status),
     ['scored', 'scored', 'scored', 'scored', 'scored', 'scored'],
     'each typed token policy must reach the real consumer Engine resolver');
-  assert.deepEqual(resolverBalances, [
+  assert.deepEqual(resolverBalances.filter(row => row.skill === 'Heal').map(row => row.tokens), [
     tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens,
     tokenActor.tokens,
     tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens - tokenSkill.cost
-  ], 'the per-world resolver sees its exact pre-action or after-action token balance');
+  ], 'candidate-bound settlement alternatives change only the exact Heal candidate');
+  assert.deepEqual(resolverBalances.filter(row => row.skill === 'Revive').map(row => row.tokens),
+    Array(6).fill(tokenActor.tokens - secondTokenSkill.cost),
+    'the other token-bearing skill retains its canonical resolver balance in every Heal hypothesis world');
   assert.equal(tokenResult.worldPolicyEvaluations.length, 6,
     'the consumer returns one evaluation row for each token settlement world');
   assert.equal(tokenResult.ranking.candidateSetCoverage.complete, true);
   assert.deepEqual(candidateWorlds.map(row => row.gainMode),
     tokenPolicies.map(row => row.policy.gainMode),
     'the per-world candidate provider receives each token assumption before deriving availability');
+  assert.ok(candidateWorlds.every(row =>
+    row.candidateExecutionIdentity === tokenCandidateExecutionIdentity),
+  'each settlement scenario is scoped to the exact Heal candidate rather than the actor-wide token ledger');
   assert.ok(candidateWorlds.every(row => row.admitted),
     'all six worlds preserve the candidate because the observed balance covers its canonical cost');
   assert.equal(tokenResult.probabilitiesAssigned, false);
@@ -2740,7 +3630,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       }
     },
     luckSamples: 0,
-    hypothesisScenario: tokenHypotheses.scenarios[2]
+    hypothesisScenario: trustedTokenScenarios[2]
   }), /invalid or unaffordable token state/,
   'a free-proc world cannot make a candidate eligible without the current canonical affordability proof');
   assert.equal(unaffordableResolverCalls, 0,
@@ -2761,7 +3651,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       }
     },
     luckSamples: 0,
-    hypothesisScenario: tokenHypotheses.scenarios[3]
+    hypothesisScenario: trustedTokenScenarios[3]
   }), /simulated Native action failed before settlement/,
   'a failed action must not publish a partial token debit or actor-state mutation');
   assert.deepEqual(failedBaseline, tokenBaselineBefore.map(unit => ({
@@ -2772,5 +3662,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.deepEqual(tokenBaseline, tokenBaselineBefore,
     'both the consumer and direct Engine policy evaluation must preserve the observed token ledger');
 }
+
+
 
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
