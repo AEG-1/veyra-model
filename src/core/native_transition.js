@@ -2981,10 +2981,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       });
       // Aegis is source-action-owned: even a non-attack action by the protector
       // consumes one unit of its remaining protection duration after the action.
-      // Resolver outputs are detached simulation records, not Engine-branded
-      // participants. Only when a ledger exists do we take a private plain-data
-      // Engine snapshot, brand that graph, and advance/commit its expiry state.
-      // A non-Aegis partial scenario stays on its existing path.
+      // Resolver outputs are detached simulation records, not necessarily
+      // Engine-branded participants. Revive and other Effects lifecycle
+      // consumers still require an exact Engine-owned identity after this
+      // resolver boundary, even when the roster has no Aegis links.
       let hasAegisLedger = false;
       for (let unitIndex = 0; unitIndex < output.afterState.length && !hasAegisLedger; unitIndex += 1) {
         const unit = output.afterState[unitIndex];
@@ -3002,6 +3002,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         output.afterState = cloneAegisEngineOwnedCombatants(output.afterState);
         const aegisExpired = advanceAegisProtectionAction(output.afterState, actor.id);
         if (aegisExpired.length) output.aegisExpired = aegisExpired;
+      } else {
+        // Preserve source absence and brand the detached combatants without
+        // fabricating or normalizing an Aegis ledger. This keeps active Revive
+        // shield clocks eligible for later owner-start damage/cleanup.
+        output.afterState = cloneNativeSnapshotCombatants(output.afterState);
       }
       if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.uncertainty)) {
         nativeSnapshotAppendArrayValue(uncertainty, `resolver uncertainty ledger missing:${action.skill.name}`);
