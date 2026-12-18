@@ -2851,6 +2851,17 @@ const r389Worlds = r381Worlds.map((world, index) => {
     initialState: structuredClone(world.scenario.initialState),
     initialStateCluster: 'r824-synthetic-r389-ultimate-cluster'
   };
+  // The R389 root-preflight now validates the entire cloned lifecycle state,
+  // including unrelated pending Chaos Eruption clocks. Keep that synthetic
+  // carried-in condition complete using the same explicit test-only recovery
+  // rate already used by the adjacent Engine lifecycle fixtures.
+  for (const unit of scenario.initialState) {
+    if (unit.chaosMarks >= 9
+        && !(typeof unit.chaosRecoveryRate === 'number'
+          && Number.isFinite(unit.chaosRecoveryRate) && unit.chaosRecoveryRate > 0)) {
+      unit.chaosRecoveryRate = 0.1;
+    }
+  }
   const archer = scenario.initialState.find(unit => String(unit.id) === R389_RESPONSE_ACTOR_ID);
   assert.ok(archer, 'R389 world must retain its designated Archer response actor');
   archer.class = 'Archer';
