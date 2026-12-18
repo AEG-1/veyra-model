@@ -1214,6 +1214,20 @@ function captureDamageCommitDestination(target, field, valueType, requireWritabl
   return snapshot;
 }
 
+function captureDamageWritableCommitDestination(target, field) {
+  const snapshot = captureDamageOwnDataField(target, field);
+  if (snapshot.status !== 'data') {
+    damageCommitStateFailure(field, snapshot.status);
+  }
+  if (snapshot.descriptor.enumerable !== true) {
+    damageCommitStateFailure(field, 'non_enumerable');
+  }
+  if (snapshot.descriptor.writable !== true) {
+    damageCommitStateFailure(field, 'not_writable');
+  }
+  return snapshot;
+}
+
 function miracleThreadDamageStateFailure(field, reason) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
     'Lethal Saint damage requires safely captured Miracle Thread state: ' + field
@@ -1326,15 +1340,36 @@ function applyDamage(target, amount, options = {}) {
   let targetCombatClass = null;
   let miracleThreadUsedBeforeDamage = false;
   let miracleThreadMaxHp = null;
+  let miracleThreadResetDestinations = null;
   if (expectedHpAfter <= 0) {
     targetCombatClass = resolveCapturedDamageCombatClass(target);
     if (targetCombatClass === 'Saint') {
       const miracleState = captureLethalSaintMiracleThreadState(target);
       miracleThreadUsedBeforeDamage = Boolean(miracleState.miracleThreadUsed);
       miracleThreadMaxHp = miracleState.maxHP;
+      if (!miracleThreadUsedBeforeDamage) {
+        // The Saint rescue clears its own shield and every maintained support
+        // layer. Preflight the complete write set before shield consumption or
+        // the first HP/Miracle Thread mutation, including shield-ignored hits
+        // that intentionally bypass the ordinary shield-ledger transaction.
+        const fields = [
+          'miracleThreadUsed', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+          'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+          'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+          'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+          'radiantGuardSacredOathBundle', 'miracleThreadHealCut'
+        ];
+        miracleThreadResetDestinations = [];
+        for (let index = 0; index < fields.length; index += 1) {
+          miracleThreadResetDestinations.push(
+            captureDamageWritableCommitDestination(target, fields[index])
+          );
+        }
+      }
     }
   }
-  // All lethal Saint inputs are now descriptor-captured before any shield
+  // All lethal Saint inputs and every Miracle Thread reset destination are
+  // descriptor-captured before any shield write.
   // write. Commit exactly the previously calculated shield allocation next.
   if (!ignoreShield && shieldDamageSnapshot.aggregate > 0 && left > 0) {
     const allocation = consumeShieldDamageFromSnapshot(shieldDamageSnapshot, shieldAllocation, left);
