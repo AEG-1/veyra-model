@@ -238,6 +238,14 @@ const PUBLIC_EVENT_FIELDS = Object.freeze([
   'result', 'amount', 'damage', 'heal', 'effectName', 'stacks', 'turns'
 ]);
 
+// A skill label is public when it describes an action event, not merely
+// because an effect/status row happened to include the source skill that may
+// have applied it. Keep this allowlist aligned with the typed R246 action
+// event kinds; passive/status effect observations never disclose a rider name.
+const PUBLIC_SKILL_BEARING_EVENT_KINDS = actorObservationSetFromArray([
+  'attack', 'support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'
+]);
+
 const FORBIDDEN_FIELD_TOKENS = actorObservationSetFromArray([
   'id', 'playerid', 'userid', 'username', 'displayname', 'name', 'level', 'rank',
   'profile', 'elo', 'rating', 'skillinventory', 'skills', 'loadout', 'build',
@@ -951,20 +959,49 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
   });
 }
 
+function readOwnPublicEventData(event, field) {
+  try {
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(event, field);
+    if (!descriptor || !actorObservationHasOwn(descriptor, 'value')) return undefined;
+    return descriptor.value;
+  } catch (_reflectionError) {
+    return undefined;
+  }
+}
+
+function publicEventCarriesSkillLabel(event) {
+  const kind = readOwnPublicEventData(event, 'kind');
+  const type = readOwnPublicEventData(event, 'type');
+  const eventKind = typeof kind === 'string' ? kind : type;
+  return typeof eventKind === 'string'
+    && actorObservationSetHas(PUBLIC_SKILL_BEARING_EVENT_KINDS, eventKind);
+}
+
 function projectPublicEvent(event, refs) {
   if (!isRecord(event)) return null;
   const projected = {};
+  const skillLabelIsPublic = publicEventCarriesSkillLabel(event);
   for (const field of PUBLIC_EVENT_FIELDS) {
+    if (field === 'skillName' && !skillLabelIsPublic) continue;
     if (!actorObservationHasOwn(event, field)) continue;
-    const value = safeScalar(event[field]);
+    const rawValue = field === 'skillName'
+      ? readOwnPublicEventData(event, field) : event[field];
+    const value = safeScalar(rawValue);
     if (value !== undefined) projected[field] = value;
   }
   const actor = targetRef(event.actorId, refs);
   const target = targetRef(event.targetId, refs);
   if (actor) projected.actorRef = actor;
   if (target) projected.targetRef = target;
-  if (typeof event.skill === 'string') projected.skillName ??= event.skill;
-  else if (typeof event.skill?.name === 'string') projected.skillName ??= event.skill.name;
+  if (skillLabelIsPublic) {
+    const skill = readOwnPublicEventData(event, 'skill');
+    if (typeof skill === 'string') projected.skillName ??= skill;
+    else if (skill !== null && typeof skill === 'object'
+        && !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(skill)) {
+      const name = readOwnPublicEventData(skill, 'name');
+      if (typeof name === 'string') projected.skillName ??= name;
+    }
+  }
   if (typeof event.effect === 'string') projected.effectName ??= event.effect;
   if (Object.keys(projected).length === 0) return null;
   return projected;
