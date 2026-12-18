@@ -1887,18 +1887,30 @@ for (const mutation of [
   });
   unit.bleedStacks = 1;
   unit.bleedTurns = 2;
-  let bleedDescriptorReads = 0;
+  let maxHPDescriptorReads = 0;
+  let bleedTurnsDescriptorReads = 0;
   let injected = false;
   const proxy = new Proxy(unit, {
     getOwnPropertyDescriptor(inner, key) {
-      // Bleed is inspected once, then the read set is verified twice when it
-      // is captured and twice after the transaction snapshot. Its sixth
-      // descriptor read is the first post-damage-preflight read-set check.
-      if (key === 'bleedStacks') {
-        bleedDescriptorReads += 1;
-        if (bleedDescriptorReads === 6 && !injected) {
+      // For the Bleed-stack case, maxHP is first captured into the read set,
+      // then read again at the end of validation pass 1. Mutating bleedStacks
+      // at that boundary means pass 2 detects it after pass 1 already checked
+      // the original Bleed descriptor.
+      if (mutation.field === 'bleedStacks' && key === 'maxHP') {
+        maxHPDescriptorReads += 1;
+        if (maxHPDescriptorReads === 2 && !injected) {
           injected = true;
-          inner[mutation.field] = mutation.nextValue;
+          inner.bleedStacks = mutation.nextValue;
+        }
+      }
+      // For the maxHP case, Bleed is inspected before the read-set is checked.
+      // Its second descriptor read is the pass-1 read-set validation, before
+      // the captured maxHP descriptor is checked later in that same pass.
+      if (mutation.field === 'maxHP' && key === 'bleedTurns') {
+        bleedTurnsDescriptorReads += 1;
+        if (bleedTurnsDescriptorReads === 2 && !injected) {
+          injected = true;
+          inner.maxHP = mutation.nextValue;
         }
       }
       return Reflect.getOwnPropertyDescriptor(inner, key);
@@ -1910,7 +1922,10 @@ for (const mutation of [
       && error.reason === 'read_set_changed_after_preflight');
   assert.equal(injected, true,
     mutation.field + ' must change during the callback-capable damage preflight');
-  assert.ok(bleedDescriptorReads >= 6);
+  assert.ok(
+    mutation.field === 'bleedStacks' ? maxHPDescriptorReads >= 2 : bleedTurnsDescriptorReads >= 2,
+    mutation.field + ' mutation must occur at the intended read-set validation boundary'
+  );
   assert.equal(unit.hp, 1000,
     'no Frostfire, Poison, Burn or Bleed damage may commit from stale input');
   assert.equal(unit.bleedStacks, mutation.field === 'bleedStacks' ? 2 : 1,
