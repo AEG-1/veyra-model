@@ -2092,7 +2092,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         legacyDescriptor.value, 'frostfireEffectsFieldState'
       )) continue;
     }
-    LIVE_MECHANICS_SET_ADD(detachedFrostfireAbsentIds, idDescriptor.value);
+    liveMechanicsSetAdd(detachedFrostfireAbsentIds, idDescriptor.value);
   }
   const eligibleFrostfireHypothesisGroups = [];
   for (let groupIndex = 0; groupIndex < frostfireHypothesisGroups.length; groupIndex += 1) {
@@ -2107,7 +2107,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         }
       }
     }
-    if (recipientId !== null && LIVE_MECHANICS_SET_HAS(detachedFrostfireAbsentIds, recipientId)) {
+    if (recipientId !== null && liveMechanicsSetHas(detachedFrostfireAbsentIds, recipientId)) {
       liveMechanicsArrayAppend(eligibleFrostfireHypothesisGroups, group);
     }
   }
