@@ -4267,7 +4267,9 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     }
     return {
       field, label, parentDescriptor: parent.descriptor, array, entries,
-      lengthSnapshot, slotDescriptors
+      lengthSnapshot, slotDescriptors,
+      sourceFieldSnapshots: new EFFECTS_ARRAY_CONSTRUCTOR(),
+      rowSnapshots: new EFFECTS_ARRAY_CONSTRUCTOR()
     };
   };
 
@@ -4288,19 +4290,35 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       && actual.configurable === expected.configurable;
   };
 
-  // Proxy reflection traps are caller-controlled callbacks. A later slot read
-  // may mutate an earlier slot after it was captured, so validate the entire
-  // bounded descriptor set twice before and after replacing the parent array.
+  const sameOwnPropertyDescriptor = (actual, expected) => {
+    if (actual == null || expected == null) return actual == null && expected == null;
+    const actualData = effectsHasOwnProperty(actual, 'value');
+    const expectedData = effectsHasOwnProperty(expected, 'value');
+    if (actualData !== expectedData
+        || actual.enumerable !== expected.enumerable
+        || actual.configurable !== expected.configurable) return false;
+    if (actualData) {
+      return EFFECTS_OBJECT_IS(actual.value, expected.value)
+        && actual.writable === expected.writable;
+    }
+    return EFFECTS_OBJECT_IS(actual.get, expected.get)
+      && EFFECTS_OBJECT_IS(actual.set, expected.set);
+  };
+
+  // Proxy reflection traps are caller-controlled callbacks. A later array
+  // slot or status-row field read can mutate an earlier descriptor after it
+  // was captured. Validate array slots, classification fields and every
+  // decision-bearing row descriptor in alternating complete sweeps.
   const parentArraySnapshotMismatch = snapshot => {
     for (let pass = 0; pass < 2; pass += 1) {
       let actualLength;
       try {
         actualLength = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.array, 'length');
       } catch (_reflectionError) {
-        return { field: snapshot.field, reason: 'array_length_reflection_failure' };
+        return { kind: 'array', field: snapshot.field, reason: 'array_length_reflection_failure' };
       }
       if (!sameArrayDataDescriptor(actualLength, snapshot.lengthSnapshot)) {
-        return { field: snapshot.field, reason: 'array_length_changed' };
+        return { kind: 'array', field: snapshot.field, reason: 'array_length_changed' };
       }
       for (let index = 0; index < snapshot.slotDescriptors.length; index += 1) {
         const expected = snapshot.slotDescriptors[index];
@@ -4311,15 +4329,75 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           ) || null;
         } catch (_reflectionError) {
           return {
-            field: snapshot.field, index: expected.index,
+            kind: 'array', field: snapshot.field, index: expected.index,
             reason: 'array_entry_reflection_failure'
           };
         }
         if (!sameArrayDataDescriptor(actual, expected.descriptor)) {
           return {
-            field: snapshot.field, index: expected.index,
+            kind: 'array', field: snapshot.field, index: expected.index,
             reason: 'array_entry_changed'
           };
+        }
+      }
+      for (let index = 0; index < snapshot.sourceFieldSnapshots.length; index += 1) {
+        const expected = snapshot.sourceFieldSnapshots[index];
+        let actual;
+        try {
+          actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(expected.record, expected.key) || null;
+        } catch (_reflectionError) {
+          return {
+            kind: 'row', field: snapshot.field, index: expected.index,
+            rowField: expected.key, reason: 'row_field_reflection_failure'
+          };
+        }
+        if (!sameOwnPropertyDescriptor(actual, expected.descriptor)) {
+          return {
+            kind: 'row', field: snapshot.field, index: expected.index,
+            rowField: expected.key, reason: 'row_field_changed'
+          };
+        }
+      }
+      for (let index = 0; index < snapshot.rowSnapshots.length; index += 1) {
+        const rowSnapshot = snapshot.rowSnapshots[index];
+        let keys;
+        try {
+          keys = EFFECTS_REFLECT_OWN_KEYS(rowSnapshot.record);
+        } catch (_reflectionError) {
+          return {
+            kind: 'row', field: snapshot.field, index: rowSnapshot.index,
+            reason: 'row_keys_reflection_failure'
+          };
+        }
+        if (keys.length !== rowSnapshot.descriptors.length) {
+          return {
+            kind: 'row', field: snapshot.field, index: rowSnapshot.index,
+            reason: 'row_key_set_changed'
+          };
+        }
+        for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+          const expected = rowSnapshot.descriptors[keyIndex];
+          if (keys[keyIndex] !== expected.key) {
+            return {
+              kind: 'row', field: snapshot.field, index: rowSnapshot.index,
+              rowField: expected.key, reason: 'row_key_set_changed'
+            };
+          }
+          let actual;
+          try {
+            actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rowSnapshot.record, expected.key) || null;
+          } catch (_reflectionError) {
+            return {
+              kind: 'row', field: snapshot.field, index: rowSnapshot.index,
+              rowField: expected.key, reason: 'row_field_reflection_failure'
+            };
+          }
+          if (!sameOwnPropertyDescriptor(actual, expected.descriptor)) {
+            return {
+              kind: 'row', field: snapshot.field, index: rowSnapshot.index,
+              rowField: expected.key, reason: 'row_field_changed'
+            };
+          }
         }
       }
     }
@@ -4450,6 +4528,8 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         label + ' keys could not be inspected', { field: label, reason: 'reflection_failure' });
     }
     const copy = {};
+    const values = {};
+    const descriptors = new EFFECTS_ARRAY_CONSTRUCTOR();
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index];
       let descriptor;
@@ -4463,6 +4543,12 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           label + ' field disappeared during snapshot', { field: label, reason: 'descriptor_changed' });
       }
+      effectsAppendArrayValue(descriptors, { key, descriptor });
+      if (effectsHasOwnProperty(descriptor, 'value')) {
+        EFFECTS_OBJECT_DEFINE_PROPERTY(values, key, {
+          value: descriptor.value, enumerable: true, writable: true, configurable: true
+        });
+      }
       if (!descriptor.enumerable) continue;
       if (!effectsHasOwnProperty(descriptor, 'value')) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
@@ -4473,7 +4559,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         value: descriptor.value, enumerable: true, writable: true, configurable: true
       });
     }
-    return copy;
+    return { record, label, descriptors, copy, values };
   };
 
   switch (effectName) {
@@ -4529,6 +4615,12 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         let counters;
         try {
           counters = snapshotFrostfireRecord(entry.value, entry.index);
+          effectsAppendArrayValue(snapshot.rowSnapshots, {
+            record: entry.value,
+            label: recipientId + '.frostfireEffects[' + entry.index + ']',
+            index: entry.index,
+            descriptors: counters.descriptors
+          });
         } catch (_snapshotError) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
             recipientId + '.frostfireEffects[' + entry.index + '] is malformed',
@@ -4566,24 +4658,37 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           effectsAppendArrayValue(retained, row);
           continue;
         }
-        const source = readOptionalRowField(row, 'source',
-          recipientId + '.effects[' + entry.index + ']');
+        const label = recipientId + '.effects[' + entry.index + ']';
+        const source = readOptionalRowField(row, 'source', label);
+        effectsAppendArrayValue(snapshot.sourceFieldSnapshots, {
+          record: row, key: 'source', descriptor: source.descriptor, index: entry.index
+        });
         if (!source.present || source.value !== 'Elemental Dominion') {
           effectsAppendArrayValue(retained, row);
           continue;
         }
-        const label = recipientId + '.effects[' + entry.index + ']';
-        const key = ownData(row, 'key', label).value;
-        const turns = ownData(row, 'turns', label).value;
-        const applierId = ownData(row, 'applierId', label).value;
-        const multiplier = ownData(row, 'multiplier', label).value;
+        const rowSnapshot = snapshotEnumerableRecord(row, label);
+        effectsAppendArrayValue(snapshot.rowSnapshots, {
+          record: rowSnapshot.record, label: rowSnapshot.label, index: entry.index,
+          descriptors: rowSnapshot.descriptors
+        });
+        const snapshotSource = ownData(rowSnapshot.values, 'source', label, false);
+        if (!snapshotSource.present || snapshotSource.value !== source.value) {
+          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+            label + '.source changed during snapshot',
+            { recipientId, effectName, field: 'effects', index: entry.index, reason: 'row_field_changed' });
+        }
+        const key = ownData(rowSnapshot.values, 'key', label).value;
+        const turns = ownData(rowSnapshot.values, 'turns', label).value;
+        const applierId = ownData(rowSnapshot.values, 'applierId', label).value;
+        const multiplier = ownData(rowSnapshot.values, 'multiplier', label).value;
         effectsAppendArrayValue(active, {
           index: entry.index,
           key,
           turns,
           applierId,
           multiplier,
-          removed: snapshotEnumerableRecord(row, label)
+          removed: rowSnapshot.copy
         });
       }
       let outgoing = null;
@@ -4627,15 +4732,28 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         if (!mark || (typeof mark !== 'object' && typeof mark !== 'function')) {
           continue;
         }
-        const source = readOptionalRowField(mark, 'source',
-          recipientId + '.targetMarks[' + entry.index + ']');
+        const label = recipientId + '.targetMarks[' + entry.index + ']';
+        const source = readOptionalRowField(mark, 'source', label);
+        effectsAppendArrayValue(snapshot.sourceFieldSnapshots, {
+          record: mark, key: 'source', descriptor: source.descriptor, index: entry.index
+        });
         if (!source.present || source.value !== 'Death Mark') {
           continue;
         }
-        const label = recipientId + '.targetMarks[' + entry.index + ']';
-        const turns = ownData(mark, 'turns', label).value;
-        const multiplier = ownData(mark, 'multiplier', label).value;
-        const applierId = ownData(mark, 'applierId', label).value;
+        const rowSnapshot = snapshotEnumerableRecord(mark, label);
+        effectsAppendArrayValue(snapshot.rowSnapshots, {
+          record: rowSnapshot.record, label: rowSnapshot.label, index: entry.index,
+          descriptors: rowSnapshot.descriptors
+        });
+        const snapshotSource = ownData(rowSnapshot.values, 'source', label, false);
+        if (!snapshotSource.present || snapshotSource.value !== source.value) {
+          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+            label + '.source changed during snapshot',
+            { recipientId, effectName, field: 'targetMarks', index: entry.index, reason: 'row_field_changed' });
+        }
+        const turns = ownData(rowSnapshot.values, 'turns', label).value;
+        const multiplier = ownData(rowSnapshot.values, 'multiplier', label).value;
+        const applierId = ownData(rowSnapshot.values, 'applierId', label).value;
         if (!EFFECTS_NUMBER_IS_INTEGER(turns) || turns < 0
             || typeof multiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(multiplier)
             || applierId == null) {
@@ -4647,7 +4765,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
             index: entry.index,
             turns,
             multiplier,
-            removed: snapshotEnumerableRecord(mark, label)
+            removed: rowSnapshot.copy
           });
         }
       }
