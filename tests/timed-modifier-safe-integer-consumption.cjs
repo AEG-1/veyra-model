@@ -18,6 +18,89 @@ function timedRow(turns, applierId = 'caster') {
   return { key: 'attack_core', multiplier: 0.80, turns, source: 'test', applierId };
 }
 
+// Applier-owned timer identity is a primitive actor key, never an arbitrary
+// coercible object. Invalid grants reject before the destination is touched.
+{
+  const invalidIds = ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 1n, Symbol('caster')];
+  let coercionCalls = 0;
+  const coercibleId = {
+    toString() { coercionCalls += 1; return 'caster'; },
+    valueOf() { coercionCalls += 1; return 'caster'; }
+  };
+  for (const applierId of [...invalidIds, coercibleId]) {
+    const target = fighter('timed-invalid-grant-' + String(invalidIds.indexOf(applierId)), 'enemy');
+    const originalEffects = target.effects;
+    const before = structuredClone(target.effects);
+    assert.throws(() => api.effects.applyTimedModifier(
+      target, 'attack_core', 0.8, 2, 'invalid-applier', applierId
+    ), error => error?.code === 'STRATEGY_TIMED_MODIFIER_APPLIER_ID_INVALID'
+      && error.field === 'applierId' && error.reason === 'invalid_identity');
+    assert.strictEqual(target.effects, originalEffects);
+    assert.deepEqual(target.effects, before,
+      'invalid applier identity must not publish a timed modifier row');
+  }
+  assert.equal(coercionCalls, 0,
+    'validating a timed modifier identity must not invoke object coercion');
+}
+
+// A numeric actor key remains compatible with the historical String-key
+// comparison, but malformed action identities are rejected without coercion.
+{
+  const target = fighter('timed-numeric-applier-key', 'enemy');
+  api.effects.applyTimedModifier(target, 'attack_core', 0.8, 2, 'numeric-applier', 7.5);
+  assert.equal(target.effects[0].applierId, 7.5);
+  assert.deepEqual(api.effects.advanceApplierAction([target], 7.5), []);
+  assert.equal(target.effects[0].turns, 1);
+
+  const largeFiniteId = Number.MAX_SAFE_INTEGER + 2;
+  const largeTarget = fighter('timed-large-finite-applier-key', 'enemy', [timedRow(2, largeFiniteId)]);
+  assert.deepEqual(api.effects.advanceApplierAction([largeTarget], largeFiniteId), []);
+  assert.equal(largeTarget.effects[0].turns, 1);
+
+  let coercionCalls = 0;
+  const invalidActorIds = ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 1n, Symbol('caster')];
+  const coercibleActorId = {
+    toString() { coercionCalls += 1; return 'caster'; },
+    valueOf() { coercionCalls += 1; return 'caster'; }
+  };
+  for (const actorId of [...invalidActorIds, coercibleActorId]) {
+    const unchanged = fighter('timed-invalid-action-applier', 'enemy', [timedRow(2)]);
+    const before = structuredClone(unchanged);
+    assert.throws(() => api.effects.advanceApplierAction([unchanged], actorId),
+      error => error?.code === 'STRATEGY_TIMED_MODIFIER_APPLIER_ID_INVALID'
+        && error.field === 'applierId' && error.reason === 'invalid_identity');
+    assert.deepEqual(unchanged, before,
+      'an invalid action identity must not consume a timer or publish a replacement array');
+  }
+  assert.equal(coercionCalls, 0,
+    'advancing an applier-owned timer must not coerce a caller-supplied actor object');
+}
+
+// Malformed imported owner identities are rejected by both owner-end and
+// applier-action consumers; they cannot become immortal non-null owner rows.
+for (const invalidOwnerId of ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 1n]) {
+  const ownerEndTarget = fighter('timed-invalid-owner-end', 'ally', [timedRow(2, invalidOwnerId)]);
+  ownerEndTarget.burnTurns = 2;
+  ownerEndTarget.burnDamagePenaltyActive = true;
+  ownerEndTarget.burnActionPending = true;
+  ownerEndTarget.dotOwnerStartTicksApplied = true;
+  const ownerEndBefore = structuredClone(ownerEndTarget);
+  assert.throws(() => api.effects.advanceOwnerTurn(ownerEndTarget), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.field === 'applierId' && error.reason === 'invalid_identity');
+  assert.deepEqual(ownerEndTarget, ownerEndBefore,
+    'invalid imported owner identity must reject before recipient-owned timers or other owner clocks mutate');
+
+  const actionTarget = fighter('timed-invalid-applier-row', 'enemy', [timedRow(2, invalidOwnerId)]);
+  const actionBefore = structuredClone(actionTarget);
+  assert.throws(() => api.effects.advanceApplierAction([actionTarget], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0 && error.effectIndex === 0
+      && error.field === 'applierId' && error.reason === 'invalid_identity');
+  assert.deepEqual(actionTarget, actionBefore,
+    'invalid imported applier identity must reject before the timer or parent array changes');
+}
+
 // Safe owner-action clocks continue to decrement and expire in the existing
 // order. MAX_SAFE_INTEGER is still exactly decrementable.
 {
