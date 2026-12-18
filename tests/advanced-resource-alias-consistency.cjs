@@ -361,6 +361,68 @@ assert.deepEqual(readAdvancedResource({ resource: 25 }, { max: 100 }), {
   value: 25, max: 100, sourceKey: 'resource'
 });
 
+// The optional maximum override is part of the same own-data snapshot.
+// Accessor-backed options are unknown and cannot execute a getter; an actor
+// descriptor callback cannot mutate a previously captured max override.
+{
+  let getterCalls = 0;
+  const optionsWithGetter = {};
+  Object.defineProperty(optionsWithGetter, 'max', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 100;
+    }
+  });
+  assert.throws(
+    () => readAdvancedResource({ resource: 25, resourceMax: 100 }, optionsWithGetter),
+    error => error?.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('options.max')
+  );
+  assert.equal(getterCalls, 0,
+    'resource max override accessors remain unknown without invoking their getter');
+}
+
+{
+  const backingOptions = { max: 100 };
+  const unitBacking = { resource: 25, resourceMax: 100 };
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  let changed = false;
+  const options = new Proxy(backingOptions, {
+    getOwnPropertyDescriptor(target, key) {
+      return nativeGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  const unit = new Proxy(unitBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'resourceMax' && !changed) {
+        changed = true;
+        nativeDefineProperty(backingOptions, 'max', {
+          ...nativeGetOwnPropertyDescriptor(backingOptions, 'max'),
+          value: 75
+        });
+      }
+      return descriptor;
+    }
+  });
+  let failure = null;
+  try {
+    readAdvancedResource(unit, options);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(changed, true,
+    'actor reflection must publish the override mutation after options.max was captured');
+  assert.equal(backingOptions.max, 75,
+    'the caller-published max override remains visible');
+  assert.equal(failure?.code, 'RESOURCE_STATE_UNKNOWN',
+    'resource normalization must not combine a stale max override with current actor aliases');
+  assert.ok(failure.unknownFields.includes('options.max'),
+    'override drift uses the fixed Engine-owned source label');
+}
+
 // Resource aliases are one decision snapshot. A later alias descriptor
 // callback cannot change an earlier captured value and still produce a
 // successful canonical read.

@@ -310,9 +310,19 @@ function assertNumericResourceSourceState(statesEntry, sourceField, allowedState
 }
 
 /** Read one canonical resource value without guessing when aliases conflict. */
-function readAdvancedResource(unit, { max: maxOverride } = {}) {
-  if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
+function readAdvancedResource(unit, options = {}) {
+  if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) {
+    throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
+  }
+  if (options === null) {
+    throw new RESOURCE_TRANSITION_TYPE_ERROR('resource read options must be a record or undefined');
+  }
   const sourceReadSet = [];
+  let maxOverride;
+  if ((typeof options === 'object' || typeof options === 'function') && options !== null) {
+    const maxEntry = readOwnResourceField(options, 'max', 'options.max', sourceReadSet);
+    if (maxEntry.present) maxOverride = maxEntry.value;
+  }
   const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates', 'sourceFieldStates', sourceReadSet);
   assertNumericResourceSourceState(
     sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'],
