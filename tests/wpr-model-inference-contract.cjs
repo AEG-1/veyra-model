@@ -784,7 +784,7 @@ const legacyV6RuntimeMatrix = inference.evaluateWprBeliefProjection({
   simulatorIdentity: legacyRuntimeSimulatorIdentity
 });
 assert.equal(legacyV6RuntimeMatrix.completedCellCount, 4);
-assert.equal(legacyV6RuntimeMatrix.simulatorIdentitySha256, undefined);
+assert.deepEqual(legacyV6RuntimeMatrix.simulatorIdentity, legacyRuntimeSimulatorIdentity);
 assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.modelVersion, 6);
 assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
 assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
