@@ -30,6 +30,93 @@ const { skillBook } = require('../src/core/skill_rules.js');
 const NativeTransition = require('../src/core/native_transition.js');
 const StrategicPolicyRuntime = require('../src/strategy/policy_runtime.js');
 
+// Public event projections must never materialize accessor-backed skill labels.
+// A data-backed nested skill is accepted, but a getter on either the event or
+// the nested skill record is ignored without invocation, including behind a
+// Proxy get trap.
+const StrategicObservation = require('../src/strategy/strategic_observation.js');
+let skillLabelGetterCalls = 0;
+const accessorSkill = {};
+Object.defineProperty(accessorSkill, 'name', {
+  enumerable: true,
+  get() {
+    skillLabelGetterCalls += 1;
+    return 'PRIVATE_ACCESSOR_SKILL';
+  }
+});
+const proxiedAccessorSkill = new Proxy(accessorSkill, {
+  get(target, property, receiver) {
+    if (property === 'name') skillLabelGetterCalls += 1;
+    return Reflect.get(target, property, receiver);
+  }
+});
+const accessorEvent = { kind: 'attack' };
+Object.defineProperty(accessorEvent, 'skillName', {
+  enumerable: true,
+  get() {
+    skillLabelGetterCalls += 1;
+    return 'PRIVATE_ACCESSOR_SKILL_LABEL';
+  }
+});
+Object.defineProperty(accessorEvent, 'skill', {
+  enumerable: true,
+  get() {
+    skillLabelGetterCalls += 1;
+    return proxiedAccessorSkill;
+  }
+});
+const proxyEvent = new Proxy({
+  kind: 'attack',
+  skill: proxiedAccessorSkill
+}, {
+  get(target, property, receiver) {
+    if (property === 'skill' || property === 'skillName') skillLabelGetterCalls += 1;
+    return Reflect.get(target, property, receiver);
+  }
+});
+const descriptorProjection = StrategicObservation.projectVeyraDecisionObservation({
+  roster: [
+    { id: 'descriptor-actor', side: 'ally' },
+    { id: 'descriptor-enemy', side: 'enemy' }
+  ],
+  actorId: 'descriptor-actor',
+  publicHistory: [accessorEvent, proxyEvent]
+});
+assert.equal(skillLabelGetterCalls, 0,
+  'event and nested skill accessors/get traps must not run during public projection');
+assert.deepEqual(descriptorProjection.publicHistory, [],
+  'accessor/proxy-only skill labels are omitted rather than materialized');
+const ownDataSkillProjection = StrategicObservation.projectVeyraDecisionObservation({
+  roster: [
+    { id: 'descriptor-actor', side: 'ally' },
+    { id: 'descriptor-enemy', side: 'enemy' }
+  ],
+  actorId: 'descriptor-actor',
+  publicHistory: [{
+    kind: 'attack',
+    skill: { name: 'Slash' }
+  }]
+});
+assert.equal(ownDataSkillProjection.publicHistory[0].skillName, 'Slash',
+  'action skill labels remain available from own data descriptors');
+const publicEffectSkillProjection = StrategicObservation.projectVeyraDecisionObservation({
+  roster: [
+    { id: 'descriptor-actor', side: 'ally' },
+    { id: 'descriptor-enemy', side: 'enemy' }
+  ],
+  actorId: 'descriptor-actor',
+  publicHistory: [{
+    kind: 'status',
+    skillName: 'source-backed-public-skill',
+    skill: { name: 'PRIVATE_TAUNT_SKILL' }
+  }]
+});
+assert.equal(publicEffectSkillProjection.publicHistory[0].skillName, 'source-backed-public-skill',
+  'already-public own skillName survives passive/status projection');
+assert.equal(JSON.stringify(publicEffectSkillProjection).includes('PRIVATE_TAUNT_SKILL'), false,
+  'passive/status projection does not derive private skill attribution');
+
+
 // Keep the existing R459 control self-test suite on the registered action-runtime
 // path. The suite is an exported diagnostic, so without this call its readiness,
 // irreversible kill-switch, rollback-manifest, response-classification and
