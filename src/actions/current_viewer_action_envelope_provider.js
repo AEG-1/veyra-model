@@ -453,14 +453,7 @@ function createSupportActionEnvelopeProvider() {
       resourceTransition: {
         gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
       },
-      tokenTransition: {
-        cost: canonicalCost,
-        gain: 0,
-        max: actor.tokensMax,
-        costPhase: 'before_action',
-        gainPhase: 'after_action',
-        gainOnlyIfActorAlive: true
-      },
+      tokenTransition: tokenTransition(actor, skill.name, canonicalCost),
       buffRate: 0.10,
       durationFullTurns: 1,
       expiryClock: 'recipient_owner_turn',
