@@ -88,12 +88,12 @@ function isProjectedSourceFieldState(value) {
 function inspectProjectedOwnField(unit, field) {
   try {
     const valueDescriptor = Object.getOwnPropertyDescriptor(unit, field);
-    if (valueDescriptor && !Object.prototype.hasOwnProperty.call(valueDescriptor, 'value')) {
+    if (valueDescriptor && !Object.prototype.hasOwnProperty.call(valueDescriptor, ['value'])) {
       return { valid: false, present: true, value: undefined };
     }
     const stateMapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
     if (!stateMapDescriptor
-        || !Object.prototype.hasOwnProperty.call(stateMapDescriptor, 'value')) {
+        || !Object.prototype.hasOwnProperty.call(stateMapDescriptor, ['value'])) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
     const stateMap = stateMapDescriptor.value;
@@ -102,7 +102,7 @@ function inspectProjectedOwnField(unit, field) {
     }
     const stateDescriptor = Object.getOwnPropertyDescriptor(stateMap, field);
     if (!stateDescriptor
-        || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+        || !Object.prototype.hasOwnProperty.call(stateDescriptor, ['value'])
         || typeof stateDescriptor.value !== 'string'
         || !isProjectedSourceFieldState(stateDescriptor.value)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
@@ -127,11 +127,11 @@ function inspectProjectedOwnField(unit, field) {
 function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
   try {
     const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
-    if (valueDescriptor && !LIVE_MECHANICS_HAS_OWN_PROPERTY.call(valueDescriptor, 'value')) {
+    if (valueDescriptor && !LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, valueDescriptor, ['value'])) {
       return { valid: false, present: true, value: undefined };
     }
     const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, stateField);
-    if (!stateDescriptor || !LIVE_MECHANICS_HAS_OWN_PROPERTY.call(stateDescriptor, 'value')
+    if (!stateDescriptor || !LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, stateDescriptor, ['value'])
         || typeof stateDescriptor.value !== 'string'
         || !isProjectedSourceFieldState(stateDescriptor.value)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
@@ -153,11 +153,11 @@ function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
 function readProjectedSourceFieldState(unit, field) {
   try {
     const mapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
-    if (!mapDescriptor || !Object.prototype.hasOwnProperty.call(mapDescriptor, 'value')
+    if (!mapDescriptor || !Object.prototype.hasOwnProperty.call(mapDescriptor, ['value'])
         || !mapDescriptor.value || typeof mapDescriptor.value !== 'object'
         || Array.isArray(mapDescriptor.value)) return null;
     const fieldDescriptor = Object.getOwnPropertyDescriptor(mapDescriptor.value, field);
-    return fieldDescriptor && Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
+    return fieldDescriptor && Object.prototype.hasOwnProperty.call(fieldDescriptor, ['value'])
       && typeof fieldDescriptor.value === 'string' ? fieldDescriptor.value : null;
   } catch (_) {
     return null;
@@ -180,9 +180,9 @@ function inspectJudgmentSealEffectProjection(unit) {
     const effectsDescriptor = Object.getOwnPropertyDescriptor(unit, 'effects');
     const presentDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldPresent');
     const stateDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldState');
-    if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
-        || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
-        || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+    if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, ['value'])
+        || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, ['value'])
+        || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, ['value'])
         || presentDescriptor.value !== false || stateDescriptor.value !== 'missing'
         || !Array.isArray(effectsDescriptor.value)) {
       return { valid: false, sourceMissing: false };
@@ -190,7 +190,7 @@ function inspectJudgmentSealEffectProjection(unit) {
     const descriptors = Object.getOwnPropertyDescriptors(effectsDescriptor.value);
     const keys = Reflect.ownKeys(descriptors);
     const length = descriptors.length;
-    if (!length || !Object.prototype.hasOwnProperty.call(length, 'value')
+    if (!length || !Object.prototype.hasOwnProperty.call(length, ['value'])
         || length.enumerable !== false || length.value !== 0
         || keys.length !== 1 || !keys.includes('length')) {
       return { valid: false, sourceMissing: false };
@@ -209,7 +209,7 @@ function readObservationUnitKey(participant) {
     const descriptors = [primary, legacy];
     for (let descriptorIndex = 0; descriptorIndex < descriptors.length; descriptorIndex += 1) {
       const descriptor = descriptors[descriptorIndex];
-      if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+      if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, ['value'])) return null;
       if (descriptor && descriptor.value != null
           && (typeof descriptor.value !== 'string' || !descriptor.value.trim())) return null;
     }
@@ -229,7 +229,7 @@ function readOwnDataValue(value, field) {
     if (Array.isArray(value)) return { valid: false, present: false };
     const descriptor = Object.getOwnPropertyDescriptor(value, field);
     if (!descriptor) return { valid: false, present: false };
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!Object.prototype.hasOwnProperty.call(descriptor, ['value'])) {
       return { valid: false, present: true };
     }
     return { valid: true, present: true, value: descriptor.value };
@@ -455,7 +455,7 @@ function readProjectedCombatClass(unit) {
       return null;
     }
     if (!descriptor) continue;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, ['value'])) return null;
     if (descriptor.value == null || descriptor.value === '') continue;
     return typeof descriptor.value === 'string' && descriptor.value.trim()
       ? descriptor.value : null;
