@@ -710,7 +710,13 @@ function readOwnResourceTransitionField(record, field, path) {
  */
 function snapshotResourceTransition(transition) {
   if (transition == null) return transition;
-  if (typeof transition !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition)) {
+  let transitionIsArray;
+  try {
+    transitionIsArray = RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition);
+  } catch (_reflectionError) {
+    invalidResourceTransitionInput('transition', 'reflection_failed');
+  }
+  if (typeof transition !== 'object' || transitionIsArray) {
     throw new TypeError('resourceTransition must be an object');
   }
 

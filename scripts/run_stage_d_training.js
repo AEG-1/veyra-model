@@ -35,7 +35,7 @@ const WPR_FEATURE_PROVIDER_ID = IS_R557_V4
 const GAME_AI_VERSION = 'stage-d-game-ai-r376-rotation-with-legal-fallback-v1';
 const ENGINE_FIRST_VERSION = 'stage-d-engine-first-legal-baseline-v1';
 const ENGINE_LAST_VERSION = 'stage-d-engine-last-legal-baseline-v1';
-const ACTION_FEATURE_SCHEMA = 'veyra.stage_d.actor_observable_action_features.v2';
+const ACTION_FEATURE_SCHEMA = 'veyra.stage_d.actor_observable_action_features.v3';
 
 let STACK = null;
 function resetTrainingModulesForTest() {
@@ -52,12 +52,13 @@ function trainingModules() {
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
   const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr.js'));
   const AdvancedResource = require(path.join(ROOT, 'src/core/advanced_resource.js'));
+  const StrategicObservation = require(path.join(ROOT, 'src/strategy/strategic_observation.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
   const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
   const R550 = require(path.join(ROOT, 'scripts/candidate_coverage_bridge.js'));
-  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, AdvancedResource, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, AdvancedResource, StrategicObservation, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
   return STACK;
 }
 
@@ -1670,7 +1671,16 @@ function createFeatureSchema(skillNames) {
     'actor_resource_known', 'actor_resource_fraction',
     'candidate_cost_known', 'candidate_cost',
     'candidate_resource_cost_known', 'candidate_resource_cost',
+    'candidate_resource_transition_state_known',
+    'candidate_resource_transition_state_missing',
+    'candidate_resource_transition_state_explicit_null',
+    'candidate_resource_transition_state_own_data_valid',
+    'candidate_resource_transition_state_inherited',
+    'candidate_resource_transition_state_accessor',
+    'candidate_resource_transition_state_malformed',
+    'candidate_resource_transition_state_reflection_failed',
     'candidate_resource_transition_known', 'candidate_resource_transition_present',
+    'candidate_resource_transition_preview_blocked_by_actor_state',
     'candidate_resource_transition_delta_known', 'candidate_resource_transition_delta',
     'candidate_resource_transition_max_known', 'candidate_resource_transition_max',
     'candidate_resource_transition_consumed_before_gain_known',
@@ -1769,33 +1779,72 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
     values.candidate_resource_cost = resourceCost;
   }
 
-  // Distinguish omitted transition evidence from an explicit no-transition
-  // action. For present transitions, preview through the shared Engine
-  // reducer; if the actor's resource ledger is incomplete, preserve known
-  // presence while leaving the effect unknown rather than fabricating zero.
-  let transitionDescriptor;
-  try {
-    transitionDescriptor = Object.getOwnPropertyDescriptor(candidate, 'resourceTransition');
-  } catch (_transitionDescriptorError) {
-    transitionDescriptor = null;
+  // Read the source disposition retained by the trusted observation
+  // WeakMap. For direct helper callers without a projected candidate, the
+  // same descriptor-only inspector classifies the candidate; a caller field
+  // named resourceTransitionState is never used as evidence.
+  const StrategicObservation = trainingModules().StrategicObservation;
+  let transitionDisposition =
+    StrategicObservation.getActorObservableResourceTransitionDisposition(candidate);
+  if (!transitionDisposition) {
+    transitionDisposition = StrategicObservation.classifyActorObservableResourceTransition(candidate);
   }
-  if (transitionDescriptor && Object.prototype.hasOwnProperty.call(transitionDescriptor, 'value')
-      && transitionDescriptor.value !== undefined) {
-    const transition = transitionDescriptor.value;
-    values.candidate_resource_transition_known = 1;
-    if (transition === null) {
-      values.candidate_resource_transition_delta_known = 1;
-      values.candidate_resource_transition_delta = 0;
+  const transitionDispositionNames = [
+    'missing', 'explicit_null', 'own_data_valid',
+    'inherited', 'accessor', 'malformed', 'reflection_failed'
+  ];
+  if (!transitionDispositionNames.includes(transitionDisposition)) {
+    transitionDisposition = 'malformed';
+  }
+  const setTransitionDisposition = disposition => {
+    values.candidate_resource_transition_state_known = 1;
+    for (const name of transitionDispositionNames) {
+      values['candidate_resource_transition_state_' + name] =
+        name === disposition ? 1 : 0;
+    }
+    values.candidate_resource_transition_known =
+      ['explicit_null', 'own_data_valid', 'malformed'].includes(disposition) ? 1 : 0;
+    values.candidate_resource_transition_present =
+      ['own_data_valid', 'malformed', 'accessor', 'inherited'].includes(disposition) ? 1 : 0;
+  };
+  setTransitionDisposition(transitionDisposition);
+
+  if (transitionDisposition === 'explicit_null') {
+    values.candidate_resource_transition_delta_known = 1;
+    values.candidate_resource_transition_delta = 0;
+  } else if (transitionDisposition === 'own_data_valid') {
+    const transitionDescriptor = Object.getOwnPropertyDescriptor(candidate, 'resourceTransition');
+    if (!transitionDescriptor
+        || !Object.prototype.hasOwnProperty.call(transitionDescriptor, 'value')
+        || transitionDescriptor.value == null) {
+      setTransitionDisposition('malformed');
+    } else if (!resourceTransitionActor) {
+      values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
     } else {
-      values.candidate_resource_transition_present = 1;
-      if (resourceTransitionActor) {
-        const formulaTransition = !!transition && typeof transition === 'object'
-          && !!transition.formula;
-        const requiresAliveKnown = !formulaTransition && transition.gainOnlyIfAlive !== false;
-        let actorAliveKnown = false;
-        if (!requiresAliveKnown) {
-          actorAliveKnown = true;
-        } else {
+      let safeTransition;
+      try {
+        safeTransition = trainingModules().AdvancedResource.snapshotResourceTransition(
+          transitionDescriptor.value
+        );
+      } catch (error) {
+        const reason = ['accessor', 'inherited', 'reflection_failed'].includes(error?.reason)
+          ? error.reason : 'malformed';
+        setTransitionDisposition(reason);
+        safeTransition = null;
+      }
+      if (safeTransition !== null) {
+        const formulaDescriptor = Object.getOwnPropertyDescriptor(safeTransition, 'formula');
+        const formulaTransition = !!formulaDescriptor
+          && Object.prototype.hasOwnProperty.call(formulaDescriptor, 'value')
+          && !!formulaDescriptor.value;
+        const gainOnlyIfAliveDescriptor =
+          Object.getOwnPropertyDescriptor(safeTransition, 'gainOnlyIfAlive');
+        const gainOnlyIfAlive = !gainOnlyIfAliveDescriptor
+          || !Object.prototype.hasOwnProperty.call(gainOnlyIfAliveDescriptor, 'value')
+          || gainOnlyIfAliveDescriptor.value !== false;
+        const requiresAliveKnown = !formulaTransition && gainOnlyIfAlive;
+        let actorAliveKnown = !requiresAliveKnown;
+        if (requiresAliveKnown) {
           try {
             const aliveDescriptor = Object.getOwnPropertyDescriptor(
               resourceTransitionActor.public, 'alive'
@@ -1807,10 +1856,12 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
             actorAliveKnown = false;
           }
         }
-        if (actorAliveKnown) {
+        if (!actorAliveKnown) {
+          values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
+        } else {
           try {
             const preview = trainingModules().AdvancedResource.previewResourceTransition(
-              resourceTransitionActor.public, transition
+              resourceTransitionActor.public, safeTransition
             );
             if (preview) {
               values.candidate_resource_transition_delta_known = 1;
@@ -1835,9 +1886,15 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
                 values.candidate_resource_transition_applied_gain = preview.appliedGain;
               }
             }
-          } catch (_transitionPreviewError) {
-            // A malformed transition or incomplete actor resource ledger is
-            // unknown to the feature model, not a zero-delta action.
+          } catch (error) {
+            // Actor-ledger unknownness/conflicts block a valid transition
+            // preview; malformed formulas/operands stay in a separate class.
+            if (error?.code === 'RESOURCE_STATE_UNKNOWN'
+                || error?.code === 'RESOURCE_STATE_ALIAS_CONFLICT') {
+              values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
+            } else {
+              setTransitionDisposition('malformed');
+            }
           }
         }
       }

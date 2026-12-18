@@ -135,10 +135,10 @@ function actorObservationInspectResourceTransition(action) {
     return { state: 'missing', value: undefined };
   }
 
-  if (!descriptor.enumerable) return { state: 'malformed', value: undefined };
   if (!actorObservationHasOwn(descriptor, 'value')) {
     return { state: 'accessor', value: undefined };
   }
+  if (!descriptor.enumerable) return { state: 'malformed', value: undefined };
   if (descriptor.value === null) return { state: 'explicit_null', value: null };
   if (descriptor.value === undefined) return { state: 'malformed', value: undefined };
 
@@ -172,6 +172,10 @@ function actorObservationResourceTransitionInfo(action) {
     }
   }
   return actorObservationInspectResourceTransition(action);
+}
+
+function getActorObservableResourceTransitionDisposition(candidate) {
+  return actorObservationResourceTransitionInfo(candidate).state;
 }
 
 function actorObservationSetFromArray(values) {
@@ -332,8 +336,9 @@ function appendActorObservationArrayValue(array, value) {
 
 const PUBLIC_UNIT_FIELDS = Object.freeze([
   'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
-  'tokens', 'tokensMax', 'resource',
-  'resourceMax', 'damageDealt', 'chaosMarks', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'tokens', 'tokensMax', 'resource', 'advancedResource', 'advanced_resource',
+  'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
+  'advancedResourceName', 'advanced_resource_name', 'damageDealt', 'chaosMarks', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending', 'stunTurns',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
   'debuffCount', 'effects', 'frostfireEffects'
@@ -1092,6 +1097,11 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
     } else if (resourceTransitionInfo.state === 'own_data_valid') {
       projected.resourceTransition = resourceTransitionInfo.value;
     }
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET,
+      ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATUS_BY_ACTION,
+      [projected, resourceTransitionInfo]
+    );
     if (Array.isArray(action.targetIds)) {
       projected.targets = action.targetIds.map(id => targetRef(id, refs)).filter(Boolean);
     }
@@ -1666,6 +1676,7 @@ module.exports = {
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
+  getActorObservableResourceTransitionDisposition,
   snapshotActorObservablePublicRoster,
   createVeyraObservationKeyProvider,
   auditHiddenProfileDomainContract,

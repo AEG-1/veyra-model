@@ -1189,6 +1189,216 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
   assert.equal(alternateCanonicalAliases.actor_resource_fraction, 0.4);
 }
 
+// End-to-end selector → feature callback coverage for source disposition and
+// the complete bounded AdvancedResource alias set.
+{
+  const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
+  const makeRoster = publicValues => [
+    {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      ...publicValues
+    },
+    {
+      id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0
+    }
+  ];
+  const baseAction = () => ({
+    actorId: 'actor-1', targetId: 'target-1',
+    skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+  });
+  const featureFromSelector = (action, publicValues = {
+    resource: 100, resourceMax: 100
+  }) => {
+    const input = StrategicObservation.buildActorObservableSelectorInput({
+      roster: makeRoster(publicValues),
+      actorId: 'actor-1',
+      perspectiveSide: 'ally',
+      legalActions: [action],
+      ply: 0
+    });
+    assert.equal(input.candidates.length, 1,
+      'unsafe transition metadata must not remove an otherwise-valid legal candidate');
+    const actorRow = input.observation.units.find(unit => unit.side === 'self');
+    const features = Runner.buildActionFeatures(
+      input.observation, input.candidates[0], '1v1', featureNames, skillNames
+    );
+    return { input, candidate: input.candidates[0], actorRow, features };
+  };
+  const assertState = (action, state, expected, publicValues) => {
+    const result = featureFromSelector(action, publicValues);
+    assert.equal(
+      StrategicObservation.getActorObservableResourceTransitionDisposition(result.candidate),
+      state,
+      'only the internally derived selector disposition reaches the feature callback'
+    );
+    assert.equal(result.features.candidate_resource_transition_state_known, 1);
+    for (const name of [
+      'missing', 'explicit_null', 'own_data_valid',
+      'inherited', 'accessor', 'malformed', 'reflection_failed'
+    ]) {
+      assert.equal(
+        result.features['candidate_resource_transition_state_' + name],
+        name === state ? 1 : 0,
+        'exactly one distinct transition state must be encoded: ' + state
+      );
+    }
+    for (const [name, value] of Object.entries(expected || {})) {
+      assert.equal(result.features[name], value, state + ' -> ' + name);
+    }
+    return result;
+  };
+
+  const callerSidecarOnly = baseAction();
+  Object.defineProperty(callerSidecarOnly, 'resourceTransitionState', {
+    value: 'own_data_valid', enumerable: true, configurable: true, writable: true
+  });
+  const missing = assertState(callerSidecarOnly, 'missing', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 0,
+    candidate_resource_transition_delta_known: 0
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(missing.candidate, 'resourceTransition'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(missing.candidate, 'resourceTransitionState'), true);
+  assert.equal(missing.candidate.resourceTransitionState, 'missing',
+    'projected state must replace, not trust, a caller-supplied sidecar');
+
+  assertState({
+    ...baseAction(), resourceTransition: null
+  }, 'explicit_null', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 0,
+    candidate_resource_transition_delta_known: 1,
+    candidate_resource_transition_delta: 0
+  });
+
+  const validTransition = {
+    gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+  };
+  assertState({
+    ...baseAction(), resourceTransition: validTransition
+  }, 'own_data_valid', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 1,
+    candidate_resource_transition_delta: -75,
+    candidate_resource_transition_preview_blocked_by_actor_state: 0
+  });
+
+  assertState({
+    ...baseAction(), resourceTransition: validTransition
+  }, 'own_data_valid', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0,
+    candidate_resource_transition_preview_blocked_by_actor_state: 1
+  }, { alive: true });
+
+  const inheritedAction = Object.assign(Object.create({
+    resourceTransition: validTransition
+  }), baseAction());
+  assertState(inheritedAction, 'inherited', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+
+  let outerGetterCalls = 0;
+  const accessorAction = baseAction();
+  Object.defineProperty(accessorAction, 'resourceTransition', {
+    enumerable: true,
+    get() {
+      outerGetterCalls += 1;
+      return validTransition;
+    }
+  });
+  assertState(accessorAction, 'accessor', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+  assert.equal(outerGetterCalls, 0);
+
+  let nestedGetterCalls = 0;
+  const nestedAccessor = {};
+  Object.defineProperty(nestedAccessor, 'gain', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 25;
+    }
+  });
+  assertState({ ...baseAction(), resourceTransition: nestedAccessor }, 'accessor', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+  assert.equal(nestedGetterCalls, 0);
+
+  const nestedInherited = Object.assign(Object.create({ gain: 25 }), { max: 100 });
+  assertState({ ...baseAction(), resourceTransition: nestedInherited }, 'inherited', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+
+  assertState({ ...baseAction(), resourceTransition: 7 }, 'malformed', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+  assertState({
+    ...baseAction(), resourceTransition: { gain: 'invalid', max: 100 }
+  }, 'malformed', {
+    candidate_resource_transition_known: 1,
+    candidate_resource_transition_present: 1,
+    candidate_resource_transition_delta_known: 0
+  });
+
+  const reflectionFailureAction = new Proxy({
+    ...baseAction(), resourceTransition: validTransition
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'resourceTransition') throw new Error('descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertState(reflectionFailureAction, 'reflection_failed', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 0,
+    candidate_resource_transition_delta_known: 0
+  });
+
+  const nestedReflectionFailure = new Proxy({ gain: 25, max: 100 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'gain') throw new Error('nested descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assertState({
+    ...baseAction(), resourceTransition: nestedReflectionFailure
+  }, 'reflection_failed', {
+    candidate_resource_transition_known: 0,
+    candidate_resource_transition_present: 0,
+    candidate_resource_transition_delta_known: 0
+  });
+
+  // Exercise alternate aliases through the actual bounded actor snapshot.
+  const alternate = featureFromSelector(baseAction(), {
+    alive: true, advancedResource: 40, advancedResourceMax: 100
+  });
+  assert.equal(alternate.actorRow.public.advancedResource, 40);
+  assert.equal(alternate.actorRow.public.advancedResourceMax, 100);
+  assert.equal(alternate.features.actor_resource_known, 1);
+  assert.equal(alternate.features.actor_resource_fraction, 0.4);
+  const canonical = featureFromSelector(baseAction(), {
+    alive: true, resource: 40, resourceMax: 100
+  });
+  assert.equal(canonical.features.actor_resource_known, 1);
+  assert.equal(canonical.features.actor_resource_fraction, alternate.features.actor_resource_fraction);
+}
+
 // The action-value model sees the deterministic resource settlement effect of
 // a current Native candidate, computed by the exact shared Engine reducer.
 {
