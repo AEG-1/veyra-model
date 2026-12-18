@@ -92,7 +92,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expe
       throw new Error('private nested rider outcome getter');
     }
   });
-  expectSnapshotRejection('nested record accessor', { radiantGuardReduction: nested }, () => getterReads, 'riderOutcomes.entries[0].entries[0]');
+  expectSnapshotRejection('nested record accessor', { radiantGuardReduction: nested }, () => getterReads, 'riderOutcomes.entries[0].entries[1]');
 }
 
 {
