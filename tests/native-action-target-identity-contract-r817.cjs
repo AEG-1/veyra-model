@@ -2426,10 +2426,10 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assertUnsafeTokenField('cost', Number.MAX_SAFE_INTEGER + 1);
   assertUnsafeTokenField('gain', 0.5);
   assertUnsafeTokenField('gain', Number.MAX_SAFE_INTEGER + 1);
-  // Match the actor's declared cap to the bad ledger value so the existing
-  // cap-mismatch guard cannot mask the safe-integer boundary under test.
-  assertUnsafeTokenField('max', 100.5, 100.5);
-  assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 1);
+  // Keep the actor's own cap valid so these assertions isolate the
+  // candidate envelope's tokenTransition.max safe-integer validator.
+  assertUnsafeTokenField('max', 100.5);
+  assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1);
 
   const fractionalActor = baseRoster();
   fractionalActor.roster[0].tokens = 0.5;
@@ -2756,6 +2756,158 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   'Native provider setup must fail closed when its captured clone is unavailable');
   assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
     'missing captured structuredClone must fail before any Native provider callback');
+}
+
+// Candidate admission and Engine execution must agree that an own
+// undefined maximum is malformed. A provider cannot hide it by supplying a
+// separate numeric cap in its envelope. The nullable sentinel and true
+// absence remain distinct supported cases in their own contracts.
+{
+  const fixture = baseRoster();
+  Object.defineProperty(fixture.roster[0], 'tokensMax', {
+    value: undefined,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  const before = structuredClone(fixture.roster);
+  const skillName = 'Power Slash';
+  const tokenTransition = {
+    cost: skillBook().skills[skillName].cost,
+    gain: 4,
+    max: 100,
+    costPhase: 'after_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  assertCode(() => makeProvider({
+    ...fixture,
+    skillName,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeOverrides: { tokenTransition },
+    callbackCounts
+  }), 'STRATEGY_TOKEN_STATE_INVALID',
+  'the Native catalog must reject an own undefined maximum even when the envelope supplies a cap');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'an undefined maximum on the controlled actor must fail before any provider callback');
+  assert.deepEqual(fixture.roster, before,
+    'rejecting an undefined actor maximum must not mutate the candidate source roster');
+}
+
+// An unused non-actor token maximum must not suppress the controlled
+// actor's valid decision. Roster-wide descriptor shape remains checked for
+// safe cloning, but token values are decision-scoped to the current actor.
+{
+  const fixture = baseRoster();
+  const nonActor = fixture.roster.find(unit => unit.id !== fixture.actorId);
+  assert.ok(nonActor, 'fixture must contain a non-actor roster member');
+  Object.defineProperty(nonActor, 'tokensMax', {
+    value: undefined,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  const before = structuredClone(fixture.roster);
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const actions = makeProvider({
+    ...fixture,
+    skillName: 'Power Slash',
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    callbackCounts
+  });
+  assert.equal(actions.length, 1,
+    'an unused opponent maximum must not block the controlled actor candidate');
+  assert.deepEqual(callbackCounts, { availability: 1, target: 1, envelope: 1 },
+    'valid controlled-actor state still follows the normal candidate provider path');
+  assert.deepEqual(fixture.roster, before,
+    'ignoring an unused non-actor value must not mutate the source roster');
+}
+
+// The controlled actor's token balance and any concrete maximum must
+// be internally valid before any provider callback. Otherwise malformed state
+// can trigger runtime inventory/availability/target/envelope work even though
+// the candidate path cannot safely assess affordability.
+{
+  const cases = [
+    { field: 'tokens', value: null, reason: 'not_nonnegative_safe_integer' },
+    { field: 'tokens', value: undefined, reason: 'not_nonnegative_safe_integer' },
+    { field: 'tokens', value: -1, reason: 'not_nonnegative_safe_integer' },
+    { field: 'tokens', value: 12.5, reason: 'not_nonnegative_safe_integer' },
+    { field: 'tokens', value: Number.MAX_SAFE_INTEGER + 1, reason: 'not_nonnegative_safe_integer' },
+    { field: 'tokensMax', value: 0, reason: 'not_positive_safe_integer' },
+    { field: 'tokensMax', value: -1, reason: 'not_positive_safe_integer' },
+    { field: 'tokensMax', value: 12.5, reason: 'not_positive_safe_integer' },
+    { field: 'tokensMax', value: Number.MAX_SAFE_INTEGER + 1, reason: 'not_positive_safe_integer' },
+    { field: 'tokensMax', value: 99, tokens: 100, reason: 'balance_exceeds_max' }
+  ];
+  for (const item of cases) {
+    const fixture = baseRoster();
+    const actor = fixture.roster[0];
+    if (item.field === 'tokens') {
+      Object.defineProperty(actor, 'tokens', {
+        value: item.value, writable: true, enumerable: true, configurable: true
+      });
+    } else {
+      if (Object.prototype.hasOwnProperty.call(item, 'tokens')) actor.tokens = item.tokens;
+      Object.defineProperty(actor, 'tokensMax', {
+        value: item.value, writable: true, enumerable: true, configurable: true
+      });
+    }
+    const before = structuredClone(fixture.roster);
+    const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+    let failure;
+    try {
+      makeProvider({
+        ...fixture,
+        targetSpec: { targetId: fixture.enemyId },
+        coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+        callbackCounts
+      });
+    } catch (error) {
+      failure = error;
+    }
+    assert.equal(failure?.code, 'STRATEGY_TOKEN_STATE_INVALID',
+      item.field + '=' + String(item.value) + ' must fail at actor token preflight');
+    assert.equal(failure?.field, item.field);
+    assert.equal(failure?.reason, item.reason);
+    assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+      item.field + '=' + String(item.value) + ' must fail before every candidate provider');
+    assert.deepEqual(fixture.roster, before,
+      'actor token-ledger preflight must not mutate the caller roster');
+  }
+
+  // An explicit transition cap may still complete a genuinely absent or
+  // nullable optional maximum. These two states are not malformed numeric caps.
+  for (const maxState of ['absent', 'null']) {
+    const fixture = baseRoster();
+    if (maxState === 'absent') delete fixture.roster[0].tokensMax;
+    else fixture.roster[0].tokensMax = null;
+    const skillName = 'Power Slash';
+    const canonicalCost = skillBook().skills[skillName].cost;
+    const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+    const actions = makeProvider({
+      ...fixture,
+      skillName,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+      envelopeOverrides: {
+        tokenTransition: {
+          cost: canonicalCost, gain: 0, max: 100,
+          costPhase: 'before_action', gainPhase: 'after_action',
+          gainOnlyIfActorAlive: true
+        }
+      },
+      callbackCounts
+    });
+    assert.equal(actions.length, 1,
+      maxState + ' optional maximum must be completed by the explicit validated transition cap');
+    assert.equal(callbackCounts.availability, 1);
+    assert.equal(callbackCounts.target, 1);
+    assert.equal(callbackCounts.envelope, 1);
+  }
 }
 
 // The maintained candidate provider and Native Engine consume one shared
