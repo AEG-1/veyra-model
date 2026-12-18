@@ -2141,6 +2141,67 @@ function addCombatProfile(row, values = {}) {
     'defender.petDefenseRaw'));
   assert.equal(partialTarget.sourceFieldStates.pet_defense_raw_total, 'absent');
 
+  // A present sidecar with inherited-only knownness must not be mistaken for
+  // a legacy roster with no R244 profile. Keep every Engine channel numeric,
+  // but move one actor attack tag and one target defense tag onto custom
+  // prototypes. The selector must retain the candidate and withhold ranking.
+  const inheritedPayload = battlePayload();
+  inheritedPayload.teams.ally.players_by_num['1'].shield = 0;
+  inheritedPayload.teams.enemy.players_by_num['1'].shield = 0;
+  addCombatProfile(inheritedPayload.teams.ally.players_by_num['1']);
+  addCombatProfile(inheritedPayload.teams.enemy.players_by_num['1']);
+  const inheritedBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: inheritedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const inheritedActor = inheritedBridge.roster.find(unit => unit.id === inheritedBridge.actorId);
+  const inheritedTarget = inheritedBridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(typeof inheritedActor.attackCore, 'number');
+  assert.equal(typeof inheritedTarget.defenseCore, 'number');
+
+  const actorStates = { ...inheritedActor.sourceFieldStates };
+  delete actorStates.attack_core_effective;
+  const actorStatePrototype = Object.create(null);
+  Object.defineProperty(actorStatePrototype, 'attack_core_effective', {
+    configurable: true, enumerable: true, writable: false, value: 'number_positive'
+  });
+  inheritedActor.sourceFieldStates = Object.assign(
+    Object.create(actorStatePrototype), actorStates
+  );
+
+  const targetStates = { ...inheritedTarget.sourceFieldStates };
+  delete targetStates.defense_core_effective;
+  const targetStatePrototype = Object.create(null);
+  Object.defineProperty(targetStatePrototype, 'defense_core_effective', {
+    configurable: true, enumerable: true, writable: false, value: 'number_positive'
+  });
+  inheritedTarget.sourceFieldStates = Object.assign(
+    Object.create(targetStatePrototype), targetStates
+  );
+
+  const inheritedDecision = strategicPolicy.chooseStrategicMove({
+    state: { combatants: inheritedBridge.roster },
+    actorId: inheritedBridge.actorId,
+    legalActions: [{
+      actorId: inheritedBridge.actorId,
+      targetId: inheritedTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(inheritedDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(inheritedDecision.chosenAction, null);
+  assert.equal(inheritedDecision.rankedActions.length, 1,
+    'the inherited-only source ledger does not erase the legal candidate row');
+  assert.equal(inheritedDecision.rankedActions[0].rankingEligible, false,
+    'the candidate remains unranked when source-field knownness is inherited');
+  assert.equal(inheritedDecision.rankedActions[0].deterministic.status, 'outcome_unresolved');
+  assert.equal(inheritedDecision.rankedActions[0].deterministic.reasonCode,
+    'current_viewer_combat_stat_channels_unknown');
+  assert.ok(inheritedDecision.rankedActions[0].deterministic.unresolvedInputs.includes(
+    'attacker.sourceFieldStates'));
+  assert.ok(inheritedDecision.rankedActions[0].deterministic.unresolvedInputs.includes(
+    'defender.sourceFieldStates'));
 
   const partialPayload = battlePayload();
   addCombatProfile(partialPayload.teams.ally.players_by_num['1'], {
