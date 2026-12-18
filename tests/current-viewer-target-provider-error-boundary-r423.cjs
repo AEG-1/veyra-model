@@ -178,7 +178,7 @@ function installR423PageIntrinsicPoison() {
   };
 }
 
-function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identity = null }) {
+function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identity = null, contextMode = null }) {
   const allyRows = [];
   const enemyRows = [];
   const roster = [];
@@ -233,6 +233,7 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
           callbackKind: 'targetProvider',
           decisionId: 'r423-page-intrinsic-canary'
         },
+        mode: contextMode,
         gameClientBattleSide: 'ally',
         gameClientState: {},
         gameClientPageUserId: 'r423-viewer',
@@ -298,6 +299,38 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
   assert.equal(result.reviveRecipientStateProjection.completeness, 'complete');
   assert.equal(result.reviveRecipientStateProjection.targetCount, 2);
 }
+
+
+{
+  const rows = [];
+  const expectedEligible = [];
+  const expectedEvaluated = [];
+  for (let index = 0; index < 5; index += 1) {
+    const id = 'r423-native-ally-' + index;
+    const key = 'r423-source-ally-' + index;
+    rows[rows.length] = { id, key, side: 'ally', hp: 100, alive: true };
+    expectedEligible[expectedEligible.length] = id;
+    expectedEvaluated[expectedEvaluated.length] = id;
+  }
+  for (let index = 0; index < 5; index += 1) {
+    const id = 'r423-native-enemy-' + index;
+    const key = 'r423-source-enemy-' + index;
+    rows[rows.length] = { id, key, side: 'enemy', hp: 100, alive: true };
+    expectedEvaluated[expectedEvaluated.length] = id;
+  }
+  const result = runPoisonedR423Fixture({
+    skillName: 'Sanctified Breach',
+    skillKind: 'support',
+    targetType: 'party',
+    contextMode: 'team',
+    rows
+  });
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.targets, [{ targetCount: 5 }]);
+  assert.deepEqual(result.coverage.eligibleUnitIds, expectedEligible);
+  assert.deepEqual(result.coverage.evaluatedUnitIds, expectedEvaluated);
+}
+
 
 {
   const result = runPoisonedR423Fixture({
