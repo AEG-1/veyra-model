@@ -1390,6 +1390,15 @@ function preflightSourceFieldStatesForClone(roster) {
     }
     return false;
   }
+  function inheritedFrostfireKnownness(prototype) {
+    let current = prototype;
+    for (let depth = 0; current !== null; depth += 1) {
+      if (depth >= 64) return true;
+      if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffectsFieldState')) return true;
+      current = LIVE_EMPTY_GET_PROTOTYPE_OF(current);
+    }
+    return false;
+  }
 
   for (let rowIndex = 0; rowIndex < lengthDescriptor.value; rowIndex += 1) {
     const rowDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_EMPTY_STRING(rowIndex));
@@ -1429,6 +1438,24 @@ function preflightSourceFieldStatesForClone(roster) {
       tauntUnknown = inheritedTauntState(rowPrototype);
     } catch (_rowPrototypeError) {
       tauntUnknown = true;
+    }
+
+    // Frostfire's R244 knownness is a separate top-level sidecar, not part of
+    // sourceFieldStates. Detach accessor/non-enumerable/inherited forms before
+    // structuredClone so an untrusted baseline getter can never become a
+    // forged data property whose value is then mistaken for explicit absence.
+    let frostfireKnownnessUnknown = false;
+    const frostfireKnownnessDescriptor = rowDescriptors.frostfireEffectsFieldState;
+    if (frostfireKnownnessDescriptor
+        && (!hasValueDescriptor(frostfireKnownnessDescriptor)
+          || frostfireKnownnessDescriptor.enumerable !== true)) {
+      frostfireKnownnessUnknown = true;
+    } else if (!frostfireKnownnessDescriptor) {
+      try {
+        frostfireKnownnessUnknown = inheritedFrostfireKnownness(rowPrototype);
+      } catch (_frostfirePrototypeError) {
+        frostfireKnownnessUnknown = true;
+      }
     }
 
     // A safely inspectable own data tuple is source-present, including
@@ -1535,7 +1562,7 @@ function preflightSourceFieldStatesForClone(roster) {
     // If no sidecar or inherited Taunt state needs detaching, keep the original
     // row. Otherwise build a plain own-data row so clone cannot erase inherited
     // Taunt state before the explicit 'unverified' tags are materialized.
-    if (!safeSidecar) {
+    if (!safeSidecar && !frostfireKnownnessUnknown) {
       detachedRoster[rowIndex] = row;
       continue;
     }
@@ -1545,6 +1572,7 @@ function preflightSourceFieldStatesForClone(roster) {
     for (let keyIndex = 0; keyIndex < rowKeys.length; keyIndex += 1) {
       const key = rowKeys[keyIndex];
       if (typeof key !== 'string' || key === 'sourceFieldStates'
+          || (frostfireKnownnessUnknown && key === 'frostfireEffectsFieldState')
           || (isTauntField(key) && (!sourceTuplePresent || tauntUnknown))) continue;
       const descriptor = rowDescriptors[key];
       if (!descriptor || descriptor.enumerable !== true) continue;
@@ -1557,9 +1585,16 @@ function preflightSourceFieldStatesForClone(roster) {
         value: descriptor.value, enumerable: true, configurable: true, writable: true
       });
     }
-    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
-      value: safeSidecar, enumerable: true, configurable: true, writable: true
-    });
+    if (safeSidecar) {
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
+        value: safeSidecar, enumerable: true, configurable: true, writable: true
+      });
+    }
+    if (frostfireKnownnessUnknown) {
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'frostfireEffectsFieldState', {
+        value: 'uninspectable', enumerable: true, configurable: true, writable: true
+      });
+    }
     detachedRoster[rowIndex] = safeRow;
     changed = true;
   }
