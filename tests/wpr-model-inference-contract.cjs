@@ -10,7 +10,7 @@ const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
 const inference = global.__require('src/strategy/wpr_model_inference.js');
 const CurrentBeliefProvider = global.__require('src/strategy/opponent_runtime_state_belief.js');
-assert.equal(CurrentBeliefProvider.FEATURE_SCHEMA, 'veyra.opponent_runtime_state_features.v1.11.0',
+assert.equal(CurrentBeliefProvider.FEATURE_SCHEMA, 'veyra.opponent_runtime_state_features.v1.13.0',
   'WPR inference contract must track the exact maintained R246 belief producer schema');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
@@ -882,7 +882,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
 
 // Version admission stays exact: retired v1.4/v1.10 and not-yet-integrated
-// future projections cannot borrow the current v1.11 decision-time contract.
+// future projections cannot borrow the current v1.12 decision-time contract.
 for (const unsupportedSchema of [
   'veyra.opponent_runtime_state_features.v1.4.0',
   'veyra.opponent_runtime_state_features.v1.10.0',
