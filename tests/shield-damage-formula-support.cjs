@@ -492,38 +492,50 @@ async function main() {
   }
 
   // Proxy traps may throw any JavaScript value, not only Error objects.
-  // A falsy throw value must still trigger typed failure and full rollback.
+  // Preserve falsy throws (including null) without reading them or confusing
+  // their presence with an internally generated postcondition failure.
   {
-    const root = makeCombatant('apply-damage-falsy-proxy-throw', {
-      hp: 100, maxHP: 100, shield: 20,
-      oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
-    });
-    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(root, 'shield');
-    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining');
-    const target = new Proxy(root, {
-      getOwnPropertyDescriptor(inner, key) {
-        return Reflect.getOwnPropertyDescriptor(inner, key);
-      },
-      defineProperty(inner, key, descriptor) {
-        if (key === 'shield' && descriptor.value === 10) throw undefined;
-        return Reflect.defineProperty(inner, key, descriptor);
+    const thrownValues = [undefined, null, false, 0, ''];
+    for (let index = 0; index < thrownValues.length; index += 1) {
+      const thrownValue = thrownValues[index];
+      const root = makeCombatant('apply-damage-falsy-proxy-throw-' + index, {
+        hp: 100, maxHP: 100, shield: 20,
+        oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+      });
+      const originalShieldDescriptor = Object.getOwnPropertyDescriptor(root, 'shield');
+      const originalLayerDescriptor = Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining');
+      const target = new Proxy(root, {
+        getOwnPropertyDescriptor(inner, key) {
+          return Reflect.getOwnPropertyDescriptor(inner, key);
+        },
+        defineProperty(inner, key, descriptor) {
+          if (key === 'shield' && descriptor.value === 10) throw thrownValue;
+          return Reflect.defineProperty(inner, key, descriptor);
+        }
+      });
+      let translatedFailure = null;
+      try {
+        api.effects.applyDamage(target, 10);
+      } catch (error) {
+        translatedFailure = error;
       }
-    });
-    assert.throws(
-      () => api.effects.applyDamage(target, 10),
-      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
-        && error.reason === 'write_failed'
-        && error.rollbackVerified === true
-        && error.cause === undefined,
-      'a Proxy trap throwing undefined still rolls back the entire shield transaction'
-    );
-    assert.equal(root.hp, 100, 'a falsy Proxy throw must not reach the HP mutation phase');
-    assert.deepEqual(Object.getOwnPropertyDescriptor(root, 'shield'), originalShieldDescriptor);
-    assert.deepEqual(
-      Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining'),
-      originalLayerDescriptor,
-      'the earlier nested write is restored after the falsy root throw'
-    );
+      assert.ok(translatedFailure instanceof TypeError,
+        'every falsy Proxy throw must be translated into a typed commit failure');
+      assert.equal(translatedFailure.code, 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED');
+      assert.equal(translatedFailure.reason, 'write_failed');
+      assert.equal(translatedFailure.rollbackVerified, true);
+      assert.equal(Object.prototype.hasOwnProperty.call(translatedFailure, 'cause'), true,
+        'the translated failure retains cause presence even when the thrown value is undefined');
+      assert.equal(translatedFailure.cause, thrownValue,
+        'the translated failure preserves the exact falsy thrown value');
+      assert.equal(root.hp, 100, 'a falsy Proxy throw must not reach the HP mutation phase');
+      assert.deepEqual(Object.getOwnPropertyDescriptor(root, 'shield'), originalShieldDescriptor);
+      assert.deepEqual(
+        Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining'),
+        originalLayerDescriptor,
+        'the earlier nested write is restored after the falsy root throw'
+      );
+    }
   }
 
   // A nested Proxy can throw an arbitrary object with accessor-backed
