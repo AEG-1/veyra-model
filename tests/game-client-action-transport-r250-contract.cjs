@@ -9948,8 +9948,10 @@ async function main() {
     const tauntEvent = capturedEventEvidence?.effectObservations?.find(row => row.logId === 13);
     assert.ok(tauntEvent, 'the same-response Rampage Howl Taunt status row reaches the hypothesis consumer');
     assert.equal(tauntEvent.effect, 'Taunt');
-    assert.deepEqual(tauntEvent.skill, { name: 'Rampage Howl' },
-      'the sanitized event projection preserves only the rider skill name needed by the Taunt consumer');
+    assert.equal(tauntEvent.rampageHowl, true,
+      'the sanitized event projection preserves the allowlisted Rampage Howl marker needed by the Taunt consumer');
+    assert.equal(Object.prototype.hasOwnProperty.call(tauntEvent, 'skill'), false,
+      'the sanitized effect projection never forwards the raw skill label');
     assert.equal(tauntEvent.source, 'pvp_battle_state.php');
     assert.equal(tauntEvent.kind, 'status');
     assert.equal(tauntEvent.matchId, 7001);
