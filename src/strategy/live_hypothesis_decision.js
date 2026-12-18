@@ -2040,37 +2040,60 @@ function unresolvedOutcome(action) {
 
 
 const CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
-const CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
+const CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
+const CURRENT_VIEWER_DESCRIPTOR_READINESS_SOURCE_STATES = liveProviderSetFromArray([
+  'absent', 'inherited', 'multiple_aliases', 'null', 'undefined', 'empty_string',
+  'whitespace_string', 'non_enumerable', 'boolean_true', 'boolean_false', 'number_zero',
+  'number_positive', 'number_negative', 'number_nonfinite', 'numeric_string_zero',
+  'numeric_string_positive', 'numeric_string_negative', 'non_numeric_string',
+  'object', 'function', 'symbol', 'malformed_type'
+]);
 const CURRENT_VIEWER_DESCRIPTOR_SOURCE = 'same-response pvp_battle_state.php me.skills; viewer-private current actor only';
 
-function currentViewerDescriptorFieldObservation(metadataDescriptors, sourceFieldSet, normalizedField, aliases, valueKind) {
+function currentViewerDescriptorFieldObservation(metadataDescriptors, sourceFieldSet,
+  readinessSourceStateDescriptors, normalizedField, aliases, valueKind) {
+  const observedSourceState = currentViewerDescriptorOwnDataValue(
+    readinessSourceStateDescriptors, normalizedField
+  );
+  const sourceState = liveProviderSetHas(
+    CURRENT_VIEWER_DESCRIPTOR_READINESS_SOURCE_STATES, observedSourceState
+  ) ? observedSourceState : 'not_reported';
+  const observation = (status, value = null) => ({ status, value, sourceState });
   let aliasCount = 0;
   for (let index = 0; index < aliases.length; index += 1) {
     if (LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, sourceFieldSet, [aliases[index]])) {
       aliasCount += 1;
     }
   }
-  if (aliasCount === 0) return { status: 'absent', value: null };
-  if (aliasCount > 1) return { status: 'multiple_aliases', value: null };
+  if (sourceState === 'multiple_aliases' || aliasCount > 1) {
+    return observation('multiple_aliases');
+  }
+  if (aliasCount === 0) {
+    return observation(sourceState === 'inherited' ? 'inherited'
+      : sourceState === 'absent' ? 'absent' : 'invalid_source_state');
+  }
+  if (sourceState === 'absent' || sourceState === 'inherited' || sourceState === 'not_reported') {
+    return observation('invalid_source_state');
+  }
 
   // The descriptor is read from the detached own-descriptor table. Accessor
   // backed, inherited and non-enumerable normalized values are never invoked.
   const descriptor = metadataDescriptors && metadataDescriptors[normalizedField];
-  if (!descriptor) return { status: 'present_without_value', value: null };
+  if (!descriptor) return observation('present_without_value');
   if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
       || descriptor.enumerable !== true) {
-    return { status: 'invalid_value', value: null };
+    return observation('invalid_value');
   }
   const value = descriptor.value;
-  if (value === null || value === undefined) return { status: 'present_without_value', value: null };
+  if (value === null || value === undefined) return observation('present_without_value');
   if (valueKind === 'boolean') {
     return typeof value === 'boolean'
-      ? { status: 'observed', value }
-      : { status: 'invalid_value', value: null };
+      ? observation('observed', value)
+      : observation('invalid_value');
   }
   return LIVE_PROVIDER_NUMBER_IS_FINITE(value) && typeof value === 'number' && value >= 0 && value <= 100000
-    ? { status: 'observed', value }
-    : { status: 'invalid_value', value: null };
+    ? observation('observed', value)
+    : observation('invalid_value');
 }
 
 function currentViewerDescriptorSourceFieldSet(value) {
@@ -2140,6 +2163,14 @@ function currentViewerDescriptorObservationForAction(action, hypothesisSet, acto
   const metadataDescriptors = currentViewerDescriptorOwnDataRecord(metadata);
   if (currentViewerDescriptorOwnDataValue(metadataDescriptors, 'schema')
       !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) return null;
+  const readinessSourceStateDescriptors = currentViewerDescriptorOwnDataRecord(
+    currentViewerDescriptorOwnDataValue(metadataDescriptors, 'readinessSourceStates')
+  );
+  if (!readinessSourceStateDescriptors) return null;
+  for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
+    const sourceState = currentViewerDescriptorOwnDataValue(readinessSourceStateDescriptors, field);
+    if (!liveProviderSetHas(CURRENT_VIEWER_DESCRIPTOR_READINESS_SOURCE_STATES, sourceState)) return null;
+  }
 
   // The Native catalog preserves a reduced copy of the R420 identity in
   // candidate legality evidence. Reconcile both copies and the exact response
@@ -2197,15 +2228,16 @@ function currentViewerDescriptorObservationForAction(action, hypothesisSet, acto
     source: 'same_response_current_viewer_me_skills',
     authority: 'observational_only_not_legality',
     cooldownRemaining: currentViewerDescriptorFieldObservation(
-      metadataDescriptors, sourceFieldsPresent, 'cooldownRemaining',
-      ['cooldown_remaining', 'cooldownRemaining'], 'number'
+      metadataDescriptors, sourceFieldsPresent, readinessSourceStateDescriptors,
+      'cooldownRemaining', ['cooldown_remaining', 'cooldownRemaining'], 'number'
     ),
     chargesRemaining: currentViewerDescriptorFieldObservation(
-      metadataDescriptors, sourceFieldsPresent, 'chargesRemaining',
-      ['charges_remaining', 'chargesRemaining'], 'number'
+      metadataDescriptors, sourceFieldsPresent, readinessSourceStateDescriptors,
+      'chargesRemaining', ['charges_remaining', 'chargesRemaining'], 'number'
     ),
     available: currentViewerDescriptorFieldObservation(
-      metadataDescriptors, sourceFieldsPresent, 'available', ['available'], 'boolean'
+      metadataDescriptors, sourceFieldsPresent, readinessSourceStateDescriptors,
+      'available', ['available'], 'boolean'
     )
   };
 }

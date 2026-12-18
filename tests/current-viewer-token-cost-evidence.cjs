@@ -8,6 +8,59 @@ const path = require('node:path');
 
 global.__require = id => require(path.join(__dirname, '..', id));
 
+const descriptorGraphIdentities = new WeakMap();
+let descriptorGraphNextIdentity = 1;
+
+function snapshotOwnDescriptorGraph(root) {
+  const visited = new WeakSet();
+
+  function identityOf(value) {
+    if (!descriptorGraphIdentities.has(value)) {
+      descriptorGraphIdentities.set(value, descriptorGraphNextIdentity++);
+    }
+    return descriptorGraphIdentities.get(value);
+  }
+
+  function visit(value) {
+    if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+      return { kind: typeof value, value };
+    }
+    const identity = identityOf(value);
+    if (typeof value === 'function') return { kind: 'function', identity };
+    if (visited.has(value)) return { kind: 'reference', identity };
+    visited.add(value);
+
+    const prototype = Object.getPrototypeOf(value);
+    const keys = Reflect.ownKeys(value);
+    const descriptors = keys.map(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      const row = {
+        key,
+        enumerable: descriptor.enumerable,
+        configurable: descriptor.configurable
+      };
+      if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        row.kind = 'data';
+        row.writable = descriptor.writable;
+        row.value = visit(descriptor.value);
+      } else {
+        row.kind = 'accessor';
+        row.getIdentity = descriptor.get ? identityOf(descriptor.get) : null;
+        row.setIdentity = descriptor.set ? identityOf(descriptor.set) : null;
+      }
+      return row;
+    });
+    return {
+      kind: Array.isArray(value) ? 'array' : 'object',
+      identity,
+      prototypeIdentity: prototype === null ? null : identityOf(prototype),
+      descriptors
+    };
+  }
+
+  return visit(root);
+}
+
 // The counterfactual runner is a Node-only module with one captured native
 // dependency (crypto). Install that bridge only for module initialization and
 // restore the caller's exact global descriptor immediately afterward.
@@ -275,10 +328,106 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     });
   }
 
+
+  function resolveCleanBreachEnvelope() {
+    const actor = {
+      id: 'token-lifecycle-breach-actor',
+      side: 'ally',
+      class: 'Cleric',
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      tokens: 40,
+      tokensMax: 40,
+      sourceFieldStates: {
+        tokens: 'number_positive',
+        tokens_max: 'number_positive',
+        partyArmorPenTurns: 'number_zero',
+        partyArmorPenBuff: 'number_zero',
+        partyArmorPenApplierId: 'null',
+        partyArmorPenSkipNextOwnerEnd: 'boolean_false'
+      },
+      resource: 0,
+      resourceMax: 100,
+      advancedResourceName: 'Grace',
+      partyArmorPenTurns: 0,
+      partyArmorPenBuff: 0,
+      partyArmorPenApplierId: null,
+      partyArmorPenSkipNextOwnerEnd: false
+    };
+    const allies = [actor];
+    for (let index = 1; index < 5; index += 1) {
+      allies.push({
+        id: 'token-lifecycle-breach-ally-' + index,
+        side: 'ally',
+        alive: true,
+        hp: 100,
+        maxHP: 100,
+        partyArmorPenTurns: 0,
+        partyArmorPenBuff: 0,
+        partyArmorPenApplierId: null,
+        partyArmorPenSkipNextOwnerEnd: false
+      });
+    }
+    const enemies = [];
+    for (let index = 0; index < 5; index += 1) {
+      enemies.push({
+        id: 'token-lifecycle-breach-enemy-' + index,
+        side: 'enemy',
+        alive: true,
+        hp: 100,
+        maxHP: 100
+      });
+    }
+    const rawDescriptor = { id: 'token-lifecycle-clean-breach', name: 'Sanctified Breach' };
+    const decisionBinding = makeDecisionBinding('veyra-r244-current-viewer-me-skills-v1');
+    const callbackBinding = {
+      ...decisionBinding,
+      callbackKind: 'actionEnvelopeProvider',
+      callbackInvocation: 1,
+      requestSha256: 'd'.repeat(64)
+    };
+    return envelopeProvider({
+      actor,
+      roster: allies.concat(enemies),
+      skill: getSkill('Sanctified Breach'),
+      targetSpec: { targetId: null, targetIds: [], targetCount: 5, targetMetadata: {} },
+      currentViewerSkillDescriptor: {
+        descriptor: { descriptorMetadata: R420.normalizeDescriptorMetadata(rawDescriptor, 0) }
+      },
+      context: {
+        mode: 'team',
+        runtimeDecisionBinding: decisionBinding,
+        runtimeProviderCallbackBinding: callbackBinding
+      }
+    });
+  }
+
   const cleanRevive = resolveEnvelope('Revive', 'Cleric');
   assert.equal(cleanRevive.tokenTransition.gain, 0,
     'a live same-response descriptor with no lifecycle field preserves the canonical no-gain rule');
+  assert.deepEqual(cleanRevive.tokenTransition, {
+    cost: 10,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'the real current-viewer envelope path must emit the shared canonical token ledger');
+  assert.equal(Object.isFrozen(cleanRevive.tokenTransition), true,
+    'the Revive envelope returns the shared contract immutable normalized ledger');
 
+  const cleanBreach = resolveCleanBreachEnvelope();
+  assert.deepEqual(cleanBreach.tokenTransition, {
+    cost: 3,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'the exact 5v5 Sanctified Breach envelope uses the shared canonical token ledger');
+  assert.equal(Object.isFrozen(cleanBreach.tokenTransition), true,
+    'the Sanctified Breach envelope returns the shared contract immutable normalized ledger');
   const offlineReviveWithoutDescriptor = resolveEnvelope('Revive', 'Cleric', null, null, {
     providerId: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
     includeDescriptor: false
@@ -1707,8 +1856,6 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(actor.tokens, 40);
   assert.equal(recipient.alive, false);
   assert.equal(recipient.hp, 0);
-  assert.equal(recipient.frostfireEffectsFieldState, 'absent');
-  assert.equal(Object.hasOwn(recipient.sourceFieldStates, 'frostfireEffects'), false);
 
   const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
     matchId: normalized.match.matchId,
@@ -1756,100 +1903,299 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.actorId, bridge.actorId);
   assert.equal(candidate.targetId, recipient.id);
   assert.equal(candidate.skill.name, 'Revive');
-  assert.equal(candidate.tokenTransition.cost, 10);
-  assert.equal(candidate.tokenTransition.gain, 0);
+  assert.deepEqual(candidate.tokenTransition, {
+    cost: 10,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'the issued Native candidate must retain the shared contract ledger unchanged');
   assert.equal(candidate.legalityEvidence.tokenCost.source, 'data/skill_book.json');
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
 
   function assertR244FrostfireVariant(variant, configureRow, expectedState) {
-    const variantPayload = structuredClone(payload);
-    const variantRecipientRow = variantPayload.teams.ally.players_by_num['2'];
-    configureRow(variantRecipientRow);
-    const variantNormalized = gameClientState.normalizeGameClientBattleState(variantPayload, {
-      pageUserId: 'u-1',
-      myBattleSide: 'ally'
-    });
-    const variantBridge = gameClientState.buildGameClientNativeEngineInput({
-      payload: variantPayload,
-      pageUserId: 'u-1',
-      myBattleSide: 'ally'
-    });
-    const variantRecipient = variantBridge.roster.find(unit => unit.id === 'game-client:ally:2');
-    assert.equal(variantRecipient.frostfireEffectsFieldState, expectedState);
-    assert.equal(Object.hasOwn(variantRecipient, 'frostfireEffects'), false);
-    assert.equal(Object.hasOwn(variantRecipient.sourceFieldStates, 'frostfireEffects'), false,
-      'Frostfire stays outside the strict Stun/Burn sourceFieldStates map');
-
-    const variantDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
-      matchId: variantNormalized.match.matchId,
-      lastLogId: variantNormalized.stream.lastLogId,
-      turnNo: variantNormalized.match.turnNo,
-      actorBattleKey: variantNormalized.turn.key,
-      viewerUserId: variantNormalized.me.userId,
-      viewerSide: variantNormalized.turn.side,
-      pageUserId: 'u-1',
-      pageUserIdType: variantNormalized.decision.pageUserIdType,
-      skills: variantPayload.me.skills.map((skill, index) => ({
-        id: skill.id,
-        name: skill.name,
-        targetType: skill.target,
-        tokenCost: null,
-        resourceCost: null,
-        requiresFullResource: false,
-        descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
-      }))
-    });
-    const variantProvider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
-    const variantContext = {
-      ...context,
-      rootConstruction: {
+      const variantPayload = structuredClone(payload);
+      const variantRecipientRow = variantPayload.teams.ally.players_by_num['2'];
+      configureRow(variantRecipientRow);
+      const variantNormalized = gameClientState.normalizeGameClientBattleState(variantPayload, {
+        pageUserId: 'u-1',
+        myBattleSide: 'ally'
+      });
+      const variantBridge = gameClientState.buildGameClientNativeEngineInput({
+        payload: variantPayload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally'
+      });
+      const variantRecipient = variantBridge.roster.find(unit => unit.id === 'game-client:ally:2');
+      assert.equal(variantRecipient.frostfireEffectsFieldState, expectedState);
+      assert.equal(Object.hasOwn(variantRecipient, 'frostfireEffects'), false);
+      assert.equal(Object.hasOwn(variantRecipient.sourceFieldStates, 'frostfireEffects'), false,
+        'Frostfire stays outside the strict Stun/Burn sourceFieldStates map');
+  
+      const variantDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
         matchId: variantNormalized.match.matchId,
         lastLogId: variantNormalized.stream.lastLogId,
         turnNo: variantNormalized.match.turnNo,
         actorBattleKey: variantNormalized.turn.key,
         viewerUserId: variantNormalized.me.userId,
-        viewerSide: variantNormalized.turn.side
-      },
-      currentViewerSkillDescriptorBinding: variantDescriptorBinding,
-      gameClientState: variantPayload,
-      gameClientNormalizedState: variantNormalized,
-      gameClientNativeIdToBattleKey: variantBridge.nativeIdToBattleKey,
-      gameClientActorBattleKey: variantBridge.actorBattleKey,
-      gameClientActorId: variantBridge.actorId
-    };
-    const variantLegal = variantProvider(variantBridge.roster, variantBridge.actorId, variantContext);
-    assert.equal(variantLegal.length, 1,
-      'the same source-backed Revive candidate remains admissible for each Frostfire state');
-    const variantResult = NativeTransition.createNativeActionTransition()(
-      variantBridge.roster, variantLegal[0], {
-        rng: new RandomStream(1801),
-        eventKey: 'r244-revive-frostfire-' + variant
-      }
-    );
-    assert.equal(variantResult.events[0].skill, 'Revive',
-      'maintained NativeTransition consumes the R244 roster without widening sourceFieldStates');
+        viewerSide: variantNormalized.turn.side,
+        pageUserId: 'u-1',
+        pageUserIdType: variantNormalized.decision.pageUserIdType,
+        skills: variantPayload.me.skills.map((skill, index) => ({
+          id: skill.id,
+          name: skill.name,
+          targetType: skill.target,
+          tokenCost: null,
+          resourceCost: null,
+          requiresFullResource: false,
+          descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
+        }))
+      });
+      const variantProvider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+      const variantContext = {
+        ...context,
+        rootConstruction: {
+          matchId: variantNormalized.match.matchId,
+          lastLogId: variantNormalized.stream.lastLogId,
+          turnNo: variantNormalized.match.turnNo,
+          actorBattleKey: variantNormalized.turn.key,
+          viewerUserId: variantNormalized.me.userId,
+          viewerSide: variantNormalized.turn.side
+        },
+        currentViewerSkillDescriptorBinding: variantDescriptorBinding,
+        gameClientState: variantPayload,
+        gameClientNormalizedState: variantNormalized,
+        gameClientNativeIdToBattleKey: variantBridge.nativeIdToBattleKey,
+        gameClientActorBattleKey: variantBridge.actorBattleKey,
+        gameClientActorId: variantBridge.actorId
+      };
+      const variantLegal = variantProvider(variantBridge.roster, variantBridge.actorId, variantContext);
+      assert.equal(variantLegal.length, 1,
+        'the same source-backed Revive candidate remains admissible for each Frostfire state');
+      const variantResult = NativeTransition.createNativeActionTransition()(
+        variantBridge.roster, variantLegal[0], {
+          rng: new RandomStream(1801),
+          eventKey: 'r244-revive-frostfire-' + variant
+        }
+      );
+      assert.equal(variantResult.events[0].skill, 'Revive',
+        'maintained NativeTransition consumes the R244 roster without widening sourceFieldStates');
+    }
+  
+    assertR244FrostfireVariant('present', row => {
+      row.frostfireEffects = [{
+        remainingDamage: 20, totalDamage: 20, turns: 2, turnsRemaining: 2
+      }];
+    }, 'nonempty_array');
+  
+    let frostfireGetterCalls = 0;
+    assertR244FrostfireVariant('accessor', row => {
+      Object.defineProperty(row, 'frostfireEffects', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          frostfireGetterCalls += 1;
+          throw new Error('Frostfire source accessor must not be invoked');
+        }
+      });
+    }, 'accessor');
+    assert.equal(frostfireGetterCalls, 0,
+      'accessor knownness stays diagnostic and never executes the caller getter');
+
+
+  // The Engine must revalidate the exact token-readiness receipt that admitted
+  // this same-response candidate. Balance, skill cost, post-cost balance and
+  // the canonical evidence pair are separate invariants; none can be edited
+  // without invalidating the candidate before the resolver or token debit.
+  const readinessTamperCases = [
+    {
+      label: 'stale decision-time token balance',
+      field: 'readiness.currentTokens',
+      mutate(readiness) { readiness.currentTokens -= 1; }
+    },
+    {
+      label: 'stale required skill cost',
+      field: 'readiness.requiredTokens',
+      mutate(readiness) { readiness.requiredTokens += 1; }
+    },
+    {
+      label: 'stale post-cost token balance',
+      field: 'readiness.remainingAfterCost',
+      mutate(readiness) { readiness.remainingAfterCost += 1; }
+    },
+    {
+      label: 'altered canonical cost evidence tuple',
+      field: 'readiness.evidence',
+      mutate(readiness) { readiness.evidence[1] = 'untrusted/cost-reference.json'; }
+    }
+  ];
+  for (const testCase of readinessTamperCases) {
+    const beforeRejectedReadiness = snapshotOwnDescriptorGraph(bridge.roster);
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate.legalityEvidence.tokenCost.readiness);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      alteredCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-' + testCase.field }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === testCase.field,
+    'Native execution must reject ' + testCase.label);
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedReadiness,
+      testCase.label + ': rejected decision-time readiness must leave the caller-owned roster unchanged');
   }
 
-  assertR244FrostfireVariant('present', row => {
-    row.frostfireEffects = [{
-      remainingDamage: 20, totalDamage: 20, turns: 2, turnsRemaining: 2
-    }];
-  }, 'nonempty_array');
+  const missingDecisionBindingFieldCases = [
+    {
+      field: 'runtimeDecisionBinding.decisionKey',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.decisionKey; }
+    },
+    {
+      field: 'runtimeDecisionBinding.decisionStateSha256',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.decisionStateSha256; }
+    },
+    {
+      field: 'runtimeDecisionBinding.invocation',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.invocation; }
+    },
+    {
+      field: 'runtimeDecisionBinding.providerId',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.providerId; }
+    },
+    {
+      field: 'runtimeDecisionBinding.providerConfigSha256',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.providerConfigSha256; }
+    }
+  ];
+  for (const testCase of missingDecisionBindingFieldCases) {
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate.legalityEvidence.runtimeDecisionBinding);
+    const beforeRejectedBinding = snapshotOwnDescriptorGraph(bridge.roster);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      alteredCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-missing-' + testCase.field }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === testCase.field
+      && error.reason === testCase.reason,
+    'Native execution must reject a missing Engine decision binding field: ' + testCase.field);
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedBinding,
+      'missing decision binding fields must be rejected before Native mutation: ' + testCase.field);
+  }
 
-  let frostfireGetterCalls = 0;
-  assertR244FrostfireVariant('accessor', row => {
-    Object.defineProperty(row, 'frostfireEffects', {
-      enumerable: true,
-      configurable: true,
-      get() {
-        frostfireGetterCalls += 1;
-        throw new Error('Frostfire source accessor must not be invoked');
+  const decisionBindingTamperCases = [
+    {
+      field: 'runtimeDecisionBinding.decisionKey',
+      reason: 'missing_or_invalid',
+      mutate(binding) { binding.decisionKey = '   '; }
+    },
+    {
+      field: 'runtimeDecisionBinding.providerId',
+      reason: 'missing_or_invalid',
+      mutate(binding) { binding.providerId = '   '; }
+    },
+    {
+      field: 'runtimeDecisionBinding.decisionStateSha256',
+      reason: 'not_sha256_hex',
+      mutate(binding) { binding.decisionStateSha256 = 'not-a-digest'; }
+    },
+    {
+      field: 'runtimeDecisionBinding.invocation',
+      reason: 'not_positive_safe_integer',
+      mutate(binding) { binding.invocation = 0; }
+    },
+    {
+      field: 'runtimeDecisionBinding.decisionKey',
+      reason: 'actor_identity_mismatch',
+      mutate(binding) { binding.invocation += 1; }
+    },
+    {
+      field: 'runtimeDecisionBinding.providerConfigSha256',
+      reason: 'not_sha256_hex',
+      mutate(binding) { binding.providerConfigSha256 = 'not-a-digest'; }
+    }
+  ];
+  for (const testCase of decisionBindingTamperCases) {
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate.legalityEvidence.runtimeDecisionBinding);
+    const beforeRejectedBinding = snapshotOwnDescriptorGraph(bridge.roster);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      alteredCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-' + testCase.field }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === testCase.field
+      && error.reason === testCase.reason,
+    'Native execution must reject a stripped or malformed Engine decision binding field: ' + testCase.field);
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedBinding,
+      'rejected decision binding must leave the caller-owned roster unchanged: ' + testCase.field);
+  }
+
+  for (const partialBindingCase of ['missingDecisionBinding', 'missingCurrentViewerIdentity']) {
+    const partialCandidate = structuredClone(candidate);
+    if (partialBindingCase === 'missingDecisionBinding') {
+      delete partialCandidate.legalityEvidence.runtimeDecisionBinding;
+    } else {
+      delete partialCandidate.legalityEvidence.currentViewerSkillDescriptor.identity;
+    }
+    const partialBefore = snapshotOwnDescriptorGraph(bridge.roster);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      partialCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-partial-binding-' + partialBindingCase }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === 'decisionSourceBinding'
+      && error.reason === 'partial_current_viewer_binding',
+    'Native execution must reject a partial R244 decision/descriptor identity pair: ' + partialBindingCase);
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), partialBefore,
+      'a partial R244 binding must be rejected before token or recipient state mutates');
+  }
+
+  assert.ok(candidate.currentViewerSkillDescriptor?.identity,
+    'the maintained R244 candidate retains its top-level descriptor identity alongside the legality-evidence summary');
+  const topLevelDecisionSourceCases = [
+    {
+      label: 'entire legality evidence removed',
+      reason: 'partial_current_viewer_binding',
+      mutate(action) { delete action.legalityEvidence; }
+    },
+    {
+      label: 'nested binding and identity removed',
+      reason: 'partial_current_viewer_binding',
+      mutate(action) {
+        delete action.legalityEvidence.runtimeDecisionBinding;
+        delete action.legalityEvidence.currentViewerSkillDescriptor.identity;
       }
-    });
-  }, 'accessor');
-  assert.equal(frostfireGetterCalls, 0,
-    'accessor knownness stays diagnostic and never executes the caller getter');
+    },
+    {
+      label: 'top-level identity disagrees with nested decision',
+      reason: 'current_viewer_identity_mismatch',
+      mutate(action) {
+        action.currentViewerSkillDescriptor.identity.matchId = 'another-match';
+      }
+    }
+  ];
+  for (const testCase of topLevelDecisionSourceCases) {
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate);
+    const beforeRejectedTopLevelBinding = snapshotOwnDescriptorGraph(bridge.roster);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      alteredCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-top-level-' + testCase.label }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === 'decisionSourceBinding'
+      && error.reason === testCase.reason,
+    'Native execution must not downgrade or split top-level current-viewer provenance: ' + testCase.label);
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedTopLevelBinding,
+      'top-level decision-source tampering must reject before the caller-owned roster mutates: ' + testCase.label);
+  }
 
   const result = NativeTransition.createNativeActionTransition()(
     bridge.roster,
@@ -1871,6 +2217,26 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(event.targetId, candidate.targetId,
     'the emitted settlement event retains the selected recipient identity');
   assert.equal(event.skill, candidate.skill.name);
+  assert.equal(event.tokenSettlement.schema, 'veyra.native_token_settlement.v2');
+  const decisionSourceBinding = event.tokenSettlement.provenance.decisionSourceBinding;
+  const currentViewerIdentity = candidate.legalityEvidence.currentViewerSkillDescriptor.identity;
+  assert.equal(decisionSourceBinding.schema, 'veyra.native_token_settlement_source_binding.v1');
+  assert.deepEqual(decisionSourceBinding.runtimeDecisionBinding,
+    candidate.legalityEvidence.runtimeDecisionBinding,
+    'the settlement event must retain the Engine-issued decision binding');
+  assert.deepEqual(decisionSourceBinding.currentViewerDecisionIdentity, {
+    matchId: currentViewerIdentity.matchId,
+    lastLogId: currentViewerIdentity.lastLogId,
+    turnNo: currentViewerIdentity.turnNo,
+    actorBattleKey: currentViewerIdentity.actorBattleKey,
+    viewerSide: currentViewerIdentity.viewerSide
+  }, 'the settlement event must retain the same match/cursor/turn/actor source identity without copying account IDs');
+  assert.deepEqual(decisionSourceBinding.tokenReadiness,
+    candidate.legalityEvidence.tokenCost.readiness,
+    'the settlement event must retain the exact affordability preflight that admitted this candidate');
+  assert.equal(decisionSourceBinding.tokenReadiness.currentTokens, event.tokenSettlement.before);
+  assert.equal(decisionSourceBinding.tokenReadiness.requiredTokens, event.tokenSettlement.cost);
+  assert.equal(decisionSourceBinding.tokenReadiness.remainingAfterCost, event.tokenSettlement.afterCost);
   assert.deepEqual({
     before: event.tokenSettlement.before,
     cost: event.tokenSettlement.cost,
@@ -2018,7 +2384,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     'the legacy summary alias retains its declared-gain semantics');
   assert.equal(tracedEvent.tokenTransition.eligibleGain, event.tokenSettlement.requestedGain,
     'the counterfactual summary exposes the post-gate eligible gain separately');
-  assert.equal(tracedEvent.tokenTransition.settlementSchema, 'veyra.native_token_settlement.v1');
+  assert.equal(tracedEvent.tokenTransition.settlementSchema, 'veyra.native_token_settlement.v2');
   assert.deepEqual(tracedEvent.tokenTransition.provenance, event.tokenSettlement.provenance,
     'settlement provenance survives the strategic counterfactual trace boundary');
   assert.equal(counterfactualResult.afterState.find(unit => unit.id === bridge.actorId).tokens, 30);

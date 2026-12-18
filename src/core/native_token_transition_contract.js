@@ -1,0 +1,530 @@
+'use strict';
+
+// Shared supported-subset token transition contract. Both the current-viewer
+// envelope producer and NativeTransition consume this validator after their
+// own-data boundaries have detached caller-controlled values. It defines the
+// ledger shape and affordability arithmetic only; it does not assert that
+// source-observed cost timing, gains, refunds or free-token procs are proven.
+const SCHEMA = 'veyra.native_token_transition_contract.v1';
+const FIELDS = Object.freeze([
+  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
+]);
+const NUMERIC_FIELDS = Object.freeze(['cost', 'gain', 'max']);
+
+const ARRAY_IS_ARRAY = Array.isArray;
+const GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const DEFINE_PROPERTY = Object.defineProperty;
+const FREEZE = Object.freeze;
+const NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const REFLECT_APPLY = Reflect.apply;
+const REFLECT_OWN_KEYS = Reflect.ownKeys;
+const ARRAY_JOIN = Array.prototype.join;
+const TYPE_ERROR = TypeError;
+const ERROR = Error;
+const RANGE_ERROR = RangeError;
+const STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
+const STRING_SLICE = String.prototype.slice;
+const STRING_ENDS_WITH = String.prototype.endsWith;
+const STRING_TRIM = String.prototype.trim;
+
+function hasOwn(value, key) {
+  return REFLECT_APPLY(HAS_OWN_PROPERTY, value, [key]);
+}
+
+function defineErrorDetail(error, key, value) {
+  DEFINE_PROPERTY(error, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+}
+
+function fail(ErrorType, code, message, details = null) {
+  const error = new ErrorType(message);
+  if (code) defineErrorDetail(error, 'code', code);
+  if (details) {
+    const keys = REFLECT_OWN_KEYS(details);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      defineErrorDetail(error, key, details[key]);
+    }
+  }
+  throw error;
+}
+
+function tokenLedgerStateFailure(code, field, reason, message) {
+  fail(TYPE_ERROR, code, message || ('actor token ledger field ' + field + ' is invalid (' + reason + ')'), {
+    field,
+    reason
+  });
+}
+
+/**
+ * Validate one detached token transition against the maintained cost source
+ * and the actor's current numeric ledger. The transition must already be a
+ * private own-data snapshot (the consumers establish that boundary first).
+ *
+ * A structurally valid but unaffordable transition is returned with
+ * affordable:false; the caller decides whether that means candidate exclusion
+ * or a rejected Engine execution.
+ */
+function prepareNativeTokenTransition({
+  transition,
+  skillName,
+  canonicalCost,
+  suppliedSkillCost,
+  suppliedSkillCostDeclared = suppliedSkillCost !== undefined,
+  allowCustomResolver = false,
+  actorId = '<unknown>',
+  actorTokens,
+  actorTokensMaxPresent = false,
+  actorTokensMaxValue = undefined,
+  tokenLedgerStateErrorCode = null,
+  tokenTransitionErrorLabel = null
+} = {}) {
+  if (!transition || typeof transition !== 'object' || ARRAY_IS_ARRAY(transition)) {
+    fail(ERROR, 'STRATEGY_TOKEN_TRANSITION_MISSING',
+      'action ' + skillName + ' requires an explicit tokenTransition ledger');
+  }
+
+  const normalized = {};
+  const missing = [];
+  for (let fieldIndex = 0; fieldIndex < FIELDS.length; fieldIndex += 1) {
+    const field = FIELDS[fieldIndex];
+    let descriptor;
+    try {
+      descriptor = GET_OWN_PROPERTY_DESCRIPTOR(transition, field);
+    } catch (_reflectionError) {
+      fail(TYPE_ERROR, null, 'tokenTransition.' + field + ' descriptor could not be inspected');
+    }
+    if (!descriptor) {
+      missing[missing.length] = field;
+      continue;
+    }
+    if (!descriptor.enumerable || !hasOwn(descriptor, 'value')) {
+      fail(TYPE_ERROR, null,
+        'tokenTransition.' + field + ' must be an own enumerable data property');
+    }
+    DEFINE_PROPERTY(normalized, field, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  if (missing.length) {
+    fail(TYPE_ERROR, null,
+      'tokenTransition for ' + skillName + ' missing ' + REFLECT_APPLY(ARRAY_JOIN, missing, [', ']));
+  }
+
+  const transitionErrorLabel = typeof tokenTransitionErrorLabel === 'string'
+    && tokenTransitionErrorLabel ? tokenTransitionErrorLabel : 'tokenTransition';
+
+  for (let fieldIndex = 0; fieldIndex < NUMERIC_FIELDS.length; fieldIndex += 1) {
+    const field = NUMERIC_FIELDS[fieldIndex];
+    const value = normalized[field];
+    if (!NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
+      fail(TYPE_ERROR, null,
+        transitionErrorLabel + '.' + field + ' must be a nonnegative safe integer');
+    }
+  }
+
+  // The canonical book owns maintained-skill prices. A registered custom
+  // resolver owns only its mechanics and must provide an explicit safe-integer
+  // price that matches this same ledger.
+  if (NUMBER_IS_SAFE_INTEGER(canonicalCost) && canonicalCost >= 0) {
+    if (suppliedSkillCost !== undefined
+        && (!NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
+          || suppliedSkillCost !== canonicalCost)) {
+      fail(ERROR, 'STRATEGY_SKILL_COST_RULE_MISMATCH',
+        'action ' + skillName + ' skill cost conflicts with the canonical skill book',
+        { expectedCost: canonicalCost, actualCost: suppliedSkillCost });
+    }
+    if (normalized.cost !== canonicalCost) {
+      fail(ERROR, 'STRATEGY_SKILL_COST_MISMATCH',
+        'action ' + skillName + ' tokenTransition cost conflicts with the canonical skill book',
+        { expectedCost: canonicalCost, actualCost: normalized.cost });
+    }
+  } else if (allowCustomResolver === true) {
+    if (suppliedSkillCostDeclared !== true
+        || !NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
+        || suppliedSkillCost < 0) {
+      fail(ERROR, 'STRATEGY_CUSTOM_SKILL_COST_INVALID',
+        'custom action ' + skillName + ' requires an own nonnegative safe-integer skill.cost',
+        {
+          expectedCostShape: 'own_nonnegative_safe_integer',
+          actualCost: suppliedSkillCost,
+          suppliedSkillCostDeclared: suppliedSkillCostDeclared === true
+        });
+    }
+    if (normalized.cost !== suppliedSkillCost) {
+      fail(ERROR, 'STRATEGY_CUSTOM_SKILL_COST_MISMATCH',
+        'custom action ' + skillName + ' skill cost conflicts with its tokenTransition ledger',
+        { expectedCost: suppliedSkillCost, actualCost: normalized.cost });
+    }
+  } else {
+    fail(ERROR, 'STRATEGY_SKILL_COST_RULE_MISSING',
+      'action ' + skillName + ' has no canonical token cost or registered custom resolver');
+  }
+
+  if (normalized.max <= 0) {
+    fail(RANGE_ERROR, null, 'tokenTransition.max must be greater than zero');
+  }
+  if (normalized.costPhase !== 'before_action' && normalized.costPhase !== 'after_action') {
+    fail(TYPE_ERROR, null, 'tokenTransition.costPhase must be before_action or after_action');
+  }
+  if (normalized.gainPhase !== 'after_action') {
+    fail(TYPE_ERROR, null, 'tokenTransition.gainPhase must be after_action');
+  }
+  if (typeof normalized.gainOnlyIfActorAlive !== 'boolean') {
+    fail(TYPE_ERROR, null, 'tokenTransition.gainOnlyIfActorAlive must be boolean');
+  }
+
+  if (!NUMBER_IS_SAFE_INTEGER(actorTokens) || actorTokens < 0 || actorTokens > normalized.max) {
+    const message = 'actor ' + actorId + ' requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)';
+    if (tokenLedgerStateErrorCode) {
+      tokenLedgerStateFailure(tokenLedgerStateErrorCode, 'tokens', 'not_nonnegative_safe_integer_within_max', message);
+    }
+    fail(TYPE_ERROR, null, message);
+  }
+
+  if (typeof actorTokensMaxPresent !== 'boolean') {
+    fail(TYPE_ERROR, null, 'actorTokensMaxPresent must be boolean');
+  }
+  if (actorTokensMaxPresent && actorTokensMaxValue === undefined) {
+    tokenLedgerStateFailure(
+      tokenLedgerStateErrorCode || 'STRATEGY_TOKEN_LEDGER_STATE_INVALID',
+      'tokensMax',
+      'undefined_own_data',
+      'actor ' + actorId + ' token maximum is present as undefined rather than a valid value or nullable sentinel'
+    );
+  }
+  if (actorTokensMaxPresent && actorTokensMaxValue !== null) {
+    if (!NUMBER_IS_SAFE_INTEGER(actorTokensMaxValue) || actorTokensMaxValue < 0) {
+      tokenLedgerStateFailure(
+        tokenLedgerStateErrorCode || 'STRATEGY_TOKEN_LEDGER_STATE_INVALID',
+        'tokensMax',
+        'not_nonnegative_safe_integer'
+      );
+    }
+    if (actorTokensMaxValue !== normalized.max) {
+      fail(ERROR, 'STRATEGY_TOKEN_MAX_MISMATCH',
+        'actor ' + actorId + ' token maximum conflicts with the action ledger',
+        { expected: normalized.max, actual: actorTokensMaxValue });
+    }
+  }
+
+  const affordable = normalized.cost <= actorTokens;
+  const tokenTransition = FREEZE(normalized);
+  return FREEZE({
+    schema: SCHEMA,
+    affordable,
+    status: affordable ? 'affordable' : 'unaffordable',
+    before: actorTokens,
+    afterCost: affordable ? actorTokens - normalized.cost : null,
+    costPhase: normalized.costPhase,
+    gainPhase: normalized.gainPhase,
+    cost: normalized.cost,
+    gain: normalized.gain,
+    max: normalized.max,
+    gainOnlyIfActorAlive: normalized.gainOnlyIfActorAlive,
+    tokenTransition
+  });
+}
+
+
+const CURRENT_VIEWER_TOKEN_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
+
+function tokenReadinessFailure(field, reason) {
+  fail(TYPE_ERROR, 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+    'Native token ledger readiness failed its ' + reason + ' contract', { field, reason });
+}
+
+function isNonEmptyString(value) {
+  return typeof value === 'string'
+    && REFLECT_APPLY(STRING_TRIM, value, []).length > 0;
+}
+
+function isSha256Hex(value) {
+  if (typeof value !== 'string' || value.length !== 64) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = REFLECT_APPLY(STRING_CHAR_CODE_AT, value, [index]);
+    if (!((code >= 48 && code <= 57)
+        || (code >= 65 && code <= 70)
+        || (code >= 97 && code <= 102))) return false;
+  }
+  return true;
+}
+
+function ownEnumerableDataValue(record, field, label) {
+  let descriptor;
+  try {
+    descriptor = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+  } catch (_reflectionError) {
+    tokenReadinessFailure(label, 'descriptor_reflection_failed');
+  }
+  if (!descriptor || descriptor.enumerable !== true || !hasOwn(descriptor, 'value')) {
+    tokenReadinessFailure(label, descriptor ? 'not_own_enumerable_data' : 'missing_own_data');
+  }
+  return descriptor.value;
+}
+
+/**
+ * Bind Native and deterministic-policy token settlement to the exact
+ * decision-time readiness receipt issued by the strict R244 current-viewer
+ * provider. Historical/offline evidence remains a separate, weaker source and
+ * is intentionally not upgraded into this live decision proof.
+ */
+function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
+  if (!action || typeof action !== 'object' || ARRAY_IS_ARRAY(action)) return false;
+
+  // The Native catalog carries a full top-level descriptor snapshot as well
+  // as the decision-bound summary inside legalityEvidence. Preserve that
+  // independent current-viewer signal: stripping the entire nested evidence
+  // record must not downgrade an R244 action into an unbound simulator action.
+  let actionViewerDescriptorDescriptor;
+  let actionViewerIdentityDescriptor = null;
+  try {
+    actionViewerDescriptorDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(
+      action, 'currentViewerSkillDescriptor');
+  } catch (_reflectionError) {
+    tokenReadinessFailure('currentViewerSkillDescriptor', 'descriptor_reflection_failed');
+  }
+  if (actionViewerDescriptorDescriptor) {
+    if (actionViewerDescriptorDescriptor.enumerable !== true
+        || !hasOwn(actionViewerDescriptorDescriptor, 'value')) {
+      tokenReadinessFailure('currentViewerSkillDescriptor', 'not_own_enumerable_data');
+    }
+    const actionViewerDescriptor = actionViewerDescriptorDescriptor.value;
+    if (actionViewerDescriptor != null) {
+      if (typeof actionViewerDescriptor !== 'object' || ARRAY_IS_ARRAY(actionViewerDescriptor)) {
+        tokenReadinessFailure('currentViewerSkillDescriptor', 'missing_or_invalid');
+      }
+      try {
+        actionViewerIdentityDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(
+          actionViewerDescriptor, 'identity');
+      } catch (_reflectionError) {
+        tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'descriptor_reflection_failed');
+      }
+      if (actionViewerIdentityDescriptor
+          && (actionViewerIdentityDescriptor.enumerable !== true
+            || !hasOwn(actionViewerIdentityDescriptor, 'value'))) {
+        tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'not_own_enumerable_data');
+      }
+    }
+  }
+  const hasTopLevelCurrentViewerIdentity = actionViewerIdentityDescriptor != null;
+
+  let legalityEvidenceDescriptor;
+  try {
+    legalityEvidenceDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(action, 'legalityEvidence');
+  } catch (_reflectionError) {
+    tokenReadinessFailure('legalityEvidence', 'descriptor_reflection_failed');
+  }
+  if (!legalityEvidenceDescriptor) {
+    if (hasTopLevelCurrentViewerIdentity) {
+      tokenReadinessFailure('decisionSourceBinding', 'partial_current_viewer_binding');
+    }
+    return false;
+  }
+  if (legalityEvidenceDescriptor.enumerable !== true || !hasOwn(legalityEvidenceDescriptor, 'value')) {
+    tokenReadinessFailure('legalityEvidence', 'not_own_enumerable_data');
+  }
+  const legalityEvidence = legalityEvidenceDescriptor.value;
+  if (legalityEvidence == null || typeof legalityEvidence !== 'object'
+      || ARRAY_IS_ARRAY(legalityEvidence)) {
+    if (hasTopLevelCurrentViewerIdentity) {
+      tokenReadinessFailure('decisionSourceBinding', 'partial_current_viewer_binding');
+    }
+    return false;
+  }
+
+  let decisionBindingDescriptor;
+  let currentViewerDescriptorDescriptor;
+  try {
+    decisionBindingDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(legalityEvidence, 'runtimeDecisionBinding');
+    currentViewerDescriptorDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(legalityEvidence, 'currentViewerSkillDescriptor');
+  } catch (_reflectionError) {
+    tokenReadinessFailure('decisionSourceBinding', 'descriptor_reflection_failed');
+  }
+
+  let decisionBinding = null;
+  let providerId = null;
+  if (decisionBindingDescriptor) {
+    if (decisionBindingDescriptor.enumerable !== true || !hasOwn(decisionBindingDescriptor, 'value')) {
+      tokenReadinessFailure('runtimeDecisionBinding', 'not_own_enumerable_data');
+    }
+    decisionBinding = decisionBindingDescriptor.value;
+    if (!decisionBinding || typeof decisionBinding !== 'object' || ARRAY_IS_ARRAY(decisionBinding)) {
+      tokenReadinessFailure('runtimeDecisionBinding', 'missing_or_invalid');
+    }
+    providerId = ownEnumerableDataValue(decisionBinding, 'providerId', 'runtimeDecisionBinding.providerId');
+    if (!isNonEmptyString(providerId)) {
+      tokenReadinessFailure('runtimeDecisionBinding.providerId', 'missing_or_invalid');
+    }
+    if (providerId === CURRENT_VIEWER_TOKEN_PROVIDER_ID) {
+      const decisionKey = ownEnumerableDataValue(
+        decisionBinding, 'decisionKey', 'runtimeDecisionBinding.decisionKey');
+      if (!isNonEmptyString(decisionKey)) {
+        tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'missing_or_invalid');
+      }
+      const decisionStateSha256 = ownEnumerableDataValue(
+        decisionBinding, 'decisionStateSha256', 'runtimeDecisionBinding.decisionStateSha256');
+      if (!isSha256Hex(decisionStateSha256)) {
+        tokenReadinessFailure('runtimeDecisionBinding.decisionStateSha256', 'not_sha256_hex');
+      }
+      const invocation = ownEnumerableDataValue(
+        decisionBinding, 'invocation', 'runtimeDecisionBinding.invocation');
+      if (!NUMBER_IS_SAFE_INTEGER(invocation) || invocation < 1) {
+        tokenReadinessFailure('runtimeDecisionBinding.invocation', 'not_positive_safe_integer');
+      }
+      const actionActorId = ownEnumerableDataValue(action, 'actorId', 'action.actorId');
+      if (!isNonEmptyString(actionActorId)) {
+        tokenReadinessFailure('action.actorId', 'missing_or_invalid');
+      }
+      const expectedDecisionKeySuffix = ':decision:' + invocation + ':' + actionActorId + ':'
+        + REFLECT_APPLY(STRING_SLICE, decisionStateSha256, [0, 24]);
+      if (!REFLECT_APPLY(STRING_ENDS_WITH, decisionKey, [expectedDecisionKeySuffix])) {
+        tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'actor_identity_mismatch');
+      }
+      const providerConfigSha256 = ownEnumerableDataValue(
+        decisionBinding, 'providerConfigSha256', 'runtimeDecisionBinding.providerConfigSha256');
+      if (!isSha256Hex(providerConfigSha256)) {
+        tokenReadinessFailure('runtimeDecisionBinding.providerConfigSha256', 'not_sha256_hex');
+      }
+    }
+  }
+
+  let currentViewerDescriptor = null;
+  let currentViewerIdentityDescriptor = null;
+  if (currentViewerDescriptorDescriptor) {
+    if (currentViewerDescriptorDescriptor.enumerable !== true
+        || !hasOwn(currentViewerDescriptorDescriptor, 'value')) {
+      tokenReadinessFailure('currentViewerSkillDescriptor', 'not_own_enumerable_data');
+    }
+    currentViewerDescriptor = currentViewerDescriptorDescriptor.value;
+    if (!currentViewerDescriptor || typeof currentViewerDescriptor !== 'object'
+        || ARRAY_IS_ARRAY(currentViewerDescriptor)) {
+      tokenReadinessFailure('currentViewerSkillDescriptor', 'missing_or_invalid');
+    }
+    try {
+      currentViewerIdentityDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(currentViewerDescriptor, 'identity');
+    } catch (_reflectionError) {
+      tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'descriptor_reflection_failed');
+    }
+  }
+
+  const hasCurrentViewerIdentity = currentViewerIdentityDescriptor != null;
+  const isCurrentViewerDecision = providerId === CURRENT_VIEWER_TOKEN_PROVIDER_ID
+    || hasCurrentViewerIdentity
+    || hasTopLevelCurrentViewerIdentity;
+  // A separate offline provider binding is not a current-viewer decision.
+  // A current-viewer binding and its actor/match identity are inseparable.
+  if (!isCurrentViewerDecision) return false;
+  if (!decisionBindingDescriptor || !currentViewerDescriptorDescriptor || !hasCurrentViewerIdentity) {
+    tokenReadinessFailure('decisionSourceBinding', 'partial_current_viewer_binding');
+  }
+  if (providerId !== CURRENT_VIEWER_TOKEN_PROVIDER_ID) {
+    tokenReadinessFailure('runtimeDecisionBinding.providerId', 'current_viewer_provider_identity_mismatch');
+  }
+  if (!currentViewerIdentityDescriptor.enumerable || !hasOwn(currentViewerIdentityDescriptor, 'value')) {
+    tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'not_own_enumerable_data');
+  }
+  const descriptorSource = ownEnumerableDataValue(
+    currentViewerDescriptor, 'source', 'currentViewerSkillDescriptor.source');
+  const currentViewerIdentity = currentViewerIdentityDescriptor.value;
+  if (typeof descriptorSource !== 'string' || !descriptorSource.trim()
+      || !currentViewerIdentity || typeof currentViewerIdentity !== 'object'
+      || ARRAY_IS_ARRAY(currentViewerIdentity)) {
+    tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'missing_or_invalid');
+  }
+  const matchId = ownEnumerableDataValue(currentViewerIdentity, 'matchId', 'currentViewerSkillDescriptor.identity.matchId');
+  const lastLogId = ownEnumerableDataValue(currentViewerIdentity, 'lastLogId', 'currentViewerSkillDescriptor.identity.lastLogId');
+  const turnNo = ownEnumerableDataValue(currentViewerIdentity, 'turnNo', 'currentViewerSkillDescriptor.identity.turnNo');
+  const actorBattleKey = ownEnumerableDataValue(currentViewerIdentity, 'actorBattleKey', 'currentViewerSkillDescriptor.identity.actorBattleKey');
+  const viewerSide = ownEnumerableDataValue(currentViewerIdentity, 'viewerSide', 'currentViewerSkillDescriptor.identity.viewerSide');
+  if (hasTopLevelCurrentViewerIdentity) {
+    const topLevelIdentity = actionViewerIdentityDescriptor.value;
+    if (!topLevelIdentity || typeof topLevelIdentity !== 'object' || ARRAY_IS_ARRAY(topLevelIdentity)) {
+      tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'missing_or_invalid');
+    }
+    const identityFields = ['matchId', 'lastLogId', 'turnNo', 'actorBattleKey', 'viewerSide'];
+    const nestedIdentityValues = [matchId, lastLogId, turnNo, actorBattleKey, viewerSide];
+    for (let identityIndex = 0; identityIndex < identityFields.length; identityIndex += 1) {
+      const field = identityFields[identityIndex];
+      const topLevelValue = ownEnumerableDataValue(
+        topLevelIdentity, field, 'action.currentViewerSkillDescriptor.identity.' + field);
+      if (topLevelValue !== nestedIdentityValues[identityIndex]) {
+        tokenReadinessFailure('decisionSourceBinding', 'current_viewer_identity_mismatch');
+      }
+    }
+  }
+  if (!((typeof matchId === 'string' && matchId.trim())
+      || NUMBER_IS_SAFE_INTEGER(matchId))
+      || !NUMBER_IS_SAFE_INTEGER(lastLogId) || lastLogId < 0
+      || !NUMBER_IS_SAFE_INTEGER(turnNo) || turnNo < 0
+      || typeof actorBattleKey !== 'string' || !actorBattleKey.trim()
+      || (viewerSide !== 'ally' && viewerSide !== 'enemy')) {
+    tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'invalid_same_response_identity');
+  }
+
+  const tokenCostEvidence = ownEnumerableDataValue(legalityEvidence, 'tokenCost', 'tokenCost');
+  if (!tokenCostEvidence || typeof tokenCostEvidence !== 'object' || ARRAY_IS_ARRAY(tokenCostEvidence)) {
+    tokenReadinessFailure('tokenCost', 'canonical_cost_source_invalid');
+  }
+  if (ownEnumerableDataValue(tokenCostEvidence, 'source', 'tokenCost.source') !== 'data/skill_book.json'
+      || ownEnumerableDataValue(tokenCostEvidence, 'authority', 'tokenCost.authority') !== 'canonical_fixed_game_rule') {
+    tokenReadinessFailure('tokenCost', 'canonical_cost_source_invalid');
+  }
+  const readiness = ownEnumerableDataValue(tokenCostEvidence, 'readiness', 'tokenCost.readiness');
+  if (!readiness || typeof readiness !== 'object' || ARRAY_IS_ARRAY(readiness)) {
+    tokenReadinessFailure('readiness', 'missing_or_invalid');
+  }
+  if (ownEnumerableDataValue(readiness, 'status', 'readiness.status') !== 'satisfied') {
+    tokenReadinessFailure('readiness', 'not_satisfied');
+  }
+  if (!transition || typeof transition !== 'object' || ARRAY_IS_ARRAY(transition)) {
+    tokenReadinessFailure('tokenTransition', 'missing_or_invalid');
+  }
+  const before = transition.before;
+  const cost = transition.cost;
+  const afterCost = transition.afterCost;
+  const currentTokens = ownEnumerableDataValue(readiness, 'currentTokens', 'readiness.currentTokens');
+  const requiredTokens = ownEnumerableDataValue(readiness, 'requiredTokens', 'readiness.requiredTokens');
+  const remainingAfterCost = ownEnumerableDataValue(readiness, 'remainingAfterCost', 'readiness.remainingAfterCost');
+  if (!NUMBER_IS_SAFE_INTEGER(currentTokens) || currentTokens !== before) {
+    tokenReadinessFailure('readiness.currentTokens', 'decision_balance_mismatch');
+  }
+  if (!NUMBER_IS_SAFE_INTEGER(requiredTokens) || requiredTokens !== cost) {
+    tokenReadinessFailure('readiness.requiredTokens', 'decision_cost_mismatch');
+  }
+  if (!NUMBER_IS_SAFE_INTEGER(remainingAfterCost) || remainingAfterCost !== afterCost) {
+    tokenReadinessFailure('readiness.remainingAfterCost', 'decision_post_cost_balance_mismatch');
+  }
+  const evidence = ownEnumerableDataValue(readiness, 'evidence', 'readiness.evidence');
+  if (!ARRAY_IS_ARRAY(evidence)) tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(evidence, 'length');
+  } catch (_reflectionError) {
+    tokenReadinessFailure('readiness.evidence.length', 'descriptor_reflection_failed');
+  }
+  if (!lengthDescriptor || !hasOwn(lengthDescriptor, 'value')
+      || !NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value !== 2) {
+    tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
+  }
+  if (ownEnumerableDataValue(evidence, '0', 'readiness.evidence[0]') !== 'data/skill_book.json'
+      || ownEnumerableDataValue(evidence, '1', 'readiness.evidence[1]') !== 'data/skill_cost_reference_2026-11-06.json') {
+    tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
+  }
+  return true;
+}
+
+module.exports = Object.freeze({
+  SCHEMA,
+  FIELDS,
+  prepareNativeTokenTransition,
+  validateNativeTokenReadinessEvidence
+});

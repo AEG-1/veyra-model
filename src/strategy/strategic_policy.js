@@ -9,6 +9,7 @@ const { resolveAttack, collectProcResolutionUncertainty } = __require("src/core/
 const { resolveDeterministicAttackPreview } = __require("src/strategy/deterministic_forecast.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
+const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
 const { resolveCombatClass } = __require("src/core/effects.js");
 const { buildPublicStateValueObservation, terminalWinProbability, validateObservableOutcomeEvaluator } = __require("src/strategy/strategic_value_observation.js");
 const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCHEMA } = __require("src/strategy/strategic_value_features.js");
@@ -1443,7 +1444,17 @@ function prepareDeterministicTokenTransition(roster, action) {
   // that do not carry a token ledger. In that case it must not invent a debit;
   // the independent Native transaction boundary still requires its ledger.
   const transition = action.tokenTransition;
-  if (transition == null) return null;
+  const beforeActor = findUnit(roster, action.actorId, 'token-ledger actor');
+  if (transition == null) {
+    // A no-ledger simulator action remains valid only when it is truly unbound.
+    // Run the shared discriminator before returning so an identity-only or
+    // decision-binding-only R244 candidate cannot bypass partial-pair checks.
+    NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+      action,
+      transition: null
+    });
+    return null;
+  }
   if (!transition || typeof transition !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(transition)) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
@@ -1475,7 +1486,6 @@ function prepareDeterministicTokenTransition(roster, action) {
     error.actualCost = transition.cost;
     throw error;
   }
-  const beforeActor = findUnit(roster, action.actorId, 'token-ledger actor');
   if (!MATERIAL_STATE_INTRINSICS.isSafeInteger(beforeActor.tokens) || !MATERIAL_STATE_INTRINSICS.isSafeInteger(beforeActor.tokensMax)
       || beforeActor.tokensMax !== transition.max || beforeActor.tokens < transition.cost
       || beforeActor.tokens > transition.max) {
@@ -1484,6 +1494,14 @@ function prepareDeterministicTokenTransition(roster, action) {
   const executionRoster = structuredClone(roster);
   const executionActor = findUnit(executionRoster, action.actorId, 'token-ledger execution actor');
   const afterCost = beforeActor.tokens - transition.cost;
+  NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+    action,
+    transition: {
+      before: beforeActor.tokens,
+      cost: transition.cost,
+      afterCost
+    }
+  });
   if (transition.costPhase === 'before_action') executionActor.tokens = afterCost;
   return {
     executionRoster,

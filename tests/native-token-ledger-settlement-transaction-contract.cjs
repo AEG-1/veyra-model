@@ -5,14 +5,13 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const effects = require('../src/core/effects.js');
 const NativeTransition = require('../src/core/native_transition.js');
+const NativeTokenTransitionContract = require('../src/core/native_token_transition_contract.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const skillRules = require('../src/core/skill_rules.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { readAdvancedResource } = require('../src/core/advanced_resource.js');
 const { isDeepStrictEqual } = require('../src/core/deep_equal.js');
-const NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST = Object.freeze([
-  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
-]);
+const NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST = NativeTokenTransitionContract.FIELDS;
 
 function makeRoster({ tokensMax = 40 } = {}) {
   return [
@@ -53,6 +52,7 @@ function makeRoster({ tokensMax = 40 } = {}) {
   };
   const participants = [participant];
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let setterCalls = 0;
   let cloned = null;
   let failure = null;
@@ -71,6 +71,7 @@ function makeRoster({ tokensMax = 40 } = {}) {
     } else {
       delete Array.prototype[0];
     }
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
   }
 
   assert.equal(failure, null,
@@ -93,6 +94,8 @@ function makeRoster({ tokensMax = 40 } = {}) {
     'the cloned ledger is valid and branded for the detached Engine preview');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
     'restore the exact original inherited numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after the temporary numeric index setter');
 }
 
 function action() {
@@ -130,6 +133,295 @@ function execute(resolver, options = {}) {
 function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
+
+// StrategicPolicy has a separate deterministic simulator settlement path.
+// It must enforce the same R244 decision-time readiness receipt before its
+// resolver can see the working roster; it must not rank a stale candidate.
+{
+  const roster = makeRoster();
+  const supplied = action();
+  supplied.legalityEvidence = {
+    runtimeDecisionBinding: {
+      decisionKey: 'policy-token-readiness:decision:1:token-ledger-owner:aaaaaaaaaaaaaaaaaaaaaaaa',
+      decisionStateSha256: 'a'.repeat(64),
+      invocation: 1,
+      providerId: 'veyra-r244-current-viewer-me-skills-v1',
+      providerConfigSha256: 'b'.repeat(64)
+    },
+    currentViewerSkillDescriptor: {
+      source: 'test-fixture/current-viewer-descriptor',
+      identity: {
+        matchId: 'policy-token-readiness',
+        lastLogId: 12,
+        turnNo: 4,
+        actorBattleKey: 'ally:1',
+        viewerSide: 'ally'
+      }
+    },
+    tokenCost: {
+      source: 'data/skill_book.json',
+      authority: 'canonical_fixed_game_rule',
+      readiness: {
+        status: 'satisfied',
+        currentTokens: 9,
+        requiredTokens: 5,
+        remainingAfterCost: 4,
+        evidence: [
+          'data/skill_book.json',
+          'data/skill_cost_reference_2026-11-06.json'
+        ]
+      }
+    }
+  };
+  let resolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [supplied],
+    actionResolvers: {
+      Heal(args) {
+        resolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'readiness.currentTokens',
+  'deterministic policy must reject a stale R244 readiness receipt before simulation');
+  assert.equal(resolverCalls, 0,
+    'a stale decision-time token receipt must not invoke the deterministic policy resolver');
+  assert.equal(roster[0].tokens, 10,
+    'rejected policy readiness must leave the input roster untouched');
+
+  // A null token ledger must not short-circuit partial-pair validation. This
+  // regression isolates the identity-only half after the Engine binding has
+  // been stripped: StrategicPolicy must reject before invoking a resolver.
+  const identityOnlyWithoutLedger = structuredClone(supplied);
+  identityOnlyWithoutLedger.tokenTransition = null;
+  delete identityOnlyWithoutLedger.legalityEvidence.runtimeDecisionBinding;
+  let partialResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [identityOnlyWithoutLedger],
+    actionResolvers: {
+      Heal(args) {
+        partialResolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'a null-ledger action retaining only the current-viewer identity must fail closed');
+  assert.equal(partialResolverCalls, 0,
+    'identity-only partial binding must be rejected before any deterministic policy resolver runs');
+  assert.equal(roster[0].tokens, 10,
+    'identity-only partial binding must leave the policy input roster unchanged');
+
+  const bindingOnlyWithoutLedger = structuredClone(supplied);
+  bindingOnlyWithoutLedger.tokenTransition = null;
+  delete bindingOnlyWithoutLedger.legalityEvidence.currentViewerSkillDescriptor.identity;
+  let bindingOnlyResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [bindingOnlyWithoutLedger],
+    actionResolvers: {
+      Heal(args) {
+        bindingOnlyResolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'a null-ledger action retaining only the Engine decision binding must fail closed');
+  assert.equal(bindingOnlyResolverCalls, 0,
+    'decision-binding-only partial provenance must be rejected before the deterministic policy resolver runs');
+  assert.equal(roster[0].tokens, 10,
+    'decision-binding-only partial provenance must leave the policy input roster unchanged');
+
+  assert.equal(NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+    action: supplied,
+    transition: { before: 9, cost: 5, afterCost: 4 }
+  }), true, 'the exact decision key must validate for the actor that generated the R244 candidate');
+
+  const reboundActorAction = structuredClone(supplied);
+  reboundActorAction.actorId = 'token-ledger-target';
+  assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+    action: reboundActorAction,
+    transition: { before: 9, cost: 5, afterCost: 4 }
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'runtimeDecisionBinding.decisionKey'
+    && error.reason === 'actor_identity_mismatch',
+  'a decision-time R244 receipt cannot be rebound to another Engine-local actor');
+
+  const reboundNativeRoster = makeRoster();
+  let reboundNativeResolverCalls = 0;
+  assert.throws(() => transitionWith(args => {
+    reboundNativeResolverCalls += 1;
+    return noMutationResolver(args);
+  })(reboundNativeRoster, reboundActorAction, {
+    rng: new RandomStream(731), eventKey: 'native-token-actor-rebinding'
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'runtimeDecisionBinding.decisionKey'
+    && error.reason === 'actor_identity_mismatch',
+  'NativeTransition must reject a current-viewer receipt moved onto another actor');
+  assert.equal(reboundNativeResolverCalls, 0,
+    'actor-rebound readiness must fail before the Native action resolver runs');
+  assert.equal(reboundNativeRoster[1].tokens, 20,
+    'actor-rebound readiness must not mutate the other actor token ledger');
+}
+
+// The current-viewer candidate producer and Native Engine share this exact
+ // detached ledger contract. The helper reports affordability without choosing
+ // whether the caller excludes a candidate or rejects an attempted execution.
+{
+  const ledger = {
+    cost: 5,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
+  const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: ledger,
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorId: 'shared-contract-actor',
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  assert.equal(prepared.schema, NativeTokenTransitionContract.SCHEMA);
+  assert.equal(prepared.affordable, true);
+  assert.equal(prepared.status, 'affordable');
+  assert.equal(prepared.before, 10);
+  assert.equal(prepared.afterCost, 5);
+  assert.deepEqual(Object.keys(prepared.tokenTransition), NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST);
+  assert.equal(Object.isFrozen(prepared), true);
+  assert.equal(Object.isFrozen(prepared.tokenTransition), true);
+  assert.deepEqual(ledger, {
+    cost: 5,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'shared contract normalization must not mutate its input ledger');
+
+  const unaffordable = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: ledger,
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorId: 'shared-contract-actor',
+    actorTokens: 4,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  assert.equal(unaffordable.affordable, false);
+  assert.equal(unaffordable.status, 'unaffordable');
+  assert.equal(unaffordable.afterCost, null,
+    'an unaffordable action must not expose a negative or settled post-cost balance');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 4 },
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), error => error?.code === 'STRATEGY_SKILL_COST_MISMATCH'
+    && error.expectedCost === 5 && error.actualCost === 4,
+  'shared candidate and Engine validation must bind the ledger to the canonical skill-book cost');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 0.5 },
+    skillName: 'Power Slash',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    tokenTransitionErrorLabel: 'Power Slash tokenTransition',
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), error => error instanceof TypeError
+    && error.message === 'Power Slash tokenTransition.cost must be a nonnegative safe integer',
+  'the shared validator must preserve a catalog consumer-specific malformed-cost diagnostic');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: ledger,
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 39
+  }), error => error?.code === 'STRATEGY_TOKEN_MAX_MISMATCH'
+    && error.expected === 40 && error.actual === 39,
+  'the shared contract must reject a contradictory actor token maximum');
+
+  const custom = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 3 },
+    skillName: 'Registered Custom Token Action',
+    canonicalCost: undefined,
+    suppliedSkillCost: 3,
+    suppliedSkillCostDeclared: true,
+    allowCustomResolver: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  assert.equal(custom.affordable, true);
+  assert.equal(custom.cost, 3);
+  assert.equal(custom.afterCost, 7,
+    'a registered custom resolver still requires a separately explicit matching cost');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 3 },
+    skillName: 'Registered Custom Token Action',
+    canonicalCost: undefined,
+    suppliedSkillCost: 3,
+    suppliedSkillCostDeclared: false,
+    allowCustomResolver: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), error => error?.code === 'STRATEGY_CUSTOM_SKILL_COST_INVALID',
+  'a registered custom resolver cannot self-price without an own declared cost');
+
+  let getterCalls = 0;
+  const accessorLedger = { ...ledger };
+  Object.defineProperty(accessorLedger, 'gain', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: accessorLedger,
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), /tokenTransition.gain must be an own enumerable data property/);
+  assert.equal(getterCalls, 0,
+    'the shared contract must reject accessors from descriptors without invoking them');
+}
+
 
 // NativeTransition is an independent settlement boundary, not a trust pass
 // for the candidate catalog. Reject a forged action cost and a forged ledger
@@ -3213,6 +3505,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     poisonedStacks[method] = [];
   }
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let inheritedIndexSetterCalls = 0;
   let inheritedIndexSetterStack = null;
   let ownKeysCalls = 0;
@@ -3295,6 +3588,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     } else {
       delete Array.prototype[0];
     }
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
     roster[1] = originalLaterRow;
   }
 
@@ -3323,6 +3617,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   }], 'the public lifecycle event must retain the correct branded Aegis expiry identity');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
     'restore the exact original Array.prototype[0] descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after installing a numeric index setter');
   for (let index = 0; index < methodNames.length; index += 1) {
     const method = methodNames[index];
     assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, method), originalDescriptors[method],
@@ -3355,6 +3651,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     originals[method] = Object.getOwnPropertyDescriptor(Array.prototype, method);
   }
   const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let ownKeysCalls = 0;
   let failure = null;
   roster[1] = new Proxy(originalLaterRow, {
@@ -3392,6 +3689,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     }
     if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
     else delete Array.prototype[0];
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
     roster[1] = originalLaterRow;
   }
 
@@ -3406,6 +3704,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'restore the exact Array.prototype.every descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
     'restore the exact inherited numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after restoring the numeric-index descriptor');
 }
 
 // The exported combatant validator and stochastic runtime factory are
@@ -3643,6 +3943,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   const sourceLedger = recipient.aegisProtections;
   const sourceLink = sourceLedger[0];
   const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let setterCalls = 0;
   let cloned = null;
   let failure = null;
@@ -3660,6 +3961,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   } finally {
     if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
     else delete Array.prototype[0];
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
   }
 
   assert.equal(failure, null,
@@ -3668,6 +3970,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the outer participant array and nested Aegis ledger must use own-data index creation');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
     'the direct clone regression restores the exact original numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'the direct clone regression restores Array.prototype length as well as its index descriptor');
   assert.equal(Array.isArray(cloned), true);
   assert.equal(cloned.length, 2);
   assert.notEqual(cloned, source, 'the Engine owns a detached participant roster');

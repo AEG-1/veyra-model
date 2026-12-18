@@ -755,7 +755,7 @@ function snapshotSkillOverrides(skill) {
       };
     }
   }
-  return Object.defineProperties({}, descriptors);
+  return RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTIES({}, descriptors);
 }
 
 const ATTACK_MODIFIER_FIELDS = Object.freeze([
@@ -1030,6 +1030,7 @@ function cloneCombatantSnapshot(value) {
 
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {}, aegisOverkillPolicy = null }) {
+  initializeRiderSnapshotIntrinsicGuard();
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
   if (aegisOverkillPolicy !== null
       && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(aegisOverkillPolicy)) {
@@ -3159,9 +3160,161 @@ function riderSnapshotHasAncestor(ancestors, value) {
   return false;
 }
 
-const RIDER_OUTCOME_SNAPSHOT_FAILURE = Symbol('riderOutcomeSnapshotFailure');
+const RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTIES = Object.defineProperties;
+const RIDER_SNAPSHOT_OBJECT_IS = Object.is;
+const RIDER_SNAPSHOT_TYPE_ERROR_CONSTRUCTOR = TypeError;
+const RIDER_SNAPSHOT_INTRINSIC_GLOBAL = globalThis;
 
-function rejectRiderOutcomeSnapshot() {
+function captureRiderSnapshotDescriptorSet(target, label) {
+  const prototype = RIDER_SNAPSHOT_GET_PROTOTYPE_OF(target);
+  const keys = RIDER_SNAPSHOT_REFLECT_OWN_KEYS(target);
+  const descriptors = new RIDER_SNAPSHOT_ARRAY(keys.length);
+  for (let index = 0; index < keys.length; index += 1) {
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(descriptors, RIDER_SNAPSHOT_STRING(index), {
+      value: RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(target, keys[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  return { target, prototype, keys, descriptors, label };
+}
+
+const RIDER_SNAPSHOT_GUARDED_PROTOTYPES = [
+  ['Object.prototype', Object.prototype], ['Array.prototype', Array.prototype],
+  ['String.prototype', String.prototype], ['RegExp.prototype', RegExp.prototype],
+  ['Function.prototype', Function.prototype], ['Number.prototype', Number.prototype],
+  ['Boolean.prototype', Boolean.prototype], ['Map.prototype', Map.prototype],
+  ['Set.prototype', Set.prototype], ['Date.prototype', Date.prototype],
+  ['Promise.prototype', Promise.prototype], ['WeakMap.prototype', WeakMap.prototype],
+  ['WeakSet.prototype', WeakSet.prototype], ['Error.prototype', Error.prototype],
+  ['TypeError.prototype', TypeError.prototype], ['RangeError.prototype', RangeError.prototype],
+  ['Symbol.prototype', Symbol.prototype]
+];
+const RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS = [
+  ['Object', Object], ['Array', Array], ['String', String], ['RegExp', RegExp],
+  ['Function', Function], ['Number', Number], ['Boolean', Boolean], ['Map', Map],
+  ['Set', Set], ['Date', Date], ['Promise', Promise], ['WeakMap', WeakMap],
+  ['WeakSet', WeakSet], ['Math', Math], ['JSON', JSON], ['Reflect', Reflect],
+  ['Symbol', Symbol], ['Error', Error], ['TypeError', TypeError], ['RangeError', RangeError]
+];
+const RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES = [
+  'Object', 'Array', 'String', 'RegExp', 'Function', 'Number', 'Boolean',
+  'Map', 'Set', 'Date', 'Promise', 'WeakMap', 'WeakSet', 'Math', 'JSON',
+  'Reflect', 'Symbol', 'Error', 'TypeError', 'RangeError', 'structuredClone'
+];
+let RIDER_SNAPSHOT_INTRINSIC_GUARD = null;
+
+function initializeRiderSnapshotIntrinsicGuard() {
+  if (RIDER_SNAPSHOT_INTRINSIC_GUARD !== null) return RIDER_SNAPSHOT_INTRINSIC_GUARD;
+
+  // Initialize immediately before the first untrusted rider-outcome graph is
+  // inspected. Some maintained callers deliberately poison and restore a
+  // prototype during their own earlier preflight; that settled state is the
+  // correct baseline, not the state when this module happened to be imported.
+  const prototypeSnapshots = new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_PROTOTYPES.length);
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_PROTOTYPES.length; index += 1) {
+    const row = RIDER_SNAPSHOT_GUARDED_PROTOTYPES[index];
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(prototypeSnapshots, RIDER_SNAPSHOT_STRING(index), {
+      value: captureRiderSnapshotDescriptorSet(row[1], row[0]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+
+  const constructorSnapshots = new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS.length);
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS.length; index += 1) {
+    const row = RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS[index];
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(constructorSnapshots, RIDER_SNAPSHOT_STRING(index), {
+      value: captureRiderSnapshotDescriptorSet(row[1], 'constructor[' + row[0] + ']'),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+
+  const globalDescriptors = new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length);
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index += 1) {
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(globalDescriptors, RIDER_SNAPSHOT_STRING(index), {
+      value: RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(
+        RIDER_SNAPSHOT_INTRINSIC_GLOBAL, RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index]
+      ),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+
+  RIDER_SNAPSHOT_INTRINSIC_GUARD = {
+    prototypeSnapshots, constructorSnapshots, globalDescriptors
+  };
+  return RIDER_SNAPSHOT_INTRINSIC_GUARD;
+}
+
+function riderSnapshotSameOwnDescriptor(left, right) {
+  if (left === right) return true;
+  if (!left || !right || left.configurable !== right.configurable
+      || left.enumerable !== right.enumerable) return false;
+  const leftIsData = riderSnapshotHasOwn(left, 'value');
+  const rightIsData = riderSnapshotHasOwn(right, 'value');
+  if (leftIsData !== rightIsData) return false;
+  if (leftIsData) {
+    return RIDER_SNAPSHOT_OBJECT_IS(left.value, right.value)
+      && left.writable === right.writable;
+  }
+  return left.get === right.get && left.set === right.set;
+}
+
+function riderSnapshotDescriptorSetMismatch(snapshot) {
+  try {
+    if (RIDER_SNAPSHOT_GET_PROTOTYPE_OF(snapshot.target) !== snapshot.prototype) return 'prototype';
+    const currentKeys = RIDER_SNAPSHOT_REFLECT_OWN_KEYS(snapshot.target);
+    if (currentKeys.length !== snapshot.keys.length) {
+      return 'own_keys_length:' + currentKeys.length + ':expected:' + snapshot.keys.length;
+    }
+    for (let index = 0; index < snapshot.keys.length; index += 1) {
+      const key = snapshot.keys[index];
+      let present = false;
+      for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+        if (currentKeys[currentIndex] === key) { present = true; break; }
+      }
+      // Do not read Symbol.prototype.description here: a caller Proxy trap may
+      // have replaced that getter before the integrity sweep reaches symbols.
+      const safeKey = typeof key === 'symbol' ? 'symbol_key_' + index : 'string:' + key;
+      if (!present) return 'missing_key:' + safeKey;
+      const current = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
+      if (!riderSnapshotSameOwnDescriptor(current, snapshot.descriptors[index])) {
+        return 'descriptor:' + safeKey;
+      }
+    }
+    return null;
+  } catch (_reflectionError) {
+    return 'reflection_failure';
+  }
+}
+
+function assertRiderSnapshotIntrinsicsUnchanged() {
+  const guard = initializeRiderSnapshotIntrinsicGuard();
+  for (let index = 0; index < guard.prototypeSnapshots.length; index += 1) {
+    const snapshot = guard.prototypeSnapshots[index];
+    const mismatch = riderSnapshotDescriptorSetMismatch(snapshot);
+    if (mismatch !== null) rejectRiderOutcomeSnapshot('prototype:' + snapshot.label + ':' + mismatch);
+  }
+  for (let index = 0; index < guard.constructorSnapshots.length; index += 1) {
+    const snapshot = guard.constructorSnapshots[index];
+    const mismatch = riderSnapshotDescriptorSetMismatch(snapshot);
+    if (mismatch !== null) rejectRiderOutcomeSnapshot('constructor:' + snapshot.label + ':' + mismatch);
+  }
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index += 1) {
+    const name = RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index];
+    const current = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(
+      RIDER_SNAPSHOT_INTRINSIC_GLOBAL, name
+    );
+    if (!riderSnapshotSameOwnDescriptor(current, guard.globalDescriptors[index])) {
+      rejectRiderOutcomeSnapshot('global:' + name);
+    }
+  }
+}
+
+const RIDER_OUTCOME_SNAPSHOT_FAILURE = Symbol('riderOutcomeSnapshotFailure');
+let RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL = null;
+
+function rejectRiderOutcomeSnapshot(detail = null) {
+  RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL = typeof detail === 'string' ? detail : null;
   throw RIDER_OUTCOME_SNAPSHOT_FAILURE;
 }
 
@@ -3182,7 +3335,9 @@ function snapshotRiderOutcomeNode(value, state, depth) {
   if (state.nodes > 128 || riderSnapshotHasAncestor(state.ancestors, value)) rejectRiderOutcomeSnapshot();
 
   const ancestorCount = state.ancestors.length;
-  state.ancestors[ancestorCount] = value;
+  RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(state.ancestors, RIDER_SNAPSHOT_STRING(ancestorCount), {
+    value, enumerable: true, configurable: true, writable: true
+  });
   try {
     // Descriptor inspection does not invoke ordinary own getters. Proxy
     // inputs are different: prototype/key/descriptor reflection may execute
@@ -3216,8 +3371,12 @@ function snapshotRiderOutcomeNode(value, state, depth) {
         }
         // Retain the exact descriptor-backed slot values without invoking
         // mutable Map methods after a caller-owned Proxy reflection trap.
-        itemKeys[itemKeys.length] = key;
-        itemValues[itemValues.length] = descriptor.value;
+        RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(itemKeys, RIDER_SNAPSHOT_STRING(itemKeys.length), {
+          value: key, enumerable: true, configurable: true, writable: true
+        });
+        RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(itemValues, RIDER_SNAPSHOT_STRING(itemValues.length), {
+          value: descriptor.value, enumerable: true, configurable: true, writable: true
+        });
       }
 
       const copy = new RIDER_SNAPSHOT_ARRAY(length);
@@ -3226,7 +3385,10 @@ function snapshotRiderOutcomeNode(value, state, depth) {
         let itemIndex = 0;
         while (itemIndex < itemKeys.length && itemKeys[itemIndex] !== key) itemIndex += 1;
         if (itemIndex >= itemKeys.length) rejectRiderOutcomeSnapshot();
-        copy[index] = snapshotRiderOutcomeNode(itemValues[itemIndex], state, depth + 1);
+        const snapshotValue = snapshotRiderOutcomeNode(itemValues[itemIndex], state, depth + 1);
+        RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(copy, key, {
+          value: snapshotValue, enumerable: true, configurable: true, writable: true
+        });
       }
       return RIDER_SNAPSHOT_OBJECT_FREEZE(copy);
     }
@@ -3256,29 +3418,53 @@ function snapshotRiderOutcomeNode(value, state, depth) {
 const RIDER_OUTCOME_SNAPSHOTS = new RIDER_SNAPSHOT_WEAKSET();
 
 function snapshotRiderOutcomes(value) {
+  // Capture the settled same-realm intrinsic baseline before caller reflection.
+  initializeRiderSnapshotIntrinsicGuard();
   // A snapshot produced here is deeply frozen and private-WeakSet branded.
   // Consumers can project it before Engine resolution; resolveAttack then
   // reuses the exact same detached value rather than traversing the caller's
   // original Proxy graph a second time.
-  if (value && typeof value === 'object'
-      && RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_HAS, RIDER_OUTCOME_SNAPSHOTS, [value])) return value;
   try {
+    if (value && typeof value === 'object'
+        && RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_HAS, RIDER_OUTCOME_SNAPSHOTS, [value])) {
+      assertRiderSnapshotIntrinsicsUnchanged();
+      return value;
+    }
     if (!value || typeof value !== 'object' || RIDER_SNAPSHOT_ARRAY_IS_ARRAY(value)) {
       rejectRiderOutcomeSnapshot();
     }
     const snapshot = snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: [] }, 0);
+    assertRiderSnapshotIntrinsicsUnchanged();
     RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_ADD, RIDER_OUTCOME_SNAPSHOTS, [snapshot]);
     return snapshot;
   } catch (error) {
-    const invalid = new TypeError('riderOutcomes must be a bounded JSON-like own-data record/array graph');
-    invalid.code = 'STRATEGY_RIDER_OUTCOMES_INVALID';
-    if (error === RIDER_OUTCOME_SNAPSHOT_FAILURE) throw invalid;
+    const invalid = new RIDER_SNAPSHOT_TYPE_ERROR_CONSTRUCTOR(
+      'riderOutcomes must be a bounded JSON-like own-data record/array graph'
+    );
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(invalid, 'code', {
+      value: 'STRATEGY_RIDER_OUTCOMES_INVALID',
+      writable: true, enumerable: true, configurable: true
+    });
+    if (error === RIDER_OUTCOME_SNAPSHOT_FAILURE) {
+      if (RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL !== null) {
+        RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(invalid, 'integrityField', {
+          value: RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL,
+          writable: false, enumerable: true, configurable: true
+        });
+      }
+      RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL = null;
+      throw invalid;
+    }
     // Proxy reflection traps may already have executed; this boundary cannot
     // detect arbitrary Proxy behavior. Any reflection exception is normalized
     // without reading caller-controlled fields from the thrown value.
     throw invalid;
   }
 }
+
+// Bind the integrity baseline before any caller-owned resolveAttack input or
+// adapter snapshot can execute a same-realm Proxy/getter callback.
+initializeRiderSnapshotIntrinsicGuard();
 
 module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot, snapshotRiderOutcomes };
 

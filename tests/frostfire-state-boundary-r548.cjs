@@ -261,6 +261,205 @@ const zeroTotalResult=zeroTotalExchange.run([{
 assert.equal(zeroTotalResult.procs[0].applied.status,'no_frostfire_damage');
 assert.deepEqual(zeroTotalExchange.defender.frostfireEffects,[]);
 
+
+//
+// Public Frostfire refresh/tick calls run after caller-owned Proxy callbacks.
+// A callback can replace the ambient reflection API; subsequent snapshots and
+// parent commits must keep using the helpers captured when effects.js loaded.
+//
+{
+  const unit = makeCombatant({
+    id: 'frostfire-refresh-after-proxy-poisons-reflection',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 80, 2);
+  const before = unit.frostfireEffects;
+  const originalDescriptorMethod = Object.getOwnPropertyDescriptor;
+  const originalMethodDescriptor = originalDescriptorMethod(Object, 'getOwnPropertyDescriptor');
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  const poisonReflection = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+      value() {
+        poisonedCalls += 1;
+        throw new Error('ambient descriptor lookup must not run after Frostfire target preflight');
+      },
+      writable: originalMethodDescriptor.writable,
+      enumerable: originalMethodDescriptor.enumerable,
+      configurable: originalMethodDescriptor.configurable
+    });
+  };
+  const proxy = new Proxy(unit, {
+    get(target, key, receiver) {
+      if (key === 'slotVacant') poisonReflection();
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'slotVacant') poisonReflection();
+      return originalDescriptorMethod(target, key);
+    }
+  });
+  let result;
+  try {
+    result = addFrostfire(proxy, 120, 3);
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalMethodDescriptor);
+  }
+  assert.equal(poisonInstalled, true, 'Frostfire refresh reaches the caller-owned target callback');
+  assert.equal(poisonedCalls, 0, 'Frostfire refresh uses captured reflection after target callbacks');
+  assert.equal(result.refreshed, true);
+  assert.equal(result.replacedActiveCount, 1);
+  assert.notStrictEqual(unit.frostfireEffects, before, 'refresh replaces the target-scoped status container');
+  assert.equal(unit.frostfireEffects.length, 1);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 120);
+  assert.equal(unit.frostfireEffects[0].turnsRemaining, 3);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-after-proxy-poisons-reflection',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  const originalDescriptorMethod = Object.getOwnPropertyDescriptor;
+  const originalMethodDescriptor = originalDescriptorMethod(Object, 'getOwnPropertyDescriptor');
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'frostfireEffects' && !poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          value() {
+            poisonedCalls += 1;
+            throw new Error('ambient descriptor lookup must not run after Frostfire snapshot begins');
+          },
+          writable: originalMethodDescriptor.writable,
+          enumerable: originalMethodDescriptor.enumerable,
+          configurable: originalMethodDescriptor.configurable
+        });
+      }
+      return originalDescriptorMethod(target, key);
+    }
+  });
+  let events;
+  try {
+    events = tickFrostfireWhenDue(proxy);
+  } finally {
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalMethodDescriptor);
+  }
+  assert.equal(poisonInstalled, true, 'Frostfire tick reaches the caller-owned parent descriptor trap');
+  assert.equal(poisonedCalls, 0, 'Frostfire tick uses captured reflection for all later snapshots');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].dealt, 50);
+  assert.equal(unit.hp, 950);
+  assert.equal(unit.frostfireEffects.length, 1);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 50);
+  assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
+}
+
+
+//
+// A first application to an empty target-owned array preserves the original
+// Array#push mutation semantics, but uses the captured native function even
+// if a caller-owned target callback poisons the page's Array.prototype.push.
+//
+{
+  const unit = makeCombatant({
+    id: 'frostfire-fresh-application-after-proxy-poisons-push',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  const existingEffects = unit.frostfireEffects;
+  assert.equal(Array.isArray(existingEffects), true);
+  assert.equal(existingEffects.length, 0);
+  const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  const poisonPush = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    Object.defineProperty(Array.prototype, 'push', {
+      value() {
+        poisonedCalls += 1;
+        throw new Error('Frostfire must not dispatch through poisoned Array.prototype.push');
+      },
+      writable: originalPushDescriptor.writable,
+      enumerable: originalPushDescriptor.enumerable,
+      configurable: originalPushDescriptor.configurable
+    });
+  };
+  const proxy = new Proxy(unit, {
+    get(target, key, receiver) {
+      if (key === 'slotVacant') poisonPush();
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'slotVacant') poisonPush();
+      return Object.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result;
+  try {
+    result = addFrostfire(proxy, 40, 2);
+  } finally {
+    Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
+  }
+  assert.equal(poisonInstalled, true, 'fresh Frostfire application reaches the caller-owned target callback');
+  assert.equal(poisonedCalls, 0, 'fresh Frostfire application uses captured Array#push after callback');
+  assert.equal(result.applied, true);
+  assert.equal(result.refreshed, false);
+  assert.equal(result.replacedActiveCount, 0);
+  assert.strictEqual(unit.frostfireEffects, existingEffects,
+    'fresh application retains the existing target-owned effects array');
+  assert.equal(existingEffects.length, 1);
+  assert.equal(existingEffects[0].remainingDamage, 40);
+  assert.equal(existingEffects[0].turnsRemaining, 2);
+}
+
+
+//
+// In-place first application must reject a parent replaced by a retained-row
+// descriptor callback instead of appending into the now-detached old array.
+//
+{
+  const unit = makeCombatant({
+    id: 'frostfire-append-stale-parent-after-row-callback',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  const originalRow = { remainingDamage: 0, turnsRemaining: 0, totalDamage: 0, turns: 0 };
+  const originalEffects = [originalRow];
+  const replacementEffects = [
+    { remainingDamage: 20, turnsRemaining: 1, totalDamage: 20, turns: 1 }
+  ];
+  let reentered = false;
+  const proxiedEffects = new Proxy(originalEffects, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0' && !reentered) {
+        reentered = true;
+        unit.frostfireEffects = replacementEffects;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  unit.frostfireEffects = proxiedEffects;
+  assert.throws(() => addFrostfire(unit, 40, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && error.reason === 'destination_changed_after_preflight');
+  assert.equal(reentered, true,
+    'the retained row callback must run during first-application snapshotting');
+  assert.strictEqual(unit.frostfireEffects, replacementEffects,
+    'fresh application must preserve a newer parent installed during snapshotting');
+  assert.strictEqual(proxiedEffects.length, 1,
+    'fresh application must not append to the detached pre-callback array');
+  assert.deepEqual(originalRow, {
+    remainingDamage: 0, turnsRemaining: 0, totalDamage: 0, turns: 0
+  });
+}
+
+
 console.log('R548 real resolveAttack Frostfire proc boundary passed: own-data/accessor/inherited/element validation precedes all mutation; explicit totals and nullish two-turn default remain intact without source-formula inference');
 const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
 
@@ -1265,6 +1464,80 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
   assert.equal(row.turnsRemaining, 2);
   assert.strictEqual(unit.frostfireEffects, effectsArray);
   assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// A retained-row descriptor callback can re-enter and replace the
+// target-scoped parent after the initial Frostfire snapshot. Refresh must not
+// overwrite that newer parent with a projection built from stale rows.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-refresh-stale-parent-after-row-callback',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const originalRow = { remainingDamage: 80, turnsRemaining: 2, totalDamage: 80, turns: 2 };
+  const replacementEffects = [
+    { remainingDamage: 25, turnsRemaining: 1, totalDamage: 25, turns: 1 }
+  ];
+  let reentered = false;
+  const row = new Proxy(originalRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'remainingDamage' && !reentered) {
+        reentered = true;
+        unit.frostfireEffects = replacementEffects;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  unit.frostfireEffects = [row];
+  assert.throws(() => addFrostfire(unit, 120, 3), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && error.reason === 'destination_changed_after_preflight');
+  assert.equal(reentered, true,
+    'the retained Frostfire row callback must run during refresh preflight');
+  assert.strictEqual(unit.frostfireEffects, replacementEffects,
+    'refresh must not overwrite a parent replacement made by a row descriptor callback');
+  assert.deepEqual(originalRow, {
+    remainingDamage: 80, turnsRemaining: 2, totalDamage: 80, turns: 2
+  }, 'a rejected stale refresh preserves the original row counters');
+}
+
+// The same re-entrant parent check protects owner-start: no Frostfire clock
+// or HP damage is consumed when a row descriptor callback replaces the
+// target-owned parent after the initial snapshot.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-stale-parent-after-row-callback',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const originalRow = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  const replacementEffects = [
+    { remainingDamage: 30, turnsRemaining: 1, totalDamage: 30, turns: 1 }
+  ];
+  let reentered = false;
+  const row = new Proxy(originalRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'remainingDamage' && !reentered) {
+        reentered = true;
+        unit.frostfireEffects = replacementEffects;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  unit.frostfireEffects = [row];
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && error.reason === 'destination_changed_after_preflight');
+  assert.equal(reentered, true,
+    'the retained Frostfire row callback must run during owner-start snapshotting');
+  assert.strictEqual(unit.frostfireEffects, replacementEffects,
+    'owner-start must preserve the newer parent installed by the row descriptor callback');
+  assert.equal(unit.hp, hpBefore, 'a rejected stale tick must not damage HP');
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  }, 'a rejected stale tick must not consume the original counters');
 }
 
 // Imported duplicate active records are not guessed/combined by the runtime.

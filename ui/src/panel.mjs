@@ -141,6 +141,8 @@ export function mountVeyraStatusPanel({
     'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
   ];
 
+  const DISPLAY_CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES = ["absent","inherited","multiple_aliases","null","undefined","empty_string","whitespace_string","non_enumerable","boolean_true","boolean_false","number_zero","number_positive","number_negative","number_nonfinite","numeric_string_zero","numeric_string_positive","numeric_string_negative","non_numeric_string","object","function","symbol","malformed_type"];
+
   function projectDiagnosticReadinessGates(value) {
     if (!isDisplayRecord(value)) return {};
     const gates = {};
@@ -152,23 +154,37 @@ export function mountVeyraStatusPanel({
     return gates;
   }
 
+  function currentViewerDescriptorSourceState(value) {
+    const rawState = ownDataValue(value, 'sourceState');
+    if (typeof rawState !== 'string') return null;
+    for (let index = 0; index < DISPLAY_CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES.length; index += 1) {
+      if (DISPLAY_CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES[index] === rawState) return rawState;
+    }
+    return null;
+  }
+
   function projectDiagnosticCurrentViewerDescriptorField(value, valueKind) {
     if (!isDisplayRecord(value)) return { status: 'unavailable', value: null };
-    const status = displayEnum(value, 'status', [
-      'observed', 'absent', 'present_without_value', 'multiple_aliases', 'invalid_value', 'unavailable'
-    ]);
+    const rawStatus = ownDataValue(value, 'status');
+    const status = rawStatus === 'observed' || rawStatus === 'absent'
+        || rawStatus === 'present_without_value' || rawStatus === 'multiple_aliases'
+        || rawStatus === 'invalid_value' || rawStatus === 'inherited'
+        || rawStatus === 'invalid_source_state' || rawStatus === 'unavailable'
+      ? rawStatus : null;
+    const sourceState = currentViewerDescriptorSourceState(value);
     const rawValue = ownDataValue(value, 'value');
+    const projected = (nextStatus, nextValue) => {
+      const result = { status: nextStatus, value: nextValue };
+      if (sourceState !== null) result.sourceState = sourceState;
+      return result;
+    };
     if (status === 'observed') {
-      if (valueKind === 'boolean' && typeof rawValue === 'boolean') {
-        return { status, value: rawValue };
-      }
+      if (valueKind === 'boolean' && typeof rawValue === 'boolean') return projected(status, rawValue);
       if (valueKind === 'number' && Number.isFinite(rawValue)
-          && rawValue >= 0 && rawValue <= 100000) {
-        return { status, value: rawValue };
-      }
-      return { status: 'invalid_value', value: null };
+          && rawValue >= 0 && rawValue <= 100000) return projected(status, rawValue);
+      return projected('invalid_value', null);
     }
-    return { status: status || 'unavailable', value: null };
+    return projected(status || 'unavailable', null);
   }
 
   function projectDiagnosticCurrentViewerDescriptorObservation(value) {
@@ -190,14 +206,18 @@ export function mountVeyraStatusPanel({
   function describeCurrentViewerDescriptorField(label, value) {
     const status = ownDataValue(value, 'status');
     const rawValue = ownDataValue(value, 'value');
+    const sourceState = currentViewerDescriptorSourceState(value);
+    const wireSuffix = sourceState === null ? '' : ' (wire ' + sourceState + ')';
     if (status === 'observed' && (typeof rawValue === 'number' || typeof rawValue === 'boolean')) {
-      return label + ' ' + String(rawValue);
+      return label + ' ' + String(rawValue) + wireSuffix;
     }
-    if (status === 'absent') return label + ' not supplied';
-    if (status === 'present_without_value') return label + ' present; value unavailable';
-    if (status === 'multiple_aliases') return label + ' has multiple source aliases; value withheld';
-    if (status === 'invalid_value') return label + ' has invalid value; withheld';
-    return label + ' unavailable';
+    if (status === 'absent') return label + ' not supplied' + wireSuffix;
+    if (status === 'present_without_value') return label + ' present; value unavailable' + wireSuffix;
+    if (status === 'multiple_aliases') return label + ' has multiple source aliases; value withheld' + wireSuffix;
+    if (status === 'inherited') return label + ' inherited; value withheld' + wireSuffix;
+    if (status === 'invalid_source_state') return label + ' has inconsistent source metadata; value withheld' + wireSuffix;
+    if (status === 'invalid_value') return label + ' has invalid value; withheld' + wireSuffix;
+    return label + ' unavailable' + wireSuffix;
   }
 
   function projectDiagnosticCandidatePresentation(value) {

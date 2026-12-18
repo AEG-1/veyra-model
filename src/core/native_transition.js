@@ -19,6 +19,7 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   cloneNativeSnapshotCombatants, advanceAegisProtectionAction,
   advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
+const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
 // Capture the WeakSet constructor, operations and Reflect.apply before
@@ -63,7 +64,8 @@ const NATIVE_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
 const NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const NATIVE_SNAPSHOT_NUMBER_IS_FINITE = Number.isFinite;
 const NATIVE_SNAPSHOT_OBJECT_IS = Object.is;
-const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v1';
+const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v2';
+const NATIVE_TOKEN_SETTLEMENT_SOURCE_BINDING_SCHEMA = 'veyra.native_token_settlement_source_binding.v1';
 const NATIVE_SNAPSHOT_REFLECT_SET = Reflect.set;
 const NATIVE_SNAPSHOT_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
 const NATIVE_SNAPSHOT_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
@@ -956,9 +958,7 @@ function assertCaptureBackedActionResolverTable(table) {
   return table;
 }
 
-const NATIVE_TOKEN_TRANSITION_FIELDS = Object.freeze([
-  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
-]);
+const NATIVE_TOKEN_TRANSITION_FIELDS = NativeTokenTransitionContract.FIELDS;
 
 function validateTokenTransition(
   actor,
@@ -968,134 +968,36 @@ function validateTokenTransition(
   allowCustomResolver = false,
   suppliedSkillCostDeclared = false
 ) {
-  if (!transition || typeof transition !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(transition)) {
-    const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
-    error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
-    throw error;
-  }
-  const required = NATIVE_TOKEN_TRANSITION_FIELDS;
-  const missing = [];
-  for (let fieldIndex = 0; fieldIndex < required.length; fieldIndex += 1) {
-    const key = required[fieldIndex];
-    if (!nativeSnapshotHasOwn(transition, key)) nativeSnapshotAppendArrayValue(missing, key);
-  }
-  if (missing.length) throw new TypeError(`tokenTransition for ${skillName} missing ${missing.join(', ')}`);
-  const numericFields = ['cost', 'gain', 'max'];
-  for (let fieldIndex = 0; fieldIndex < numericFields.length; fieldIndex += 1) {
-    const key = numericFields[fieldIndex];
-    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(transition[key]) || transition[key] < 0) {
-      throw new TypeError(`tokenTransition.${key} must be a nonnegative safe integer`);
-    }
-  }
-
-  // NativeTransition is an independent transaction boundary. For maintained
-  // catalog skills, resolve the canonical cost from skill_book.json and require
-  // both advertised action cost and settlement ledger to agree. A deliberately
-  // custom skill may supply its own explicit cost only when a named resolver
-  // was registered by the caller; unknown unregistered skills cannot self-price.
   const canonicalSkill = getSkill(skillName);
   const canonicalCost = canonicalSkill && canonicalSkill.cost;
-  if (NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(canonicalCost) && canonicalCost >= 0) {
-    // The canonical transition ledger is authoritative even when a direct
-    // Native caller omits the redundant skill.cost metadata. If metadata is
-    // supplied, it must agree; the ledger must always match the skill book.
-    if (suppliedSkillCost !== undefined
-        && (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
-          || suppliedSkillCost !== canonicalCost)) {
-      const error = new Error(`action ${skillName} skill cost conflicts with the canonical skill book`);
-      error.code = 'STRATEGY_SKILL_COST_RULE_MISMATCH';
-      error.expectedCost = canonicalCost;
-      error.actualCost = suppliedSkillCost;
-      throw error;
-    }
-    if (transition.cost !== canonicalCost) {
-      const error = new Error(`action ${skillName} tokenTransition cost conflicts with the canonical skill book`);
-      error.code = 'STRATEGY_SKILL_COST_MISMATCH';
-      error.expectedCost = canonicalCost;
-      error.actualCost = transition.cost;
-      throw error;
-    }
-  } else if (allowCustomResolver) {
-    // A registered custom resolver owns its mechanic, not its price. Require
-    // an explicit own action cost and bind it to the independent settlement
-    // ledger before the resolver can run.
-    if (suppliedSkillCostDeclared !== true
-        || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
-        || suppliedSkillCost < 0) {
-      const error = new Error(
-        `custom action ${skillName} requires an own nonnegative safe-integer skill.cost`
-      );
-      error.code = 'STRATEGY_CUSTOM_SKILL_COST_INVALID';
-      error.expectedCostShape = 'own_nonnegative_safe_integer';
-      error.actualCost = suppliedSkillCost;
-      error.suppliedSkillCostDeclared = suppliedSkillCostDeclared === true;
-      throw error;
-    }
-    if (transition.cost !== suppliedSkillCost) {
-      const error = new Error(
-        `custom action ${skillName} skill cost conflicts with its tokenTransition ledger`
-      );
-      error.code = 'STRATEGY_CUSTOM_SKILL_COST_MISMATCH';
-      error.expectedCost = suppliedSkillCost;
-      error.actualCost = transition.cost;
-      throw error;
-    }
-  } else {
-    const error = new Error(`action ${skillName} has no canonical token cost or registered custom resolver`);
-    error.code = 'STRATEGY_SKILL_COST_RULE_MISSING';
-    throw error;
-  }
-  if (transition.max <= 0) throw new RangeError('tokenTransition.max must be greater than zero');
-  if (transition.costPhase !== 'before_action' && transition.costPhase !== 'after_action') {
-    throw new TypeError('tokenTransition.costPhase must be before_action or after_action');
-  }
-  if (transition.gainPhase !== 'after_action') {
-    throw new TypeError('tokenTransition.gainPhase must be after_action');
-  }
-  if (typeof transition.gainOnlyIfActorAlive !== 'boolean') {
-    throw new TypeError('tokenTransition.gainOnlyIfActorAlive must be boolean');
-  }
-  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
-    throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
-  }
   const actorTokensMaxDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
-  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value === undefined) {
-    // Null is the established optional/unmaterialized sentinel. An own
-    // undefined value is different: it is malformed data, not that sentinel
-    // and not the same thing as an absent property.
-    throw tokenLedgerError(
-      'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'undefined_own_data'
-    );
-  }
-  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value !== null) {
-    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actorTokensMaxDescriptor.value)
-        || actorTokensMaxDescriptor.value < 0) {
-      throw tokenLedgerError(
-        'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'not_nonnegative_safe_integer'
-      );
-    }
-    if (actorTokensMaxDescriptor.value !== transition.max) {
-      const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
-      error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
-      error.expected = transition.max;
-      error.actual = actorTokensMaxDescriptor.value;
-      throw error;
-    }
-  }
-  if (transition.cost > actor.tokens) {
+  const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition,
+    skillName,
+    canonicalCost,
+    suppliedSkillCost,
+    suppliedSkillCostDeclared,
+    allowCustomResolver,
+    actorId: actor.id,
+    actorTokens: actor.tokens,
+    actorTokensMaxPresent: actorTokensMaxDescriptor !== null,
+    actorTokensMaxValue: actorTokensMaxDescriptor ? actorTokensMaxDescriptor.value : undefined,
+    tokenLedgerStateErrorCode: 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+  });
+  if (!prepared.affordable) {
     const error = new Error(`action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`);
     error.code = 'STRATEGY_TOKEN_COST_UNAFFORDABLE';
     throw error;
   }
   return {
-    before: actor.tokens,
-    afterCost: actor.tokens - transition.cost,
-    costPhase: transition.costPhase,
-    gainPhase: transition.gainPhase,
-    cost: transition.cost,
-    gain: transition.gain,
-    max: transition.max,
-    gainOnlyIfActorAlive: transition.gainOnlyIfActorAlive
+    before: prepared.before,
+    afterCost: prepared.afterCost,
+    costPhase: prepared.costPhase,
+    gainPhase: prepared.gainPhase,
+    cost: prepared.cost,
+    gain: prepared.gain,
+    max: prepared.max,
+    gainOnlyIfActorAlive: prepared.gainOnlyIfActorAlive
   };
 }
 
@@ -1395,6 +1297,69 @@ function currentViewerTokenDescriptorObservations(currentViewerSkillDescriptor) 
   };
 }
 
+function projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence) {
+  const evidence = legalityEvidence && typeof legalityEvidence === 'object'
+    && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(legalityEvidence) ? legalityEvidence : null;
+  if (!evidence) return null;
+  const runtimeBinding = evidence.runtimeDecisionBinding;
+  const currentViewerDescriptor = evidence.currentViewerSkillDescriptor;
+  const currentViewerIdentity = currentViewerDescriptor && typeof currentViewerDescriptor === 'object'
+      && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(currentViewerDescriptor)
+    ? currentViewerDescriptor.identity : null;
+  const isCurrentViewerDecision = runtimeBinding?.providerId
+    === 'veyra-r244-current-viewer-me-skills-v1' || currentViewerIdentity != null;
+  if (!isCurrentViewerDecision) return null;
+  if (!runtimeBinding || typeof runtimeBinding !== 'object'
+      || runtimeBinding.providerId !== 'veyra-r244-current-viewer-me-skills-v1'
+      || !currentViewerDescriptor || typeof currentViewerDescriptor !== 'object'
+      || !currentViewerIdentity || typeof currentViewerIdentity !== 'object') {
+    const error = new Error('current-viewer token settlement requires paired decision binding and descriptor identity');
+    error.code = 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH';
+    error.field = 'decisionSourceBinding';
+    error.reason = 'partial_current_viewer_binding';
+    throw error;
+  }
+  const readiness = evidence.tokenCost?.readiness;
+  return {
+    schema: NATIVE_TOKEN_SETTLEMENT_SOURCE_BINDING_SCHEMA,
+    runtimeDecisionBinding: {
+      decisionKey: typeof runtimeBinding.decisionKey === 'string' ? runtimeBinding.decisionKey : null,
+      decisionStateSha256: typeof runtimeBinding.decisionStateSha256 === 'string'
+        ? runtimeBinding.decisionStateSha256 : null,
+      invocation: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(runtimeBinding.invocation)
+        ? runtimeBinding.invocation : null,
+      providerId: typeof runtimeBinding.providerId === 'string' ? runtimeBinding.providerId : null,
+      providerConfigSha256: typeof runtimeBinding.providerConfigSha256 === 'string'
+        ? runtimeBinding.providerConfigSha256 : null
+    },
+    currentViewerDecisionIdentity: {
+      matchId: typeof currentViewerIdentity.matchId === 'string'
+          || NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(currentViewerIdentity.matchId)
+        ? currentViewerIdentity.matchId : null,
+      lastLogId: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(currentViewerIdentity.lastLogId)
+        ? currentViewerIdentity.lastLogId : null,
+      turnNo: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(currentViewerIdentity.turnNo)
+        ? currentViewerIdentity.turnNo : null,
+      actorBattleKey: typeof currentViewerIdentity.actorBattleKey === 'string'
+        ? currentViewerIdentity.actorBattleKey : null,
+      viewerSide: typeof currentViewerIdentity.viewerSide === 'string'
+        ? currentViewerIdentity.viewerSide : null
+    },
+    tokenReadiness: readiness && typeof readiness === 'object'
+        && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness)
+      ? {
+        status: typeof readiness.status === 'string' ? readiness.status : null,
+        currentTokens: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.currentTokens)
+          ? readiness.currentTokens : null,
+        requiredTokens: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.requiredTokens)
+          ? readiness.requiredTokens : null,
+        remainingAfterCost: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.remainingAfterCost)
+          ? readiness.remainingAfterCost : null,
+        evidence: NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness.evidence)
+          ? nativeSnapshotCopyArrayValues(readiness.evidence) : null
+      } : null
+  };
+}
 function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterState }) {
   const actorBefore = byId(beforeState, action.actorId, 'pre-action actor');
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
@@ -1405,6 +1370,7 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
   const tokenCostEvidence = legalityEvidence?.tokenCost;
   const currentViewerSkillEvidence = legalityEvidence?.currentViewerSkillDescriptor;
   const tokenTransitionEvidence = legalityEvidence?.tokenTransition;
+  const decisionSourceBinding = projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence);
   const event = {
     type: 'action_resolved',
     actorId: action.actorId,
@@ -1435,6 +1401,7 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
       after: tokenResult.after,
       max: tokenResult.max,
       provenance: {
+        decisionSourceBinding,
         costRuleSource: typeof tokenCostEvidence?.source === 'string'
           ? tokenCostEvidence.source : null,
         costRuleAuthority: typeof tokenCostEvidence?.authority === 'string'
@@ -2814,6 +2781,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       action.skill.kind !== 'atk' && Boolean(resolverTable[action.skill.name] || resolverTable[action.skill.kind]),
       nativeSnapshotHasOwn(action.skill, 'cost')
     );
+    NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({ action, transition: token });
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
@@ -3179,6 +3147,7 @@ module.exports = {
   createNativeActionTransition,
   createNativeStochasticSearchRuntime,
   defaultPublicOutcome,
+  projectNativeTokenSettlementDecisionSourceBinding,
   createCaptureBackedActionResolvers,
   composeCaptureBackedActionResolvers,
   assertCaptureBackedActionResolverTable,
