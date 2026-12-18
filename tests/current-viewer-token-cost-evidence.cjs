@@ -1515,12 +1515,10 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
 // evaluated. This paired positive case prevents an unused opponent field from
 // suppressing an otherwise valid own-turn candidate set.
 {
-  const payload = battlePayload('Fireball', 6);
+  const payload = battlePayload('Slash', 0);
   payload.me.tokens = 40;
   payload.teams.ally.players_by_num['1'].tokens = 40;
-  payload.teams.ally.players_by_num['1'].advanced_class_name = 'Mage';
-  payload.teams.ally.players_by_num['1'].role = 'Mage';
-  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+      const normalized = gameClientState.normalizeGameClientBattleState(payload, {
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
@@ -1550,9 +1548,9 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   };
   const legal = provider(bridge.roster, bridge.actorId, context);
   assert.ok(legal.length > 0,
-    "an opponent own-undefined maximum must not suppress the controlled actor valid Fireball candidate");
+    "an opponent own-undefined maximum must not suppress the controlled actor valid Slash candidate");
   const disposition = legal._nativeDecisionMetadata.skillDispositionReport.find(row =>
-    row.skillName === 'Fireball');
+    row.skillName === 'Slash');
   assert.ok(disposition);
   assert.equal(disposition.status, 'available',
     "the actor's own valid token ledger remains eligible when only an unused opponent max is malformed");
