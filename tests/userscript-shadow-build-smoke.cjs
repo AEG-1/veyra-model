@@ -1334,7 +1334,6 @@ async function runScenario({
       'synthetic combat values without R244 source knownness remain an explicitly unresolved attack outcome');
     assert.equal(result?.selectedAction?.candidateHandle, null,
       'synthetic combat values must not produce a selected candidate without source-backed attacker and target channels');
-    assert.equal(result?.selectedAction?.candidateHandle, null);
     assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false,
       'the summarized hypothesis recommendation remains non-authorizing');
     assert.equal(result?.candidateAvailability, 'available');
