@@ -26,7 +26,7 @@ function makeInput(
   actorEffects = [],
   actorHp = 1000,
   actorMaxHP = 1000,
-  { omitActorHp = false, omitActorMaxHP = false } = {}
+  { omitActorHp = false, omitActorMaxHP = false, actorAlive = true } = {}
 ) {
   const actor = {
     id: OWNER_ID,
@@ -35,7 +35,7 @@ function makeInput(
     position: 1,
     hp: actorHp,
     maxHP: actorMaxHP,
-    alive: true,
+    alive: actorAlive,
     tokens: 100,
     tokensMax: 100,
     resource: 100,
@@ -119,6 +119,17 @@ function makeR384Policy(skillName, actorClass = 'Assassin') {
     }
   });
   assert.equal(descriptor.version, GameAI.R384_POISON_SYNERGY_POLICY_VERSION);
+  assert.match(descriptor.configSha256, /^[a-f0-9]{64}$/);
+  return { descriptor, policy: descriptor.createPolicy() };
+}
+
+function makeR387Policy(skillName = 'Final Sentence') {
+  const descriptor = GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    id: 'r387-final-sentence-poisoned-lifesteal-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    seed: 38701,
+    defaultProfile: { rotationSlots: [skillName], targetType: 'st_low' }
+  });
+  assert.equal(descriptor.version, GameAI.R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION);
   assert.match(descriptor.configSha256, /^[a-f0-9]{64}$/);
   return { descriptor, policy: descriptor.createPolicy() };
 }
@@ -262,14 +273,17 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
       label + ': Final Sentence must not receive an unsupported selected-target lifesteal preference');
   }
 
-  function resolveFinalSentence(poisoned, seed) {
+  function resolveFinalSentence(poisoned, seed, options = {}) {
+    const attackerHp = options.attackerHp ?? 50000;
+    const attackerMaxHP = options.attackerMaxHP ?? 100000;
+    const targetHp = options.targetHp ?? 100000;
     const attacker = api.effects.makeCombatant({
       id: 'r384-final-sentence-actor-' + seed,
       side: 'ally',
       class: 'Inquisitor',
       position: 1,
-      hp: 50000,
-      maxHP: 100000,
+      hp: attackerHp,
+      maxHP: attackerMaxHP,
       shield: 0,
       attackCore: 1000,
       attackEquipment: 0,
@@ -291,7 +305,7 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
       side: 'enemy',
       class: 'Warrior',
       position: 1,
-      hp: 100000,
+      hp: targetHp,
       maxHP: 100000,
       shield: 0,
       attackCore: 100,
@@ -346,6 +360,92 @@ for (const [skillName, actorClass, riderField] of poisonSynergyRiders) {
     'an unpoisoned target must use the Engine Final Sentence 10% lifesteal rate');
   assert.ok(Math.abs(poisonedLifesteal.input / poisonedResult.damage.target.dealt - 0.20) < 1e-9,
     'a poisoned target must use the Engine Final Sentence 20% lifesteal rate');
+
+  // R387 is separately versioned from R384. Its conservative cap guard permits
+  // the Poison preference only when the actor can accept even 20% of the
+  // largest current legal target HP; target damage itself remains Engine-settled.
+  const r387DescriptorAndPolicy = makeR387Policy();
+  const r387 = r387DescriptorAndPolicy.policy;
+  assert.equal(r387.describe().policyFamily, 'r387_final_sentence_poisoned_lifesteal');
+  assert.match(r387.describe().finalSentencePoisonedLifestealPreference,
+    /actor_missing_hp_covers_20_percent_of_the_largest_legal_target_hp/);
+  assert.equal(r387.describe().finalSentencePoisonedLifestealQualification,
+    'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor');
+
+  const capBoundaryInput = makeInput('Final Sentence', targetRows, 'Inquisitor', 0.25,
+    [], 984, 1000);
+  const capBoundaryTarget = assertSelectedLegalTarget(r387, capBoundaryInput, 'candidate:1',
+    'R387 may prefer the known-poisoned target when the actor can accept the maximum 20% lifesteal bound exactly');
+  assert.equal(capBoundaryTarget.target, capBoundaryInput.observation.units[2].ref);
+  const capBoundaryEngineResult = resolveFinalSentence(true, 38701, {
+    attackerHp: 984, attackerMaxHP: 1000, targetHp: 80
+  });
+  const capBoundaryEngineHeal = capBoundaryEngineResult.riderEvents.find(event =>
+    event.source === 'Final Sentence lifesteal'
+  );
+  assert.ok(capBoundaryEngineResult.damage.target.dealt > 0,
+    'the selected-target Engine fixture must produce positive primary HP damage');
+  assert.ok(capBoundaryEngineHeal,
+    'Engine must settle Final Sentence lifesteal for the selected poisoned-target mechanic');
+  assert.ok(Math.abs(capBoundaryEngineHeal.input / capBoundaryEngineResult.damage.target.dealt - 0.20) < 1e-9,
+    'the poisoned selected-target Engine outcome must use the canonical 20% lifesteal rate');
+
+  // Just below the worst-case cap margin, R387 falls back to R376's target.
+  const belowBoundaryInput = makeInput('Final Sentence', targetRows, 'Inquisitor', 0.25,
+    [], 985, 1000);
+  assertSelectedLegalTarget(makeR387Policy().policy, belowBoundaryInput, 'candidate:0',
+    'R387 must not prefer Poison when the actor cannot accept the maximum possible lifesteal');
+
+  // Numeric-string actor/target HP, missing actor HP, and unknown Poison state
+  // are not promoted into numeric current-state evidence.
+  const malformedActorHpInput = makeInput('Final Sentence', targetRows, 'Inquisitor', 0.25,
+    [], '984', 1000);
+  assertSelectedLegalTarget(makeR387Policy().policy, malformedActorHpInput, 'candidate:0',
+    'R387 must reject coercible actor HP when evaluating the lifesteal cap');
+  const missingActorHpInput = makeInput('Final Sentence', targetRows, 'Inquisitor', 0.25,
+    [], 500, 1000, { omitActorHp: true });
+  assertSelectedLegalTarget(makeR387Policy().policy, missingActorHpInput, 'candidate:0',
+    'R387 must require an own current actor hp observation');
+  const missingActorMaxHpInput = makeInput('Final Sentence', targetRows, 'Inquisitor', 0.25,
+    [], 500, 1000, { omitActorMaxHP: true });
+  assertSelectedLegalTarget(makeR387Policy().policy, missingActorMaxHpInput, 'candidate:0',
+    'R387 must require an own current actor maxHP observation');
+  const defeatedActorInput = makeInput('Final Sentence', targetRows, 'Inquisitor', 0.25,
+    [], 500, 1000, { actorAlive: false });
+  assert.equal(defeatedActorInput.observation.units[0].public.alive, false);
+  assert.equal(defeatedActorInput.observation.units[0].public.hp, 500);
+  assertSelectedLegalTarget(makeR387Policy().policy, defeatedActorInput, 'candidate:0',
+    'R387 must reject the contradictory actor state alive=false with positive HP');
+  const zeroHpLivingActorInput = makeInput('Final Sentence', targetRows, 'Inquisitor', 0.25,
+    [], 0, 1000, { actorAlive: true });
+  assert.equal(zeroHpLivingActorInput.observation.units[0].public.alive, true);
+  assert.equal(zeroHpLivingActorInput.observation.units[0].public.hp, 0);
+  assertSelectedLegalTarget(makeR387Policy().policy, zeroHpLivingActorInput, 'candidate:0',
+    'R387 must reject the contradictory actor state alive=true with zero HP');
+  const malformedTargetHpInput = makeInput('Final Sentence', [
+    { id: 'r387-low-hp-unpoisoned', hp: 10, poisonTurns: 0, poisoned: false },
+    { id: 'r387-high-hp-poisoned-string', hp: '80', poisonTurns: 2, poisoned: true }
+  ], 'Inquisitor', 0.25, [], 500, 1000);
+  assertSelectedLegalTarget(makeR387Policy().policy, malformedTargetHpInput, 'candidate:0',
+    'R387 must not derive its damage upper bound from a coercible target HP string');
+  const unknownPoisonInput = makeInput('Final Sentence', [
+    { id: 'r387-low-hp-known-clean', hp: 10, poisonTurns: 0, poisoned: false },
+    { id: 'r387-high-hp-unknown-poison', hp: 80 }
+  ], 'Inquisitor', 0.25, [], 500, 1000);
+  assertSelectedLegalTarget(makeR387Policy().policy, unknownPoisonInput, 'candidate:0',
+    'R387 must preserve baseline targeting when any current legal target Poison state is unknown');
+
+  const r387State = r387.snapshotState();
+  const restoredR387 = r387DescriptorAndPolicy.descriptor.createPolicy();
+  restoredR387.restoreState(r387State);
+  assert.deepEqual(restoredR387.snapshotState(), r387State,
+    'R387 must preserve the underlying R376 actor-local rotation and sticky-target state contract');
+  assert.throws(() => GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    version: GameAI.R386_SHIELD_SYNERGY_POLICY_VERSION
+  }), error => error?.code === 'R387_POLICY_VERSION_MISMATCH');
+  assert.throws(() => GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    configuration: { finalSentencePoisonedLifestealPreference: false }
+  }), error => error?.code === 'R387_POLICY_CONFIGURATION_INVALID');
 }
 
 // Black Sky Volley has an all-opponent Rain multiplier, not a selected-target
@@ -840,6 +940,7 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
       decisionPointIdentity,
       worldInventory: { complete: false },
       continuationPolicy: 'material_baseline',
+      // The R384 opponent is an Assassin (not the Inquisitor Chaos Recovery case); allow its three-ally fixture to reach a full terminal receipt.
       horizonPlies: 32,
       maxCandidates: 1,
       maxCells: 4,
@@ -898,6 +999,398 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
   }
 }
 
+// R824 multi-world integration for the separately versioned R387 Final Sentence policy.
+// Both opponent-state worlds retain the exact same controlled-side roster,
+// target Poison state, root candidate and initiative order.
+{
+  const ROOT_ID = 'r824-r387-owner-root';
+  const ENEMY_ID = 'r824-r387-inquisitor-responder';
+  const LOW_HP_ID = 'r824-r387-low-hp-unpoisoned';
+  const POISON_ID = 'r824-r387-high-hp-poisoned';
+  const FIXTURE_EVIDENCE =
+    'TEST-ONLY synthetic R824 R387 Final Sentence lifesteal world; not observed opponent behavior or source-backed legality evidence';
+
+  function makeR387Combatant({
+    id, side, className, position, hp, maxHP = hp, attackCore, attackEquipment = 0, defenseCore = 5
+  }) {
+    const unit = api.effects.makeCombatant({
+      id,
+      side,
+      class: className,
+      position,
+      hp,
+      maxHP,
+      shield: 0,
+      tokens: 100,
+      tokensMax: 100,
+      advancedResourceName: className === 'Inquisitor' ? 'Zeal' : 'Oath',
+      resource: 100,
+      resourceMax: 100,
+      armorPenBuff: 0,
+      attackCore,
+      attackEquipment,
+      petAttackContribution: 0,
+      defenseCore,
+      defenseEquipment: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      poisonTurns: 0,
+      poisoned: false
+    });
+    unit.position = position;
+    unit.poisonTurns = 0;
+    unit.poisoned = false;
+    return unit;
+  }
+
+  function makeR387Scenario(scenarioId, enemyAttackEquipment) {
+    const initialState = [
+      makeR387Combatant({
+        id: ROOT_ID, side: 'ally', className: 'Paladin', position: 2,
+        hp: 1000, maxHP: 1000, attackCore: 100
+      }),
+      makeR387Combatant({
+        id: ENEMY_ID, side: 'enemy', className: 'Inquisitor', position: 1,
+        // Preserve 5,000 HP of lifesteal headroom, and enough current HP to
+        // survive the first root/teammate actions so the controlled actor gets
+        // a same-match continuation decision before the fixture terminates.
+        hp: 4000, maxHP: 9000, attackCore: 3000, attackEquipment: enemyAttackEquipment
+      }),
+      makeR387Combatant({
+        id: LOW_HP_ID, side: 'ally', className: 'Paladin', position: 1,
+        hp: 50, maxHP: 50, attackCore: 2000
+      }),
+      makeR387Combatant({
+        id: POISON_ID, side: 'ally', className: 'Paladin', position: 3,
+        hp: 10000, maxHP: 10000, attackCore: 2000
+      })
+    ];
+    const highHpTarget = initialState.find(unit => String(unit.id) === POISON_ID);
+    highHpTarget.poisonTurns = 3;
+    highHpTarget.poisoned = true;
+    return {
+      scenarioId,
+      sourceMatchId: 'synthetic-' + scenarioId,
+      sourceMatchStartedAtMs: 100,
+      sourceMatchFinalAtMs: 3000,
+      scenarioStartedAtMs: 110,
+      randomSeed: 38711 + enemyAttackEquipment,
+      initialActorId: ROOT_ID,
+      initiativeOrder: [ROOT_ID, ENEMY_ID, LOW_HP_ID, POISON_ID],
+      initialStateCluster: 'r824-r387-final-sentence-lifesteal',
+      syntheticOnly: true,
+      initialState
+    };
+  }
+
+  const scenarios = [
+    makeR387Scenario('r824-r387-opponent-standard-world', 0),
+    makeR387Scenario('r824-r387-opponent-equipped-world', 200)
+  ];
+  const standardWorldInquisitor = scenarios[0].initialState.find(unit => String(unit.id) === ENEMY_ID);
+  const equippedWorldInquisitor = scenarios[1].initialState.find(unit => String(unit.id) === ENEMY_ID);
+  assert.equal(standardWorldInquisitor.attackEquipment, 0,
+    'the standard opponent world must retain its own zero-equipment source state');
+  assert.equal(equippedWorldInquisitor.attackEquipment, 200,
+    'the equipped opponent world must materialize its distinct 200 attack-equipment value');
+  assert.notEqual(standardWorldInquisitor.attackEquipment, equippedWorldInquisitor.attackEquipment,
+    'the two source-state worlds must differ in an actual opponent combatant field');
+
+  function legalActionsProvider(roster, currentActorId) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('R387 fixture received an unknown Engine actor');
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true
+        && unit.side !== actor.side
+        && unit.alive === true
+        && unit.hp > 0)
+      .map(unit => String(unit.id))
+      .sort();
+    // Final Sentence is a full-meter ultimate. After the Engine settles its
+    // consume-before-+25 transition (100 -> 25), later continuation turns must
+    // expose the ordinary Slash fallback rather than re-offer an unavailable
+    // ultimate and abort an otherwise valid rollout.
+    const activeSkills = String(currentActorId) === ROOT_ID
+      ? ['Slash']
+      : String(currentActorId) === ENEMY_ID
+        ? (actor.resource === actor.resourceMax ? ['Final Sentence'] : ['Slash'])
+        : ['Slash'];
+    const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
+    const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => !activeSkills.includes(skillName))
+      .map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: 'r824_r387_fixture_inventory_exclusion',
+        reason: 'The synthetic fixture exposes only its explicitly declared response slot.',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+      skillName,
+      status: 'excluded',
+      reasonCode: 'r824_r387_fixture_native_action_exclusion',
+      reason: 'This focused fixture declares attack actions only.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+    const actions = [];
+    for (const skillName of activeSkills) {
+      const skill = SkillRules.getSkill(skillName);
+      for (const targetId of eligibleTargetIds) {
+        const action = {
+          actionId: 'r824-r387:' + currentActorId + ':' + skillName + ':' + targetId,
+          actorId: String(currentActorId),
+          skill: skillName,
+          kind: 'atk',
+          targetId,
+          turnBonus: 1
+        };
+        if (skill.cost > 0) {
+          action.tokenTransition = {
+            cost: skill.cost,
+            gain: 0,
+            max: actor.tokensMax,
+            costPhase: 'after_action',
+            gainPhase: 'after_action',
+            gainOnlyIfActorAlive: true
+          };
+          action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        if (skillName === 'Final Sentence') {
+          action.resourceTransition = {
+            gain: 25,
+            max: actor.resourceMax,
+            consumeAtMax: true,
+            gainOnlyIfAlive: true
+          };
+          action.resourceTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        actions.push(action);
+      }
+    }
+    return {
+      complete: true,
+      evidence: FIXTURE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits: roster
+          .filter(unit => !eligibleTargetIds.includes(String(unit.id)))
+          .map(unit => ({
+            unitId: String(unit.id),
+            reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+            evidence: FIXTURE_EVIDENCE
+          })),
+        declaredSkillNames,
+        skillNames: activeSkills,
+        excludedSkills,
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions,
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  }
+
+  const rootProvided = legalActionsProvider(
+    structuredClone(scenarios[0].initialState), ROOT_ID
+  );
+  const rootCandidates = runner.validateActionSet(
+    scenarios[0].initialState, ROOT_ID, rootProvided
+  );
+  assert.equal(rootCandidates.length, 1);
+  assert.equal(rootCandidates[0].skill, 'Slash');
+  assert.equal(rootCandidates[0].targetId, ENEMY_ID);
+
+  const decisionPointIdentity = {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId: ROOT_ID,
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: runner.hashJson(scenarios[0].initialState),
+    candidateSetSha256: runner.hashJson(rootCandidates),
+    candidateCount: rootCandidates.length
+  };
+  const legalActionProviderIdentity = {
+    id: 'r824-r387-synthetic-legal-action-provider',
+    version: 'v1',
+    configSha256: runner.hashJson({
+      root: 'Slash',
+      opponent: 'Final Sentence',
+      opponentCost: SkillRules.getSkill('Final Sentence').cost,
+      targetIds: [ROOT_ID, LOW_HP_ID, POISON_ID]
+    })
+  };
+  const beliefProviderIdentity = {
+    id: 'r824-r387-synthetic-poison-state-worlds',
+    version: 'v1',
+    configSha256: DIGEST('c'),
+    sourceSha256: DIGEST('d')
+  };
+  const baseline = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-final-sentence-target-control',
+    version: 'r376-r387-control-v1',
+    seed: 38701,
+    defaultProfile: { rotationSlots: ['Final Sentence'], targetType: 'st_low' }
+  });
+  const r387 = GameAI.createR387FinalSentencePoisonedLifestealPolicyDescriptor({
+    id: 'r824-r387-final-sentence-poisoned-lifesteal',
+    seed: 38701,
+    defaultProfile: { rotationSlots: ['Final Sentence'], targetType: 'st_low' }
+  });
+
+  const comparisons = [];
+  const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
+  let evaluation;
+  try {
+    runner.runCounterfactualActionComparison = function captureR387Comparison(args) {
+      const comparison = originalRunCounterfactualActionComparison(args);
+      comparisons.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    evaluation = Ensemble.runOpponentPolicyEnsemble({
+      worlds: scenarios.map((scenario, index) => ({
+        worldId: scenario.scenarioId,
+        scenario,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r824-r387/world-' + String(index + 1),
+        evidenceSha256: DIGEST(index === 0 ? 'e' : 'f')
+      })),
+      opponentPolicies: [baseline, r387],
+      legalActionsProvider,
+      verifiedRootLegalActions: rootCandidates,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      // This regression proves the first legal Final Sentence response,
+      // target selection, Engine-settled lifesteal and all four receipts. Keep
+      // the rollout bounded before unrelated Chaos Recovery state becomes
+      // pending; its unknown rate is not part of this policy contract.
+      horizonPlies: 16,
+      maxCandidates: 1,
+      maxCells: 4,
+      maxTotalBranches: 4
+    });
+  } finally {
+    runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
+  }
+
+  assert.deepEqual(evaluation.evaluation.coverage, {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R824 R387 Engine cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+  assert.equal(evaluation.evaluation.worldCells.length, 4);
+  assert.equal(comparisons.length, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceiptCount, 0);
+
+  const comparisonByCell = new Map(comparisons.map(row =>
+    [row.scenarioId + '|' + row.policyId, row.comparison]
+  ));
+  for (const cell of evaluation.evaluation.worldCells) {
+    const scenario = scenarios.find(row => row.scenarioId === cell.worldId);
+    assert.ok(scenario, 'each R387 world-policy cell must retain its exact starting scenario');
+    const comparison = comparisonByCell.get(
+      scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id
+    );
+    assert.ok(comparison, 'every R387 world-policy cell must retain its Engine trace');
+    assert.equal(comparison.metadata.syntheticOnly, true);
+    assert.equal(comparison.traces.length, 1);
+    const firstResponse = comparison.traces[0].events.find(event =>
+      event.type === 'attack_action' && event.actorId === ENEMY_ID
+    );
+    assert.ok(firstResponse, 'the simulated Inquisitor must execute its legal Final Sentence response');
+    assert.equal(firstResponse.skill, 'Final Sentence');
+    const usesR387 = cell.opponentPolicyIdentity.id === r387.id;
+    const expectedTarget = usesR387 ? POISON_ID : LOW_HP_ID;
+    assert.equal(firstResponse.targetId, expectedTarget,
+      'R387 must prefer the same known poisoned target in both opponent-state worlds; R376 retains the low-HP target');
+    const targetBefore = firstResponse.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === expectedTarget
+    );
+    const actorBefore = firstResponse.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === ENEMY_ID
+    );
+    assert.ok(targetBefore && actorBefore, 'the selected response target and actor must exist in the same Engine pre-action snapshot');
+    assert.equal(targetBefore.poisoned === true, usesR387,
+      'R376 must retain the unpoisoned low-HP control while R387 selects the known Poisoned target');
+    assert.equal(targetBefore.poisonTurns > 0, usesR387,
+      'the selected target Poison turn clock must match the policy-specific target choice');
+    const initialEnemy = scenario.initialState.find(unit => String(unit.id) === ENEMY_ID);
+    assert.equal(initialEnemy.hp, 4000);
+    assert.equal(initialEnemy.maxHP, 9000);
+    assert.equal(initialEnemy.maxHP - initialEnemy.hp, 5000,
+      'the synthetic starting state must retain the exact 5,000 HP cap margin');
+    const largestLegalTargetHp = Math.max(...firstResponse.stateBeforeSnapshot
+      .filter(unit => unit.side !== actorBefore.side && unit.alive === true && unit.hp > 0)
+      .map(unit => unit.hp));
+    assert.ok(Number.isFinite(largestLegalTargetHp) && largestLegalTargetHp > 0);
+    assert.equal(actorBefore.alive, true);
+    assert.ok(Number.isFinite(actorBefore.hp) && actorBefore.hp > 0,
+      'the response-time actor HP must be finite and positive');
+    assert.equal(actorBefore.maxHP, 9000,
+      'the response-time actor must retain the exact 9,000 HP maximum');
+    const missingHpAtDecision = actorBefore.maxHP - actorBefore.hp;
+    assert.ok(missingHpAtDecision >= 0.20 * largestLegalTargetHp,
+      'response-time cap margin must cover 20% of maximum legal target HP; actor='
+        + JSON.stringify({ hp: actorBefore.hp, maxHP: actorBefore.maxHP, missingHp: missingHpAtDecision })
+        + ', largestLegalTargetHp=' + largestLegalTargetHp);
+    const lifesteal = firstResponse.ancillaryEvents.find(event =>
+      event.source === 'Final Sentence lifesteal'
+    );
+    assert.ok(lifesteal, 'the maintained Engine must emit Final Sentence lifesteal for the selected response');
+    assert.ok(firstResponse.targetDamage > 0, 'Final Sentence response must deal positive Engine HP damage');
+    const expectedRate = targetBefore.poisoned === true ? 0.20 : 0.10;
+    assert.ok(Math.abs(lifesteal.input / firstResponse.targetDamage - expectedRate) < 1e-9,
+      'the Engine trace must retain the canonical 10%/20% Final Sentence lifesteal rate for the actual selected target');
+    assert.equal(firstResponse.resourceBefore.value, 100,
+      'the Inquisitor must enter Final Sentence at its exact full 100/100 Zeal meter');
+    assert.equal(firstResponse.resourceTransition.consumedBeforeGain, true,
+      'the Engine must consume the full Zeal meter before applying Final Sentence gain');
+    assert.equal(firstResponse.resourceTransition.beforeAction, 100);
+    assert.equal(firstResponse.resourceTransition.beforeGain, 0);
+    assert.equal(firstResponse.resourceTransition.appliedGain, 25);
+    assert.equal(firstResponse.resourceTransition.after, 25);
+    assert.equal(firstResponse.resourceAfter.value, 25,
+      'the Engine continuation snapshot must carry the reconciled 100 -> 25 Zeal transition');
+    assert.ok(lifesteal.healed > 0,
+      'the Engine lifesteal event must report a positive applied heal independently of net post-action HP');
+    assert.equal(lifesteal.hpAfter - lifesteal.hpBefore, lifesteal.healed,
+      'the Engine lifesteal event must reconcile its before/after HP and applied amount');
+    assert.ok(lifesteal.hpAfter < actorBefore.maxHP,
+      'the exact 5,000 HP cap headroom must keep the applied heal below the actor HP cap');
+    assert.equal(cell.candidateOutcomes[0].candidateHandle, 'candidate:0');
+    assert.equal(cell.candidateOutcomes[0].complete, true);
+    assert.equal(cell.candidateOutcomes[0].terminal, true);
+    const receipt = cell.candidateOutcomes[0].continuationReceipt;
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(receipt));
+    assert.equal(receipt.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.id);
+  }
+}
+
 console.log(
-  'R384 Poison-target synergy passed: Venom Rend target-specific Poison damage and supported crit-only Poison riders prefer only consistently known poisoned targets; Final Sentence lifesteal remains Engine-settled without unsupported selected-target bias; Black Sky Volley all-target Rain retains baseline targeting; unknown and contradictory states retain baseline behavior. Simulator assumption only.'
+  'R384 Poison-target damage/crit synergy and R387 cap-safe Final Sentence lifesteal targeting passed; Engine settlement, unknown-state fallback, and all-opponent Rain baseline behavior retained. Simulator assumptions only.'
 );
