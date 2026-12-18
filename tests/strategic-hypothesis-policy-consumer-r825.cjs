@@ -1032,7 +1032,9 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   };
   const poisonRealm = () => {
     if (trapCalls++ > 0) return;
-    for (const name of Object.keys(originals.array)) {
+    const arrayMethodNames = Object.keys(originals.array);
+    for (let index = 0; index < arrayMethodNames.length; index += 1) {
+      const name = arrayMethodNames[index];
       Object.defineProperty(Array.prototype, name, {
         ...originals.array[name],
         value: fail('Array.prototype.' + name)
@@ -1042,12 +1044,16 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
       ...originals.iterator,
       value: fail('Array.prototype[Symbol.iterator]')
     });
-    for (const name of ['has','add']) {
+    const setMethodNames = ['has','add'];
+    for (let index = 0; index < setMethodNames.length; index += 1) {
+      const name = setMethodNames[index];
       Object.defineProperty(Set.prototype, name, {
         ...originals.set[name], value: fail('Set.prototype.' + name)
       });
     }
-    for (const name of ['has','get','set']) {
+    const mapMethodNames = ['has','get','set'];
+    for (let index = 0; index < mapMethodNames.length; index += 1) {
+      const name = mapMethodNames[index];
       Object.defineProperty(Map.prototype, name, {
         ...originals.map[name], value: fail('Map.prototype.' + name)
       });
@@ -1085,12 +1091,22 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
       policyOptions: hostileOptions
     });
   } finally {
-    for (const name of Object.keys(originals.array)) {
+    const arrayMethodNames = Object.keys(originals.array);
+    for (let index = 0; index < arrayMethodNames.length; index += 1) {
+      const name = arrayMethodNames[index];
       Object.defineProperty(Array.prototype, name, originals.array[name]);
     }
     Object.defineProperty(Array.prototype, Symbol.iterator, originals.iterator);
-    for (const name of ['has','add']) Object.defineProperty(Set.prototype, name, originals.set[name]);
-    for (const name of ['has','get','set']) Object.defineProperty(Map.prototype, name, originals.map[name]);
+    const setMethodNames = ['has','add'];
+    for (let index = 0; index < setMethodNames.length; index += 1) {
+      const name = setMethodNames[index];
+      Object.defineProperty(Set.prototype, name, originals.set[name]);
+    }
+    const mapMethodNames = ['has','get','set'];
+    for (let index = 0; index < mapMethodNames.length; index += 1) {
+      const name = mapMethodNames[index];
+      Object.defineProperty(Map.prototype, name, originals.map[name]);
+    }
     Object.defineProperty(String.prototype, 'trim', originals.trim);
     Object.defineProperty(String.prototype, 'startsWith', originals.startsWith);
     Object.defineProperty(Number, 'isSafeInteger', originals.safeInteger);
