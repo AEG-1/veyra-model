@@ -114,6 +114,7 @@ function fighter({id,side,className='Grand Mage',resource=0,attackCore=1000,atta
  return api.effects.makeCombatant({id,side,maxHP:hp,hp,shield:0,resource,resourceMax:100,
   advancedResourceName:'Arcane Charge',class:className,attackCore,attackEquipment,defenseCore,defenseEquipment,
   critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,evadeChance:0,
+  petAttackContribution:0,petDefenseContribution:0,
   tokens:100,tokensMax:100,chaosMarks:0});
 }
 const transition={gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true};
