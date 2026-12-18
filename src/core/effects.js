@@ -6186,8 +6186,8 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
   // earlier destination has already changed. Commit the captured descriptors
   // as one verified transaction: check every applied postcondition, then
   // restore all attempted destinations in reverse order if any check fails.
-  let attemptedWrites = 0;
-  let commitFailure = null;
+  let commitFailed = false;
+  let commitFailure;
   const expectedDescriptor = (descriptor, value) => ({
     value,
     writable: descriptor.writable,
@@ -6215,9 +6215,8 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
     for (let index = 0; index < writes.length; index += 1) {
       const write = writes[index];
       const nextDescriptor = expectedDescriptor(write.descriptor, write.nextValue);
-      // Count the operation before invoking the Proxy-capable writer: a trap
-      // may mutate and then throw, so the failing destination also rolls back.
-      attemptedWrites = index + 1;
+      // The writer is Proxy-capable. Any trap failure, including a
+      // non-Error throw value, enters the rollback path below.
       EFFECTS_OBJECT_DEFINE_PROPERTY(write.owner, write.key, nextDescriptor);
 
       // Verify the complete committed prefix after each operation. This catches
@@ -6249,10 +6248,11 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
       }
     }
   } catch (error) {
+    commitFailed = true;
     commitFailure = error;
   }
 
-  if (commitFailure) {
+  if (commitFailed) {
     // Restoration errors are not conclusive by themselves: a Proxy can throw
     // while rejecting an unnecessary restore of a destination that never
     // changed. The final descriptor sweep determines whether rollback is
@@ -6283,8 +6283,11 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
       ? 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
       : 'STRATEGY_SHIELD_DAMAGE_COMMIT_ROLLBACK_FAILED';
     failure.unitId = snapshot.unitId;
-    failure.field = commitFailure.field || null;
-    failure.reason = commitFailure.reason || 'write_failed';
+    const failureDetails = commitFailure !== null
+      && (typeof commitFailure === 'object' || typeof commitFailure === 'function')
+      ? commitFailure : null;
+    failure.field = failureDetails?.field || null;
+    failure.reason = failureDetails?.reason || 'write_failed';
     failure.rollbackVerified = rollbackVerified;
     failure.cause = commitFailure;
     throw failure;
