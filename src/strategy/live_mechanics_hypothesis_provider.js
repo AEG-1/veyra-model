@@ -1002,6 +1002,16 @@ const aegisObservedLogIds = [];
           }
         ]
       });
+    } else {
+      // No unprojected same-side recipient can have a foreign link under the
+      // available roster. Keep its explicit-empty ledger only as scenario
+      // scaffolding so strict R423 can validate the cloned whole roster.
+      for (let patchIndex = 0; patchIndex < aegisRosterLedgerNoForeignPatches.length; patchIndex += 1) {
+        liveMechanicsArrayAppend(
+          aegisRosterLedgerScaffoldPatches,
+          aegisRosterLedgerNoForeignPatches[patchIndex]
+        );
+      }
     }
   }
 
