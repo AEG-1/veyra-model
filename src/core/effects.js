@@ -7915,7 +7915,7 @@ function advanceApplierAction(units, applierId, {
   }
   const expired = [];
   const plans = [];
-  const applierKey = String(applierId);
+  const applierKey = EFFECTS_STRING_CONSTRUCTOR(applierId);
 
   // Validate every stored timer and every destination before changing the
   // first row. This also covers imported/legacy rows that bypassed
@@ -7988,8 +7988,8 @@ function advanceApplierAction(units, applierId, {
       // this action. Their caller can restrict advancement to the exact row
       // objects present before resolver execution so a new grant keeps its
       // full first-action duration.
-      const existedBeforeAction = eligibleEffectRows === null || eligibleEffectRows.has(effect);
-      const advances = existedBeforeAction && ownerId != null && String(ownerId) === applierKey;
+      const existedBeforeAction = eligibleEffectRows === null || effectsWeakSetHas(eligibleEffectRows, effect);
+      const advances = existedBeforeAction && ownerId != null && EFFECTS_STRING_CONSTRUCTOR(ownerId) === applierKey;
       if (!advances) {
         effectsAppendArrayValue(nextEffects, effect);
         continue;
