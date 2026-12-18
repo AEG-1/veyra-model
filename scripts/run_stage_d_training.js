@@ -1824,10 +1824,10 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
       }
       if (safeTransition !== null) {
         try {
-          // previewResourceTransition captures transition operands, actor
-          // resource aliases and required alive state in one shared read set.
-          // Do not perform a separate alive preflight here: its Proxy callback
-          // could mutate a resource descriptor before the reducer snapshots it.
+          // previewResourceTransition validates survival state in the same
+          // bounded read set as transition operands and resource aliases.
+          // Do not preflight alive here: a Proxy callback on that read could
+          // mutate a resource value before the reducer starts its snapshot.
           actorResourceSnapshotAttempted = true;
           const preview = trainingModules().AdvancedResource.previewResourceTransition(
             resourceTransitionActor.public, safeTransition
@@ -1856,36 +1856,35 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
               values.candidate_resource_transition_applied_gain = preview.appliedGain;
             }
           }
-          } catch (error) {
+        } catch (error) {
           // Actor-ledger unknownness/conflicts block a valid transition
           // preview; malformed formulas/operands stay in a separate class.
           const actorResourceFields = [
-          'resource', 'advancedResource', 'advanced_resource',
-          'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
-          'sourceFieldStates', 'sourceFieldStates.advanced_resource',
-          'sourceFieldStates.advanced_resource_max', 'alive'
+            'resource', 'advancedResource', 'advanced_resource',
+            'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
+            'sourceFieldStates', 'sourceFieldStates.advanced_resource',
+            'sourceFieldStates.advanced_resource_max', 'alive'
           ];
           const actorSourceReadSetRejected =
-          error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
-          && ['source_changed_during_snapshot', 'snapshot_read_set_limit'].includes(error?.reason)
-          && actorResourceFields.includes(error?.field);
+            error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+            && ['source_changed_during_snapshot', 'snapshot_read_set_limit'].includes(error?.reason)
+            && actorResourceFields.includes(error?.field);
           if (error?.code === 'RESOURCE_STATE_UNKNOWN'
-            || error?.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
-            || actorSourceReadSetRejected) {
-          values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
+              || error?.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
+              || actorSourceReadSetRejected) {
+            values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
           } else {
-          // The transition operands can be malformed independently of
-          // the actor's own resource ledger. In that case keep the useful
-          // actor resource feature from one standalone reducer snapshot.
-          actorResourceSnapshotAttempted = false;
-          setTransitionDisposition('malformed');
+            // The transition operands can be malformed independently of
+            // the actor's own resource ledger. In that case keep the useful
+            // actor resource feature from one standalone reducer snapshot.
+            actorResourceSnapshotAttempted = false;
+            setTransitionDisposition('malformed');
           }
         }
-        }
       }
-
     }
   }
+
   // Candidate action effects and actor resource fraction must describe the
   // same decision-time snapshot. A successful transition preview already
   // carries the actor's before/max values from its combined read set; do not
