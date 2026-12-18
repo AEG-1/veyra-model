@@ -3997,7 +3997,7 @@ for (const configure of [
       decisionModule: LiveHypothesisDecision
     });
     assert.equal(fullSixRecipientSet, null,
-      'six recipient groups exceed the five-recipient session limit even though their full two-policy product is below the global 256-world ceiling; no prefix is scored');
+      'six recipient groups exceed the five-recipient session limit even though their full two-policy product is below the global 512-world ceiling; no prefix is scored');
     let builderCalls = 0;
     const sixRecipientSession = createLiveMechanicsHypothesisSession({
       decisionModule: {
@@ -4329,7 +4329,7 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(combined.coverage.hypothesisGroupCount, 5,
     'Aegis lifecycle/allocation, Bleed, Burn and Seal remain independent source-linked groups');
   assert.equal(combined.coverage.generatedScenarioCount, 240,
-    '3 Aegis lifecycle × 2 allocation × 2 Seal × 4 Bleed × 5 Burn alternatives are fully enumerated below the 256-world cap; active Poison remains known and unweighted');
+    '3 Aegis lifecycle × 2 allocation × 2 Seal × 4 Bleed × 5 Burn alternatives are fully enumerated below the 512-world cap; active Poison remains known and unweighted');
 
   assert.equal(combined.coverage.optionCoverageComplete, true);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
