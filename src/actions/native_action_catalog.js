@@ -2892,7 +2892,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
     'turnIdentitySha256', 'actorIdentitySha256', 'actorSide', 'actorSideSourcePath',
     'targetSide', 'targetSideSourcePath', 'targetCount', 'unresolvedFields', 'recipients', 'evidence'
   ];
-  tokenBoundaryArraySort(allowedProjectionFields);
+  tokenBoundaryArraySort(projectionFields);
   const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   if (!projection || typeof projection !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection)
       || tokenBoundaryArrayJoin(tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(projection)), '|') !== tokenBoundaryArrayJoin(projectionFields, '|')
@@ -2917,7 +2917,8 @@ function validateReviveRecipientStateProjection(projection, skill) {
     'targetKey', 'hpSourceState', 'aliveSourceState', 'maxHpSourceState',
     'shieldSourceState', 'reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState',
     'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
-  ].sort();
+  ];
+  tokenBoundaryArraySort(recipientFields);
   const keys = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
   const unresolved = [];
   const allowedStates = {
@@ -2949,7 +2950,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
     if (defeated) {
       for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
         if (!tokenBoundaryArrayIncludes(['number_zero', 'number_positive'], row[field])) {
-          unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
+          tokenBoundaryArrayPush(unresolved, row.targetKey + ':' + field + '=' + row[field]);
         }
       }
     }
@@ -2972,9 +2973,9 @@ function createReviveRecipientStateCoverageR489(projection) {
       || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection.unresolvedFields) || projection.unresolvedFields.length !== 0
       || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection.recipients) || projection.recipients.length === 0
       || !tokenBoundaryArraySome(projection.recipients, row => row && row.sameSideAsActor === true
-        && ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
+        && tokenBoundaryArrayIncludes(['boolean_false', 'number_zero'], row.aliveSourceState)
         && row.hpSourceState === 'number_zero')) return null;
-  const rows = projection.recipients.map(recipient => ({
+  const rows = tokenBoundaryArrayMap(projection.recipients, recipient => ({
     targetKey: recipient.targetKey,
     hpSourceState: recipient.hpSourceState,
     aliveSourceState: recipient.aliveSourceState,
