@@ -9812,6 +9812,11 @@ function inspectTimedModifierCommitDestination(write, expectedDescriptor, mismat
   } catch (_reflectionError) {
     return { write, reason: 'reflection_failure' };
   }
+  // Object.getOwnPropertyDescriptor returns undefined for an absent own
+  // field; the preflight plan uses null as its internal absence sentinel.
+  // Normalize only that sentinel pair so ordinary combatants without an
+  // effects array can still enter the transaction.
+  if (actual === undefined) actual = null;
   if (!timedModifierDescriptorMatches(actual, expectedDescriptor)) {
     return { write, reason: mismatchReason };
   }
