@@ -510,7 +510,7 @@ function rosterIdentity(roster) {
   // This identity pass runs after caller-owned provider traps may have
   // executed. Use indexed reads and a bounded insertion sort rather than
   // ambient Array/Set prototype methods from the mutable page realm.
-  const identity = new LIVE_EMPTY_ARRAY_CONSTRUCTOR(roster.length);
+  const identity = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(roster.length);
   for (let index = 0; index < roster.length; index += 1) {
     const unit = roster[index];
     record(unit, 'world roster unit ' + index);
