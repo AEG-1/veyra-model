@@ -3231,6 +3231,7 @@ for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index +=
 }
 
 function riderSnapshotSameOwnDescriptor(left, right) {
+  if (left === right) return true;
   if (!left || !right || left.configurable !== right.configurable
       || left.enumerable !== right.enumerable) return false;
   const leftIsData = riderSnapshotHasOwn(left, 'value');
