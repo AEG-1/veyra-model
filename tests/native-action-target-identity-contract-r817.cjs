@@ -2763,6 +2763,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
 // not live server legality or unobserved gain/refund/proc semantics.
 {
   const fixture = baseRoster();
+  fixture.roster[0].chaosMarks = 0;
   const before = structuredClone(fixture.roster);
   const skillName = 'Power Slash';
   const canonicalCost = skillBook().skills[skillName].cost;
