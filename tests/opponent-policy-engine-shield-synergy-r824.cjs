@@ -1074,8 +1074,11 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
     const expectedTarget = selectedByR388 ? POISONED_ID : ROOT_ID;
     assert.equal(firstResponse.targetId, expectedTarget,
       'R376 keeps low-HP target selection while R388 prefers the larger Poison-conditioned max-HP rider');
-    assert.equal(firstResponse.base.targetAfterSkill, selectedByR388 ? 12000 : 3000,
+    const expectedRiderDamage = selectedByR388 ? 12000 : 3000;
+    assert.equal(firstResponse.damageStages.afterSkill, expectedRiderDamage,
       'the Engine trace must apply maxHP × 6% to the poisoned high-maxHP target or maxHP × 3% to the unpoisoned baseline target');
+    assert.equal(firstResponse.skillRiders.skillDamageBase, expectedRiderDamage,
+      'the R824 skill-rider projection must preserve the same Engine-resolved Venom Rend component');
     const selectedBefore = firstResponse.stateBeforeSnapshot.find(unit =>
       String(unit.id) === expectedTarget
     );
