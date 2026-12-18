@@ -6,7 +6,10 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 
 const assert = require('node:assert/strict');
-const api = require('../dist/veyra-headless-runtime-r508.cjs');
+// The counterfactual runner and its Engine load the source Effects module via __require.
+// Use that exact module instance for fixture combatants: its private ownership WeakSet
+// cannot recognize objects branded by the separately bundled dist runtime.
+const effects = global.__require('src/core/effects.js');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
@@ -31,7 +34,7 @@ function makeCombatant({
   attackEquipment = 0,
   defenseCore = 5
 }) {
-  const unit = api.effects.makeCombatant({
+  const unit = effects.makeCombatant({
     id,
     side,
     class: className,
