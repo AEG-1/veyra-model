@@ -449,10 +449,26 @@ function stableJson(value) {
 }
 function candidateIdentity(action) {
   record(action, 'candidate action');
-  const material = clone(action);
-  delete material.actionId;
-  delete material.legalityEvidence;
-  delete material.tokenTransitionEvidence;
+  // Same-response current-viewer descriptor metadata is presentation-only.
+  // It must not contribute to candidate identity, and a page-owned accessor
+  // in that observation must never execute during identity normalization.
+  const actionDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(action);
+  const actionKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(actionDescriptors);
+  const identityInput = {};
+  for (let index = 0; index < actionKeys.length; index += 1) {
+    const key = actionKeys[index];
+    if (key === 'currentViewerSkillDescriptor'
+        || key === 'actionId'
+        || key === 'legalityEvidence'
+        || key === 'tokenTransitionEvidence') continue;
+    const descriptor = actionDescriptors[key];
+    if (!descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) continue;
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(identityInput, key, {
+      value: descriptor.value, enumerable: true, configurable: true, writable: true
+    });
+  }
+  const material = clone(identityInput);
   const skillName = typeof material.skill === 'string' ? material.skill : material.skill?.name;
   if (typeof skillName !== 'string' || !skillName.trim()) {
     throw new TypeError('candidate action must have a stable skill name');
