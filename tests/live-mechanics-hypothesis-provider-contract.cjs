@@ -4865,7 +4865,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   });
   assert.ok(tokenSet, 'a known same-response actor token ledger should produce settlement worlds');
   assert.equal(tokenSet.coverage.probabilitiesAssigned, false);
-  assert.equal(tokenSet.coverage.mechanicCoverageComplete, false);
+  assert.equal(tokenSet.coverage.truncated, false);
+  assert.equal(tokenSet.coverage.generatedScenarioCount, tokenSet.scenarios.length,
+    'candidate-scoped token worlds remain a complete, untruncated scenario product');
   const policyRows = [];
   for (const scenario of tokenSet.scenarios) {
     const row = scenario.hypothesisTrace.find(trace =>
