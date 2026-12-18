@@ -1423,7 +1423,69 @@ async function main() {
                       candidateHandle:'candidate:0',
                       scoreRange:{min:-0.25,max:0.75},
                       rankRange:{best:1,worst:2},
-                      privateTargetId:'private-hypothesis-target'
+                      availability:{presentWorldCount:3,totalWorldCount:3},
+                      privateTargetId:'private-hypothesis-target',
+                      availabilityByWorld:[
+                        {
+                          worldIndex:0,status:'available',
+                          candidatePresentation:{
+                            actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+                            tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+                            readinessGates:{
+                              cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+                            }
+                          ,
+                            currentViewerDescriptorObservation:{
+                              source:'same_response_current_viewer_me_skills',
+                              authority:'observational_only_not_legality',
+                              cooldownRemaining:{status:'observed',value:0},
+                              chargesRemaining:{status:'observed',value:2},
+                              available:{status:'observed',value:false},
+                              privateSkillName:'Slash',privateActorId:'actor-private-identity'
+                            }},
+                          candidateDisposition:{
+                            status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+                            candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+                            skillStatus:'available',targetDisposition:{status:'eligible'},
+                            availabilityGates:{
+                              cooldown:{status:'satisfied'},charges:{status:'satisfied'},
+                              ultimateReadiness:{status:'not_applicable'},resourceReadiness:{status:'satisfied'},
+                              statusRestrictions:{status:'satisfied'},modeRestrictions:{status:'satisfied'},
+                              skillSpecificRestrictions:{status:'satisfied'}
+                            },
+                            hypothesisAssumptions:[{
+                              assumption:'Poison may be active in this mechanics world.',
+                              evidenceClass:'simulator_assumption',evidenceRefs:['private-event-log-id']
+                            }]
+                          }
+                        },
+                        {
+                          worldIndex:1,status:'available',
+                          candidatePresentation:{
+                            actionType:'skill',skillKind:'atk',targetCount:1,targetBinding:'single_target',
+                            tokenCost:0,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'unknown',
+                            readinessGates:{
+                              cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+                            }
+                          },
+                          candidateDisposition:{
+                            status:'available',candidateOrigin:'hypothesis_modified_candidate',
+                            candidateDerivedFromHypothesis:true,legalityStatus:'conditional_inferred_hypothesis_candidate',
+                            skillStatus:'available',targetDisposition:{status:'eligible'},
+                            availabilityGates:{
+                              cooldown:{status:'unknown'},charges:{status:'satisfied'},
+                              ultimateReadiness:{status:'not_applicable'},resourceReadiness:{status:'satisfied'},
+                              statusRestrictions:{status:'satisfied'},modeRestrictions:{status:'satisfied'},
+                              skillSpecificRestrictions:{status:'satisfied'}
+                            },
+                            hypothesisAssumptions:[]
+                          }
+                        }
+                      ]
                     },
                     {
                       candidateHandle:'private-hypothesis-target',
@@ -1520,6 +1582,10 @@ async function main() {
   assert.equal(diagnosticStatus.lastReconciliation.status,'no_pending_submission');
   assert.equal(diagnosticStatus.lastResult.actorTurnStatus,'current_viewer_actor_verified');
   assert.equal(diagnosticStatus.lastResult.turnNo,4);
+  assert.deepEqual({...diagnosticStatus.lastResult.sourceWatermark},{
+    status:'same_response_bound',source:'same_origin_state_get',pageMatchBound:true,
+    actorSide:'ally',responseTurnNo:4,decisionTurnNo:4,localStateReadAgeMs:175
+  },'the preview carries the exact page-match, actor-side and same-response turn watermark');
   assert.equal(diagnosticStatus.lastResult.candidateAvailability,'available');
   assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'completeness_unverified',
     'an observed candidate count is not itself a completeness receipt');
@@ -1601,7 +1667,67 @@ async function main() {
       {
         candidateHandle:'candidate:0',
         scoreRange:{min:-0.25,max:0.75},
-        rankRange:{best:1,worst:2}
+        rankRange:{best:1,worst:2},
+        availability:{presentWorldCount:3,totalWorldCount:3},
+        availabilityByWorldCount:2,
+        availabilityByWorld:[
+          {
+            worldIndex:0,status:'available',reasonCode:'not_observed',
+            candidatePresentation:{
+              actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+              tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+              readinessGates:{
+                cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              }
+            ,
+              currentViewerDescriptorObservation:{
+                source:'same_response_current_viewer_me_skills',
+                authority:'observational_only_not_legality',
+                cooldownRemaining:{status:'observed',value:0},
+                chargesRemaining:{status:'observed',value:2},
+                available:{status:'observed',value:false}
+              }},
+            candidateDisposition:{
+              status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+              candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+              skillStatus:'available',targetStatus:'eligible',
+              readinessGates:{
+                cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              },
+              hypothesisAssumptions:[{
+                assumption:'Poison may be active in this mechanics world.',
+                evidenceClass:'simulator_assumption'
+              }]
+            }
+          },
+          {
+            worldIndex:1,status:'available',reasonCode:'not_observed',
+            candidatePresentation:{
+              actionType:'skill',skillKind:'atk',targetCount:1,targetBinding:'single_target',
+              tokenCost:0,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'unknown',
+              readinessGates:{
+                cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              }
+            },
+            candidateDisposition:{
+              status:'available',candidateOrigin:'hypothesis_modified_candidate',
+              candidateDerivedFromHypothesis:true,legalityStatus:'conditional_inferred_hypothesis_candidate',
+              skillStatus:'available',targetStatus:'eligible',
+              readinessGates:{
+                cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              },
+              hypothesisAssumptions:[]
+            }
+          }
+        ]
       },
       {
         candidateHandle:null,
@@ -1629,9 +1755,81 @@ async function main() {
     'the browser status bounds visible candidate ranges to five');
   assert.equal(diagnosticStatus.lastResult.hypothesisAnalysis.assumptions.length,8,
     'the browser status bounds visible assumption traces to eight');
+  // A decision whose Engine turn does not equal the turn watermark from the
+  // same-response GET is withheld, even if the Engine returned a candidate.
+  diagnosticOnResult({
+    status:'shadow_only',
+    actorId:'private-actor-id',
+    actorBattleKey:'private-battle-key',
+    turnNo:5,
+    legalActionCount:1,
+    chosenAction:{actorId:'private-actor-id',skill:{name:'Taunt'},targetId:'private-target-id'},
+    decision:{
+      liveHypothesisAnalysis:{
+        status:'conditional_live_analysis',
+        worldCount:1,
+        hypothesisSet:{complete:false,assumptions:[]},
+        probabilitiesAssigned:false,
+        recommendation:{
+          status:'conditional_live_candidate_in_incomplete_hypothesis_set',
+          candidateHandle:'candidate:0',liveSubmissionAuthorized:false
+        },
+        rankedCandidates:[{
+          candidateHandle:'candidate:0',status:'ranked',
+          scoreRange:{min:0.5,max:0.5},rankRange:{best:1,worst:1}
+        }]
+      }
+    },
+    submission:{status:'disabled',requestSent:false}
+  });
+  const mismatchedStatus=diagnosticHost.getStatus().lastResult;
+  assert.equal(mismatchedStatus.sourceWatermark.status,'turn_mismatch');
+  assert.equal(mismatchedStatus.selectedAction.status,'withheld_unbound_source');
+  assert.equal(mismatchedStatus.hypothesisAnalysis.recommendation.status,'withheld_unbound_source');
+  assert.equal(mismatchedStatus.hypothesisAnalysis.recommendation.candidateHandle,null);
+  assert.equal(mismatchedStatus.hypothesisAnalysis.rankedCandidates.length,0,
+    'a stale or mismatched source watermark cannot expose an actionable ranked candidate');
+  assert.equal(mismatchedStatus.requestOutcome.requestSent,false);
+  assert.equal(JSON.stringify(mismatchedStatus).includes('private-actor-id'),false);
+  assert.equal(JSON.stringify(mismatchedStatus).includes('Taunt'),false);
+
   assert.equal(diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates.some(
     row=>row.candidateHandle==='candidate:4'),false,
     'candidates beyond the diagnostic display cap are not emitted');
+  const safeCandidate = diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates[0];
+  assert.equal(safeCandidate.candidatePresentation,undefined,
+    'union rows do not flatten the first world action into a global descriptor');
+  assert.deepEqual({ ...safeCandidate.availability }, { presentWorldCount: 3, totalWorldCount: 3 },
+    'the host preserves aggregate candidate presence across modeled worlds');
+  assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.skillKind,'atk');
+  assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.targetCount,2);
+  assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.tokenCost,4);
+  assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.readinessStatus,'ready');
+  assert.deepEqual(safeCandidate.availabilityByWorld[0].candidatePresentation.currentViewerDescriptorObservation,{
+    source:'same_response_current_viewer_me_skills',
+    authority:'observational_only_not_legality',
+    cooldownRemaining:{status:'observed',value:0},
+    chargesRemaining:{status:'observed',value:2},
+    available:{status:'observed',value:false}
+  });
+  assert.equal(JSON.stringify(safeCandidate).includes('Slash'),false,
+    'private skill identity is removed from the current-viewer descriptor projection');
+  assert.equal(JSON.stringify(safeCandidate).includes('actor-private-identity'),false,
+    'private actor identity is removed from the current-viewer descriptor projection');
+  assert.equal(JSON.stringify(safeCandidate).includes('Slash'),false);
+  assert.equal(JSON.stringify(safeCandidate).includes('actor-private-identity'),false);
+  assert.equal(safeCandidate.availabilityByWorld[0].candidateDisposition.targetStatus,'eligible');
+  assert.equal(safeCandidate.availabilityByWorld[1].candidatePresentation.targetCount,1,
+    'the second mechanics world keeps its own target cardinality');
+  assert.equal(safeCandidate.availabilityByWorld[1].candidatePresentation.tokenCost,0,
+    'the second mechanics world keeps its own fixed-rule cost');
+  assert.equal(safeCandidate.availabilityByWorld[1].candidatePresentation.readinessStatus,'unknown',
+    'the second mechanics world keeps its own unresolved readiness');
+  assert.equal(safeCandidate.availabilityByWorld[1].candidateDisposition.legalityStatus,
+    'conditional_inferred_hypothesis_candidate');
+  assert.deepEqual(safeCandidate.availabilityByWorld[0].candidateDisposition.hypothesisAssumptions,[{
+    assumption:'Poison may be active in this mechanics world.',evidenceClass:'simulator_assumption'
+  }],'per-world assumptions are retained without evidence references or private IDs');
   assert.equal(submitCalls,0,'the diagnostic transport is never asked to submit in shadow mode');
   const serializedDiagnostics=JSON.stringify(diagnosticStatus);
   const serializedCallback=JSON.stringify(reportedDiagnostics);
@@ -1838,10 +2036,14 @@ async function main() {
     'malformed or caller-controlled candidate-set proof is not promoted');
   assert.equal(coverageDiagnosticCallbacks[1].candidateSetCoverage,null);
 
-  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.status,'selected');
+  assert.equal(coverageDiagnosticCallbacks[0].sourceWatermark.status,'unresolved',
+    'a synchronous Engine result without a completed same-origin state GET has no source watermark');
+  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.status,'withheld_unbound_source',
+    'configured-policy selections remain withheld until the exact response is bound');
   assert.equal(coverageDiagnosticCallbacks[0].selectedAction.candidateHandle,null,
-    'the configured-policy baseline does not borrow a hypothesis candidate handle');
-  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.selectionBasis,'configured_policy');
+    'an unbound configured-policy baseline cannot expose a hypothesis candidate handle');
+  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.selectionBasis,'not_observed',
+    'the selection basis is withheld without a same-response state watermark');
   assert.equal(coverageDiagnosticCallbacks[1].selectedAction.candidateHandle,null,
     'an unrecognized caller-controlled decision basis cannot attach a candidate handle');
   assert.equal(coverageDiagnosticCallbacks[1].selectedAction.selectionBasis,'not_observed',
@@ -1877,28 +2079,21 @@ async function main() {
     assert.equal(unresolvedMultiWorldJson.includes(secret),false,
       'withheld multi-world diagnostics omit raw world and missing-cell identities');
   }
-  assert.equal(unresolvedOutcomeDiagnostics.selectedAction.status,'withheld_unresolved_outcome',
-    'the host distinguishes safe policy abstention from a generic missing selection');
+  assert.equal(unresolvedOutcomeDiagnostics.sourceWatermark.status,'unresolved',
+    'this synchronous callback has no same-origin state GET watermark');
+  assert.equal(unresolvedOutcomeDiagnostics.selectedAction.status,'withheld_unbound_source',
+    'source binding takes precedence over any action-outcome abstention detail');
   assert.deepEqual({...unresolvedOutcomeDiagnostics.selectedAction},{
-    status:'withheld_unresolved_outcome',
+    status:'withheld_unbound_source',
     actionType:'not_observed',
     candidateHandle:null,
     selectionBasis:'not_observed',
-    targetCount:0
+    targetCount:null
   });
   assert.equal(unresolvedOutcomeDiagnostics.hypothesisAnalysis.recommendation.status,
-    'withheld_unresolved_action_outcomes');
-  assert.deepEqual({...unresolvedOutcomeDiagnostics.hypothesisAnalysis.rankedCandidates[0]},{
-    candidateHandle:'candidate:0',
-    status:'outcome_unresolved',
-    scoreRange:null,
-    rankRange:null
-  },'unresolved candidates remain visible without scores, ranks, or raw outcome evidence');
-  assert.deepEqual({...unresolvedOutcomeDiagnostics.hypothesisAnalysis.rankedCandidates[1]},{
-    candidateHandle:'candidate:1',
-    scoreRange:{min:-0.5,max:0.1},
-    rankRange:{best:2,worst:3}
-  },'the browser retains an independently scoreable sibling candidate');
+    'withheld_unbound_source');
+  assert.deepEqual(unresolvedOutcomeDiagnostics.hypothesisAnalysis.rankedCandidates,[],
+    'unbound source responses expose no candidate rows, even unresolved ones');
   assert.equal(unresolvedOutcomeDiagnostics.requestOutcome.requestSent,false);
   const coverageDiagnosticJson=JSON.stringify(coverageDiagnosticHost.getStatus())
     + JSON.stringify(coverageDiagnosticCallbacks);
