@@ -23,6 +23,11 @@ const LIVE_OBSERVATION_SET_ADD = Set.prototype.add;
 const LIVE_OBSERVATION_SET_HAS = Set.prototype.has;
 const LIVE_OBSERVATION_REFLECT_APPLY = Reflect.apply;
 const LIVE_OBSERVATION_ARRAY_IS_ARRAY = Array.isArray;
+const LIVE_OBSERVATION_STRING = String;
+const LIVE_OBSERVATION_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const LIVE_OBSERVATION_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 
 function liveObservationSetAdd(set, value) {
   LIVE_OBSERVATION_REFLECT_APPLY(LIVE_OBSERVATION_SET_ADD, set, [value]);
@@ -41,7 +46,8 @@ function liveObservationSetFromIndexedValues(values) {
 }
 
 function appendOwnArrayValue(array, value) {
-  Object.defineProperty(array, String(array.length), {
+  const index = array.length;
+  LIVE_OBSERVATION_OBJECT_DEFINE_PROPERTY(array, index, {
     value, writable: true, enumerable: true, configurable: true
   });
 }
@@ -128,10 +134,15 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
 
   function participantBinding(details, participantField) {
     if (!details) return { ref: null, knownness: 'not_observed_no_details' };
-    if (!Object.prototype.hasOwnProperty.call(details, participantField)) {
-      return { ref: null, knownness: 'not_present_in_event' };
+    const participantDescriptor =
+      LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, participantField);
+    if (!participantDescriptor) return { ref: null, knownness: 'not_present_in_event' };
+    const participantIsData = LIVE_OBSERVATION_REFLECT_APPLY(
+      LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, participantDescriptor, ['value']);
+    if (!participantIsData) {
+      return { ref: null, knownness: 'unread_event_participant_accessor' };
     }
-    const participant = details[participantField];
+    const participant = participantDescriptor.value;
     if (participant === null) {
       return { ref: null, knownness: 'observed_explicit_null' };
     }
@@ -183,7 +194,7 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
   };
   for (let index = 0; index < batch.logRows.length; index += 1) {
     const row = batch.logRows[index];
-    if (!row || !Number.isSafeInteger(row.logId) || row.logId < 1) {
+    if (!row || !LIVE_OBSERVATION_NUMBER_IS_SAFE_INTEGER(row.logId) || row.logId < 1) {
       fail('R246_RESPONSE_EVENT_SEQUENCE_LOG_ID_INVALID',
         'R246 response log rows must carry unique positive log IDs');
     }
@@ -195,18 +206,31 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
     if (target.ref !== null) coverage.targetRosterBoundCount += 1;
     else coverage.targetIdentityUnresolvedCount += 1;
 
-    const supportedKind = typeof row.kind === 'string'
+    const kindDescriptor = details
+      ? LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, 'kind')
+      : null;
+    const kindIsData = kindDescriptor && LIVE_OBSERVATION_REFLECT_APPLY(
+      LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, kindDescriptor, ['value']);
+    const rawKind = kindIsData ? kindDescriptor.value : undefined;
+    const kindValueObserved = kindIsData && rawKind !== null && rawKind !== undefined;
+    const supportedKind = kindValueObserved && typeof row.kind === 'string'
       && isSupportedResponseEventKind(row.kind);
     const eventKind = supportedKind ? row.kind
-      : row.hasDetails === true ? 'other_kind' : null;
+      : kindValueObserved ? 'other_kind' : null;
+    const eventKindKnownness = supportedKind ? 'observed_supported_kind'
+      : !details ? 'untyped_or_no_details'
+        : !kindDescriptor ? 'details_present_kind_absent'
+          : !kindIsData ? 'details_kind_accessor_unread'
+            : rawKind === null ? 'observed_explicit_null'
+              : rawKind === undefined ? 'observed_explicit_undefined'
+                : 'observed_unrecognized_kind';
     events[events.length] = {
-      eventRef: 'live-response:' + String(batch.matchId) + ':log:' + String(row.logId),
+      eventRef: 'live-response:' + LIVE_OBSERVATION_STRING(batch.matchId) + ':log:' + LIVE_OBSERVATION_STRING(row.logId),
       responseOrdinal: index,
       logId: row.logId,
       eventKind,
-      eventKindKnownness: supportedKind ? 'observed_supported_kind'
-        : row.hasDetails === true ? 'observed_unrecognized_kind' : 'untyped_or_no_details',
-      sourcePath: 'new_logs[id=' + String(row.logId) + '].details',
+      eventKindKnownness,
+      sourcePath: 'new_logs[id=' + LIVE_OBSERVATION_STRING(row.logId) + '].details',
       detailsPresent: row.hasDetails === true,
       formulaPresent: row.hasFormula === true,
       actorRef: actor.ref,
@@ -1431,7 +1455,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
     }
     const batch = extractLiveCombatStatObservationsResearch246(payload, options);
     if (batch.matchId == null) fail('R246_MATCH_ID_REQUIRED_FOR_LEDGER', 'season_match.id or match_id is required to accumulate a ledger');
-    const key = String(batch.matchId);
+    const key = LIVE_OBSERVATION_STRING(batch.matchId);
     let state = matches.get(key);
     if (!state) {
       state = {
