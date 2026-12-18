@@ -200,6 +200,20 @@ function noMutationResolver({ state }) {
   'shared candidate and Engine validation must bind the ledger to the canonical skill-book cost');
 
   assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 0.5 },
+    skillName: 'Power Slash',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    tokenTransitionErrorLabel: 'Power Slash tokenTransition',
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), error => error instanceof TypeError
+    && error.message === 'Power Slash tokenTransition.cost must be a nonnegative safe integer',
+  'the shared validator must preserve a catalog consumer-specific malformed-cost diagnostic');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
     transition: ledger,
     skillName: 'Heal',
     canonicalCost: 5,
