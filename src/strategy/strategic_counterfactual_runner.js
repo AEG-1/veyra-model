@@ -17,6 +17,7 @@
  * provider.
  */
 const crypto = __nativeRequire("crypto");
+const R824_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const { chooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { projectVeyraDecisionObservation, buildActorObservableSelectorInput: buildSafeActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
@@ -874,7 +875,7 @@ function attachRiderOutcomeFailureContext(error, roster, action, actor, target, 
     const field = fields[index];
     if (field[1] === undefined || field[1] === null) continue;
     try {
-      Object.defineProperty(error, field[0], {
+      R824_OBJECT_DEFINE_PROPERTY(error, field[0], {
         value: field[1],
         enumerable: true,
         configurable: true,
