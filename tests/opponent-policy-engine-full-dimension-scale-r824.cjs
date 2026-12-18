@@ -19,7 +19,6 @@ const ROOT_SKILL = 'Slash';
 const HYPOTHESIS_SKILL = 'Power Slash';
 const RESPONSE_SKILL = 'Judgment Bash';
 const EVIDENCE = 'Synthetic full-dimension R824 capacity fixture; not source legality, R509 acceptance, WPR qualification or live-action authority.';
-const ROOT_ACTOR_CONTINUATION_HP = 1000000;
 const DIGEST = value => String(value).repeat(64);
 const BENCHMARK_MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname,
   'fixtures/r824-multiworld-rollout-benchmark-r1389.json'), 'utf8'));
@@ -27,7 +26,11 @@ assert.equal(BENCHMARK_MANIFEST.schema, 'veyra.r824_multiworld_rollout_benchmark
 assert.equal(BENCHMARK_MANIFEST.qualification, 'synthetic_capacity_diagnostic_only');
 assert.equal(BENCHMARK_MANIFEST.mechanicsWorlds.length, 2);
 assert.equal(BENCHMARK_MANIFEST.responsePolicies.length, 8);
-assert.deepEqual(Object.keys(BENCHMARK_MANIFEST.workloads).sort(),
+assert.deepEqual(BENCHMARK_MANIFEST.controlledActorHpByBand, [120, 145, 170, 195]);
+assert.equal(BENCHMARK_MANIFEST.primaryOpponentAttackCore, 30);
+assert.equal(BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp, 1000000);
+assert.deepEqual(BENCHMARK_MANIFEST.preparedRootReuseProbe.stateWorldIndices, [0, 1, 2, 3]);
+assert.deepEqual(BENCHMARK_MANIFEST.decisionChoiceProbe.expectedTerminalUtilities, [0, 0, 1]);assert.deepEqual(Object.keys(BENCHMARK_MANIFEST.workloads).sort(),
   ['stress', 'typical', 'typicalFullHorizon'].sort());
 const ENGINE_MODULE_REGISTRY = JSON.parse(fs.readFileSync(path.join(__dirname,
   '..', 'build', 'module-registry.json'), 'utf8'));
@@ -54,7 +57,7 @@ const ENGINE_BUILD_IDENTITY = {
 };
 const BENCHMARK_MANIFEST_SHA256 = Runner.hashJson(BENCHMARK_MANIFEST);
 
-function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
+function fighter(id, side, position, attackEquipment, hp, defenseCore = 5, attackCore = 10000) {
   const unit = api.effects.makeCombatant({
     id,
     side,
@@ -74,7 +77,7 @@ function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
     retaliationCritChance: 0,
     retaliationCritMultiplier: 1,
     evadeChance: 0,
-    attackCore: 10000,
+    attackCore,
     attackEquipment,
     petAttackContribution: 0,
     defenseCore,
@@ -88,21 +91,23 @@ function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
 
 function makeStateScenario(stateIndex, mechanicsId) {
   const equipment = (stateIndex % 8) * 50;
-  const hpOffset = Math.floor(stateIndex / 8) * 25;
+  const hpBand = Math.floor(stateIndex / 8);
+  const hpOffset = hpBand * 25;
+  const controlledActorHp = BENCHMARK_MANIFEST.controlledActorHpByBand[hpBand];
   const initialState = [];
   const initiativeOrder = [];
 
   for (let position = 1; position <= 5; position += 1) {
     const allyId = 'ally-paladin-' + position;
     const enemyId = 'enemy-paladin-' + position;
-    // This scale fixture measures multi-turn response and receipt production.
-    // Keep its controlled root actor alive across the first full initiative
-    // cycle; ordinary allied/opponent HP variation remains in the other rows.
-    const allyHp = position === 1 ? ROOT_ACTOR_CONTINUATION_HP
-      : position === 2 ? 100 : 0;
+    // Primary worlds retain bounded controlled-actor HP strata. A second
+    // living ally makes the target-selection exposure depend on that HP.
+    const allyHp = position === 1 ? controlledActorHp
+      : position === 2 ? 160 : 0;
     const enemyHp = position <= 3 ? 100 + position * 10 + hpOffset : 0;
     initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
-    initialState.push(fighter(enemyId, 'enemy', position, equipment, enemyHp));
+    initialState.push(fighter(enemyId, 'enemy', position, equipment, enemyHp, 5,
+      BENCHMARK_MANIFEST.primaryOpponentAttackCore));
     initiativeOrder.push(allyId, enemyId);
   }
 
@@ -115,8 +120,10 @@ function makeStateScenario(stateIndex, mechanicsId) {
     sourceMatchFinalAtMs: 3000,
     scenarioStartedAtMs: 110,
     benchmarkStateIndex: stateIndex,
-    benchmarkHpBand: Math.floor(stateIndex / 8),
+    benchmarkHpBand: hpBand,
     benchmarkEquipmentLevel: equipment,
+    benchmarkControlledActorHpBand: hpBand,
+    benchmarkControlledActorHp: controlledActorHp,
     randomSeed: BENCHMARK_MANIFEST.stateSeedBase + stateIndex,
     initialActorId: ACTOR_ID,
     initiativeOrder,
@@ -289,6 +296,13 @@ for (let stateIndex = 0; stateIndex < stateWorldCountPerMechanics; stateIndex +=
 assert.equal(worlds.length, stateWorldCountPerMechanics * mechanicsWorlds.length);
 assert.equal(verifiedRootCandidateSetsByWorld.length, worlds.length);
 assert.equal(worlds[0].worldId, 'r824-scale-mechanics-baseline-state-01');
+const primaryControlledActorHp = [...new Set(worlds
+  .filter(world => world.worldId.includes('-mechanics-baseline-'))
+  .map(world => world.scenario.benchmarkControlledActorHp))];
+assert.deepEqual(primaryControlledActorHp, BENCHMARK_MANIFEST.controlledActorHpByBand,
+  'primary worlds must span the manifest-pinned bounded controlled-actor HP bands');
+assert.ok(primaryControlledActorHp[0] >= 100 && primaryControlledActorHp.at(-1) <= 250,
+  'primary controlled-actor HP must remain bounded rather than using the reuse probe health');
 for (const mechanics of mechanicsWorlds) {
   const stateWorlds = worlds.filter(world => world.worldId.includes('mechanics-' + mechanics.id + '-'));
   assert.equal(stateWorlds.length, stateWorldCountPerMechanics);
@@ -308,16 +322,19 @@ for (let stateIndex = 0; stateIndex < stateWorldCountPerMechanics; stateIndex +=
   assert.equal(baseline.scenario.initialStateCluster, hypothesis.scenario.initialStateCluster);
 }
 
+function createDecisionPointIdentity(world, candidateSet) {
+  return {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId: ACTOR_ID,
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: Runner.hashJson(world.scenario.initialState),
+    candidateSetSha256: candidateSet.candidateSetSha256,
+    candidateCount: candidateSet.legalActions.length
+  };
+}
 const verifiedRootLegalActions = verifiedRootCandidateSetsByWorld[0].legalActions;
-const decisionPointIdentity = {
-  schema: Ensemble.DECISION_POINT_SCHEMA,
-  actorId: ACTOR_ID,
-  side: 'ally',
-  decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
-  rootStateSha256: Runner.hashJson(worlds[0].scenario.initialState),
-  candidateSetSha256: Runner.hashJson(verifiedRootLegalActions),
-  candidateCount: verifiedRootLegalActions.length
-};
+const decisionPointIdentity = createDecisionPointIdentity(worlds[0], verifiedRootCandidateSetsByWorld[0]);
 assert.equal(decisionPointIdentity.candidateSetSha256,
   verifiedRootCandidateSetsByWorld[0].candidateSetSha256);
 
@@ -619,9 +636,13 @@ function runWorkload({
   reusePrevalidatedRootActionSet = false
 }) {
   const selectedWorldIds = selectedWorlds.map(world => world.worldId);
-  const selectedWorldIdSet = new Set(selectedWorldIds);
-  assert.ok(selectedWorldIdSet.has(worlds[0].worldId),
-    'every per-world candidate binding workload must include its baseline world');
+  assert.ok(selectedWorlds.some(world => world.worldId.includes('-mechanics-baseline-')),
+    'every paired mechanics workload must include the baseline mechanics world');
+  const rootWorld = selectedWorlds.find(world => world.worldId.includes('-mechanics-baseline-'))
+    || selectedWorlds[0];
+  const rootCandidateSet = selectedCandidateSets.find(row => row.worldId === rootWorld.worldId);
+  assert.ok(rootCandidateSet, 'the workload root world must have its own verified candidate binding');
+  const workloadDecisionPointIdentity = createDecisionPointIdentity(rootWorld, rootCandidateSet);
 
   const inputWorldDigests = selectedWorlds.map(world => ({
     worldId: world.worldId,
@@ -648,13 +669,13 @@ function runWorkload({
     worlds: selectedWorlds,
     opponentPolicies: selectedPolicies,
     legalActionsProvider: workloadLegalActionsProvider,
-    verifiedRootLegalActions,
-    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootLegalActions: rootCandidateSet.legalActions,
+    verifiedRootCandidateSetSha256: workloadDecisionPointIdentity.candidateSetSha256,
     verifiedRootCandidateSetsByWorld: selectedCandidateSets,
-    baselineWorldId: worlds[0].worldId,
+    baselineWorldId: rootWorld.worldId,
     legalActionProviderIdentity,
     beliefProviderIdentity,
-    decisionPointIdentity,
+    decisionPointIdentity: workloadDecisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
     horizonPlies,
@@ -848,7 +869,7 @@ function runWorkload({
       utilityEvaluatorIdentity: finalDiagnostics.utilityEvaluatorIdentity,
       legalActionProviderIdentity: finalDiagnostics.legalActionProviderIdentity,
       beliefProviderIdentity: finalDiagnostics.beliefProviderIdentity,
-      decisionPointIdentity,
+      decisionPointIdentity: workloadDecisionPointIdentity,
       policyIdentities: selectedPolicies.map(policy => ({ id: policy.id, version: policy.version,
         configSha256: policy.configSha256, ...(policyMetadataById.get(policy.id) || {}) }))
     },
@@ -981,6 +1002,118 @@ function runHorizonBoundaryProbe() {
   return metrics;
 }
 
+
+function runUniqueTopDecisionChoiceProbe() {
+  const definition = BENCHMARK_MANIFEST.decisionChoiceProbe;
+  const scenario = makeStateScenario(0, 'baseline');
+  scenario.scenarioId = 'r824-scale-mechanics-baseline-decision-choice-probe';
+  scenario.sourceMatchId = 'r824-full-dimension-decision-choice-probe';
+  scenario.initialStateCluster = 'r824-full-dimension-decision-choice-probe-cluster';
+  const controlledActor = scenario.initialState.find(unit => String(unit.id) === ACTOR_ID);
+  assert.ok(controlledActor);
+  controlledActor.hp = definition.controlledActorHp;
+  controlledActor.maxHP = definition.controlledActorHp;
+
+  for (const unit of scenario.initialState) {
+    if (unit.side === 'ally' && String(unit.id) !== ACTOR_ID) {
+      unit.hp = 0;
+      unit.alive = false;
+    } else if (unit.side === 'enemy') {
+      unit.attackCore = unit.position === definition.highThreatTargetPosition
+        ? definition.highThreatAttackCore : definition.otherOpponentAttackCore;
+    }
+  }
+
+  const worldId = scenario.scenarioId;
+  const provided = legalActionsProvider(structuredClone(scenario.initialState), ACTOR_ID, {
+    scenarioId: worldId, phase: 'r824_full_dimension_non_tied_choice_probe'
+  });
+  assert.equal(provided.complete, true);
+  assert.equal(provided.actions.length, 3);
+  const legalActions = Runner.validateActionSet(scenario.initialState, ACTOR_ID, provided);
+  assert.equal(legalActions.length, 3);
+  const candidateSet = {
+    worldId,
+    legalActions,
+    candidateSetSha256: Runner.hashJson(legalActions),
+    hypothesisTrace: []
+  };
+  const world = {
+    worldId,
+    scenario,
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824/full-dimension/non-tied-choice-probe',
+    evidenceSha256: Runner.hashJson(scenario.initialState)
+  };
+  const probeDecisionPointIdentity = createDecisionPointIdentity(world, candidateSet);
+  const probePolicies = policies.slice(0, 2);
+  const result = Ensemble.runOpponentPolicyEnsemble({
+    worlds: [world],
+    opponentPolicies: probePolicies,
+    legalActionsProvider,
+    verifiedRootLegalActions: legalActions,
+    verifiedRootCandidateSetSha256: candidateSet.candidateSetSha256,
+    verifiedRootCandidateSetsByWorld: [candidateSet],
+    baselineWorldId: worldId,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity: probeDecisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 8,
+    maxCells: probePolicies.length,
+    maxTotalBranches: 100,
+    enableCellResultCache: false
+  });
+  assert.equal(result.evaluation.worldCells.length, probePolicies.length);
+  assert.ok(result.diagnostics.cells.every(cell => cell.status === 'complete'));
+  const expectedUtilities = definition.expectedTerminalUtilities.slice().sort((a, b) => a - b);
+  const uniqueTopRows = result.evaluation.worldCells.map(cell => {
+    assert.equal(cell.candidateOutcomes.length, legalActions.length);
+    const observedUtilities = cell.candidateOutcomes.map(row => row.utility).sort((a, b) => a - b);
+    assert.deepEqual(observedUtilities, expectedUtilities,
+      'the retained terminal evaluator must produce two losses and one win for this same-root candidate set');
+    const top = summarizeUniqueTopCandidate(cell);
+    assert.equal(top.tied, false,
+      'the decision-choice probe must expose one unique maximum terminal utility');
+    assert.ok(top.candidateHandle);
+    const topIndex = cell.candidateOutcomes.findIndex(row => row.candidateHandle === top.candidateHandle);
+    assert.equal(legalActions[topIndex].targetId,
+      'enemy-paladin-' + definition.highThreatTargetPosition,
+      'the unique win must come from removing the lethal opponent before its first reply');
+    return {
+      policyId: cell.opponentPolicyIdentity.id,
+      utilities: observedUtilities,
+      uniqueTopCandidateHandle: top.candidateHandle,
+      uniqueTopTargetId: legalActions[topIndex].targetId
+    };
+  });
+  const pairedDecisionStability = buildPairedDecisionStabilityReport({
+    allCells: result.evaluation.worldCells,
+    selectedWorlds: [world],
+    selectedPolicies: probePolicies
+  });
+  const comparison = pairedDecisionStability.policyComparisons[0];
+  assert.equal(comparison.decisionChoice.compared, 1,
+    'the unique-top probe must produce one actual paired policy-choice comparison');
+  assert.equal(comparison.decisionChoice.tieWithheld, 0,
+    'the unique-top probe must not hide its choice behind a tie');
+  process.stdout.write('R824 non-tied terminal-utility decision probe: ' + JSON.stringify({
+    evidenceClass: 'synthetic_assumption',
+    syntheticOnly: true,
+    rootCandidateCount: legalActions.length,
+    utilityScale: { loss: 0, confirmedDraw: 0.5, win: 1 },
+    uniqueTopRows,
+    pairedDecisionChoice: comparison.decisionChoice,
+    expectedContinuationReceipts: result.evaluation.continuationReceiptCoverage.expectedReceiptCount,
+    issuedContinuationReceipts: result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    unavailableContinuationReceipts: result.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+    qualification: 'synthetic terminal-outcome comparison only; not optimal-action ground truth or calibrated WPR'
+  }) + '\\n');
+  return pairedDecisionStability;
+}
+
 // Measure the maintained prepared-root reuse optimization over paired
 // mechanics worlds and actor states. Each cell still performs its own exact
 // root preflight; only duplicate forced-root enumeration is reused. The
@@ -1020,8 +1153,56 @@ function candidateSetsForWorlds(selectedWorlds) {
   });
 }
 
-const reuseProbeWorlds = selectBalancedMechanicsWorlds(4);
-const reuseProbeCandidateSets = candidateSetsForWorlds(reuseProbeWorlds);
+function createPreparedRootReuseProbeWorlds(primaryWorlds) {
+  const probeWorlds = [];
+  const probeCandidateSets = [];
+  const probeHp = BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp;
+  for (const primaryWorld of primaryWorlds) {
+    const scenario = structuredClone(primaryWorld.scenario);
+    scenario.scenarioId = primaryWorld.worldId + '-prepared-root-reuse';
+    scenario.sourceMatchId = scenario.sourceMatchId + '-prepared-root-reuse';
+    scenario.initialStateCluster = scenario.initialStateCluster + '-prepared-root-reuse';
+    const controlledActor = scenario.initialState.find(unit => String(unit.id) === ACTOR_ID);
+    assert.ok(controlledActor, 'prepared-root reuse probe must retain its controlled actor');
+    controlledActor.hp = probeHp;
+    controlledActor.maxHP = probeHp;
+    scenario.benchmarkControlledActorHp = probeHp;
+    scenario.benchmarkControlledActorHpBand = 'prepared_root_reuse_probe';
+
+    const mechanics = mechanicsWorlds.find(row =>
+      primaryWorld.worldId.includes('-mechanics-' + row.id + '-'));
+    assert.ok(mechanics, 'prepared-root reuse probe must retain its exact mechanics hypothesis');
+    const worldId = scenario.scenarioId;
+    const provided = legalActionsProvider(structuredClone(scenario.initialState), ACTOR_ID, {
+      scenarioId: worldId, phase: 'r824_prepared_root_reuse_probe_preflight'
+    });
+    assert.equal(provided.complete, true);
+    assert.equal(provided.actions.length, mechanics.rootCandidateCount);
+    const legalActions = Runner.validateActionSet(scenario.initialState, ACTOR_ID, provided);
+    probeWorlds.push({
+      ...primaryWorld,
+      worldId,
+      scenario,
+      evidenceRef: 'fixture://r824/prepared-root-reuse/' + worldId,
+      evidenceSha256: Runner.hashJson(scenario.initialState)
+    });
+    probeCandidateSets.push({
+      worldId,
+      legalActions,
+      candidateSetSha256: Runner.hashJson(legalActions),
+      hypothesisTrace: mechanics.hypothesisTrace
+    });
+  }
+  assert.equal(probeWorlds.length, primaryWorlds.length);
+  return { worlds: probeWorlds, candidateSets: probeCandidateSets };
+}
+
+const reuseProbeManifest = BENCHMARK_MANIFEST.preparedRootReuseProbe;
+const primaryReuseProbeWorlds = selectBalancedMechanicsWorlds(
+  reuseProbeManifest.stateWorldIndices.length, reuseProbeManifest.stateWorldIndices
+);
+const { worlds: reuseProbeWorlds, candidateSets: reuseProbeCandidateSets } =
+  createPreparedRootReuseProbeWorlds(primaryReuseProbeWorlds);
 const reuseProbePolicies = policies.slice(0, 2);
 const preparedRootReuseOff = runWorkload({
   label: 'prepared-root-reuse-off',
@@ -1081,6 +1262,7 @@ assert.equal(new Set(typicalWorlds.map(world =>
   'typical benchmark must cover every manifest mechanics world');
 const typicalPolicies = policies.slice(0, typicalWorkload.policyCount);
 const horizonBoundaryProbe = runHorizonBoundaryProbe();
+const uniqueTopDecisionChoiceProbe = runUniqueTopDecisionChoiceProbe();
 const typical = runWorkload({
   label: 'typical', selectedWorlds: typicalWorlds, selectedCandidateSets: typicalCandidateSets,
   selectedPolicies: typicalPolicies, maxCells: typicalWorkload.maxCells,
@@ -1589,8 +1771,12 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
 // candidate mode. Each world-policy cell still performs its own exact root
 // preflight; only repeated branch-local enumeration for the first forced
 // action may be skipped, and only on the exact prepared-state digest.
-const reuseWorlds = worlds.slice(0, 4);
-const reuseCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 4);
+const reuseWorlds = reuseProbeWorlds.filter(world => world.scenario.benchmarkStateIndex < 2);
+const reuseCandidateSetByWorldId = new Map(reuseProbeCandidateSets.map(row => [row.worldId, row]));
+const reuseCandidateSets = reuseWorlds.map(world => reuseCandidateSetByWorldId.get(world.worldId));
+assert.equal(reuseWorlds.length, 4);
+assert.ok(reuseCandidateSets.every(Boolean));
+const reuseDecisionPointIdentity = createDecisionPointIdentity(reuseWorlds[0], reuseCandidateSets[0]);
 const reusePolicies = policies.slice(0, 2);
 const expectedReuseCandidateOutcomes = reuseCandidateSets.reduce(
   (total, row) => total + row.legalActions.length * reusePolicies.length, 0
@@ -1612,13 +1798,13 @@ function makeReuseSettings(provider, reusePrevalidatedRootActionSet) {
     worlds: reuseWorlds,
     opponentPolicies: reusePolicies,
     legalActionsProvider: provider,
-    verifiedRootLegalActions,
-    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    verifiedRootLegalActions: reuseCandidateSets[0].legalActions,
+    verifiedRootCandidateSetSha256: reuseDecisionPointIdentity.candidateSetSha256,
     verifiedRootCandidateSetsByWorld: reuseCandidateSets,
-    baselineWorldId: worlds[0].worldId,
+    baselineWorldId: reuseWorlds[0].worldId,
     legalActionProviderIdentity,
     beliefProviderIdentity,
-    decisionPointIdentity,
+    decisionPointIdentity: reuseDecisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
