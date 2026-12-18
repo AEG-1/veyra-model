@@ -2842,9 +2842,12 @@ assert.ok(r381StrategicConsumerResult.worldPolicyEvaluations.every(world =>
 // R389 adds a resource-aware response alternative: spend a ready, supported
 // full-meter ultimate when the Engine has admitted it into the exact current
 // candidate set; otherwise preserve the provider's first-candidate fallback.
-// Both worlds keep the controlled-side root and candidate set unchanged.
+// Start R389 from the original paired worlds, not the post-R381
+// continuation scenarios. The prior rollout may materialize branch-local
+// owner-start state; R389 needs an independent root while preserving the same
+// verified controlled-side candidate set.
 const R389_RESPONSE_ACTOR_ID = 'enemy-paladin-1';
-const r389Worlds = r381Worlds.map((world, index) => {
+const r389Worlds = worlds.map((world, index) => {
   const scenario = {
     ...world.scenario,
     scenarioId: world.scenario.scenarioId + '-r389-ultimate-' + (index === 0 ? 'ready' : 'not-ready'),
