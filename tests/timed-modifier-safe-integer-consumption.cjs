@@ -535,13 +535,16 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
 // normalizes descriptor API undefined to the planned absent state, creates the
 // empty destination, and verifies that exact new own-data array.
 {
-  const actor = makeCombatant('timed-applier-absent-effects-parent', 'ally');
+  const actor = { id: 'timed-applier-absent-effects-parent' };
   assert.equal(Object.prototype.hasOwnProperty.call(actor, 'effects'), false);
   assert.deepEqual(api.effects.advanceApplierAction([actor], 'caster'), []);
   assert.deepEqual(actor.effects, []);
-  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'effects'), {
-    value: [], writable: true, enumerable: true, configurable: true
-  });
+  const descriptor = Object.getOwnPropertyDescriptor(actor, 'effects');
+  assert.equal(Object.prototype.hasOwnProperty.call(descriptor, 'value'), true);
+  assert.deepEqual(descriptor.value, []);
+  assert.equal(descriptor.writable, true);
+  assert.equal(descriptor.enumerable, true);
+  assert.equal(descriptor.configurable, true);
 }
 
 console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');
