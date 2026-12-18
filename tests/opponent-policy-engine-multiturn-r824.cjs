@@ -2904,28 +2904,70 @@ const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
     'R389 response provider must bind only the declared Archer actor');
   const declaredSkillNames = runner.listCatalogAttackSkills('Archer');
   const declaredNativeActionNames = runner.listCatalogNativeActionSkills('Archer');
-  // The fixture must preserve both resource readiness and the independent
-  // Native token-affordability gate on every continuation, not just at root.
-  // Slash is a zero-cost legal fallback when the actor has spent its tokens.
-  const actorTokens = Number.isSafeInteger(actor.tokens) && actor.tokens >= 0
-    ? actor.tokens : 0;
+  // This fixture has its own Native-token admission gate. Preserve absent,
+  // null, accessor-backed and malformed balances separately from an observed
+  // zero; only a consistent own-data tokens/tokensMax pair may admit charged
+  // response candidates.
+  const readOwnTokenInteger = key => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(actor, key);
+    } catch (_reflectionError) {
+      return { state: 'reflection_failure' };
+    }
+    if (!descriptor) return { state: 'absent' };
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { state: 'accessor' };
+    }
+    if (descriptor.value === null) return { state: 'null' };
+    if (!Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+      return { state: 'malformed' };
+    }
+    return { state: 'known', value: descriptor.value };
+  };
+  const tokenBalance = readOwnTokenInteger('tokens');
+  const tokenMaximum = readOwnTokenInteger('tokensMax');
+  let tokenLedgerState = 'known';
+  if (tokenBalance.state !== 'known') tokenLedgerState = 'tokens_' + tokenBalance.state;
+  else if (tokenMaximum.state !== 'known') tokenLedgerState = 'tokensMax_' + tokenMaximum.state;
+  else if (tokenBalance.value > tokenMaximum.value) tokenLedgerState = 'tokens_exceed_maximum';
+  const tokenLedgerKnown = tokenLedgerState === 'known';
+  const actorTokens = tokenLedgerKnown ? tokenBalance.value : null;
+  const actorTokensMax = tokenLedgerKnown ? tokenMaximum.value : null;
   const deadeyeCost = skillRules.getSkill('Deadeye Release').cost;
   const piercingCost = skillRules.getSkill('Piercing Starshot').cost;
   const responseSkills = ['Slash'];
-  if (actorTokens >= deadeyeCost) responseSkills.unshift('Deadeye Release');
-  if (actor.resource === 100 && actor.resourceMax === 100
+  if (tokenLedgerKnown && actorTokens >= deadeyeCost) responseSkills.unshift('Deadeye Release');
+  if (tokenLedgerKnown && actor.resource === 100 && actor.resourceMax === 100
       && actorTokens >= piercingCost) {
     responseSkills.splice(responseSkills.length - 1, 0, 'Piercing Starshot');
   }
   const excludedSkills = declaredSkillNames
     .filter(skillName => !responseSkills.includes(skillName))
-    .map(skillName => ({
-      skillName,
-      status: 'excluded',
-      reasonCode: 'r389_fixture_inventory_exclusion',
-      reason: 'The bounded R389 fixture exposes only the declared Archer fallback and readiness-gated ultimate.',
-      evidence: FIXTURE_EVIDENCE
-    }));
+    .map(skillName => {
+      let reasonCode = 'r389_fixture_inventory_exclusion';
+      let reason = 'The bounded R389 fixture exposes only the declared Archer fallback and readiness-gated ultimate.';
+      if (skillName === 'Deadeye Release' || skillName === 'Piercing Starshot') {
+        if (!tokenLedgerKnown) {
+          reasonCode = 'r389_fixture_native_tokens_' + tokenLedgerState;
+          reason = 'The Native token balance/max pair is not a consistent own-data ledger; charged response candidates are withheld.';
+        } else if (actorTokens < skillRules.getSkill(skillName).cost) {
+          reasonCode = 'r389_fixture_native_tokens_insufficient';
+          reason = 'The known Native token balance is below the canonical skill cost.';
+        } else if (skillName === 'Piercing Starshot'
+            && !(actor.resource === 100 && actor.resourceMax === 100)) {
+          reasonCode = 'r389_fixture_ultimate_meter_not_full';
+          reason = 'The public Focus meter is not explicitly 100/100.';
+        }
+      }
+      return {
+        skillName,
+        status: 'excluded',
+        reasonCode,
+        reason,
+        evidence: FIXTURE_EVIDENCE
+      };
+    });
   const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
     skillName,
     status: 'excluded',
@@ -2958,7 +3000,7 @@ const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
         action.tokenTransition = {
           cost: skill.cost,
           gain: 0,
-          max: actor.tokensMax,
+          max: actorTokensMax,
           costPhase: 'after_action',
           gainPhase: 'after_action',
           gainOnlyIfActorAlive: true
@@ -3000,17 +3042,97 @@ const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
 };
 const r389ProviderIdentity = {
   id: 'r824-r389-full-meter-ultimate-legal-actions',
-  version: 'v1',
+  version: 'v2',
   configSha256: runner.hashJson({
     id: 'r824-r389-full-meter-ultimate-legal-actions',
     responseActorId: R389_RESPONSE_ACTOR_ID,
-    responseSkills: ['Deadeye Release', 'Piercing Starshot'],
+    responseSkills: {
+      fallback: { skillName: 'Slash', canonicalCost: skillRules.getSkill('Slash').cost },
+      chargedAttack: {
+        skillName: 'Deadeye Release',
+        canonicalCost: skillRules.getSkill('Deadeye Release').cost,
+        requires: 'consistent_own_data_native_tokens_and_tokensMax'
+      },
+      fullMeterUltimate: {
+        skillName: 'Piercing Starshot',
+        canonicalCost: skillRules.getSkill('Piercing Starshot').cost,
+        requires: [
+          'consistent_own_data_native_tokens_and_tokensMax',
+          'resource_equals_100',
+          'resourceMax_equals_100'
+        ]
+      }
+    },
+    nativeTokenLedger: {
+      fields: ['tokens', 'tokensMax'],
+      knownness: 'own_data_nonnegative_safe_integers_with_tokens_lte_tokensMax',
+      unknownBehavior: 'withhold_charged_candidates_keep_slash',
+      zeroBehavior: 'known_balance_but_unaffordable_for_charged_candidates'
+    },
     ultimateReadiness: { resource: 100, resourceMax: 100 },
     ultimateTransition: {
       gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
     }
   })
 };
+
+// The response provider must not collapse unknown Native token state into an
+// observed zero. The exact reason and provider identity travel with each
+// synthetic world so these candidate-domain differences remain reproducible.
+function r389ProviderResultForTokenState(configureActor, scenarioSuffix) {
+  const roster = structuredClone(r389Worlds[0].scenario.initialState);
+  const actor = roster.find(unit => String(unit.id) === R389_RESPONSE_ACTOR_ID);
+  assert.ok(actor);
+  configureActor(actor);
+  return r389ResponseLegalActionsProvider(roster, R389_RESPONSE_ACTOR_ID, {
+    scenarioId: 'r824-r389-token-knownness-' + scenarioSuffix
+  });
+}
+function r389ProviderSkills(result) {
+  return Array.from(new Set(result.actions.map(action => action.skill))).sort();
+}
+const r389ZeroTokenResult = r389ProviderResultForTokenState(actor => {
+  actor.tokens = 0;
+  actor.tokensMax = 40;
+}, 'zero');
+assert.deepEqual(r389ProviderSkills(r389ZeroTokenResult), ['Slash']);
+assert.equal(r389ZeroTokenResult.coverage.excludedSkills.find(row =>
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_insufficient',
+'explicit zero tokens are known, but remain insufficient for costed responses');
+const r389AbsentTokenResult = r389ProviderResultForTokenState(actor => {
+  delete actor.tokens;
+  actor.tokensMax = 40;
+}, 'absent');
+assert.deepEqual(r389ProviderSkills(r389AbsentTokenResult), ['Slash']);
+assert.equal(r389AbsentTokenResult.coverage.excludedSkills.find(row =>
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_tokens_absent',
+'absent tokens remain distinct from an observed zero');
+const r389NullTokenResult = r389ProviderResultForTokenState(actor => {
+  actor.tokens = null;
+  actor.tokensMax = 40;
+}, 'null');
+assert.deepEqual(r389ProviderSkills(r389NullTokenResult), ['Slash']);
+assert.equal(r389NullTokenResult.coverage.excludedSkills.find(row =>
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_tokens_null',
+'explicit null tokens remain distinct from absent and zero');
+const r389MalformedTokenResult = r389ProviderResultForTokenState(actor => {
+  actor.tokens = '40';
+  actor.tokensMax = 40;
+}, 'malformed');
+assert.deepEqual(r389ProviderSkills(r389MalformedTokenResult), ['Slash']);
+assert.equal(r389MalformedTokenResult.coverage.excludedSkills.find(row =>
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_tokens_malformed',
+'string-valued token state remains malformed rather than being coerced');
+const r389InconsistentTokenResult = r389ProviderResultForTokenState(actor => {
+  actor.tokens = 41;
+  actor.tokensMax = 40;
+}, 'inconsistent');
+assert.deepEqual(r389ProviderSkills(r389InconsistentTokenResult), ['Slash']);
+assert.equal(r389InconsistentTokenResult.coverage.excludedSkills.find(row =>
+  row.skillName === 'Deadeye Release').reasonCode, 'r389_fixture_native_tokens_tokens_exceed_maximum',
+'a token balance above its maximum is withheld as an inconsistent ledger');
+
+
 
 // The R389 synthetic continuations can cross the existing Chaos threshold
 // after an attack, even when the root begins below nine marks. Supply the same
