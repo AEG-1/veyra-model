@@ -8833,17 +8833,25 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   if (!owner || !target || !target.id) throw new TypeError('Black Sky rain requires an owner and a target');
   if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount) || !EFFECTS_NUMBER_IS_INTEGER(turns) || turns < 1
       || !(poisonedMultiplier >= 0) || !EFFECTS_NUMBER_IS_FINITE(poisonedMultiplier)) throw new TypeError('Invalid rain input');
-  // Reject invalid target status before mutating the caster's queued effects.
+  // Capture the target's Poison lane and resolve immediate damage before
+  // committing the caster-owned queue. applyDamage performs its own shield and
+  // target preflight and may reject ambiguous/untrusted target state; a rejected
+  // cast must not leave behind a new or refreshed Rain entry.
   const targetPoisoned = isPoisonActive(target);
-  owner.blackSkyRainQueue = EFFECTS_ARRAY_IS_ARRAY(owner.blackSkyRainQueue) ? owner.blackSkyRainQueue : [];
+  const originalQueue = owner.blackSkyRainQueue;
+  const queue = EFFECTS_ARRAY_IS_ARRAY(originalQueue) ? originalQueue : [];
   const targetId = String(target.id);
-  const prior = owner.blackSkyRainQueue.find(effect => effect.targetId === targetId);
+  const prior = queue.find(effect => effect.targetId === targetId);
   const effect = { targetId, damage: amount, turnsRemaining: turns, poisonedMultiplier };
-  if (prior) Object.assign(prior, effect);
-  else owner.blackSkyRainQueue.push(effect);
   const immediate = applyImmediately
     ? applyDamage(target, amount * (targetPoisoned ? poisonedMultiplier : 1), { source: 'Black Sky Volley', tag: 'rain' })
     : null;
+  // Defer both queue initialization and refresh/push until immediate damage
+  // has passed its validation and completed. Existing queue row identity and
+  // the established target-scoped refresh semantics are preserved.
+  if (!EFFECTS_ARRAY_IS_ARRAY(originalQueue)) owner.blackSkyRainQueue = queue;
+  if (prior) Object.assign(prior, effect);
+  else queue.push(effect);
   return { rainDamage: amount, turns, queued: true, refreshed: Boolean(prior), immediate };
 }
 function tickBlackSkyRainWhenDue(owner, combatants) {
