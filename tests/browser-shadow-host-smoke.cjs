@@ -1660,33 +1660,59 @@ async function main() {
         candidateHandle:'candidate:0',
         scoreRange:{min:-0.25,max:0.75},
         rankRange:{best:1,worst:2},
-        availabilityByWorldCount:1,
-        availabilityByWorld:[{
-          worldIndex:0,status:'available',reasonCode:'not_observed',
-          candidatePresentation:{
-            actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
-            tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
-            readinessGates:{
-              cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
-              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
-              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+        availability:{presentWorldCount:3,totalWorldCount:3},
+        availabilityByWorldCount:2,
+        availabilityByWorld:[
+          {
+            worldIndex:0,status:'available',reasonCode:'not_observed',
+            candidatePresentation:{
+              actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+              tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+              readinessGates:{
+                cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              }
+            },
+            candidateDisposition:{
+              status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+              candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+              skillStatus:'available',targetStatus:'eligible',
+              readinessGates:{
+                cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              },
+              hypothesisAssumptions:[{
+                assumption:'Poison may be active in this mechanics world.',
+                evidenceClass:'simulator_assumption'
+              }]
             }
           },
-          candidateDisposition:{
-            status:'available',candidateOrigin:'baseline_current_viewer_candidate',
-            candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
-            skillStatus:'available',targetStatus:'eligible',
-            readinessGates:{
-              cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
-              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
-              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          {
+            worldIndex:1,status:'available',reasonCode:'not_observed',
+            candidatePresentation:{
+              actionType:'skill',skillKind:'atk',targetCount:1,targetBinding:'single_target',
+              tokenCost:0,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'unknown',
+              readinessGates:{
+                cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              }
             },
-            hypothesisAssumptions:[{
-              assumption:'Poison may be active in this mechanics world.',
-              evidenceClass:'simulator_assumption'
-            }]
+            candidateDisposition:{
+              status:'available',candidateOrigin:'hypothesis_modified_candidate',
+              candidateDerivedFromHypothesis:true,legalityStatus:'conditional_inferred_hypothesis_candidate',
+              skillStatus:'available',targetStatus:'eligible',
+              readinessGates:{
+                cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              },
+              hypothesisAssumptions:[]
+            }
           }
-        }]
+        ]
       },
       {
         candidateHandle:null,
