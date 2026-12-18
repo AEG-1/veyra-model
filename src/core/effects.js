@@ -10056,10 +10056,12 @@ function commitTimedModifierPlans(plans) {
   for (let index = 0; index < parentWrites.length; index += 1) {
     effectsAppendArrayValue(allWrites, parentWrites[index]);
   }
-  const inspectWritesAndSources = (expectedKey, mismatchReason) => {
-    const sourceFailure = inspectTimedModifierSourceArrays(plans, mismatchReason);
+  const inspectWritesAndSources = (
+    expectedKey, writeMismatchReason, sourceMismatchReason = writeMismatchReason
+  ) => {
+    const sourceFailure = inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
     if (sourceFailure) return sourceFailure;
-    return inspectTimedModifierWriteDestinations(allWrites, expectedKey, mismatchReason);
+    return inspectTimedModifierWriteDestinations(allWrites, expectedKey, writeMismatchReason);
   };
 
   // Reflection traps used during the snapshot phase may have changed an
@@ -10104,8 +10106,9 @@ function commitTimedModifierPlans(plans) {
   if (!commitFailure) applyWrites(parentWrites);
   if (!commitFailure) {
     for (let pass = 0; pass < 2; pass += 1) {
-      commitFailure = inspectWritesAndSources('nextDescriptor', 'source_changed_during_commit')
-        || inspectTimedModifierWriteDestinations(allWrites, 'nextDescriptor', 'write_failure');
+      commitFailure = inspectWritesAndSources(
+        'nextDescriptor', 'write_failure', 'source_changed_during_commit'
+      );
       if (commitFailure) break;
     }
   }
