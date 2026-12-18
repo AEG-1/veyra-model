@@ -139,7 +139,8 @@
     const seen = new R420_SET();
     R420_REFLECT_APPLY(R420_SET_ADD, seen, [raw]);
     let depth = 0;
-    let inheritedMatches = 0;
+    let inheritedAliasCount = 0;
+    const inheritedAliases = new R420_SET();
     while (prototype !== null) {
       if (R420_REFLECT_APPLY(R420_SET_HAS, seen, [prototype])) {
         readinessReflectionFailure(index, aliases[0], 'prototype chain', 'prototype_cycle');
@@ -156,16 +157,19 @@
         } catch (_reflectionError) {
           readinessReflectionFailure(index, aliases[aliasIndex], 'inherited descriptor');
         }
-        if (descriptor) inheritedMatches += 1;
+        if (descriptor && !R420_REFLECT_APPLY(R420_SET_HAS, inheritedAliases, [aliases[aliasIndex]])) {
+          R420_REFLECT_APPLY(R420_SET_ADD, inheritedAliases, [aliases[aliasIndex]]);
+          inheritedAliasCount += 1;
+        }
       }
-      if (inheritedMatches > 1) return 'multiple_aliases';
+      if (inheritedAliasCount > 1) return 'multiple_aliases';
       try {
         prototype = R420_GET_PROTOTYPE_OF(prototype);
       } catch (_reflectionError) {
         readinessReflectionFailure(index, aliases[0], 'prototype chain');
       }
     }
-    return inheritedMatches === 1 ? 'inherited' : 'absent';
+    return inheritedAliasCount === 1 ? 'inherited' : 'absent';
   }
 
   // Numeric metadata accepts the existing JavaScript primitive conversion
