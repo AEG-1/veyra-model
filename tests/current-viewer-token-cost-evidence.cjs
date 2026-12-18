@@ -1550,12 +1550,12 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   };
   const legal = provider(bridge.roster, bridge.actorId, context);
   assert.ok(legal.length > 0,
-    'an opponent own-undefined maximum must not suppress the owner's valid Fireball candidate');
+    "an opponent own-undefined maximum must not suppress the owner's valid Fireball candidate");
   const disposition = legal._nativeDecisionMetadata.skillDispositionReport.find(row =>
     row.skillName === 'Fireball');
   assert.ok(disposition);
   assert.equal(disposition.status, 'available',
-    'the actor's own valid token ledger remains eligible when only an unused opponent max is malformed');
+    "the actor's own valid token ledger remains eligible when only an unused opponent max is malformed");
 }
 
 // Exercise the same affordability boundary through the maintained R244
