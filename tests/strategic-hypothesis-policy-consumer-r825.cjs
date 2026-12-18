@@ -2641,6 +2641,35 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.deepEqual(tokenBaseline, tokenBaselineBefore,
     'hypothesis policy scoring must not mutate observed balances or the original Native receipt');
 
+  // Token-settlement worlds are scoped to the controlled actor that issued
+  // them. A teammate/opponent continuation keeps its own canonical ledger.
+  const otherActorBaseline = structuredClone(tokenBaseline);
+  const otherActor = otherActorBaseline.find(unit => unit.id === tokenEnemy.id);
+  otherActor.tokens = 38;
+  const otherActorAction = {
+    ...tokenAction,
+    actionId: 'other-actor-token-transition',
+    actorId: otherActor.id,
+    targetId: otherActor.id,
+    tokenTransition: {
+      ...tokenAction.tokenTransition,
+      gain: 0
+    }
+  };
+  const otherActorDecision = StrategicPolicy.chooseStrategicMove({
+    state: { combatants: otherActorBaseline },
+    actorId: otherActor.id,
+    legalActions: [otherActorAction],
+    actionResolvers: tokenActionResolvers,
+    luckSamples: 0,
+    hypothesisScenario: tokenHypotheses.scenarios[2]
+  });
+  const otherActorTransition = otherActorDecision.rankedActions[0].deterministic.tokenTransition;
+  assert.equal(otherActorTransition.cost, tokenSkill.cost,
+    'the controlled actor free-proc hypothesis must not waive another actor\'s canonical debit');
+  assert.equal(otherActorTransition.after, 38 - tokenSkill.cost,
+    'another actor\'s token ledger remains on its own canonical settlement');
+
   // Exercise the transition result itself with an action resolver that kills
   // the actor: an alive-gated refund is suppressed, while the distinct
   // death-independent refund alternative is explicit and bounded by the cap.
