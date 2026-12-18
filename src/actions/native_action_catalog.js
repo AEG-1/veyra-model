@@ -4014,6 +4014,12 @@ function createNativeLegalActionProvider({
       };
       skillDispositionByName.set(skillName, disposition);
     }
+    // The private issuer brand is meaningful only while every decision-bearing
+    // action value remains exactly the value that Native validated. Freeze each
+    // complete own-data action tree after enumeration/reconciliation is finished.
+    for (let actionIndex = 0; actionIndex < legal.length; actionIndex += 1) {
+      tokenBoundaryDeepFreeze(legal[actionIndex]);
+    }
     const nativeDecisionMetadata = tokenBoundaryDeepFreeze({
       actorId: String(actorId),
       decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
@@ -4048,6 +4054,9 @@ function createNativeLegalActionProvider({
       writable: false,
       value: nativeDecisionMetadata
     });
+    // The sidecar is defined before freezing the array so its non-enumerable
+    // issuer descriptor is part of the immutable issued candidate set.
+    TOKEN_BOUNDARY_OBJECT_FREEZE(legal);
     tokenBoundaryWeakMapSet(TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS, legal, Object.freeze({
       actionCount: legal.length,
       metadata: nativeDecisionMetadata
