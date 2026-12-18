@@ -24,7 +24,8 @@
     "test:browser-userscript": "node scripts/run-test-groups.js browser-userscript",
     "test:training-evaluation": "node scripts/run-test-groups.js training-evaluation",
     "test:historical-data": "node scripts/run-test-groups.js historical-data",
-    "test:repository-build-integrity": "node scripts/run-test-groups.js repository-build-integrity"
+    "test:repository-build-integrity": "node scripts/run-test-groups.js repository-build-integrity",
+    "benchmark:r824": "node tests/opponent-policy-engine-full-dimension-scale-r824.cjs"
   },
   "engines": {
     "node": ">=18"
