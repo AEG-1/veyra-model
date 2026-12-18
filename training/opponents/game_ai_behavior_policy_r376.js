@@ -1999,50 +1999,6 @@ function createR388MaxHpRiderValuePolicyDescriptor(options = {}) {
   });
 }
 
-function r388ConfigurationError(code, message) {
-  const error = new TypeError(message);
-  error.code = code;
-  throw error;
-}
-
-function createR388MaxHpRiderValuePolicyDescriptor(options = {}) {
-  const safeOptions = snapshotGameAiPolicyOptions(options);
-  if (safeOptions.version !== undefined
-      && safeOptions.version !== R388_MAX_HP_RIDER_VALUE_POLICY_VERSION) {
-    r388ConfigurationError('R388_POLICY_VERSION_MISMATCH',
-      'R388 max-HP rider-value policy version is pinned and cannot be overridden');
-  }
-  const callerConfiguration = safeOptions.configuration === undefined
-    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
-  if (callerConfiguration.maxHpRiderTargetPreference === false) {
-    r388ConfigurationError('R388_MAX_HP_CONFIGURATION_INVALID',
-      'R388 max-HP rider-value target preference cannot be disabled');
-  }
-  const configuration = Object.freeze({
-    ...callerConfiguration,
-    maxHpRiderTargetPreference: true
-  });
-  const frozenOptions = Object.freeze({
-    id: safeOptions.id === undefined
-      ? 'veyra-r388-max-hp-rider-target-value-policy'
-      : safeOptions.id,
-    version: R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
-    seed: safeOptions.seed === undefined ? 38801 : safeOptions.seed,
-    profiles: safeOptions.profiles === undefined
-      ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles'),
-    defaultProfile: safeOptions.defaultProfile === undefined
-      ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile'),
-    configuration
-  });
-  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
-  return Object.freeze({
-    id: firstPolicy.id,
-    version: R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
-    configSha256: firstPolicy.configSha256,
-    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
-  });
-}
-
 function createInferredActorProfile(observations, options = {}, rng = Math.random) {
   const { targetObservations = [], ...rotationOptions } = options;
   const inference = inferRotationHypotheses(observations, rotationOptions);
