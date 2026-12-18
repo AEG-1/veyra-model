@@ -4270,6 +4270,19 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.equal(nonEnumerableStateResult.coverage.generatedScenarioCount, 1,
     'a non-enumerable sidecar leaves only the unchanged baseline world');
 
+  // An ambiguous Frostfire tuple is quarantined on the detached baseline,
+  // but it does not discard unrelated hypothesis coverage.
+  function assertFrostfireBaselineQuarantined(result, label) {
+    assert.ok(result, label + ': unrelated baseline coverage remains available');
+    assert.equal(result.coverage.hypothesisGroupCount, 0,
+      label + ': unknown Frostfire state cannot generate sensitivity patches');
+    assert.equal(result.coverage.generatedScenarioCount, 1,
+      label + ': only the unchanged baseline world is retained');
+    const target = result.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
+    assert.equal(target.frostfireEffectsFieldState, 'uninspectable',
+      label + ': the detached roster carries explicit unknown Frostfire provenance');
+  }
+
   // The provider snapshots caller rosters into plain data before the stricter
   // LiveHypothesisDecision clone preflight. It must not drop inherited Frostfire
   // state while retaining an own R244 "absent" marker.
@@ -4278,10 +4291,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   Object.setPrototypeOf(inheritedLedgerRecipient, {
     frostfireEffects: [{ remainingDamage: 12, totalDamage: 12, turns: 2, turnsRemaining: 2 }]
   });
-  assert.equal(buildLiveMechanicsHypothesisSet({
+  assertFrostfireBaselineQuarantined(buildLiveMechanicsHypothesisSet({
     ...input, currentRoster: inheritedLedgerRoster, eventEvidence: frostfireEvidence
-  }), null,
-  'an inherited active Frostfire ledger must not disappear into an apparently empty materializer baseline');
+  }), 'inherited active Frostfire ledger');
 
   // The legacy sourceFieldStates map is also part of the Frostfire absence
   // proof. Inherited or accessor-backed nested tags cannot be dropped by the
@@ -4289,10 +4301,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   const inheritedLegacyMapRoster = structuredClone(roster);
   const inheritedLegacyRecipient = inheritedLegacyMapRoster.find(unit => unit.id === 'warrior-2');
   inheritedLegacyRecipient.sourceFieldStates = Object.create({ frostfireEffects: 'present' });
-  assert.equal(buildLiveMechanicsHypothesisSet({
+  assertFrostfireBaselineQuarantined(buildLiveMechanicsHypothesisSet({
     ...input, currentRoster: inheritedLegacyMapRoster, eventEvidence: frostfireEvidence
-  }), null,
-  'an inherited legacy Frostfire presence tag must not be lost during provider materialization');
+  }), 'inherited legacy Frostfire tag');
 
   const accessorLegacyMapRoster = structuredClone(roster);
   const accessorLegacyRecipient = accessorLegacyMapRoster.find(unit => unit.id === 'warrior-2');
@@ -4305,10 +4316,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       return 'present';
     }
   });
-  assert.equal(buildLiveMechanicsHypothesisSet({
+  assertFrostfireBaselineQuarantined(buildLiveMechanicsHypothesisSet({
     ...input, currentRoster: accessorLegacyMapRoster, eventEvidence: frostfireEvidence
-  }), null,
-  'an accessor-backed legacy Frostfire tag cannot be erased while retaining a top-level absence marker');
+  }), 'accessor-backed legacy Frostfire tag');
   assert.equal(legacyFrostfireGetterCalls, 0,
     'the provider must classify nested Frostfire source accessors without invoking them');
 }
