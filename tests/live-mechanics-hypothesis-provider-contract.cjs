@@ -57,6 +57,36 @@ const input = {
   decisionModule: LiveHypothesisDecision
 };
 const set = buildLiveMechanicsHypothesisSet(input);
+
+// Live mechanics are evaluated after userscript installation. A page that
+// poisons its Array iterator must not interrupt the maintained hypothesis path.
+{
+  const originalIteratorDescriptor = Object.getOwnPropertyDescriptor(
+    Array.prototype, Symbol.iterator);
+  let iteratorCalls = 0;
+  let poisonedResult;
+  let failure = null;
+  Object.defineProperty(Array.prototype, Symbol.iterator, {
+    configurable: true, enumerable: false, writable: true,
+    value() {
+      iteratorCalls += 1;
+      throw new Error('live mechanics provider invoked the page Array iterator');
+    }
+  });
+  try {
+    poisonedResult = buildLiveMechanicsHypothesisSet(input);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+  }
+  assert.equal(failure, null,
+    'live mechanics hypothesis construction completes with the page iterator poisoned');
+  assert.equal(iteratorCalls, 0,
+    'live mechanics hypothesis construction does not dispatch Array.prototype[Symbol.iterator]');
+  assert.deepEqual(poisonedResult, set,
+    'iterator-independent execution preserves the full hypothesis result');
+}
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.coverage.hypothesisGroupCount, 2);
