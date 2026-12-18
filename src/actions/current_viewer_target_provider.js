@@ -579,7 +579,7 @@ function createCurrentViewerR244TargetProviderR423({
       // same-side living party set, including the current caster. A partial
       // living set is not a legal support target partition.
       if (targetIds.length !== 5) return unresolved('completeLivingPartyRecipientSet');
-      const actorNativeId = nativeIdByBattleKey.get(R423_STRING(normalized.turn.key));
+      const actorNativeId = r423Lookup(nativeIdByBattleKey, R423_STRING(normalized.turn.key));
       if (!actorNativeId || !r423ArrayContains(targetIds, actorNativeId)) {
         return unresolved('livingPartyCasterMembership');
       }
