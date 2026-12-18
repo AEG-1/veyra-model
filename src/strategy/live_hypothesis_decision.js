@@ -2,7 +2,24 @@
 
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
-const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
+const LIVE_HYPOTHESIS_SET = Set;
+const LIVE_HYPOTHESIS_SET_ADD = LIVE_HYPOTHESIS_SET.prototype.add;
+const LIVE_HYPOTHESIS_SET_HAS = LIVE_HYPOTHESIS_SET.prototype.has;
+const LIVE_HYPOTHESIS_REFLECT_APPLY = Reflect.apply;
+
+function liveHypothesisSetAdd(set, value) {
+  LIVE_HYPOTHESIS_REFLECT_APPLY(LIVE_HYPOTHESIS_SET_ADD, set, [value]);
+}
+
+function liveHypothesisSetHas(set, value) {
+  return LIVE_HYPOTHESIS_REFLECT_APPLY(LIVE_HYPOTHESIS_SET_HAS, set, [value]);
+}
+
+const EVIDENCE_CLASSES = new LIVE_HYPOTHESIS_SET();
+const EVIDENCE_CLASS_VALUES = ['observed_context', 'cross_source_inference', 'simulator_assumption'];
+for (let index = 0; index < EVIDENCE_CLASS_VALUES.length; index += 1) {
+  liveHypothesisSetAdd(EVIDENCE_CLASSES, EVIDENCE_CLASS_VALUES[index]);
+}
 
 // The Native empty-set proof is evaluated after caller-supplied provider traps.
 // Capture the minimal descriptor/array/numeric operations it needs up front.
@@ -378,7 +395,7 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
   if (!value || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
   for (const key of Reflect.ownKeys(value)) {
-    const descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       throw new TypeError('built hypothesis output must contain only own data properties');
     }
@@ -388,7 +405,7 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
 }
 
  function aegisOverkillPolicyFromTrustedTrace(trace) {
-   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(trace)) throw new TypeError('trusted hypothesis trace must be an array');
+   if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
    const assumptions = [];
    for (let index = 0; index < trace.length; index += 1) {
      if (!Object.hasOwn(trace, index)) {
@@ -405,7 +422,7 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
    }
    const row = assumptions[0];
    const engineAssumptions = row.engineAssumptions;
-   if (!engineAssumptions || typeof engineAssumptions !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(engineAssumptions)
+   if (!engineAssumptions || typeof engineAssumptions !== 'object' || Array.isArray(engineAssumptions)
        || Object.keys(engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
        || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
          .includes(engineAssumptions.aegisOverkillPolicy)
@@ -431,12 +448,17 @@ function fail(code, message) {
   throw error;
 }
 function record(value, label) {
-  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) throw new TypeError(label + ' must be an object');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(label + ' must be an object');
   return value;
 }
 function clone(value) {
   return structuredClone(value);
 }
+
+// The current-viewer R420 descriptor sidecar is presentation-only. Policy
+// scoring must receive the actual action mechanics, not an observational
+// source descriptor whose nested page-owned accessors would be read by
+// structuredClone. Build an own-data snapshot before cloning.
 function cloneCandidateActionForScoring(action) {
   record(action, 'candidate action');
   const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(action);
@@ -460,7 +482,7 @@ function cloneCandidateActionForScoring(action) {
   return clone(safeAction);
 }
 function stableValue(value) {
-  if (LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return value.map(stableValue);
+  if (Array.isArray(value)) return value.map(stableValue);
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableValue(value[key])]));
   }
@@ -499,7 +521,7 @@ function candidateIdentity(action) {
   return stableJson(material);
 }
 function rosterIdentity(roster) {
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(roster) || roster.length === 0) throw new TypeError('hypothesis world requires a nonempty roster');
+  if (!Array.isArray(roster) || roster.length === 0) throw new TypeError('hypothesis world requires a nonempty roster');
   const ids = new Set();
   return roster.map((unit, index) => {
     record(unit, 'world roster unit ' + index);
@@ -513,12 +535,12 @@ function rosterIdentity(roster) {
   }).sort((a, b) => a.id.localeCompare(b.id));
 }
 function validateAegisPatch({ roster, unitId, path, op, value }) {
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'aegisProtections' || op !== 'set') {
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'aegisProtections' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Aegis hypothesis patches may only set the modeled aegisProtections ledger');
   }
   const recipient = roster.find(unit => String(unit.id) === String(unitId));
-  if (!recipient || !LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
+  if (!recipient || !Array.isArray(value)) {
     throw new TypeError('Aegis hypothesis patch requires an existing recipient and an explicit ledger array');
   }
   if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
@@ -539,7 +561,7 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
 }
 
 function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'poisonTurns' || op !== 'set') {
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'poisonTurns' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Poison hypothesis patches may only set the missing poisonTurns counter');
   }
@@ -560,7 +582,7 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
 }
 
 function validateBleedStatePatch({ roster, unitId, path, op, value }) {
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 2
+  if (!Array.isArray(path) || path.length !== 2
       || path[0] !== 'bleedStacks' || path[1] !== 'bleedTurns' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Bleed hypothesis patches must set bleedStacks and bleedTurns together');
@@ -579,9 +601,9 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
   let descriptors;
   let isArray;
   try {
-    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(value);
+    isArray = Array.isArray(value);
     if (value && typeof value === 'object' && !isArray) {
-      descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+      descriptors = Object.getOwnPropertyDescriptors(value);
     }
   } catch (_reflectionError) {
     throw new TypeError('Bleed hypothesis patch value descriptors must be safely readable');
@@ -610,7 +632,7 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
 
 function validateBurnStatePatch({ roster, unitId, path, op, value }) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== fields.length
+  if (!Array.isArray(path) || path.length !== fields.length
       || fields.some((field, index) => path[index] !== field) || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Burn hypothesis patches must set burnTurns and both penalty latches atomically');
@@ -620,7 +642,7 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
 
   let recipientDescriptors;
   try {
-    recipientDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(recipient);
+    recipientDescriptors = Object.getOwnPropertyDescriptors(recipient);
   } catch (_reflectionError) {
     throw new TypeError('Burn hypothesis recipient source descriptors must be safely readable');
   }
@@ -636,13 +658,13 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
       'Burn hypotheses require the normalizer-issued own-data source-field ledger');
   }
   const sourceStates = sourceStatesDescriptor.value;
-  if (!sourceStates || typeof sourceStates !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStates)) {
+  if (!sourceStates || typeof sourceStates !== 'object' || Array.isArray(sourceStates)) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
       'Burn hypotheses require a complete own-data source-field ledger');
   }
   let sourceDescriptors;
   try {
-    sourceDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sourceStates);
+    sourceDescriptors = Object.getOwnPropertyDescriptors(sourceStates);
   } catch (_reflectionError) {
     throw new TypeError('Burn source-field descriptors must be safely readable');
   }
@@ -659,10 +681,10 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
   let isArray;
   let prototype;
   try {
-    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(value);
-    prototype = value && typeof value === 'object' ? LIVE_EMPTY_GET_PROTOTYPE_OF(value) : null;
+    isArray = Array.isArray(value);
+    prototype = value && typeof value === 'object' ? Object.getPrototypeOf(value) : null;
     if (value && typeof value === 'object' && !isArray) {
-      valueDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+      valueDescriptors = Object.getOwnPropertyDescriptors(value);
     }
   } catch (_reflectionError) {
     throw new TypeError('Burn tuple descriptors must be safely readable');
@@ -697,7 +719,7 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
 }
 
 function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'frostfireEffects' || op !== 'set') {
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'frostfireEffects' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Frostfire hypothesis patches may only set the atomic top-level frostfireEffects record');
   }
@@ -719,10 +741,10 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   let recordKeys;
   let recordDescriptors;
   try {
-    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(value)) throw new TypeError('Frostfire patch value must be an array');
+    if (!Array.isArray(value)) throw new TypeError('Frostfire patch value must be an array');
     arrayKeys = Reflect.ownKeys(value);
-    lengthDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
-    slotDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, '0');
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    slotDescriptor = Object.getOwnPropertyDescriptor(value, '0');
     if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
         || lengthDescriptor.value !== 1 || arrayKeys.length !== 2
         || !arrayKeys.includes('0') || !arrayKeys.includes('length')
@@ -730,11 +752,11 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
       throw new TypeError('Frostfire patch must contain exactly one dense own-data effect record');
     }
     effectRecord = slotDescriptor.value;
-    if (!effectRecord || typeof effectRecord !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(effectRecord)) {
+    if (!effectRecord || typeof effectRecord !== 'object' || Array.isArray(effectRecord)) {
       throw new TypeError('Frostfire effect must be an own-data record');
     }
     recordKeys = Reflect.ownKeys(effectRecord);
-    recordDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(effectRecord);
+    recordDescriptors = Object.getOwnPropertyDescriptors(effectRecord);
   } catch (_reflectionError) {
     throw new TypeError('Frostfire patch must be safely readable own-data state');
   }
@@ -766,7 +788,7 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
 function hasSourceBoundDeadLifeState(unit) {
   const readOwnData = (record, field) => {
     try {
-      const descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+      const descriptor = Object.getOwnPropertyDescriptor(record, field);
       return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
         ? { valid: true, value: descriptor.value }
         : { valid: false };
@@ -774,13 +796,13 @@ function hasSourceBoundDeadLifeState(unit) {
       return { valid: false };
     }
   };
-  if (!unit || typeof unit !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(unit)) return false;
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return false;
   const alive = readOwnData(unit, 'alive');
   const hp = readOwnData(unit, 'hp');
   const states = readOwnData(unit, 'sourceFieldStates');
   if (!alive.valid || alive.value !== false || !hp.valid || hp.value !== 0
       || !states.valid || !states.value
-      || typeof states.value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return false;
+      || typeof states.value !== 'object' || Array.isArray(states.value)) return false;
   const aliveState = readOwnData(states.value, 'alive');
   const hpState = readOwnData(states.value, 'hp');
   return aliveState.valid
@@ -789,7 +811,7 @@ function hasSourceBoundDeadLifeState(unit) {
 }
 
 function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'effects' || op !== 'set') {
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'effects' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Judgment Seal hypotheses may only set the complete top-level effects array');
   }
@@ -800,9 +822,9 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   let sourceEffectsPresent;
   let sourceEffectsState;
   try {
-    const effectsDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'effects');
-    const presentDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'effectsFieldPresent');
-    const stateDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'effectsFieldState');
+    const effectsDescriptor = Object.getOwnPropertyDescriptor(recipient, 'effects');
+    const presentDescriptor = Object.getOwnPropertyDescriptor(recipient, 'effectsFieldPresent');
+    const stateDescriptor = Object.getOwnPropertyDescriptor(recipient, 'effectsFieldState');
     if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
         || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
         || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')) {
@@ -822,8 +844,8 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   }
   let engineEffectDescriptors;
   try {
-    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(engineEffects)) throw new TypeError('Engine effects ledger must be an array');
-    engineEffectDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(engineEffects);
+    if (!Array.isArray(engineEffects)) throw new TypeError('Engine effects ledger must be an array');
+    engineEffectDescriptors = Object.getOwnPropertyDescriptors(engineEffects);
   } catch (_reflectionError) {
     throw new TypeError('Engine effects ledger must be a safely readable own-data array');
   }
@@ -838,8 +860,8 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
 
   let arrayDescriptors;
   try {
-    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(value)) throw new TypeError('effects patch value must be an array');
-    arrayDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    if (!Array.isArray(value)) throw new TypeError('effects patch value must be an array');
+    arrayDescriptors = Object.getOwnPropertyDescriptors(value);
   } catch (_reflectionError) {
     throw new TypeError('Judgment Seal effects patch must be a safely readable own-data array');
   }
@@ -866,12 +888,12 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     throw new TypeError('Judgment Seal effect must be an enumerable own-data record');
   }
   const effect = effectDescriptor.value;
-  if (!effect || typeof effect !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(effect)) {
+  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
     throw new TypeError('Judgment Seal effect must be an own-data record');
   }
   let effectDescriptors;
   try {
-    effectDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(effect);
+    effectDescriptors = Object.getOwnPropertyDescriptors(effect);
   } catch (_reflectionError) {
     throw new TypeError('Judgment Seal effect descriptors must be safely readable');
   }
@@ -893,189 +915,32 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   }
   const applier = roster.find(unit => String(unit.id) === String(normalized.applierId));
   const applierAlive = applier?.alive === true
-    && LIVE_PROVIDER_NUMBER_IS_FINITE(applier.hp) && applier.hp > 0;
+    && Number.isFinite(applier.hp) && applier.hp > 0;
   const applierDead = hasSourceBoundDeadLifeState(applier);
   if (normalized.key !== 'damage_taken' || normalized.multiplier !== 1.32
       || normalized.turns !== 1 || normalized.source !== 'Judgment Seal'
       || typeof normalized.applierId !== 'string' || !normalized.applierId.trim()
       || !applier || String(applier.id) === String(recipient.id)
       || applier.side === recipient.side || (!applierAlive && !applierDead)
-      || recipient.alive !== true || !LIVE_PROVIDER_NUMBER_IS_FINITE(recipient.hp) || recipient.hp <= 0) {
+      || recipient.alive !== true || !Number.isFinite(recipient.hp) || recipient.hp <= 0) {
     throw new TypeError('Judgment Seal effect must bind an opposing applier with a source-valid life state and the maintained 1.32 one-action damage_taken record');
   }
 }
 
-function validateTauntStatePatch({ roster, unitId, path, op, value }) {
-  const fields = ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'];
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== fields.length || op !== 'set') {
-    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-      'Taunt hypothesis patches must set the complete caster-owned state tuple atomically');
-  }
-  for (let index = 0; index < fields.length; index += 1) {
-    if (path[index] !== fields[index]) {
-      fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-        'Taunt hypothesis patches must set the complete caster-owned state tuple atomically');
-    }
-  }
-
-  let caster = null;
-  for (let index = 0; index < roster.length; index += 1) {
-    const candidate = roster[index];
-    if (candidate && LIVE_EMPTY_STRING(candidate.id) === LIVE_EMPTY_STRING(unitId)) {
-      caster = candidate;
-      break;
-    }
-  }
-  if (!caster) throw new TypeError('Taunt hypothesis patch requires an existing caster');
-
-  function hasOwnDescriptorValue(descriptor) {
-    return descriptor != null
-      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value']);
-  }
-
-  let casterDescriptors;
-  try {
-    casterDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(caster);
-  } catch (_reflectionError) {
-    throw new TypeError('Taunt caster source descriptors must be safely readable');
-  }
-  const aliveDescriptor = casterDescriptors.alive;
-  const hpDescriptor = casterDescriptors.hp;
-  if (!aliveDescriptor || !hasOwnDescriptorValue(aliveDescriptor)
-      || !aliveDescriptor.enumerable || aliveDescriptor.value !== true
-      || !hpDescriptor || !hasOwnDescriptorValue(hpDescriptor)
-      || !hpDescriptor.enumerable || typeof hpDescriptor.value !== 'number'
-      || !LIVE_PROVIDER_NUMBER_IS_FINITE(hpDescriptor.value) || hpDescriptor.value <= 0) {
-    fail('LIVE_HYPOTHESIS_TAUNT_CASTER_LIFE_UNRESOLVED',
-      'Taunt caster state alternatives require an explicitly living source actor');
-  }
-
-  const sourceStatesDescriptor = casterDescriptors.sourceFieldStates;
-  if (!sourceStatesDescriptor || !hasOwnDescriptorValue(sourceStatesDescriptor)
-      || !sourceStatesDescriptor.enumerable
-      || !sourceStatesDescriptor.value || typeof sourceStatesDescriptor.value !== 'object'
-      || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
-    fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-      'Taunt alternatives require a complete own-data source-field ledger');
-  }
-
-  let sourceStateDescriptors;
-  try {
-    const sourceStatesPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(sourceStatesDescriptor.value);
-    if (sourceStatesPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && sourceStatesPrototype !== null) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'Taunt source-field ledger must have a plain or null prototype');
-    }
-    sourceStateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sourceStatesDescriptor.value);
-  } catch (_reflectionError) {
-    throw new TypeError('Taunt source-field descriptors must be safely readable');
-  }
-
-  const lifeFields = [['alive', 'boolean_true'], ['hp', 'number_positive']];
-  for (let index = 0; index < lifeFields.length; index += 1) {
-    const field = lifeFields[index][0];
-    const expected = lifeFields[index][1];
-    const descriptor = sourceStateDescriptors[field];
-    if (!descriptor || !hasOwnDescriptorValue(descriptor)
-        || !descriptor.enumerable || descriptor.value !== expected) {
-      fail('LIVE_HYPOTHESIS_TAUNT_CASTER_LIFE_UNRESOLVED',
-        'Taunt alternatives require explicit typed life-state evidence for ' + field);
-    }
-  }
-
-  let prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(caster);
-  for (let depth = 0; prototype !== null; depth += 1) {
-    if (depth >= 64) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'Taunt caster prototype chain exceeded the bounded inspection depth');
-    }
-    for (let index = 0; index < fields.length; index += 1) {
-      if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(prototype, fields[index])) {
-        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-          'Taunt alternatives cannot shadow inherited source state for ' + fields[index]);
-      }
-    }
-    prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(prototype);
-  }
-
-  for (let index = 0; index < fields.length; index += 1) {
-    const field = fields[index];
-    if (hasOwnDescriptorValue(casterDescriptors[field])) {
-      fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
-        'a Taunt hypothesis may not overwrite a source-present caster tuple');
-    }
-    const descriptor = sourceStateDescriptors[field];
-    if (!descriptor || !hasOwnDescriptorValue(descriptor)
-        || !descriptor.enumerable || descriptor.value !== 'absent') {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'Taunt alternatives require explicit source absence for ' + field);
-    }
-  }
-
-  let valueDescriptors;
-  let valuePrototype;
-  try {
-    valuePrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
-    if (value && typeof value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
-      valueDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
-    }
-  } catch (_reflectionError) {
-    throw new TypeError('Taunt state tuple must be safely inspectable own-data state');
-  }
-  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)
-      || !valueDescriptors
-      || (valuePrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && valuePrototype !== null)) {
-    throw new TypeError('Taunt patch value must be a plain own-data state tuple');
-  }
-  const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(valueDescriptors);
-  if (keys.length !== fields.length) {
-    throw new TypeError('Taunt patch value must contain exactly three tuple fields');
-  }
-  for (let index = 0; index < keys.length; index += 1) {
-    let fieldKnown = false;
-    for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
-      if (keys[index] === fields[fieldIndex]) fieldKnown = true;
-    }
-    if (!fieldKnown || typeof keys[index] !== 'string') {
-      throw new TypeError('Taunt patch value must contain exactly three tuple fields');
-    }
-  }
-  for (let index = 0; index < fields.length; index += 1) {
-    const descriptor = valueDescriptors[fields[index]];
-    if (!descriptor || !hasOwnDescriptorValue(descriptor) || !descriptor.enumerable) {
-      throw new TypeError('Taunt tuple fields must be enumerable own data properties');
-    }
-  }
-  const turns = valueDescriptors.tauntTurnsRemaining.value;
-  const skip = valueDescriptors.tauntSkipNextOwnerEnd.value;
-  const source = valueDescriptors.tauntSource.value;
-  const inactive = turns === 0 && skip === false && source === null;
-  const active = turns === 1 && skip === false && source === 'Taunt';
-  if (!inactive && !active) {
-    throw new TypeError('Taunt tuple must be either inactive (0,false,null) or active (1,false,Taunt)');
-  }
-}
 function validateHypothesisPatch(patch) {
-  if (LIVE_EMPTY_ARRAY_IS_ARRAY(patch.path) && patch.path.length === 3
-      && patch.path[0] === 'tauntTurnsRemaining'
-      && patch.path[1] === 'tauntSkipNextOwnerEnd'
-      && patch.path[2] === 'tauntSource'
-      && patch.op === 'set') {
-    return validateTauntStatePatch(patch);
-  }
-  if (LIVE_EMPTY_ARRAY_IS_ARRAY(patch.path) && patch.path.length === 3
+  if (Array.isArray(patch.path) && patch.path.length === 3
       && patch.path[0] === 'burnTurns'
       && patch.path[1] === 'burnDamagePenaltyActive'
       && patch.path[2] === 'burnActionPending'
       && patch.op === 'set') {
     return validateBurnStatePatch(patch);
   }
-  if (LIVE_EMPTY_ARRAY_IS_ARRAY(patch.path) && patch.path.length === 2
+  if (Array.isArray(patch.path) && patch.path.length === 2
       && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns'
       && patch.op === 'set') {
     return validateBleedStatePatch(patch);
   }
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(patch.path) || patch.path.length !== 1 || patch.op !== 'set') {
+  if (!Array.isArray(patch.path) || patch.path.length !== 1 || patch.op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'live hypothesis patches permit only explicitly modeled single-field set operations');
   }
@@ -1084,228 +949,7 @@ function validateHypothesisPatch(patch) {
   if (patch.path[0] === 'frostfireEffects') return validateFrostfireEffectsPatch(patch);
   if (patch.path[0] === 'effects') return validateJudgmentSealEffectsPatch(patch);
   fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-    'live hypothesis patches permit only modeled Aegis, status, Taunt, Frostfire and Judgment Seal state transitions');
-}
-
-function preflightSourceFieldStatesForClone(roster) {
-  let isArray;
-  try {
-    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(roster);
-  } catch (_arrayError) {
-    fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-      'source-field sidecars must be inspectable before hypothesis snapshotting');
-  }
-  if (!isArray) return roster;
-
-  const lengthDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, 'length');
-  if (!lengthDescriptor
-      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
-      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
-      || lengthDescriptor.value < 0 || lengthDescriptor.value > 512) {
-    return roster;
-  }
-
-  const tauntFields = [
-    'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
-  ];
-  const detachedRoster = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
-  let changed = false;
-
-  function hasValueDescriptor(descriptor) {
-    return descriptor != null
-      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value']);
-  }
-  function isTauntField(key) {
-    for (let index = 0; index < tauntFields.length; index += 1) {
-      if (key === tauntFields[index]) return true;
-    }
-    return false;
-  }
-  function inheritedTauntState(prototype) {
-    let current = prototype;
-    for (let depth = 0; current !== null; depth += 1) {
-      if (depth >= 64) return true;
-      for (let index = 0; index < tauntFields.length; index += 1) {
-        if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, tauntFields[index])) return true;
-      }
-      if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'sourceFieldStates')) return true;
-      current = LIVE_EMPTY_GET_PROTOTYPE_OF(current);
-    }
-    return false;
-  }
-
-  for (let rowIndex = 0; rowIndex < lengthDescriptor.value; rowIndex += 1) {
-    const rowDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_EMPTY_STRING(rowIndex));
-    if (!hasValueDescriptor(rowDescriptor)) {
-      detachedRoster[rowIndex] = undefined;
-      changed = true;
-      continue;
-    }
-    const row = rowDescriptor.value;
-    if (!row || typeof row !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(row)) {
-      detachedRoster[rowIndex] = row;
-      continue;
-    }
-
-    let rowDescriptors;
-    try {
-      rowDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(row);
-    } catch (_rowReflectionError) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'source-field row descriptors must be safely readable before hypothesis snapshotting');
-    }
-
-    for (const field of ['id', 'alive', 'hp']) {
-      const descriptor = rowDescriptors[field];
-      if (descriptor && !hasValueDescriptor(descriptor)) {
-        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-          field + ' accessor cannot be cloned before source validation');
-      }
-    }
-
-    let tauntUnknown = false;
-    let rowPrototype = null;
-    try {
-      rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(row);
-      tauntUnknown = inheritedTauntState(rowPrototype);
-    } catch (_rowPrototypeError) {
-      tauntUnknown = true;
-    }
-
-    // A safely inspectable own data tuple is source-present, including
-    // zero/false. Preserve it for the direct validator to reject as already
-    // present; only accessor/non-enumerable tuple fields are unverified.
-    let sourceTuplePresent = false;
-    for (let index = 0; index < tauntFields.length; index += 1) {
-      const descriptor = rowDescriptors[tauntFields[index]];
-      if (!descriptor) continue;
-      if (!hasValueDescriptor(descriptor) || descriptor.enumerable !== true) {
-        tauntUnknown = true;
-      } else {
-        sourceTuplePresent = true;
-      }
-    }
-
-    const sidecarDescriptor = rowDescriptors.sourceFieldStates;
-    let sidecarDescriptors = null;
-    let sidecarPresent = Boolean(sidecarDescriptor);
-    if (sidecarDescriptor) {
-      if (!hasValueDescriptor(sidecarDescriptor) || sidecarDescriptor.enumerable !== true
-          || !sidecarDescriptor.value || typeof sidecarDescriptor.value !== 'object'
-          || LIVE_EMPTY_ARRAY_IS_ARRAY(sidecarDescriptor.value)) {
-        tauntUnknown = true;
-      } else {
-        const sidecar = sidecarDescriptor.value;
-        try {
-          const sidecarPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(sidecar);
-          if (sidecarPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && sidecarPrototype !== null) {
-            tauntUnknown = true;
-          }
-          // Even an ordinary-looking Proxy is detached through its descriptor
-          // table; structuredClone must never execute its getters or clone its
-          // caller-owned prototype.
-          sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
-          if (inheritedTauntState(sidecarPrototype)) tauntUnknown = true;
-          // A present accessor/non-enumerable tuple tag is unknown, not absent.
-          for (let index = 0; index < tauntFields.length; index += 1) {
-            const descriptor = sidecarDescriptors[tauntFields[index]];
-            if (descriptor && (!hasValueDescriptor(descriptor) || descriptor.enumerable !== true)) {
-              tauntUnknown = true;
-            }
-          }
-        } catch (_sidecarReflectionError) {
-          // The direct materializer API rejects an uninspectable sidecar before
-          // clone. The higher-level provider owns sanitization and omits such
-          // a sidecar before it reaches this strict boundary.
-          fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-            'sourceFieldStates descriptors must be safely readable before snapshotting');
-        }
-      }
-    } else {
-      try {
-        const prototype = rowPrototype;
-        if (prototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && prototype !== null
-            && inheritedTauntState(prototype)) tauntUnknown = true;
-      } catch (_rowPrototypeError) {
-        tauntUnknown = true;
-      }
-    }
-
-    // A present source-field ledger is copied by own data descriptors. If its
-    // prototype/tags are ambiguous, preserve unrelated own tags but mark the
-    // complete Taunt tuple unverified rather than pretending that a missing
-    // or inherited entry proves absence.
-    let safeSidecar = null;
-    if (sidecarPresent || tauntUnknown) {
-      safeSidecar = LIVE_PROVIDER_OBJECT_CREATE(null);
-      if (sidecarDescriptors) {
-        const sidecarKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(sidecarDescriptors);
-        for (let keyIndex = 0; keyIndex < sidecarKeys.length; keyIndex += 1) {
-          const key = sidecarKeys[keyIndex];
-          const descriptor = sidecarDescriptors[key];
-          if (typeof key !== 'string' || isTauntField(key)
-              || !descriptor || descriptor.enumerable !== true || !hasValueDescriptor(descriptor)) {
-            continue;
-          }
-          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeSidecar, key, {
-            value: descriptor.value, enumerable: true, configurable: true, writable: true
-          });
-        }
-      }
-      if (tauntUnknown) {
-        for (let index = 0; index < tauntFields.length; index += 1) {
-          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeSidecar, tauntFields[index], {
-            value: 'unverified', enumerable: true, configurable: true, writable: true
-          });
-        }
-      } else if (sidecarDescriptors) {
-        // Preserve valid own Taunt tags exactly. A missing tag remains missing
-        // and the direct validator will still reject it as unknown.
-        for (let index = 0; index < tauntFields.length; index += 1) {
-          const field = tauntFields[index];
-          const descriptor = sidecarDescriptors[field];
-          if (descriptor && descriptor.enumerable === true && hasValueDescriptor(descriptor)) {
-            LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeSidecar, field, {
-              value: descriptor.value, enumerable: true, configurable: true, writable: true
-            });
-          }
-        }
-      }
-    }
-
-    // If no sidecar or inherited Taunt state needs detaching, keep the original
-    // row. Otherwise build a plain own-data row so clone cannot erase inherited
-    // Taunt state before the explicit 'unverified' tags are materialized.
-    if (!safeSidecar) {
-      detachedRoster[rowIndex] = row;
-      continue;
-    }
-
-    const safeRow = LIVE_PROVIDER_OBJECT_CREATE(LIVE_EMPTY_OBJECT_PROTOTYPE);
-    const rowKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(rowDescriptors);
-    for (let keyIndex = 0; keyIndex < rowKeys.length; keyIndex += 1) {
-      const key = rowKeys[keyIndex];
-      if (typeof key !== 'string' || key === 'sourceFieldStates'
-          || (isTauntField(key) && (!sourceTuplePresent || tauntUnknown))) continue;
-      const descriptor = rowDescriptors[key];
-      if (!descriptor || descriptor.enumerable !== true) continue;
-      if (!hasValueDescriptor(descriptor)) {
-        // Required identity/life fields were rejected above. Other accessor
-        // values are omitted from the detached source snapshot, never invoked.
-        continue;
-      }
-      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, key, {
-        value: descriptor.value, enumerable: true, configurable: true, writable: true
-      });
-    }
-    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
-      value: safeSidecar, enumerable: true, configurable: true, writable: true
-    });
-    detachedRoster[rowIndex] = safeRow;
-    changed = true;
-  }
-
-  return changed ? detachedRoster : roster;
+    'live hypothesis patches permit only aegisProtections, missing status state, a missing atomic Frostfire effect, or a source-absent Judgment Seal effects array');
 }
 
 function buildLiveHypothesisSet({
@@ -1331,16 +975,12 @@ function buildLiveHypothesisSet({
       || sourceCursor.sinceLogId > sourceCursor.lastLogId) {
     throw new TypeError('live hypotheses require a contiguous same-response log cursor');
   }
-  // structuredClone reads accessor-backed properties. Inspect every present
-  // sourceFieldStates ledger by captured own descriptors first, so malformed
-  // Native sidecars are rejected without executing caller-owned getters.
-  const cloneSafeBaselineState = preflightSourceFieldStatesForClone(baselineState);
-  const baseline = clone(cloneSafeBaselineState);
+  const baseline = clone(baselineState);
   const baselineIdentity = rosterIdentity(baseline);
   if (!baselineIdentity.some(unit => unit.id === actorId)) {
     throw new TypeError('live hypothesis actor must exist in the observed baseline roster');
   }
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(unmodeledMechanics)) {
+  if (!Array.isArray(unmodeledMechanics)) {
     throw new TypeError('unmodeledMechanics must be an array');
   }
   const normalizedUnmodeledMechanics = unmodeledMechanics.map((item, index) => {
@@ -1354,9 +994,9 @@ function buildLiveHypothesisSet({
         || !targetIdentityValid
         || typeof item.disposition !== 'string' || !item.disposition.trim()
         || typeof item.rationale !== 'string' || !item.rationale.trim()
-        || !LIVE_EMPTY_ARRAY_IS_ARRAY(item.eventLogIds) || item.eventLogIds.length === 0
+        || !Array.isArray(item.eventLogIds) || item.eventLogIds.length === 0
         || !item.eventLogIds.every(id => Number.isSafeInteger(id) && id > 0)
-        || !LIVE_EMPTY_ARRAY_IS_ARRAY(item.evidenceRefs) || item.evidenceRefs.length === 0
+        || !Array.isArray(item.evidenceRefs) || item.evidenceRefs.length === 0
         || !item.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())
         || (item.sourceActorId != null
           && (typeof item.sourceActorId !== 'string' || !item.sourceActorId.trim()))) {
@@ -1374,22 +1014,22 @@ function buildLiveHypothesisSet({
       evidenceRefs: [...new Set(item.evidenceRefs)].sort()
     };
   });
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(hypothesisGroups)
+  if (!Array.isArray(hypothesisGroups)
       || (hypothesisGroups.length === 0 && normalizedUnmodeledMechanics.length === 0)) return null;
   const groups = hypothesisGroups.map((group, groupIndex) => {
     record(group, 'hypothesisGroups[' + groupIndex + ']');
     if (typeof group.id !== 'string' || !group.id.trim()
         || typeof group.rationale !== 'string' || !group.rationale.trim()
-        || !LIVE_EMPTY_ARRAY_IS_ARRAY(group.evidenceRefs) || group.evidenceRefs.length === 0
-        || !LIVE_EMPTY_ARRAY_IS_ARRAY(group.options) || group.options.length < 2) {
+        || !Array.isArray(group.evidenceRefs) || group.evidenceRefs.length === 0
+        || !Array.isArray(group.options) || group.options.length < 2) {
       throw new TypeError('each live hypothesis group requires identity, rationale, evidence refs and at least two options');
     }
     const options = group.options.map((option, optionIndex) => {
       record(option, 'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']');
       if (typeof option.id !== 'string' || !option.id.trim()
           || typeof option.assumption !== 'string' || !option.assumption.trim()
-          || !EVIDENCE_CLASSES.has(option.evidenceClass)
-          || !LIVE_EMPTY_ARRAY_IS_ARRAY(option.patches)) {
+          || !liveHypothesisSetHas(EVIDENCE_CLASSES, option.evidenceClass)
+          || !Array.isArray(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
       for (const patch of option.patches) {
@@ -1448,20 +1088,6 @@ function buildLiveHypothesisSet({
             burnActionPending: {
               value: burnState.burnActionPending, enumerable: true, writable: true, configurable: true
             }
-          });
-        } else if (patch.path.length === 3
-            && patch.path[0] === 'tauntTurnsRemaining'
-            && patch.path[1] === 'tauntSkipNextOwnerEnd'
-            && patch.path[2] === 'tauntSource') {
-          const tauntState = clone(patch.value);
-          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(recipient, 'tauntTurnsRemaining', {
-            value: tauntState.tauntTurnsRemaining, enumerable: true, writable: true, configurable: true
-          });
-          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(recipient, 'tauntSkipNextOwnerEnd', {
-            value: tauntState.tauntSkipNextOwnerEnd, enumerable: true, writable: true, configurable: true
-          });
-          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(recipient, 'tauntSource', {
-            value: tauntState.tauntSource, enumerable: true, writable: true, configurable: true
           });
         } else if (patch.path.length === 1 && patch.path[0] === 'poisonTurns') {
           // Poison's legacy boolean is a compatibility projection of the
@@ -1542,8 +1168,9 @@ function buildLiveHypothesisSet({
   ])].sort();
   const hypothesisSet = {
     schema: HYPOTHESIS_SET_SCHEMA,
-    // Keep the response identity inside the trusted set so Browser Shadow's
-    // informational descriptor observation can bind to the exact cursor/side.
+    // Retain source identity only inside the trusted set so informational
+    // current-viewer descriptor observations can be checked against this exact
+    // response without exposing match/actor identifiers in the UI projection.
     matchId: String(matchId),
     turnNo: Number(turnNo),
     actorSide: baselineIdentity.find(unit => unit.id === actorId)?.side ?? null,
@@ -1632,7 +1259,7 @@ function candidateExecutionIdentity(action) {
   if (typeof skillName !== 'string' || !skillName.trim()) {
     throw new TypeError('candidate action must have a stable skill name');
   }
-  const targetIds = LIVE_EMPTY_ARRAY_IS_ARRAY(action.targetIds) ? action.targetIds.map(String) : [];
+  const targetIds = Array.isArray(action.targetIds) ? action.targetIds.map(String) : [];
   // Match the maintained transport action fingerprint exactly. Per-world
   // descriptor/callback evidence and derived mechanic transitions are not
   // request identity; they are retained in candidateContractIdentity().
@@ -1653,7 +1280,7 @@ function unresolvedOutcome(action) {
   }
   const inputs = action.outcomeUnresolvedInputs;
   if (typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
-      || !LIVE_EMPTY_ARRAY_IS_ARRAY(inputs) || inputs.length === 0
+      || !Array.isArray(inputs) || inputs.length === 0
       || inputs.some(value => typeof value !== 'string' || !value.trim())
       || new Set(inputs).size !== inputs.length) {
     throw new TypeError('legal action has malformed unresolved-outcome metadata');
@@ -1902,12 +1529,11 @@ function candidatePresentationForAction(action, hypothesisSet, actorSide) {
   };
 }
 
-
 function candidateDispositionForWorld(action, metadata, available, unresolved = null, {
   baselineAction = null,
   hypothesisTrace = []
 } = {}) {
-  const trace = LIVE_EMPTY_ARRAY_IS_ARRAY(hypothesisTrace) ? hypothesisTrace : [];
+  const trace = Array.isArray(hypothesisTrace) ? hypothesisTrace : [];
   const baselineContractMatches = Boolean(baselineAction
     && candidateExecutionIdentity(action) === candidateExecutionIdentity(baselineAction)
     && candidateContractIdentity(action) === candidateContractIdentity(baselineAction));
@@ -1925,7 +1551,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     optionId: typeof row?.optionId === 'string' ? row.optionId : null,
     assumption: typeof row?.assumption === 'string' ? row.assumption : null,
     evidenceClass: EVIDENCE_CLASSES.has(row?.evidenceClass) ? row.evidenceClass : null,
-    evidenceRefs: LIVE_EMPTY_ARRAY_IS_ARRAY(row?.evidenceRefs)
+    evidenceRefs: Array.isArray(row?.evidenceRefs)
       ? [...new Set(row.evidenceRefs.filter(value => typeof value === 'string' && value.trim()))]
       : []
   }));
@@ -1936,7 +1562,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     hypothesisEvidenceClasses,
     ...(trace.length > 0 ? { hypothesisAssumptions } : {})
   };
-  if (!metadata || !LIVE_EMPTY_ARRAY_IS_ARRAY(metadata.skillDispositionReport)) {
+  if (!metadata || !Array.isArray(metadata.skillDispositionReport)) {
     return { status: 'unresolved_provider_disposition', ...provenance };
   }
   const skillName = typeof action?.skill === 'string'
@@ -1949,9 +1575,9 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   const row = rows[0];
   const targetId = action?.targetId == null ? null : String(action.targetId);
   const coverage = row.targetCoverage;
-  const eligibleTargets = LIVE_EMPTY_ARRAY_IS_ARRAY(coverage?.eligibleUnitIds)
+  const eligibleTargets = Array.isArray(coverage?.eligibleUnitIds)
     ? coverage.eligibleUnitIds.map(String) : [];
-  const excludedTargets = LIVE_EMPTY_ARRAY_IS_ARRAY(coverage?.excludedUnits)
+  const excludedTargets = Array.isArray(coverage?.excludedUnits)
     ? coverage.excludedUnits : [];
   const excludedTarget = targetId == null ? null : excludedTargets.find(item =>
     String(item?.unitId ?? '') === targetId);
@@ -1971,13 +1597,13 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
       skillStatus: row.status ?? null,
       reasonCode: row.reasonCode ?? null,
       reason: row.reason ?? null,
-      unresolvedGates: LIVE_EMPTY_ARRAY_IS_ARRAY(row.unresolvedGates)
+      unresolvedGates: Array.isArray(row.unresolvedGates)
         ? row.unresolvedGates.slice() : [],
       targetDisposition
     };
   }
   const gates = action?.legalityEvidence?.availabilityGates;
-  const gateStatus = gates && typeof gates === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(gates)
+  const gateStatus = gates && typeof gates === 'object' && !Array.isArray(gates)
     ? Object.fromEntries(Object.entries(gates).map(([name, gate]) => [name, {
       status: gate?.status ?? null,
       reasonCode: gate?.reasonCode ?? null,
@@ -2198,10 +1824,10 @@ function scoreLiveCandidatesAcrossHypotheses({
     error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
     throw error;
   }
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
+  if (!Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
     throw new TypeError('hypothesisSet must contain at least one live decision world');
   }
-  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(legalActions) || (legalActions.length === 0 && candidateSetProvider == null)) {
+  if (!Array.isArray(legalActions) || (legalActions.length === 0 && candidateSetProvider == null)) {
     throw new TypeError('legalActions must be the baseline current-viewer candidate array; an empty baseline is allowed only with a per-world provider');
   }
   if (candidateSetProvider != null && typeof candidateSetProvider !== 'function') {
@@ -2294,7 +1920,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       || (metadataDescriptor
         && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, metadataDescriptor, ['value'])
         ? metadataDescriptor.value : null);
-    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
+    if (!Array.isArray(worldActions)) {
       throw new TypeError('each mechanics world must provide a current-viewer candidate array');
     }
     if (!worldSetComplete) candidateSetsComplete = false;
@@ -2415,7 +2041,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     if (result && typeof result.then === 'function') {
       fail('LIVE_HYPOTHESIS_SCORE_ASYNC_UNSUPPORTED', 'live hypothesis scoreScenario must be synchronous');
     }
-    if (!result || !LIVE_EMPTY_ARRAY_IS_ARRAY(result.rankedActions)
+    if (!result || !Array.isArray(result.rankedActions)
         || result.rankedActions.length !== scoreableRows.length) {
       fail('LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE', 'live hypothesis world did not score its complete outcome-resolvable candidate set');
     }
@@ -2441,9 +2067,9 @@ function scoreLiveCandidatesAcrossHypotheses({
         const reasonCode = inputValidationCode
           || (typeof row.deterministic?.reasonCode === 'string' ? row.deterministic.reasonCode : null)
           || decisionBasis || 'engine_outcome_not_rankable';
-        const unresolvedSource = LIVE_EMPTY_ARRAY_IS_ARRAY(row.procResolutionUncertainty)
+        const unresolvedSource = Array.isArray(row.procResolutionUncertainty)
           ? row.procResolutionUncertainty
-          : (LIVE_EMPTY_ARRAY_IS_ARRAY(row.deterministic?.unresolvedInputs)
+          : (Array.isArray(row.deterministic?.unresolvedInputs)
               ? row.deterministic.unresolvedInputs : []);
         const unresolvedInputs = [...new Set(unresolvedSource.map(item =>
           typeof item === 'string' ? item
@@ -2462,7 +2088,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         anyUnresolvedOutcome = true;
         continue;
       }
-      if (!LIVE_PROVIDER_NUMBER_IS_FINITE(row.decisionScore)) {
+      if (!Number.isFinite(row.decisionScore)) {
         fail('LIVE_HYPOTHESIS_SCORE_VALUE_INVALID', 'live hypothesis world returned an invalid candidate score');
       }
       scoredRows.push({ executionKey, score: row.decisionScore });
@@ -2530,7 +2156,9 @@ function scoreLiveCandidatesAcrossHypotheses({
         nativeEmptySetDisposition: world.nativeEmptySetDisposition
           ? clone(world.nativeEmptySetDisposition) : null,
         hypothesisTrace: clone(hypothesisTrace),
-        candidatePresentation: candidatePresentationForAction(action, hypothesisSet, hypothesisSet.actorSide),
+        ...(present ? {
+          candidatePresentation: candidatePresentationForAction(action, hypothesisSet, hypothesisSet.actorSide)
+        } : {}),
         candidateDisposition: candidateDispositionForWorld(
           action, worldCandidateMetadata[world.worldIndex], present, unresolved,
           { baselineAction, hypothesisTrace }

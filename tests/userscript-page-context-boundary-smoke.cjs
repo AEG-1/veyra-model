@@ -173,47 +173,88 @@ function exerciseInvalidStart({ label, href, code }) {
     label + ': global page/route lifecycle listeners are registered before removal');
   assert.ok(documentListeners.length > 0,
     label + ': document visibility listener is registered before removal');
-  const originalHasOwnProperty = vm.runInContext('Object.prototype.hasOwnProperty', context);
-  const originalArrayIterator = vm.runInContext('Array.prototype[Symbol.iterator]', context);
+  const originalHasOwnPropertyDescriptor = vm.runInContext(
+    "Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty')", context);
+  const originalArrayIteratorDescriptor = vm.runInContext(
+    "Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)", context);
   vm.runInContext(`
-    Object.prototype.hasOwnProperty = function () {
-      throw new Error('page replaced hasOwnProperty after install');
-    };
-    Array.prototype[Symbol.iterator] = function () {
-      throw new Error('page replaced Array.prototype iterator after install');
-    };
+    globalThis.__VEYRA_TEST_POISON_ITERATOR_CALLS__ = 0;
+    Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+      configurable: true, enumerable: false, writable: true,
+      value() { throw new Error('page replaced hasOwnProperty after install'); }
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      configurable: true, enumerable: false, writable: true,
+      value() {
+        globalThis.__VEYRA_TEST_POISON_ITERATOR_CALLS__ += 1;
+        throw new Error('page replaced Array.prototype iterator after install');
+      }
+    });
   `, context);
-  removeFromPage.click();
-  assert.equal(body.children.length, 0,
-    label + ': hostile page intrinsics do not prevent panel/mount cleanup');
-  assert.equal(installed.destroy(), false,
-    label + ': global teardown remains idempotent after page removal');
-  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
-    label + ': page removal releases the versioned install marker');
-  assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
-    label + ': page removal releases the stable install marker');
-  assert.equal(globalListeners.length, 0,
-    label + ': page removal unregisters every global lifecycle listener');
-  assert.equal(documentListeners.length, 0,
-    label + ': page removal unregisters the document visibility listener');
+  try {
+    removeFromPage.click();
+    assert.equal(body.children.length, 0,
+      label + ': hostile page intrinsics do not prevent panel/mount cleanup');
+    assert.equal(installed.destroy(), false,
+      label + ': global teardown remains idempotent after page removal');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+      label + ': page removal releases the versioned install marker');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER__, undefined,
+      label + ': page removal releases the stable install marker');
+    assert.equal(globalListeners.length, 0,
+      label + ': page removal unregisters every global lifecycle listener');
+    assert.equal(documentListeners.length, 0,
+      label + ': page removal unregisters the document visibility listener');
 
-  context.__VEYRA_TEST_ORIGINAL_HAS_OWN__ = originalHasOwnProperty;
-  context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__ = originalArrayIterator;
-  vm.runInContext(`
-    Object.prototype.hasOwnProperty = globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
-    Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
-    delete globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN__;
-    delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR__;
-  `, context);
+    // Restore only hasOwnProperty. Keep the page Array iterator poisoned for
+    // the replacement bundle's install, panel construction, refresh and teardown.
+    context.__VEYRA_TEST_ORIGINAL_HAS_OWN_DESCRIPTOR__ = originalHasOwnPropertyDescriptor;
+    vm.runInContext(`
+      Object.defineProperty(Object.prototype, 'hasOwnProperty',
+        globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN_DESCRIPTOR__);
+      delete globalThis.__VEYRA_TEST_ORIGINAL_HAS_OWN_DESCRIPTOR__;
+    `, context);
 
-  vm.runInContext(bundle, context, { timeout: 30000 });
-  const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.ok(reinstalled, label + ': a fresh artifact injection can install after page removal');
-  assert.notStrictEqual(reinstalled, installed,
-    label + ': reinstall creates a new controller instance');
-  assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
-  assert.equal(reinstalled.destroy(), true, label + ': the reinstalled instance tears down cleanly');
-  assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
+    vm.runInContext(bundle, context, { timeout: 30000 });
+    const reinstalled = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+    assert.ok(reinstalled, label + ': a fresh artifact injection installs with the page iterator poisoned');
+    assert.notStrictEqual(reinstalled, installed,
+      label + ': reinstall creates a new controller instance');
+    assert.equal(body.children.length, 1, label + ': reinstall mounts exactly one panel');
+    assert.doesNotThrow(() => reinstalled.refresh(),
+      label + ': the reinstalled panel refreshes while the page iterator remains poisoned');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, reinstalled,
+      label + ': refresh retains the reinstalled controller marker');
+    assert.equal(reinstalled.destroy(), true,
+      label + ': the reinstalled instance tears down while the page iterator remains poisoned');
+    assert.equal(body.children.length, 0, label + ': the reinstalled instance leaves no panel behind');
+    assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+      label + ': poisoned-iterator teardown releases the replacement marker');
+    assert.equal(globalListeners.length, 0,
+      label + ': reinjection teardown leaves no global lifecycle listeners');
+    assert.equal(documentListeners.length, 0,
+      label + ': reinjection teardown leaves no document lifecycle listeners');
+    assert.equal(context.__VEYRA_TEST_POISON_ITERATOR_CALLS__, 0,
+      label + ': neither removal, reinjection, refresh nor teardown dispatches the page Array iterator');
+  } finally {
+    context.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR_DESCRIPTOR__ = originalArrayIteratorDescriptor;
+    vm.runInContext(`
+      Object.defineProperty(Array.prototype, Symbol.iterator,
+        globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR_DESCRIPTOR__);
+      delete globalThis.__VEYRA_TEST_ORIGINAL_ARRAY_ITERATOR_DESCRIPTOR__;
+      delete globalThis.__VEYRA_TEST_POISON_ITERATOR_CALLS__;
+    `, context);
+  }
+  assert.deepEqual(
+    vm.runInContext("Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty')", context),
+    originalHasOwnPropertyDescriptor,
+    label + ': cleanup restores the exact original hasOwnProperty descriptor'
+  );
+  assert.deepEqual(
+    vm.runInContext("Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)", context),
+    originalArrayIteratorDescriptor,
+    label + ': cleanup restores the exact original Array iterator descriptor'
+  );
 }
 
 const invalidContexts = [
@@ -1926,6 +1967,88 @@ function replaceOnceForUpgrade(source, needle, replacement) {
   return source.slice(0, index) + replacement + source.slice(index + needle.length);
 }
 exerciseUserscriptUpgradeAfterNavigationUsesFreshRealm();
+
+function evaluateLiveCombatObservationWithPoisonedIterator() {
+  const context = vm.createContext({
+    module: { exports: {} },
+    __require(moduleId) {
+      if (moduleId === 'runtime/adapters/source_field_state.js') {
+        return { classifySourceFieldState() { return 'unknown'; } };
+      }
+      if (moduleId === 'runtime/adapters/source_response_identity.js') {
+        return { areSameSourceResponse() { return true; } };
+      }
+      return {};
+    }
+  });
+  vm.runInContext(`
+    globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));
+    globalThis.__VEYRA_R246_ORIGINAL_ITERATOR_DESCRIPTOR__ =
+      Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+    globalThis.__VEYRA_R246_ITERATOR_CALLS__ = 0;
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      configurable: true, enumerable: false, writable: true,
+      value() {
+        globalThis.__VEYRA_R246_ITERATOR_CALLS__ += 1;
+        throw new Error('R246 live combat observation invoked the page Array iterator');
+      }
+    });
+  `, context);
+  const source = fs.readFileSync(
+    path.join(ROOT, 'runtime/adapters/live_combat_stat_observation.js'), 'utf8');
+  try {
+    vm.runInContext(source, context, { timeout: 30000 });
+    const payload = {
+      ok: true,
+      season_match: { id: 90210 },
+      match: { turn_no: 17, ended: false },
+      teams: {
+        ally: { players_by_num: {
+          '1': { key: 'ally:1', username: 'Alpha', role: 'Mage',
+            hp: 1000, hp_max: 1000, alive: true, tokens: 40, tokens_max: 100 }
+        } },
+        enemy: { players_by_num: {
+          '1': { key: 'enemy:1', username: 'Beta', role: 'Warrior',
+            hp: 900, hp_max: 1200, alive: true, tokens: 40, tokens_max: 100 }
+        } }
+      },
+      last_log_id: 1,
+      new_logs: [{
+        id: 1,
+        datetime: 'synthetic-clock-unverified',
+        content: 'synthetic status observation',
+        details: { kind: 'status' }
+      }]
+    };
+    const result = vm.runInContext(
+      'module.exports.extractLiveCombatStatObservationsResearch246('
+        + 'JSON.parse(' + JSON.stringify(JSON.stringify(payload)) + '),'
+        + '{ includeRosterState: true })',
+      context,
+      { timeout: 30000 }
+    );
+    assert.equal(result.logRows.length, 1,
+      'R246 emits its own-data event row while the page iterator remains poisoned');
+    assert.equal(result.rosterState.length, 2,
+      'R246 normalizes both team rosters while the page iterator remains poisoned');
+    assert.equal(result.rosterState.map(unit => unit.unitKey).sort().join(','),
+      'ally:1,enemy:1',
+      'R246 preserves both source roster identities in the indexed projection');
+    assert.equal(result.rosterState.find(unit => unit.unitKey === 'ally:1').fields.hp, 1000,
+      'R246 preserves own-data HP values through the page-safe object projection');
+    assert.equal(context.__VEYRA_R246_ITERATOR_CALLS__, 0,
+      'R246 import, event extraction and roster projection do not dispatch the page Array iterator');
+  } finally {
+    vm.runInContext(`
+      Object.defineProperty(Array.prototype, Symbol.iterator,
+        globalThis.__VEYRA_R246_ORIGINAL_ITERATOR_DESCRIPTOR__);
+      delete globalThis.__VEYRA_R246_ORIGINAL_ITERATOR_DESCRIPTOR__;
+      delete globalThis.__VEYRA_R246_ITERATOR_CALLS__;
+    `, context);
+  }
+}
+evaluateLiveCombatObservationWithPoisonedIterator();
+
 
 process.stdout.write(
   'Installed userscript page-context boundary passed (' + invalidContexts.length

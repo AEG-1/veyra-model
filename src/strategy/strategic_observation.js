@@ -9,6 +9,9 @@ const ACTOR_OBSERVATION_ARRAY = Array;
 const ACTOR_OBSERVATION_NUMBER = Number;
 const ACTOR_OBSERVATION_STRING = String;
 const ACTOR_OBSERVATION_WEAK_MAP = WeakMap;
+const ACTOR_OBSERVATION_SET = Set;
+const ACTOR_OBSERVATION_SET_ADD = ACTOR_OBSERVATION_SET.prototype.add;
+const ACTOR_OBSERVATION_SET_HAS = ACTOR_OBSERVATION_SET.prototype.has;
 const ACTOR_OBSERVATION_GLOBAL = globalThis;
 const ACTOR_OBSERVATION_OBJECT_PROTOTYPE = Object.prototype;
 const ACTOR_OBSERVATION_FUNCTION_PROTOTYPE = Function.prototype;
@@ -40,6 +43,33 @@ function actorObservationHasOwn(object, key) {
   return ACTOR_OBSERVATION_REFLECT_APPLY(
     ACTOR_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, object, [key]
   );
+}
+
+function actorObservationSetAdd(set, value) {
+  return ACTOR_OBSERVATION_REFLECT_APPLY(ACTOR_OBSERVATION_SET_ADD, set, [value]);
+}
+
+function actorObservationSetHas(set, value) {
+  return ACTOR_OBSERVATION_REFLECT_APPLY(ACTOR_OBSERVATION_SET_HAS, set, [value]);
+}
+
+function actorObservationSetFromArray(values) {
+  const result = new ACTOR_OBSERVATION_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    actorObservationSetAdd(result, values[index]);
+  }
+  return result;
+}
+
+function actorObservationUniqueArray(values) {
+  const seen = new ACTOR_OBSERVATION_SET();
+  const unique = [];
+  for (let index = 0; index < values.length; index += 1) {
+    if (actorObservationSetHas(seen, values[index])) continue;
+    actorObservationSetAdd(seen, values[index]);
+    unique[unique.length] = values[index];
+  }
+  return unique;
 }
 
 function actorObservationDescriptorsEqual(current, expected) {
@@ -207,7 +237,7 @@ const PUBLIC_EVENT_FIELDS = Object.freeze([
   'result', 'amount', 'damage', 'heal', 'effectName', 'stacks', 'turns'
 ]);
 
-const FORBIDDEN_FIELD_TOKENS = new Set([
+const FORBIDDEN_FIELD_TOKENS = actorObservationSetFromArray([
   'id', 'playerid', 'userid', 'username', 'displayname', 'name', 'level', 'rank',
   'profile', 'elo', 'rating', 'skillinventory', 'skills', 'loadout', 'build',
   'equipment', 'gear', 'pet', 'pets', 'inventory', 'signature', 'history'
@@ -225,15 +255,15 @@ function isForbiddenField(field) {
   const compact = String(field).replace(/[^a-z0-9]/gi, '').toLowerCase();
   // These are explicit current-match stat channels or deliberately visible skill
   // labels; they are not static equipment/pet inventories or a player feature.
-  const allowed = new Set([
+  const allowed = actorObservationSetFromArray([
     'actorknownskills', 'skillname', 'skill', 'attackcore', 'attackequipment',
     'petattackcontribution', 'petattackraw', 'defensecore', 'defenseequipment',
     'petdefensecontribution', 'petdefenseraw', 'critchance', 'critmultiplier',
     'retaliationcritchance', 'retaliationcritmultiplier', 'evadechance',
     'backstabpenetration', 'outgoingmultiplier', 'damagetakenmultiplier'
   ]);
-  if (allowed.has(compact)) return false;
-  return fieldTokens(field).some(token => FORBIDDEN_FIELD_TOKENS.has(token))
+  if (actorObservationSetHas(allowed, compact)) return false;
+  return fieldTokens(field).some(token => actorObservationSetHas(FORBIDDEN_FIELD_TOKENS, token))
     || ['playerid', 'actorid', 'targetid', 'userid'].includes(compact);
 }
 
@@ -246,7 +276,7 @@ function assertAllowedFieldList(fields, defaults, label) {
   if (!Array.isArray(fields) || fields.some(field => typeof field !== 'string' || !field.trim())) {
     throw new TypeError(`${label} must be an array of nonempty field names`);
   }
-  const normalized = [...new Set(fields)];
+  const normalized = actorObservationUniqueArray(fields);
   const forbidden = normalized.filter(isForbiddenField);
   if (forbidden.length) {
     const error = new TypeError(`${label} contains forbidden identity/profile/build fields: ${forbidden.join(', ')}`);
@@ -898,7 +928,7 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       const recipientIds = action.riderOutcomes?.aegisProtection?.recipientIds;
       if (!Array.isArray(recipientIds) || recipientIds.length < 1 || recipientIds.length > 2
           || recipientIds.some(id => id == null || !String(id).trim())
-          || new Set(recipientIds.map(String)).size !== recipientIds.length) {
+          || actorObservationSetFromArray(recipientIds.map(String)).size !== recipientIds.length) {
         const error = new TypeError('Aegis Intervention actor-observable candidate requires one or two unique explicit recipient IDs');
         error.code = 'STRATEGIC_OBSERVATION_AEGIS_RECIPIENTS_INVALID';
         throw error;
@@ -952,12 +982,12 @@ function projectSchedulerState(schedulerState, refs) {
     throw new TypeError('schedulerState has an incomplete cycle order, cursor, eligibility set, or cycle number');
   }
   const order = schedulerState.order.map(id => targetRef(id, refs));
-  if (order.some(ref => !ref) || new Set(order).size !== order.length || order.length !== refs.size
+  if (order.some(ref => !ref) || actorObservationSetFromArray(order).size !== order.length || order.length !== refs.size
       || [...refs.values()].some(ref => !order.includes(ref))) {
     throw new RangeError('schedulerState order must cover every structural combatant exactly once');
   }
   const eligibleIds = schedulerState.eligibleActorIds.map(String);
-  if (new Set(eligibleIds).size !== eligibleIds.length
+  if (actorObservationSetFromArray(eligibleIds).size !== eligibleIds.length
       || eligibleIds.some(id => !schedulerState.order.some(orderId => String(orderId) === id))) {
     throw new RangeError('schedulerState eligibleActorIds must be a unique subset of its exact initiative order');
   }
@@ -1274,7 +1304,7 @@ function auditHiddenProfileDomainContract({ roster, perspectiveSide = 'ally', do
     throw new Error('R368 could not obtain the engine observation field contract');
   }
   const requiredPaths = opponentUnits.flatMap(unit => actorPrivateFields.map(field => `${String(unit.id)}.${field}`));
-  const requiredSet = new Set(requiredPaths);
+  const requiredSet = actorObservationSetFromArray(requiredPaths);
   const seen = new Map();
   const invalidDimensions = [];
   for (const [index, dimension] of domainManifest.dimensions.entries()) {
@@ -1297,7 +1327,7 @@ function auditHiddenProfileDomainContract({ roster, perspectiveSide = 'ally', do
     .map(([path, count]) => ({ path, count })).sort((a, b) => a.path.localeCompare(b.path));
   const unexpectedPaths = declaredPaths.filter(path => !requiredSet.has(path)).sort();
   const actorUnitIds = roster.filter(unit => String(unit.side) === perspectiveSide).map(unit => String(unit.id));
-  const publicFieldNames = new Set(publicFields);
+  const publicFieldNames = actorObservationSetFromArray(publicFields);
   const declaredPublicOrActorPaths = unexpectedPaths.filter(path => {
     const dot = path.indexOf('.');
     const unitId = path.slice(0, dot);

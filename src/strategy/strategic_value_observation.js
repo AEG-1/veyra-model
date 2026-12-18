@@ -11,19 +11,49 @@ const {
   snapshotActorObservablePublicRoster
 } = __require("src/strategy/strategic_observation.js");
 
+const VALUE_OBSERVATION_SET = Set;
+const VALUE_OBSERVATION_SET_ADD = VALUE_OBSERVATION_SET.prototype.add;
+const VALUE_OBSERVATION_SET_HAS = VALUE_OBSERVATION_SET.prototype.has;
+const VALUE_OBSERVATION_MAP = Map;
+const VALUE_OBSERVATION_MAP_SET = VALUE_OBSERVATION_MAP.prototype.set;
+const VALUE_OBSERVATION_REFLECT_APPLY = Reflect.apply;
+
+function valueObservationSetAdd(set, value) {
+  VALUE_OBSERVATION_REFLECT_APPLY(VALUE_OBSERVATION_SET_ADD, set, [value]);
+}
+
+function valueObservationSetHas(set, value) {
+  return VALUE_OBSERVATION_REFLECT_APPLY(VALUE_OBSERVATION_SET_HAS, set, [value]);
+}
+
+function valueObservationSetFromArray(values) {
+  const result = new VALUE_OBSERVATION_SET();
+  for (let index = 0; index < values.length; index += 1) valueObservationSetAdd(result, values[index]);
+  return result;
+}
+
+function valueObservationMapFromPairs(entries) {
+  const result = new VALUE_OBSERVATION_MAP();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    VALUE_OBSERVATION_REFLECT_APPLY(VALUE_OBSERVATION_MAP_SET, result, [entry[0], entry[1]]);
+  }
+  return result;
+}
+
 const MAX_PUBLIC_HISTORY_INPUT_EVENTS = 2048;
 const MAX_PUBLIC_HISTORY_WINDOW_EVENTS = 128;
-const PUBLIC_HISTORY_EVENT_TYPES = new Set([
+const PUBLIC_HISTORY_EVENT_TYPES = valueObservationSetFromArray([
   'attack', 'heal', 'status', 'passive', 'advanced_resource', 'advanced_effect',
   'support', 'revive', 'splash', 'equipment_passive', 'info', 'shield', 'turn', 'other'
 ]);
-const PUBLIC_HISTORY_RESULT_TYPES = new Set([
+const PUBLIC_HISTORY_RESULT_TYPES = valueObservationSetFromArray([
   'hit', 'critical', 'crit', 'miss', 'evade', 'evaded', 'blocked', 'killed',
   'healed', 'applied', 'refreshed', 'expired', 'resisted', 'skipped',
   'revived', 'redirected', 'reflected', 'other'
 ]);
 
-const PUBLIC_PHASE_ALIASES = new Map([
+const PUBLIC_PHASE_ALIASES = valueObservationMapFromPairs([
   ['action', 'action'], ['before-action', 'before_action'], ['root-before-action', 'root_before_action'],
   ['post-action', 'post_action'], ['scheduled-decision', 'scheduled_decision'],
   ['scheduled-leaf', 'scheduled_leaf'], ['search-continuation', 'search_continuation'],
@@ -53,7 +83,7 @@ function buildPublicTurnContext(roster, perspectiveSide, context = null) {
       : Number.isInteger(unit.slot) ? unit.slot : null;
     const slot = explicit == null ? sequential : explicit;
     const ref = `${side}:${slot}`;
-    if (structuralRefs.has(ref)) throw new RangeError(`duplicate structural roster position: ${ref}`);
+    if (valueObservationSetHas(structuralRefs, ref)) throw new RangeError(`duplicate structural roster position: ${ref}`);
     structuralRefs.add(ref);
     byId.set(id, { unit, side, slot });
   });
@@ -171,7 +201,7 @@ function buildPublicHistoryContext(roster, perspectiveSide, context, rawToPublic
   if (!Number.isInteger(windowEvents) || windowEvents < 1 || windowEvents > MAX_PUBLIC_HISTORY_WINDOW_EVENTS) {
     throw new RangeError(`public history windowEvents must be an integer in [1,${MAX_PUBLIC_HISTORY_WINDOW_EVENTS}]`);
   }
-  const rosterById = new Map(roster.map(unit => [String(unit.id), unit]));
+  const rosterById = valueObservationMapFromPairs(roster.map(unit => [String(unit.id), unit]));
   const rawRefById = new Map();
   const sideNextPosition = new Map();
   for (const unit of roster) {
@@ -343,7 +373,7 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
     actorKnownSkillsObserved = suppliedValueIsArray;
   }
   const actorKnownSkills = actorKnownSkillsObserved ? suppliedActorKnownSkills : [];
-  const rosterIds = new Set(roster.map(unit => String(unit.id)));
+  const rosterIds = valueObservationSetFromArray(roster.map(unit => String(unit.id)));
   for (let index = 0; index < context.legalActions.length; index++) {
     const action = context.legalActions[index];
     if (!action || typeof action !== 'object' || Array.isArray(action)) {
@@ -378,11 +408,11 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
   const rawActorRef = projected.perspective.actorRef;
   const actorRef = rawToPublicRef.get(rawActorRef);
   if (!actorRef) throw new RangeError('public decision actor could not be mapped to a structural reference');
-  const allowedKinds = new Set(['attack', 'atk', 'heal', 'defense', 'support', 'revive', 'builder', 'ultimate', 'status', 'passive']);
-  const allowedModes = new Set(['solo', 'team', '5v5', 'ranked', 'unranked', 'pvp']);
-  const allowedVariants = new Set(['normal', 'enhanced', 'empowered', 'charged', 'ultimate']);
+  const allowedKinds = valueObservationSetFromArray(['attack', 'atk', 'heal', 'defense', 'support', 'revive', 'builder', 'ultimate', 'status', 'passive']);
+  const allowedModes = valueObservationSetFromArray(['solo', 'team', '5v5', 'ranked', 'unranked', 'pvp']);
+  const allowedVariants = valueObservationSetFromArray(['normal', 'enhanced', 'empowered', 'charged', 'ultimate']);
   const enumValue = (value, allowed) => typeof value === 'string'
-    ? (allowed.has(value.trim().toLowerCase()) ? value.trim().toLowerCase() : 'other')
+    ? (valueObservationSetHas(allowed, value.trim().toLowerCase()) ? value.trim().toLowerCase() : 'other')
     : undefined;
   const numberValue = (value, label, integer = false) => {
     if (value == null) return undefined;
@@ -469,7 +499,7 @@ function buildPublicStateValueObservation(roster, perspectiveSide, publicTurnCon
       ...unit.public
     });
   });
-  const rawToPublicRef = new Map(projected.units.map((unit, index) => [unit.ref, units[index].ref]));
+  const rawToPublicRef = valueObservationMapFromPairs(projected.units.map((unit, index) => [unit.ref, units[index].ref]));
   const turn = buildPublicTurnContext(safeRoster, perspectiveSide, publicTurnContext);
   let history = buildPublicHistoryContext(safeRoster, perspectiveSide, publicHistoryContext, rawToPublicRef);
   if (history.available) {
@@ -516,12 +546,12 @@ function terminalWinProbability(roster, perspectiveSide) {
       throw error;
     }
   }
-  const livingSides = new Set(roster
+  const livingSides = valueObservationSetFromArray(roster
     .filter(unit => unit.alive === true)
     .map(unit => String(unit.side)));
   if (livingSides.size > 1) return null;
   if (livingSides.size === 0) return 0.5;
-  return livingSides.has(String(perspectiveSide)) ? 1 : 0;
+  return valueObservationSetHas(livingSides, String(perspectiveSide)) ? 1 : 0;
 }
 
 function validateObservableOutcomeEvaluator(evaluator) {

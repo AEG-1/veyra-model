@@ -1,6 +1,56 @@
 'use strict';
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
 const model = __require("training/models/r455/model.json");
+const POLICY_RUNTIME_SET = Set;
+const POLICY_RUNTIME_SET_ADD = POLICY_RUNTIME_SET.prototype.add;
+const POLICY_RUNTIME_SET_HAS = POLICY_RUNTIME_SET.prototype.has;
+const POLICY_RUNTIME_REFLECT_APPLY = Reflect.apply;
+const POLICY_RUNTIME_DEFINE_PROPERTY = Object.defineProperty;
+const POLICY_RUNTIME_STRING = String;
+
+function policyRuntimeSetAdd(set, value) {
+  POLICY_RUNTIME_REFLECT_APPLY(POLICY_RUNTIME_SET_ADD, set, [value]);
+}
+
+function policyRuntimeSetHas(set, value) {
+  return POLICY_RUNTIME_REFLECT_APPLY(POLICY_RUNTIME_SET_HAS, set, [value]);
+}
+
+function policyRuntimeSetFromArray(values) {
+  const result = new POLICY_RUNTIME_SET();
+  for (let index = 0; index < values.length; index += 1) policyRuntimeSetAdd(result, values[index]);
+  return result;
+}
+
+function copyPolicyFeatureNames() {
+  const source = model.featureNames;
+  const copied = [];
+  for (let index = 0; index < source.length; index += 1) {
+    POLICY_RUNTIME_DEFINE_PROPERTY(copied, POLICY_RUNTIME_STRING(index), {
+      configurable: true, enumerable: true, writable: true, value: source[index]
+    });
+  }
+  return copied;
+}
+
+function policyRuntimeUniqueArray(values) {
+  const seen = new POLICY_RUNTIME_SET();
+  const unique = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (policyRuntimeSetHas(seen, value)) continue;
+    policyRuntimeSetAdd(seen, value);
+    unique[unique.length] = value;
+  }
+  return unique;
+}
+
+function policyRuntimeConcat(left, right) {
+  const result = new Array(left.length + right.length);
+  for (let index = 0; index < left.length; index += 1) result[index] = left[index];
+  for (let index = 0; index < right.length; index += 1) result[left.length + index] = right[index];
+  return result;
+}
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
 if (!model || model.modelSha256 !== MODEL_SHA256 || model.featureNames?.length !== 66) {
@@ -14,14 +64,15 @@ const skillFeatures = model.featureNames.filter(name => name.startsWith('skill_'
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
 ]);
-const POSITIVE_ACTOR_FEATURE_MAXIMA = new Set(['maxHP', 'resourceMax', 'tokensMax']);
+const POSITIVE_ACTOR_FEATURE_MAXIMA = policyRuntimeSetFromArray(['maxHP', 'resourceMax', 'tokensMax']);
 
 function collectUnknownActorFeatureInputs(actor) {
   const unknownInputs = [];
   if (!actor || typeof actor !== 'object' || Array.isArray(actor)) {
     return [{ field: 'actor', state: 'missing_actor_profile' }];
   }
-  for (const field of REQUIRED_ACTOR_FEATURE_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < REQUIRED_ACTOR_FEATURE_FIELDS.length; fieldIndex += 1) {
+    const field = REQUIRED_ACTOR_FEATURE_FIELDS[fieldIndex];
     if (!Object.prototype.hasOwnProperty.call(actor, field)) {
       unknownInputs.push({ field, state: 'missing' });
       continue;
@@ -35,7 +86,7 @@ function collectUnknownActorFeatureInputs(actor) {
       unknownInputs.push({ field, state: 'malformed' });
       continue;
     }
-    if (POSITIVE_ACTOR_FEATURE_MAXIMA.has(field) && value <= 0) {
+    if (policyRuntimeSetHas(POSITIVE_ACTOR_FEATURE_MAXIMA, field) && value <= 0) {
       unknownInputs.push({ field, state: 'nonpositive_maximum' });
     }
   }
@@ -76,7 +127,8 @@ function buildActionValueFeatures(observation, candidate) {
   // Living fractions are learned features, so unknown life state must not be
   // collapsed into "dead". Every observed unit needs an explicit boolean;
   // false is a known defeated state and true is a known living state.
-  for (const unit of units) {
+  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+    const unit = units[unitIndex];
     if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
       unknownInputs.push({ field: 'alive', state: 'malformed_unit' });
       continue;
@@ -127,8 +179,14 @@ function buildActionValueFeatures(observation, candidate) {
     targetCount,
     is5v5: units.length === 10 ? 1 : 0
   };
-  for (const feature of actorClassFeatures) features[feature] = feature === 'actorClass_' + slug(actorPublic.class) ? 1 : 0;
-  for (const feature of skillFeatures) features[feature] = feature === skillFeature ? 1 : 0;
+  for (let featureIndex = 0; featureIndex < actorClassFeatures.length; featureIndex += 1) {
+    const feature = actorClassFeatures[featureIndex];
+    features[feature] = feature === 'actorClass_' + slug(actorPublic.class) ? 1 : 0;
+  }
+  for (let featureIndex = 0; featureIndex < skillFeatures.length; featureIndex += 1) {
+    const feature = skillFeatures[featureIndex];
+    features[feature] = feature === skillFeature ? 1 : 0;
+  }
   return features;
 }
 function assertActorFeatureKnownness(input) {
@@ -182,7 +240,7 @@ function incompleteEngineStateDecision(input, error) {
     ? 'unresolved_action_outcome'
     : mechanicStateFailure ? 'incomplete_mechanic_state_abstention' : 'incomplete_engine_input_abstention';
   const fields = Array.isArray(error.missingFields) && error.missingFields.length
-    ? [...new Set(error.missingFields.filter(field => typeof field === 'string'))]
+    ? policyRuntimeUniqueArray(error.missingFields.filter(field => typeof field === 'string'))
     : [typeof error.field === 'string' ? error.field : 'unknown'];
   const mechanicBlockers = fields.map(field => ({
     field,
@@ -192,15 +250,15 @@ function incompleteEngineStateDecision(input, error) {
   // Keep the pre-existing action-outcome blockers primary, but never discard
   // the independent missing/malformed mechanic-state blockers that prevented
   // the sibling candidate from being scored.
-  const blockers = [...unresolvedOutcomes, ...mechanicBlockers];
-  const unresolvedOutcomeKeys = new Set(unresolvedOutcomes.map(row =>
+  const blockers = policyRuntimeConcat(unresolvedOutcomes, mechanicBlockers);
+  const unresolvedOutcomeKeys = policyRuntimeSetFromArray(unresolvedOutcomes.map(row =>
     row.skillName + '::' + row.reasonCode));
   const rankedActions = actions.map((action, index) => {
     const skill = ownDataValue(action, 'skill');
     const skillName = ownDataValue(skill, 'name');
     const outcomeReasonCode = ownDataValue(action, 'outcomeReasonCode');
     const isUnresolvedOutcome = ownDataValue(action, 'outcomeStatus') === 'unresolved'
-      && unresolvedOutcomeKeys.has(
+      && policyRuntimeSetHas(unresolvedOutcomeKeys, 
         (typeof skillName === 'string' ? skillName : 'unknown') + '::'
         + (typeof outcomeReasonCode === 'string' ? outcomeReasonCode : 'action_outcome_unresolved'));
     const rowBasis = isUnresolvedOutcome ? 'unresolved_action_outcome'
@@ -323,10 +381,10 @@ function chooseMechanicsMove(input = {}) {
   const seen = new Set();
   const rankedActions = result.rankedActions.map(row => {
     const index = row?._sourceCandidateIndex;
-    if (!Number.isSafeInteger(index) || index < 0 || index >= input.legalActions.length || seen.has(index)) {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= input.legalActions.length || policyRuntimeSetHas(seen, index)) {
       throw new TypeError('mechanics hypothesis chooser returned an invalid source candidate index');
     }
-    seen.add(index);
+    policyRuntimeSetAdd(seen, index);
     // The policy evaluates its normalized copy, but hypothesis aggregation
     // must see the exact object from the independent current-viewer provider.
     return { ...row, action: input.legalActions[index] };
@@ -366,7 +424,7 @@ function withPolicySelector(options = {}) {
 }
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
-    featureCount: model.featureNames.length, featureNames: [...model.featureNames], status: 'frozen_synthetic_research_policy',
+    featureCount: model.featureNames.length, featureNames: copyPolicyFeatureNames(), status: 'frozen_synthetic_research_policy',
     sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
 }
 module.exports = Object.freeze({
