@@ -10085,18 +10085,37 @@ function commitTimedModifierPlans(plans) {
     effectsAppendArrayValue(allWrites, parentWrites[index]);
   }
   const inspectWritesAndSources = (
-    expectedKey, writeMismatchReason, sourceMismatchReason = writeMismatchReason
+    expectedKey, writeMismatchReason, sourceMismatchReason = writeMismatchReason,
+    sourceFirst = false
   ) => {
-    const sourceFailure = inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
-    if (sourceFailure) return sourceFailure;
-    return inspectTimedModifierWriteDestinations(allWrites, expectedKey, writeMismatchReason);
+    // Both reflection surfaces are caller-controlled callbacks. The
+    // alternating sweeps provide bounded drift detection around commit and
+    // rollback; they do not make arbitrary cross-object Proxy side effects
+    // atomic. A trap on the terminal reflection can still mutate a source or
+    // destination already inspected in that phase. Supported runtime state
+    // is JSON-derived own-data input; accessors, inherited and malformed
+    // fields are rejected, while drift observed by these checks aborts or
+    // rolls back the transition.
+    if (sourceFirst) {
+      const sourceFailure = inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
+      if (sourceFailure) return sourceFailure;
+      return inspectTimedModifierWriteDestinations(allWrites, expectedKey, writeMismatchReason);
+    }
+    const writeFailure = inspectTimedModifierWriteDestinations(
+      allWrites, expectedKey, writeMismatchReason
+    );
+    if (writeFailure) return writeFailure;
+    return inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
   };
 
   // Reflection traps used during the snapshot phase may have changed an
   // earlier row or parent after it was first inspected. Recheck the complete
   // write set before its first mutation.
-  for (let pass = 0; pass < 2; pass += 1) {
-    const failure = inspectWritesAndSources('beforeDescriptor', 'source_changed_after_preflight');
+  for (let pass = 0; pass < 4; pass += 1) {
+    const failure = inspectWritesAndSources(
+      'beforeDescriptor', 'source_changed_after_preflight', 'source_changed_after_preflight',
+      pass % 2 === 1
+    );
     if (failure) {
       throw timedModifierStateError(
         failure.write.unitIndex, failure.write.effectIndex,
@@ -10133,9 +10152,10 @@ function commitTimedModifierPlans(plans) {
   applyWrites(counterWrites);
   if (!commitFailure) applyWrites(parentWrites);
   if (!commitFailure) {
-    for (let pass = 0; pass < 2; pass += 1) {
+    for (let pass = 0; pass < 4; pass += 1) {
       commitFailure = inspectWritesAndSources(
-        'nextDescriptor', 'write_failure', 'source_changed_during_commit'
+        'nextDescriptor', 'write_failure', 'source_changed_during_commit',
+        pass % 2 === 1
       );
       if (commitFailure) break;
     }
@@ -10166,18 +10186,35 @@ function commitTimedModifierPlans(plans) {
     }
   }
   let rollbackFailure = null;
-  for (let pass = 0; pass < 2; pass += 1) {
-    rollbackFailure = inspectTimedModifierWriteDestinations(
-      allWrites, 'beforeDescriptor', 'rollback_failure'
+  let sourceRollbackFailure = null;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const rollbackCheck = inspectWritesAndSources(
+      'beforeDescriptor',
+      'rollback_failure',
+      'source_changed_during_rollback',
+      pass % 2 === 1
     );
-    if (rollbackFailure) break;
+    if (rollbackCheck) {
+      if (rollbackCheck.reason === 'source_changed_during_rollback') {
+        sourceRollbackFailure = rollbackCheck;
+      } else {
+        rollbackFailure = rollbackCheck;
+      }
+      break;
+    }
   }
-  const failure = rollbackFailure || commitFailure;
+  const alreadyReportedSourceChange = commitFailure.reason === 'source_changed_during_commit';
+  const failure = rollbackFailure
+    || (sourceRollbackFailure && !alreadyReportedSourceChange ? sourceRollbackFailure : null)
+    || commitFailure;
+  const failureReason = rollbackFailure ? 'rollback_failure'
+    : failure === sourceRollbackFailure ? sourceRollbackFailure.reason
+      : commitFailure.reason;
   throw timedModifierStateError(
     failure.write.unitIndex,
     failure.write.effectIndex,
     failure.write.field,
-    rollbackFailure ? 'rollback_failure' : commitFailure.reason
+    failureReason
   );
 }
 
