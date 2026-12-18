@@ -24,6 +24,11 @@ const TOKEN_BOUNDARY_ARRAY_FILTER = Array.prototype.filter;
 const TOKEN_BOUNDARY_ARRAY_INCLUDES = Array.prototype.includes;
 const TOKEN_BOUNDARY_ARRAY_SORT = Array.prototype.sort;
 const TOKEN_BOUNDARY_ARRAY_JOIN = Array.prototype.join;
+const TOKEN_BOUNDARY_ARRAY_SOME = Array.prototype.some;
+const TOKEN_BOUNDARY_ARRAY_EVERY = Array.prototype.every;
+const TOKEN_BOUNDARY_ARRAY_FIND = Array.prototype.find;
+const TOKEN_BOUNDARY_ARRAY_FLAT_MAP = Array.prototype.flatMap;
+const TOKEN_BOUNDARY_ARRAY_PUSH = Array.prototype.push;
 const TOKEN_BOUNDARY_OBJECT_ENTRIES = Object.entries;
 const TOKEN_BOUNDARY_OBJECT_FROM_ENTRIES = Object.fromEntries;
 const TOKEN_BOUNDARY_MAP_GET = Map.prototype.get;
@@ -64,6 +69,22 @@ function tokenBoundaryArraySort(array, compare) {
 function tokenBoundaryArrayJoin(array, separator) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_JOIN, array, [separator]);
 }
+function tokenBoundaryArraySome(array, callback) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SOME, array, [callback]);
+}
+function tokenBoundaryArrayEvery(array, callback) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_EVERY, array, [callback]);
+}
+function tokenBoundaryArrayFind(array, callback) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_FIND, array, [callback]);
+}
+function tokenBoundaryArrayFlatMap(array, callback) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_FLAT_MAP, array, [callback]);
+}
+function tokenBoundaryArrayPush(array, value) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_PUSH, array, [value]);
+}
+
 function tokenBoundaryObjectEntries(object) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_OBJECT_ENTRIES, Object, [object]);
 }
@@ -3186,7 +3207,7 @@ function createNativeLegalActionProvider({
     // must never infer an exclusion from a missing action alone.
     const skillDispositionByName = new Map();
     for (const skillName of classKitSkillNames) {
-      if (!skillNames.includes(skillName)) {
+      if (!tokenBoundaryArrayIncludes(skillNames, skillName)) {
         const row = catalogSnapshot.skills[skillName];
         skillDispositionByName.set(skillName, {
           skillName,
@@ -3361,7 +3382,7 @@ function createNativeLegalActionProvider({
           .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
         if (unknownTargetSetFields.length) {
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
-            { fields: unknownTargetSetFields.sort() });
+            { fields: tokenBoundaryArraySort(unknownTargetSetFields) });
         }
         reviveRecipientStateProjection = tokenBoundaryHasOwn(targetSet, 'reviveRecipientStateProjection')
           ? validateReviveRecipientStateProjection(targetSet.reviveRecipientStateProjection, skill)
@@ -3436,31 +3457,31 @@ function createNativeLegalActionProvider({
           if (unknownTargetSetFields.length) {
             fail('STRATEGY_TARGET_SET_FIELDS_INVALID',
               'current-viewer Sanctified Breach targetProvider returned unsupported target-set fields',
-              { fields: unknownTargetSetFields.sort() });
+              { fields: tokenBoundaryArraySort(unknownTargetSetFields) });
           }
         } else {
           // This local recipient set is retained for the offline/simulator
           // contract only. It must not stand in for live R244 target evidence.
-          const recipients = roster.filter(unit => String(unit.side) === String(actor.side)
+          const recipients = tokenBoundaryArrayFilter(roster, unit => String(unit.side) === String(actor.side)
             && unit.alive === true && Number(unit.hp) > 0);
           if (!recipients.length || recipients.length > 5) {
             skillDispositionByName.set(skillName, {
               skillName, kind: skill.kind, status: 'excluded',
               reasonCode: 'support_recipient_count_out_of_scope',
               reason: 'Sanctified Breach requires one to five living same-side recipients',
-              evidence: { recipientIds: recipients.map(unit => String(unit.id)), count: recipients.length },
+              evidence: { recipientIds: tokenBoundaryArrayMap(recipients, unit => String(unit.id)), count: recipients.length },
               ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
                 availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
               } } : {})
             });
             continue;
           }
-          if (recipients.some(unit => Number(unit.partyArmorPenTurns) > 0)) {
+          if (tokenBoundaryArraySome(recipients, unit => Number(unit.partyArmorPenTurns) > 0)) {
             skillDispositionByName.set(skillName, {
               skillName, kind: skill.kind, status: 'excluded',
               reasonCode: 'support_recipient_refresh_unresolved',
               reason: 'Sanctified Breach recipient refresh/stacking is outside the native catalog contract',
-              evidence: { recipientIds: recipients.filter(unit => Number(unit.partyArmorPenTurns) > 0).map(unit => String(unit.id)) },
+              evidence: { recipientIds: tokenBoundaryArrayFilter(recipients, unit => Number(unit.partyArmorPenTurns) > 0).map(unit => String(unit.id)) },
               ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
                 availability: tokenBoundaryClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
               } } : {})
@@ -3468,7 +3489,7 @@ function createNativeLegalActionProvider({
             continue;
           }
           const targetEvidence = 'captured party support action: targets living same-side recipients; native resolver enforces this recipient set';
-          const eligibleUnitIds = recipients.map(unit => String(unit.id));
+          const eligibleUnitIds = tokenBoundaryArrayMap(recipients, unit => String(unit.id));
           targetSet = {
             complete: true,
             evidence: targetEvidence,
@@ -3482,7 +3503,7 @@ function createNativeLegalActionProvider({
         // supplied independently; repeated casts in one match are observed.
         // A dead target retaining shield state is not silently declared legal:
         // the capture payload does not establish how Revive stacks/replaces it.
-        const sameSideRoster = roster.filter(unit => String(unit.side) === String(actor.side)
+        const sameSideRoster = tokenBoundaryArrayFilter(roster, unit => String(unit.side) === String(actor.side)
           && unit.slotVacant !== true);
         // The R244 current-viewer path is invoked before local Revive preflight
         // so a malformed recipient still yields a source-only incomplete
@@ -3492,7 +3513,7 @@ function createNativeLegalActionProvider({
           && decisionContext.gameClientNativeIdToBattleKey
           && decisionContext.currentViewerSkillDescriptorBinding;
         if (hasCurrentViewerR244Binding) invokeReviveTargetProvider();
-        const invalidLifeState = sameSideRoster.filter(unit => typeof unit.alive !== 'boolean'
+        const invalidLifeState = tokenBoundaryArrayFilter(sameSideRoster, unit => typeof unit.alive !== 'boolean'
           || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
           || unit.alive !== (unit.hp > 0));
         if (invalidLifeState.length) {
@@ -3517,15 +3538,15 @@ function createNativeLegalActionProvider({
           });
           continue;
         }
-        const deadAllies = sameSideRoster.filter(unit => unit.alive === false && unit.hp === 0);
+        const deadAllies = tokenBoundaryArrayFilter(sameSideRoster, unit => unit.alive === false && unit.hp === 0);
         const validReviveMaxHpWireType = unit => sourceNumericStateAllows(
           unit, 'hp_max', ['number_positive']);
         const validReviveShieldWireType = unit => sourceNumericStateAllows(
           unit, 'shield', ['number_zero', 'number_positive']);
-        reviveShieldClockStates = new Map(deadAllies.map(unit => [
+        reviveShieldClockStates = new Map(tokenBoundaryArrayMap(deadAllies, unit => [
           unit, inspectOptionalReviveShieldTurns(unit)
         ]));
-        const invalidDeadTargetState = deadAllies.filter(unit => typeof unit.maxHP !== 'number'
+        const invalidDeadTargetState = tokenBoundaryArrayFilter(deadAllies, unit => typeof unit.maxHP !== 'number'
           || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
           || !validReviveMaxHpWireType(unit)
           || typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
@@ -3535,16 +3556,16 @@ function createNativeLegalActionProvider({
           || reviveShieldClockStates.get(unit).status === 'invalid');
         if (invalidDeadTargetState.length) {
           const unresolvedInputs = [
-            ...(deadAllies.some(unit => typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
+            ...(tokenBoundaryArraySome(deadAllies, unit => typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
               || !validReviveMaxHpWireType(unit))
               ? ['sameSideRoster.maxHP'] : []),
-            ...(deadAllies.some(unit => typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+            ...(tokenBoundaryArraySome(deadAllies, unit => typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
               || !validReviveShieldWireType(unit))
               ? ['sameSideRoster.shield'] : []),
-            ...(deadAllies.some(unit => unit.reviveShieldAmount != null
+            ...(tokenBoundaryArraySome(deadAllies, unit => unit.reviveShieldAmount != null
               && (typeof unit.reviveShieldAmount !== 'number' || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0))
               ? ['sameSideRoster.reviveShieldAmount'] : []),
-            ...(deadAllies.some(unit => reviveShieldClockStates.get(unit).status === 'invalid')
+            ...(tokenBoundaryArraySome(deadAllies, unit => reviveShieldClockStates.get(unit).status === 'invalid')
               ? ['sameSideRoster.reviveShieldTurns'] : [])
           ];
           skillDispositionByName.set(skillName, {
@@ -3609,7 +3630,7 @@ function createNativeLegalActionProvider({
           .filter(key => !['complete', 'evidence', 'targets', 'coverage', 'reviveRecipientStateProjection'].includes(key));
         if (unknownTargetSetFields.length) {
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', 'Revive targetProvider returned unsupported target-set fields',
-            { fields: unknownTargetSetFields.sort() });
+            { fields: tokenBoundaryArraySort(unknownTargetSetFields) });
         }
       } else {
         if (typeof targetProvider !== 'function') {
@@ -3665,14 +3686,14 @@ function createNativeLegalActionProvider({
         const unknownTargetSetFields = TOKEN_BOUNDARY_OBJECT_KEYS(targetSet).filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
         if (unknownTargetSetFields.length) {
           fail('STRATEGY_TARGET_SET_FIELDS_INVALID', `${skillName} targetProvider returned unsupported target-set fields`,
-            { fields: unknownTargetSetFields.sort() });
+            { fields: tokenBoundaryArraySort(unknownTargetSetFields) });
         }
       }
 
-      const validatedSpecs = targetSet.targets.map(rawSpec => validateTargetSpec(rawSpec, skill, actor, byId, targetSet.evidence));
+      const validatedSpecs = tokenBoundaryArrayMap(targetSet.targets, rawSpec => validateTargetSpec(rawSpec, skill, actor, byId, targetSet.evidence));
       const targetCoverage = validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor);
       if (skill.kind === 'revive') {
-        const shieldRejections = validatedSpecs.map(spec => byId.get(spec.targetId))
+        const shieldRejections = tokenBoundaryArrayMap(validatedSpecs, spec => byId.get(spec.targetId))
           .filter(target => {
             const clock = reviveShieldClockStates.get(target);
             return Number(target.shield) > 0
@@ -3693,7 +3714,7 @@ function createNativeLegalActionProvider({
             };
           });
         if (shieldRejections.length) {
-          const unresolvedTargetIds = shieldRejections.map(row => row.targetId).sort();
+          const unresolvedTargetIds = tokenBoundaryArrayMap(shieldRejections, row => row.targetId).sort();
           skillDispositionByName.set(skillName, {
             skillName, kind: skill.kind, status: 'unresolved',
             reasonCode: 'revive_target_shield_state_unknown',
@@ -3751,11 +3772,12 @@ function createNativeLegalActionProvider({
         });
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(envelopeResult, envelopeCallbackBinding, 'actionEnvelopeProvider', actorId, skillName);
-          envelopeCallbackBindings.push({
+          tokenBoundaryArrayPush(envelopeCallbackBindings, {
             targetId: spec.targetId == null ? null : String(spec.targetId),
             targetIds: spec.targetIds.map(String),
             targetCount: spec.targetCount ?? null,
             binding: tokenBoundaryClone(envelopeCallbackBinding)
+          })nding)
           });
         }
         const envelope = requireDecisionBindingEcho ? withoutDecisionBinding(envelopeResult) : envelopeResult;
@@ -3763,19 +3785,19 @@ function createNativeLegalActionProvider({
             && tokenBoundaryHasOwn(envelope, 'status')) {
           const expectedFields = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
           const fields = TOKEN_BOUNDARY_OBJECT_KEYS(envelope).sort();
-          const missing = expectedFields.filter(key => !tokenBoundaryHasOwn(envelope, key));
-          const unknown = fields.filter(key => !expectedFields.includes(key));
+          const missing = tokenBoundaryArrayFilter(expectedFields, key => !tokenBoundaryHasOwn(envelope, key));
+          const unknown = tokenBoundaryArrayFilter(fields, key => !expectedFields.includes(key))pectedFields, key));
           if (missing.length || unknown.length || envelope.status !== 'unresolved'
               || envelope.reasonCode !== 'action_envelope_input_unknown'
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope.unresolvedInputs) || envelope.unresolvedInputs.length === 0
-              || envelope.unresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
+              || tokenBoundaryArraySome(envelope.unresolvedInputs, value => typeof value !== 'string' || !value.trim())
               || tokenBoundarySetFromArray(envelope.unresolvedInputs).size !== envelope.unresolvedInputs.length
               || typeof envelope.evidence !== 'string' || !envelope.evidence.trim()) {
             fail('STRATEGY_ACTION_ENVELOPE_UNRESOLVED_SCHEMA_INVALID',
               `${skillName} unresolved action envelope must contain exactly status, reasonCode, unresolvedInputs and evidence`,
               { missingFields: missing, unknownFields: unknown, status: envelope.status, reasonCode: envelope.reasonCode });
           }
-          envelopeRejections.push({
+          tokenBoundaryArrayPush(envelopeRejections, {
             targetId: spec.targetId == null ? null : String(spec.targetId),
             targetIds: spec.targetIds.map(String),
             targetCount: spec.targetCount ?? null,
@@ -3783,6 +3805,7 @@ function createNativeLegalActionProvider({
             unresolvedInputs: tokenBoundaryArraySlice(envelope.unresolvedInputs).sort(),
             evidence: envelope.evidence,
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
+          }) : {})
           });
           unresolvedActionEnvelope = true;
           break;
@@ -3793,16 +3816,16 @@ function createNativeLegalActionProvider({
           const specRecipients = (spec.targetMetadata?.aegisRecipientIds || []).map(String).sort();
           const envelopeRecipients = envelope.riderOutcomes?.aegisProtection?.recipientIds;
           if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelopeRecipients)
-              || envelopeRecipients.map(String).sort().join('|') !== specRecipients.join('|')) {
+              || tokenBoundaryArrayMap(envelopeRecipients, String).sort().join('|') !== tokenBoundaryArrayJoin(specRecipients, '|')) {
             fail('STRATEGY_AEGIS_ENVELOPE_RECIPIENT_MISMATCH',
               'Aegis action envelope recipients must exactly match the enumerated target-spec recipient alternative', {
                 targetId: spec.targetId, specRecipients,
-                envelopeRecipients: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelopeRecipients) ? envelopeRecipients.map(String).sort() : null
+                envelopeRecipients: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelopeRecipients) ? tokenBoundaryArrayMap(envelopeRecipients, String).sort() : null
               });
           }
         }
         if (!envelopeCheck.affordable) {
-          envelopeRejections.push({
+          tokenBoundaryArrayPush(envelopeRejections, {
             targetId: spec.targetId == null ? null : String(spec.targetId),
             targetIds: spec.targetIds.map(String),
             targetCount: spec.targetCount ?? null,
@@ -3811,6 +3834,7 @@ function createNativeLegalActionProvider({
             actorTokens: actor.tokens,
             evidence: envelope.evidence?.tokenTransition || 'validated native action envelope affordability',
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
+          }) : {})
           });
           continue;
         }
@@ -3819,11 +3843,11 @@ function createNativeLegalActionProvider({
         if (skillName === 'Heal') {
           const unresolvedInputs = [];
           if (!(typeof envelope.healMultiplier === 'number' && Number.isFinite(envelope.healMultiplier)
-              && envelope.healMultiplier > 0)) unresolvedInputs.push('healMultiplier');
-          if (envelope.healMultiplierComplete !== true) unresolvedInputs.push('healMultiplierComplete');
-          if (envelope.healMultiplierStage !== 'pre_poison') unresolvedInputs.push('healMultiplierStage');
+              && envelope.healMultiplier > 0)) tokenBoundaryArrayPush(unresolvedInputs, 'healMultiplier');
+          if (envelope.healMultiplierComplete !== true) tokenBoundaryArrayPush(unresolvedInputs, 'healMultiplierComplete');
+          if (envelope.healMultiplierStage !== 'pre_poison') tokenBoundaryArrayPush(unresolvedInputs, 'healMultiplierStage');
           if (envelopeEvidenceSnapshot.healMultiplierStatus !== 'valid') {
-            unresolvedInputs.push('healMultiplierSourceEvidence');
+            tokenBoundaryArrayPush(unresolvedInputs, 'healMultiplierSourceEvidence');
           }
 
           if (envelope.outcomeStatus === 'unresolved') {
@@ -3836,7 +3860,7 @@ function createNativeLegalActionProvider({
             ]);
             if (envelope.outcomeReasonCode !== 'heal_multiplier_incomplete'
                 || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(outcomeInputs) || outcomeInputs.length === 0
-                || outcomeInputs.some(value => typeof value !== 'string' || !tokenBoundarySetHas(allowedOutcomeInputs, value))
+                || tokenBoundaryArraySome(outcomeInputs, value => typeof value !== 'string' || !tokenBoundarySetHas(allowedOutcomeInputs, value))
                 || tokenBoundarySetFromArray(outcomeInputs).size !== outcomeInputs.length
                 || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()
                 || unresolvedInputs.length === 0) {
@@ -3870,7 +3894,7 @@ function createNativeLegalActionProvider({
             if (unresolvedInputs.length) {
               const rejection = {
                 targetId: spec.targetId == null ? null : String(spec.targetId),
-                targetIds: spec.targetIds.map(String),
+                targetIds: tokenBoundaryArrayMap(spec.targetIds, String),
                 targetCount: spec.targetCount ?? null,
                 reasonCode: 'heal_multiplier_incomplete',
                 unresolvedInputs,
@@ -3878,7 +3902,7 @@ function createNativeLegalActionProvider({
                   ? envelopeEvidenceSnapshot.healMultiplier
                   : 'actionEnvelopeProvider did not supply the complete event-time state-derived pre_poison Heal multiplier'
               };
-              envelopeRejections.push(rejection);
+              tokenBoundaryArrayPush(envelopeRejections, rejection);
               unresolvedActionEnvelope = true;
               // Legacy/custom envelope providers that do not separate outcome
               // and legality retain the former fail-closed behavior.
@@ -3895,8 +3919,8 @@ function createNativeLegalActionProvider({
               || envelope.outcomeReasonCode !== contract.reasonCode
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(unresolvedInputs)
               || unresolvedInputs.length !== contract.inputs.length
-              || contract.inputs.some(value => !unresolvedInputs.includes(value))
-              || unresolvedInputs.some(value => !contract.inputs.includes(value))
+              || tokenBoundaryArraySome(contract.inputs, value => !unresolvedInputs.includes(value))lvedInputs, value))
+              || tokenBoundaryArraySome(unresolvedInputs, value => !contract.inputs.includes(value))act.inputs, value))
               || tokenBoundarySetFromArray(unresolvedInputs).size !== unresolvedInputs.length
               || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()) {
             fail('STRATEGY_ACTION_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
@@ -3909,7 +3933,7 @@ function createNativeLegalActionProvider({
               || hypotheses.probabilitiesAssigned !== false
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(hypotheses.options)
               || hypotheses.options.length !== contract.hypothesisOptions.length
-              || contract.hypothesisOptions.some((expected, index) => {
+              || tokenBoundaryArraySome(contract.hypothesisOptions, (expected, index) => {
                 const option = hypotheses.options[index];
                 return !option || typeof option !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(option)
                   || TOKEN_BOUNDARY_OBJECT_KEYS(option).sort().join('|') !== TOKEN_BOUNDARY_OBJECT_KEYS(expected).sort().join('|')
@@ -4005,7 +4029,7 @@ function createNativeLegalActionProvider({
           }
         };
         if (legal.length >= maxActions) fail('STRATEGY_LEGAL_ACTION_LIMIT', `legal action count exceeds configured limit ${maxActions}`);
-        legal.push(action);
+        tokenBoundaryArrayPush(legal, action);
       }
       if (unresolvedActionEnvelope) {
         // A previously emitted Heal candidate may have had a complete envelope,
@@ -4165,7 +4189,7 @@ function createNativeLegalActionProvider({
         throw new TypeError('perspectiveSide is required for a public value observation');
       }
       if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actorKnownSkills)) throw new TypeError('actorKnownSkills must be an array');
-      const actor = rosterInput.find(unit => unit && String(unit.id) === String(actorId));
+      const actor = tokenBoundaryArrayFind(rosterInput, unit => unit && String(unit.id) === String(actorId));
       if (!actor) throw new RangeError(`actor ${actorId} is not in roster`);
       if (String(actor.side) !== String(perspectiveSide)) {
         const error = new RangeError('only the perspective-side actor legal set can be projected');
@@ -4196,7 +4220,7 @@ function createNativeLegalActionProvider({
       if (generated.length > 256) {
         throw new RangeError('native legal action set exceeds the public value observation limit of 256');
       }
-      const legalActions = generated.map(action => {
+      const legalActions = tokenBoundaryArrayMap(generated, action => {
         const skill = action.skill || {};
         const coverageEligible = action.legalityEvidence?.targetCoverage?.eligibleUnitIds;
         // Team support actions such as Sanctified Breach carry a declared
@@ -4227,6 +4251,8 @@ function createNativeLegalActionProvider({
         };
         if (Number.isFinite(action.resourceCost)) projected.resourceCost = action.resourceCost;
         return projected;
+      })st;
+        return projected;
       });
       const evidence = TOKEN_BOUNDARY_OBJECT_FREEZE({
         kind: 'native_legal_action_provider',
@@ -4255,7 +4281,7 @@ function createNativeLegalActionProvider({
           : unrecognizedRuntimeSkillDispositions.length ? 'known_candidates_with_unrecognized_runtime_skills'
             : unresolvedActionDispositions.length ? 'known_candidates_with_unresolved_action_exclusions'
               : 'decision_time_skill_inventory_unbound',
-        unresolvedActionDispositions: TOKEN_BOUNDARY_OBJECT_FREEZE(unresolvedActionDispositions.map(row => ({
+        unresolvedActionDispositions: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArrayMap(unresolvedActionDispositions, row => ({
           skillName: row.skillName, status: row.status, reasonCode: row.reasonCode || null,
           reason: row.reason || null,
           ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedInputs) ? { unresolvedInputs: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(row.unresolvedInputs)) } : {}),
