@@ -475,6 +475,7 @@ for (const [input, expected] of [
     kind: 'attack',
     actor: { key: 'synthetic-actor', name: 'actor', side: 'ally' },
     target: { key: 'synthetic-target', name: 'target', side: 'enemy' },
+    skill,
     formula: { effect: 'synthetic-only' }
   };
   const details = new Proxy(detailsTarget, {
