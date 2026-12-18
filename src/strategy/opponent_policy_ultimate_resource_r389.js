@@ -185,13 +185,18 @@ function r389SnapshotCandidates(input) {
       );
     }
 
-    rows[rows.length] = {
-      handle: handle.value,
-      skillName: skillName.value,
-      isSupportedUltimate: ultimateEntry.value === true
-        && r389SupportedUltimateHas(skillName.value),
-      index
-    };
+    R389_DEFINE_PROPERTY(rows, r389String(rows.length), {
+      value: {
+        handle: handle.value,
+        skillName: skillName.value,
+        isSupportedUltimate: ultimateEntry.value === true
+          && r389SupportedUltimateHas(skillName.value),
+        index
+      },
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
   }
   return rows;
 }

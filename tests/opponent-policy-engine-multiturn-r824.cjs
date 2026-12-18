@@ -3554,6 +3554,67 @@ assert.throws(() => r389DirectPolicy.selectAction({
   ]
 }), error => error?.code === 'R389_CANDIDATE_SET_INVALID',
 'R389 must reject candidate handles that do not bind to the exact ordered candidate set');
+// Candidate Proxy descriptor traps can also install inherited numeric setters.
+// Ordinary array index assignment would dispatch through Array.prototype and
+// leave the local candidate snapshot incomplete. Materialization must use the
+// module-captured Object.defineProperty instead.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const originalIndexZeroDescriptor = nativeGetOwnPropertyDescriptor(Array.prototype, '0');
+  const poisonedCalls = { arrayIndexSetter: 0 };
+  let setterInstalled = false;
+  const candidate = new Proxy({
+    handle: 'candidate:0',
+    skill: 'Slash'
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'skill' && !setterInstalled) {
+        setterInstalled = true;
+        nativeDefineProperty(Array.prototype, '0', {
+          configurable: true,
+          enumerable: false,
+          set() { poisonedCalls.arrayIndexSetter += 1; }
+        });
+      }
+      return descriptor;
+    }
+  });
+  let selection = null;
+  let failure = null;
+  try {
+    selection = r389DirectPolicy.selectAction({
+      observation: r389DirectInput.observation,
+      candidates: [
+        candidate,
+        { handle: 'candidate:1', skill: 'Piercing Starshot' }
+      ]
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalIndexZeroDescriptor) {
+      nativeDefineProperty(Array.prototype, '0', originalIndexZeroDescriptor);
+    } else {
+      delete Array.prototype[0];
+    }
+  }
+  assert.equal(setterInstalled, true,
+    'the candidate descriptor trap must install the inherited numeric setter during snapshotting');
+  assert.equal(failure, null,
+    'candidate snapshotting must not dispatch through a caller-installed Array.prototype index setter');
+  assert.equal(selection, 'candidate:1',
+    'the full-meter selector must retain and rank both candidates after hostile array-prototype mutation');
+  assert.deepEqual(poisonedCalls, { arrayIndexSetter: 0 },
+    'captured own-data materialization must not invoke the inherited numeric setter');
+  assert.deepEqual(
+    nativeGetOwnPropertyDescriptor(Array.prototype, '0'),
+    originalIndexZeroDescriptor,
+    'the exact original Array.prototype index-zero descriptor must be restored'
+  );
+}
+
 // Descriptor option Proxies can poison intrinsics before the descriptor
 // factory finishes ID validation and computes its stable identity digest.
 // Exercise the exact regex/hash path: captured RegExp.exec and JSON.stringify
