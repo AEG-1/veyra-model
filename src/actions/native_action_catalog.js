@@ -1824,7 +1824,7 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
     }
-    if (TOKEN_BOUNDARY_OBJECT_KEYS(metadataData).sort().join('|') !== 'aegisRecipientIds'
+    if (tokenBoundaryArrayJoin(tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(metadataData)), '|') !== 'aegisRecipientIds'
         || !tokenBoundaryHasOwn(metadataData, 'aegisRecipientIds')
         || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(metadataData.aegisRecipientIds)) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
@@ -1944,9 +1944,9 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   const rosterSet = tokenBoundarySetFromArray(rosterIds);
   const evaluated = tokenBoundaryArrayMap(evaluatedRaw, (id, index) => normalizeNativeTargetIdentity(
     id, skill.name + ' evaluatedUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
-  if (evaluated.some(id => !id.trim()) || tokenBoundarySetFromArray(evaluated).size !== evaluated.length
-      || evaluated.length !== rosterIds.length || evaluated.some(id => !tokenBoundarySetHas(rosterSet, id))
-      || rosterIds.some(id => !evaluated.includes(id))) {
+  if (tokenBoundaryArraySome(evaluated, id => !id.trim()) || tokenBoundarySetFromArray(evaluated).size !== evaluated.length
+      || evaluated.length !== rosterIds.length || tokenBoundaryArraySome(evaluated, id => !tokenBoundarySetHas(rosterSet, id))
+      || tokenBoundaryArraySome(rosterIds, id => !tokenBoundaryArrayIncludes(evaluated, id))) {
     fail('STRATEGY_TARGET_COVERAGE_ROSTER_INCOMPLETE',
       `${skill.name} target coverage must evaluate every roster ID exactly once`,
       { rosterIds, evaluatedUnitIds: evaluated });
@@ -1954,8 +1954,8 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
 
   const eligible = tokenBoundaryArrayMap(eligibleRaw, (id, index) => normalizeNativeTargetIdentity(
     id, skill.name + ' eligibleUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
-  if (eligible.some(id => !id.trim()) || tokenBoundarySetFromArray(eligible).size !== eligible.length
-      || eligible.some(id => !tokenBoundarySetHas(rosterSet, id))) {
+  if (tokenBoundaryArraySome(eligible, id => !id.trim()) || tokenBoundarySetFromArray(eligible).size !== eligible.length
+      || tokenBoundaryArraySome(eligible, id => !tokenBoundarySetHas(rosterSet, id))) {
     fail('STRATEGY_TARGET_COVERAGE_ELIGIBLE_INVALID',
       `${skill.name} eligibleUnitIds must contain unique IDs from the evaluated roster`,
       { eligibleUnitIds: eligible });
@@ -1975,7 +1975,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     const row = readOwnDataTargetRecord(
       rawRow, skill.name + ' excludedUnits[' + index + ']',
       'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID');
-    const keys = TOKEN_BOUNDARY_OBJECT_KEYS(row).sort();
+    const keys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(row));
     if (keys.length !== 3 || keys[0] !== 'evidence' || keys[1] !== 'reason' || keys[2] !== 'unitId') {
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
         `${skill.name} exclusions must contain exactly unitId, reason and evidence`, { fields: keys });
@@ -2033,8 +2033,8 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       }
     } else if (candidateIds.length && (candidateIds.length !== eligibleSet.size
         || tokenBoundarySetFromArray(candidateIds).size !== candidateIds.length
-        || candidateIds.some(id => !tokenBoundarySetHas(eligibleSet, id))
-        || eligible.some(id => !candidateIds.includes(id)))) {
+        || tokenBoundaryArraySome(candidateIds, id => !tokenBoundarySetHas(eligibleSet, id))
+        || tokenBoundaryArraySome(eligible, id => !tokenBoundaryArrayIncludes(candidateIds, id)))) {
       // Compare the ordered candidate multiset, not only its distinct values.
       // A duplicate recipient used to pass when the Set size happened to equal
       // the eligible-set size (for example [A, B, B] against {A, B}).
@@ -2103,7 +2103,7 @@ function createTargetCoverage(roster, eligibleUnitIds, evidence, reason = 'not e
   return {
     evaluatedUnitIds: roster.map(unit => String(unit.id)),
     eligibleUnitIds: eligibleIds,
-    excludedUnits: roster.filter(unit => !tokenBoundarySetHas(eligible, String(unit.id))).map(unit => ({
+    excludedUnits: tokenBoundaryArrayMap(tokenBoundaryArrayFilter(roster, unit => !tokenBoundarySetHas(eligible, String(unit.id))), unit => ({
       unitId: String(unit.id),
       // Vacancy identity is structural and takes precedence over a generic
       // target-exclusion reason supplied by the built-in catalog path.
@@ -2124,7 +2124,7 @@ function validateResourceTransition(transition, skillName) {
     invalid('must be null or an object');
   }
 
-  const keys = TOKEN_BOUNDARY_OBJECT_KEYS(transition).sort();
+  const keys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(transition));
   if (tokenBoundaryHasOwn(transition, 'formula')) {
     if (keys.length !== 1 || keys[0] !== 'formula') {
       invalid('cannot mix a captured formula with action-gain fields or unknown fields', { fields: keys });
@@ -2134,9 +2134,9 @@ function validateResourceTransition(transition, skillName) {
       invalid('formula must be an object');
     }
     const required = ['after', 'before', 'consumed_before_gain', 'max'];
-    const formulaKeys = TOKEN_BOUNDARY_OBJECT_KEYS(formula).sort();
-    const missing = required.filter(key => !tokenBoundaryHasOwn(formula, key));
-    const unknown = formulaKeys.filter(key => !required.includes(key));
+    const formulaKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(formula));
+    const missing = tokenBoundaryArrayFilter(required, key => !tokenBoundaryHasOwn(formula, key));
+    const unknown = tokenBoundaryArrayFilter(formulaKeys, key => !tokenBoundaryArrayIncludes(required, key));
     if (missing.length || unknown.length) {
       invalid('formula must contain exactly before, after, max and consumed_before_gain', { missing, unknown });
     }
@@ -2168,8 +2168,8 @@ function validateResourceTransition(transition, skillName) {
   }
 
   const required = ['consumeAtMax', 'gain', 'gainOnlyIfAlive', 'max'];
-  const missing = required.filter(key => !tokenBoundaryHasOwn(transition, key));
-  const unknown = keys.filter(key => !required.includes(key));
+  const missing = tokenBoundaryArrayFilter(required, key => !tokenBoundaryHasOwn(transition, key));
+  const unknown = tokenBoundaryArrayFilter(keys, key => !tokenBoundaryArrayIncludes(required, key));
   if (missing.length || unknown.length) {
     invalid('action-gain form must contain exactly gain, max, consumeAtMax and gainOnlyIfAlive', { missing, unknown });
   }
@@ -2226,8 +2226,8 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   // the provider's original object again.
   const ledger = readOwnDataTargetRecord(
     ledgerRaw, `${skill.name} tokenTransition`, 'STRATEGY_TOKEN_TRANSITION_INVALID');
-  const missing = REQUIRED_TOKEN_FIELDS.filter(key => !tokenBoundaryHasOwn(ledger, key));
-  if (missing.length) throw new TypeError(`${skill.name} tokenTransition missing ${missing.join(', ')}`);
+  const missing = tokenBoundaryArrayFilter(REQUIRED_TOKEN_FIELDS, key => !tokenBoundaryHasOwn(ledger, key));
+  if (missing.length) throw new TypeError(`${skill.name} tokenTransition missing ${tokenBoundaryArrayJoin(missing, ', ')}`);
   // Keep Native candidate admission on the same integer domain as the
   // counterfactual runner. Fractional or unsafe values would admit actions
   // that the Engine simulation consumer cannot execute or reconcile.
@@ -2290,7 +2290,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     }
     const outcomes = readOwnDataTargetRecord(
       outcomesRaw, 'Aegis Intervention riderOutcomes', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
-    const outcomeKeys = TOKEN_BOUNDARY_OBJECT_KEYS(outcomes).sort();
+    const outcomeKeys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(outcomes));
     if (outcomeKeys.length < 1 || outcomeKeys.length > 2
         || outcomeKeys[0] !== 'aegisProtection'
         || (outcomeKeys.length === 2 && outcomeKeys[1] !== 'sacredOathShield')) {
@@ -2304,7 +2304,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     }
     const aegis = readOwnDataTargetRecord(
       aegisRaw, 'Aegis Intervention aegisProtection', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
-    const keys = TOKEN_BOUNDARY_OBJECT_KEYS(aegis).sort();
+    const keys = tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(aegis));
     if (keys.length !== 1 || keys[0] !== 'recipientIds') {
       fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
         'Aegis Intervention candidate requires only an explicit recipientIds outcome');
@@ -2318,7 +2318,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     const actorIdentity = normalizeNativeTargetIdentity(
       actor.id, 'Aegis actor ID', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
     if (ids.length < 1 || ids.length > 2
-        || ids.some(id => id === actorIdentity) || tokenBoundarySetFromArray(ids).size !== ids.length) {
+        || tokenBoundaryArraySome(ids, id => id === actorIdentity) || tokenBoundarySetFromArray(ids).size !== ids.length) {
       fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 'Aegis recipient IDs must be unique allies other than the Paladin');
     }
     const rosterById = new Map((roster || []).map(unit => [
@@ -2326,7 +2326,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       unit
     ]));
     const recipients = ids.map(id => rosterById.get(id));
-    if (recipients.some(unit => !unit || String(unit.side) !== String(actor.side)
+    if (tokenBoundaryArraySome(recipients, unit => !unit || String(unit.side) !== String(actor.side)
         || unit.alive !== true || !(Number(unit.hp) > 0))) {
       fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 'Aegis candidate recipients must be living same-team combatants in the current roster');
     }
@@ -2784,12 +2784,12 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_INVALID', 'actorSkillInventory must be an object');
   }
   const allowedFields = ['complete', 'evidence', 'actorId', 'decisionKey', 'skillNames'];
-  const unknownFields = TOKEN_BOUNDARY_OBJECT_KEYS(inventory).filter(key => !allowedFields.includes(key));
-  const missingFields = allowedFields.filter(key => !tokenBoundaryHasOwn(inventory, key));
+  const unknownFields = tokenBoundaryArrayFilter(TOKEN_BOUNDARY_OBJECT_KEYS(inventory), key => !tokenBoundaryArrayIncludes(allowedFields, key));
+  const missingFields = tokenBoundaryArrayFilter(allowedFields, key => !tokenBoundaryHasOwn(inventory, key));
   if (unknownFields.length || missingFields.length) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SCHEMA_INVALID',
       'actorSkillInventory must contain exactly complete, evidence, actorId, decisionKey and skillNames',
-      { missingFields, unknownFields: unknownFields.sort() });
+      { missingFields, unknownFields: tokenBoundaryArraySort(unknownFields) });
   }
   if (inventory.complete !== true) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_INCOMPLETE', 'actorSkillInventory must explicitly declare complete:true');
@@ -2823,8 +2823,8 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_DUPLICATE_SKILL', 'actorSkillInventory.skillNames must not contain duplicates');
   }
   const classKit = tokenBoundarySetFromArray(classKitSkillNames);
-  const candidateSkillNames = skillNames.filter(name => tokenBoundarySetHas(classKit, name));
-  const unrecognizedSkillNames = skillNames.filter(name => !tokenBoundarySetHas(classKit, name));
+  const candidateSkillNames = tokenBoundaryArrayFilter(skillNames, name => tokenBoundarySetHas(classKit, name));
+  const unrecognizedSkillNames = tokenBoundaryArrayFilter(skillNames, name => !tokenBoundarySetHas(classKit, name));
   const unrecognizedSkillDispositions = unrecognizedSkillNames.map(skillName => ({
     skillName,
     status: 'unresolved',
