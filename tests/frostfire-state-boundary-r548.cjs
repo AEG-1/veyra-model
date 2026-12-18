@@ -1801,6 +1801,62 @@ assert.throws(
   assert.equal(unit.burnActionPending, false);
 }
 
+// A read-set input may also be a transaction destination. If a re-entrant
+// callback publishes a new Burn action latch after Frostfire and Poison have
+// committed, rollback must restore those earlier writes without erasing the
+// exact new latch descriptor.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-preserved-burn-latch-after-commit',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 2,
+    poisoned: true,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  addFrostfire(unit, 100, 2);
+  const originalEffects = unit.frostfireEffects;
+  const originalRow = originalEffects[0];
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(inner, key) {
+      // The post-Poison read-set pass visits burnTurns before burnActionPending.
+      // At HP=940 the Frostfire and Poison writes have committed; publish a new
+      // latch there so the later read in this same pass detects the change.
+      if (key === 'burnTurns' && inner.hp === 940 && !injected) {
+        injected = true;
+        inner.burnActionPending = true;
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'burnActionPending'
+      && error.reason === 'read_set_changed_after_preflight');
+  assert.equal(injected, true,
+    'the callback must publish a new Burn latch after earlier DoT commits');
+  assert.equal(unit.hp, 1000,
+    'rollback must undo the committed Frostfire and Poison damage');
+  assert.strictEqual(unit.frostfireEffects, originalEffects,
+    'rollback must restore the original Frostfire parent');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  });
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+  assert.equal(unit.poisonTurns, 2);
+  assert.equal(unit.burnTurns, 2);
+  assert.equal(unit.burnDamagePenaltyActive, true);
+  assert.equal(unit.burnActionPending, true,
+    'rollback must preserve the caller-published read-set descriptor for the Burn latch');
+}
+
+
 
 // The same cross-tick rollback includes nested source-owned shield balances.
 // Frostfire and Poison consume the Oath layer to 40 before the Burn HP
