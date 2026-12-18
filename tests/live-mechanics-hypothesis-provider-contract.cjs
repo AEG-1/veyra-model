@@ -1381,6 +1381,37 @@ const judgmentSealEvidence = {
   ], [0, false, null], 'the next caster owner-end expires the one-action aura');
 }
 
+// Rampage Howl shares the caster-owned Taunt lifecycle. Its resource phase
+// selects one or two actions, but the fresh latch and subsequent owner-end
+// transitions are the same Engine transition in either form.
+for (const turns of [1, 2]) {
+  const caster = effects.makeCombatant({
+    id: 'rampage-howl-engine-caster-' + turns,
+    side: 'enemy',
+    hp: 90,
+    maxHP: 100
+  });
+  effects.applyTaunt(caster, { source: 'Rampage Howl', turns });
+  assert.deepEqual([
+    caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+  ], [turns, true, 'Rampage Howl'],
+  'Rampage Howl application records the requested Engine-owned duration and fresh latch');
+  effects.advanceOwnerTurn(caster);
+  assert.deepEqual([
+    caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+  ], [turns, false, 'Rampage Howl'],
+  'the casting owner-end consumes the fresh latch without shortening the opposing response');
+  let remaining = turns;
+  while (remaining > 0) {
+    effects.advanceOwnerTurn(caster);
+    remaining -= 1;
+    assert.deepEqual([
+      caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+    ], [remaining, false, remaining > 0 ? 'Rampage Howl' : null],
+    'Rampage Howl expires only after the selected number of subsequent caster owner-end transitions');
+  }
+}
+
 const tauntObservation = {
   ...poisonObservation,
   logId: 47,
@@ -1399,6 +1430,20 @@ const tauntEvidence = {
   supportObservations: [],
   effectObservations: [tauntObservation]
 };
+// When the R246 status/passive source row itself names Rampage Howl,
+// preserve that exact skill identity and produce both Engine duration worlds.
+// An arbitrary/absent skill name must retain the ordinary one-action Taunt rule.
+const rampageHowlStatusObservation = {
+  ...tauntObservation,
+  rampageHowl: true,
+  logId: 48
+};
+const rampageHowlStatusEvidence = {
+  ...tauntEvidence,
+  cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
+  logRows: [{ logId: 48, kind: 'passive', hasDetails: true, hasFormula: true }],
+  effectObservations: [rampageHowlStatusObservation]
+};
 const tauntCasterRoster = structuredClone(roster);
 const tauntCaster = tauntCasterRoster.find(unit => unit.id === 'rogue-1');
 tauntCaster.sourceFieldStates = {
@@ -1409,6 +1454,22 @@ tauntCaster.sourceFieldStates = {
   tauntSource: 'absent'
 };
 const tauntInput = { ...input, currentRoster: tauntCasterRoster };
+const rampageHowlStatusOnly = buildLiveMechanicsHypothesisSet({
+  ...tauntInput, eventEvidence: rampageHowlStatusEvidence
+});
+assert.equal(rampageHowlStatusOnly.coverage.hypothesisGroupCount, 1);
+assert.equal(rampageHowlStatusOnly.coverage.generatedScenarioCount, 3);
+assert.deepEqual(rampageHowlStatusOnly.scenarios.map(scenario => [
+  scenario.hypothesisTrace[0].optionId,
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+]), [
+  ['not-applied-or-expired-before-decision', 0, null],
+  ['active-caster-owned-base-rampage-howl', 1, 'Rampage Howl'],
+  ['active-caster-owned-empowered-rampage-howl', 2, 'Rampage Howl']
+], 'an explicitly named Rampage Howl source status preserves both supported duration alternatives');
+
+
 const tauntOnly = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: tauntEvidence });
 assert.equal(tauntOnly.coverage.hypothesisGroupCount, 1);
 assert.equal(tauntOnly.coverage.generatedScenarioCount, 2);
@@ -1567,6 +1628,344 @@ assert.equal(providerInheritedGetterCalls, 0,
     'the uninspectable Proxy sidecar must be omitted from the detached baseline');
 }
 
+
+// Rampage Howl attack/skill observations use the R246 attack snapshot
+// identity (actor/target unitKey), not the status-observation key shape. They
+// create three unweighted caster-owned worlds because full Rage consumption
+// before resource gain is not present in this response contract.
+const rampageHowlAttackObservation = {
+  matchId: 7001,
+  logId: 48,
+  source: 'pvp_battle_state.php',
+  sourcePath: 'new_logs[id=48].details.formula',
+  observationKind: 'attack_exchange_formula_snapshot',
+  temporalScope: 'this_exchange_only',
+  actor: { unitKey: 'enemy:1', side: 'enemy' },
+  target: { unitKey: 'ally:2', side: 'ally' },
+  skill: { name: 'Rampage Howl' },
+  formulaFieldsPresent: ['target_damage_dealt']
+};
+const rampageHowlEvidence = {
+  ...tauntEvidence,
+  cursor: { sinceLogId: 47, lastLogId: 48, status: 'contiguous_response_batch_only' },
+  logRows: [{ logId: 48, kind: 'attack', hasDetails: true, hasFormula: true }],
+  effectObservations: [],
+  attackObservations: [rampageHowlAttackObservation]
+};
+const rampageHowlOnly = buildLiveMechanicsHypothesisSet({
+  ...tauntInput, eventEvidence: rampageHowlEvidence
+});
+assert.equal(rampageHowlOnly.coverage.hypothesisGroupCount, 1);
+assert.equal(rampageHowlOnly.coverage.generatedScenarioCount, 3);
+assert.equal(rampageHowlOnly.coverage.optionCoverageComplete, true);
+assert.equal(rampageHowlOnly.coverage.mechanicCoverageComplete, false,
+  'Rampage Howl application and Rage-consumption state remain conditional');
+assert.equal(rampageHowlOnly.hiddenStateSet.probabilitiesAssigned, false);
+assert.deepEqual(rampageHowlOnly.scenarios.map(scenario => ({
+  option: scenario.hypothesisTrace[0].optionId,
+  casterTuple: [
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ],
+  loggedTargetHasTaunt: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
+    .some(field => Object.hasOwn(
+      scenario.initialState.find(unit => unit.id === 'warrior-2'), field))
+})), [
+  {
+    option: 'not-applied-or-expired-before-decision',
+    casterTuple: [0, false, null],
+    loggedTargetHasTaunt: false
+  },
+  {
+    option: 'active-caster-owned-base-rampage-howl',
+    casterTuple: [1, false, 'Rampage Howl'],
+    loggedTargetHasTaunt: false
+  },
+  {
+    option: 'active-caster-owned-empowered-rampage-howl',
+    casterTuple: [2, false, 'Rampage Howl'],
+    loggedTargetHasTaunt: false
+  }
+]);
+// A caller-owned actor/target descriptor trap may mutate page-realm intrinsics
+// after the R246 observation is issued. The Rampage Howl path must continue to
+// resolve the same three alternatives without dispatching through those globals.
+{
+  let poisonedNumberCalls = 0;
+  let poisonedSafeIntegerCalls = 0;
+  let poisonedIncludesCalls = 0;
+  let poisonedPushCalls = 0;
+  let poisonedMapGetCalls = 0;
+  let poisonedMapSetCalls = 0;
+  let poisonedMapHasCalls = 0;
+  let poisonedStringCalls = 0;
+  let poisonedJsonStringifyCalls = 0;
+  let descriptorTrapCalls = 0;
+  const numberConstructor = Number;
+  const mapPrototype = Map.prototype;
+  const originalNumberBinding = Object.getOwnPropertyDescriptor(globalThis, 'Number');
+  const originalNumberSafeInteger = Object.getOwnPropertyDescriptor(numberConstructor, 'isSafeInteger');
+  const originalArrayIncludes = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const originalArrayPush = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+  const originalMapGet = Object.getOwnPropertyDescriptor(mapPrototype, 'get');
+  const originalMapSet = Object.getOwnPropertyDescriptor(mapPrototype, 'set');
+  const originalMapHas = Object.getOwnPropertyDescriptor(mapPrototype, 'has');
+  const originalString = Object.getOwnPropertyDescriptor(globalThis, 'String');
+  const originalJsonStringify = Object.getOwnPropertyDescriptor(JSON, 'stringify');
+  const poisonPageIntrinsics = () => {
+    if (descriptorTrapCalls > 0) return;
+    descriptorTrapCalls += 1;
+    Object.defineProperty(globalThis, 'Number', {
+      ...originalNumberBinding,
+      value() {
+        poisonedNumberCalls += 1;
+        throw new Error('mutable page Number constructor must not be used after participant descriptor callbacks');
+      }
+    });
+    Object.defineProperty(numberConstructor, 'isSafeInteger', {
+      ...originalNumberSafeInteger,
+      value() {
+        poisonedSafeIntegerCalls += 1;
+        throw new Error('mutable Number.isSafeInteger must not be used after participant descriptor callbacks');
+      }
+    });
+    Object.defineProperty(Array.prototype, 'includes', {
+      ...originalArrayIncludes,
+      value() {
+        poisonedIncludesCalls += 1;
+        throw new Error('mutable Array.prototype.includes must not classify Rampage Howl sides');
+      }
+    });
+    Object.defineProperty(Array.prototype, 'push', {
+      ...originalArrayPush,
+      value() {
+        poisonedPushCalls += 1;
+        throw new Error('mutable Array.prototype.push must not append Rampage Howl evidence');
+      }
+    });
+    Object.defineProperty(mapPrototype, 'get', {
+      ...originalMapGet,
+      value() {
+        poisonedMapGetCalls += 1;
+        throw new Error('mutable Map.prototype.get must not rebind Rampage Howl participants');
+      }
+    });
+    Object.defineProperty(mapPrototype, 'set', {
+      ...originalMapSet,
+      value() {
+        poisonedMapSetCalls += 1;
+        throw new Error('mutable Map.prototype.set must not alter Rampage Howl grouping');
+      }
+    });
+    Object.defineProperty(mapPrototype, 'has', {
+      ...originalMapHas,
+      value() {
+        poisonedMapHasCalls += 1;
+        throw new Error('mutable Map.prototype.has must not alter Rampage Howl identity checks');
+      }
+    });
+    Object.defineProperty(globalThis, 'String', {
+      ...originalString,
+      value() {
+        poisonedStringCalls += 1;
+        throw new Error('mutable global String must not construct Rampage Howl evidence refs');
+      }
+    });
+    Object.defineProperty(JSON, 'stringify', {
+      ...originalJsonStringify,
+      value() {
+        poisonedJsonStringifyCalls += 1;
+        throw new Error('mutable JSON.stringify must not group Rampage Howl evidence');
+      }
+    });
+  };
+  const hostileActor = new Proxy({ ...rampageHowlAttackObservation.actor }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'unitKey') poisonPageIntrinsics();
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const hostileTarget = new Proxy({ ...rampageHowlAttackObservation.target }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'unitKey') poisonPageIntrinsics();
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...tauntInput,
+      eventEvidence: {
+        ...rampageHowlEvidence,
+        attackObservations: [{
+          ...rampageHowlAttackObservation,
+          actor: hostileActor,
+          target: hostileTarget
+        }]
+      }
+    });
+  } finally {
+    Object.defineProperty(globalThis, 'Number', originalNumberBinding);
+    Object.defineProperty(numberConstructor, 'isSafeInteger', originalNumberSafeInteger);
+    Object.defineProperty(Array.prototype, 'includes', originalArrayIncludes);
+    Object.defineProperty(Array.prototype, 'push', originalArrayPush);
+    Object.defineProperty(mapPrototype, 'get', originalMapGet);
+    Object.defineProperty(mapPrototype, 'set', originalMapSet);
+    Object.defineProperty(mapPrototype, 'has', originalMapHas);
+    Object.defineProperty(globalThis, 'String', originalString);
+    Object.defineProperty(JSON, 'stringify', originalJsonStringify);
+  }
+  assert.ok(descriptorTrapCalls > 0, 'the caller-owned participant descriptor traps must execute');
+  assert.equal(poisonedNumberCalls, 0, 'Rampage Howl must use the captured Number constructor');
+  assert.equal(poisonedSafeIntegerCalls, 0, 'Rampage Howl must use the captured safe-integer predicate');
+  assert.equal(poisonedIncludesCalls, 0, 'Rampage Howl must not dispatch through mutable Array.prototype.includes');
+  assert.equal(poisonedPushCalls, 0, 'Rampage Howl must not dispatch through mutable Array.prototype.push');
+  assert.equal(poisonedMapGetCalls, 0, 'Rampage Howl must use captured Map.prototype.get');
+  assert.equal(poisonedMapSetCalls, 0, 'Rampage Howl must use captured Map.prototype.set');
+  assert.equal(poisonedMapHasCalls, 0, 'Rampage Howl must use captured Map.prototype.has');
+  assert.equal(poisonedStringCalls, 0, 'Rampage Howl must use the captured String constructor');
+  assert.equal(poisonedJsonStringifyCalls, 0, 'Rampage Howl must use captured JSON.stringify');
+  assert.equal(result?.coverage.hypothesisGroupCount, 1);
+  assert.deepEqual(result?.coverage.unmodeledMechanics?.[0]?.evidenceRefs, ['live-response:7001:log:48'],
+    'the response evidence reference remains exact while same-realm String/JSON are poisoned');
+  assert.equal(result?.coverage.generatedScenarioCount, 3);
+  assert.deepEqual(result?.scenarios.map(scenario => [
+    scenario.hypothesisTrace[0].optionId,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining
+  ]), [
+    ['not-applied-or-expired-before-decision', 0],
+    ['active-caster-owned-base-rampage-howl', 1],
+    ['active-caster-owned-empowered-rampage-howl', 2]
+  ], 'hostile page intrinsics must not alter the three unweighted Rampage Howl alternatives');
+}
+
+// A first candidate's descriptor trap may poison Map#get before the next row
+// begins. The second row must still be processed and retained as a multi-event
+// Taunt blocker rather than crashing on an ambient Map lookup.
+{
+  const mapPrototype = Map.prototype;
+  const originalMapGet = Object.getOwnPropertyDescriptor(mapPrototype, 'get');
+  let poisonedMapGetCalls = 0;
+  let descriptorTrapCalls = 0;
+  const hostileActor = new Proxy({ ...rampageHowlAttackObservation.actor }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'unitKey' && descriptorTrapCalls === 0) {
+        descriptorTrapCalls += 1;
+        Object.defineProperty(mapPrototype, 'get', {
+          ...originalMapGet,
+          value() {
+            poisonedMapGetCalls += 1;
+            throw new Error('second Rampage candidate must use captured Map.prototype.get');
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result;
+  try {
+    result = buildLiveMechanicsHypothesisSet({
+      ...tauntInput,
+      eventEvidence: {
+        ...rampageHowlEvidence,
+        cursor: { sinceLogId: 47, lastLogId: 49, status: 'contiguous_response_batch_only' },
+        logRows: [
+          { logId: 48, kind: 'attack', hasDetails: true, hasFormula: true },
+          { logId: 49, kind: 'attack', hasDetails: true, hasFormula: true }
+        ],
+        attackObservations: [
+          { ...rampageHowlAttackObservation, actor: hostileActor },
+          { ...rampageHowlAttackObservation, logId: 49 }
+        ]
+      }
+    });
+  } finally {
+    Object.defineProperty(mapPrototype, 'get', originalMapGet);
+  }
+  assert.equal(descriptorTrapCalls, 1, 'the first event must poison Map#get after it begins');
+  assert.equal(poisonedMapGetCalls, 0,
+    'both event iterations and unmodeled grouping must use captured Map#get');
+  assert.equal(result?.coverage.hypothesisGroupCount, 0,
+    'multiple same-response candidate events remain unmodeled, not one selected world');
+  assert.equal(result?.coverage.generatedScenarioCount, 1);
+  const grouped = result?.coverage.unmodeledMechanics.find(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1' && row.recipientId === 'warrior-2');
+  assert.deepEqual(grouped?.eventLogIds, [48, 49],
+    'the multi-event blocker retains both exact response event cursors');
+  assert.deepEqual(grouped?.evidenceRefs, [
+    'live-response:7001:log:48',
+    'live-response:7001:log:49'
+  ], 'both response-bound evidence references remain exact');
+}
+
+assert.deepEqual(rampageHowlOnly.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.sourceActorId, row.recipientId, row.disposition,
+  row.eventLogIds, row.evidenceRefs
+]), [[
+  'Taunt', 'rogue-1', 'warrior-2', 'application_and_taunt_lifecycle_unresolved',
+  [48], ['live-response:7001:log:48']
+]], 'the skill candidate remains attached to its source actor and logged target without proving application');
+
+// A same-response attack row before the response's final cursor is retained
+// only as an unmodeled event; its duration cannot be projected to this decision.
+const staleRampageHowl = buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: {
+    ...rampageHowlEvidence,
+    cursor: { sinceLogId: 47, lastLogId: 49, status: 'contiguous_response_batch_only' },
+    logRows: [
+      { logId: 48, kind: 'attack', hasDetails: true, hasFormula: true },
+      { logId: 49, kind: 'other', hasDetails: true, hasFormula: true }
+    ]
+  }
+});
+assert.equal(staleRampageHowl.coverage.hypothesisGroupCount, 0);
+assert.equal(staleRampageHowl.coverage.generatedScenarioCount, 1);
+assert.equal(staleRampageHowl.coverage.unmodeledMechanics[0].eventLogIds[0], 48);
+
+// Repeated candidate skills cannot collapse into one guessed refresh/resource
+// phase or choose one event's source-owned owner-action clock.
+const repeatedRampageHowlEvidence = {
+  ...rampageHowlEvidence,
+  cursor: { sinceLogId: 47, lastLogId: 49, status: 'contiguous_response_batch_only' },
+  logRows: [48, 49].map(logId => ({
+    logId, kind: 'attack', hasDetails: true, hasFormula: true
+  })),
+  attackObservations: [
+    rampageHowlAttackObservation,
+    { ...rampageHowlAttackObservation, logId: 49 }
+  ]
+};
+const repeatedRampageHowl = buildLiveMechanicsHypothesisSet({
+  ...tauntInput, eventEvidence: repeatedRampageHowlEvidence
+});
+assert.equal(repeatedRampageHowl.coverage.hypothesisGroupCount, 0);
+assert.equal(repeatedRampageHowl.coverage.generatedScenarioCount, 1);
+assert.deepEqual(repeatedRampageHowl.coverage.unmodeledMechanics[0].eventLogIds, [48, 49]);
+
+// The skill name cannot rescue a wrong response binding or mismatched roster
+// sides/participants.
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: {
+    ...rampageHowlEvidence,
+    attackObservations: [{
+      ...rampageHowlAttackObservation,
+      matchId: 7002
+    }]
+  }
+}), null);
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...tauntInput,
+  eventEvidence: {
+    ...rampageHowlEvidence,
+    attackObservations: [{
+      ...rampageHowlAttackObservation,
+      target: { unitKey: 'enemy:1', side: 'enemy' }
+    }]
+  }
+}), null);
 
 // Null-prototype own-data sidecars are a valid representation; prototype
 // inheritance is not.
