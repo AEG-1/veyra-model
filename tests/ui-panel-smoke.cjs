@@ -716,6 +716,31 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
             evidenceClass:'simulator_assumption'
           }]
         }
+      }, {
+        worldIndex:1,status:'available',
+        candidatePresentation:{
+          actionType:'skill',skillKind:'atk',targetCount:1,targetBinding:'single_target',
+          tokenCost:0,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'unknown',
+          readinessGates:{
+            cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          }
+        },
+        candidateDisposition:{
+          status:'available',candidateOrigin:'hypothesis_modified_candidate',
+          candidateDerivedFromHypothesis:true,legalityStatus:'conditional_inferred_hypothesis_candidate',
+          skillStatus:'available',targetStatus:'eligible',
+          readinessGates:{
+            cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          },
+          hypothesisAssumptions:[{
+            assumption:'A second mechanics world modifies target and readiness conditions.',
+            evidenceClass:'simulator_assumption'
+          }]
+        }
       }]
     },
     ...Array.from({length:4},(_,index)=>({
