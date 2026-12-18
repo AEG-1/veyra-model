@@ -26,6 +26,8 @@ const testGroupsSha256 = crypto.createHash('sha256')
   .digest('hex');
 assert.equal(lock.sourceSha256['scripts/test-groups.js'], testGroupsSha256,
   'the R557.4 training lock must bind the exact test-group registry that runs the R509 evidence contract');
+assert.match(lock.sourceSha256['tests/timed-modifier-safe-integer-consumption.cjs'], /^[a-f0-9]{64}$/,
+  'the R557.4 lock contract must explicitly bind the timed-modifier read-set and rollback regressions');
 assert.equal(lock.schema, 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1');
 assert.equal(lock.r557.rootGeneratorVersion, 'r557.4');
 assert.equal(lock.r557.trainingRootCount, 20);
