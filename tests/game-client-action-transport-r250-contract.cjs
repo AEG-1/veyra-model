@@ -6554,9 +6554,13 @@ async function main() {
           });
         },
         chooseMove({ legalActions }) {
+          const rankedActions = legalActions.map((action, index) => ({
+            action,
+            decisionScore: index === 0 ? 0.7 : 0.6 - (index - 1) * 0.01
+          }));
           return {
-            chosenAction: legalActions[0],
-            rankedActions: legalActions.map(action => ({ action, decisionScore: 0.7 }))
+            chosenAction: rankedActions[0]?.action ?? null,
+            rankedActions
           };
         },
         transport: {
