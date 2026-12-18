@@ -637,7 +637,7 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
   const allActionCostsObserved = actionRows.every(row =>
     captureTickSetHas(TOKEN_VALID_OBSERVATION_STATUSES, row.observedTokenCostStatus));
   const actorActionCostsObserved = actorRows.every(row =>
-    TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
+    captureTickSetHas(TOKEN_VALID_OBSERVATION_STATUSES, row.observedTokenCostStatus));
   const intervalComplete = intervalStatus === 'cursor_interval_contiguous_and_source_certified';
   const reportedSkillCostTotal = intervalComplete && allActionActorsResolved
       && actorActionCostsObserved && actorSideIdentityMatches
@@ -779,9 +779,9 @@ function buildTokenBalanceReconciliation(bundle) {
           beforeUnit, sourceFamily, before.snapshotIndex, beforeEntry.unitIndex);
         const afterBalance = tokenObservationForUnit(
           afterUnit, sourceFamily, after.snapshotIndex, afterEntry.unitIndex);
-        const beforeValid = TOKEN_VALID_OBSERVATION_STATUSES.has(beforeBalance.status)
+        const beforeValid = captureTickSetHas(TOKEN_VALID_OBSERVATION_STATUSES, beforeBalance.status)
           && Number.isSafeInteger(beforeBalance.normalizedValue) && beforeBalance.normalizedValue >= 0;
-        const afterValid = TOKEN_VALID_OBSERVATION_STATUSES.has(afterBalance.status)
+        const afterValid = captureTickSetHas(TOKEN_VALID_OBSERVATION_STATUSES, afterBalance.status)
           && Number.isSafeInteger(afterBalance.normalizedValue) && afterBalance.normalizedValue >= 0;
         const sideMatches = beforeUnit.side == null || afterUnit.side == null
           || String(beforeUnit.side) === String(afterUnit.side);
@@ -918,7 +918,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
   for (let rowIndex = 0; rowIndex < sortedRows.length; rowIndex += 1) {
     const row = sortedRows[rowIndex];
     const logId = Number(row.logId);
-    if (!Number.isSafeInteger(logId) || logId <= 0 || conflictedLogIds.has(logId)) continue;
+    if (!Number.isSafeInteger(logId) || logId <= 0 || captureTickSetHas(conflictedLogIds, logId)) continue;
     if (previousLogId !== null && logId <= previousLogId) {
       const error = new Error('R430 log rows must have unique, strictly increasing log IDs after R247 conflict resolution');
       error.code = 'R430_LOG_ORDER_INVALID';
