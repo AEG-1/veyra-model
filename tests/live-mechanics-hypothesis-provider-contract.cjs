@@ -1228,6 +1228,30 @@ const judgmentSealEvidence = {
     { ...judgmentSealAttackObservation, logId: 45 }
   ]
 };
+// The maintained Effects/Engine owner-end transition consumes the fresh
+// skip latch during the caster's own action, leaving one active action for
+// the opposing response; the next caster owner-end expires the aura.
+{
+  const caster = effects.makeCombatant({
+    id: 'taunt-engine-caster',
+    side: 'enemy',
+    hp: 90,
+    maxHP: 100
+  });
+  effects.applyTaunt(caster, { source: 'Taunt', turns: 1 });
+  assert.deepEqual([
+    caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+  ], [1, true, 'Taunt'], 'casting Taunt begins with the protected fresh-action latch');
+  effects.advanceOwnerTurn(caster);
+  assert.deepEqual([
+    caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+  ], [1, false, 'Taunt'], 'the caster owner-end consumes the latch but preserves the opposing response');
+  effects.advanceOwnerTurn(caster);
+  assert.deepEqual([
+    caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource
+  ], [0, false, null], 'the next caster owner-end expires the one-action aura');
+}
+
 const tauntObservation = {
   ...poisonObservation,
   logId: 47,
@@ -1285,7 +1309,7 @@ assert.deepEqual(tauntOnly.scenarios.map(scenario => ({
   {
     option: 'active-caster-owned-one-action-taunt',
     evidenceClass: 'simulator_assumption',
-    casterTuple: [1, true, 'Taunt']
+    casterTuple: [1, false, 'Taunt']
   }
 ]);
 for (const scenario of tauntOnly.scenarios) {
