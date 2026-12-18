@@ -449,6 +449,70 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'String'), originalStringDescriptor);
 }
 
+// Data-backed recipient ids retain the public API's prior property-lookup
+// compatibility, including inherited and non-enumerable values. Snapshot them
+// through descriptors rather than invoking ordinary [[Get]].
+{
+  const actor = makeActor('native-taunt-inherited-recipient-id');
+  const idDescriptor = Object.getOwnPropertyDescriptor(actor, 'id');
+  delete actor.id;
+  const prototype = Object.create(Object.getPrototypeOf(actor));
+  Object.defineProperty(prototype, 'id', {
+    value: idDescriptor.value,
+    writable: true,
+    configurable: true,
+    enumerable: true
+  });
+  Object.setPrototypeOf(actor, prototype);
+  const result = effects.applyTaunt(actor, { source: 'Taunt', turns: 1 });
+  assert.equal(result.recipientId, idDescriptor.value);
+  assert.equal(actor.tauntTurnsRemaining, 1);
+}
+
+{
+  const actor = makeActor('native-taunt-nonenumerable-recipient-id');
+  const idDescriptor = Object.getOwnPropertyDescriptor(actor, 'id');
+  Object.defineProperty(actor, 'id', { ...idDescriptor, enumerable: false });
+  const result = effects.applyTaunt(actor, { source: 'Taunt', turns: 1 });
+  assert.equal(result.recipientId, idDescriptor.value);
+  assert.equal(actor.tauntTurnsRemaining, 1);
+}
+
+{
+  const actor = makeActor('native-taunt-inherited-accessor-recipient-id');
+  const idDescriptor = Object.getOwnPropertyDescriptor(actor, 'id');
+  delete actor.id;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(actor));
+  Object.defineProperty(prototype, 'id', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return idDescriptor.value;
+    }
+  });
+  Object.setPrototypeOf(actor, prototype);
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  assert.throws(
+    () => effects.applyTaunt(actor, { source: 'Taunt', turns: 1 }),
+    error => error.code === 'STRATEGY_TAUNT_STATE_INVALID'
+      && error.field === 'id'
+      && error.reason === 'inherited_accessor',
+    'an inherited accessor-backed recipient id must reject before Taunt writes'
+  );
+  assert.equal(getterCalls, 0, 'inherited recipient id getter must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, 'inherited recipient id accessor preserves the full Taunt tuple');
+}
+
 // An accessor-backed identifier is rejected before the Taunt tuple is changed.
 {
   const actor = makeActor('native-taunt-accessor-recipient-id');
