@@ -1289,4 +1289,64 @@ function applyPartyGrant(units, options = {}) {
     beforeRecipient.partyArmorPenTurns);
 }
 
+// A failed Party AP commit must not leave other owner-end effects advanced.
+// The AP transaction can fail after its descriptor preflight (for example, a
+// Proxy can acknowledge a no-op write). Keep the owner-turn boundary coherent
+// by committing this fallible ledger before Taunt and Bleed.
+{
+  const applier = makeUnit('owner-turn-atomic-applier');
+  const recipient = makeUnit('owner-turn-atomic-recipient');
+  applyPartyGrant([applier, recipient]);
+  effects.applyTaunt(recipient, { source: 'Taunt', turns: 2 });
+  recipient.tauntSkipNextOwnerEnd = false;
+  effects.addBleed(recipient, 2, 2);
+  recipient.dotOwnerStartTicksApplied = true;
+
+  const before = {
+    tauntTurnsRemaining: recipient.tauntTurnsRemaining,
+    tauntSkipNextOwnerEnd: recipient.tauntSkipNextOwnerEnd,
+    tauntSource: recipient.tauntSource,
+    bleedStacks: recipient.bleedStacks,
+    bleedTurns: recipient.bleedTurns,
+    dotOwnerStartTicksApplied: recipient.dotOwnerStartTicksApplied,
+    partyArmorPenTurns: recipient.partyArmorPenTurns,
+    partyArmorPenBuff: recipient.partyArmorPenBuff,
+    partyArmorPenApplierId: recipient.partyArmorPenApplierId,
+    partyArmorPenSkipNextOwnerEnd: recipient.partyArmorPenSkipNextOwnerEnd,
+    armorPenBuff: recipient.armorPenBuff
+  };
+  let rejectedPartyApWrite = false;
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'partyArmorPenTurns' && descriptor.value === 0 && !rejectedPartyApWrite) {
+        rejectedPartyApWrite = true;
+        Reflect.defineProperty(target, field, descriptor);
+        return false;
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.unitId === recipient.id
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'write_threw');
+  assert.equal(rejectedPartyApWrite, true);
+  assert.deepEqual({
+    tauntTurnsRemaining: recipient.tauntTurnsRemaining,
+    tauntSkipNextOwnerEnd: recipient.tauntSkipNextOwnerEnd,
+    tauntSource: recipient.tauntSource,
+    bleedStacks: recipient.bleedStacks,
+    bleedTurns: recipient.bleedTurns,
+    dotOwnerStartTicksApplied: recipient.dotOwnerStartTicksApplied,
+    partyArmorPenTurns: recipient.partyArmorPenTurns,
+    partyArmorPenBuff: recipient.partyArmorPenBuff,
+    partyArmorPenApplierId: recipient.partyArmorPenApplierId,
+    partyArmorPenSkipNextOwnerEnd: recipient.partyArmorPenSkipNextOwnerEnd,
+    armorPenBuff: recipient.armorPenBuff
+  }, before,
+  'a rejected Party AP commit must leave all owner-turn effect and Party AP state unchanged');
+}
+
 console.log('Party armor penetration atomic commit contract passed: positive control, strict argument and ledger preflight, zero-coercion behavior, unchanged recipient descriptors, and complete transaction/rollback guarantees verified.');

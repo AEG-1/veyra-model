@@ -7446,6 +7446,12 @@ function advanceOwnerTurn(unit) {
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
+  // Complete the Party AP destination reflection pass and final source
+  // recheck before any unrelated owner-turn field is mutated. The commit can
+  // still reject after its Proxy rechecks, so it must run before Taunt, Bleed
+  // or any other owner-turn write to avoid a partially advanced turn.
+  partyArmorPenOwnerTurnPlan.commit();
+
   // Commit the caster-owned Taunt tuple before other owner-end writes. A
   // swallowed or re-entrant Proxy setter must not leave its aura active after
   // the Engine reports that this owner turn has advanced.
@@ -7471,11 +7477,6 @@ function advanceOwnerTurn(unit) {
     }
     writeBleedDataFields(unit, bleedWrites);
   }
-
-  // Complete the Party AP destination reflection pass and final source
-  // recheck before any unrelated owner-turn field is mutated. Proxy descriptor
-  // traps must not turn a rejected AP expiry into a partially advanced turn.
-  partyArmorPenOwnerTurnPlan.commit();
   if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
   }
