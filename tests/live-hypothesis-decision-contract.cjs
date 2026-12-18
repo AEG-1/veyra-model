@@ -388,6 +388,8 @@ let presentationRanking;
     currentViewerSkillDescriptor: {
       ...baseAction.currentViewerSkillDescriptor,
       descriptor: {
+        id: 12345,
+        name: 'Slash',
         descriptorMetadata: {
           ...baseAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata,
           cooldownRemaining: 3,
