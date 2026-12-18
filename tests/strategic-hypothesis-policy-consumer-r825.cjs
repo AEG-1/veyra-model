@@ -2512,6 +2512,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     poisonTurns: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: false
   });
+  tokenActor.tokens = 38;
   const tokenBaseline = [tokenActor, tokenAlly, tokenEnemy];
   const tokenBaselineBefore = structuredClone(tokenBaseline);
   const tokenSkill = getSkill('Heal');
@@ -2520,14 +2521,16 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.ok(Number.isSafeInteger(tokenSkill.cost) && tokenSkill.cost > 0);
 
   const tokenAction = {
-    actionId: 'same-r244-token-candidate',
+    actionId: 'same-token-transition-candidate',
     actorId: tokenActor.id,
     targetId: tokenAlly.id,
     skill: tokenSkill,
     kind: tokenSkill.kind,
     tokenTransition: {
       cost: tokenSkill.cost,
-      gain: 0,
+      // This simulator fixture carries a candidate-declared gain so the
+      // declared-gain world is distinct from both no-gain and cost-refund.
+      gain: tokenSkill.cost + 5,
       max: tokenActor.tokensMax,
       costPhase: 'before_action',
       gainPhase: 'after_action',
@@ -2546,6 +2549,10 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     {
       id: 'eligible-free-proc-no-debit',
       policy: { costMode: 'free_proc', costPhase: 'before_action', gainMode: 'none', gainOnlyIfActorAlive: true }
+    },
+    {
+      id: 'eligible-declared-gain-only-if-actor-alive',
+      policy: { costMode: 'canonical', costPhase: 'before_action', gainMode: 'declared_gain', gainOnlyIfActorAlive: true }
     },
     {
       id: 'full-cost-refund-only-if-actor-alive',
@@ -2588,23 +2595,47 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       return { afterState: structuredClone(state), events: [], uncertainty: [] };
     }
   };
+  const candidateWorlds = [];
   const tokenResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
     hypothesisSet: tokenHypotheses,
     actorId: tokenActor.id,
     legalActions: [tokenAction],
+    candidateSetProvider({ initialState, scenario, baselineLegalActions }) {
+      const tokenTrace = scenario.hypothesisTrace.find(row =>
+        row.engineAssumptions && row.engineAssumptions.tokenTransitionPolicy);
+      assert.ok(tokenTrace, 'each candidate world receives its own trusted token-settlement trace');
+      const sourceActor = initialState.find(unit => String(unit.id) === String(tokenActor.id));
+      const admitted = Boolean(sourceActor
+        && sourceActor.tokens >= tokenAction.tokenTransition.cost);
+      candidateWorlds.push({
+        gainMode: tokenTrace.engineAssumptions.tokenTransitionPolicy.gainMode,
+        admitted
+      });
+      // Free-proc and settlement hypotheses cannot bypass current Native
+      // balance/readiness admission. Re-derive the candidate from this world's
+      // own same-response actor balance and canonical candidate cost.
+      return { legalActions: admitted ? baselineLegalActions : [], complete: true };
+    },
     policyOptions: { actionResolvers: tokenActionResolvers }
   });
   assert.deepEqual(tokenResult.worldPolicyEvaluations.map(row => row.status),
-    ['scored', 'scored', 'scored', 'scored', 'scored'],
+    ['scored', 'scored', 'scored', 'scored', 'scored', 'scored'],
     'each typed token policy must reach the real consumer Engine resolver');
   assert.deepEqual(resolverBalances, [
     tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens,
     tokenActor.tokens,
     tokenActor.tokens - tokenSkill.cost,
+    tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens - tokenSkill.cost
   ], 'the per-world resolver sees its exact pre-action or after-action token balance');
-  assert.equal(tokenResult.worldCount, 5);
+  assert.equal(tokenResult.worldCount, 6);
+  assert.equal(tokenResult.ranking.candidateSetCoverage.complete, true);
+  assert.deepEqual(candidateWorlds.map(row => row.gainMode),
+    tokenPolicies.map(row => row.policy.gainMode),
+    'the per-world candidate provider receives each token assumption before deriving availability');
+  assert.ok(candidateWorlds.every(row => row.admitted),
+    'all six worlds preserve the candidate because the observed balance covers its canonical cost');
   assert.equal(tokenResult.probabilitiesAssigned, false);
   assert.equal(tokenResult.liveSubmissionAuthorized, false);
   assert.deepEqual(tokenBaseline, tokenBaselineBefore,
@@ -2634,16 +2665,75 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     return decision.rankedActions[0].deterministic.tokenTransition;
   });
   assert.deepEqual(settled.map(row => row.cost), [
-    tokenSkill.cost, tokenSkill.cost, 0, tokenSkill.cost, tokenSkill.cost
+    tokenSkill.cost, tokenSkill.cost, 0, tokenSkill.cost, tokenSkill.cost, tokenSkill.cost
   ]);
   assert.deepEqual(settled.map(row => row.after), [
     tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens,
     tokenActor.tokens - tokenSkill.cost,
+    tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens
-  ], 'the dead-actor settlement ledger distinguishes no refund, gated refund and death-independent refund');
-  assert.deepEqual(settled.map(row => row.gainAllowed), [true, true, true, false, true]);
+  ], 'the dead-actor settlement ledger distinguishes declared gain, no refund, gated refund and death-independent refund');
+  assert.deepEqual(settled.map(row => row.gainAllowed), [true, true, true, false, false, true]);
+
+  const survivingDeclaredGain = StrategicPolicy.chooseStrategicMove({
+    state: { combatants: tokenBaseline },
+    actorId: tokenActor.id,
+    legalActions: [tokenAction],
+    actionResolvers: tokenActionResolvers,
+    luckSamples: 0,
+    hypothesisScenario: tokenHypotheses.scenarios[3]
+  }).rankedActions[0].deterministic.tokenTransition;
+  assert.equal(survivingDeclaredGain.requestedGain, tokenSkill.cost + 5);
+  assert.equal(survivingDeclaredGain.gainAllowed, true);
+  assert.equal(survivingDeclaredGain.after, tokenActor.tokensMax,
+    'the declared-gain world uses the exact candidate amount and caps it at the observed Native maximum');
+  assert.equal(survivingDeclaredGain.overflow, 3);
+
+  const unaffordableBaseline = structuredClone(tokenBaseline);
+  unaffordableBaseline.find(unit => unit.id === tokenActor.id).tokens = tokenSkill.cost - 1;
+  let unaffordableResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: unaffordableBaseline },
+    actorId: tokenActor.id,
+    legalActions: [tokenAction],
+    actionResolvers: {
+      Heal(args) {
+        unaffordableResolverCalls += 1;
+        return { afterState: structuredClone(args.state) };
+      }
+    },
+    luckSamples: 0,
+    hypothesisScenario: tokenHypotheses.scenarios[2]
+  }), /invalid or unaffordable token state/,
+  'a free-proc world cannot make a candidate eligible without the current canonical affordability proof');
+  assert.equal(unaffordableResolverCalls, 0,
+    'an unaffordable candidate is rejected before the action resolver sees a simulator state');
+  assert.equal(unaffordableBaseline.find(unit => unit.id === tokenActor.id).tokens, tokenSkill.cost - 1);
+
+  const failedBaseline = structuredClone(tokenBaseline);
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: failedBaseline },
+    actorId: tokenActor.id,
+    legalActions: [tokenAction],
+    actionResolvers: {
+      Heal({ state, actor }) {
+        state.find(unit => unit.id === actor.id).tokens = 0;
+        actor.hp = 0;
+        actor.alive = false;
+        throw new Error('simulated Native action failed before settlement');
+      }
+    },
+    luckSamples: 0,
+    hypothesisScenario: tokenHypotheses.scenarios[3]
+  }), /simulated Native action failed before settlement/,
+  'a failed action must not publish a partial token debit or actor-state mutation');
+  assert.deepEqual(failedBaseline, tokenBaselineBefore.map(unit => ({
+    ...unit,
+    tokens: unit.id === tokenActor.id ? 38 : unit.tokens
+  })),
+  'failed per-world resolution leaves the caller-owned roster and token balance unchanged');
   assert.deepEqual(tokenBaseline, tokenBaselineBefore,
     'both the consumer and direct Engine policy evaluation must preserve the observed token ledger');
 }

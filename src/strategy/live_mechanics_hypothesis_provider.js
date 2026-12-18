@@ -1858,6 +1858,16 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         }
       },
       {
+        id: 'eligible-declared-gain-only-if-actor-alive',
+        assumption: 'Simulator alternative: apply only the post-action gain already declared on the exact candidate Native transition, and only if the actor survives. No gain amount is invented by the world.',
+        policy: {
+          costMode: 'canonical',
+          costPhase: 'before_action',
+          gainMode: 'declared_gain',
+          gainOnlyIfActorAlive: true
+        }
+      },
+      {
         id: 'full-cost-refund-only-if-actor-alive',
         assumption: 'Simulator alternative: debit the full canonical cost before action, then refund that canonical amount after resolution only if the actor survives. This is a separate hypothesis, not a claimed game rule.',
         policy: {

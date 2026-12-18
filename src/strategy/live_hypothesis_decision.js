@@ -600,7 +600,7 @@ function engineAssumptionsFromTrustedTrace(trace) {
               !== 'costMode|costPhase|gainMode|gainOnlyIfActorAlive'
             || !['canonical', 'free_proc'].includes(policy.costMode)
             || !['before_action', 'after_action'].includes(policy.costPhase)
-            || !['none', 'refund_cost'].includes(policy.gainMode)
+            || !['none', 'declared_gain', 'refund_cost'].includes(policy.gainMode)
             || typeof policy.gainOnlyIfActorAlive !== 'boolean') {
           throw new TypeError('token transition Engine assumption is malformed or unsupported');
         }

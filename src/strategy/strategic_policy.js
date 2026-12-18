@@ -1538,13 +1538,15 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
         || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
         || !['canonical', 'free_proc'].includes(tokenTransitionPolicy.costMode)
         || !['before_action', 'after_action'].includes(tokenTransitionPolicy.costPhase)
-        || !['none', 'refund_cost'].includes(tokenTransitionPolicy.gainMode)
+        || !['none', 'declared_gain', 'refund_cost'].includes(tokenTransitionPolicy.gainMode)
         || typeof tokenTransitionPolicy.gainOnlyIfActorAlive !== 'boolean') {
       throw new TypeError('trusted token transition hypothesis policy is malformed');
     }
     effectiveCost = tokenTransitionPolicy.costMode === 'free_proc' ? 0 : transition.cost;
     effectiveCostPhase = tokenTransitionPolicy.costPhase;
-    effectiveGain = tokenTransitionPolicy.gainMode === 'refund_cost' ? canonicalCost : 0;
+    effectiveGain = tokenTransitionPolicy.gainMode === 'refund_cost'
+      ? canonicalCost
+      : tokenTransitionPolicy.gainMode === 'declared_gain' ? transition.gain : 0;
     effectiveGainOnlyIfActorAlive = tokenTransitionPolicy.gainOnlyIfActorAlive;
   }
   const effectiveAfterCost = beforeActor.tokens - effectiveCost;

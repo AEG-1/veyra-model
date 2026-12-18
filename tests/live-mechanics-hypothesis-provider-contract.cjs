@@ -4619,10 +4619,11 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   assert.deepEqual(distinct.sort(), [
     'canonical|after_action|none|true',
     'canonical|before_action|none|true',
+    'canonical|before_action|declared_gain|true',
     'canonical|before_action|refund_cost|false',
     'canonical|before_action|refund_cost|true',
     'free_proc|before_action|none|true'
-  ].sort(), 'the provider emits the bounded five-world Native settlement grid without probabilities');
+  ].sort(), 'the provider emits the bounded six-world Native settlement grid without probabilities');
   assert.ok(tokenSet.scenarios.every(scenario => scenario.hypothesisTrace
     .some(row => row.evidenceRefs.some(ref => ref ===
       'live-response:7001:cursor:41:actor:paladin-1:token-ledger'))),
