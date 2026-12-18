@@ -194,7 +194,7 @@ function projectDetailedLog(log, matchId) {
   const base = {
     matchId,
     logId,
-    datetime: optionalGAME_CLIENT_STRING(log.datetime),
+    datetime: optionalString(log.datetime),
     content: optionalGAME_CLIENT_STRING(log.content) || '',
     kind: details ? optionalGAME_CLIENT_STRING(ownDataValueOrFallback(details, 'kind')) : null,
     detailsPresent: Boolean(details),
