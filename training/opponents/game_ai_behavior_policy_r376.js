@@ -454,8 +454,10 @@ function snapshotTargetTauntState(publicSource, mechanicCountersEligible) {
   }
 
   const active = turns > 0;
-  if ((active && source === null)
-      || (!active && (skip !== false || source !== null))) {
+  // Engine's nullable_taunt_source contract allows an active owner clock
+  // without a known source label. Once expired, however, the clock must be
+  // exactly (0, false, null) or it is stale/inconsistent.
+  if (!active && (skip !== false || source !== null)) {
     return { known: false, active: false };
   }
 
