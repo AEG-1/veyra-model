@@ -3012,17 +3012,17 @@ const r389ChaosEruptionInputsProvider = () => ({
   turnBonus: 1,
   evasionRolls: {},
   evidenceRef: 'fixture://r824/r389-chaos-ergonomic-branch-eruption',
-  evidenceSha256: DIGEST('r389-chaos-eruption')
+  evidenceSha256: DIGEST('a')
 });
 const r389ChaosRecoveryHealMultiplierProvider = () => ({
   complete: true,
   stage: 'pre_poison',
   multiplier: 1,
   evidenceRef: 'fixture://r824/r389-chaos-owner-start-recovery',
-  evidenceSha256: DIGEST('r389-chaos-recovery')
+  evidenceSha256: DIGEST('b')
 });
 const r389ChaosOwnerStartProviderId = 'r824-r389-test-only-chaos-owner-start';
-const r389ChaosOwnerStartProviderConfigHash = DIGEST('r389-chaos-owner-start-config');
+const r389ChaosOwnerStartProviderConfigHash = DIGEST('c');
 const r389RootPreflight = runner.runCounterfactualActionComparison({
   scenarios: [r389Worlds[0].scenario],
   legalActionsProvider: r389ResponseLegalActionsProvider,
