@@ -686,4 +686,55 @@ function assertChaosTargetShieldAccessor({ nested }) {
 assertChaosTargetShieldAccessor({ nested: false });
 assertChaosTargetShieldAccessor({ nested: true });
 
+// The shared shield projection also owns the two top-level Revive fields.
+// Exercise each through the real Chaos Eruption owner-start consumer so the
+// preflight cannot accidentally protect aggregate shield while leaving a
+// direct Revive [[Get]] ahead of its descriptor gate.
+for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
+  const owner = combatant('PRIVATE_CHAOS_REVIVE_OWNER_' + field, 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const target = combatant('PRIVATE_CHAOS_REVIVE_TARGET_' + field, 'enemy');
+  const originalHp = target.hp;
+  const originalShield = target.shield;
+  const originalTurns = target.reviveShieldTurns;
+  const originalAmount = target.reviveShieldAmount;
+  let getterCalls = 0;
+  Object.defineProperty(target, field, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('Chaos target ' + field + ' getter must not run');
+    }
+  });
+  const accessorDescriptor = Object.getOwnPropertyDescriptor(target, field);
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+  assert.throws(() => lifecycle.prepareActorTurn([owner, target], owner.id), error => {
+    assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID');
+    assert.equal(error.field, 'shieldDamageState');
+    assert.equal(error.targetIndex, 0);
+    assertIdentityFreeError(error, [owner.id, target.id]);
+    return true;
+  }, field + ' own-data gate');
+  assert.equal(getterCalls, 0, field + ' getter is never invoked');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), accessorDescriptor,
+    field + ' accessor descriptor remains unchanged');
+  assert.equal(target.hp, originalHp, 'failed ' + field + ' preflight cannot damage the target');
+  assert.equal(target.shield, originalShield, 'failed ' + field + ' preflight cannot change aggregate shield');
+  assert.equal(target.reviveShieldTurns, originalTurns === undefined ? undefined : originalTurns);
+  assert.equal(target.reviveShieldAmount, originalAmount === undefined ? undefined : originalAmount);
+  assert.equal(owner.chaosMarks, 9, 'failed ' + field + ' preflight cannot consume Chaos Marks');
+  assert.equal(owner.chaosRecoveryChains.length, 0,
+    'failed ' + field + ' preflight cannot materialize Recovery chains');
+}
+
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');
