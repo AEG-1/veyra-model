@@ -4418,10 +4418,6 @@ function tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage = 0) {
   // target has two otherwise-valid positive shield sources with no captured
   // absorption order. The parent/counters and Native owner-start marker must
   // remain retryable on that failure.
-  let hasPositivePendingTick = false;
-  for (let index = 0; index < pendingTicks.length; index += 1) {
-    if (pendingTicks[index].amount > 0) { hasPositivePendingTick = true; break; }
-  }
   let pendingDamage = 0;
   for (let index = 0; index < pendingTicks.length; index += 1) {
     pendingDamage += pendingTicks[index].amount;
