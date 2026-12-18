@@ -4896,8 +4896,12 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
     }
     // Bleed is the final ordered tick, so there is no following lifecycle
     // boundary to detect a callback that changed its own source while the
-    // final damage transaction was preflighting/committing.
-    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
+    // final damage transaction was preflighting/committing. Burn's three
+    // lifecycle fields are excluded because their expected owner-start writes
+    // were already validated at the preceding scoped boundary.
+    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet, [
+      'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+    ]);
     return events;
   } catch (ownerStartError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, ownerStartError);
