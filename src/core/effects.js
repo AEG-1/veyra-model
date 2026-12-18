@@ -1353,7 +1353,7 @@ function applyDamage(target, amount, options = {}) {
         // the first HP/Miracle Thread mutation, including shield-ignored hits
         // that intentionally bypass the ordinary shield-ledger transaction.
         const fields = [
-          'miracleThreadUsed', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+          'shield', 'reviveShieldAmount', 'reviveShieldTurns',
           'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
           'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
           'radiantGuardShieldLayer', 'sacredOathShieldLayer',
