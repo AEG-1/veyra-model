@@ -1488,6 +1488,51 @@ async function main() {
       'the fixture starts with a plain data HP value before installing its accessor');
   }
 
+  // Every destination in the lethal Saint/Miracle Thread reset set must be
+  // writable own-data state before HP changes. ignoreShield deliberately
+  // bypasses the ordinary shield-ledger preflight, so the Miracle branch must
+  // validate its whole independent write set itself.
+  for (const field of [
+    'miracleThreadUsed', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+    'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+    'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+    'radiantGuardSacredOathBundle', 'miracleThreadHealCut'
+  ]) {
+    const target = makeCombatant('r403-miracle-destination-' + field, 'ally', {
+      hp: 100, maxHP: 1000, className: 'Saint'
+    });
+    const original = Object.getOwnPropertyDescriptor(target, field);
+    assert.ok(original, 'the Engine factory must provide the Miracle reset field: ' + field);
+    Object.defineProperty(target, field, { ...original, writable: false });
+    const descriptorsBefore = Object.getOwnPropertyDescriptors(target);
+    const stateBefore = {
+      hp: target.hp, alive: target.alive, miracleThreadUsed: target.miracleThreadUsed,
+      shield: target.shield, reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns,
+      manaShieldLayer: target.manaShieldLayer
+    };
+    assert.throws(
+      () => api.effects.applyDamage(target, 200, {
+        ignoreShield: true,
+        source: 'r403-miracle-reset-destination-preflight',
+        tag: 'death_test'
+      }),
+      error => error.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+        && error.field === field && error.reason === 'not_writable',
+      field + ' must reject before a shield-ignored lethal Saint hit can partially commit'
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptors(target), descriptorsBefore,
+      field + ' preflight must preserve the entire own-data descriptor graph');
+    assert.deepEqual({
+      hp: target.hp, alive: target.alive, miracleThreadUsed: target.miracleThreadUsed,
+      shield: target.shield, reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns,
+      manaShieldLayer: target.manaShieldLayer
+    }, stateBefore,
+    field + ' preflight must preserve HP/alive, Miracle state and all shield ledgers');
+  }
+
   // An active Revive tuple on a Proxy wrapper is not Engine-owned identity.
   // Reject it before any property get trap can run or damage can be applied.
   const proxiedReviveDeathTarget = makeCombatant('proxied-revive-death-cleanup', 'ally', {
