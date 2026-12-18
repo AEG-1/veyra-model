@@ -817,6 +817,7 @@ module.exports = {
   applyAdvancedResourceAction,
   applyCapturedAdvancedResourceTransition,
   snapshotResourceTransition,
-  applyResourceTransition
+  applyResourceTransition,
+  previewResourceTransition
 };
 
