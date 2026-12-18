@@ -7,6 +7,113 @@
 const R423_ERROR = Error;
 const R423_DEFINE_PROPERTY = Object.defineProperty;
 
+const R423_ARRAY_IS_ARRAY = Array.isArray;
+const R423_OBJECT_KEYS = Object.keys;
+const R423_OBJECT_IS_FROZEN = Object.isFrozen;
+const R423_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const R423_REFLECT_APPLY = Reflect.apply;
+const R423_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const R423_NUMBER_IS_FINITE = Number.isFinite;
+const R423_NUMBER = Number;
+const R423_STRING = String;
+const R423_STRING_TRIM = String.prototype.trim;
+const R423_STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : null;
+
+function r423Apply(fn, receiver, args) {
+  return R423_REFLECT_APPLY(fn, receiver, args);
+}
+
+function r423HasOwn(record, key) {
+  return record !== null && record !== undefined
+    && r423Apply(R423_HAS_OWN_PROPERTY, record, [key]);
+}
+
+function r423ArrayAppend(array, value) {
+  const index = array.length;
+  R423_DEFINE_PROPERTY(array, R423_STRING(index), {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+  return index + 1;
+}
+
+function r423ArrayContains(array, value) {
+  for (let index = 0; index < array.length; index += 1) {
+    if (array[index] === value) return true;
+  }
+  return false;
+}
+
+function r423ArrayCopy(array) {
+  const copy = [];
+  for (let index = 0; index < array.length; index += 1) {
+    r423ArrayAppend(copy, array[index]);
+  }
+  return copy;
+}
+
+function r423UniqueSortedStrings(values) {
+  const unique = [];
+  for (let index = 0; index < values.length; index += 1) {
+    if (!r423ArrayContains(unique, values[index])) {
+      r423ArrayAppend(unique, values[index]);
+    }
+  }
+  // Insertion sort preserves default UTF-16 lexical ordering without
+  // consulting page-owned Array.prototype.sort.
+  for (let index = 1; index < unique.length; index += 1) {
+    const value = unique[index];
+    let cursor = index - 1;
+    while (cursor >= 0 && unique[cursor] > value) {
+      unique[cursor + 1] = unique[cursor];
+      cursor -= 1;
+    }
+    unique[cursor + 1] = value;
+  }
+  return unique;
+}
+
+function r423SortRecordsByTargetKey(records) {
+  for (let index = 1; index < records.length; index += 1) {
+    const value = records[index];
+    let cursor = index - 1;
+    while (cursor >= 0 && records[cursor].targetKey > value.targetKey) {
+      records[cursor + 1] = records[cursor];
+      cursor -= 1;
+    }
+    records[cursor + 1] = value;
+  }
+  return records;
+}
+
+function r423HasKey(rows, key) {
+  for (let index = 0; index < rows.length; index += 1) {
+    if (rows[index].key === key) return true;
+  }
+  return false;
+}
+
+function r423Lookup(rows, key) {
+  for (let index = 0; index < rows.length; index += 1) {
+    if (rows[index].key === key) return rows[index].value;
+  }
+  return undefined;
+}
+
+function r423Trim(value) {
+  return r423Apply(R423_STRING_TRIM, R423_STRING(value), []);
+}
+
+function r423Clone(value) {
+  if (!R423_STRUCTURED_CLONE) {
+    throw r423Error('R423 requires structuredClone for its decision-binding snapshot',
+      'R423_TARGET_DECISION_BINDING_CLONE_UNAVAILABLE');
+  }
+  return R423_STRUCTURED_CLONE(value);
+}
+
 function r423Error(message, code) {
   const error = new R423_ERROR(message);
   R423_DEFINE_PROPERTY(error, 'code', {
@@ -23,6 +130,7 @@ const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
 const { sha256Hex } = __require('src/core/sha256.js');
 const { skillBook } = __require('src/core/skill_rules.js');
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
+const R423_CANONICAL_SKILL_BOOK = skillBook();
 
 const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2';
 
@@ -42,51 +150,57 @@ function responseSourceFieldStateOf(readNormalizedSourceFieldState, normalizedUn
 function createReviveRecipientStateProjection({
   responseRoster, readNormalizedSourceFieldState, identity, side, skillName
 }) {
-  const canonicalDescriptor = skillBook().skills[skillName];
-  if (!canonicalDescriptor || typeof canonicalDescriptor !== 'object' || Array.isArray(canonicalDescriptor)) {
+  const canonicalDescriptor = R423_CANONICAL_SKILL_BOOK.skills[skillName];
+  if (!canonicalDescriptor || typeof canonicalDescriptor !== 'object' || R423_ARRAY_IS_ARRAY(canonicalDescriptor)) {
     throw r423Error('R423 Revive projection requires the canonical skill-book descriptor', 'R423_REVIVE_PROJECTION_CANONICAL_DESCRIPTOR_MISSING');
   }
-  if (!identity || typeof identity !== 'object' || Array.isArray(identity)) {
+  if (!identity || typeof identity !== 'object' || R423_ARRAY_IS_ARRAY(identity)) {
     throw r423Error('R423 Revive projection requires the resolved same-response descriptor identity', 'R423_REVIVE_PROJECTION_IDENTITY_MISSING');
   }
 
   // Raw identity and battle keys are used only as inputs to context-bound
   // digests. The projection itself contains no account IDs or source keys.
-  const identityComplete = typeof identity.matchId === 'string' && identity.matchId.trim() !== ''
-    && Number.isSafeInteger(identity.lastLogId) && identity.lastLogId >= 0
-    && Number.isSafeInteger(identity.turnNo) && identity.turnNo >= 0
-    && typeof identity.actorBattleKey === 'string' && identity.actorBattleKey.trim() !== ''
-    && typeof identity.viewerUserId === 'string' && identity.viewerUserId.trim() !== ''
-    && identity.viewerSide === String(side)
-    && typeof identity.pageUserId === 'string' && identity.pageUserId.trim() !== ''
+  const identityComplete = typeof identity.matchId === 'string' && r423Trim(identity.matchId) !== ''
+    && R423_NUMBER_IS_SAFE_INTEGER(identity.lastLogId) && identity.lastLogId >= 0
+    && R423_NUMBER_IS_SAFE_INTEGER(identity.turnNo) && identity.turnNo >= 0
+    && typeof identity.actorBattleKey === 'string' && r423Trim(identity.actorBattleKey) !== ''
+    && typeof identity.viewerUserId === 'string' && r423Trim(identity.viewerUserId) !== ''
+    && identity.viewerSide === R423_STRING(side)
+    && typeof identity.pageUserId === 'string' && r423Trim(identity.pageUserId) !== ''
     && identity.pageUserId === identity.viewerUserId
-    && typeof identity.pageUserIdType === 'string' && identity.pageUserIdType.trim() !== '';
+    && typeof identity.pageUserIdType === 'string' && r423Trim(identity.pageUserIdType) !== '';
   const responseIdentitySha256 = sha256Hex({
-    matchId: String(identity.matchId ?? ''),
+    matchId: R423_STRING(identity.matchId ?? ''),
     lastLogId: identity.lastLogId
   });
   const turnIdentitySha256 = sha256Hex({
     responseIdentitySha256,
     turnNo: identity.turnNo,
-    actorBattleKey: String(identity.actorBattleKey ?? ''),
-    actorSide: String(identity.viewerSide ?? '')
+    actorBattleKey: R423_STRING(identity.actorBattleKey ?? ''),
+    actorSide: R423_STRING(identity.viewerSide ?? '')
   });
   const actorIdentitySha256 = sha256Hex({
     turnIdentitySha256,
-    viewerUserId: String(identity.viewerUserId ?? ''),
-    pageUserId: String(identity.pageUserId ?? ''),
-    pageUserIdType: String(identity.pageUserIdType ?? '')
+    viewerUserId: R423_STRING(identity.viewerUserId ?? ''),
+    pageUserId: R423_STRING(identity.pageUserId ?? ''),
+    pageUserIdType: R423_STRING(identity.pageUserIdType ?? '')
   });
   const descriptorBindingSha256 = sha256Hex(canonicalDescriptor);
-  const targetSide = String(side);
+  const targetSide = R423_STRING(side);
   const targetSideSourcePath = 'teams.' + targetSide + '.players_by_num';
-  const targetDomain = responseRoster.filter(unit => String(unit.side) === targetSide);
-  const recipients = targetDomain.map(unit => {
-    const battleKey = String(unit.key ?? '');
+  const targetDomain = [];
+  for (let index = 0; index < responseRoster.length; index += 1) {
+    const unit = responseRoster[index];
+    if (R423_STRING(unit.side) === targetSide) r423ArrayAppend(targetDomain, unit);
+  }
+  const recipients = [];
+  for (let index = 0; index < targetDomain.length; index += 1) {
+    const unit = targetDomain[index];
+    const battleKey = R423_STRING(unit.key ?? '');
     if (!battleKey) {
       throw r423Error('R423 Revive projection cannot bind a same-side response row to its battle key', 'R423_REVIVE_PROJECTION_TARGET_IDENTITY_MISSING');
     }
-    return {
+    r423ArrayAppend(recipients, {
       targetKey: sha256Hex({
         responseIdentitySha256,
         actorIdentitySha256,
@@ -105,38 +219,49 @@ function createReviveRecipientStateProjection({
       targetSide,
       targetSideSourcePath,
       sameSideAsActor: true
-    };
-  }).sort((a, b) => a.targetKey.localeCompare(b.targetKey));
+    });
+  }
+  r423SortRecordsByTargetKey(recipients);
 
-  const allowedStates = {
-    hpSourceState: new Set(['number_zero', 'number_positive']),
-    aliveSourceState: new Set(['boolean_true', 'boolean_false', 'number_zero', 'number_one']),
-    maxHpSourceState: new Set(['number_positive']),
-    shieldSourceState: new Set(['number_zero', 'number_positive'])
-  };
+  const allowedStates = [
+    { field: 'hpSourceState', allowed: ['number_zero', 'number_positive'] },
+    { field: 'aliveSourceState', allowed: ['boolean_true', 'boolean_false', 'number_zero', 'number_one'] },
+    { field: 'maxHpSourceState', allowed: ['number_positive'] },
+    { field: 'shieldSourceState', allowed: ['number_zero', 'number_positive'] }
+  ];
   const unresolvedFields = [];
-  for (const recipient of recipients) {
-    for (const [field, allowed] of Object.entries(allowedStates)) {
-      if (!allowed.has(recipient[field])) {
-        unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
+  for (let recipientIndex = 0; recipientIndex < recipients.length; recipientIndex += 1) {
+    const recipient = recipients[recipientIndex];
+    for (let stateIndex = 0; stateIndex < allowedStates.length; stateIndex += 1) {
+      const field = allowedStates[stateIndex].field;
+      if (!r423ArrayContains(allowedStates[stateIndex].allowed, recipient[field])) {
+        r423ArrayAppend(unresolvedFields,
+          recipient.targetKey + ':' + field + '=' + recipient[field]);
       }
     }
     // Prior Revive protection is relevant only for a currently defeated
     // same-side candidate. Living allies are not Revive recipients and do not
     // block an otherwise complete target set when their optional prior fields
     // are absent.
-    const defeated = ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
+    const defeated = (recipient.aliveSourceState === 'boolean_false'
+        || recipient.aliveSourceState === 'number_zero')
       && recipient.hpSourceState === 'number_zero';
     if (defeated) {
-      for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
-        if (!['number_zero', 'number_positive'].includes(recipient[field])) {
-          unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
+      const priorFields = ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState'];
+      const priorAllowedStates = ['number_zero', 'number_positive'];
+      for (let fieldIndex = 0; fieldIndex < priorFields.length; fieldIndex += 1) {
+        const field = priorFields[fieldIndex];
+        if (!r423ArrayContains(priorAllowedStates, recipient[field])) {
+          r423ArrayAppend(unresolvedFields,
+            recipient.targetKey + ':' + field + '=' + recipient[field]);
         }
       }
     }
   }
-  if (!identityComplete) unresolvedFields.push('currentViewerIdentity:unresolved');
-  unresolvedFields.sort();
+  if (!identityComplete) {
+    r423ArrayAppend(unresolvedFields, 'currentViewerIdentity:unresolved');
+  }
+  const sortedUnresolvedFields = r423UniqueSortedStrings(unresolvedFields);
 
   return {
     schema: REVIVE_RECIPIENT_PROJECTION_SCHEMA,
@@ -150,7 +275,7 @@ function createReviveRecipientStateProjection({
     targetSide,
     targetSideSourcePath,
     targetCount: recipients.length,
-    unresolvedFields,
+    unresolvedFields: sortedUnresolvedFields,
     recipients,
     evidence: 'same-response R244 source member types for the complete actor-side roster, including explicit Revive shield amount and recipient-owner-turn clock on every defeated candidate; identity and recipient keys are context-bound digests; no raw IDs or combat values; not server action permission'
   };
@@ -172,7 +297,7 @@ function createCurrentViewerR244TargetProviderR423({
   }
 
   return function currentViewerR244TargetProviderR423({ roster, actor, skill, context = {} } = {}) {
-    if (!Array.isArray(roster) || !actor || typeof actor !== 'object' || !skill || typeof skill !== 'object') {
+    if (!R423_ARRAY_IS_ARRAY(roster) || !actor || typeof actor !== 'object' || !skill || typeof skill !== 'object') {
       throw new TypeError('R423 target provider requires roster, actor and native skill');
     }
     const callbackBinding = context.runtimeProviderCallbackBinding;
@@ -187,8 +312,8 @@ function createCurrentViewerR244TargetProviderR423({
       const viewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalizedSnapshot);
       const inventoryObservation = gameClientState.readNormalizedR244SkillInventoryObservation(normalizedSnapshot);
       if (!viewerBinding || viewerBinding.currentViewerTurnVerified !== true
-          || !inventoryObservation || !Object.isFrozen(inventoryObservation)
-          || !Object.isFrozen(inventoryObservation.skills)
+          || !inventoryObservation || !R423_OBJECT_IS_FROZEN(inventoryObservation)
+          || !R423_OBJECT_IS_FROZEN(inventoryObservation.skills)
           || inventoryObservation.source !== 'r244_normalized_me_skills'
           || inventoryObservation.sourcePath !== 'me.skills'
           || inventoryObservation.matchId !== normalizedSnapshot.match?.matchId
@@ -213,21 +338,21 @@ function createCurrentViewerR244TargetProviderR423({
       });
       inventorySkillRows = normalized.me.skills;
     }
-    const actorId = String(actor.id);
+    const actorId = R423_STRING(actor.id);
     const nativeIdToBattleKey = context.gameClientNativeIdToBattleKey;
     if (!nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object'
-        || Array.isArray(nativeIdToBattleKey)) {
+        || R423_ARRAY_IS_ARRAY(nativeIdToBattleKey)) {
       throw r423Error('R423 requires the Engine-created native ID to source battle-key bridge', 'R423_NATIVE_ID_BRIDGE_MISSING');
     }
-    const mappedActorBattleKey = Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, actorId)
-      ? String(nativeIdToBattleKey[actorId] ?? '') : '';
+    const mappedActorBattleKey = r423HasOwn(nativeIdToBattleKey, actorId)
+      ? R423_STRING(nativeIdToBattleKey[actorId] ?? '') : '';
     if (normalized.decision.canSubmitServerRequest !== true
         || normalized.me.alive !== true
-        || String(context.gameClientActorId ?? '') !== actorId
+        || R423_STRING(context.gameClientActorId ?? '') !== actorId
         || !mappedActorBattleKey
-        || mappedActorBattleKey !== String(normalized.turn.key)
-        || String(context.gameClientActorBattleKey ?? '') !== mappedActorBattleKey
-        || String(actor.side) !== String(side)) {
+        || mappedActorBattleKey !== R423_STRING(normalized.turn.key)
+        || R423_STRING(context.gameClientActorBattleKey ?? '') !== mappedActorBattleKey
+        || R423_STRING(actor.side) !== R423_STRING(side)) {
       throw r423Error('R423 target enumeration is bound to the exact living current account actor and mapped source battle key', 'R423_TARGET_DECISION_BINDING_MISMATCH');
     }
 
@@ -238,59 +363,79 @@ function createCurrentViewerR244TargetProviderR423({
       throw r423Error(`R423 cannot resolve the same-response descriptor for ${skill.name}`, 'R423_TARGET_DESCRIPTOR_MISSING');
     }
     const descriptor = resolvedDescriptor.descriptor;
-    const liveSkills = inventorySkillRows.filter(row => row.name === skill.name);
-    if (liveSkills.length !== 1 || String(liveSkills[0].id) !== String(descriptor.id)
-        || String(liveSkills[0].targetType ?? '') !== String(descriptor.targetType ?? '')) {
+    const liveSkills = [];
+    for (let index = 0; index < inventorySkillRows.length; index += 1) {
+      const row = inventorySkillRows[index];
+      if (row.name === skill.name) r423ArrayAppend(liveSkills, row);
+    }
+    if (liveSkills.length !== 1 || R423_STRING(liveSkills[0].id) !== R423_STRING(descriptor.id)
+        || R423_STRING(liveSkills[0].targetType ?? '') !== R423_STRING(descriptor.targetType ?? '')) {
       throw r423Error(`R423 descriptor identity is not unique/current for ${skill.name}`, 'R423_TARGET_DESCRIPTOR_IDENTITY_MISMATCH');
     }
 
-    const responseRoster = [...normalized.teams.ally, ...normalized.teams.enemy];
-    const liveByKey = new Map();
-    for (const unit of responseRoster) {
-      if (liveByKey.has(String(unit.key))) {
+    // Current combat rosters are bounded. Indexed arrays avoid page-owned
+    // iterators and mutable Map/Set methods after the descriptor callback.
+    const responseRoster = [];
+    const allyRows = normalized.teams.ally;
+    const enemyRows = normalized.teams.enemy;
+    for (let index = 0; index < allyRows.length; index += 1) {
+      r423ArrayAppend(responseRoster, allyRows[index]);
+    }
+    for (let index = 0; index < enemyRows.length; index += 1) {
+      r423ArrayAppend(responseRoster, enemyRows[index]);
+    }
+    const liveByKey = [];
+    for (let index = 0; index < responseRoster.length; index += 1) {
+      const unit = responseRoster[index];
+      const key = R423_STRING(unit.key);
+      if (r423HasKey(liveByKey, key)) {
         throw r423Error('R423 source roster contains duplicate keys', 'R423_TARGET_CLIENT_ROSTER_DUPLICATE');
       }
-      liveByKey.set(String(unit.key), unit);
+      r423ArrayAppend(liveByKey, { key, value: unit });
     }
-    const nativeIds = Object.keys(nativeIdToBattleKey);
+    const nativeIds = R423_OBJECT_KEYS(nativeIdToBattleKey);
     if (nativeIds.length !== roster.length) {
       throw r423Error('R423 native ID bridge must cover the complete Engine roster exactly once', 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE');
     }
     // The adapter roster binds Engine-local IDs to response battle keys and
     // verifies value consistency only. Source member types must come from the
     // normalized same-response R244 rows above, never from adapter metadata.
-    const nativeIdByBattleKey = new Map();
-    const liveByNativeId = new Map();
-    const mappedBattleKeys = new Set();
-    for (const unit of roster) {
-      const id = String(unit?.id ?? '');
-      const mappedKey = id && Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, id)
-        ? String(nativeIdToBattleKey[id] ?? '') : '';
-      const live = mappedKey ? liveByKey.get(mappedKey) : null;
+    const nativeIdByBattleKey = [];
+    const liveByNativeId = [];
+    const mappedBattleKeys = [];
+    for (let index = 0; index < roster.length; index += 1) {
+      const unit = roster[index];
+      const id = R423_STRING(unit?.id ?? '');
+      const mappedKey = id && r423HasOwn(nativeIdToBattleKey, id)
+        ? R423_STRING(nativeIdToBattleKey[id] ?? '') : '';
+      const live = mappedKey ? r423Lookup(liveByKey, mappedKey) : null;
       const hpSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, live, 'hp');
-      const nativeHasHp = Object.prototype.hasOwnProperty.call(unit || {}, 'hp');
-      // Numeric display projections remain comparable, but only the R244
-      // response-derived source map below can establish a JSON-number type.
+      const nativeHasHp = r423HasOwn(unit || {}, 'hp');
       const hpMatchesSource = hpSourceState === 'absent'
         ? !nativeHasHp && live?.hp === null
         : hpSourceState === 'undefined'
           ? nativeHasHp && unit.hp === undefined && live?.hp === null
           : hpSourceState === 'null'
             ? nativeHasHp && unit.hp === null && live?.hp === null
-            : nativeHasHp && typeof unit.hp === 'number' && Number.isFinite(unit.hp)
+            : nativeHasHp && typeof unit.hp === 'number' && R423_NUMBER_IS_FINITE(unit.hp)
               && unit.hp === live?.hp;
-      if (!id || !mappedKey || nativeIdByBattleKey.has(mappedKey)
-          || !live || String(unit.side) !== String(live.side)
+      if (!id || !mappedKey || r423HasKey(nativeIdByBattleKey, mappedKey)
+          || !live || R423_STRING(unit.side) !== R423_STRING(live.side)
           || unit.alive !== live.alive || !hpMatchesSource) {
         throw r423Error('R423 native/source roster identity mapping is inconsistent', 'R423_TARGET_NATIVE_ROSTER_MISMATCH');
       }
-      nativeIdByBattleKey.set(mappedKey, id);
-      liveByNativeId.set(id, live);
-      mappedBattleKeys.add(mappedKey);
+      r423ArrayAppend(nativeIdByBattleKey, { key: mappedKey, value: id });
+      r423ArrayAppend(liveByNativeId, { key: id, value: live });
+      r423ArrayAppend(mappedBattleKeys, mappedKey);
     }
-    if (liveByNativeId.size !== liveByKey.size || mappedBattleKeys.size !== liveByKey.size
-        || [...liveByKey.keys()].some(key => !mappedBattleKeys.has(key))) {
+    if (liveByNativeId.length !== liveByKey.length
+        || mappedBattleKeys.length !== liveByKey.length) {
       throw r423Error('R423 native roster does not account for every R244 combatant exactly once', 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE');
+    }
+    for (let index = 0; index < liveByKey.length; index += 1) {
+      if (!r423ArrayContains(mappedBattleKeys, liveByKey[index].key)) {
+        throw r423Error('R423 native roster does not account for every R244 combatant exactly once', 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE');
+      }
     }
 
     const reviveRecipientStateProjection = skill.kind === 'revive'
@@ -303,13 +448,13 @@ function createCurrentViewerR244TargetProviderR423({
 
     const evidence = `${SCHEMA}: server-returned pvp_battle_state.php me.skills plus the complete same-response combatant roster; `
       + 'canonical Engine skill rules derive target side/life-state eligibility; browser selector layout and button-enabled flags are diagnostics only';
-    const unresolved = (...inputs) => ({
-      decisionBinding: structuredClone(callbackBinding),
+    const makeUnresolved = inputs => ({
+      decisionBinding: r423Clone(callbackBinding),
       status: 'unresolved',
       reasonCode: 'target_set_input_unknown',
-      unresolvedInputs: [...new Set(inputs)].sort(),
-      evidence: inputs.some(input => input === 'sameSideRoster.reviveShieldAmount'
-          || input === 'sameSideRoster.reviveShieldTurns')
+      unresolvedInputs: r423UniqueSortedStrings(inputs),
+      evidence: r423ArrayContains(inputs, 'sameSideRoster.reviveShieldAmount')
+          || r423ArrayContains(inputs, 'sameSideRoster.reviveShieldTurns')
         ? `${evidence}; prior Revive shield amount and recipient-owner-turn clock must be explicit, correctly typed same-response own-data observations on every defeated candidate; missing values remain unobserved, not zero`
         : evidence,
       // A projection that proves only HP/life/shield source types is not a
@@ -319,6 +464,7 @@ function createCurrentViewerR244TargetProviderR423({
           && reviveRecipientStateProjection.completeness === 'incomplete'
         ? { reviveRecipientStateProjection } : {})
     });
+    const unresolved = (...inputs) => makeUnresolved(inputs);
 
     // The current actor's me.skills inventory is server-returned. Canonical
     // skill rules define target semantics; the complete live roster—not
@@ -335,18 +481,19 @@ function createCurrentViewerR244TargetProviderR423({
     const actualTargetType = liveSkills[0].targetType;
     const selfHeal = skill.kind === 'heal' && actualTargetType === 'self';
     if (actualTargetType !== expectedTargetType && !selfHeal) {
-      return unresolved('nativeSkillKindToRuntimeTargetMapping', 'me.skills.target=' + String(actualTargetType));
+      return unresolved('nativeSkillKindToRuntimeTargetMapping', 'me.skills.target=' + R423_STRING(actualTargetType));
     }
 
     const targetSide = skill.kind === 'atk'
-      ? (String(side) === 'ally' ? 'enemy' : 'ally') : String(side);
+      ? (R423_STRING(side) === 'ally' ? 'enemy' : 'ally') : R423_STRING(side);
     if (isSanctifiedBreach) {
       const sideCounts = { ally: 0, enemy: 0 };
-      for (const unit of responseRoster) {
-        if (!Object.prototype.hasOwnProperty.call(sideCounts, String(unit.side))) {
+      for (let index = 0; index < responseRoster.length; index += 1) {
+        const unitSide = R423_STRING(responseRoster[index].side);
+        if (!r423HasOwn(sideCounts, unitSide)) {
           return unresolved('R443ExactFiveVFiveRosterSide');
         }
-        sideCounts[String(unit.side)] += 1;
+        sideCounts[unitSide] += 1;
       }
       // R443 binds the party target set to the exact native 5v5 roster shape.
       // The server-returned party target descriptor is necessary but not
@@ -360,22 +507,32 @@ function createCurrentViewerR244TargetProviderR423({
     // every combatant in the actual target partition. A normalized number from
     // a string/boolean wire value is display evidence, not target eligibility.
     // A self-heal only depends on the acting unit, not unrelated allies.
-    const targetDomain = selfHeal
-      ? [liveByKey.get(String(normalized.turn.key))].filter(Boolean)
-      : responseRoster.filter(unit => String(unit.side) === targetSide);
-    const incompleteTargetDomain = targetDomain.some(unit => {
+    const targetDomain = [];
+    if (selfHeal) {
+      const selfTarget = r423Lookup(liveByKey, R423_STRING(normalized.turn.key));
+      if (selfTarget) r423ArrayAppend(targetDomain, selfTarget);
+    } else {
+      for (let index = 0; index < responseRoster.length; index += 1) {
+        const unit = responseRoster[index];
+        if (R423_STRING(unit.side) === targetSide) r423ArrayAppend(targetDomain, unit);
+      }
+    }
+    let incompleteTargetDomain = false;
+    for (let index = 0; index < targetDomain.length; index += 1) {
+      const unit = targetDomain[index];
       const hpSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp');
       const hpHasNumericJsonType = hpSourceState === 'number_zero' || hpSourceState === 'number_positive';
       const aliveSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'alive');
-      const aliveHasSupportedJsonType = [
-        'boolean_true', 'boolean_false', 'number_zero', 'number_one'
-      ].includes(aliveSourceState);
-      return !hpHasNumericJsonType
-        || !aliveHasSupportedJsonType
-        || typeof unit.alive !== 'boolean'
-        || typeof unit.hp !== 'number' || !Number.isFinite(unit.hp) || unit.hp < 0
-        || unit.alive !== (unit.hp > 0);
-    });
+      const aliveHasSupportedJsonType = r423ArrayContains(
+        ['boolean_true', 'boolean_false', 'number_zero', 'number_one'], aliveSourceState);
+      if (!hpHasNumericJsonType || !aliveHasSupportedJsonType
+          || typeof unit.alive !== 'boolean'
+          || typeof unit.hp !== 'number' || !R423_NUMBER_IS_FINITE(unit.hp) || unit.hp < 0
+          || unit.alive !== (unit.hp > 0)) {
+        incompleteTargetDomain = true;
+        break;
+      }
+    }
     if (incompleteTargetDomain) return unresolved('targetSideLifeState');
 
     // Candidate eligibility depends on prior amount/clock only for a
@@ -384,87 +541,121 @@ function createCurrentViewerR244TargetProviderR423({
     // R489 state-coverage receipt without blocking an exhaustive empty set.
     // Aggregate shield === 0 cannot stand in for either prior Revive value.
     if (skill.kind === 'revive') {
-      const unresolvedReviveState = targetDomain
-        .filter(unit => unit.alive === false && unit.hp === 0)
-        .flatMap(unit => {
-          const amountState = responseSourceFieldStateOf(
-            readNormalizedSourceFieldState, unit, 'reviveShieldAmount');
-          const turnsState = responseSourceFieldStateOf(
-            readNormalizedSourceFieldState, unit, 'reviveShieldTurns');
-          return [
-            ...(['number_zero', 'number_positive'].includes(amountState)
-              ? [] : ['sameSideRoster.reviveShieldAmount']),
-            ...(['number_zero', 'number_positive'].includes(turnsState)
-              ? [] : ['sameSideRoster.reviveShieldTurns'])
-          ];
-        });
-      if (unresolvedReviveState.length) {
-        return unresolved(...unresolvedReviveState);
+      const unresolvedReviveState = [];
+      for (let index = 0; index < targetDomain.length; index += 1) {
+        const unit = targetDomain[index];
+        if (unit.alive !== false || unit.hp !== 0) continue;
+        const amountState = responseSourceFieldStateOf(
+          readNormalizedSourceFieldState, unit, 'reviveShieldAmount');
+        const turnsState = responseSourceFieldStateOf(
+          readNormalizedSourceFieldState, unit, 'reviveShieldTurns');
+        if (!r423ArrayContains(['number_zero', 'number_positive'], amountState)) {
+          r423ArrayAppend(unresolvedReviveState, 'sameSideRoster.reviveShieldAmount');
+        }
+        if (!r423ArrayContains(['number_zero', 'number_positive'], turnsState)) {
+          r423ArrayAppend(unresolvedReviveState, 'sameSideRoster.reviveShieldTurns');
+        }
       }
+      if (unresolvedReviveState.length) return makeUnresolved(unresolvedReviveState);
     }
 
-    const targetIds = targetDomain
-      .filter(target => skill.kind === 'atk' || skill.kind === 'heal' || isSanctifiedBreach
-        ? target.alive === true && Number(target.hp) > 0
-        : skill.kind === 'revive' && target.alive === false && Number(target.hp) === 0)
-      .map(target => nativeIdByBattleKey.get(String(target.key)));
-    if (targetIds.some(id => !id)) return unresolved('responseTargetMissingNativeIdentity');
+    const targetIds = [];
+    for (let index = 0; index < targetDomain.length; index += 1) {
+      const target = targetDomain[index];
+      const isEligible = skill.kind === 'atk' || skill.kind === 'heal' || isSanctifiedBreach
+        ? target.alive === true && R423_NUMBER(target.hp) > 0
+        : skill.kind === 'revive' && target.alive === false && R423_NUMBER(target.hp) === 0;
+      if (isEligible) {
+        r423ArrayAppend(targetIds,
+          r423Lookup(nativeIdByBattleKey, R423_STRING(target.key)));
+      }
+    }
+    for (let index = 0; index < targetIds.length; index += 1) {
+      if (!targetIds[index]) return unresolved('responseTargetMissingNativeIdentity');
+    }
 
     if (isSanctifiedBreach) {
       // The maintained R443 envelope requires the complete five-recipient
       // same-side living party set, including the current caster. A partial
       // living set is not a legal support target partition.
       if (targetIds.length !== 5) return unresolved('completeLivingPartyRecipientSet');
-      const actorNativeId = nativeIdByBattleKey.get(String(normalized.turn.key));
-      if (!actorNativeId || !targetIds.includes(actorNativeId)) {
+      const actorNativeId = nativeIdByBattleKey.get(R423_STRING(normalized.turn.key));
+      if (!actorNativeId || !r423ArrayContains(targetIds, actorNativeId)) {
         return unresolved('livingPartyCasterMembership');
       }
     }
 
-    for (const id of targetIds) {
-      const target = liveByNativeId.get(id);
-      if (!target || String(target.side) !== targetSide) {
+    for (let index = 0; index < targetIds.length; index += 1) {
+      const id = targetIds[index];
+      const target = r423Lookup(liveByNativeId, id);
+      if (!target || R423_STRING(target.side) !== targetSide) {
         return unresolved('ruleDerivedTargetOutsideRosterPartitionOrVacantSlot');
       }
-      if (skill.kind === 'atk' && !(target.alive === true && Number(target.hp) > 0)) {
+      if (skill.kind === 'atk' && !(target.alive === true && R423_NUMBER(target.hp) > 0)) {
         return unresolved('ruleDerivedEnemyTargetLifeStateMismatch');
       }
       if ((skill.kind === 'heal' || isSanctifiedBreach)
-          && !(target.alive === true && Number(target.hp) > 0)) {
+          && !(target.alive === true && R423_NUMBER(target.hp) > 0)) {
         return unresolved(isSanctifiedBreach
           ? 'ruleDerivedLivingPartyRecipientLifeStateMismatch'
           : 'ruleDerivedLivingAllyTargetLifeStateMismatch');
       }
-      if (skill.kind === 'revive' && !(target.alive === false && Number(target.hp) === 0)) {
+      if (skill.kind === 'revive' && !(target.alive === false && R423_NUMBER(target.hp) === 0)) {
         return unresolved('ruleDerivedDefeatedAllyTargetLifeStateMismatch');
       }
     }
-    if (new Set(targetIds).size !== targetIds.length) return unresolved('duplicateRuntimeRosterTargetIds');
+    const uniqueTargetIds = [];
+    for (let index = 0; index < targetIds.length; index += 1) {
+      if (r423ArrayContains(uniqueTargetIds, targetIds[index])) {
+        return unresolved('duplicateRuntimeRosterTargetIds');
+      }
+      r423ArrayAppend(uniqueTargetIds, targetIds[index]);
+    }
 
-    const eligible = new Set(targetIds);
+    const eligible = targetIds;
     const targetEvidence = isSanctifiedBreach
       ? evidence + '; R443/R187: same-response me.skills target=party plus the exact 5v5 roster binds the complete five living same-side recipients including the caster; Party AP refresh/stacking remains a separate action-envelope precondition'
       : evidence;
-    const exclusions = responseRoster.map(unit => {
-      const id = nativeIdByBattleKey.get(String(unit.key));
-      if (!id) return { unitId: 'unmapped_response_unit', reason: 'native_identity_missing', evidence: targetEvidence };
-      if (eligible.has(id)) return null;
-      const reason = String(unit.side) !== targetSide ? 'wrong_side'
+    const exclusions = [];
+    for (let index = 0; index < responseRoster.length; index += 1) {
+      const unit = responseRoster[index];
+      const id = r423Lookup(nativeIdByBattleKey, R423_STRING(unit.key));
+      if (!id) {
+        r423ArrayAppend(exclusions, {
+          unitId: 'unmapped_response_unit',
+          reason: 'native_identity_missing',
+          evidence: targetEvidence
+        });
+        continue;
+      }
+      if (r423ArrayContains(eligible, id)) continue;
+      const reason = R423_STRING(unit.side) !== targetSide ? 'wrong_side'
         : selfHeal ? 'not_self_target'
           : skill.kind === 'atk' || skill.kind === 'heal' || isSanctifiedBreach ? 'not_living'
             : skill.kind === 'revive' ? 'not_defeated' : 'not_eligible_under_native_target_rule';
-      return { unitId: id, reason, evidence: targetEvidence };
-    }).filter(Boolean);
+      r423ArrayAppend(exclusions, { unitId: id, reason, evidence: targetEvidence });
+    }
+    const targets = [];
+    if (isSanctifiedBreach) {
+      r423ArrayAppend(targets, { targetCount: targetIds.length });
+    } else {
+      for (let index = 0; index < targetIds.length; index += 1) {
+        r423ArrayAppend(targets, { targetId: targetIds[index] });
+      }
+    }
+    const evaluatedUnitIds = [];
+    for (let index = 0; index < responseRoster.length; index += 1) {
+      r423ArrayAppend(evaluatedUnitIds,
+        r423Lookup(nativeIdByBattleKey, R423_STRING(responseRoster[index].key)));
+    }
     return {
       complete: true,
       evidence: targetEvidence,
-      decisionBinding: structuredClone(callbackBinding),
-      targets: isSanctifiedBreach
-        ? [{ targetCount: targetIds.length }]
-        : targetIds.map(targetId => ({ targetId })),
+      decisionBinding: r423Clone(callbackBinding),
+      targets,
       coverage: {
-        evaluatedUnitIds: responseRoster.map(unit => nativeIdByBattleKey.get(String(unit.key))),
-        eligibleUnitIds: targetIds.slice(),
+        evaluatedUnitIds,
+        eligibleUnitIds: r423ArrayCopy(targetIds),
         excludedUnits: exclusions
       },
       ...(reviveRecipientStateProjection ? { reviveRecipientStateProjection } : {})
