@@ -1188,11 +1188,10 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(recipient.armorPenBuff, 0.13);
 }
 
-// Taunt and Bleed have their own verified tuple writers, but their
-// successful writes precede the Party AP plan's final source recheck. A
-// descriptor Proxy can make that later recheck reject after both clocks were
-// advanced. The owner-end boundary must restore the earlier tuples as one
-// failed prelude instead of consuming effects on a turn that did not commit.
+// The owner-turn DoT / Taunt / Bleed / Party AP prelude is one transaction.
+// A descriptor Proxy can make the final Party AP source recheck reject after
+// every effect clock and the DoT phase marker have staged their writes. The
+// failed prelude must restore each exact original descriptor.
 {
   const applier = makeUnit('applier');
   const recipient = makeUnit('recipient');
@@ -1202,6 +1201,11 @@ function applyPartyGrant(units, options = {}) {
   recipient.tauntSource = 'Taunt';
   recipient.bleedStacks = 2;
   recipient.bleedTurns = 1;
+  recipient.poisonTurns = 2;
+  recipient.poisoned = true;
+  recipient.burnTurns = 2;
+  recipient.burnDamagePenaltyActive = true;
+  recipient.burnActionPending = true;
   recipient.dotOwnerStartTicksApplied = true;
 
   const beforeTaunt = {
@@ -1213,12 +1217,25 @@ function applyPartyGrant(units, options = {}) {
     stacks: Object.getOwnPropertyDescriptor(recipient, 'bleedStacks'),
     turns: Object.getOwnPropertyDescriptor(recipient, 'bleedTurns')
   };
+  const beforePoison = {
+    turns: Object.getOwnPropertyDescriptor(recipient, 'poisonTurns'),
+    legacy: Object.getOwnPropertyDescriptor(recipient, 'poisoned')
+  };
+  const beforeBurn = {
+    turns: Object.getOwnPropertyDescriptor(recipient, 'burnTurns'),
+    penalty: Object.getOwnPropertyDescriptor(recipient, 'burnDamagePenaltyActive'),
+    pending: Object.getOwnPropertyDescriptor(recipient, 'burnActionPending')
+  };
+  const beforeDotPhase = Object.getOwnPropertyDescriptor(recipient, 'dotOwnerStartTicksApplied');
   let injected = false;
   const proxy = new Proxy(recipient, {
     getOwnPropertyDescriptor(target, field) {
       const actual = Reflect.getOwnPropertyDescriptor(target, field);
       if (field === 'partyArmorPenTurns' && !injected
-          && target.tauntTurnsRemaining === 0 && target.bleedTurns === 0) {
+          && target.tauntTurnsRemaining === 0 && target.bleedTurns === 0
+          && target.poisonTurns === 1 && target.burnTurns === 1
+          && target.burnActionPending === false
+          && target.dotOwnerStartTicksApplied === false) {
         injected = true;
         // Configurable own-data fields may be reported with a changed value.
         // The Party AP plan must reject this changed source snapshot.
@@ -1235,7 +1252,7 @@ function applyPartyGrant(units, options = {}) {
       && error.reason === 'destination_changed_after_preflight',
   'a later Party AP source mismatch must reject the combined owner-end prelude');
   assert.equal(injected, true,
-    'the hostile Party AP descriptor must be reached after Taunt and Bleed staged writes');
+    'the hostile Party AP descriptor must be reached after all DoT, Taunt and Bleed writes staged');
   assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'tauntTurnsRemaining'),
     beforeTaunt.turns, 'failed owner-end prelude restores the Taunt clock');
   assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'tauntSkipNextOwnerEnd'),
@@ -1246,8 +1263,18 @@ function applyPartyGrant(units, options = {}) {
     beforeBleed.stacks, 'failed owner-end prelude restores Bleed stacks');
   assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'bleedTurns'),
     beforeBleed.turns, 'failed owner-end prelude restores the Bleed clock');
-  assert.equal(recipient.dotOwnerStartTicksApplied, true,
-    'the failed owner-end prelude must not consume the DoT owner-start phase marker');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'poisonTurns'),
+    beforePoison.turns, 'failed owner-end prelude restores the Poison clock');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'poisoned'),
+    beforePoison.legacy, 'failed owner-end prelude restores the legacy Poison flag');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'burnTurns'),
+    beforeBurn.turns, 'failed owner-end prelude restores the Burn clock');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'burnDamagePenaltyActive'),
+    beforeBurn.penalty, 'failed owner-end prelude restores the Burn penalty latch');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'burnActionPending'),
+    beforeBurn.pending, 'failed owner-end prelude restores the Burn action latch');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'dotOwnerStartTicksApplied'),
+    beforeDotPhase, 'failed owner-end prelude restores the DoT owner-start phase marker');
   assert.equal(recipient.partyArmorPenTurns, 1,
     'the descriptor-only mismatch does not mutate the source Party AP ledger');
   assert.equal(recipient.partyArmorPenBuff, 0.10);
