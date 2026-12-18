@@ -718,11 +718,17 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
         throw error;
       }
     }
-    if (token?.gainOnlyIfActorAlive === true && typeof after.alive !== 'boolean') {
-      // Only an action whose token gain depends on life needs this typed
-      // settlement preflight. Preserve unknown as distinct from death without
-      // reclassifying unrelated resolver HP/alive validation failures.
-      throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
+    if (token?.gainOnlyIfActorAlive === true) {
+      // Inspect the resolver's life result without invoking an own accessor.
+      // Missing, inherited, accessor-backed and non-enumerable values remain
+      // distinct from an explicit boolean false (confirmed death).
+      const aliveDescriptor = readTokenLedgerDescriptor(after, 'alive');
+      if (aliveDescriptor.enumerable !== true) {
+        throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'non_enumerable');
+      }
+      if (typeof aliveDescriptor.value !== 'boolean') {
+        throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
+      }
     }
     if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.maxHP) || after.maxHP <= 0
         || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.hp) || after.hp < 0 || after.hp > after.maxHP
