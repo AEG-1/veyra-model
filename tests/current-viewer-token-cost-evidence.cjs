@@ -225,13 +225,42 @@ function assess(skillName, descriptorCost, options = {}) {
     runtimeDecisionBinding: decisionBinding,
     runtimeProviderCallbackBinding: callbackBinding
   };
-  return R385.assessSkillAvailabilityR385({
+  // Prepare the exact same-response request before poisoning page
+  // intrinsics. The optional probe invokes the real R385 provider while only
+  // the Array iterator is hostile, matching the lazy page-realm boundary.
+  if (typeof options.mode === 'string') context.mode = options.mode;
+  const request = {
     roster: bridge.roster,
     actor,
     skill: getSkill(skillName),
     ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor } : {}),
     context
-  });
+  };
+  if (options.poisonArrayIterator !== true) {
+    return R385.assessSkillAvailabilityR385(request);
+  }
+
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const originalIteratorDescriptor = nativeGetOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  let iteratorCalls = 0;
+  let result;
+  let failure = null;
+  try {
+    nativeDefineProperty(Array.prototype, Symbol.iterator, {
+      ...originalIteratorDescriptor,
+      value() {
+        iteratorCalls += 1;
+        throw new Error('R385 must not dispatch the page Array iterator during availability assessment');
+      }
+    });
+    result = R385.assessSkillAvailabilityR385(request);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+  }
+  return { result, failure, iteratorCalls };
 }
 
 function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor cost') {
@@ -244,6 +273,26 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   assert.equal(result.status, 'unknown',
     label + ' must make only this skill unavailable for scoring');
 }
+
+// R385 is imported lazily by the player decision kernel and its assessment
+// path must remain usable after page code poisons Array iteration. Judgment
+// Bash exercises the bound descriptor aliases and the roster-based R188/R190
+// scope evaluation, not merely the adapter's module initializer.
+{
+  const probe = assess('Judgment Bash', 5, {
+    poisonArrayIterator: true,
+    mode: 'solo'
+  });
+  assert.equal(probe.failure, null,
+    'the maintained R385 provider must complete a same-response assessment after iterator poisoning');
+  assert.equal(probe.iteratorCalls, 0,
+    'R385 field and roster traversal must not consume the page Array iterator');
+  assert.equal(probe.result.gates.modeRestrictions.status, 'satisfied',
+    'the bounded solo Judgment Bash roster scope must still be evaluated');
+  assert.equal(probe.result.gates.skillSpecificRestrictions.status, 'satisfied',
+    'the source-bound five-token descriptor must remain intact');
+}
+
 
 // A same-response R420 skill descriptor is richer than the static skill/rider
 // books. Until free-token proc/refund rules are modeled, any such live field
