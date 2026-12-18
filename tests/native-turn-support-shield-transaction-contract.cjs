@@ -180,32 +180,6 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   const originalShield = actor.shield;
   const originalHp = actor.hp;
   const originalDotMarker = actor.dotOwnerStartTicksApplied;
-  Object.defineProperty(actor, 'radiantGuardShieldLayer', {
-    configurable: true,
-    enumerable: true,
-    get() { return originalLayer; }
-  });
-
-  assert.throws(() => prepare(actor), error => {
-    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
-    assert.equal(error.field, 'radiantGuardShieldLayer');
-    assert.equal(error.reason, 'accessor');
-    return true;
-  });
-  assert.equal(actor.shield, originalShield,
-    'accessor-backed source layer must not cause partial aggregate expiry');
-  assert.equal(actor.radiantGuardShieldLayer, originalLayer);
-  assert.equal(actor.hp, originalHp);
-  assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker);
-}
-
-{
-  const actor = makeActor('r526-rg-top-level-accessor-first-read');
-  effects.applyRadiantGuardShield(actor, { connectedHit: true });
-  const originalLayer = actor.radiantGuardShieldLayer;
-  const originalShield = actor.shield;
-  const originalHp = actor.hp;
-  const originalDotMarker = actor.dotOwnerStartTicksApplied;
   let getterCalls = 0;
   Object.defineProperty(actor, 'radiantGuardShieldLayer', {
     configurable: true,
@@ -223,9 +197,10 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     assert.equal(error.reason, 'accessor');
     return true;
   });
-  assert.equal(getterCalls, 0, 'owner-turn preflight must reject top-level layer accessors before legacy validators');
+  assert.equal(actor.shield, originalShield,
+    'accessor-backed source layer must not cause partial aggregate expiry');
+  assert.equal(getterCalls, 0, 'owner-turn preparation must reject accessors before legacy validators execute');
   assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer'), accessorDescriptor);
-  assert.equal(actor.shield, originalShield);
   assert.equal(actor.hp, originalHp);
   assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker);
 }
