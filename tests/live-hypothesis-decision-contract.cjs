@@ -1691,7 +1691,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   // The R244 top-level sidecar is the source-knownness authority. Never infer
   // absence from a missing sidecar, and never let accessor/inherited/null or
   // otherwise unknown states authorize a caller-supplied Frostfire patch.
-  for (const state of ['accessor', 'inherited', 'null', 'uninspectable', 'array_empty', 'nonempty_array']) {
+  for (const state of ['accessor', 'inherited', null, false, 0, {}, 'null', 'malformed', 'uninspectable', 'array_empty', 'nonempty_array']) {
     const sidecarRoster = structuredClone(frostfireBaseline);
     sidecarRoster.find(unit => unit.id === 'recipient').frostfireEffectsFieldState = state;
     assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
@@ -1738,6 +1738,20 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       baselineState: inheritedRoster, sourceCursor, hypothesisGroups: frostfireGroups
     }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
     'inherited R244 Frostfire sidecar must not authorize a patch');
+  }
+
+  {
+    const nonEnumerableRoster = structuredClone(frostfireBaseline);
+    const recipient = nonEnumerableRoster.find(unit => unit.id === 'recipient');
+    delete recipient.frostfireEffectsFieldState;
+    Object.defineProperty(recipient, 'frostfireEffectsFieldState', {
+      value: 'absent', enumerable: false, configurable: true
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: nonEnumerableRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'non-enumerable R244 Frostfire sidecar must not authorize a patch');
   }
 
   const invalidValues = [
