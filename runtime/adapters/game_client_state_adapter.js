@@ -8,6 +8,7 @@ const CLIENT_STATE_SET = Set;
 const CLIENT_STATE_SET_ADD = Set.prototype.add;
 const CLIENT_STATE_SET_HAS = Set.prototype.has;
 const CLIENT_STATE_REFLECT_APPLY = Reflect.apply;
+const CLIENT_STATE_DEFINE_PROPERTY = Object.defineProperty;
 function clientStateSetHas(set, value) {
   return CLIENT_STATE_REFLECT_APPLY(CLIENT_STATE_SET_HAS, set, [value]);
 }
@@ -22,7 +23,7 @@ function clientStateObjectFromEntries(entries) {
   const result = {};
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
-    Object.defineProperty(result, entry[0], {
+    CLIENT_STATE_DEFINE_PROPERTY(result, entry[0], {
       value: entry[1], enumerable: true, writable: true, configurable: true
     });
   }
@@ -92,7 +93,7 @@ function freezeNormalizedSnapshot(value) {
     const keys = Object.keys(value);
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       const key = keys[keyIndex];
-      Object.defineProperty(snapshot, key, {
+      CLIENT_STATE_DEFINE_PROPERTY(snapshot, key, {
         value: freezeNormalizedSnapshot(value[key]),
         enumerable: true,
         configurable: false,
@@ -409,7 +410,7 @@ function snapshotOwnClientStateFields(record, fields, path) {
     const read = readOwnClientStateField(record, field, path + '.' + field);
     reads[field] = read;
     if (read.present) {
-      Object.defineProperty(values, field, {
+      CLIENT_STATE_DEFINE_PROPERTY(values, field, {
         value: read.value, enumerable: true, writable: true, configurable: true
       });
     }
@@ -1030,7 +1031,7 @@ function normalizeClientUnitMap(rawMap, side) {
     // re-read the caller-owned response row after R244 normalization.
     const nativeSourceValues = Object.assign(Object.create(null), source);
     if (roleSourceField.present) {
-      Object.defineProperty(nativeSourceValues, 'role', {
+      CLIENT_STATE_DEFINE_PROPERTY(nativeSourceValues, 'role', {
         value: roleSourceField.value, enumerable: true, writable: true, configurable: true
       });
     }
