@@ -310,8 +310,9 @@ const staleResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
 assert.equal(staleResult.observationCoverage.complete, false,
   'a descriptor from another match is not rebound to the current hypothesis cursor');
 assert.equal(staleResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
-assert.equal(staleResult.readinessHypotheses[1].status, 'unique_best_under_interpretation',
-  'a stale positive cooldown cannot block the current candidate');
+assert.equal(staleResult.readinessHypotheses[1].status, 'withheld_incomplete_readiness_evidence',
+  'a stale positive cooldown cannot be treated as non-blocking readiness');
+assert.equal(staleResult.readinessHypotheses[1].unknownCandidateHandles.length, 1);
 
 const profileFields = [
   ['attackCore', 'attack_core_effective', 50, 'number_positive'],
@@ -390,8 +391,9 @@ const mismatchedActorKeyResult = Consumer.scoreStrategicMovesAcrossReadinessHypo
 assert.equal(mismatchedActorKeyResult.observationCoverage.complete, false,
   'a descriptor whose battle key conflicts with the current actor profile is not consumed');
 assert.equal(mismatchedActorKeyResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
-assert.equal(mismatchedActorKeyResult.readinessHypotheses[1].status, 'unique_best_under_interpretation',
-  'a mismatched actor profile cannot turn the positive cooldown into a block');
+assert.equal(mismatchedActorKeyResult.readinessHypotheses[1].status, 'withheld_incomplete_readiness_evidence',
+  'a mismatched actor profile cannot be treated as non-blocking readiness');
+assert.equal(mismatchedActorKeyResult.readinessHypotheses[1].unknownCandidateHandles.length, 1);
 
 let getterCalls = 0;
 const hostile = descriptorAction({
@@ -423,5 +425,7 @@ assert.equal(getterCalls, 0,
 assert.equal(hostileResult.observationCoverage.complete, false,
   'an accessor-backed readiness value remains unknown rather than a candidate block');
 assert.equal(hostileResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
+assert.equal(hostileResult.readinessHypotheses[1].status, 'withheld_incomplete_readiness_evidence');
+assert.equal(hostileResult.readinessHypotheses[1].unknownCandidateHandles.length, 1);
 
 console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, separate unweighted cooldown/charge/available interpretations, unknown-state abstention, no inferred legality or live submission');
