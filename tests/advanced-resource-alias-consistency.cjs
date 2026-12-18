@@ -444,7 +444,7 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   'a late Proxy write failure must surface a typed commit error after rollback');
   assert.equal(rejectedWrite, true, 'the failure must occur after the canonical resource write');
   for (const key of aliases) {
-    assert.deepEqual(Object.getOwnPropertyDescriptor(backing, key), before[key].value,
+    assert.deepEqual(Object.getOwnPropertyDescriptor(backing, key), before[key],
       key + ' descriptor is restored exactly after a later alias write fails');
   }
 }
