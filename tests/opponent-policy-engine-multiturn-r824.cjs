@@ -2865,6 +2865,13 @@ const r389Worlds = worlds.map((world, index) => {
       unit.chaosRecoveryRate = 0.1;
     }
   }
+  const rootActor = scenario.initialState.find(unit => String(unit.id) === actorId);
+  assert.ok(rootActor, 'R389 world must retain the original controlled root actor');
+  // Preserve R381's synthetic survival margin so the root actor can take a
+  // later same-actor turn and the R389 grid can issue continuation receipts.
+  rootActor.hp = 1000000;
+  rootActor.maxHP = 1000000;
+
   const archer = scenario.initialState.find(unit => String(unit.id) === R389_RESPONSE_ACTOR_ID);
   assert.ok(archer, 'R389 world must retain its designated Archer response actor');
   archer.class = 'Archer';
