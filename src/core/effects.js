@@ -231,6 +231,9 @@ function resolveCombatClass(unit) {
 
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
+// Only exact row objects emitted by addRain may be refreshed in place. Queue
+// rows restored from snapshots or supplied by callers are staged as new rows.
+const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS = new EFFECTS_WEAKSET_CONSTRUCTOR();
 // Rain queue/row identities are separate capabilities. Only rows created by
 // this module may be refreshed in place; caller wrappers and Proxy rows fail
 // closed before an attacker-controlled defineProperty trap can run.
@@ -8951,7 +8954,6 @@ const BLACK_SKY_RAIN_ROW_FIELDS = [
 function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
   // Queue publication happens after immediate damage, so the only possible
   // post-damage write is to this exact Engine-owned, non-Proxy combatant.
-  // A Proxy wrapper is not admitted by the private WeakSet capability.
   assertEngineOwnedBlackSkyRainParticipant(owner, 'owner');
 
   const field = 'blackSkyRainQueue';
@@ -8992,15 +8994,11 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
 
   const originalQueue = ownerDescriptor && EFFECTS_ARRAY_IS_ARRAY(ownerDescriptor.value)
     ? ownerDescriptor.value : null;
-  if (originalQueue
-      && !effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, originalQueue)) {
-    blackSkyRainQueueFailure('queue_untrusted',
-      'Black Sky rain queue must be an Engine-issued queue or a preserved Engine preview clone');
-  }
   const stagedQueue = new EFFECTS_ARRAY_CONSTRUCTOR();
-  effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, stagedQueue);
   let prior = null;
   let priorDescriptors = null;
+  let matchedPrior = false;
+  let effectStaged = false;
   if (originalQueue) {
     let queuePrototype;
     let lengthDescriptor;
@@ -9034,13 +9032,9 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
           'Black Sky rain queue rows must be dense own-data entries');
       }
       const row = slot.value;
-      // Test exact private identity before asking any object/proxy for a
-      // prototype or field descriptor. A wrapper around an Engine-issued row
-      // is not trusted and cannot run a defineProperty trap during refresh.
-      if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)
-          || !effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_ROWS, row)) {
-        blackSkyRainQueueFailure('queue_row_untrusted',
-          'Black Sky rain rows must be exact Engine-issued row identities');
+      if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)) {
+        blackSkyRainQueueFailure('queue_row_invalid',
+          'Black Sky rain queue rows must be ordinary own-data records');
       }
       let rowPrototype;
       try {
@@ -9082,27 +9076,35 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
         blackSkyRainQueueFailure('queue_row_invalid',
           'Black Sky rain queue row values do not satisfy the lifecycle contract');
       }
-      if (!prior && rowTargetId === targetId) {
-        for (let fieldIndex = 0; fieldIndex < BLACK_SKY_RAIN_ROW_FIELDS.length; fieldIndex += 1) {
-          const rowField = BLACK_SKY_RAIN_ROW_FIELDS[fieldIndex];
-          if (rowDescriptors[rowField].writable !== true) {
-            blackSkyRainQueueFailure('queue_row_not_writable',
-              'A matching Black Sky rain row must be writable before target damage');
+
+      if (!matchedPrior && rowTargetId === targetId) {
+        matchedPrior = true;
+        // Preserve reference identity only for rows this module issued. A
+        // restored/caller-owned row may be a Proxy; never define properties on
+        // it. Replace that slot in the staged queue with the new row instead.
+        if (effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, row)) {
+          for (let fieldIndex = 0; fieldIndex < BLACK_SKY_RAIN_ROW_FIELDS.length; fieldIndex += 1) {
+            const rowField = BLACK_SKY_RAIN_ROW_FIELDS[fieldIndex];
+            if (rowDescriptors[rowField].writable !== true) {
+              blackSkyRainQueueFailure('queue_row_not_writable',
+                'A matching Engine-issued Black Sky rain row must be writable before target damage');
+            }
           }
+          prior = row;
+          priorDescriptors = rowDescriptors;
+          effectsAppendArrayValue(stagedQueue, row);
+        } else {
+          effectsAppendArrayValue(stagedQueue, effect);
+          effectStaged = true;
         }
-        prior = row;
-        priorDescriptors = rowDescriptors;
+      } else {
+        effectsAppendArrayValue(stagedQueue, row);
       }
-      effectsAppendArrayValue(stagedQueue, row);
     }
   }
-  if (prior) {
-    // The staged array retains the exact previous row object. Refresh it in
-    // place before damage, with descriptor rollback if target preflight rejects.
-    // This preserves the old Object.assign identity contract without allowing
-    // a frozen/accessor row to fail after HP/shield mutation.
-  } else {
+  if (!matchedPrior) {
     effectsAppendArrayValue(stagedQueue, effect);
+    effectStaged = true;
   }
   return {
     ownerDescriptor,
@@ -9110,6 +9112,8 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
     prior,
     priorDescriptors,
     effect,
+    effectStaged,
+    refreshed: matchedPrior,
     updatedFields: [],
     ownerCommitted: false
   };
@@ -9172,6 +9176,9 @@ function commitBlackSkyRainQueue(owner, prepared) {
   EFFECTS_OBJECT_DEFINE_PROPERTY(owner, field, nextDescriptor);
   effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, prepared.stagedQueue);
   prepared.ownerCommitted = true;
+  if (prepared.effectStaged) {
+    effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, prepared.effect);
+  }
 }
 function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, applyImmediately = true } = {}) {
   if (!owner || !target) {
@@ -9204,7 +9211,7 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
     throw error;
   }
   commitBlackSkyRainQueue(owner, preparedQueue);
-  return { rainDamage: amount, turns, queued: true, refreshed: Boolean(preparedQueue.prior), immediate };
+  return { rainDamage: amount, turns, queued: true, refreshed: preparedQueue.refreshed, immediate };
 }
 function tickBlackSkyRainWhenDue(owner, combatants) {
   if (!owner || !EFFECTS_ARRAY_IS_ARRAY(owner.blackSkyRainQueue) || !owner.blackSkyRainQueue.length) return [];
