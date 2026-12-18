@@ -248,6 +248,10 @@ expectIntrinsicPoisonRejection('Array.prototype iterator', Array.prototype, Symb
   onCall => function () { onCall(); return { next: () => ({ done: true }) }; });
 expectIntrinsicPoisonRejection('Object.keys', Object, 'keys',
   onCall => function () { onCall(); return []; });
+expectIntrinsicPoisonRejection('global TypeError constructor', globalThis, 'TypeError',
+  onCall => function () { onCall(); return {}; });
+expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty',
+  onCall => function () { onCall(); return {}; });
 
 // Deeply frozen ordinary records and arrays are valid snapshot inputs. The
 // immutable graph reaches the existing semantic key validator unchanged.

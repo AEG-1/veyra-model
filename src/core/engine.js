@@ -3161,6 +3161,7 @@ function riderSnapshotHasAncestor(ancestors, value) {
 
 const RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const RIDER_SNAPSHOT_OBJECT_IS = Object.is;
+const RIDER_SNAPSHOT_TYPE_ERROR_CONSTRUCTOR = TypeError;
 const RIDER_SNAPSHOT_INTRINSIC_GLOBAL = globalThis;
 
 function captureRiderSnapshotDescriptorSet(target, label) {
@@ -3415,8 +3416,13 @@ function snapshotRiderOutcomes(value) {
     RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_ADD, RIDER_OUTCOME_SNAPSHOTS, [snapshot]);
     return snapshot;
   } catch (error) {
-    const invalid = new TypeError('riderOutcomes must be a bounded JSON-like own-data record/array graph');
-    invalid.code = 'STRATEGY_RIDER_OUTCOMES_INVALID';
+    const invalid = new RIDER_SNAPSHOT_TYPE_ERROR_CONSTRUCTOR(
+      'riderOutcomes must be a bounded JSON-like own-data record/array graph'
+    );
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(invalid, 'code', {
+      value: 'STRATEGY_RIDER_OUTCOMES_INVALID',
+      writable: true, enumerable: true, configurable: true
+    });
     if (error === RIDER_OUTCOME_SNAPSHOT_FAILURE) throw invalid;
     // Proxy reflection traps may already have executed; this boundary cannot
     // detect arbitrary Proxy behavior. Any reflection exception is normalized
