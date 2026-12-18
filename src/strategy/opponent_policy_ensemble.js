@@ -26,6 +26,19 @@ function safeCellErrorField(error, field) {
     return null;
   }
 }
+
+function safeCellErrorIndex(error, field) {
+  if (!error || (typeof error !== 'object' && typeof error !== 'function')) return null;
+  try {
+    const descriptor = CELL_ERROR_GET_OWN_PROPERTY_DESCRIPTOR(error, field);
+    if (!descriptor
+        || !CELL_ERROR_REFLECT_APPLY(CELL_ERROR_HAS_OWN_PROPERTY, descriptor, ['value'])
+        || !Number.isSafeInteger(descriptor.value) || descriptor.value < -1) return null;
+    return descriptor.value;
+  } catch (_reflectionError) {
+    return null;
+  }
+}
 const EVIDENCE_CLASSES = new Set(['observed_context',
 'cross_source_inference',
 'historical_inference',
@@ -3817,14 +3830,26 @@ function runOpponentPolicyEnsemble({
           || error?.code === 'R824_POLICY_IDENTITY_MISMATCH') throw error;
       const durationMs = Date.now() - cellStartedAt;
       attemptedCellLatenciesMs.push(durationMs);
+      const integrityField = safeCellErrorField(error, 'integrityField');
+      const actionSkill = safeCellErrorField(error, 'actionSkill');
+      const actionPhase = safeCellErrorField(error, 'actionPhase');
+      const actorSide = safeCellErrorField(error, 'actorSide');
+      const actorClass = safeCellErrorField(error, 'actorClass');
+      const actorIndex = safeCellErrorIndex(error, 'actorIndex');
+      const targetIndex = safeCellErrorIndex(error, 'targetIndex');
       diagnostics.push({
         cellKey: key,
         status: 'omitted',
         durationMs,
         errorCode: error?.code || 'R824_CELL_FAILED',
         errorMessage: typeof error?.message === 'string' ? error.message.slice(0, 200) : 'unknown cell failure',
-        ...(safeCellErrorField(error, 'integrityField')
-          ? { errorField: safeCellErrorField(error, 'integrityField') } : {})
+        ...(integrityField ? { errorField: integrityField } : {}),
+        ...(actionSkill ? { actionSkill } : {}),
+        ...(actionPhase ? { actionPhase } : {}),
+        ...(actorSide ? { actorSide } : {}),
+        ...(actorClass ? { actorClass } : {}),
+        ...(actorIndex !== null ? { actorIndex } : {}),
+        ...(targetIndex !== null ? { targetIndex } : {})
       });
     }
   }
