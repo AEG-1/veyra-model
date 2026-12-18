@@ -4659,6 +4659,14 @@ function restoreDotOwnerStartEntry(entry) {
 }
 
 function rollbackDotOwnerStartTransaction(snapshot, cause) {
+  // Frostfire's own read-side snapshot contract deliberately preserves a
+  // newer target parent installed by a re-entrant row descriptor callback.
+  // That typed stale-parent rejection occurs before any owner-start write;
+  // restoring the transaction's older parent here would undo the callback's
+  // legitimate replacement and violate the existing Frostfire contract.
+  if (cause?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && cause?.field === 'frostfireEffects'
+      && cause?.reason === 'destination_changed_after_preflight') return;
   if (dotOwnerStartSnapshotMatches(snapshot)) return;
   let rollbackFailureField = null;
 
