@@ -215,6 +215,21 @@ function noMutationResolver({ state }) {
     'identity-only partial binding must be rejected before any deterministic policy resolver runs');
   assert.equal(roster[0].tokens, 10,
     'identity-only partial binding must leave the policy input roster unchanged');
+
+  assert.equal(NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+    action: supplied,
+    transition: { before: 9, cost: 5, afterCost: 4 }
+  }), true, 'the exact decision key must validate for the actor that generated the R244 candidate');
+
+  const reboundActorAction = structuredClone(supplied);
+  reboundActorAction.actorId = 'token-ledger-target';
+  assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+    action: reboundActorAction,
+    transition: { before: 9, cost: 5, afterCost: 4 }
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'runtimeDecisionBinding.decisionKey'
+    && error.reason === 'actor_identity_mismatch',
+  'a decision-time R244 receipt cannot be rebound to another Engine-local actor');
 }
 
 // The current-viewer candidate producer and Native Engine share this exact
