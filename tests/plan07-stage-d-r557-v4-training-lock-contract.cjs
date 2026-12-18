@@ -62,6 +62,7 @@ for (const file of [
   'tests/native-token-ledger-settlement-transaction-contract.cjs',
   'tests/engine-rider-outcome-own-data-contract.cjs',
   'tests/frostfire-state-boundary-r548.cjs',
+  'tests/timed-modifier-safe-integer-consumption.cjs',
   'data/unit_frostfire_profiles.json',
   'src/actions/current_viewer_skill_descriptor_metadata.js',
   'src/core/frostfire_profiles.js',
