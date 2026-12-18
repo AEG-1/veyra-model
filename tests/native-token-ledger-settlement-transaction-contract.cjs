@@ -888,6 +888,55 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
 
+// The explicit null sentinel remains distinct from absence and own undefined:
+ // it may be materialized from the validated action cap on the detached result,
+ // while the caller-owned source descriptor stays null.
+{
+  const roster = makeRoster({ tokensMax: null });
+  const beforeDescriptor = Object.getOwnPropertyDescriptor(roster[0], 'tokensMax');
+  const result = transitionWith(noMutationResolver)(roster, action(), {
+    rng: new RandomStream(7331), eventKey: 'native-token-max-null-sentinel-materialize'
+  });
+  assert.equal(result.afterState[0].tokensMax, 40,
+    'the explicit null sentinel materializes only from the validated transition cap');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokensMax'), beforeDescriptor,
+    'successful settlement must not mutate the caller-owned explicit null sentinel');
+}
+
+// A no-op max write must restore the original explicit-null descriptor if the
+// Proxy acknowledges materialization without storing the validated cap.
+{
+  let maxSetCalls = 0;
+  let rawActor;
+  const roster = makeRoster({ tokensMax: null });
+  assert.throws(() => transitionWith(({ state }) => {
+    rawActor = state[0];
+    const proxyActor = new Proxy(rawActor, {
+      set(target, key, value) {
+        if (key === 'tokensMax') {
+          maxSetCalls += 1;
+          return true;
+        }
+        return Reflect.set(target, key, value, target);
+      }
+    });
+    return { afterState: [proxyActor, state[1]], mutations: [], uncertainty: [] };
+  })(roster, action(), {
+    rng: new RandomStream(7341), eventKey: 'native-token-max-null-noop-rollback'
+  }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+    && error.field === 'tokensMax' && error.reason === 'postcondition_mismatch');
+  assert.equal(maxSetCalls, 1);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokens'), {
+    value: 10, writable: true, enumerable: true, configurable: true
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokensMax'), {
+    value: null, writable: true, enumerable: true, configurable: true
+  }, 'failed transaction must restore the exact explicit-null maximum descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokensMax'), {
+    value: null, writable: true, enumerable: true, configurable: true
+  });
+}
+
 // A genuinely absent maximum is materialized through defineProperty as part
 // of the same ledger write. A Proxy acknowledgement without storage must fail,
 // restore the original pair and leave the maximum absent.
