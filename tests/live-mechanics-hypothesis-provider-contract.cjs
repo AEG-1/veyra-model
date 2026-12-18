@@ -1397,7 +1397,7 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
 {
   const proxyRoster = structuredClone(tauntInput.currentRoster);
   const proxyCaster = proxyRoster.find(unit => unit.id === 'rogue-1');
-  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
   const originalGetPrototypeOf = Object.getOwnPropertyDescriptor(Object, 'getPrototypeOf');
   const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
   const originalNumberIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
@@ -1460,6 +1460,8 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
     });
   } finally {
     Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalGetOwnPropertyDescriptor);
+    assert.equal(Object.getOwnPropertyDescriptor, originalGetOwnPropertyDescriptor.value,
+      'the original descriptor primitive must be restored before subsequent provider contracts run');
     Object.defineProperty(Object, 'getPrototypeOf', originalGetPrototypeOf);
     Object.defineProperty(Array, 'isArray', originalArrayIsArray);
     Object.defineProperty(Number, 'isFinite', originalNumberIsFinite);
