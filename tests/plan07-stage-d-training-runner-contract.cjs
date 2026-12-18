@@ -8,6 +8,7 @@ const path = require('node:path');
 async function main() {
 
 const ROOT = path.resolve(__dirname, '..');
+const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 
 // Stage-D's broad R550/R273/R369 suite is deliberately expensive. Draft PRs
 // are still batching coherent changes; their lightweight Engine preflight
@@ -623,7 +624,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
         allowlistLengthDescriptorCalls += 1;
         throw new Error('synthetic allowlist length descriptor trap');
       }
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   const throwingAllowlistProvider = Runner.createCoverageBoundLegalActionsProvider(
@@ -643,7 +644,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
         actionsLengthDescriptorCalls += 1;
         throw new Error('synthetic action length descriptor trap');
       }
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   const throwingActionsLengthProvider = Runner.createCoverageBoundLegalActionsProvider(
@@ -663,7 +664,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
         actionIndexDescriptorCalls += 1;
         throw new Error('synthetic action index descriptor trap');
       }
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   const throwingActionIndexProvider = Runner.createCoverageBoundLegalActionsProvider(
@@ -1402,7 +1403,7 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
         reflectionDescriptorCalls += 1;
         throw new Error('descriptor failure');
       }
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   assertState(reflectionFailureAction, 'reflection_failed', {
@@ -1416,7 +1417,7 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
   const nestedReflectionFailure = new Proxy({ gain: 25, max: 100 }, {
     getOwnPropertyDescriptor(target, key) {
       if (key === 'gain') throw new Error('nested descriptor failure');
-      return Reflect.getOwnPropertyDescriptor(target, key);
+      return nativeGetOwnPropertyDescriptor(target, key);
     }
   });
   assertState({
@@ -1555,7 +1556,7 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
           aliasDescriptorFailures += 1;
           throw new Error('advancedResource descriptor reflection failed');
         }
-        return Reflect.getOwnPropertyDescriptor(target, key);
+        return nativeGetOwnPropertyDescriptor(target, key);
       }
     });
     const input = StrategicObservation.buildActorObservableSelectorInput({
