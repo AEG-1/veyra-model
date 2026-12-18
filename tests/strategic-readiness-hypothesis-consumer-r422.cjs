@@ -202,6 +202,7 @@ const cooldownResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
   hypothesisSet,
   actorId: 'actor',
   legalActions: [positiveCooldown],
+  candidateSetProvider: () => ({ legalActions: [positiveCooldown], complete: true }),
   policyOptions
 });
 assert.equal(cooldownResult.schema, Consumer.READINESS_RESULT_SCHEMA);
@@ -245,6 +246,7 @@ const stableResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
   hypothesisSet,
   actorId: 'actor',
   legalActions: [availableDescriptor],
+  candidateSetProvider: () => ({ legalActions: [availableDescriptor], complete: true }),
   policyOptions
 });
 assert.equal(stableResult.observationCoverage.complete, true);
@@ -266,6 +268,7 @@ const chargeResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
   hypothesisSet,
   actorId: 'actor',
   legalActions: [zeroCharges],
+  candidateSetProvider: () => ({ legalActions: [zeroCharges], complete: true }),
   policyOptions
 });
 assert.equal(chargeResult.readinessHypotheses.find(row => row.id === 'zero_charges_blocks').status,
@@ -283,6 +286,7 @@ const unavailableResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses(
   hypothesisSet,
   actorId: 'actor',
   legalActions: [unavailable],
+  candidateSetProvider: () => ({ legalActions: [unavailable], complete: true }),
   policyOptions
 });
 assert.equal(unavailableResult.readinessHypotheses.find(row =>
@@ -300,6 +304,7 @@ const staleResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
   hypothesisSet,
   actorId: 'actor',
   legalActions: [staleBinding],
+  candidateSetProvider: () => ({ legalActions: [staleBinding], complete: true }),
   policyOptions
 });
 assert.equal(staleResult.observationCoverage.complete, false,
@@ -379,6 +384,7 @@ const mismatchedActorKeyResult = Consumer.scoreStrategicMovesAcrossReadinessHypo
   hypothesisSet: mismatchedActorHypothesisSet,
   actorId: 'actor',
   legalActions: [positiveCooldown],
+  candidateSetProvider: () => ({ legalActions: [positiveCooldown], complete: true }),
   policyOptions
 });
 assert.equal(mismatchedActorKeyResult.observationCoverage.complete, false,
@@ -409,6 +415,7 @@ const hostileResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
   hypothesisSet,
   actorId: 'actor',
   legalActions: [hostile],
+  candidateSetProvider: () => ({ legalActions: [hostile], complete: true }),
   policyOptions
 });
 assert.equal(getterCalls, 0,
