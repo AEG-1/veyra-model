@@ -130,36 +130,35 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
-// A present null/undefined actor maximum is unknown, not an absent field.
-// Do not silently replace either with the transition cap. A genuinely absent
-// maximum remains distinct and may be materialized from the explicit ledger.
+// An own undefined actor maximum is malformed, not the established null
+// sentinel and not a genuinely absent field. Reject it before the resolver.
+// A null sentinel may still be materialized, and a genuinely absent maximum
+// may still be supplied from the explicit validated transition ledger.
 {
-  for (const invalidMaximum of [null, undefined]) {
-    const roster = makeRoster();
-    Object.defineProperty(roster[0], 'tokensMax', {
-      value: invalidMaximum,
-      writable: true,
-      enumerable: true,
-      configurable: true
-    });
-    const before = structuredClone(roster);
-    let resolverCalls = 0;
-    const resolver = ({ state }) => {
-      resolverCalls += 1;
-      return { afterState: state.slice(), mutations: [], uncertainty: [] };
-    };
-    assert.throws(() => transitionWith(resolver)(roster, action(), {
-      rng: new RandomStream(755),
-      eventKey: 'native-token-max-explicit-unknown-' + String(invalidMaximum)
-    }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
-      && error.field === 'tokensMax'
-      && error.reason === 'not_nonnegative_safe_integer',
-    'a present null/undefined maximum must remain unknown and fail closed');
-    assert.equal(resolverCalls, 0,
-      'an unknown present maximum must reject before the action resolver');
-    assert.deepEqual(roster, before,
-      'rejecting an unknown maximum must leave the caller-owned ledger unchanged');
-  }
+  const rosterWithUndefined = makeRoster();
+  Object.defineProperty(rosterWithUndefined[0], 'tokensMax', {
+    value: undefined,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  const beforeUndefined = structuredClone(rosterWithUndefined);
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  assert.throws(() => transitionWith(resolver)(rosterWithUndefined, action(), {
+    rng: new RandomStream(755),
+    eventKey: 'native-token-max-explicit-undefined'
+  }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+    && error.field === 'tokensMax'
+    && error.reason === 'undefined_own_data',
+  'a present undefined maximum must fail closed instead of acting like null');
+  assert.equal(resolverCalls, 0,
+    'an undefined own maximum must reject before the action resolver');
+  assert.deepEqual(rosterWithUndefined, beforeUndefined,
+    'rejecting an undefined maximum must leave the caller-owned ledger unchanged');
 
   const roster = makeRoster();
   delete roster[0].tokensMax;
