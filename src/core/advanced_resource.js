@@ -21,6 +21,7 @@ const RESOURCE_TRANSITION_NUMBER_IS_FINITE = Number.isFinite;
 const RESOURCE_TRANSITION_MATH_MIN = Math.min;
 const RESOURCE_TRANSITION_MATH_MAX = Math.max;
 const RESOURCE_TRANSITION_REFLECT_APPLY = Reflect.apply;
+const RESOURCE_TRANSITION_ERROR = Error;
 const RESOURCE_TRANSITION_OBJECT_IS = Object.is;
 const RESOURCE_TRANSITION_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
 const RESOURCE_TRANSITION_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
@@ -318,12 +319,33 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
 }
 
 function resourceCommitError(message, code, details = {}) {
-  const error = new Error(message);
-  error.code = code;
-  if (details.field != null) error.field = details.field;
-  if (details.cause != null) error.cause = details.cause;
-  if (details.causeCode != null) error.causeCode = details.causeCode;
-  if (details.rollbackField != null) error.rollbackField = details.rollbackField;
+  const error = new RESOURCE_TRANSITION_ERROR(message);
+  // Caller-owned Proxy traps can run before this diagnostic is created. Define
+  // each field as an own data property so poisoned Error.prototype setters
+  // cannot mask the commit failure or interrupt the rollback path.
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'code', {
+    value: code, configurable: true, enumerable: true, writable: true
+  });
+  if (details.field != null) {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'field', {
+      value: details.field, configurable: true, enumerable: true, writable: true
+    });
+  }
+  if (details.cause != null) {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'cause', {
+      value: details.cause, configurable: true, enumerable: true, writable: true
+    });
+  }
+  if (details.causeCode != null) {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'causeCode', {
+      value: details.causeCode, configurable: true, enumerable: true, writable: true
+    });
+  }
+  if (details.rollbackField != null) {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'rollbackField', {
+      value: details.rollbackField, configurable: true, enumerable: true, writable: true
+    });
+  }
   return error;
 }
 
