@@ -1448,16 +1448,23 @@ function preflightSourceFieldStatesForClone(roster) {
     // sourceFieldStates. Detach accessor/non-enumerable/inherited forms before
     // structuredClone so an untrusted baseline getter can never become a
     // forged data property whose value is then mistaken for explicit absence.
-    // Any own ledger descriptor is source-present, including accessors and
-    // non-enumerable data. Do not let row detachment erase that evidence and
-    // leave an otherwise-valid own "absent" sidecar behind.
-    let frostfireKnownnessUnknown = !rowPrototypeInspectable
-      || Boolean(rowDescriptors.frostfireEffects);
+    // Frostfire's ledger is also an ordinary simulator-owned state field
+    // (makeCombatant creates an empty ledger). Do not mistake that own data
+    // ledger for raw R244 source evidence. Hidden own ledgers are ambiguous
+    // only when an explicit absent sidecar would otherwise authorize a patch.
+    let frostfireKnownnessUnknown = !rowPrototypeInspectable;
     const frostfireKnownnessDescriptor = rowDescriptors.frostfireEffectsFieldState;
     if (frostfireKnownnessDescriptor
         && (!hasValueDescriptor(frostfireKnownnessDescriptor)
           || frostfireKnownnessDescriptor.enumerable !== true)) {
       frostfireKnownnessUnknown = true;
+    } else if (frostfireKnownnessDescriptor
+        && frostfireKnownnessDescriptor.value === 'absent') {
+      const ownLedgerDescriptor = rowDescriptors.frostfireEffects;
+      if (ownLedgerDescriptor
+          && (!hasValueDescriptor(ownLedgerDescriptor) || ownLedgerDescriptor.enumerable !== true)) {
+        frostfireKnownnessUnknown = true;
+      }
     }
     // Check the prototype chain independently of an own sidecar. A forged
     // own "absent" marker must not mask an inherited Frostfire ledger.
