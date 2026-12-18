@@ -254,6 +254,22 @@ function noMutationResolver({ state }) {
     && error.field === 'runtimeDecisionBinding.decisionKey'
     && error.reason === 'actor_identity_mismatch',
   'a decision-time R244 receipt cannot be rebound to another Engine-local actor');
+
+  const reboundNativeRoster = makeRoster();
+  let reboundNativeResolverCalls = 0;
+  assert.throws(() => transitionWith(args => {
+    reboundNativeResolverCalls += 1;
+    return noMutationResolver(args);
+  })(reboundNativeRoster, reboundActorAction, {
+    rng: new RandomStream(731), eventKey: 'native-token-actor-rebinding'
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'runtimeDecisionBinding.decisionKey'
+    && error.reason === 'actor_identity_mismatch',
+  'NativeTransition must reject a current-viewer receipt moved onto another actor');
+  assert.equal(reboundNativeResolverCalls, 0,
+    'actor-rebound readiness must fail before the Native action resolver runs');
+  assert.equal(reboundNativeRoster[1].tokens, 20,
+    'actor-rebound readiness must not mutate the other actor token ledger');
 }
 
 // The current-viewer candidate producer and Native Engine share this exact
