@@ -243,8 +243,16 @@ for (const [label, rows] of [
     { id: 'r388-hidden-poison-flag', hp: 800, maxHP: 2000, poisonTurns: 2, poisonedNonEnumerable: true, poisonedValue: true }
   ]]
 ]) {
-  assertR388MatchesR376Baseline('Venom Rend', rows,
+  const fallback = assertR388MatchesR376Baseline('Venom Rend', rows,
     'R388 ' + label + ' preserves matched-seed baseline targeting');
+  if (label === 'malformed Poison turn counter') {
+    const malformedTarget = fallback.input.observation.units.find(unit =>
+      unit.ref === fallback.input.candidates[1].target).public;
+    assert.equal(Object.hasOwn(malformedTarget, 'poisonTurns'), false,
+      'the malformed counter remains withheld from policy values');
+    assert.equal(malformedTarget.poisonStatusKnownness.poisonTurns, 'nonempty_string',
+      'the projection preserves why the malformed counter was withheld');
+  }
 }
 {
   const rows = [
