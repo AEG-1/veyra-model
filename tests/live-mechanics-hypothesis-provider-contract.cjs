@@ -1503,23 +1503,24 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
   const staleTauntEvidence = {
     ...tauntEvidence,
     cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
-    logRows: [
-      ...tauntEvidence.logRows,
-      { logId: 48, kind: 'other', hasDetails: true, hasFormula: true }
-    ]
-      effectObservations: [{
-        ...poisonObservation,
-        logId: 43,
-        effect: 'Poison',
-        target
-      }]
-    };
-    assert.equal(buildLiveMechanicsHypothesisSet({
-      ...input,
-      currentRoster: sameRecipientPoisonRoster,
-      eventEvidence: unjoinedUnknownTargetEvidence
-    }), null, label + ' on a formula-less same-response status fails the full candidate set closed');
-  }
+    // Keep one unique contiguous response interval. Taunt remains at 47, but
+    // the final cursor is a different event and must not create a lifecycle world.
+    logRows: Array.from({ length: 8 }, (_, index) => ({
+      logId: 41 + index,
+      kind: index === 6 ? 'passive' : 'other',
+      hasDetails: true,
+      hasFormula: true
+    }))
+  };
+  assert.deepEqual(staleTauntEvidence.logRows.map(row => row.logId),
+    [41, 42, 43, 44, 45, 46, 47, 48]);
+  const stale = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, eventEvidence: staleTauntEvidence
+  });
+  assert.ok(stale, 'a valid stale event remains visible as an unmodeled diagnostic');
+  assert.equal(stale.coverage.hypothesisGroupCount, 0);
+  assert.equal(stale.coverage.generatedScenarioCount, 1);
+  assert.deepEqual(stale.coverage.unmodeledMechanics[0].eventLogIds, [47]);
 }
 
 const judgmentSealUnknownSameRecipientStatusEvidence = {
