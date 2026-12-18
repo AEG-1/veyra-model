@@ -226,6 +226,7 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  const originalQueue=Object.freeze([proxyRow]);
  owner.blackSkyRainQueue=originalQueue;
  const hpBefore=unrelatedTarget.hp;
+ const newTargetHpBeforeTick=target.hp;
  const result=api.effects.addRain(owner,target,25,{applyImmediately:false});
  assert.equal(result.refreshed,false);
  assert.notStrictEqual(owner.blackSkyRainQueue,originalQueue,
@@ -248,7 +249,8 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.equal(setCalls,0,'later ticks never execute caller Proxy set traps');
  assert.equal(unrelatedTarget.hp,hpBefore-4,
   'the detached row ticks its captured target and damage, not its mutable caller alias');
- assert.equal(target.hp,target.hp,'the unrelated tick must not retarget through the changed caller alias');
+ assert.equal(target.hp,newTargetHpBeforeTick,
+  'the unrelated tick must not retarget through the changed caller alias');
  assert.equal(tickEvents[0].input,4);
 }
 
