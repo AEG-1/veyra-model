@@ -22,7 +22,7 @@ const R389_DEFINE_PROPERTY = Object.defineProperty;
 const R389_OBJECT_KEYS = Object.keys;
 const R389_STRING = String;
 const R389_STRING_TRIM = String.prototype.trim;
-const R389_REGEXP_TEST = RegExp.prototype.test;
+const R389_REGEXP_EXEC = RegExp.prototype.exec;
 const R389_SET_CONSTRUCTOR = Set;
 const R389_SET_HAS = R389_SET_CONSTRUCTOR.prototype.has;
 const R389_JSON = JSON;
@@ -52,8 +52,10 @@ function r389HasNonWhitespace(value) {
   return R389_REFLECT_APPLY(R389_STRING_TRIM, value, []).length > 0;
 }
 
-function r389RegexTest(expression, value) {
-  return R389_REFLECT_APPLY(R389_REGEXP_TEST, expression, [value]) === true;
+function r389RegexMatches(expression, value) {
+  // Native RegExp#test performs an ordinary Get(regexp, "exec"). Invoke the
+  // captured native exec directly so a Proxy trap cannot replace that lookup.
+  return R389_REFLECT_APPLY(R389_REGEXP_EXEC, expression, [value]) !== null;
 }
 
 function r389SupportedUltimateHas(skillName) {
@@ -260,7 +262,7 @@ function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
   }
   const idEntry = r389OwnEnumerableDataValue(options, 'id');
   if (!idEntry.known || typeof idEntry.value !== 'string'
-      || !r389RegexTest(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/, idEntry.value)) {
+      || !r389RegexMatches(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/, idEntry.value)) {
     throw new R389_TYPE_ERROR('R389 descriptor requires a short stable own-data id');
   }
   const optionKeys = R389_OBJECT_KEYS(options);
