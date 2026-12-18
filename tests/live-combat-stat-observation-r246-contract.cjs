@@ -1459,3 +1459,48 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
   assert.equal(sequence.events[0].targetIdentityKnownness, 'same_response_roster_not_included');
   assert.equal(sequence.readiness.decisionPointReady, false);
 }
+
+
+// The response projector does not dispatch through page-owned Array.prototype
+// push/includes after the R246 issuer has detached and frozen its batch.
+{
+  const source = makePayload({});
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 0 });
+  const pushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+  const includesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  let poisonedPushCalls = 0;
+  let poisonedIncludesCalls = 0;
+  let sequence = null;
+  let failure = null;
+  try {
+    Object.defineProperty(Array.prototype, 'push', {
+      ...pushDescriptor,
+      value: function poisonedPush() {
+        poisonedPushCalls += 1;
+        throw new Error('response projector must not call ambient Array.prototype.push');
+      }
+    });
+    Object.defineProperty(Array.prototype, 'includes', {
+      ...includesDescriptor,
+      value: function poisonedIncludes() {
+        poisonedIncludesCalls += 1;
+        throw new Error('response projector must not call ambient Array.prototype.includes');
+      }
+    });
+    try {
+      sequence = projectResponseEventSequenceR246(batch);
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    Object.defineProperty(Array.prototype, 'push', pushDescriptor);
+    Object.defineProperty(Array.prototype, 'includes', includesDescriptor);
+  }
+  assert.equal(failure, null, failure && failure.stack);
+  assert.ok(sequence);
+  assert.equal(sequence.events.length, batch.logRows.length);
+  assert.deepEqual(sequence.events.map(row => row.responseOrdinal),
+    batch.logRows.map((_row, index) => index));
+  assert.equal(poisonedPushCalls, 0);
+  assert.equal(poisonedIncludesCalls, 0);
+}
