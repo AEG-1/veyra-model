@@ -20,7 +20,7 @@ assert.equal(Consumer.scoreStrategicMovesAcrossReadinessHypotheses,
 const baselineState = [
   {
     id: 'actor', side: 'ally', position: 1,
-    hp: 40, maxHP: 100, alive: true, shield: 0, poisonTurns: 0,
+    hp: 40, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 100, poisonTurns: 0,
     chaosMarks: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: false
   },
@@ -117,10 +117,12 @@ function descriptorAction(readiness, { staleMatch = false, accessorCooldown = fa
       }
     });
   }
+  const decisionStateSha256 = 'a'.repeat(64);
+  const providerConfigSha256 = 'b'.repeat(64);
   return {
     actionId: 'readiness-heal-self',
     actorId: 'actor',
-    skill: { name: 'Heal', kind: 'heal' },
+    skill: { name: 'Heal', kind: 'heal', cost: 5 },
     targetId: 'actor',
     kind: 'heal',
     currentViewerSkillDescriptor: {
@@ -133,12 +135,43 @@ function descriptorAction(readiness, { staleMatch = false, accessorCooldown = fa
         descriptorMetadata
       }
     },
+    tokenTransition: {
+      before: 10,
+      cost: 5,
+      afterCost: 5,
+      gain: 0,
+      max: 100,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
     legalityEvidence: {
+      runtimeDecisionBinding: {
+        providerId: 'veyra-r244-current-viewer-me-skills-v1',
+        decisionKey: 'current-viewer:decision:1:actor:' + decisionStateSha256.slice(0, 24),
+        decisionStateSha256,
+        invocation: 1,
+        providerConfigSha256
+      },
       currentViewerSkillDescriptor: {
         source: descriptorSource,
         identity: descriptorIdentity,
         descriptorSchema: 'rich_base',
         sourceFieldsPresent: ['cooldown_remaining', 'charges_remaining', 'available']
+      },
+      tokenCost: {
+        source: 'data/skill_book.json',
+        authority: 'canonical_fixed_game_rule',
+        readiness: {
+          status: 'satisfied',
+          currentTokens: 10,
+          requiredTokens: 5,
+          remainingAfterCost: 5,
+          evidence: [
+            'data/skill_book.json',
+            'data/skill_cost_reference_2026-11-06.json'
+          ]
+        }
       }
     }
   };
