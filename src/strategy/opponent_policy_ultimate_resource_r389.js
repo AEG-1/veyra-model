@@ -1,6 +1,6 @@
 'use strict';
 
-const crypto = __require('crypto');
+const crypto = __nativeRequire('crypto');
 const SkillRules = __require('src/core/skill_rules.js');
 
 const R389_POLICY_VERSION = 'r389-full-meter-ultimate-discharge-v1';
