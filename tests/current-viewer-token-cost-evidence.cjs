@@ -1956,6 +1956,49 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       testCase.label + ': rejected decision-time readiness must leave the caller-owned roster unchanged');
   }
 
+  const missingDecisionBindingFieldCases = [
+    {
+      field: 'runtimeDecisionBinding.decisionKey',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.decisionKey; }
+    },
+    {
+      field: 'runtimeDecisionBinding.decisionStateSha256',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.decisionStateSha256; }
+    },
+    {
+      field: 'runtimeDecisionBinding.invocation',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.invocation; }
+    },
+    {
+      field: 'runtimeDecisionBinding.providerId',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.providerId; }
+    },
+    {
+      field: 'runtimeDecisionBinding.providerConfigSha256',
+      reason: 'missing_own_data',
+      mutate(binding) { delete binding.providerConfigSha256; }
+    }
+  ];
+  for (const testCase of missingDecisionBindingFieldCases) {
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate.legalityEvidence.runtimeDecisionBinding);
+    const beforeRejectedBinding = snapshotOwnDescriptorGraph(bridge.roster);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      alteredCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-missing-' + testCase.field }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === testCase.field
+      && error.reason === testCase.reason,
+    'Native execution must reject a missing Engine decision binding field: ' + testCase.field);
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedBinding,
+      'missing decision binding fields must be rejected before Native mutation: ' + testCase.field);
+  }
+
   const decisionBindingTamperCases = [
     {
       field: 'runtimeDecisionBinding.decisionKey',
