@@ -795,6 +795,50 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   'hypotheses may set only the missing poisonTurns counter, never the legacy boolean');
 }
 
+// A Taunt tuple patch requires an explicit complete typed source ledger.
+{
+  const tauntBaseline = structuredClone(baselineState);
+  const tauntCaster = tauntBaseline.find(unit => unit.id === 'recipient');
+  tauntCaster.alive = true;
+  tauntCaster.hp = Math.max(1, Number(tauntCaster.hp) || 1);
+  tauntCaster.sourceFieldStates = {
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  };
+  const tauntPatch = {
+    id: 'taunt-caster-state',
+    rationale: 'The complete source ledger explicitly establishes absence of the caster-owned tuple.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      { id: 'inactive', assumption: 'No active caster-owned Taunt remains.', evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'recipient', path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set', value: { tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null } }] },
+      { id: 'active', assumption: 'One caster-owned action remains.', evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'recipient', path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set', value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: true, tauntSource: 'Taunt' } }] }
+    ]
+  };
+  const validTaunt = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: tauntBaseline,
+    sourceCursor, hypothesisGroups: [tauntPatch]
+  });
+  assert.equal(validTaunt.coverage.generatedScenarioCount, 2);
+  for (const field of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+    const incomplete = structuredClone(tauntBaseline);
+    delete incomplete.find(unit => unit.id === 'recipient').sourceFieldStates[field];
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: incomplete,
+      sourceCursor, hypothesisGroups: [tauntPatch]
+    }), error => error && (
+      error.code === 'LIVE_HYPOTHESIS_TAUNT_CASTER_LIFE_UNRESOLVED'
+      || error.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN'
+    ), 'missing typed source-state tag must fail closed: ' + field);
+  }
+}
+
 // Generic, future-facing paired-state validator contract. Current R246
 // application/refresh rows do not generate a finite Bleed counterfactual.
 {

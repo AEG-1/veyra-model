@@ -1246,7 +1246,17 @@ const tauntEvidence = {
   supportObservations: [],
   effectObservations: [tauntObservation]
 };
-const tauntOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: tauntEvidence });
+const tauntCasterRoster = structuredClone(roster);
+const tauntCaster = tauntCasterRoster.find(unit => unit.id === 'rogue-1');
+tauntCaster.sourceFieldStates = {
+  alive: 'boolean_true',
+  hp: 'number_positive',
+  tauntTurnsRemaining: 'absent',
+  tauntSkipNextOwnerEnd: 'absent',
+  tauntSource: 'absent'
+};
+const tauntInput = { ...input, currentRoster: tauntCasterRoster };
+const tauntOnly = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: tauntEvidence });
 assert.equal(tauntOnly.coverage.hypothesisGroupCount, 1);
 assert.equal(tauntOnly.coverage.generatedScenarioCount, 2);
 assert.equal(tauntOnly.coverage.mechanicCoverageComplete, false);
@@ -1287,6 +1297,19 @@ for (const scenario of tauntOnly.scenarios) {
 }
 assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly === true), true);
 
+// A present source-field ledger is a complete typed-knownness contract.
+// Missing entries do not mean absent tuple state or known caster life.
+for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+  const incompleteRoster = structuredClone(tauntInput.currentRoster);
+  delete incompleteRoster.find(unit => unit.id === 'rogue-1').sourceFieldStates[missingField];
+  const incomplete = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: incompleteRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(incomplete.coverage.hypothesisGroupCount, 0,
+    'missing typed source-field evidence must suppress Taunt hypotheses: ' + missingField);
+  assert.equal(incomplete.coverage.generatedScenarioCount, 1);
+}
+
 // Multiple Taunt events can represent refreshes or a consumed owner-action
 // boundary. Do not invent one current clock from that sequence.
 {
@@ -1299,7 +1322,7 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
     ],
     effectObservations: [tauntObservation, { ...tauntObservation, logId: 48 }]
   };
-  const repeated = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: repeatedTauntEvidence });
+  const repeated = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: repeatedTauntEvidence });
   assert.equal(repeated.coverage.hypothesisGroupCount, 0);
   assert.equal(repeated.coverage.generatedScenarioCount, 1);
   assert.equal(repeated.coverage.unmodeledMechanics[0].eventLogIds.length, 2);
@@ -1316,7 +1339,7 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
       { logId: 48, kind: 'other', hasDetails: true, hasFormula: true }
     ]
   };
-  const stale = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: staleTauntEvidence });
+  const stale = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: staleTauntEvidence });
   assert.equal(stale.coverage.hypothesisGroupCount, 0);
   assert.equal(stale.coverage.generatedScenarioCount, 1);
 }
@@ -1328,13 +1351,13 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
   deadCaster.alive = false;
   deadCaster.hp = 0;
   const deadCasterSet = buildLiveMechanicsHypothesisSet({
-    ...input, currentRoster: deadCasterRoster, eventEvidence: tauntEvidence
+    ...tauntInput, currentRoster: deadCasterRoster, eventEvidence: tauntEvidence
   });
   assert.equal(deadCasterSet.coverage.hypothesisGroupCount, 0);
   assert.equal(deadCasterSet.coverage.generatedScenarioCount, 1);
 }
 
-const observedTauntRoster = structuredClone(roster);
+const observedTauntRoster = structuredClone(tauntInput.currentRoster);
 const observedTauntCaster = observedTauntRoster.find(unit => unit.id === 'rogue-1');
 assert.ok(observedTauntCaster);
 Object.assign(observedTauntCaster, {
@@ -1349,7 +1372,7 @@ observedTauntCaster.sourceFieldStates = {
   tauntSource: 'nonempty_string'
 };
 const tauntWithObservedCasterState = buildLiveMechanicsHypothesisSet({
-  ...input, currentRoster: observedTauntRoster, eventEvidence: tauntEvidence
+  ...tauntInput, currentRoster: observedTauntRoster, eventEvidence: tauntEvidence
 });
 assert.equal(tauntWithObservedCasterState.coverage.hypothesisGroupCount, 0);
 assert.equal(tauntWithObservedCasterState.coverage.generatedScenarioCount, 1);

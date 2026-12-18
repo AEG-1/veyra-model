@@ -894,20 +894,27 @@ function validateTauntStatePatch({ roster, unitId, path, op, value }) {
       'Taunt caster state alternatives require an explicitly living source actor');
   }
 
-  let sourceStateDescriptors = null;
+  let sourceStateDescriptors;
   const sourceStatesDescriptor = casterDescriptors.sourceFieldStates;
-  if (sourceStatesDescriptor) {
-    if (!Object.prototype.hasOwnProperty.call(sourceStatesDescriptor, 'value')
-        || !sourceStatesDescriptor.enumerable
-        || !sourceStatesDescriptor.value || typeof sourceStatesDescriptor.value !== 'object'
-        || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'Taunt alternatives require a safely readable own-data source-field ledger when present');
-    }
-    try {
-      sourceStateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sourceStatesDescriptor.value);
-    } catch (_reflectionError) {
-      throw new TypeError('Taunt source-field descriptors must be safely readable');
+  if (!sourceStatesDescriptor
+      || !Object.prototype.hasOwnProperty.call(sourceStatesDescriptor, 'value')
+      || !sourceStatesDescriptor.enumerable
+      || !sourceStatesDescriptor.value || typeof sourceStatesDescriptor.value !== 'object'
+      || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
+    fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+      'Taunt alternatives require a complete own-data source-field ledger');
+  }
+  try {
+    sourceStateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sourceStatesDescriptor.value);
+  } catch (_reflectionError) {
+    throw new TypeError('Taunt source-field descriptors must be safely readable');
+  }
+  for (const [field, expected] of [['alive', 'boolean_true'], ['hp', 'number_positive']]) {
+    const descriptor = sourceStateDescriptors[field];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !descriptor.enumerable || descriptor.value !== expected) {
+      fail('LIVE_HYPOTHESIS_TAUNT_CASTER_LIFE_UNRESOLVED',
+        'Taunt alternatives require explicit typed life-state evidence for ' + field);
     }
   }
   for (const field of fields) {
@@ -915,9 +922,9 @@ function validateTauntStatePatch({ roster, unitId, path, op, value }) {
       fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
         'a Taunt hypothesis may not overwrite a source-present caster tuple');
     }
-    const descriptor = sourceStateDescriptors ? sourceStateDescriptors[field] : null;
-    if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
-        || !descriptor.enumerable || descriptor.value !== 'absent')) {
+    const descriptor = sourceStateDescriptors[field];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !descriptor.enumerable || descriptor.value !== 'absent') {
       fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
         'Taunt alternatives require explicit source absence for ' + field);
     }

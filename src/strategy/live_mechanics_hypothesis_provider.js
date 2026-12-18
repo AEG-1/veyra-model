@@ -1129,17 +1129,14 @@ const seenAegisLogIds = new Set();
     if (!alive || alive.value !== true || !hp
         || typeof hp.value !== 'number' || !Number.isFinite(hp.value) || hp.value <= 0) return false;
     try {
-      const states = Object.getOwnPropertyDescriptor(sourceActor, 'sourceFieldStates');
-      if (states) {
-        if (!Object.prototype.hasOwnProperty.call(states, 'value') || !states.enumerable
-            || !states.value || typeof states.value !== 'object' || Array.isArray(states.value)) {
-          return false;
-        }
-        for (const [field, expected] of [['alive', 'boolean_true'], ['hp', 'number_positive']]) {
-          const tag = Object.getOwnPropertyDescriptor(states.value, field);
-          if (tag && (!Object.prototype.hasOwnProperty.call(tag, 'value')
-              || !tag.enumerable || tag.value !== expected)) return false;
-        }
+      const states = ownEnumerableDataValue(sourceActor, 'sourceFieldStates');
+      if (!states || !states.value || typeof states.value !== 'object' || Array.isArray(states.value)) {
+        return false;
+      }
+      for (const [field, expected] of [['alive', 'boolean_true'], ['hp', 'number_positive']]) {
+        const tag = Object.getOwnPropertyDescriptor(states.value, field);
+        if (!tag || !Object.prototype.hasOwnProperty.call(tag, 'value')
+            || !tag.enumerable || tag.value !== expected) return false;
       }
     } catch (_reflectionError) {
       return false;
@@ -1153,17 +1150,14 @@ const seenAegisLogIds = new Set();
       for (const field of fields) {
         if (Object.getOwnPropertyDescriptor(sourceActor, field)) return false;
       }
-      const states = Object.getOwnPropertyDescriptor(sourceActor, 'sourceFieldStates');
-      if (states) {
-        if (!Object.prototype.hasOwnProperty.call(states, 'value') || !states.enumerable
-            || !states.value || typeof states.value !== 'object' || Array.isArray(states.value)) {
-          return false;
-        }
-        for (const field of fields) {
-          const tag = Object.getOwnPropertyDescriptor(states.value, field);
-          if (tag && (!Object.prototype.hasOwnProperty.call(tag, 'value')
-              || !tag.enumerable || tag.value !== 'absent')) return false;
-        }
+      const states = ownEnumerableDataValue(sourceActor, 'sourceFieldStates');
+      if (!states || !states.value || typeof states.value !== 'object' || Array.isArray(states.value)) {
+        return false;
+      }
+      for (const field of fields) {
+        const tag = Object.getOwnPropertyDescriptor(states.value, field);
+        if (!tag || !Object.prototype.hasOwnProperty.call(tag, 'value')
+            || !tag.enumerable || tag.value !== 'absent') return false;
       }
       let prototype = Object.getPrototypeOf(sourceActor);
       for (let depth = 0; prototype !== null; depth += 1) {
