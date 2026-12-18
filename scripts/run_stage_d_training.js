@@ -1738,6 +1738,8 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
   const actorRef = observation.perspective?.actorRef;
   const actor = observation.units.find(unit => unit.ref === actorRef);
   const resourceTransitionActor = actor && actor.side === 'self' ? actor : null;
+  let actorResourceSnapshot = null;
+  let actorResourceSnapshotAttempted = false;
   if (actor && actor.side === 'self') {
     const hp = numeric(actor.public?.hp);
     const maxHp = numeric(actor.public?.maxHP);
@@ -1755,19 +1757,8 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
       values.actor_tokens_known = 1;
       values.actor_tokens = tokens;
     }
-    // Resource aliases are one Engine ledger, not independent fallbacks.
-    // Reuse the maintained reducer so conflicting or explicitly unknown
-    // aliases cannot be collapsed into a seemingly valid feature value.
-    try {
-      const resourceState = trainingModules().AdvancedResource.readAdvancedResource(actor.public);
-      values.actor_resource_known = 1;
-      values.actor_resource_fraction = Math.max(
-        0, Math.min(1, resourceState.value / resourceState.max)
-      );
-    } catch (_unknownResourceState) {
-      // Preserve unknownness for missing, null, malformed, accessor-backed or
-      // conflicting current resource/max observations.
-    }
+    // Resource state is populated below from the same read set as a valid
+    // candidate transition preview, or from one standalone reducer snapshot.
   }
   const tokenCost = numeric(candidate.tokenCost ?? candidate.cost);
   const resourceCost = numeric(candidate.resourceCost);
@@ -1859,10 +1850,12 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
           values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
         } else {
           try {
+            actorResourceSnapshotAttempted = true;
             const preview = trainingModules().AdvancedResource.previewResourceTransition(
               resourceTransitionActor.public, safeTransition
             );
             if (preview) {
+              actorResourceSnapshot = { value: preview.before, max: preview.max };
               values.candidate_resource_transition_delta_known = 1;
               values.candidate_resource_transition_delta = preview.delta;
               values.candidate_resource_transition_max_known = 1;
@@ -1888,8 +1881,12 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
           } catch (error) {
             // Actor-ledger unknownness/conflicts block a valid transition
             // preview; malformed formulas/operands stay in a separate class.
+            const sourceReadSetRejected = error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+              && (error?.reason === 'source_changed_during_snapshot'
+                || error?.reason === 'snapshot_read_set_limit');
             if (error?.code === 'RESOURCE_STATE_UNKNOWN'
-                || error?.code === 'RESOURCE_STATE_ALIAS_CONFLICT') {
+                || error?.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
+                || sourceReadSetRejected) {
               values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
             } else {
               setTransitionDisposition('malformed');
@@ -1899,6 +1896,30 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
       }
     }
   }
+  // Candidate action effects and actor resource fraction must describe the
+  // same decision-time snapshot. A successful transition preview already
+  // carries the actor's before/max values from its combined read set; do not
+  // re-read those aliases and risk pairing a different state with the preview.
+  // When no preview was attempted, use one standalone Engine reducer snapshot.
+  if (resourceTransitionActor && !actorResourceSnapshotAttempted) {
+    try {
+      actorResourceSnapshot = trainingModules().AdvancedResource.readAdvancedResource(
+        resourceTransitionActor.public
+      );
+    } catch (_unknownResourceState) {
+      // Preserve unknownness for absent, malformed or conflicting aliases.
+    }
+  }
+  if (actorResourceSnapshot && typeof actorResourceSnapshot.value === 'number'
+      && Number.isFinite(actorResourceSnapshot.value)
+      && typeof actorResourceSnapshot.max === 'number'
+      && Number.isFinite(actorResourceSnapshot.max) && actorResourceSnapshot.max > 0) {
+    values.actor_resource_known = 1;
+    values.actor_resource_fraction = Math.max(
+      0, Math.min(1, actorResourceSnapshot.value / actorResourceSnapshot.max)
+    );
+  }
+
   const targets = [];
   if (typeof candidate.target === 'string') targets.push(candidate.target);
   if (Array.isArray(candidate.targets)) targets.push(...candidate.targets.filter(value => typeof value === 'string'));
