@@ -2514,10 +2514,12 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
       if (readinessSourceState === 'undefined' && !sourceField) {
         throw new TypeError(label + ' undefined readiness state is missing its source field: ' + spec.field);
       }
-      if (readinessSourceState === 'multiple_aliases'
-          && arraySome(spec.sourceFields, field => !sourcePresent.has(field))) {
-        throw new TypeError(label + ' readiness alias conflict is missing a declared alias: ' + spec.field);
-      }
+      // The readiness sidecar is captured from own and inherited
+      // descriptors before the JSON-visible sourceFieldsPresent projection.
+      // A conflict may therefore legitimately have no own enumerable alias
+      // names (for example, two distinct inherited aliases or one hidden
+      // alias). Multiple aliases is already fail-closed knownness; preserve it
+      // instead of rejecting the whole belief for omitted JSON keys.
       fields[spec.field] = {
         value: null,
         knownness: readinessKnownness,
