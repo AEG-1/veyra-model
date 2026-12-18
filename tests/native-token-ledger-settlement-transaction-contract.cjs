@@ -401,6 +401,39 @@ function noMutationResolver({ state }) {
     }
   }
 
+  // The token-specific own-data requirement applies to the action actor,
+  // not unrelated roster members. Other rows still pass through the existing
+  // generic resolver validation path.
+  {
+    const roster = makeRoster();
+    let resolvedOpponent = null;
+    const resolver = ({ state }) => {
+      const afterState = state.slice();
+      resolvedOpponent = { ...state[1] };
+      delete resolvedOpponent.alive;
+      Object.defineProperty(resolvedOpponent, 'alive', {
+        configurable: true,
+        enumerable: true,
+        get() { throw new Error('non-actor alive getter must not execute'); }
+      });
+      afterState[1] = resolvedOpponent;
+      return {
+        afterState,
+        mutations: [{ unitId: 'token-ledger-opponent', fields: ['alive'] }],
+        uncertainty: []
+      };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(765),
+      eventKey: 'native-token-life-gate-actor-scope'
+    }), error => error?.code !== 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+      || error.field !== 'alive',
+    'the token-specific alive disposition must not be attributed to another unit');
+    assert.equal(roster[0].tokens, 10);
+    assert.equal(roster[0].resource, 0);
+    assert.equal(resolvedOpponent.tokens, undefined);
+  }
+
   // Even when the resolver returns a Proxy around an own boolean data
   // property, the gated validation must reuse the captured descriptor value
   // rather than invoking the Proxy's ordinary get trap for `alive`.
