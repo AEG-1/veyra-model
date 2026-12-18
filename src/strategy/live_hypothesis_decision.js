@@ -476,9 +476,11 @@ const trustedHypothesisSets = new WeakSet();
 function freezeHypothesisGraph(value, seen = new WeakSet()) {
   if (!value || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(value);
+  for (let index = 0; index < keys.length; index += 1) {
+    const descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, keys[index]);
+    if (!descriptor
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
       throw new TypeError('built hypothesis output must contain only own data properties');
     }
     freezeHypothesisGraph(descriptor.value, seen);
