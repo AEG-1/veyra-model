@@ -4183,6 +4183,17 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     }
     return true;
   };
+  const advanceReadExpectation = (record, field, previousDescriptor, nextDescriptor) => {
+    let matched = false;
+    for (let index = 0; index < readSet.length; index += 1) {
+      const entry = readSet[index];
+      if (entry.record !== record || entry.field !== field) continue;
+      if (!sameDescriptor(entry.descriptor, previousDescriptor)) return false;
+      entry.descriptor = nextDescriptor;
+      matched = true;
+    }
+    return matched;
+  };
   const ownData = (record, field, label, required = true, track = true) => {
     if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
@@ -4443,6 +4454,18 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         'recipient.' + snapshot.field + ' did not retain the requested cleanse replacement',
         { field: snapshot.field, reason: 'commit_mismatch' });
+    }
+    // The parent write is the transaction's one expected source-state
+    // transition. Advance only that read-set descriptor after the committed
+    // descriptor has been independently verified; all other source reads
+    // remain pinned to their original values during post-commit validation.
+    if (!advanceReadExpectation(
+      recipient, snapshot.field, snapshot.parentDescriptor, after
+    )) {
+      rollbackOwnedParent();
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' read-set expectation could not be advanced',
+        { field: snapshot.field, reason: 'read_set_transition_invalid' });
     }
     if (!validateReadSet()) {
       rollbackOwnedParent();
