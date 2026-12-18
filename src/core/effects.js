@@ -726,13 +726,63 @@ function snapshotInheritedPolicyFields(prototype, field) {
   return { fields, basePrototype };
 }
 
-function snapshotCombatantRowForPolicy(value, field) {
+function snapshotCombatantInheritedFieldNames(value, field) {
+  let current;
+  try {
+    current = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+  } catch (_reflectionError) {
+    aegisEngineSnapshotFailure(field, 'row_prototype_reflection_failed');
+  }
+  const visited = [];
+  const names = [];
+  for (let depth = 0; current !== null; depth += 1) {
+    if (depth >= 32) aegisEngineSnapshotFailure(field, 'row_prototype_depth_exceeded');
+    for (let index = 0; index < visited.length; index += 1) {
+      if (visited[index] === current) aegisEngineSnapshotFailure(field, 'row_prototype_cycle');
+    }
+    visited[visited.length] = current;
+    let keys;
+    try {
+      keys = EFFECTS_REFLECT_OWN_KEYS(current);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'row_prototype_keys_reflection_failed');
+    }
+    if (!keys || keys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+      aegisEngineSnapshotFailure(field, 'row_prototype_too_many_members');
+    }
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      let descriptor;
+      try {
+        descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, key);
+      } catch (_reflectionError) {
+        aegisEngineSnapshotFailure(field, 'row_prototype_descriptor_reflection_failed');
+      }
+      if (!descriptor) aegisEngineSnapshotFailure(field, 'row_prototype_descriptor_missing');
+      if (typeof key !== 'string') continue;
+      let seen = false;
+      for (let nameIndex = 0; nameIndex < names.length; nameIndex += 1) {
+        if (names[nameIndex] === key) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) names[names.length] = key;
+    }
+    try {
+      current = EFFECTS_OBJECT_GET_PROTOTYPE_OF(current);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'row_prototype_reflection_failed');
+    }
+  }
+  return names;
+}
+
+function snapshotCombatantRowForPolicy(value, field, cloneState) {
   let isArray;
-  let prototype;
   let keys;
   try {
     isArray = EFFECTS_ARRAY_IS_ARRAY(value);
-    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
     keys = EFFECTS_REFLECT_OWN_KEYS(value);
   } catch (_reflectionError) {
     aegisEngineSnapshotFailure(field, 'row_reflection_failed');
@@ -743,11 +793,9 @@ function snapshotCombatantRowForPolicy(value, field) {
   if (!keys || keys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
     aegisEngineSnapshotFailure(field, 'too_many_members');
   }
-  const inherited = snapshotInheritedPolicyFields(prototype, field);
 
-  const record = EFFECTS_OBJECT_CREATE(prototype === null ? null : EFFECTS_OBJECT_PROTOTYPE);
-  const accessorFields = [];
-  const nonEnumerableDataFields = [];
+  const inheritedFields = snapshotCombatantInheritedFieldNames(value, field);
+  const record = EFFECTS_OBJECT_CREATE(EFFECTS_OBJECT_PROTOTYPE);
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
     let descriptor;
@@ -765,33 +813,25 @@ function snapshotCombatantRowForPolicy(value, field) {
       aegisEngineSnapshotFailure(field, 'member_key_too_long');
     }
     if (!aegisEngineSnapshotHasOwn(descriptor, 'value')) {
-      accessorFields[accessorFields.length] = {
-        key,
-        enumerable: descriptor.enumerable === true
-      };
+      EFFECTS_OBJECT_DEFINE_PROPERTY(record, key, {
+        get: policySnapshotAccessorSentinel,
+        set: policySnapshotAccessorSentinel,
+        enumerable: descriptor.enumerable === true,
+        configurable: true
+      });
       continue;
     }
+    const nested = cloneAegisEngineSnapshotValue(
+      descriptor.value, cloneState, field + '.' + key, 1, true
+    );
     EFFECTS_OBJECT_DEFINE_PROPERTY(record, key, {
-      value: descriptor.value,
+      value: nested,
       writable: true,
-      enumerable: true,
+      enumerable: descriptor.enumerable === true,
       configurable: true
     });
-    if (descriptor.enumerable !== true) {
-      nonEnumerableDataFields[nonEnumerableDataFields.length] = {
-        key,
-        writable: descriptor.writable === true,
-        configurable: descriptor.configurable === true
-      };
-    }
   }
-  return {
-    record,
-    accessorFields,
-    nonEnumerableDataFields,
-    inheritedFields: inherited.fields,
-    inheritedBasePrototype: inherited.basePrototype
-  };
+  return { record, inheritedFields };
 }
 
 function policySnapshotAccessorSentinel() {
@@ -807,125 +847,65 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
   } catch (_reflectionError) {
     return null;
   }
-  let length = 1;
-  if (isArray) {
-    let lengthDescriptor;
+  if (!isArray) return null;
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+  } catch (_reflectionError) {
+    return null;
+  }
+  const length = lengthDescriptor && aegisEngineSnapshotHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(length) || length < 1
+      || length > EFFECTS_NATIVE_SNAPSHOT_MAX_NODES) return null;
+
+  const snapshot = new EFFECTS_ARRAY_CONSTRUCTOR(length);
+  const inheritedFields = new EFFECTS_ARRAY_CONSTRUCTOR(length);
+  const ownedRows = [];
+  const ownedIndices = [];
+  const cloneState = {
+    active: new EFFECTS_WEAKSET_CONSTRUCTOR(),
+    nodes: 0,
+    stringUnits: 0
+  };
+  for (let index = 0; index < length; index += 1) {
+    let slot;
     try {
-      lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+      slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
     } catch (_reflectionError) {
       return null;
     }
-    if (!lengthDescriptor || !aegisEngineSnapshotHasOwn(lengthDescriptor, 'value')
-        || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
-        || lengthDescriptor.value < 1
-        || lengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_NODES) return null;
-    length = lengthDescriptor.value;
-  }
-
-  const preparedRoster = new EFFECTS_ARRAY_CONSTRUCTOR(length);
-  const rowMetadata = new EFFECTS_ARRAY_CONSTRUCTOR(length);
-  for (let index = 0; index < length; index += 1) {
-    let row = value;
-    if (isArray) {
-      let slot;
-      try {
-        slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
-      } catch (_reflectionError) {
-        return null;
-      }
-      if (!slot || !aegisEngineSnapshotHasOwn(slot, 'value')) return null;
-      row = slot.value;
-    }
+    if (!slot || !aegisEngineSnapshotHasOwn(slot, 'value')) return null;
+    const row = slot.value;
     if (row && typeof row === 'object'
         && effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, row)) {
-      // Genuine Engine-issued rows retain their exact source identity for the
-      // existing ownership-aware clone. A Proxy wrapper never reaches this
-      // branch because private WeakSet membership is identity-based.
-      effectsWriteArrayIndex(preparedRoster, index, row);
-      effectsWriteArrayIndex(rowMetadata, index, null);
-    } else {
-      let rowSnapshot;
-      try {
-        rowSnapshot = snapshotCombatantRowForPolicy(
-          row, 'enginePolicyCombatants[' + String(index) + ']'
-        );
-      } catch (_snapshotError) {
-        return null;
-      }
-      effectsWriteArrayIndex(preparedRoster, index, rowSnapshot.record);
-      effectsWriteArrayIndex(rowMetadata, index, rowSnapshot);
+      ownedRows[ownedRows.length] = row;
+      ownedIndices[ownedIndices.length] = index;
+      inheritedFields[index] = [];
+      continue;
     }
+    let rowSnapshot;
+    try {
+      rowSnapshot = snapshotCombatantRowForPolicy(
+        row, 'enginePolicyCombatants[' + String(index) + ']', cloneState
+      );
+    } catch (_snapshotError) {
+      return null;
+    }
+    effectsWriteArrayIndex(snapshot, index, rowSnapshot.record);
+    effectsWriteArrayIndex(inheritedFields, index, rowSnapshot.inheritedFields);
   }
 
-  const cloned = cloneCombatantsWithExistingOwnership(preparedRoster, false);
-  if (!cloned) return null;
-  for (let index = 0; index < length; index += 1) {
-    const metadataSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rowMetadata, String(index));
-    const metadata = metadataSlot && aegisEngineSnapshotHasOwn(metadataSlot, 'value')
-      ? metadataSlot.value : null;
-    if (!metadata) continue;
-    const rowSlot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(cloned, String(index));
-    if (!rowSlot || !aegisEngineSnapshotHasOwn(rowSlot, 'value')) return null;
-    const clonedRow = rowSlot.value;
-
-    const nonEnumerable = metadata.nonEnumerableDataFields;
-    for (let fieldIndex = 0; fieldIndex < nonEnumerable.length; fieldIndex += 1) {
-      const entry = nonEnumerable[fieldIndex];
-      const descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(clonedRow, entry.key);
-      if (!descriptor || !aegisEngineSnapshotHasOwn(descriptor, 'value')) return null;
-      EFFECTS_OBJECT_DEFINE_PROPERTY(clonedRow, entry.key, {
-        value: descriptor.value,
-        writable: entry.writable,
-        enumerable: false,
-        configurable: entry.configurable
-      });
-    }
-
-    const accessors = metadata.accessorFields;
-    for (let fieldIndex = 0; fieldIndex < accessors.length; fieldIndex += 1) {
-      const entry = accessors[fieldIndex];
-      EFFECTS_OBJECT_DEFINE_PROPERTY(clonedRow, entry.key, {
-        get: policySnapshotAccessorSentinel,
-        set: policySnapshotAccessorSentinel,
-        enumerable: entry.enumerable,
-        configurable: true
-      });
-    }
-
-    const inheritedFields = metadata.inheritedFields;
-    if (inheritedFields.length) {
-      const inheritedPrototype = EFFECTS_OBJECT_CREATE(metadata.inheritedBasePrototype);
-      for (let fieldIndex = 0; fieldIndex < inheritedFields.length; fieldIndex += 1) {
-        EFFECTS_OBJECT_DEFINE_PROPERTY(inheritedPrototype, inheritedFields[fieldIndex], {
-          value: undefined, writable: false, enumerable: false, configurable: true
-        });
-      }
-      const inheritedRow = EFFECTS_OBJECT_CREATE(inheritedPrototype);
-      let ownKeys;
-      try {
-        ownKeys = EFFECTS_REFLECT_OWN_KEYS(clonedRow);
-      } catch (_reflectionError) {
-        return null;
-      }
-      for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
-        const key = ownKeys[keyIndex];
-        let descriptor;
-        try {
-          descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(clonedRow, key);
-        } catch (_reflectionError) {
-          return null;
-        }
-        if (!descriptor) return null;
-        EFFECTS_OBJECT_DEFINE_PROPERTY(inheritedRow, key, descriptor);
-      }
-      EFFECTS_OBJECT_DEFINE_PROPERTY(cloned, String(index), {
-        value: inheritedRow, writable: true, enumerable: true, configurable: true
-      });
+  if (ownedRows.length > 0) {
+    const ownedSnapshot = cloneCombatantsWithExistingOwnership(ownedRows, true);
+    if (!ownedSnapshot) return null;
+    for (let index = 0; index < ownedIndices.length; index += 1) {
+      const clonedRow = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ownedSnapshot, String(index));
+      if (!clonedRow || !aegisEngineSnapshotHasOwn(clonedRow, 'value')) return null;
+      effectsWriteArrayIndex(snapshot, ownedIndices[index], clonedRow.value);
     }
   }
-  return isArray ? cloned : (
-    EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(cloned, '0')?.value
-  );
+  return { combatants: snapshot, inheritedFields };
 }
 
 const TAUNT_STATUS_FIELDS = Object.freeze([
