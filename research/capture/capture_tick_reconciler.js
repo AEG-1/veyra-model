@@ -18,6 +18,21 @@ const CAPTURE_TICK_SET = Set;
 const CAPTURE_TICK_SET_ADD = CAPTURE_TICK_SET.prototype.add;
 const CAPTURE_TICK_SET_HAS = CAPTURE_TICK_SET.prototype.has;
 const CAPTURE_TICK_REFLECT_APPLY = Reflect.apply;
+const CAPTURE_TICK_MAP = Map;
+const CAPTURE_TICK_MAP_SET = CAPTURE_TICK_MAP.prototype.set;
+
+function captureTickMapSet(map, key, value) {
+  CAPTURE_TICK_REFLECT_APPLY(CAPTURE_TICK_MAP_SET, map, [key, value]);
+}
+
+function captureTickMapFromEntries(entries) {
+  const result = new CAPTURE_TICK_MAP();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    captureTickMapSet(result, entry[0], entry[1]);
+  }
+  return result;
+}
 
 function captureTickSetAdd(set, value) {
   CAPTURE_TICK_REFLECT_APPLY(CAPTURE_TICK_SET_ADD, set, [value]);
@@ -56,7 +71,8 @@ function own(value, key) {
 
 function manifestValue(member, path) {
   let cursor = member?.loadout;
-  for (const key of path) {
+  for (let index = 0; index < path.length; index += 1) {
+    const key = path[index];
     if (!isRecord(cursor) || !own(cursor, key)) return { present: false, value: undefined };
     cursor = cursor[key];
   }
@@ -269,7 +285,10 @@ function getOrCreateProfile(profiles, manifestMembers, unitKey, side) {
   if (!profiles.has(unitKey)) {
     const manifestMember = manifestMembers.get(unitKey) ?? null;
     const fieldStates = {};
-    for (const fieldName of Object.keys(PROFILE_FIELDS)) fieldStates[fieldName] = createFieldState();
+    const fieldNames = Object.keys(PROFILE_FIELDS);
+    for (let index = 0; index < fieldNames.length; index += 1) {
+      fieldStates[fieldNames[index]] = createFieldState();
+    }
     profiles.set(unitKey, {
       unitKey,
       side: side ?? manifestMember?.side ?? null,
@@ -441,8 +460,7 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
 }
 
 function tokenSnapshotRows(bundle) {
-  return [
-    ...(bundle.turnSnapshots || []).map((snapshot, index) => ({
+  const turnRows = (bundle.turnSnapshots || []).map((snapshot, index) => ({
       sourceFamily: 'turns',
       snapshotIndex: index,
       observationId: snapshot.observationId ?? null,
@@ -452,8 +470,8 @@ function tokenSnapshotRows(bundle) {
       lastLogId: null,
       units: snapshot.units || [],
       provenance: clone(snapshot.provenance || null)
-    })),
-    ...(bundle.rawSnapshots || []).map((snapshot, index) => ({
+  }));
+  const rawRows = (bundle.rawSnapshots || []).map((snapshot, index) => ({
       sourceFamily: 'raw',
       snapshotIndex: index,
       observationId: snapshot.kind ?? null,
@@ -463,8 +481,8 @@ function tokenSnapshotRows(bundle) {
       lastLogId: snapshot.lastLogId ?? null,
       units: snapshot.units || [],
       provenance: clone(snapshot.provenance || null)
-    }))
-  ];
+  }));
+  return turnRows.concat(rawRows);
 }
 
 function actionLikeTokenLog(row) {
@@ -550,7 +568,7 @@ function resolveIntervalActionActorIdentity(row, beforeIndex, afterIndex, expect
 
 function actionIntervalForTokenTransition(bundle, before, after, actorKey, actorSide) {
   const allRows = Array.isArray(bundle.logRows) ? bundle.logRows : [];
-  const conflicts = new Set((bundle.conflicts || []).map(item => Number(item.logId))
+  const conflicts = captureTickSetFromArray((bundle.conflicts || []).map(item => Number(item.logId))
     .filter(Number.isSafeInteger));
   const beforeCursor = before.sourceFamily === 'raw' ? before.lastLogId : null;
   const afterCursor = after.sourceFamily === 'raw' ? after.lastLogId : null;
@@ -658,7 +676,8 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
 
 function indexSnapshotUnitsByKey(units) {
   const occurrences = new Map();
-  for (const [unitIndex, unit] of units.entries()) {
+  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+    const unit = units[unitIndex];
     const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
     if (!key) continue;
     const rows = occurrences.get(key) || [];
@@ -686,7 +705,8 @@ function snapshotIdentityRows(rows) {
 function buildTokenBalanceReconciliation(bundle) {
   const snapshots = tokenSnapshotRows(bundle);
   const byFamily = new Map();
-  for (const snapshot of snapshots) {
+  for (let snapshotIndex = 0; snapshotIndex < snapshots.length; snapshotIndex += 1) {
+    const snapshot = snapshots[snapshotIndex];
     const list = byFamily.get(snapshot.sourceFamily) || [];
     list.push(snapshot);
     byFamily.set(snapshot.sourceFamily, list);
@@ -721,10 +741,12 @@ function buildTokenBalanceReconciliation(bundle) {
       reconciledSnapshotPairCount += 1;
       const beforeIndex = indexSnapshotUnitsByKey(before.units);
       const afterIndex = indexSnapshotUnitsByKey(after.units);
-      const ambiguousKeys = new Set([
+      const ambiguousKeys = captureTickSetFromArray([
         ...beforeIndex.ambiguous.keys(), ...afterIndex.ambiguous.keys()
       ]);
-      for (const unitKey of [...ambiguousKeys].sort()) {
+      const sortedAmbiguousKeys = [...ambiguousKeys].sort();
+      for (let ambiguousIndex = 0; ambiguousIndex < sortedAmbiguousKeys.length; ambiguousIndex += 1) {
+        const unitKey = sortedAmbiguousKeys[ambiguousIndex];
         const beforeRows = beforeIndex.ambiguous.get(unitKey) || [];
         const afterRows = afterIndex.ambiguous.get(unitKey) || [];
         actorIdentityAmbiguities.push({
@@ -881,17 +903,20 @@ function buildCaptureTickLedgerResearch430(bundle) {
   }
 
   const matchId = String(bundle.matchId);
-  const manifestMembers = new Map((bundle.manifest?.roster || []).map(member => [String(member.unitKey), member]));
+  const manifestMembers = captureTickMapFromEntries((bundle.manifest?.roster || [])
+    .map(member => [String(member.unitKey), member]));
   const profiles = new Map();
   for (const member of manifestMembers.values()) {
     getOrCreateProfile(profiles, manifestMembers, String(member.unitKey), member.side ?? null);
   }
-  const conflictedLogIds = new Set((bundle.conflicts || []).map(item => Number(item.logId)).filter(Number.isSafeInteger));
+  const conflictedLogIds = captureTickSetFromArray((bundle.conflicts || []).map(item => Number(item.logId))
+    .filter(Number.isSafeInteger));
   const eventTicks = [];
-  const sortedRows = [...bundle.logRows].sort((a, b) => Number(a.logId) - Number(b.logId));
+  const sortedRows = bundle.logRows.slice().sort((a, b) => Number(a.logId) - Number(b.logId));
   let previousLogId = null;
 
-  for (const row of sortedRows) {
+  for (let rowIndex = 0; rowIndex < sortedRows.length; rowIndex += 1) {
+    const row = sortedRows[rowIndex];
     const logId = Number(row.logId);
     if (!Number.isSafeInteger(logId) || logId <= 0 || conflictedLogIds.has(logId)) continue;
     if (previousLogId !== null && logId <= previousLogId) {
@@ -909,7 +934,9 @@ function buildCaptureTickLedgerResearch430(bundle) {
     const roleParticipants = { actor, target };
     const touched = {};
 
-    for (const [fieldName, definition] of Object.entries(PROFILE_FIELDS)) {
+    const profileFieldEntries = Object.entries(PROFILE_FIELDS);
+    for (let fieldIndex = 0; fieldIndex < profileFieldEntries.length; fieldIndex += 1) {
+      const [fieldName, definition] = profileFieldEntries[fieldIndex];
       const participant = roleParticipants[definition.role];
       if (!participant || !own(formula, definition.formulaKey)) continue;
       const profile = getOrCreateProfile(profiles, manifestMembers, participant.unitKey, participant.side);
@@ -931,11 +958,14 @@ function buildCaptureTickLedgerResearch430(bundle) {
     }
 
     const unitProfileAfter = {};
-    for (const unitKey of new Set([actor?.unitKey, target?.unitKey].filter(Boolean))) {
+    const touchedUnitKeys = captureTickSetFromArray([actor?.unitKey, target?.unitKey].filter(Boolean));
+    for (const unitKey of touchedUnitKeys) {
       const profile = getOrCreateProfile(profiles, manifestMembers, unitKey,
         roleParticipants.actor?.unitKey === unitKey ? roleParticipants.actor.side : roleParticipants.target?.side);
       const fieldAfter = {};
-      for (const [fieldName, state] of Object.entries(profile.fieldStates)) {
+      const fieldStateEntries = Object.entries(profile.fieldStates);
+      for (let fieldIndex = 0; fieldIndex < fieldStateEntries.length; fieldIndex += 1) {
+        const [fieldName, state] = fieldStateEntries[fieldIndex];
         const justObserved = touched[unitKey]?.fields?.[fieldName];
         fieldAfter[fieldName] = justObserved?.after ?? snapshotFieldState(state, null);
       }
@@ -965,7 +995,9 @@ function buildCaptureTickLedgerResearch430(bundle) {
   const unitProfiles = {};
   for (const [unitKey, profile] of profiles.entries()) {
     const fields = {};
-    for (const [fieldName, state] of Object.entries(profile.fieldStates)) {
+    const fieldStateEntries = Object.entries(profile.fieldStates);
+    for (let fieldIndex = 0; fieldIndex < fieldStateEntries.length; fieldIndex += 1) {
+      const [fieldName, state] = fieldStateEntries[fieldIndex];
       const definition = PROFILE_FIELDS[fieldName];
       const manifest = manifestValue(profile.manifestMember, definition.manifestPath);
       fields[fieldName] = summarizeField(state, manifest);
@@ -1059,7 +1091,8 @@ function buildCaptureObservationTickLedgerSetResearch430(matchGroups, { archiveS
   const matches = {};
   const rejectedMatches = [];
   let inputRecordCount = 0;
-  for (const group of matchGroups) {
+  for (let groupIndex = 0; groupIndex < matchGroups.length; groupIndex += 1) {
+    const group = matchGroups[groupIndex];
     const matchId = group?.matchId == null ? null : String(group.matchId);
     if (!matchId || !Array.isArray(group.records)) {
       rejectedMatches.push({ matchId, code: 'R430_MATCH_GROUP_INVALID', message: 'group requires a matchId and records array' });
