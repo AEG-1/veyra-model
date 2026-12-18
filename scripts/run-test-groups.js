@@ -7,9 +7,9 @@ const { TEST_GROUPS, TEST_GROUP_ORDER } = require('./test-groups.js');
 const ROOT = path.resolve(__dirname, '..');
 
 // These four independent, CPU-heavy simulator fixtures dominate the
-// training-evaluation wall time. Run all other tests first (including the
-// focused R824 mark-lifecycle guard), then schedule only these fixtures with
-// two workers. No test is omitted and every test remains a separate process.
+// training-evaluation wall time. Run the focused R824 mark-lifecycle guard first,
+// then overlap the remaining independent serial contracts with this bounded
+// two-worker pool. A failure in either lane cancels the other; no test is omitted.
 const PARALLEL_TESTS = Object.freeze([
   'tests/strategic-mechanics-r824-continuation-consumer.cjs',
   'tests/opponent-policy-engine-full-dimension-scale-r824.cjs',
@@ -36,18 +36,27 @@ function runSerialTest(groupName, testPath) {
   return 0;
 }
 
-function runBufferedTest(testPath) {
+function runBufferedTest(testPath, { signal } = {}) {
   return new Promise(resolve => {
     const stdout = [];
     const stderr = [];
     let settled = false;
+    let aborted = false;
+    let abortHandler = null;
+    let child;
+
     const finish = result => {
       if (settled) return;
       settled = true;
+      if (signal && abortHandler) signal.removeEventListener('abort', abortHandler);
       resolve(result);
     };
 
-    let child;
+    if (signal?.aborted) {
+      finish({ status: 0, aborted: true, stdout: '', stderr: '' });
+      return;
+    }
+
     try {
       child = spawn(process.execPath, [testPath], {
         cwd: ROOT,
@@ -58,20 +67,30 @@ function runBufferedTest(testPath) {
       return;
     }
 
+    abortHandler = () => {
+      if (settled || !child || child.killed) return;
+      aborted = true;
+      child.kill('SIGTERM');
+    };
+    if (signal) signal.addEventListener('abort', abortHandler, { once: true });
+    if (signal?.aborted) abortHandler();
+
     child.stdout.on('data', chunk => stdout.push(chunk));
     child.stderr.on('data', chunk => stderr.push(chunk));
     child.once('error', error => {
       finish({
-        status: 1,
+        status: aborted ? 0 : 1,
+        aborted,
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),
-        error
+        error: aborted ? undefined : error
       });
     });
-    child.once('close', (code, signal) => {
+    child.once('close', (code, closeSignal) => {
       finish({
-        status: Number.isInteger(code) ? code : 1,
-        signal: signal || null,
+        status: aborted ? 0 : Number.isInteger(code) ? code : 1,
+        aborted,
+        signal: closeSignal || null,
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8')
       });
@@ -79,7 +98,26 @@ function runBufferedTest(testPath) {
   });
 }
 
-async function runParallelTests(groupName, testPaths) {
+async function runSerialTests(groupName, testPaths, { signal, onFailure } = {}) {
+  for (const testPath of testPaths) {
+    if (signal?.aborted) return { status: 0, aborted: true };
+    process.stdout.write(`\n[${groupName}] ${testPath}\n`);
+    const result = await runBufferedTest(testPath, { signal });
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.aborted) return { status: 0, aborted: true };
+    if (result.error) {
+      process.stderr.write(`[${groupName}] failed to start ${testPath}: ${result.error.message}\n`);
+    }
+    if (result.status !== 0) {
+      process.stderr.write(`[${groupName}] ${testPath} failed (exit ${result.status})\n`);
+      onFailure?.();
+      return { status: result.status, testPath };
+    }
+  }
+  return { status: 0, aborted: false };
+}
+async function runParallelTests(groupName, testPaths, { signal, onFailure } = {}) {
   if (testPaths.length === 0) return 0;
 
   process.stdout.write(
@@ -92,16 +130,16 @@ async function runParallelTests(groupName, testPaths) {
   const workerCount = Math.min(PARALLEL_TEST_CONCURRENCY, testPaths.length);
 
   async function worker() {
-    while (nextIndex < testPaths.length && failure === null) {
+    while (nextIndex < testPaths.length && failure === null && !signal?.aborted) {
       const testPath = testPaths[nextIndex];
       nextIndex += 1;
       process.stdout.write(`[${groupName}] START parallel ${testPath}\n`);
 
-      const result = await runBufferedTest(testPath);
+      const result = await runBufferedTest(testPath, { signal });
       if (result.stdout) process.stdout.write(result.stdout);
       if (result.stderr) process.stderr.write(result.stderr);
 
-      if (result.error) {
+      if (result.aborted) return;\n\n      if (result.error) {
         process.stderr.write(
           `[${groupName}] failed to start ${testPath}: ${result.error.message}\n`
         );
@@ -112,6 +150,7 @@ async function runParallelTests(groupName, testPaths) {
           `[${groupName}] ${testPath} failed (exit ${result.status})${detail}\n`
         );
         failure = { status: result.status, testPath };
+        onFailure?.();
         return;
       }
       process.stdout.write(`[${groupName}] PASS parallel ${testPath}\n`);
@@ -126,38 +165,60 @@ function resolveGroupPlan(groupName, { fast = false } = {}) {
   const tests = TEST_GROUPS[groupName];
   if (!Array.isArray(tests)) throw new Error(`Unknown test group: ${groupName}`);
   const parallelSet = groupName === 'training-evaluation' ? new Set(PARALLEL_TESTS) : new Set();
-  const serialTests = tests.filter(testPath => !parallelSet.has(testPath));
-  // The explicit inventory order is the scheduler contract: use it for both
-  // full runs and Draft deferral rather than inheriting incidental group order.
+  const preflightSet = groupName === 'training-evaluation'
+    ? new Set(['tests/opponent-policy-engine-brand-guilt-r824.cjs'])
+    : new Set();
+  const preflightTests = tests.filter(testPath => preflightSet.has(testPath));
+  const serialTests = tests.filter(testPath => !parallelSet.has(testPath) && !preflightSet.has(testPath));
+  // Keep the R824 mark-lifecycle guard as an explicit preflight. The remainder
+  // of this group's serial contracts can then overlap the independent heavy
+  // fixture pool without allowing rollout work to start before that guard.
   const scheduledParallelTests = PARALLEL_TESTS.filter(testPath => tests.includes(testPath));
   const parallelTests = fast ? [] : scheduledParallelTests;
   const deferredTests = fast ? scheduledParallelTests : [];
-  return { totalTests: tests.length, serialTests, parallelTests, deferredTests };
+  return { totalTests: tests.length, preflightTests, serialTests, parallelTests, deferredTests };
 }
 
 async function runGroup(groupName, options = {}) {
   const fast = options.fast === true;
-  const { totalTests, serialTests, parallelTests, deferredTests } = resolveGroupPlan(groupName, { fast });
+  const { totalTests, preflightTests, serialTests, parallelTests, deferredTests } = resolveGroupPlan(groupName, { fast });
   process.stdout.write(`\n=== ${groupName} (${totalTests} tests${fast ? '; draft fast subset' : ''}) ===\n`);
-  // Preserve the established order: the focused R824 mark-lifecycle regression
-  // completes before any broader rollout fixture starts.
-  for (const testPath of serialTests) {
+
+  // The mark-lifecycle guard is a hard ordering preflight. No broader R824
+  // continuation fixture starts until this focused contract has passed.
+  for (const testPath of preflightTests) {
     const status = runSerialTest(groupName, testPath);
     if (status !== 0) return status;
   }
+
+  if (parallelTests.length > 0) {
+    // Run the remaining independent serial contracts alongside the bounded
+    // two-worker heavy-fixture pool. Either lane aborts the other on failure.
+    const controller = new AbortController();
+    const onFailure = () => controller.abort();
+    const [serialResult, parallelStatus] = await Promise.all([
+      runSerialTests(groupName, serialTests, { signal: controller.signal, onFailure }),
+      runParallelTests(groupName, parallelTests, { signal: controller.signal, onFailure })
+    ]);
+    if (serialResult.status !== 0) return serialResult.status;
+    if (parallelStatus !== 0) return parallelStatus;
+  } else {
+    for (const testPath of serialTests) {
+      const status = runSerialTest(groupName, testPath);
+      if (status !== 0) return status;
+    }
+  }
+
   for (const testPath of deferredTests) {
     process.stdout.write(`[${groupName}] DEFERRED ${testPath} (full validation only; not run in Draft fast mode)\n`);
   }
-  const parallelStatus = await runParallelTests(groupName, parallelTests);
-  if (parallelStatus !== 0) return parallelStatus;
   if (deferredTests.length > 0) {
-    process.stdout.write(`\nPASS ${groupName} fast subset (${serialTests.length} executed; ${deferredTests.length} heavy fixtures deferred)\n`);
+    process.stdout.write(`\nPASS ${groupName} fast subset (${preflightTests.length + serialTests.length} executed; ${deferredTests.length} heavy fixtures deferred)\n`);
   } else {
-    process.stdout.write(`\nPASS ${groupName} (${totalTests} tests; ${serialTests.length} serial, ${parallelTests.length} parallel)\n`);
+    process.stdout.write(`\nPASS ${groupName} (${totalTests} tests; ${preflightTests.length} preflight, ${serialTests.length} serial, ${parallelTests.length} parallel)\n`);
   }
   return 0;
 }
-
 async function main(argv = process.argv.slice(2)) {
   if (argv.length > 1) {
     process.stderr.write('Usage: node scripts/run-test-groups.js [all|fast|group-name]\n');
@@ -200,6 +261,7 @@ module.exports = {
   main,
   runGroup,
   runSerialTest,
+  runSerialTests,
   runParallelTests,
   PARALLEL_TESTS,
   PARALLEL_TEST_CONCURRENCY,
