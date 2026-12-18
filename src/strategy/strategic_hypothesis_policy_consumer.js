@@ -549,7 +549,8 @@ function currentViewerReadinessFieldKnown(observation, field) {
   if (!row || row.status !== 'observed') return false;
   if (field === 'available') {
     return typeof row.value === 'boolean'
-      && (row.sourceState === 'boolean_true' || row.sourceState === 'boolean_false');
+      && ((row.value === true && row.sourceState === 'boolean_true')
+        || (row.value === false && row.sourceState === 'boolean_false'));
   }
   return typeof row.value === 'number' && SAFE_NUMBER_IS_FINITE(row.value) && row.value >= 0
     && (row.sourceState === 'number_zero' || row.sourceState === 'number_positive')
