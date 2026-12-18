@@ -10057,11 +10057,19 @@ function commitTimedModifierPlans(plans) {
     effectsAppendArrayValue(allWrites, parentWrites[index]);
   }
   const inspectWritesAndSources = (
-    expectedKey, writeMismatchReason, sourceMismatchReason = writeMismatchReason
+    expectedKey, writeMismatchReason, sourceMismatchReason = writeMismatchReason,
+    sourceFirst = false
   ) => {
-    // Inspect caller-controlled unit/row descriptors first, then validate the
-    // original source arrays last so any reentrant destination trap is covered
-    // by this pass's source read-set check.
+    // Both callback directions matter: a destination descriptor trap may
+    // mutate a source array, and a source-array descriptor trap may mutate a
+    // previously checked destination. Alternate the final read in each pass
+    // so one-shot reentrant changes are followed by validation of the other
+    // side of the transaction read set.
+    if (sourceFirst) {
+      const sourceFailure = inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
+      if (sourceFailure) return sourceFailure;
+      return inspectTimedModifierWriteDestinations(allWrites, expectedKey, writeMismatchReason);
+    }
     const writeFailure = inspectTimedModifierWriteDestinations(
       allWrites, expectedKey, writeMismatchReason
     );
@@ -10073,7 +10081,10 @@ function commitTimedModifierPlans(plans) {
   // earlier row or parent after it was first inspected. Recheck the complete
   // write set before its first mutation.
   for (let pass = 0; pass < 2; pass += 1) {
-    const failure = inspectWritesAndSources('beforeDescriptor', 'source_changed_after_preflight');
+    const failure = inspectWritesAndSources(
+      'beforeDescriptor', 'source_changed_after_preflight', 'source_changed_after_preflight',
+      pass % 2 === 1
+    );
     if (failure) {
       throw timedModifierStateError(
         failure.write.unitIndex, failure.write.effectIndex,
@@ -10112,7 +10123,8 @@ function commitTimedModifierPlans(plans) {
   if (!commitFailure) {
     for (let pass = 0; pass < 2; pass += 1) {
       commitFailure = inspectWritesAndSources(
-        'nextDescriptor', 'write_failure', 'source_changed_during_commit'
+        'nextDescriptor', 'write_failure', 'source_changed_during_commit',
+        pass % 2 === 1
       );
       if (commitFailure) break;
     }
@@ -10145,17 +10157,20 @@ function commitTimedModifierPlans(plans) {
   let rollbackFailure = null;
   let sourceRollbackFailure = null;
   for (let pass = 0; pass < 2; pass += 1) {
-    rollbackFailure = inspectTimedModifierWriteDestinations(
-      allWrites, 'beforeDescriptor', 'rollback_failure'
+    const rollbackCheck = inspectWritesAndSources(
+      'beforeDescriptor',
+      'rollback_failure',
+      'source_changed_during_rollback',
+      pass % 2 === 1
     );
-    if (rollbackFailure) break;
-    // Source arrays are caller-owned and deliberately not restored. Re-read
-    // their descriptors after all rollback callbacks so a new external update
-    // cannot be silently hidden by restoration of the original parent pointer.
-    sourceRollbackFailure = inspectTimedModifierSourceArrays(
-      plans, 'source_changed_during_rollback'
-    );
-    if (sourceRollbackFailure) break;
+    if (rollbackCheck) {
+      if (rollbackCheck.reason === 'source_changed_during_rollback') {
+        sourceRollbackFailure = rollbackCheck;
+      } else {
+        rollbackFailure = rollbackCheck;
+      }
+      break;
+    }
   }
   const alreadyReportedSourceChange = commitFailure.reason === 'source_changed_during_commit';
   const failure = rollbackFailure

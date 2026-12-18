@@ -641,4 +641,50 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'rollback restores the later timer descriptor exactly');
 }
 
+// The source-array proxy can also publish a destination change. The second
+// preflight sweep reads the source last; its one-shot slot trap must be followed
+// by a write-destination check before the Engine applies any timer decrement.
+{
+  const row = timedRow(2);
+  const backingRows = [row];
+  let slotDescriptorReads = 0;
+  let published = false;
+  const sourceRows = new Proxy(backingRows, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === '0') {
+        slotDescriptorReads += 1;
+        // Read 1 is the initial roster snapshot; reads 2/3 are the two
+        // preflight source-array sweeps. Mutate after the descriptor snapshot
+        // on the final read of the second sweep.
+        if (slotDescriptorReads === 3 && !published) {
+          published = true;
+          Object.defineProperty(row, 'turns', {
+            ...Reflect.getOwnPropertyDescriptor(row, 'turns'),
+            value: 99
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  const unit = fighter('timed-applier-source-trap-destination-write', 'ally', sourceRows);
+  const originalParent = unit.effects;
+
+  assert.throws(() => api.effects.advanceApplierAction([unit], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true,
+    'the source-array descriptor trap must mutate the previously checked timer destination');
+  assert.equal(slotDescriptorReads, 3,
+    'the mutation occurs on the second source read-set sweep, after its own descriptor read');
+  assert.strictEqual(unit.effects, originalParent,
+    'the transaction must abort before publishing the replacement effects parent');
+  assert.equal(row.turns, 99,
+    'the caller-published counter must not be overwritten by the stale Engine decrement');
+}
+
 console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');
