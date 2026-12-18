@@ -15,6 +15,7 @@ const ACTOR_OBSERVATION_SET = Set;
 const ACTOR_OBSERVATION_SET_ADD = ACTOR_OBSERVATION_SET.prototype.add;
 const ACTOR_OBSERVATION_SET_HAS = ACTOR_OBSERVATION_SET.prototype.has;
 const ACTOR_OBSERVATION_GLOBAL = globalThis;
+const ACTOR_OBSERVATION_STRUCTURED_CLONE = ACTOR_OBSERVATION_GLOBAL.structuredClone;
 const ACTOR_OBSERVATION_OBJECT_PROTOTYPE = Object.prototype;
 const ACTOR_OBSERVATION_FUNCTION_PROTOTYPE = Function.prototype;
 
@@ -158,7 +159,8 @@ const ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS = [
   ['Array', ACTOR_OBSERVATION_ARRAY],
   ['Number', ACTOR_OBSERVATION_NUMBER],
   ['String', ACTOR_OBSERVATION_STRING],
-  ['WeakMap', ACTOR_OBSERVATION_WEAK_MAP]
+  ['WeakMap', ACTOR_OBSERVATION_WEAK_MAP],
+  ['structuredClone', ACTOR_OBSERVATION_STRUCTURED_CLONE]
 ];
 const ACTOR_OBSERVATION_GUARDED_GLOBAL_DESCRIPTORS = [];
 for (let index = 0; index < ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
@@ -1191,7 +1193,7 @@ function deepFreezeSelectorInput(value) {
 // decision path. Native identities/action metadata are replaced by structural
 // refs/handles before any learned feature callback is invoked.
 function cloneActorObservableLegalAction(action) {
-  if (!action || typeof action !== 'object') return structuredClone(action);
+  if (!action || typeof action !== 'object') return ACTOR_OBSERVATION_STRUCTURED_CLONE(action);
 
   // structuredClone reads enumerable getters. Snapshot the transition slot
   // first, omit it from the clone source, then reattach only validated reducer
@@ -1227,7 +1229,10 @@ function cloneActorObservableLegalAction(action) {
     cloneSource[key] = actorObservationHasOwn(descriptor, 'value')
       ? descriptor.value : action[key];
   }
-  const safe = structuredClone(cloneSource);
+  // Descriptor/own-key callbacks above may poison the page realm. Detect
+  // changed globals before the captured clone intrinsic is used.
+  actorObservationAssertIntrinsicsIntact();
+  const safe = ACTOR_OBSERVATION_STRUCTURED_CLONE(cloneSource);
   if (hasSafeResourceTransition) safe.resourceTransition = safeResourceTransition;
   return safe;
 }
@@ -1239,7 +1244,7 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
   const safeRoster = roster.map((unit, index) => {
     // Snapshot own data descriptors before any clone or policy projection.
     // In particular, raw roster accessors must not be materialized by
-    // structuredClone() and mistaken for source-observed status counters.
+    // ACTOR_OBSERVATION_STRUCTURED_CLONE() and mistaken for source-observed status counters.
     const safeSourceUnit = snapshotActorObservableRosterUnit(unit, index);
     if (safeSourceUnit.id == null || safeSourceUnit.side == null) {
       throw new TypeError('actor-observable roster row ' + index + ' requires own data id and side');
@@ -1282,9 +1287,9 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
       const recipientIds = action.riderOutcomes.aegisProtection.recipientIds;
       if (!Array.isArray(recipientIds)) throw new TypeError('Aegis candidate recipientIds must be an array');
       safe.riderOutcomes = {
-        ...structuredClone(action.riderOutcomes),
+        ...ACTOR_OBSERVATION_STRUCTURED_CLONE(action.riderOutcomes),
         aegisProtection: {
-          ...structuredClone(action.riderOutcomes.aegisProtection),
+          ...ACTOR_OBSERVATION_STRUCTURED_CLONE(action.riderOutcomes.aegisProtection),
           recipientIds: recipientIds.map(id => {
             const mapped = idMap.get(String(id));
             if (mapped == null) throw new RangeError('actor-observable Aegis recipient contains an unmapped combatant');
@@ -1307,14 +1312,14 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
       return mapped;
     };
     const projected = {
-      ...structuredClone(schedulerState),
+      ...ACTOR_OBSERVATION_STRUCTURED_CLONE(schedulerState),
       order: schedulerState.order.map(id => mapId(id, 'order')),
       currentActorId: mapId(schedulerState.currentActorId, 'currentActorId'),
       eligibleActorIds: schedulerState.eligibleActorIds.map(id => mapId(id, 'eligibleActorIds'))
     };
     if (schedulerState.pendingTurnGrant != null) {
       projected.pendingTurnGrant = {
-        ...structuredClone(schedulerState.pendingTurnGrant),
+        ...ACTOR_OBSERVATION_STRUCTURED_CLONE(schedulerState.pendingTurnGrant),
         actorId: mapId(schedulerState.pendingTurnGrant.actorId, 'pendingTurnGrant.actorId'),
         resumeAfterActorId: mapId(schedulerState.pendingTurnGrant.resumeAfterActorId, 'pendingTurnGrant.resumeAfterActorId')
       };

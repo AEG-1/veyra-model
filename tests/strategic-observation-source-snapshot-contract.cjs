@@ -212,6 +212,50 @@ function projectedOpponent(input) {
   assert.equal(Object.prototype.hasOwnProperty.call(nestedInput.candidates[0], 'resourceTransition'), false);
   assert.equal(nestedGetterCalls, 0,
     'the selector wrapper does not clone an unsafe nested transition object');
+
+  // A caller descriptor trap must not replace the global clone function before
+  // the selector's next clone. The guard rejects the changed binding, the
+  // captured intrinsic is never redirected, and the original descriptor is
+  // restored exactly after this hostile-source regression.
+  {
+    const originalStructuredCloneDescriptor =
+      Object.getOwnPropertyDescriptor(globalThis, 'structuredClone');
+    assert.ok(originalStructuredCloneDescriptor
+      && typeof originalStructuredCloneDescriptor.value === 'function');
+    let poisonedStructuredCloneCalls = 0;
+    let poisoned = false;
+    const poisonAction = new Proxy({
+      actorId: 'ally-1', targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+      resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true }
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'resourceTransition' && !poisoned) {
+          poisoned = true;
+          Object.defineProperty(globalThis, 'structuredClone', {
+            ...originalStructuredCloneDescriptor,
+            value: function(...args) {
+              poisonedStructuredCloneCalls += 1;
+              return Reflect.apply(originalStructuredCloneDescriptor.value, globalThis, args);
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      assert.throws(() => selectorInputFor(poisonAction),
+        /actor-observable snapshot global binding changed during caller reflection/);
+      assert.equal(poisoned, true);
+      assert.equal(poisonedStructuredCloneCalls, 0,
+        'the selector must not dispatch through a structuredClone replacement installed by a caller trap');
+    } finally {
+      Object.defineProperty(globalThis, 'structuredClone', originalStructuredCloneDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'structuredClone'),
+      originalStructuredCloneDescriptor,
+      'the hostile intrinsic canary restores the exact original global descriptor');
+  }
 }
 
 // Public event observations must not expose the private skill that produced
