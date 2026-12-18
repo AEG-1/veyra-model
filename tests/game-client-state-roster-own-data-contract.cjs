@@ -2296,6 +2296,74 @@ function addCombatProfile(row, values = {}) {
     'prototype validation and fail-closed snapshotting must never invoke inherited getters');
 }
 
+// A one-sided R244 receipt is mixed provenance, not the offline legacy
+// path. Exercise both directions: attacker missing / defender inherited, and
+// attacker inherited / defender missing. Own numeric Engine values must never
+// bypass validation just because the opposite role lacks a receipt.
+{
+  for (const missingRole of ['attacker', 'defender']) {
+    const payload = battlePayload();
+    payload.teams.ally.players_by_num['1'].shield = 0;
+    payload.teams.enemy.players_by_num['1'].shield = 0;
+    addCombatProfile(payload.teams.ally.players_by_num['1']);
+    addCombatProfile(payload.teams.enemy.players_by_num['1']);
+    const bridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+    const target = bridge.roster.find(unit => unit.side === 'enemy');
+    const missingUnit = missingRole === 'attacker' ? actor : target;
+    const presentUnit = missingRole === 'attacker' ? target : actor;
+    delete missingUnit.sourceFieldStates;
+
+    const ownStates = presentUnit.sourceFieldStates;
+    const inheritedSourceTags = {
+      attack_core_effective: ownStates.attack_core_effective,
+      equipment_attack: ownStates.equipment_attack,
+      pet_attack_contribution: ownStates.pet_attack_contribution,
+      defense_core_effective: ownStates.defense_core_effective,
+      equipment_defense: ownStates.equipment_defense,
+      pet_defense_contribution: ownStates.pet_defense_contribution,
+      pet_defense_raw_total: ownStates.pet_defense_raw_total
+    };
+    const inheritedStates = Object.create(inheritedSourceTags);
+    for (const key of Object.keys(ownStates)) {
+      if (Object.prototype.hasOwnProperty.call(inheritedSourceTags, key)) continue;
+      Object.defineProperty(inheritedStates, key, {
+        value: ownStates[key], enumerable: true, configurable: true, writable: true
+      });
+    }
+    Object.defineProperty(presentUnit, 'sourceFieldStates', {
+      value: inheritedStates, enumerable: true, configurable: true, writable: true
+    });
+
+    const decision = strategicPolicy.chooseStrategicMove({
+      state: { combatants: bridge.roster },
+      actorId: bridge.actorId,
+      legalActions: [{
+        actorId: bridge.actorId,
+        targetId: target.id,
+        skill: { name: 'Slash', kind: 'atk' },
+        kind: 'atk'
+      }],
+      luckSamples: 0
+    });
+    assert.equal(decision.chosenAction, null,
+      missingRole + '-missing mixed provenance must not produce an Engine forecast');
+    assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+    assert.equal(decision.rankedActions.length, 1,
+      'mixed provenance must preserve the legal candidate row');
+    assert.equal(decision.rankedActions[0].rankingEligible, false,
+      'mixed provenance must keep the candidate unrankable');
+    assert.equal(decision.rankedActions[0].deterministic.reasonCode,
+      'current_viewer_combat_stat_channels_unknown');
+    assert.ok(decision.rankedActions[0].deterministic.unresolvedInputs.includes(
+      'attacker.sourceFieldStates'));
+    assert.ok(decision.rankedActions[0].deterministic.unresolvedInputs.includes(
+      'defender.sourceFieldStates'));
+  }
+}
+
 // Optional profile fields are captured through own descriptors. Accessors are
 // never invoked and inherited values are not accepted as current actor stats.
 {
