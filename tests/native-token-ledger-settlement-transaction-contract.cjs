@@ -1166,6 +1166,154 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
 
+// An action Proxy can poison inherited Error metadata before the affordability
+// check. The Engine must still return the typed token failure as own data and
+// must not invoke the resolver or mutate the caller-owned roster.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const originalCodeDescriptor = nativeGetOwn(NativeError.prototype, 'code');
+  let poisoned = false;
+  let setterCalls = 0;
+  let resolverCalls = 0;
+  let failure = null;
+  const roster = makeRoster();
+  roster[0].tokens = 4;
+  const sourceAction = action();
+  const hostileAction = new Proxy(sourceAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tokenTransition' && !poisoned) {
+        poisoned = true;
+        nativeDefine(NativeError.prototype, 'code', {
+          configurable: true,
+          set() { setterCalls += 1; }
+        });
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    transitionWith(args => {
+      resolverCalls += 1;
+      return noMutationResolver(args);
+    })(roster, hostileAction, {
+      rng: new RandomStream(781),
+      eventKey: 'native-token-unaffordable-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalCodeDescriptor) nativeDefine(NativeError.prototype, 'code', originalCodeDescriptor);
+    else delete NativeError.prototype.code;
+  }
+  assert.equal(poisoned, true,
+    'the caller action descriptor trap must poison Error.prototype before token validation');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_TOKEN_COST_UNAFFORDABLE',
+    'unaffordable token failures retain their typed code after caller reflection');
+  const codeDescriptor = nativeGetOwn(failure, 'code');
+  assert.ok(codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, 'value'),
+    'unaffordable token error code must be an own data property');
+  assert.equal(setterCalls, 0,
+    'unaffordable token errors must not dispatch through Error.prototype.code');
+  assert.equal(resolverCalls, 0,
+    'an unaffordable action must fail before the resolver runs');
+  assert.equal(roster[0].tokens, 4);
+  assert.equal(roster[0].resource, 0);
+  assert.deepEqual(nativeGetOwn(NativeError.prototype, 'code'), originalCodeDescriptor,
+    'the exact original inherited error descriptor is restored');
+}
+
+// A resolver-owned Proxy can poison Error metadata during descriptor preflight
+// and then expose a conflicting final balance at settlement. The bridge must
+// preserve the conflict code and expected/actual values without inherited
+// setters, while leaving the caller-owned root untouched.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'expected', 'actual'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, expected: 0, actual: 0 };
+  for (let index = 0; index < fields.length; index += 1) {
+    originalDescriptors[fields[index]] = nativeGetOwn(NativeError.prototype, fields[index]);
+  }
+  let tokenDescriptorCalls = 0;
+  let poisoned = false;
+  let resolvedActor = null;
+  let failure = null;
+  const roster = makeRoster();
+  const resolver = ({ state }) => {
+    const afterState = state.slice();
+    const rawActor = { ...state[0] };
+    resolvedActor = new Proxy(rawActor, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'tokens') {
+          tokenDescriptorCalls += 1;
+          if (tokenDescriptorCalls === 3 && !poisoned) {
+            poisoned = true;
+            nativeDefine(NativeError.prototype, 'code', {
+              configurable: true,
+              set() { setterCalls.code += 1; }
+            });
+            nativeDefine(NativeError.prototype, 'expected', {
+              configurable: true,
+              set() { setterCalls.expected += 1; }
+            });
+            nativeDefine(NativeError.prototype, 'actual', {
+              configurable: true,
+              set() { setterCalls.actual += 1; }
+            });
+            const descriptor = nativeGetOwn(target, key);
+            return { ...descriptor, value: descriptor.value - 1 };
+          }
+        }
+        return nativeGetOwn(target, key);
+      }
+    });
+    afterState[0] = resolvedActor;
+    return { afterState, mutations: [], uncertainty: [] };
+  };
+  try {
+    transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(782),
+      eventKey: 'native-token-final-ledger-conflict-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true,
+    'the final actor token descriptor read must poison inherited Error metadata before settlement rejects');
+  assert.equal(tokenDescriptorCalls, 3,
+    'one token descriptor read occurs in preflight, one in the comparison snapshot, and one at final settlement');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_TOKEN_LEDGER_CONFLICT');
+  assert.equal(failure.expected, 10);
+  assert.equal(failure.actual, 9);
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'final token conflict ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(setterCalls, { code: 0, expected: 0, actual: 0 },
+    'the final token conflict must not dispatch through inherited Error metadata setters');
+  assert.equal(resolvedActor.tokens, 10,
+    'conflict detection must not mutate the resolver-owned token balance');
+  assert.equal(roster[0].tokens, 10,
+    'the failed settlement must preserve the original caller token balance');
+  assert.equal(roster[0].resource, 0);
+}
+
 // The action snapshot must detach the entire nested caller-owned data
 // graph before structuredClone. Plain nested getters in skill, procConfig or
 // modifiers must fail before a resolver, token settlement or resource change.
