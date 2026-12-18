@@ -180,11 +180,16 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   const originalShield = actor.shield;
   const originalHp = actor.hp;
   const originalDotMarker = actor.dotOwnerStartTicksApplied;
+  let getterCalls = 0;
   Object.defineProperty(actor, 'radiantGuardShieldLayer', {
     configurable: true,
     enumerable: true,
-    get() { return originalLayer; }
+    get() {
+      getterCalls += 1;
+      return originalLayer;
+    }
   });
+  const accessorDescriptor = Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer');
 
   assert.throws(() => prepare(actor), error => {
     assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
@@ -194,7 +199,121 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   });
   assert.equal(actor.shield, originalShield,
     'accessor-backed source layer must not cause partial aggregate expiry');
+  assert.equal(getterCalls, 0, 'owner-turn preparation must reject accessors before legacy validators execute');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer'), accessorDescriptor);
+  assert.equal(actor.hp, originalHp);
+  assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker);
+}
+
+{
+  const actor = makeActor('r526-rg-proxy-id-no-reentry');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const actorId = actor.id;
+  const originalShield = actor.shield;
+  let idReads = 0;
+  Object.defineProperty(actor, 'radiantGuardShieldLayer', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      throw new Error('shield-layer accessor must be rejected from its descriptor');
+    }
+  });
+  const accessorDescriptor = Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer');
+  const proxy = new Proxy(actor, {
+    get(target, field, receiver) {
+      if (field === 'id') {
+        idReads += 1;
+        if (idReads > 2) throw new Error('Native shield rejection re-read Proxy actor.id');
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+
+  assert.throws(() => api.nativeTurnPreparation.createNativeTurnLifecycle()
+    .prepareActorTurn([proxy], actorId), error => {
+      assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+      assert.equal(error.field, 'radiantGuardShieldLayer');
+      assert.equal(error.reason, 'accessor');
+      return true;
+    });
+  assert.equal(idReads, 2,
+    'Native error translation must use captured error.unitId and never re-read actor.id');
+  assert.equal(actor.shield, originalShield);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer'), accessorDescriptor,
+    'rejecting a shield accessor must preserve its original descriptor');
+}
+
+{
+  const actor = makeActor('r526-rg-poisoned-starts-with');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const actorId = actor.id;
+  const layer = actor.radiantGuardShieldLayer;
+  const originalShield = actor.shield;
+  Object.defineProperty(actor, 'radiantGuardShieldLayer', {
+    configurable: true,
+    enumerable: true,
+    get() { return layer; }
+  });
+  let descriptorTrapCalls = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'radiantGuardShieldLayer') {
+        descriptorTrapCalls += 1;
+        String.prototype.startsWith = function () {
+          throw new Error('poisoned String.prototype.startsWith during shield preflight');
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const originalStartsWith = String.prototype.startsWith;
+  let caught = null;
+  try {
+    api.nativeTurnPreparation.createNativeTurnLifecycle()
+      .prepareActorTurn([proxy], actorId);
+  } catch (error) {
+    caught = error;
+  } finally {
+    String.prototype.startsWith = originalStartsWith;
+  }
+  assert.ok(caught, 'hostile descriptor trap must still produce a typed owner-turn rejection');
+  assert.equal(caught.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+  assert.equal(caught.field, 'radiantGuardShieldLayer');
+  assert.equal(caught.reason, 'accessor');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(actor.shield, originalShield);
+  assert.equal(Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer').get !== undefined, true);
+}
+
+{
+  const actor = makeActor('r526-rg-nested-accessor-first-read');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const originalLayer = actor.radiantGuardShieldLayer;
+  const originalRemaining = originalLayer.remaining;
+  const originalShield = actor.shield;
+  const originalHp = actor.hp;
+  const originalDotMarker = actor.dotOwnerStartTicksApplied;
+  let getterCalls = 0;
+  Object.defineProperty(originalLayer, 'remaining', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return originalRemaining;
+    }
+  });
+  const accessorDescriptor = Object.getOwnPropertyDescriptor(originalLayer, 'remaining');
+
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, 'radiantGuardShieldLayer.remaining');
+    assert.equal(error.reason, 'accessor');
+    return true;
+  });
+  assert.equal(getterCalls, 0, 'owner-turn preflight must reject nested layer accessors before legacy validators');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(originalLayer, 'remaining'), accessorDescriptor);
   assert.equal(actor.radiantGuardShieldLayer, originalLayer);
+  assert.equal(actor.shield, originalShield);
   assert.equal(actor.hp, originalHp);
   assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker);
 }
