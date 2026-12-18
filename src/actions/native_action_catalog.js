@@ -1898,7 +1898,7 @@ function createTargetCoverage(roster, eligibleUnitIds, evidence, reason = 'not e
   return {
     evaluatedUnitIds: roster.map(unit => String(unit.id)),
     eligibleUnitIds: [...eligible],
-    excludedUnits: roster.filter(unit => !eligible.has(String(unit.id))).map(unit => ({
+    excludedUnits: roster.filter(unit => !tokenBoundarySetHas(eligible, String(unit.id))).map(unit => ({
       unitId: String(unit.id),
       // Vacancy identity is structural and takes precedence over a generic
       // target-exclusion reason supplied by the built-in catalog path.
@@ -2382,7 +2382,7 @@ function snapshotRuntimeSkillInventoryNames(value) {
       'runtimeSkillInventoryProvider.skillNames must be an ordinary dense array');
   }
   const expectedKeys = tokenBoundarySetFromArray(['length']);
-  for (let index = 0; index < length; index += 1) expectedKeys.add(String(index));
+  for (let index = 0; index < length; index += 1) tokenBoundarySetAdd(expectedKeys, String(index));
   const unknownKeys = keys.filter(key => typeof key !== 'string' || !expectedKeys.has(key));
   const missingIndexes = [];
   for (let index = 0; index < length; index += 1) {
