@@ -1477,8 +1477,13 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
     ...tauntEvidence,
     cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
     logRows: [
-      { logId: 47, kind: 'passive', hasDetails: true, hasFormula: true },
-      { logId: 48, kind: 'passive', hasDetails: true, hasFormula: true }
+      ...tauntEvidence.logRows,
+      ...Array.from({ length: 7 }, (_, index) => ({
+        logId: 42 + index,
+        kind: index >= 5 ? 'passive' : 'other',
+        hasDetails: true,
+        hasFormula: true
+      }))
     ],
     effectObservations: [tauntObservation, { ...tauntObservation, logId: 48 }]
   };
@@ -1495,10 +1500,14 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
     ...tauntEvidence,
     cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
     logRows: [
-      { logId: 47, kind: 'passive', hasDetails: true, hasFormula: true },
-      { logId: 48, kind: 'other', hasDetails: true, hasFormula: true }
-    ]
-  };
+      ...tauntEvidence.logRows,
+      ...Array.from({ length: 7 }, (_, index) => ({
+        logId: 42 + index,
+        kind: index === 6 ? 'other' : index >= 5 ? 'passive' : 'other',
+        hasDetails: true,
+        hasFormula: true
+      }))
+    ]  };
   const stale = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: staleTauntEvidence });
   assert.equal(stale.coverage.hypothesisGroupCount, 0);
   assert.equal(stale.coverage.generatedScenarioCount, 1);
