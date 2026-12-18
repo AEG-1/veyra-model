@@ -4108,59 +4108,300 @@ function addFrostfire(target, totalDamage, turns = 2) {
 function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   // This is a deterministic outcome primitive, not a proc or target selector.
   // Capture rows explicitly name the same-side recipient and named status;
-  // selection probability/priority remains caller-owned.
-  const reject = (code, message, details = {}) => {
-    const error = new Error(message);
-    error.code = code;
-    Object.assign(error, details);
+  // selection probability/priority remains caller-owned. Every caller-owned
+  // identity, parent array and effect row is read through own data descriptors.
+  const reject = (code, message, details = null) => {
+    const error = new EFFECTS_ERROR_CONSTRUCTOR(message);
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: code, enumerable: true, configurable: true, writable: true
+    });
+    if (details) {
+      const fields = ['field', 'index', 'reason', 'recipientId', 'effectName'];
+      for (let index = 0; index < fields.length; index += 1) {
+        const field = fields[index];
+        if (!effectsHasOwnProperty(details, field)) continue;
+        const value = details[field];
+        EFFECTS_OBJECT_DEFINE_PROPERTY(error, field, {
+          value, enumerable: true, configurable: true, writable: true
+        });
+      }
+    }
     throw error;
   };
-  if (!owner || typeof owner !== 'object' || owner.id == null || owner.side == null
-      || !recipient || typeof recipient !== 'object' || recipient.id == null || recipient.side == null) {
+
+  const ownData = (record, field, label, required = true) => {
+    if (!record || typeof record !== 'object') {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' must be an object with own data fields', { field });
+    }
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + '.' + field + ' could not be inspected', { field, reason: 'reflection_failure' });
+    }
+    if (!descriptor) {
+      const inherited = effectsHasInheritedOwnDescriptor(record, field);
+      if (inherited.status !== 'absent') {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + '.' + field + ' must not be inherited or uninspectable',
+          { field, reason: inherited.status === 'present' ? 'inherited' : 'reflection_failure' });
+      }
+      if (!required) return { present: false, value: undefined, descriptor: null };
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + '.' + field + ' requires an own data property', { field, reason: 'missing_own_data' });
+    }
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + '.' + field + ' must be an own data property', { field, reason: 'accessor' });
+    }
+    return { present: true, value: descriptor.value, descriptor };
+  };
+
+  const identityString = (value, field) => {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value)) {
+      return EFFECTS_STRING_CONSTRUCTOR(value);
+    }
+    reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_INPUT_INVALID',
+      'Blessed Recovery requires primitive owner and recipient identities/sides', { field });
+  };
+
+  const ownerIdValue = ownData(owner, 'id', 'owner').value;
+  const ownerSideValue = ownData(owner, 'side', 'owner').value;
+  const recipientIdValue = ownData(recipient, 'id', 'recipient').value;
+  const recipientSideValue = ownData(recipient, 'side', 'recipient').value;
+  if (ownerIdValue == null || ownerSideValue == null
+      || recipientIdValue == null || recipientSideValue == null) {
     reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_INPUT_INVALID',
       'Blessed Recovery cleanse requires explicit owner and recipient identities/sides');
   }
-  if (String(owner.side) !== String(recipient.side)) {
+  const ownerId = identityString(ownerIdValue, 'owner.id');
+  const recipientId = identityString(recipientIdValue, 'recipient.id');
+  const ownerSide = identityString(ownerSideValue, 'owner.side');
+  const recipientSide = identityString(recipientSideValue, 'recipient.side');
+  if (ownerSide !== recipientSide) {
     reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_CROSS_SIDE',
-      'Blessed Recovery may only cleanse a recipient on the owner side', {
-        ownerId: String(owner.id), recipientId: String(recipient.id),
-        ownerSide: owner.side, recipientSide: recipient.side
-      });
+      'Blessed Recovery may only cleanse a recipient on the owner side',
+      { recipientId, effectName, field: 'side', reason: 'cross_side' });
   }
-  if (typeof effectName !== 'string' || !effectName.trim()) {
+  if (typeof effectName !== 'string'
+      || EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, effectName, []).length === 0) {
     reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_EFFECT_INVALID',
       'Blessed Recovery requires an explicit named cleanse outcome');
   }
 
-  const recipientId = String(recipient.id);
+  const snapshotParentArray = (field, label, sparsePolicy) => {
+    const parent = ownData(recipient, field, 'recipient');
+    const array = parent.value;
+    let isArray;
+    try {
+      isArray = EFFECTS_ARRAY_IS_ARRAY(array);
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' array could not be inspected', { field, reason: 'reflection_failure' });
+    }
+    if (!isArray) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' must be an explicit array', { field, reason: 'invalid_array' });
+    }
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(array, 'length');
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' length could not be inspected', { field, reason: 'reflection_failure' });
+    }
+    if (!lengthDescriptor || !effectsHasOwnProperty(lengthDescriptor, 'value')
+        || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0
+        || lengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' length must be an own bounded safe integer', { field, reason: 'invalid_length' });
+    }
+    const entries = new EFFECTS_ARRAY_CONSTRUCTOR();
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      let slot;
+      try {
+        slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(array, EFFECTS_STRING_CONSTRUCTOR(index));
+      } catch (_reflectionError) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + '[' + index + '] could not be inspected',
+          { field, index, reason: 'reflection_failure' });
+      }
+      if (!slot) {
+        if (sparsePolicy === 'skip') continue;
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + '[' + index + '] must be a dense own-data entry',
+          { field, index, reason: 'missing_own_data' });
+      }
+      if (!effectsHasOwnProperty(slot, 'value')) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + '[' + index + '] must be an own data property',
+          { field, index, reason: 'accessor' });
+      }
+      effectsAppendArrayValue(entries, { index, value: slot.value });
+    }
+    return { field, label, parentDescriptor: parent.descriptor, array, entries };
+  };
+
+  const sameParentDescriptor = (actual, expected, expectedValue) => !!actual
+    && effectsHasOwnProperty(actual, 'value')
+    && actual.value === expectedValue
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+
+  const commitParentArray = (snapshot, retainedValues) => {
+    if (snapshot.parentDescriptor.writable !== true) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' must be writable for a named cleanse',
+        { field: snapshot.field, reason: 'not_writable' });
+    }
+    const nextArray = new EFFECTS_ARRAY_CONSTRUCTOR();
+    for (let index = 0; index < retainedValues.length; index += 1) {
+      effectsAppendArrayValue(nextArray, retainedValues[index]);
+    }
+    let current;
+    try {
+      current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, snapshot.field);
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' destination could not be revalidated',
+        { field: snapshot.field, reason: 'reflection_failure' });
+    }
+    if (!sameParentDescriptor(current, snapshot.parentDescriptor, snapshot.array)) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' changed during cleanse preflight',
+        { field: snapshot.field, reason: 'destination_changed' });
+    }
+    let committed;
+    try {
+      committed = EFFECTS_REFLECT_DEFINE_PROPERTY(recipient, snapshot.field, {
+        value: nextArray,
+        writable: snapshot.parentDescriptor.writable,
+        enumerable: snapshot.parentDescriptor.enumerable,
+        configurable: snapshot.parentDescriptor.configurable
+      });
+    } catch (_writeError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' could not be replaced safely',
+        { field: snapshot.field, reason: 'write_failure' });
+    }
+    if (!committed) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' rejected the cleanse replacement',
+        { field: snapshot.field, reason: 'write_failure' });
+    }
+    let after;
+    try {
+      after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, snapshot.field);
+    } catch (_reflectionError) {
+      after = null;
+    }
+    if (!sameParentDescriptor(after, snapshot.parentDescriptor, nextArray)) {
+      // A Proxy may report a successful defineProperty trap without retaining
+      // the requested value. Restore the original own descriptor when possible.
+      let restored = false;
+      try {
+        if (after && effectsHasOwnProperty(after, 'value') && after.value === nextArray) {
+          restored = EFFECTS_REFLECT_DEFINE_PROPERTY(recipient, snapshot.field, snapshot.parentDescriptor);
+        }
+      } catch (_rollbackError) {
+        restored = false;
+      }
+      let restoredDescriptor;
+      try {
+        restoredDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, snapshot.field);
+      } catch (_reflectionError) {
+        restoredDescriptor = null;
+      }
+      if (!restored || !sameParentDescriptor(
+        restoredDescriptor, snapshot.parentDescriptor, snapshot.array
+      )) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ROLLBACK_FAILED',
+          'recipient.' + snapshot.field + ' could not be restored after a rejected cleanse commit',
+          { field: snapshot.field, reason: 'rollback_failed' });
+      }
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' did not retain the requested cleanse replacement',
+        { field: snapshot.field, reason: 'commit_mismatch' });
+    }
+    return nextArray;
+  };
+
+  const readOptionalRowField = (record, field, label) => {
+    if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
+      return { present: false, value: undefined };
+    }
+    return ownData(record, field, label, false);
+  };
+
+  const snapshotEnumerableRecord = (record, label) => {
+    if (!record || typeof record !== 'object') {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' must be an own-data record', { field: label, reason: 'invalid_record' });
+    }
+    let keys;
+    try {
+      keys = EFFECTS_REFLECT_OWN_KEYS(record);
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' keys could not be inspected', { field: label, reason: 'reflection_failure' });
+    }
+    const copy = {};
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      let descriptor;
+      try {
+        descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+      } catch (_reflectionError) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + ' field could not be inspected', { field: label, reason: 'reflection_failure' });
+      }
+      if (!descriptor) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + ' field disappeared during snapshot', { field: label, reason: 'descriptor_changed' });
+      }
+      if (!descriptor.enumerable) continue;
+      if (!effectsHasOwnProperty(descriptor, 'value')) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + ' enumerable fields must be own data properties',
+          { field: label, reason: 'accessor' });
+      }
+      EFFECTS_OBJECT_DEFINE_PROPERTY(copy, key, {
+        value: descriptor.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+    return copy;
+  };
+
   switch (effectName) {
     case 'Poison': {
       const poisonStatus = inspectPoisonStatus(recipient);
       if (!poisonStatus.hasTurnCounter) {
         if (!poisonStatus.hasLegacyFlag) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            `${recipient.id} requires explicit Poison state for a cleanse`, {
-              recipientId, effectName, value: poisonStatus.poisoned
-            });
+            recipientId + ' requires explicit Poison state for a cleanse',
+            { recipientId, effectName, field: 'poisoned' });
         }
         if (poisonStatus.poisoned !== true) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
-            `Cannot replay a Poison cleanse for ${recipient.id} without active Poison`, {
-              recipientId, effectName
-            });
+            'Cannot replay a Poison cleanse for ' + recipientId + ' without active Poison',
+            { recipientId, effectName });
         }
         if (poisonStatus.poisonedDescriptor.writable !== true) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            `${recipient.id}.poisoned must be writable for an event-time cleanse`, {
-              recipientId, effectName
-            });
+            recipientId + '.poisoned must be writable for an event-time cleanse',
+            { recipientId, effectName, field: 'poisoned', reason: 'not_writable' });
         }
         // The caller names a status cleanse, not a duration. Clear the
         // explicit legacy flag but never synthesize poisonTurns or an
         // invented "turns removed" count.
         writePoisonLegacyFlag(recipient, false, poisonStatus);
         return {
-          type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
+          type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
           recipientId, effectName,
           removed: { turns: null, durationKnown: false },
           stateAfter: { poisoned: false, poisonTurns: null, durationKnown: false }
@@ -4168,127 +4409,190 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       }
       if (poisonStatus.turns === 0) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
-          `Cannot replay a Poison cleanse for ${recipient.id} without active Poison`, {
-            recipientId, effectName
-          });
+          'Cannot replay a Poison cleanse for ' + recipientId + ' without active Poison',
+          { recipientId, effectName });
       }
       const turnsBefore = poisonStatus.turns;
       writePoisonTurns(recipient, 0, poisonStatus);
-      return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
-        recipientId, effectName, removed: { turns: turnsBefore }, stateAfter: 0 };
+      return {
+        type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
+        recipientId, effectName, removed: { turns: turnsBefore }, stateAfter: 0
+      };
     }
+
     case 'Frostfire': {
-      if (!effectsHasOwnProperty(recipient, 'frostfireEffects')
-          || !EFFECTS_ARRAY_IS_ARRAY(recipient.frostfireEffects)) {
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          `${recipient.id}.frostfireEffects must be an explicit array`, {
-            recipientId, effectName, value: recipient.frostfireEffects
-          });
-      }
-      for (const [index, effect] of recipient.frostfireEffects.entries()) {
-        if (!effect || typeof effect !== 'object'
-            || typeof effect.remainingDamage !== 'number' || !EFFECTS_NUMBER_IS_FINITE(effect.remainingDamage)
-            || effect.remainingDamage < 0 || !EFFECTS_NUMBER_IS_INTEGER(effect.turnsRemaining)
-            || effect.turnsRemaining < 0) {
+      const snapshot = snapshotParentArray(recipient, 'frostfireEffects',
+        recipientId + '.frostfireEffects', 'reject');
+      const retained = new EFFECTS_ARRAY_CONSTRUCTOR();
+      const removed = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        let counters;
+        try {
+          counters = snapshotFrostfireRecord(entry.value, entry.index);
+        } catch (_snapshotError) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            `${recipient.id}.frostfireEffects[${index}] is malformed`, {
-              recipientId, effectName, index, value: effect
-            });
+            recipientId + '.frostfireEffects[' + entry.index + '] is malformed',
+            { recipientId, effectName, field: 'frostfireEffects', index: entry.index });
+        }
+        if (counters.remainingDamage > 0 && counters.turnsRemaining > 0) {
+          effectsAppendArrayValue(removed, {
+            remainingDamage: counters.remainingDamage,
+            turnsRemaining: counters.turnsRemaining
+          });
+        } else {
+          effectsAppendArrayValue(retained, entry.value);
         }
       }
-      const active = recipient.frostfireEffects.filter(effect =>
-        effect.remainingDamage > 0 && effect.turnsRemaining > 0);
-      if (active.length === 0) {
+      if (removed.length === 0) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
-          `Cannot replay a Frostfire cleanse for ${recipient.id} without active Frostfire`, {
-            recipientId, effectName
-          });
+          'Cannot replay a Frostfire cleanse for ' + recipientId + ' without active Frostfire',
+          { recipientId, effectName });
       }
-      // R65 establishes one target-scoped Frostfire status, refreshed rather
-      // than stacked across sources. A named cleanse removes every active
-      // imported record for that status while preserving inactive history.
-      const removed = active.map(effect => ({
-        remainingDamage: effect.remainingDamage, turnsRemaining: effect.turnsRemaining
-      }));
-      const activeSet = effectsSetFromArray(active);
-      recipient.frostfireEffects = recipient.frostfireEffects.filter(effect => !activeSet.has(effect));
-      return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
-        recipientId, effectName, removed, stateAfter: recipient.frostfireEffects.length };
+      const next = commitParentArray(snapshot, retained);
+      return {
+        type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
+        recipientId, effectName, removed, stateAfter: next.length
+      };
     }
+
     case 'Elemental Dominion': {
-      if (!effectsHasOwnProperty(recipient, 'effects') || !EFFECTS_ARRAY_IS_ARRAY(recipient.effects)) {
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          `${recipient.id}.effects must be an explicit array`, {
-            recipientId, effectName, value: recipient.effects
-          });
+      const snapshot = snapshotParentArray(recipient, 'effects', recipientId + '.effects', 'skip');
+      const retained = new EFFECTS_ARRAY_CONSTRUCTOR();
+      const active = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        const row = entry.value;
+        if (!row || (typeof row !== 'object' && typeof row !== 'function')) {
+          effectsAppendArrayValue(retained, row);
+          continue;
+        }
+        const source = readOptionalRowField(row, 'source',
+          recipientId + '.effects[' + entry.index + ']');
+        if (!source.present || source.value !== 'Elemental Dominion') {
+          effectsAppendArrayValue(retained, row);
+          continue;
+        }
+        const label = recipientId + '.effects[' + entry.index + ']';
+        const key = ownData(row, 'key', label).value;
+        const turns = ownData(row, 'turns', label).value;
+        const applierId = ownData(row, 'applierId', label).value;
+        const multiplier = ownData(row, 'multiplier', label).value;
+        effectsAppendArrayValue(active, {
+          index: entry.index,
+          key,
+          turns,
+          applierId,
+          multiplier,
+          removed: snapshotEnumerableRecord(row, label)
+        });
       }
-      const active = recipient.effects.filter(effect => effect && effect.source === 'Elemental Dominion');
-      const keys = active.map(effect => effect.key).sort();
-      const validPair = active.length === 2
-        && keys[0] === 'outgoing_damage' && keys[1] === 'source_damage_taken'
-        && active.every(effect => EFFECTS_NUMBER_IS_INTEGER(effect.turns) && effect.turns > 0)
-        && active[0].turns === active[1].turns
-        && active[0].applierId != null
-        && String(active[0].applierId) === String(active[1].applierId)
-        && active.find(effect => effect.key === 'outgoing_damage')?.multiplier === 0.85
-        && active.find(effect => effect.key === 'source_damage_taken')?.multiplier === 1.20;
+      let outgoing = null;
+      let sourceTaken = null;
+      for (let index = 0; index < active.length; index += 1) {
+        const row = active[index];
+        if (row.key === 'outgoing_damage' && outgoing === null) outgoing = row;
+        else if (row.key === 'source_damage_taken' && sourceTaken === null) sourceTaken = row;
+      }
+      const validPair = active.length === 2 && outgoing !== null && sourceTaken !== null
+        && EFFECTS_NUMBER_IS_INTEGER(outgoing.turns) && outgoing.turns > 0
+        && EFFECTS_NUMBER_IS_INTEGER(sourceTaken.turns) && sourceTaken.turns > 0
+        && outgoing.turns === sourceTaken.turns
+        && outgoing.applierId != null && sourceTaken.applierId != null
+        && identityString(outgoing.applierId, 'effects.applierId')
+          === identityString(sourceTaken.applierId, 'effects.applierId')
+        && outgoing.multiplier === 0.85
+        && sourceTaken.multiplier === 1.20;
       if (!validPair) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ELEMENTAL_DOMINION_UNRESOLVED',
-          `Cannot safely remove an incomplete, overlapping or modified Elemental Dominion pair from ${recipient.id}`, {
-            recipientId, effectName, matchingEffects: active.map(effect => ({ ...effect }))
-          });
+          'Cannot safely remove an incomplete, overlapping or modified Elemental Dominion pair from ' + recipientId,
+          { recipientId, effectName });
       }
-      const removed = active.map(effect => ({ ...effect }));
-      recipient.effects = recipient.effects.filter(effect => effect?.source !== 'Elemental Dominion');
-      return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
-        recipientId, effectName, removed, stateAfter: recipient.effects.length };
+      effectsAppendArrayValue(active.length === 2 ? removedRecords(active) : [], null);
+      const removed = new EFFECTS_ARRAY_CONSTRUCTOR();
+      effectsAppendArrayValue(removed, outgoing.removed);
+      effectsAppendArrayValue(removed, sourceTaken.removed);
+      const next = commitParentArray(snapshot, retained);
+      return {
+        type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
+        recipientId, effectName, removed, stateAfter: next.length
+      };
     }
+
     case 'Death Mark': {
-      // Death Mark uses the source-owned targetMarks ledger (not generic
-      // timed modifiers). The three capture-backed cleanse cases each have
-      // exactly one active contribution at the cleanse event.
-      if (!effectsHasOwnProperty(recipient, 'targetMarks')
-          || !EFFECTS_ARRAY_IS_ARRAY(recipient.targetMarks)) {
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          `${recipient.id}.targetMarks must be an explicit array for Death Mark`, {
-            recipientId, effectName, value: recipient.targetMarks
-          });
-      }
-      for (const [index, mark] of recipient.targetMarks.entries()) {
-        if (mark && mark.source === 'Death Mark'
-            && (!EFFECTS_NUMBER_IS_INTEGER(mark.turns) || mark.turns < 0
-              || typeof mark.multiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(mark.multiplier)
-              || mark.applierId == null)) {
+      const snapshot = snapshotParentArray(recipient, 'targetMarks', recipientId + '.targetMarks', 'skip');
+      const retained = new EFFECTS_ARRAY_CONSTRUCTOR();
+      const active = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        const mark = entry.value;
+        if (!mark || (typeof mark !== 'object' && typeof mark !== 'function')) {
+          effectsAppendArrayValue(retained, mark);
+          continue;
+        }
+        const source = readOptionalRowField(mark, 'source',
+          recipientId + '.targetMarks[' + entry.index + ']');
+        if (!source.present || source.value !== 'Death Mark') {
+          effectsAppendArrayValue(retained, mark);
+          continue;
+        }
+        const label = recipientId + '.targetMarks[' + entry.index + ']';
+        const turns = ownData(mark, 'turns', label).value;
+        const multiplier = ownData(mark, 'multiplier', label).value;
+        const applierId = ownData(mark, 'applierId', label).value;
+        if (!EFFECTS_NUMBER_IS_INTEGER(turns) || turns < 0
+            || typeof multiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(multiplier)
+            || applierId == null) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            `${recipient.id}.targetMarks[${index}] is a malformed Death Mark`, {
-              recipientId, effectName, index, value: mark
-            });
+            label + ' is a malformed Death Mark', { recipientId, effectName, field: 'targetMarks', index: entry.index });
+        }
+        if (turns > 0) {
+          effectsAppendArrayValue(active, {
+            index: entry.index,
+            turns,
+            multiplier,
+            removed: snapshotEnumerableRecord(mark, label)
+          });
+        } else {
+          effectsAppendArrayValue(retained, mark);
         }
       }
-      const active = recipient.targetMarks.filter(mark => mark?.source === 'Death Mark' && mark.turns > 0);
       if (active.length === 0) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
-          `Cannot replay a Death Mark cleanse for ${recipient.id} without an active Death Mark`, {
-            recipientId, effectName
-          });
+          'Cannot replay a Death Mark cleanse for ' + recipientId + ' without an active Death Mark',
+          { recipientId, effectName });
       }
-      // Concurrent sources/stacking are not established by the captured rows.
       if (active.length !== 1 || active[0].multiplier !== 1.25 || active[0].turns !== 1) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STACKING_UNRESOLVED',
-          `Cannot safely cleanse ${recipient.id}'s non-canonical or concurrent Death Mark contributions`, {
-            recipientId, effectName, activeMarks: active.map(mark => ({ ...mark }))
-          });
+          'Cannot safely cleanse ' + recipientId + ' non-canonical or concurrent Death Mark contributions',
+          { recipientId, effectName });
       }
-      const removed = { ...active[0] };
-      recipient.targetMarks = recipient.targetMarks.filter(mark => mark !== active[0]);
-      return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
-        recipientId, effectName, removed: [removed], stateAfter: recipient.targetMarks.length };
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        if (entry.index !== active[0].index
+            && (retained.length === 0 || !retained.some(value => value === entry.value))) {
+          // Rebuild below from the original ordered entry list so unrelated
+          // rows and inactive Death Mark bookkeeping keep their exact order.
+        }
+      }
+      const nextValues = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        if (entry.index !== active[0].index) effectsAppendArrayValue(nextValues, entry.value);
+      }
+      const next = commitParentArray(snapshot, nextValues);
+      const removed = new EFFECTS_ARRAY_CONSTRUCTOR();
+      effectsAppendArrayValue(removed, active[0].removed);
+      return {
+        type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
+        recipientId, effectName, removed, stateAfter: next.length
+      };
     }
+
     default:
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_UNMODELED',
-        `Unsupported Blessed Recovery cleanse status: ${effectName}`, {
-          recipientId, effectName
-        });
+        'Unsupported Blessed Recovery cleanse status: ' + effectName,
+        { recipientId, effectName });
   }
 }
 
