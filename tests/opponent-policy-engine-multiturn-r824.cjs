@@ -2882,6 +2882,14 @@ const r389Worlds = worlds.map((world, index) => {
   archer.advancedResourceName = 'Focus';
   archer.resource = index === 0 ? 100 : 75;
   archer.resourceMax = 100;
+  // Both paired R389 worlds explicitly seed a known affordable Native token
+  // ledger. Ultimate readiness is a separate Focus-meter condition.
+  archer.tokens = 100;
+  archer.tokensMax = 100;
+  assert.equal(archer.tokens >= skillRules.getSkill('Piercing Starshot').cost, true,
+    'the synthetic Archer token balance must afford the canonical ultimate cost');
+  assert.equal(archer.tokensMax, 100,
+    'the paired R389 roots must carry an explicit own-data token maximum');
   archer.hp = 1000000;
   archer.maxHP = 1000000;
   archer.alive = true;
