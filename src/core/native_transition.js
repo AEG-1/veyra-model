@@ -536,11 +536,26 @@ for (let fieldIndex = 0; fieldIndex < IMMUTABLE_RESOLVER_FIELD_VALUES.length; fi
 }
 
 function tokenLedgerError(code, field, reason, cause = null) {
-  const error = new TypeError(`Native token ledger ${field} failed its ${reason} contract`);
-  error.code = code;
-  error.field = field;
-  error.reason = reason;
-  if (cause) error.cause = cause;
+  const error = new NATIVE_SNAPSHOT_TYPE_ERROR(
+    `Native token ledger ${field} failed its ${reason} contract`
+  );
+  // Token-settlement failures can occur after resolver-owned Proxy reflection.
+  // Keep the typed failure stable even when a same-realm Error.prototype
+  // setter was installed by that caller-controlled descriptor trap.
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: code, writable: true, enumerable: true, configurable: true
+  });
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: field, writable: true, enumerable: true, configurable: true
+  });
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, writable: true, enumerable: true, configurable: true
+  });
+  if (cause) {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'cause', {
+      value: cause, writable: true, enumerable: true, configurable: true
+    });
+  }
   return error;
 }
 
@@ -1000,6 +1015,15 @@ function applyTokenGain(actor, token) {
   }
   const aliveDescriptor = token.gainOnlyIfActorAlive
     ? readTokenLedgerDescriptor(actor, 'alive') : null;
+  if (aliveDescriptor && aliveDescriptor.enumerable !== true) {
+    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'non_enumerable');
+  }
+  if (aliveDescriptor && typeof aliveDescriptor.value !== 'boolean') {
+    // Unknown/malformed life state is not equivalent to a confirmed death.
+    // Never silently suppress a declared gain because the resolver did not
+    // return a complete boolean actor-life result.
+    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
+  }
   const beforeGain = token.costPhase === 'after_action'
     ? tokensBeforeDescriptor.value - token.cost : tokensBeforeDescriptor.value;
   if (beforeGain < 0) throw new RangeError(`actor ${actor.id} token balance became negative after action cost`);
