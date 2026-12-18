@@ -361,6 +361,137 @@ assert.deepEqual(readAdvancedResource({ resource: 25 }, { max: 100 }), {
   value: 25, max: 100, sourceKey: 'resource'
 });
 
+// Resource aliases are one decision snapshot. A later alias descriptor
+// callback cannot change an earlier captured value and still produce a
+// successful canonical read.
+{
+  const backing = {
+    resource: 40,
+    advancedResource: 40,
+    resourceMax: 100
+  };
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  let changed = false;
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'advancedResource' && !changed) {
+        changed = true;
+        nativeDefineProperty(target, 'resource', {
+          ...nativeGetOwnPropertyDescriptor(target, 'resource'),
+          value: 75
+        });
+      }
+      return descriptor;
+    }
+  });
+  let failure = null;
+  try {
+    readAdvancedResource(unit);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(changed, true,
+    'the later alias descriptor callback must publish a resource update');
+  assert.equal(backing.resource, 75,
+    'the source actor retains its externally published resource value');
+  assert.equal(failure?.code, 'RESOURCE_STATE_UNKNOWN',
+    'a changed earlier alias must not be accepted as a stable resource snapshot');
+  assert.ok(failure.unknownFields.includes('resource'),
+    'the read-set rejection identifies only the Engine-owned resource field label');
+}
+
+// Transition operands are also one event-time snapshot. A late descriptor
+// callback cannot alter gain after it has already been captured and still
+// permit a preview/commit based on the stale gain.
+{
+  const actor = { resource: 40, resourceMax: 100, alive: true };
+  const backing = {
+    gain: 25,
+    max: 100,
+    consumeAtMax: true,
+    gainOnlyIfAlive: true
+  };
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  let changed = false;
+  const transition = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'gainOnlyIfAlive' && !changed) {
+        changed = true;
+        nativeDefineProperty(target, 'gain', {
+          ...nativeGetOwnPropertyDescriptor(target, 'gain'),
+          value: 50
+        });
+      }
+      return descriptor;
+    }
+  });
+  let failure = null;
+  try {
+    previewResourceTransition(actor, transition);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(changed, true,
+    'the final consumed transition descriptor must publish the earlier gain change');
+  assert.equal(backing.gain, 50,
+    'the source transition retains the caller-published gain update');
+  assert.equal(failure?.code, 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    'the preview rejects a transition whose earlier own-data operand changed');
+  assert.equal(failure.reason, 'source_changed_during_snapshot');
+  assert.equal(failure.field, 'gain');
+  assert.deepEqual(actor, { resource: 40, resourceMax: 100, alive: true },
+    'a rejected mixed transition snapshot must not change the actor');
+}
+
+// Captured formula operands use the same exact read set. A later max descriptor
+// callback cannot mutate the already captured pre-gain value.
+{
+  const actor = { resource: 100, resourceMax: 100, alive: true };
+  const backing = {
+    before: 0,
+    after: 25,
+    max: 100,
+    consumed_before_gain: true
+  };
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  let changed = false;
+  const formula = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'max' && !changed) {
+        changed = true;
+        nativeDefineProperty(target, 'before', {
+          ...nativeGetOwnPropertyDescriptor(target, 'before'),
+          value: 50
+        });
+      }
+      return descriptor;
+    }
+  });
+  const transition = { formula };
+  let failure = null;
+  try {
+    previewResourceTransition(actor, transition);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(changed, true,
+    'the formula max descriptor trap must publish the earlier before-value change');
+  assert.equal(backing.before, 50,
+    'the caller-published pre-gain formula update remains visible');
+  assert.equal(failure?.code, 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    'a formula whose earlier operand changed must not be replayed from a stale snapshot');
+  assert.equal(failure.reason, 'source_changed_during_snapshot');
+  assert.equal(failure.field, 'formula.before');
+  assert.deepEqual(actor, { resource: 100, resourceMax: 100, alive: true },
+    'a rejected formula snapshot must not apply the resource transition');
+}
+
 // A Proxy has trap cannot hide an inherited resource alias and turn it into
 // a zero default. Resource reads use own descriptors only; missing own state
 // remains unknown without invoking either the getter or the trap.

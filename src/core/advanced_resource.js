@@ -25,6 +25,7 @@ const RESOURCE_TRANSITION_ERROR = Error;
 const RESOURCE_TRANSITION_TYPE_ERROR = TypeError;
 const RESOURCE_TRANSITION_RANGE_ERROR = RangeError;
 const RESOURCE_TRANSITION_OBJECT_KEYS = Object.keys;
+const RESOURCE_TRANSITION_READ_SET_CAPACITY = 32;
 const RESOURCE_TRANSITION_OBJECT_IS = Object.is;
 const RESOURCE_TRANSITION_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
 const RESOURCE_TRANSITION_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
@@ -66,6 +67,73 @@ function resourceArrayJoin(values, separator) {
     output += values[index];
   }
   return output;
+}
+
+function resourceCaptureOwnDescriptor(readSet, record, key, label, descriptor) {
+  if (!readSet) return true;
+  if (readSet.length >= RESOURCE_TRANSITION_READ_SET_CAPACITY) return false;
+  const present = descriptor !== undefined && descriptor !== null;
+  const isData = present && resourceTransitionHasOwn(descriptor, 'value');
+  resourceArrayAppend(readSet, {
+    record,
+    key,
+    label,
+    snapshot: present ? {
+      present: true,
+      enumerable: descriptor.enumerable,
+      configurable: descriptor.configurable,
+      isData,
+      writable: isData ? descriptor.writable : undefined,
+      value: isData ? descriptor.value : undefined,
+      get: isData ? undefined : descriptor.get,
+      set: isData ? undefined : descriptor.set
+    } : { present: false }
+  });
+  return true;
+}
+
+function resourceOwnDescriptorMatches(actual, expected) {
+  const present = actual !== undefined && actual !== null;
+  if (present !== expected.present) return false;
+  if (!present) return true;
+  const isData = resourceTransitionHasOwn(actual, 'value');
+  if (isData !== expected.isData
+      || actual.enumerable !== expected.enumerable
+      || actual.configurable !== expected.configurable) return false;
+  if (isData) {
+    return actual.writable === expected.writable
+      && RESOURCE_TRANSITION_OBJECT_IS(actual.value, expected.value);
+  }
+  return RESOURCE_TRANSITION_OBJECT_IS(actual.get, expected.get)
+    && RESOURCE_TRANSITION_OBJECT_IS(actual.set, expected.set);
+}
+
+function resourceSourceReadSetMismatch(readSet) {
+  // Descriptor reflection on caller Proxies is observable and may mutate a
+  // previously read field. These bounded confirmation sweeps detect the
+  // concrete single-shot drift cases covered by tests. They are not a claim
+  // of atomic isolation from arbitrary cross-object Proxy reentrancy; runtime
+  // combatants and resource-transition records are ordinary own-data values.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 2;
+    for (let offset = 0; offset < readSet.length; offset += 1) {
+      const index = reverse ? readSet.length - 1 - offset : offset;
+      const entry = readSet[index];
+      let current;
+      try {
+        current = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.key);
+      } catch (_reflectionError) {
+        return entry.label;
+      }
+      if (!resourceOwnDescriptorMatches(current, entry.snapshot)) return entry.label;
+    }
+  }
+  return null;
+}
+
+function resourceAssertReadSetStable(readSet, onMismatch) {
+  const mismatch = resourceSourceReadSetMismatch(readSet);
+  if (mismatch !== null) onMismatch(mismatch);
 }
 
 function resourceCreateTypedError(ErrorConstructor, message, code, details = {}) {
@@ -187,11 +255,14 @@ function unknownResourceField(field) {
 // Resource values are source observations, not arbitrary JavaScript property
 // lookups. Read descriptors once so inherited values and accessors cannot be
 // mistaken for numeric state or execute caller-controlled code during a read.
-function readOwnResourceField(record, key, field = key) {
+function readOwnResourceField(record, key, field = key, sourceReadSet = null) {
   let descriptor;
   try {
     descriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
   } catch (_reflectionError) {
+    unknownResourceField(field);
+  }
+  if (!resourceCaptureOwnDescriptor(sourceReadSet, record, key, field, descriptor)) {
     unknownResourceField(field);
   }
   if (!descriptor) {
@@ -206,23 +277,23 @@ function readOwnResourceField(record, key, field = key) {
   return { present: true, value: descriptor.value, descriptor };
 }
 
-function readOwnResourceAliases(unit, keys) {
+function readOwnResourceAliases(unit, keys, sourceReadSet = null) {
   const entries = [];
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
-    const field = readOwnResourceField(unit, key);
+    const field = readOwnResourceField(unit, key, key, sourceReadSet);
     resourceArrayAppend(entries, { key, present: field.present, value: field.value, descriptor: field.descriptor });
   }
   return entries;
 }
 
-function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false) {
+function assertNumericResourceSourceState(statesEntry, sourceField, allowedStates, nativeField, maxField = false, sourceReadSet = null) {
   const states = statesEntry.value;
   // Simulator-owned actors have no browser wire provenance and retain the
   // established in-memory numeric contract. R244 current-viewer actors carry
   // explicit source states, including absence and coercible non-number types.
   if (!statesEntry.present || !states || typeof states !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(states)) return;
-  const stateEntry = readOwnResourceField(states, sourceField, 'sourceFieldStates.' + sourceField);
+  const stateEntry = readOwnResourceField(states, sourceField, 'sourceFieldStates.' + sourceField, sourceReadSet);
   if (!stateEntry.present) return;
   if (resourceArrayIncludes(allowedStates, stateEntry.value)) return;
   throw resourceCreateTypedError(
@@ -241,14 +312,22 @@ function assertNumericResourceSourceState(statesEntry, sourceField, allowedState
 /** Read one canonical resource value without guessing when aliases conflict. */
 function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
-  const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates');
-  assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'], 'resource');
-  assertNumericResourceSourceState(sourceStatesEntry, 'advanced_resource_max', ['number_positive'], 'resourceMax', true);
+  const sourceReadSet = [];
+  const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates', 'sourceFieldStates', sourceReadSet);
+  assertNumericResourceSourceState(
+    sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'],
+    'resource', false, sourceReadSet
+  );
+  assertNumericResourceSourceState(
+    sourceStatesEntry, 'advanced_resource_max', ['number_positive'],
+    'resourceMax', true, sourceReadSet
+  );
   // Null, undefined and missing aliases are all unknown observations.
   // Resource and maximum state must be explicit own values; an explicit max
   // override may supply the maximum when no stored maximum alias exists.
-  const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS);
-  const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS);
+  const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS, sourceReadSet);
+  const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS, sourceReadSet);
+  resourceAssertReadSetStable(sourceReadSet, unknownResourceField);
   const unknownResourceFields = [];
   const unknownResourceMaxFields = [];
   for (let index = 0; index < resourceEntries.length; index += 1) {
@@ -717,7 +796,7 @@ function invalidResourceTransitionInput(field, reason = 'malformed') {
   throw error;
 }
 
-function readOwnResourceTransitionField(record, field, path) {
+function readOwnResourceTransitionField(record, field, path, sourceReadSet = null) {
   let descriptor;
   try {
     descriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
@@ -725,6 +804,9 @@ function readOwnResourceTransitionField(record, field, path) {
     // Proxy reflection traps can execute here, but their exceptions are
     // normalized without reading caller-controlled error properties.
     invalidResourceTransitionInput(path, 'reflection_failed');
+  }
+  if (!resourceCaptureOwnDescriptor(sourceReadSet, record, field, path, descriptor)) {
+    invalidResourceTransitionInput(path, 'snapshot_read_set_limit');
   }
   if (!descriptor) {
     let inherited;
@@ -762,7 +844,8 @@ function snapshotResourceTransition(transition) {
   }
 
   const snapshot = RESOURCE_TRANSITION_CREATE(null);
-  const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula');
+  const sourceReadSet = [];
+  const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula', sourceReadSet);
   if (formulaEntry.present) {
     let formula = formulaEntry.value;
     // A truthy formula selects the captured replay path. The ordinary action
@@ -775,7 +858,7 @@ function snapshotResourceTransition(transition) {
       for (let formulaIndex = 0; formulaIndex < CAPTURED_RESOURCE_FORMULA_FIELDS.length; formulaIndex += 1) {
         const formulaField = CAPTURED_RESOURCE_FORMULA_FIELDS[formulaIndex];
         const formulaFieldEntry = readOwnResourceTransitionField(
-          formula, formulaField, 'formula.' + formulaField);
+          formula, formulaField, 'formula.' + formulaField, sourceReadSet);
         if (formulaFieldEntry.present) {
           RESOURCE_TRANSITION_DEFINE_PROPERTY(formulaSnapshot, formulaField, {
             value: formulaFieldEntry.value,
@@ -793,7 +876,11 @@ function snapshotResourceTransition(transition) {
       writable: false,
       configurable: false
     });
-    if (formula) return RESOURCE_TRANSITION_FREEZE(snapshot);
+    if (formula) {
+      resourceAssertReadSetStable(sourceReadSet, field =>
+        invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+      return RESOURCE_TRANSITION_FREEZE(snapshot);
+    }
   }
 
   // Missing/falsy formula selects applyAdvancedResourceAction(), which only
@@ -802,7 +889,7 @@ function snapshotResourceTransition(transition) {
   const actionResourceFields = ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'];
   for (let fieldIndex = 0; fieldIndex < actionResourceFields.length; fieldIndex += 1) {
     const field = actionResourceFields[fieldIndex];
-    const entry = readOwnResourceTransitionField(transition, field, field);
+    const entry = readOwnResourceTransitionField(transition, field, field, sourceReadSet);
     if (entry.present) {
       RESOURCE_TRANSITION_DEFINE_PROPERTY(snapshot, field, {
         value: entry.value,
@@ -812,6 +899,8 @@ function snapshotResourceTransition(transition) {
       });
     }
   }
+  resourceAssertReadSetStable(sourceReadSet, field =>
+    invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
   return RESOURCE_TRANSITION_FREEZE(snapshot);
 }
 
