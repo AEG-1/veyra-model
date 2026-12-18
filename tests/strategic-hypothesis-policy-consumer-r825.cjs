@@ -1049,6 +1049,19 @@ function materialScore(units, weights = {}) {
   }
 
   {
+    const actor = r455ActorFeatureRecord('r455-large-legal-set-actor');
+    const legalActions = [];
+    for (let index = 0; index < 65; index += 1) {
+      legalActions[index] = { candidateIndex: index };
+    }
+    assert.doesNotThrow(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [actor] },
+      actorId: actor.id,
+      legalActions
+    }), 'the legal-action snapshot bound must be independent of the 64-row roster/observation bound');
+  }
+
+  {
     let legalActionsGetterCalls = 0;
     const actor = r455ActorFeatureRecord('r455-accessor-legal-actions-actor');
     const request = {
