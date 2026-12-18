@@ -1761,6 +1761,41 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 
   {
+    const accessorLedgerRoster = structuredClone(frostfireBaseline);
+    const recipient = accessorLedgerRoster.find(unit => unit.id === 'recipient');
+    let ledgerGetterCalls = 0;
+    Object.defineProperty(recipient, 'frostfireEffects', {
+      enumerable: true,
+      get() {
+        ledgerGetterCalls += 1;
+        return [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }];
+      }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: accessorLedgerRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an own accessor Frostfire ledger must not be dropped before an absent sidecar is checked');
+    assert.equal(ledgerGetterCalls, 0,
+      'own Frostfire ledger accessors are detected without executing the getter');
+  }
+
+  {
+    const nonEnumerableLedgerRoster = structuredClone(frostfireBaseline);
+    const recipient = nonEnumerableLedgerRoster.find(unit => unit.id === 'recipient');
+    Object.defineProperty(recipient, 'frostfireEffects', {
+      value: [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }],
+      enumerable: false,
+      configurable: true
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: nonEnumerableLedgerRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'a non-enumerable own Frostfire ledger must not be erased before an absent sidecar is checked');
+  }
+
+  {
     const inheritedLedgerRoster = structuredClone(frostfireBaseline);
     const recipient = inheritedLedgerRoster.find(unit => unit.id === 'recipient');
     Object.setPrototypeOf(recipient, {
