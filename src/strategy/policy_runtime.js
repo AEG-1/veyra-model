@@ -654,7 +654,7 @@ function capturePolicyDecisionRequest(input) {
   return { request, unknownInputs };
 }
 
-function assertActorFeatureKnownness(input) {
+function captureActorFeatureKnownnessRequest(input) {
   const captured = capturePolicyDecisionRequest(input);
   const request = captured.request;
   const unknownInputs = captured.unknownInputs.slice();
@@ -698,6 +698,10 @@ function assertActorFeatureKnownness(input) {
   }
   throwActorFeatureKnownnessError(unknownInputs);
   return request;
+}
+
+function assertActorFeatureKnownness(input) {
+  captureActorFeatureKnownnessRequest(input);
 }
 
 function ownDataValue(object, field) {
@@ -838,7 +842,7 @@ function isIncompleteEngineStateError(error) {
 }
 
 function chooseStrategicMove(input = {}) {
-  const request = assertActorFeatureKnownness(input);
+  const request = captureActorFeatureKnownnessRequest(input);
   try {
     return strategicPolicy.chooseStrategicMove({
       ...request,
