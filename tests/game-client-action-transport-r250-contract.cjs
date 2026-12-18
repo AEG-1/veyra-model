@@ -5999,10 +5999,16 @@ async function main() {
       row.action.skill.name === 'Slash');
     assert.equal(evidenceOnlySlashRows.length, 5);
     assert.equal(evidenceOnlySlashRows.every(row => row.decisionScore === null
-      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true,
-    'the complete legal Slash sibling set stays visible but cannot be scored from synthetic values without source-backed mechanic state');
+      && row.decisionBasis === 'unresolved_action_outcome'
+      && row.deterministic.reasonCode === 'current_viewer_combat_stat_channels_unknown'), true,
+    'the complete legal Slash sibling set stays visible but cannot be scored from synthetic values without R244 combat-stat source-knownness');
     assert.equal(evidenceOnlyDecision.selectionBlockers.filter(row => row.skillName === 'Heal').length, 5);
-    assert.equal(evidenceOnlyDecision.selectionBlockers.filter(row => row.field === 'chaosMarks').length, 1);
+    const evidenceOnlySlashBlockers = evidenceOnlyDecision.selectionBlockers.filter(row =>
+      row.skillName === 'Slash' && row.reasonCode === 'current_viewer_combat_stat_channels_unknown');
+    assert.equal(evidenceOnlySlashBlockers.length, 5);
+    assert.ok(evidenceOnlySlashBlockers.every(row =>
+      row.unresolvedInputs.includes('attacker.attackCore')
+      && row.unresolvedInputs.includes('defender.defenseCore')));
     assert.equal(evidenceOnlyResolverCalls, 0);
 
     let evidenceOnlySubmitCalls = 0;
