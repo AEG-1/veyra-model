@@ -54,6 +54,17 @@ function actorObservationSetHas(set, value) {
   return ACTOR_OBSERVATION_REFLECT_APPLY(ACTOR_OBSERVATION_SET_HAS, set, [value]);
 }
 
+function actorObservationOwnDataValue(record, field) {
+  if (record == null || (typeof record !== 'object' && typeof record !== 'function')) return undefined;
+  try {
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    if (!descriptor || !actorObservationHasOwn(descriptor, 'value')) return undefined;
+    return descriptor.value;
+  } catch (_reflectionError) {
+    return undefined;
+  }
+}
+
 function actorObservationSetFromArray(values) {
   const result = new ACTOR_OBSERVATION_SET();
   for (let index = 0; index < values.length; index += 1) {
@@ -954,19 +965,41 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
 function projectPublicEvent(event, refs) {
   if (!isRecord(event)) return null;
   const projected = {};
+  const eventKind = actorObservationOwnDataValue(event, 'kind');
+  // Skill-derived attribution requires an explicitly recognized action row.
+  // Missing, accessor-backed, malformed and unknown kinds fail closed; an
+  // own public skillName scalar remains a separate allowlisted field.
+  const skillDerivedLabelAllowed = eventKind === 'attack'
+    || eventKind === 'support'
+    || eventKind === 'npc_support'
+    || eventKind === 'heal'
+    || eventKind === 'revive'
+    || eventKind === 'splash'
+    || eventKind === 'npc_skill_damage';
   for (const field of PUBLIC_EVENT_FIELDS) {
-    if (!actorObservationHasOwn(event, field)) continue;
-    const value = safeScalar(event[field]);
+    const value = safeScalar(actorObservationOwnDataValue(event, field));
     if (value !== undefined) projected[field] = value;
   }
-  const actor = targetRef(event.actorId, refs);
-  const target = targetRef(event.targetId, refs);
+  const actor = targetRef(actorObservationOwnDataValue(event, 'actorId'), refs);
+  const target = targetRef(actorObservationOwnDataValue(event, 'targetId'), refs);
   if (actor) projected.actorRef = actor;
   if (target) projected.targetRef = target;
-  if (typeof event.skill === 'string') projected.skillName ??= event.skill;
-  else if (typeof event.skill?.name === 'string') projected.skillName ??= event.skill.name;
-  if (typeof event.effect === 'string') projected.effectName ??= event.effect;
-  if (Object.keys(projected).length === 0) return null;
+  // A passive/status row may name the skill that produced a public effect.
+  // Skill labels are read only from own data descriptors; getters and Proxy
+  // get traps are never invoked. Existing source-backed skillName remains
+  // admissible, while underlying private skill attribution is suppressed for
+  // effect-only observations.
+  const skillValue = actorObservationOwnDataValue(event, 'skill');
+  if (skillDerivedLabelAllowed) {
+    if (typeof skillValue === 'string') projected.skillName ??= skillValue;
+    else if (skillValue && typeof skillValue === 'object') {
+      const nestedName = actorObservationOwnDataValue(skillValue, 'name');
+      if (typeof nestedName === 'string') projected.skillName ??= nestedName;
+    }
+  }
+  const effect = actorObservationOwnDataValue(event, 'effect');
+  if (typeof effect === 'string') projected.effectName ??= effect;
+  if (ACTOR_OBSERVATION_OBJECT_KEYS(projected).length === 0) return null;
   return projected;
 }
 

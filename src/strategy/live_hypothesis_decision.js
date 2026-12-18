@@ -25,11 +25,19 @@ const LIVE_EMPTY_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const LIVE_EMPTY_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const LIVE_EMPTY_REFLECT_APPLY = Reflect.apply;
 const LIVE_EMPTY_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
-const LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const LIVE_EMPTY_NUMBER = Number;
+const LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER = LIVE_EMPTY_NUMBER.isSafeInteger;
+const LIVE_EMPTY_NUMBER_MAX_SAFE_INTEGER = LIVE_EMPTY_NUMBER.MAX_SAFE_INTEGER;
 const LIVE_EMPTY_STRING = String;
+const LIVE_EMPTY_JSON = JSON;
+const LIVE_EMPTY_JSON_STRINGIFY = JSON.stringify;
 const LIVE_EMPTY_STRING_TRIM = String.prototype.trim;
 const LIVE_EMPTY_STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 const LIVE_EMPTY_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+
+function liveEmptyJsonStringify(value) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_EMPTY_JSON_STRINGIFY, LIVE_EMPTY_JSON, [value]);
+}
 
  // Capture the complete synchronous scorer boundary before any per-world
  // candidate provider can execute a page-owned Proxy trap. The scorer uses
@@ -71,6 +79,8 @@ const LIVE_PROVIDER_WEAK_MAP_SET = WeakMap.prototype.set;
 const LIVE_PROVIDER_WEAK_SET = WeakSet;
 const LIVE_PROVIDER_WEAK_SET_HAS = WeakSet.prototype.has;
 const LIVE_PROVIDER_WEAK_SET_ADD = WeakSet.prototype.add;
+// Only errors created by this module may carry the internal intrinsic-mutation classification.
+const LIVE_PROVIDER_INTERNAL_INTRINSIC_FAILURES = new LIVE_PROVIDER_WEAK_SET();
 const LIVE_PROVIDER_STRING_TRIM = String.prototype.trim;
 const LIVE_PROVIDER_STRING_STARTS_WITH = String.prototype.startsWith;
 
@@ -241,7 +251,24 @@ function failLiveProviderIntrinsicMutation(label) {
   const error = new LIVE_PROVIDER_TYPE_ERROR(
     'a current-viewer candidate provider changed same-realm intrinsics during ' + label);
   error.code = 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED';
+  liveProviderWeakSetAdd(LIVE_PROVIDER_INTERNAL_INTRINSIC_FAILURES, error);
   throw error;
+}
+
+function liveProviderOwnErrorCode(error) {
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) {
+    return undefined;
+  }
+  try {
+    const descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(error, 'code');
+    if (!descriptor
+        || !LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_EMPTY_SET_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      return undefined;
+    }
+    return descriptor.value;
+  } catch (_reflectionError) {
+    return undefined;
+  }
 }
 
 function captureLiveProviderIntegrityBaseline() {
@@ -619,7 +646,7 @@ function stableValue(value) {
   return value;
 }
 function stableJson(value) {
-  return JSON.stringify(stableValue(value));
+  return liveEmptyJsonStringify(stableValue(value));
 }
 function candidateIdentity(action) {
   record(action, 'candidate action');
@@ -661,8 +688,8 @@ function rosterIdentity(roster) {
   for (let index = 0; index < roster.length; index += 1) {
     const unit = roster[index];
     record(unit, 'world roster unit ' + index);
-    const id = String(unit.id ?? '');
-    const side = String(unit.side ?? '');
+    const id = LIVE_EMPTY_STRING(unit.id ?? '');
+    const side = LIVE_EMPTY_STRING(unit.side ?? '');
     if (!id || (side !== 'ally' && side !== 'enemy')) {
       throw new TypeError('hypothesis world roster requires unique ids and ally/enemy sides');
     }
@@ -691,7 +718,7 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Aegis hypothesis patches may only set the modeled aegisProtections ledger');
   }
-  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient || !LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
     throw new TypeError('Aegis hypothesis patch requires an existing recipient and an explicit ledger array');
   }
@@ -702,13 +729,13 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
   const ids = new LIVE_PROVIDER_MAP();
   for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
     const unit = roster[rosterIndex];
-    liveProviderMapSet(ids, String(unit.id), unit);
+    liveProviderMapSet(ids, LIVE_EMPTY_STRING(unit.id), unit);
   }
   for (let index = 0; index < value.length; index += 1) {
     const link = value[index];
     record(link, 'aegisProtections[' + index + ']');
-    const protector = ids.get(String(link.protectorId ?? ''));
-    if (!protector || protector.side !== recipient.side || String(protector.id) === String(recipient.id)
+    const protector = ids.get(LIVE_EMPTY_STRING(link.protectorId ?? ''));
+    if (!protector || protector.side !== recipient.side || LIVE_EMPTY_STRING(protector.id) === LIVE_EMPTY_STRING(recipient.id)
         || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(link.actionsRemaining) || link.actionsRemaining < 1
         || typeof link.sacredOathExtended !== 'boolean'
         || typeof link.source !== 'string' || !liveProviderStringTrim(link.source)) {
@@ -722,7 +749,7 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Poison hypothesis patches may only set the missing poisonTurns counter');
   }
-  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Poison hypothesis patch requires an existing recipient');
   const sourceFieldStates = recipient.sourceFieldStates;
   const poisonSourcePresent = ['poisonTurns', 'poisoned'].some(field =>
@@ -744,7 +771,7 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Bleed hypothesis patches must set bleedStacks and bleedTurns together');
   }
-  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Bleed hypothesis patch requires an existing recipient');
   const sourceFieldStates = recipient.sourceFieldStates;
   const bleedSourcePresent = ['bleedStacks', 'bleedTurns'].some(field =>
@@ -794,7 +821,7 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Burn hypothesis patches must set burnTurns and both penalty latches atomically');
   }
-  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Burn hypothesis patch requires an existing recipient');
 
   let recipientDescriptors;
@@ -882,7 +909,7 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Frostfire hypothesis patches may only set the atomic top-level frostfireEffects record');
   }
-  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Frostfire hypothesis patch requires an existing recipient');
   const sourceFieldStates = recipient.sourceFieldStates;
   const sourcePresent = Object.prototype.hasOwnProperty.call(recipient, 'frostfireEffects')
@@ -975,7 +1002,7 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Judgment Seal hypotheses may only set the complete top-level effects array');
   }
-  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Judgment Seal patch requires an existing recipient');
 
   let engineEffects;
@@ -1074,14 +1101,14 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     }
     normalized[key] = descriptor.value;
   }
-  const applier = roster.find(unit => String(unit.id) === String(normalized.applierId));
+  const applier = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(normalized.applierId));
   const applierAlive = applier?.alive === true
     && LIVE_PROVIDER_NUMBER_IS_FINITE(applier.hp) && applier.hp > 0;
   const applierDead = hasSourceBoundDeadLifeState(applier);
   if (normalized.key !== 'damage_taken' || normalized.multiplier !== 1.32
       || normalized.turns !== 1 || normalized.source !== 'Judgment Seal'
       || typeof normalized.applierId !== 'string' || !liveProviderStringTrim(normalized.applierId)
-      || !applier || String(applier.id) === String(recipient.id)
+      || !applier || LIVE_EMPTY_STRING(applier.id) === LIVE_EMPTY_STRING(recipient.id)
       || applier.side === recipient.side || (!applierAlive && !applierDead)
       || recipient.alive !== true || !LIVE_PROVIDER_NUMBER_IS_FINITE(recipient.hp) || recipient.hp <= 0) {
     throw new TypeError('Judgment Seal effect must bind an opposing applier with a source-valid life state and the maintained 1.32 one-action damage_taken record');
@@ -1233,9 +1260,14 @@ function validateTauntStatePatch({ roster, unitId, path, op, value }) {
   const skip = valueDescriptors.tauntSkipNextOwnerEnd.value;
   const source = valueDescriptors.tauntSource.value;
   const inactive = turns === 0 && skip === false && source === null;
-  const active = turns === 1 && skip === false && source === 'Taunt';
-  if (!inactive && !active) {
-    throw new TypeError('Taunt tuple must be either inactive (0,false,null) or active (1,false,Taunt)');
+  const activeTaunt = turns === 1 && skip === false && source === 'Taunt';
+  const activeRampageHowl = skip === false && source === 'Rampage Howl'
+    && (turns === 1 || turns === 2);
+  if (!inactive && !activeTaunt && !activeRampageHowl) {
+    throw new TypeError(
+      'Taunt tuple must be inactive (0,false,null), active Taunt (1,false,Taunt), '
+        + 'or active Rampage Howl (1|2,false,Rampage Howl)'
+    );
   }
 }
 function validateHypothesisPatch(patch) {
@@ -1503,8 +1535,8 @@ function buildLiveHypothesisSet({
   unmodeledMechanics = [],
   maxScenarioCount = 64
 } = {}) {
-  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(Number(matchId)) || Number(matchId) < 1
-      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(Number(turnNo)) || Number(turnNo) < 0
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(LIVE_EMPTY_NUMBER(matchId)) || LIVE_EMPTY_NUMBER(matchId) < 1
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(LIVE_EMPTY_NUMBER(turnNo)) || LIVE_EMPTY_NUMBER(turnNo) < 0
       || typeof actorId !== 'string' || !liveProviderStringTrim(actorId)) {
     throw new TypeError('live hypothesis identity requires a positive match, nonnegative turn and actor');
   }
@@ -1590,7 +1622,7 @@ function buildLiveHypothesisSet({
   for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
     theoreticalCount *= groups[groupIndex].options.length;
     if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(theoreticalCount)) {
-      theoreticalCount = Number.MAX_SAFE_INTEGER;
+      theoreticalCount = LIVE_EMPTY_NUMBER_MAX_SAFE_INTEGER;
       break;
     }
   }
@@ -1609,7 +1641,7 @@ function buildLiveHypothesisSet({
       for (let patchIndex = 0; patchIndex < row.option.patches.length; patchIndex += 1) {
         const patch = row.option.patches[patchIndex];
         const recipient = liveProviderArrayFind(initialState,
-          unit => String(unit.id) === String(patch.unitId));
+          unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(patch.unitId));
         if (patch.path.length === 2
             && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns') {
           const bleedState = clone(patch.value);
@@ -1682,8 +1714,8 @@ function buildLiveHypothesisSet({
       } : {})
     }));
     const scenario = {
-      scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId).join('+'),
-      sourceMatchId: 'live-match:' + String(matchId),
+      scenarioId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId).join('+'),
+      sourceMatchId: 'live-match:' + LIVE_EMPTY_STRING(matchId),
       sourceMatchStartedAtMs: 0,
       sourceMatchFinalAtMs: 0,
       scenarioStartedAtMs: 0,
@@ -1764,13 +1796,13 @@ function buildLiveHypothesisSet({
     schema: HYPOTHESIS_SET_SCHEMA,
     // Keep the response identity inside the trusted set so Browser Shadow's
     // informational descriptor observation can bind to the exact cursor/side.
-    matchId: String(matchId),
-    turnNo: Number(turnNo),
+    matchId: LIVE_EMPTY_STRING(matchId),
+    turnNo: LIVE_EMPTY_NUMBER(turnNo),
     actorSide: baselineIdentity.find(unit => unit.id === actorId)?.side ?? null,
-    hypothesisSetId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
+    hypothesisSetId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + LIVE_EMPTY_STRING(sourceCursor.lastLogId),
     hiddenStateSet: {
       schema: 'veyra.research.hidden_state_completion_set.r267.v1',
-      setId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
+      setId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + LIVE_EMPTY_STRING(sourceCursor.lastLogId),
       complete: false,
       completenessEvidence: null,
       probabilitiesAssigned: false,
@@ -1853,14 +1885,14 @@ function candidateExecutionIdentity(action) {
     throw new TypeError('candidate action must have a stable skill name');
   }
   const targetIds = LIVE_EMPTY_ARRAY_IS_ARRAY(action.targetIds)
-    ? liveProviderArrayMap(action.targetIds, value => String(value)) : [];
+    ? liveProviderArrayMap(action.targetIds, value => LIVE_EMPTY_STRING(value)) : [];
   // Match the maintained transport action fingerprint exactly. Per-world
   // descriptor/callback evidence and derived mechanic transitions are not
   // request identity; they are retained in candidateContractIdentity().
-  return JSON.stringify([
-    String(action.actorId ?? ''),
+  return liveEmptyJsonStringify([
+    LIVE_EMPTY_STRING(action.actorId ?? ''),
     skillName,
-    action.targetId == null ? null : String(action.targetId),
+    action.targetId == null ? null : LIVE_EMPTY_STRING(action.targetId),
     targetIds,
     action.mode ?? null,
     action.variant ?? null
@@ -1948,7 +1980,7 @@ function currentViewerDescriptorSourceFieldSet(value) {
 
     const sourceFields = LIVE_PROVIDER_OBJECT_CREATE(null);
     for (let index = 0; index < lengthDescriptor.value; index += 1) {
-      const descriptor = descriptors[String(index)];
+      const descriptor = descriptors[LIVE_EMPTY_STRING(index)];
       if (!descriptor
           || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
           || descriptor.enumerable !== true
@@ -2205,19 +2237,19 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   const skillName = typeof action?.skill === 'string'
     ? action.skill : action?.skill?.name;
   const rows = liveProviderArrayFilter(dispositionReport,
-    row => String(row?.skillName ?? '') === String(skillName ?? ''));
+    row => LIVE_EMPTY_STRING(row?.skillName ?? '') === LIVE_EMPTY_STRING(skillName ?? ''));
   if (rows.length !== 1) {
     return { status: 'unresolved_provider_disposition', dispositionReportSource, ...provenance };
   }
   const row = rows[0];
-  const targetId = action?.targetId == null ? null : String(action.targetId);
+  const targetId = action?.targetId == null ? null : LIVE_EMPTY_STRING(action.targetId);
   const coverage = row.targetCoverage;
   const eligibleTargets = LIVE_EMPTY_ARRAY_IS_ARRAY(coverage?.eligibleUnitIds)
-    ? liveProviderArrayMap(coverage.eligibleUnitIds, value => String(value)) : [];
+    ? liveProviderArrayMap(coverage.eligibleUnitIds, value => LIVE_EMPTY_STRING(value)) : [];
   const excludedTargets = LIVE_EMPTY_ARRAY_IS_ARRAY(coverage?.excludedUnits)
     ? coverage.excludedUnits : [];
   const excludedTarget = targetId == null ? null : liveProviderArrayFind(excludedTargets,
-    item => String(item?.unitId ?? '') === targetId);
+    item => LIVE_EMPTY_STRING(item?.unitId ?? '') === targetId);
   const targetDisposition = targetId == null ? null
     : liveProviderArrayIncludes(eligibleTargets, targetId) ? { status: 'eligible' }
       : excludedTarget ? {
@@ -2469,7 +2501,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   actorId,
   legalActions,
   candidateSetProvider = null,
-  scoreScenario
+  scoreScenario,
+  stageObserver = null
 } = {}) {
   if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
       || hypothesisSet === null || !liveProviderWeakSetHas(trustedHypothesisSets, hypothesisSet)) {
@@ -2486,6 +2519,12 @@ function scoreLiveCandidatesAcrossHypotheses({
   if (candidateSetProvider != null && typeof candidateSetProvider !== 'function') {
     throw new TypeError('candidateSetProvider must be a synchronous maintained current-viewer provider');
   }
+  if (stageObserver != null && typeof stageObserver !== 'function') {
+    throw new TypeError('stageObserver must be a synchronous internal diagnostic callback');
+  }
+  const reportStage = stageObserver == null
+    ? () => {}
+    : stage => LIVE_EMPTY_SET_REFLECT_APPLY(stageObserver, undefined, [stage]);
   if (typeof scoreScenario !== 'function') throw new TypeError('scoreScenario must be the maintained policy scorer');
   const coverage = hypothesisSet.coverage;
   if (!coverage || coverage.truncated !== false
@@ -2563,7 +2602,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     }
     const identity = rosterIdentity(scenario.initialState);
     const scenarioForConsumer = freezeHypothesisGraph({
-      scenarioId: String(scenario.scenarioId),
+      scenarioId: LIVE_EMPTY_STRING(scenario.scenarioId),
       hypothesisTrace: clone(scenario.hypothesisTrace || []),
       hypothesisOnly: true
     });
@@ -2585,17 +2624,43 @@ function scoreLiveCandidatesAcrossHypotheses({
       });
       // Read only detached own-data results. An ordinary get of legalActions
       // or complete would let a provider Proxy mutate the scorer's intrinsics.
-      providerResult = snapshotLiveCandidateProviderResult(suppliedProviderResult, providerIntegrityBaseline);
+      reportStage('per_world_candidate_provider_result_snapshot');
+      try {
+        providerResult = snapshotLiveCandidateProviderResult(
+          suppliedProviderResult, providerIntegrityBaseline);
+      } catch (cause) {
+        // A provider that mutates a protected same-realm intrinsic is a
+        // security-boundary violation, not an ordinary untrusted snapshot
+        // shape error. Preserve the explicit fail-closed code for callers and
+        // regression contracts; normalize all other snapshot failures.
+        if (liveProviderWeakSetHas(LIVE_PROVIDER_INTERNAL_INTRINSIC_FAILURES, cause)
+            && liveProviderOwnErrorCode(cause) === 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED') {
+          failLiveProviderIntrinsicMutation('candidate provider result snapshot');
+        }
+        const error = new LIVE_PROVIDER_TYPE_ERROR(
+          'live hypothesis candidate provider result snapshot failed');
+        error.code = 'LIVE_HYPOTHESIS_PROVIDER_RESULT_SNAPSHOT_FAILED';
+        throw error;
+      }
+      reportStage('per_world_candidate_provider_result_snapshot_complete');
       worldSetComplete = providerResult.complete;
     }
     const worldActions = candidateSetProvider
       ? providerResult.legalActions : providerResult;
-    const metadataDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
-      worldActions, '_nativeDecisionMetadata');
-    const worldMetadata = (candidateSetProvider ? providerResult.metadata : null)
-      || (metadataDescriptor
+    let worldMetadata = null;
+    if (candidateSetProvider) {
+      // A per-world provider's metadata is trusted only after its caller has
+      // validated and detached the exact Native-issued candidate set. Never
+      // fall back to a sidecar copied onto a replacement array: the sidecar
+      // alone is not issuer proof.
+      worldMetadata = providerResult.metadata;
+    } else {
+      const metadataDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+        worldActions, '_nativeDecisionMetadata');
+      worldMetadata = metadataDescriptor
         && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, metadataDescriptor, ['value'])
-        ? metadataDescriptor.value : null);
+        ? metadataDescriptor.value : null;
+    }
     if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
       throw new TypeError('each mechanics world must provide a current-viewer candidate array');
     }
@@ -2609,11 +2674,13 @@ function scoreLiveCandidatesAcrossHypotheses({
     for (let actionIndex = 0; actionIndex < worldActions.length; actionIndex += 1) {
       const action = worldActions[actionIndex];
       record(action, 'world candidate ' + actionIndex);
-      if (String(action.actorId ?? '') !== String(actorId)) {
+      if (LIVE_EMPTY_STRING(action.actorId ?? '') !== LIVE_EMPTY_STRING(actorId)) {
         fail('LIVE_HYPOTHESIS_CANDIDATE_ACTOR_MISMATCH',
           'a mechanics world cannot create a candidate for another actor');
       }
+      reportStage('per_world_candidate_contract_identity');
       const contractKey = candidateContractIdentity(action);
+      reportStage('per_world_candidate_execution_identity');
       const executionKey = candidateExecutionIdentity(action);
       if (liveProviderSetHas(executionKeys, executionKey)) {
         fail('LIVE_HYPOTHESIS_DUPLICATE_WORLD_CANDIDATE',
@@ -2645,6 +2712,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         aggregate.contractKeyCount += 1;
       }
       liveProviderArrayPush(aggregate.presentWorldIndexes, worldIndex);
+      reportStage('per_world_unresolved_outcome_normalization');
       const unresolved = unresolvedOutcome(action);
       if (unresolved) {
         liveProviderArrayPush(aggregate.unresolvedWorlds, {
@@ -2666,20 +2734,31 @@ function scoreLiveCandidatesAcrossHypotheses({
     const worldSetKey = liveProviderArraySort(liveProviderArraySlice(executionKeyList, 0),
       (left, right) => left.localeCompare(right)).join('\n');
     liveProviderArrayPush(worldCandidateMetadata, worldMetadata);
-    const emptySetSummary = worldActions.length === 0
-      ? summarizeExplicitNativeEmptyCandidateSet(worldMetadata, actorId)
-      : null;
+    reportStage('per_world_native_empty_disposition_summary');
+    let emptySetSummary = null;
+    if (worldActions.length === 0) {
+      try {
+        emptySetSummary = summarizeExplicitNativeEmptyCandidateSet(worldMetadata, actorId);
+      } catch (_) {
+        const error = new LIVE_PROVIDER_TYPE_ERROR(
+          'live hypothesis Native empty-set disposition summary failed');
+        error.code = 'LIVE_HYPOTHESIS_NATIVE_EMPTY_SET_SUMMARY_FAILED';
+        throw error;
+      }
+    }
+    reportStage('per_world_native_empty_disposition_summary_complete');
     const nativeEmptySetDisposition = emptySetSummary
       ? {
         ...emptySetSummary,
         worldIndex,
-        scenarioId: String(scenario.scenarioId)
+        scenarioId: LIVE_EMPTY_STRING(scenario.scenarioId)
       }
       : null;
     if (worldActions.length === 0
         && nativeEmptySetDisposition?.status !== 'explicit_complete_native_empty_set') {
       candidateSetsComplete = false;
     }
+    reportStage('per_world_candidate_reduction_initialization');
     let outcomeUnresolvedCandidateCount = 0;
     const actionByExecution = new LIVE_PROVIDER_MAP();
     for (let rowIndex = 0; rowIndex < worldRows.length; rowIndex += 1) {
@@ -2687,9 +2766,10 @@ function scoreLiveCandidatesAcrossHypotheses({
       if (row.unresolved) outcomeUnresolvedCandidateCount += 1;
       liveProviderMapSet(actionByExecution, row.executionKey, row.action);
     }
+    reportStage('per_world_candidate_reduction');
     const worldCandidateSet = {
       worldIndex,
-      scenarioId: String(scenario.scenarioId),
+      scenarioId: LIVE_EMPTY_STRING(scenario.scenarioId),
       complete: worldSetComplete,
       nativeEmptySetDisposition,
       reasonCode: typeof providerResult.reasonCode === 'string' ? providerResult.reasonCode : null,
@@ -3106,8 +3186,8 @@ function scoreLiveCandidatesAcrossHypotheses({
             if (!liveProviderSetHas(seenAssumptionKeys, key)) {
               liveProviderSetAdd(seenAssumptionKeys, key);
               liveProviderArrayPush(assumptions, {
-                assumption: String(row.assumption),
-                evidenceClass: String(row.evidenceClass)
+                assumption: LIVE_EMPTY_STRING(row.assumption),
+                evidenceClass: LIVE_EMPTY_STRING(row.evidenceClass)
               });
             }
           }

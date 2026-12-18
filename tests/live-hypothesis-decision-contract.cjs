@@ -224,7 +224,10 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
     tauntTuple(1, true, 'Taunt'),
     tauntTuple(0, true, null),
     tauntTuple(2, true, 'Taunt'),
-    tauntTuple(1, true, 'Rampage Howl')
+    tauntTuple(1, true, 'Rampage Howl'),
+    tauntTuple(0, false, 'Rampage Howl'),
+    tauntTuple(3, false, 'Rampage Howl'),
+    tauntTuple(1, false, 'Observed')
   ];
   for (const value of invalidTauntValues) {
     const invalid = structuredClone(tauntGroups);
@@ -234,6 +237,61 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
       baselineState: tauntBaseline, sourceCursor, hypothesisGroups: invalid
     }), TypeError, 'Taunt must reject incoherent or unsupported caster lifecycle tuples');
   }
+
+  const rampageHowlGroups = [{
+    id: 'rampage-howl-caster-owned-duration',
+    rationale: 'The candidate skill does not establish full Rage consumption or application.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      {
+        id: 'rampage-howl-inactive',
+        assumption: 'No Rampage Howl aura remains.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy',
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: tauntTuple(0, false, null)
+        }]
+      },
+      {
+        id: 'rampage-howl-base',
+        assumption: 'The base one-action Rampage Howl aura remains on its caster.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy',
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: tauntTuple(1, false, 'Rampage Howl')
+        }]
+      },
+      {
+        id: 'rampage-howl-empowered',
+        assumption: 'The empowered two-action Rampage Howl aura remains on its caster.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy',
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: tauntTuple(2, false, 'Rampage Howl')
+        }]
+      }
+    ]
+  }];
+  const validRampageHowl = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: tauntBaseline, sourceCursor, hypothesisGroups: rampageHowlGroups
+  });
+  assert.equal(validRampageHowl.coverage.hypothesisGroupCount, 1);
+  assert.equal(validRampageHowl.coverage.generatedScenarioCount, 3);
+  assert.deepEqual(validRampageHowl.scenarios.map(scenario => {
+    const caster = scenario.initialState.find(unit => unit.id === 'enemy');
+    return [caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource];
+  }), [
+    [0, false, null],
+    [1, false, 'Rampage Howl'],
+    [2, false, 'Rampage Howl']
+  ], 'the materializer admits the exact inactive/base/empowered Engine Taunt states');
 
   const sourceTupleAlreadyPresent = structuredClone(tauntBaseline);
   sourceTupleAlreadyPresent[2].tauntTurnsRemaining = 0;
@@ -2344,6 +2402,97 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(scoreCalls, 0,
     'no policy scoring runs after the provider mutates a protected intrinsic');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+
+  // Error normalization must inspect a provider-thrown code without invoking
+  // an accessor, and must not forward the provider's private error message.
+  const privateProviderError = new Error('private provider diagnostic');
+  let providerErrorCodeGetterCalls = 0;
+  let providerErrorDescriptorTrapCalls = 0;
+  Object.defineProperty(privateProviderError, 'code', {
+    configurable: true,
+    get() {
+      providerErrorCodeGetterCalls += 1;
+      return 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED';
+    }
+  });
+  const privateProviderErrorTarget = privateProviderError;
+  const proxyProviderError = new Proxy(privateProviderErrorTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      providerErrorDescriptorTrapCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const throwingLegalActions = new Proxy([slash], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0') throw proxyProviderError;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let normalizedFailure = null;
+  let normalizedScoreCalls = 0;
+  try {
+    LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: set,
+      actorId: 'actor',
+      legalActions,
+      candidateSetProvider() {
+        return { legalActions: throwingLegalActions, complete: true };
+      },
+      scoreScenario() {
+        normalizedScoreCalls += 1;
+        return { rankedActions: [] };
+      }
+    });
+  } catch (error) {
+    normalizedFailure = error;
+  }
+  assert.equal(providerErrorCodeGetterCalls, 0,
+    'snapshot error normalization must not invoke an accessor-backed provider error code');
+  assert.equal(providerErrorDescriptorTrapCalls, 0,
+    'snapshot error normalization must not inspect descriptors on an untrusted thrown Proxy');
+  assert.equal(normalizedFailure?.code, 'LIVE_HYPOTHESIS_PROVIDER_RESULT_SNAPSHOT_FAILED',
+    'arbitrary provider errors remain normalized instead of being promoted to integrity failures');
+  assert.equal(String(normalizedFailure?.message).includes('private provider diagnostic'), false,
+    'arbitrary provider error text is not forwarded to the consumer');
+  assert.equal(normalizedScoreCalls, 0,
+    'unreadable provider candidate arrays do not reach policy scoring');
+
+  const forgedIntegrityError = new Error('provider-forged internal integrity code');
+  Object.defineProperty(forgedIntegrityError, 'code', {
+    value: 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    enumerable: true,
+    configurable: true
+  });
+  const throwingForgedLegalActions = new Proxy([slash], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0') throw forgedIntegrityError;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let forgedFailure = null;
+  let forgedScoreCalls = 0;
+  try {
+    LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: set,
+      actorId: 'actor',
+      legalActions,
+      candidateSetProvider() {
+        return { legalActions: throwingForgedLegalActions, complete: true };
+      },
+      scoreScenario() {
+        forgedScoreCalls += 1;
+        return { rankedActions: [] };
+      }
+    });
+  } catch (error) {
+    forgedFailure = error;
+  }
+  assert.equal(forgedFailure?.code, 'LIVE_HYPOTHESIS_PROVIDER_RESULT_SNAPSHOT_FAILED',
+    'a provider cannot forge the internal integrity classification with an own data code');
+  assert.equal(String(forgedFailure?.message).includes('provider-forged internal integrity code'), false,
+    'forged provider error text is not forwarded');
+  assert.equal(forgedScoreCalls, 0,
+    'forged provider errors also fail before policy scoring');
 }
 
 

@@ -51,6 +51,10 @@ const ACTION_TRANSPORT_ERROR_CONSTRUCTOR = Error;
 const ACTION_TRANSPORT_SET = Set;
 const ACTION_TRANSPORT_SET_ADD = ACTION_TRANSPORT_SET.prototype.add;
 const ACTION_TRANSPORT_SET_HAS = ACTION_TRANSPORT_SET.prototype.has;
+const ACTION_TRANSPORT_MAP = Map;
+const ACTION_TRANSPORT_MAP_GET = ACTION_TRANSPORT_MAP.prototype.get;
+const ACTION_TRANSPORT_MAP_SET = ACTION_TRANSPORT_MAP.prototype.set;
+const ACTION_TRANSPORT_MAP_HAS = ACTION_TRANSPORT_MAP.prototype.has;
 
 function actionTransportSetAdd(set, value) {
   ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_SET_ADD, set, [value]);
@@ -66,6 +70,15 @@ function actionTransportSetFromArray(values) {
     actionTransportSetAdd(result, values[index]);
   }
   return result;
+}
+function actionTransportMapGet(map, key) {
+  return ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_MAP_GET, map, [key]);
+}
+function actionTransportMapSet(map, key, value) {
+  return ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_MAP_SET, map, [key, value]);
+}
+function actionTransportMapHas(map, key) {
+  return ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_MAP_HAS, map, [key]);
 }
 
 const ACTION_TRANSPORT_NUMBER = Number;
@@ -2885,6 +2898,9 @@ async function runGameClientEngineTurn({
         })),
         effectObservations: observed.effectObservations.map(row => ({
           ...actorTarget(row, { includeSkill: false }),
+          // Preserve only a boolean indicator for the one recognized Taunt
+          // skill family. Never forward the raw skill name from an effect row.
+          rampageHowl: row.effect === 'Taunt' && row.skill?.name === 'Rampage Howl',
           // Preserve only the typed event identity needed by the same-match
           // hypothesis consumer. Raw details, formulas, names and account
           // fields remain out of provider input.
@@ -2984,13 +3000,19 @@ async function runGameClientEngineTurn({
               fail('GAME_CLIENT_HYPOTHESIS_WORLD_INVENTORY_MISMATCH',
                 'a mechanics world must reuse the exact current-viewer skill inventory and provider identity');
             }
-            hypothesisAnalysisStage = 'per_world_candidate_capture';
+            hypothesisAnalysisStage = 'per_world_candidate_execution_identity';
             for (let actionIndex = 0; actionIndex < worldActions.length; actionIndex += 1) {
               const action = worldActions[actionIndex];
               const executionKey = LiveHypothesisDecision.candidateExecutionIdentity(action);
-              const prior = worldCandidateActionsByExecution.get(executionKey);
-              if (!prior) worldCandidateActionsByExecution.set(executionKey, action);
+              hypothesisAnalysisStage = 'per_world_candidate_execution_lookup';
+              const prior = actionTransportMapGet(worldCandidateActionsByExecution, executionKey);
+              if (!prior) {
+                hypothesisAnalysisStage = 'per_world_candidate_execution_insert';
+                actionTransportMapSet(worldCandidateActionsByExecution, executionKey, action);
+              }
+              hypothesisAnalysisStage = 'per_world_candidate_execution_identity';
             }
+            hypothesisAnalysisStage = 'per_world_candidate_capture_complete';
             return { legalActions: worldActions, complete: true, metadata: worldMetadata };
           } catch (error) {
             // A provider can mutate a global and then throw while its Proxy
@@ -3023,6 +3045,9 @@ async function runGameClientEngineTurn({
             actorId,
             legalActions,
             candidateSetProvider: perWorldCandidateProvider,
+            stageObserver: stage => {
+              hypothesisAnalysisStage = stage;
+            },
             scoreScenario: ({ initialState, legalActions: worldActions, scenario }) => {
               hypothesisAnalysisStage = 'world_policy_scoring';
               return hypothesisChooseMove({
@@ -3051,7 +3076,7 @@ async function runGameClientEngineTurn({
             row.candidateHandle === recommendation.candidateHandle);
           const executionKey = candidateRow?.executionKey;
           const worldAction = typeof executionKey === 'string'
-            ? worldCandidateActionsByExecution.get(executionKey) : null;
+            ? actionTransportMapGet(worldCandidateActionsByExecution, executionKey) : null;
           const selectedConditionalAvailability = recommendation.conditionalAvailability || null;
           const isConditionalWorldSubsetRecommendation = Boolean(
             selectedConditionalAvailability
@@ -3286,7 +3311,7 @@ async function runGameClientEngineTurn({
   const baselineCandidateAction = legalActions.find(action =>
     LiveHypothesisDecision.candidateExecutionIdentity(action) === executionKey);
   const worldCandidateAction = chosenFromWorldCandidateSet
-    ? worldCandidateActionsByExecution.get(executionKey) : null;
+    ? actionTransportMapGet(worldCandidateActionsByExecution, executionKey) : null;
   const candidateAction = baselineCandidateAction || worldCandidateAction;
   if (!candidateAction || (!baselineCandidateAction && !chosenFromWorldCandidateSet)
       || (chosenFromWorldCandidateSet && worldCandidateAction !== chosen)) {

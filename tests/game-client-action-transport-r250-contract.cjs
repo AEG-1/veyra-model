@@ -30,6 +30,93 @@ const { skillBook } = require('../src/core/skill_rules.js');
 const NativeTransition = require('../src/core/native_transition.js');
 const StrategicPolicyRuntime = require('../src/strategy/policy_runtime.js');
 
+// Public event projections must never materialize accessor-backed skill labels.
+// A data-backed nested skill is accepted, but a getter on either the event or
+// the nested skill record is ignored without invocation, including behind a
+// Proxy get trap.
+const StrategicObservation = require('../src/strategy/strategic_observation.js');
+let skillLabelGetterCalls = 0;
+const accessorSkill = {};
+Object.defineProperty(accessorSkill, 'name', {
+  enumerable: true,
+  get() {
+    skillLabelGetterCalls += 1;
+    return 'PRIVATE_ACCESSOR_SKILL';
+  }
+});
+const proxiedAccessorSkill = new Proxy(accessorSkill, {
+  get(target, property, receiver) {
+    if (property === 'name') skillLabelGetterCalls += 1;
+    return Reflect.get(target, property, receiver);
+  }
+});
+const accessorEvent = { kind: 'attack' };
+Object.defineProperty(accessorEvent, 'skillName', {
+  enumerable: true,
+  get() {
+    skillLabelGetterCalls += 1;
+    return 'PRIVATE_ACCESSOR_SKILL_LABEL';
+  }
+});
+Object.defineProperty(accessorEvent, 'skill', {
+  enumerable: true,
+  get() {
+    skillLabelGetterCalls += 1;
+    return proxiedAccessorSkill;
+  }
+});
+const proxyEvent = new Proxy({
+  kind: 'attack',
+  skill: proxiedAccessorSkill
+}, {
+  get(target, property, receiver) {
+    if (property === 'skill' || property === 'skillName') skillLabelGetterCalls += 1;
+    return Reflect.get(target, property, receiver);
+  }
+});
+const descriptorProjection = StrategicObservation.projectVeyraDecisionObservation({
+  roster: [
+    { id: 'descriptor-actor', side: 'ally' },
+    { id: 'descriptor-enemy', side: 'enemy' }
+  ],
+  actorId: 'descriptor-actor',
+  publicHistory: [accessorEvent, proxyEvent]
+});
+assert.equal(skillLabelGetterCalls, 0,
+  'event and nested skill accessors/get traps must not run during public projection');
+assert.deepEqual(descriptorProjection.publicHistory, [],
+  'accessor/proxy-only skill labels are omitted rather than materialized');
+const ownDataSkillProjection = StrategicObservation.projectVeyraDecisionObservation({
+  roster: [
+    { id: 'descriptor-actor', side: 'ally' },
+    { id: 'descriptor-enemy', side: 'enemy' }
+  ],
+  actorId: 'descriptor-actor',
+  publicHistory: [{
+    kind: 'attack',
+    skill: { name: 'Slash' }
+  }]
+});
+assert.equal(ownDataSkillProjection.publicHistory[0].skillName, 'Slash',
+  'action skill labels remain available from own data descriptors');
+const publicEffectSkillProjection = StrategicObservation.projectVeyraDecisionObservation({
+  roster: [
+    { id: 'descriptor-actor', side: 'ally' },
+    { id: 'descriptor-enemy', side: 'enemy' }
+  ],
+  actorId: 'descriptor-actor',
+  publicHistory: [{
+    kind: 'status',
+    skillName: 'source-backed-public-skill',
+    skill: { name: 'PRIVATE_TAUNT_SKILL' }
+  }]
+});
+assert.equal(publicEffectSkillProjection.publicHistory[0].skillName, 'source-backed-public-skill',
+  'already-public own skillName survives passive/status projection');
+assert.equal(JSON.stringify(publicEffectSkillProjection).includes('PRIVATE_TAUNT_SKILL'), false,
+  'passive/status projection does not derive private skill attribution');
+
+
 // Keep the existing R459 control self-test suite on the registered action-runtime
 // path. The suite is an exported diagnostic, so without this call its readiness,
 // irreversible kill-switch, rollback-manifest, response-classification and
@@ -6430,6 +6517,51 @@ async function main() {
       let conditionalProviderCalls = 0;
       let conditionalWorldAction = null;
       let conditionalSubmitCalls = 0;
+      const conditionalBaseAvailabilityProvider = R385.createCurrentViewerAvailabilityEvidenceProviderR385();
+      const conditionalTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
+        normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+        readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+        resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+      });
+      const conditionalActionEnvelopeProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
+      const conditionalNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
+        availabilityProvider(args) {
+          const result = conditionalBaseAvailabilityProvider(args);
+          const recipient = args.roster.find(unit =>
+            bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+          if (recipient?.poisonTurns === 1) return result;
+          const reason = 'test-only per-world exclusion while the recipient poison clock is absent';
+          const gates = {};
+          for (const gateName of Object.keys(result.gates)) {
+            const gate = result.gates[gateName];
+            // A complete explicit empty Native disposition needs every
+            // provider-owned gate resolved. One blocked gate does not erase
+            // unrelated unknowns. Keep Native-derived ultimate readiness as
+            // supplied; all other gates are explicitly blocked in this
+            // synthetic no-clock world.
+            gates[gateName] = gateName === 'ultimateReadiness'
+              ? gate
+              : {
+                status: 'blocked',
+                evidence: 'test-only per-world availability exclusion',
+                reason
+              };
+          }
+          return {
+            ...result,
+            status: 'unavailable',
+            gates
+          };
+        },
+        targetProvider: conditionalTargetProvider,
+        actionEnvelopeProvider: conditionalActionEnvelopeProvider,
+        runtimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider(),
+        runtimeSkillInventoryProviderId: CurrentViewerActionProvider.providerId,
+        runtimeSkillInventoryProviderConfigHash: CurrentViewerActionProvider.providerConfigSha256,
+        requireRuntimeSkillInventory: true,
+        requireDecisionBindingEcho: true,
+        unresolvedAvailabilityPolicy: 'exclude_skill'
+      });
       const conditionalResult = await actionTransport.runGameClientEngineTurn({
         payload: conditionalPayload,
         pageUserId: 'u-1',
@@ -6443,71 +6575,40 @@ async function main() {
             payload: state, pageUserId, myBattleSide
           }),
         legalActionsProvider(roster, actorId, context) {
-          const generated = provider(roster, actorId, context);
-          const metadata = generated._nativeDecisionMetadata;
+          // Use the real Native catalog and real same-response availability,
+          // target, inventory and envelope providers. The only test control is
+          // one explicit availability gate in worlds without the hypothesized
+          // poison clock. NativeActionCatalog itself must issue and return the
+          // exact candidate array; copying its sidecar onto a replacement array
+          // would not establish issuer provenance.
           const recipient = roster.find(unit =>
             bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
-          const includeCandidate = conditionalProviderCalls > 0
-            && recipient?.poisonTurns === 1;
+          const generated = conditionalNativeProvider(roster, actorId, context);
           conditionalProviderCalls += 1;
-          const selectedAction = includeCandidate ? generated[0] : null;
-          if (selectedAction) conditionalWorldAction = selectedAction;
-          const selectedSkillName = selectedAction
-            ? (typeof selectedAction.skill === 'string'
-              ? selectedAction.skill : selectedAction.skill?.name)
-            : null;
-          const skillDispositionReport = metadata.skillDispositionReport.map(row => {
-            if (!includeCandidate || String(row.skillName) !== String(selectedSkillName)) {
-              return {
-                ...row,
-                status: 'excluded',
-                reasonCode: 'conditional_hypothesis_world_excludes_skill',
-                reason: 'the complete test Native provider explicitly excludes this inventoried skill in this mechanics world',
-                evidence: {
-                  source: 'test-only per-world Native disposition',
-                  decisionBinding: metadata.decisionBinding
-                },
-                legalActionCount: 0,
-                unresolvedGates: [],
-                unresolvedInputs: [],
-                providerCallbackBindings: {
-                  availability: row.providerCallbackBindings?.availability ?? null,
-                  target: row.providerCallbackBindings?.target ?? null,
-                  actionEnvelopes: []
-                }
-              };
+          const includeCandidate = recipient?.poisonTurns === 1;
+          if (includeCandidate) {
+            assert.equal(generated.length, 5,
+              'the poison-clock world must retain the complete Native-issued Slash partition across all five living enemies');
+            const targetIds = generated.map(action => String(action.targetId));
+            assert.equal(new Set(targetIds).size, 5,
+              'each eligible enemy target must receive its own exact Native-issued candidate');
+            conditionalWorldAction = generated[0];
+          } else {
+            assert.equal(generated.length, 0,
+              'baseline and no-clock worlds must receive a complete Native-issued empty candidate array');
+            const inventoryNames = generated._nativeDecisionMetadata.runtimeInventory.skillNames;
+            const dispositions = generated._nativeDecisionMetadata.skillDispositionReport;
+            for (let index = 0; index < inventoryNames.length; index += 1) {
+              const row = dispositions.find(item => item.skillName === inventoryNames[index]);
+              assert.ok(row && row.status === 'excluded',
+                'every runtime-inventoried skill must have an explicit Native exclusion: '
+                  + JSON.stringify({ skillName: inventoryNames[index], row: row || null,
+                    inventoryNames, skillDispositionReport: dispositions }));
+              assert.ok(typeof row.reasonCode === 'string' && row.reasonCode.length > 0,
+                'every excluded runtime skill must retain its Native exclusion reason');
             }
-            const evaluatedUnitIds = row.targetCoverage.evaluatedUnitIds.map(String);
-            const selectedTargetId = String(selectedAction.targetId);
-            const selectedTargetKey = evaluatedUnitIds.find(unitId =>
-              unitId === selectedTargetId
-              || bridge.nativeIdToBattleKey[unitId] === selectedTargetId
-              || bridge.nativeIdToBattleKey[selectedTargetId] === unitId);
-            assert.ok(selectedTargetKey,
-              'the selected Native target must belong to the provider-evaluated target partition');
-            return {
-              ...row,
-              status: 'legal_candidates',
-              reasonCode: null,
-              legalActionCount: 1,
-              targetCoverage: {
-                evaluatedUnitIds,
-                eligibleUnitIds: [selectedTargetKey],
-                excludedUnits: evaluatedUnitIds.filter(id => id !== selectedTargetKey).map(unitId => ({
-                  unitId,
-                  reasonCode: 'conditional_hypothesis_world_target_exclusion',
-                  reason: 'the target is excluded in this explicitly simulated mechanics world'
-                }))
-              }
-            };
-          });
-          const actions = selectedAction ? [selectedAction] : [];
-          Object.defineProperty(actions, '_nativeDecisionMetadata', {
-            value: { ...metadata, skillDispositionReport },
-            enumerable: false,
-            configurable: true
-          });
-          return actions;
+          }
+          return generated;
         },
         hypothesisAnalysisProvider(options) {
           const recipient = options.currentRoster.find(unit =>
@@ -6543,9 +6644,13 @@ async function main() {
           });
         },
         chooseMove({ legalActions }) {
+          const rankedActions = legalActions.map((action, index) => ({
+            action,
+            decisionScore: index === 0 ? 0.7 : 0.6 - (index - 1) * 0.01
+          }));
           return {
-            chosenAction: legalActions[0],
-            rankedActions: legalActions.map(action => ({ action, decisionScore: 0.7 }))
+            chosenAction: rankedActions[0]?.action ?? null,
+            rankedActions
           };
         },
         transport: {
@@ -6555,12 +6660,32 @@ async function main() {
           }
         }
       });
+      const conditionalAnalysisStatus = conditionalResult.decision.liveHypothesisAnalysisStatus;
+      assert.equal(conditionalAnalysisStatus?.status, 'evaluated',
+        'conditional mechanics-world analysis must be evaluated before worldCount is read: '
+          + JSON.stringify({
+            status: conditionalResult.status,
+            analysisStatus: conditionalAnalysisStatus,
+            selectionStatus: conditionalResult.decision.selectionStatus,
+            blockers: conditionalResult.decision.selectionBlockers
+          }));
       const conditionalAnalysis = conditionalResult.decision.liveHypothesisAnalysis;
+      assert.ok(conditionalAnalysis,
+        'the conditional-world analysis must be present: '
+          + JSON.stringify(conditionalResult.decision.liveHypothesisAnalysisStatus));
       assert.equal(conditionalAnalysis.worldCount, 2);
       assert.ok([
         'conditional_live_candidate_world_subset',
         'conditional_candidate_with_unmodeled_mechanics'
-      ].includes(conditionalAnalysis.recommendation.status));
+      ].includes(conditionalAnalysis.recommendation.status),
+      'conditional recommendation did not select the expected available-world candidate: '
+        + JSON.stringify({
+          recommendation: conditionalAnalysis.recommendation,
+          candidateSetCoverage: conditionalAnalysis.candidateSetCoverage,
+          mechanicCoverage: conditionalAnalysis.hypothesisSet.mechanicCoverage,
+          scenarioCoverage: conditionalAnalysis.hypothesisSet.scenarioCoverage,
+          rankedCandidates: conditionalAnalysis.rankedCandidates
+        }));
       assert.equal(conditionalAnalysis.recommendation.liveSubmissionAuthorized, false);
       assert.deepEqual(conditionalAnalysis.recommendation.conditionalAvailability, {
         scope: 'only_worlds_where_native_provider_returned_candidate',
@@ -6977,6 +7102,9 @@ async function main() {
     assert.ok(tauntEvent, 'same-response Taunt passive evidence must reach the R245 hypothesis callback');
     assert.equal(tauntEvent.kind, 'passive');
     assert.equal(tauntEvent.effect, 'Taunt');
+    assert.equal(tauntEvent.rampageHowl, false);
+    assert.equal(Object.hasOwn(tauntEvent, 'skill'), false,
+      'the minimized effect projection never retains the raw skill name');
     assert.deepEqual(tauntEvent.effectSource, {
       status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
       fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
@@ -9755,6 +9883,81 @@ async function main() {
     assert.equal(submitCalls, 0);
     assert.equal(result.submission.requestSent, false,
       'event propagation remains read-only/shadow-only');
+  }
+
+  // A typed Taunt status observation may originate from a named skill rider.
+  // The R246 adapter must carry only that skill name into the sanitized event
+  // projection so the maintained provider can distinguish Rampage Howl's
+  // base/empowered duration alternatives from ordinary Taunt.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    payload.last_log_id = 13;
+    payload.new_logs = [{
+      id: 13,
+      datetime: 'synthetic-rampage-howl-taunt-status',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy' },
+        target: { key: 'ally:1', side: 'ally' },
+        skill: { name: 'Rampage Howl' },
+        formula: { effect: 'Taunt' }
+      }
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    let capturedEventEvidence = null;
+    let hypothesisCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      hypothesisAnalysisProvider(options) {
+        hypothesisCalls += 1;
+        capturedEventEvidence = options.eventEvidence;
+        return null;
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent this test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(hypothesisCalls, 1);
+    const tauntEvent = capturedEventEvidence?.effectObservations?.find(row => row.logId === 13);
+    assert.ok(tauntEvent, 'the same-response Rampage Howl Taunt status row reaches the hypothesis consumer');
+    assert.equal(tauntEvent.effect, 'Taunt');
+    assert.equal(tauntEvent.rampageHowl, true,
+      'the sanitized event projection preserves the allowlisted Rampage Howl marker needed by the Taunt consumer');
+    assert.equal(Object.prototype.hasOwnProperty.call(tauntEvent, 'skill'), false,
+      'the sanitized effect projection never forwards the raw skill label');
+    assert.equal(tauntEvent.source, 'pvp_battle_state.php');
+    assert.equal(tauntEvent.kind, 'status');
+    assert.equal(tauntEvent.matchId, 7001);
+    assert.equal(tauntEvent.temporalScope, 'event_application_or_refresh_requires_lifecycle_reducer');
+    assert.equal(submitCalls, 0);
+    assert.equal(result.submission.requestSent, false);
   }
 
   // The R246 adapter recognizes both Poison and Bleed, and the browser
