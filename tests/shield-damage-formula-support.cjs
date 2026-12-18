@@ -427,6 +427,26 @@ async function main() {
   }
 
   {
+    const target = makeCombatant('apply-damage-inherited-vacant-data', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    delete target.slotVacant;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'slotVacant', {
+      value: true, writable: true, configurable: true, enumerable: true
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_VACANT_SLOT_NOT_COMBATANT'
+        && error.unitId === target.id,
+      'an inherited data-backed vacant-slot marker retains the established rejection'
+    );
+    assert.equal(target.hp, 100, 'inherited vacancy rejection must precede HP mutation');
+    assert.equal(target.shield, 20, 'inherited vacancy rejection must preserve shield');
+  }
+
+  {
     const target = makeCombatant('apply-damage-slot-vacant-get-trap', {
       hp: 100, maxHP: 100, shield: 0
     });
