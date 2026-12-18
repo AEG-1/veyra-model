@@ -1942,10 +1942,14 @@ async function main() {
     'malformed or caller-controlled candidate-set proof is not promoted');
   assert.equal(coverageDiagnosticCallbacks[1].candidateSetCoverage,null);
 
-  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.status,'selected');
+  assert.equal(coverageDiagnosticCallbacks[0].sourceWatermark.status,'unresolved',
+    'a synchronous Engine result without a completed same-origin state GET has no source watermark');
+  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.status,'withheld_unbound_source',
+    'configured-policy selections remain withheld until the exact response is bound');
   assert.equal(coverageDiagnosticCallbacks[0].selectedAction.candidateHandle,null,
-    'the configured-policy baseline does not borrow a hypothesis candidate handle');
-  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.selectionBasis,'configured_policy');
+    'an unbound configured-policy baseline cannot expose a hypothesis candidate handle');
+  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.selectionBasis,'not_observed',
+    'the selection basis is withheld without a same-response state watermark');
   assert.equal(coverageDiagnosticCallbacks[1].selectedAction.candidateHandle,null,
     'an unrecognized caller-controlled decision basis cannot attach a candidate handle');
   assert.equal(coverageDiagnosticCallbacks[1].selectedAction.selectionBasis,'not_observed',
