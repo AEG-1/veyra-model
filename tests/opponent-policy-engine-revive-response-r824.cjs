@@ -850,7 +850,8 @@ function selectR376TauntTarget(targetOnePublic) {
 {
   let accessorCalls = 0;
   const accessorPublic = {
-    alive: true, maxHP: 100, role: 'Warrior', class: 'Warrior'
+    alive: true, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
   };
   Object.defineProperty(accessorPublic, 'hp', {
     enumerable: true,
