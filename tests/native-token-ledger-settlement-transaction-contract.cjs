@@ -130,6 +130,62 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
+// NativeTransition is an independent settlement boundary, not a trust pass
+// for the candidate catalog. Reject a forged action cost and a forged ledger
+// cost against skill_book.json before any action resolver or token write.
+{
+  const cases = [
+    {
+      skillCost: 1, ledgerCost: 1,
+      code: 'STRATEGY_SKILL_COST_RULE_MISMATCH',
+      actualCost: 1,
+      label: 'understated action skill and ledger'
+    },
+    {
+      skillCost: 5, ledgerCost: 1,
+      code: 'STRATEGY_SKILL_COST_MISMATCH',
+      actualCost: 1,
+      label: 'understated tokenTransition ledger'
+    },
+    {
+      skillCost: 5, ledgerCost: 6,
+      code: 'STRATEGY_SKILL_COST_MISMATCH',
+      actualCost: 6,
+      label: 'overstated tokenTransition ledger'
+    },
+    {
+      skillCost: undefined, ledgerCost: 5,
+      code: 'STRATEGY_SKILL_COST_RULE_MISMATCH',
+      actualCost: undefined,
+      label: 'missing action skill cost'
+    }
+  ];
+  for (let index = 0; index < cases.length; index += 1) {
+    const testCase = cases[index];
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    const forgedAction = action();
+    forgedAction.skill = { ...forgedAction.skill, cost: testCase.skillCost };
+    forgedAction.tokenTransition.cost = testCase.ledgerCost;
+    let resolverCalls = 0;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, forgedAction, {
+      rng: new RandomStream(766 + index),
+      eventKey: 'native-token-canonical-cost-' + index
+    }), error => error?.code === testCase.code
+      && error.expectedCost === 5
+      && error.actualCost === testCase.actualCost,
+    testCase.label + ' must reject against the maintained canonical skill cost');
+    assert.equal(resolverCalls, 0,
+      testCase.label + ' must fail before the action resolver observes the roster');
+    assert.deepEqual(roster, before,
+      testCase.label + ' must leave the caller-owned transaction root unchanged');
+  }
+}
+
 // An own undefined actor maximum is malformed, not the established null
 // sentinel and not a genuinely absent field. Reject it before the resolver.
 // A null sentinel may still be materialized, and a genuinely absent maximum
