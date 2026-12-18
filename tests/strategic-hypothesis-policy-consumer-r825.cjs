@@ -2629,7 +2629,8 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens - tokenSkill.cost
   ], 'the per-world resolver sees its exact pre-action or after-action token balance');
-  assert.equal(tokenResult.worldCount, 6);
+  assert.equal(tokenResult.worldPolicyEvaluations.length, 6,
+    'the consumer returns one evaluation row for each token settlement world');
   assert.equal(tokenResult.ranking.candidateSetCoverage.complete, true);
   assert.deepEqual(candidateWorlds.map(row => row.gainMode),
     tokenPolicies.map(row => row.policy.gainMode),
