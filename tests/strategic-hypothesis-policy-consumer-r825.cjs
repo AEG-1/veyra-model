@@ -990,15 +990,19 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
       name, Object.getOwnPropertyDescriptor(Array.prototype, name)
     ])),
     iterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    setPrototype: Set.prototype,
     set: {
       has: Object.getOwnPropertyDescriptor(Set.prototype, 'has'),
       add: Object.getOwnPropertyDescriptor(Set.prototype, 'add')
     },
+    mapPrototype: Map.prototype,
     map: {
       has: Object.getOwnPropertyDescriptor(Map.prototype, 'has'),
       get: Object.getOwnPropertyDescriptor(Map.prototype, 'get'),
       set: Object.getOwnPropertyDescriptor(Map.prototype, 'set')
     },
+    weakSetPrototype: WeakSet.prototype,
+    weakMapPrototype: WeakMap.prototype,
     trim: Object.getOwnPropertyDescriptor(String.prototype, 'trim'),
     startsWith: Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'),
     safeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
@@ -1140,13 +1144,13 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     for (let index = 0; index < setMethodNames.length; index += 1) {
       const name = setMethodNames[index];
       // global Set is still poisoned until the captured binding is restored below.
-      Object.defineProperty(originals.globalSet.value.prototype, name, originals.set[name]);
+      Object.defineProperty(originals.setPrototype, name, originals.set[name]);
     }
     const mapMethodNames = ['has','get','set'];
     for (let index = 0; index < mapMethodNames.length; index += 1) {
       const name = mapMethodNames[index];
       // global Map is still poisoned until the captured binding is restored below.
-      Object.defineProperty(originals.globalMap.value.prototype, name, originals.map[name]);
+      Object.defineProperty(originals.mapPrototype, name, originals.map[name]);
     }
     Object.defineProperty(String.prototype, 'trim', originals.trim);
     Object.defineProperty(String.prototype, 'startsWith', originals.startsWith);
@@ -1155,12 +1159,12 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     const weakSetMethodNames = ['has','add'];
     for (let index = 0; index < weakSetMethodNames.length; index += 1) {
       const name = weakSetMethodNames[index];
-      Object.defineProperty(WeakSet.prototype, name, originals.weakSet[name]);
+      Object.defineProperty(originals.weakSetPrototype, name, originals.weakSet[name]);
     }
     const weakMapMethodNames = ['has','get','set'];
     for (let index = 0; index < weakMapMethodNames.length; index += 1) {
       const name = weakMapMethodNames[index];
-      Object.defineProperty(WeakMap.prototype, name, originals.weakMap[name]);
+      Object.defineProperty(originals.weakMapPrototype, name, originals.weakMap[name]);
     }
     Object.defineProperty(Object, 'freeze', originals.objectFreeze);
     Object.defineProperty(globalThis, 'Set', originals.globalSet);
@@ -1176,16 +1180,24 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   }
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originals.iterator,
     'restore the exact Array.prototype iterator descriptor');
+  assert.strictEqual(Set, originals.globalSet.value,
+    'restore the original global Set constructor identity');
+  assert.strictEqual(Set.prototype, originals.setPrototype,
+    'restore the original Set.prototype identity');
   const restoredSetNames = ['has','add'];
   for (let index = 0; index < restoredSetNames.length; index += 1) {
     const name = restoredSetNames[index];
-    assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, name), originals.set[name],
+    assert.deepEqual(Object.getOwnPropertyDescriptor(originals.setPrototype, name), originals.set[name],
       'restore the exact Set.prototype.' + name + ' descriptor');
   }
+  assert.strictEqual(Map, originals.globalMap.value,
+    'restore the original global Map constructor identity');
+  assert.strictEqual(Map.prototype, originals.mapPrototype,
+    'restore the original Map.prototype identity');
   const restoredMapNames = ['has','get','set'];
   for (let index = 0; index < restoredMapNames.length; index += 1) {
     const name = restoredMapNames[index];
-    assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, name), originals.map[name],
+    assert.deepEqual(Object.getOwnPropertyDescriptor(originals.mapPrototype, name), originals.map[name],
       'restore the exact Map.prototype.' + name + ' descriptor');
   }
   assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'trim'), originals.trim,
@@ -1199,13 +1211,13 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   const restoredWeakSetNames = ['has','add'];
   for (let index = 0; index < restoredWeakSetNames.length; index += 1) {
     const name = restoredWeakSetNames[index];
-    assert.deepEqual(Object.getOwnPropertyDescriptor(WeakSet.prototype, name), originals.weakSet[name],
+    assert.deepEqual(Object.getOwnPropertyDescriptor(originals.weakSetPrototype, name), originals.weakSet[name],
       'restore the exact WeakSet.prototype.' + name + ' descriptor');
   }
   const restoredWeakMapNames = ['has','get','set'];
   for (let index = 0; index < restoredWeakMapNames.length; index += 1) {
     const name = restoredWeakMapNames[index];
-    assert.deepEqual(Object.getOwnPropertyDescriptor(WeakMap.prototype, name), originals.weakMap[name],
+    assert.deepEqual(Object.getOwnPropertyDescriptor(originals.weakMapPrototype, name), originals.weakMap[name],
       'restore the exact WeakMap.prototype.' + name + ' descriptor');
   }
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'freeze'), originals.objectFreeze,
