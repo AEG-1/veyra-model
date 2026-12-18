@@ -85,7 +85,7 @@ const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStri
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
 ]);
-const POSITIVE_ACTOR_FEATURE_MAXIMA = new Set(['maxHP', 'resourceMax', 'tokensMax']);
+const POSITIVE_ACTOR_FEATURE_MAXIMA = runtimeBuildSet(['maxHP', 'resourceMax', 'tokensMax']);
 
 function collectUnknownActorFeatureInputs(actor) {
   const unknownInputs = [];

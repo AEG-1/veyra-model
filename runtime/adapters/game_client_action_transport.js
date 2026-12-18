@@ -48,6 +48,26 @@ const ACTION_TRANSPORT_OBJECT_CREATE = Object.create;
 const ACTION_TRANSPORT_OBJECT_IS = Object.is;
 const ACTION_TRANSPORT_OBJECT_FREEZE = Object.freeze;
 const ACTION_TRANSPORT_ERROR_CONSTRUCTOR = Error;
+const ACTION_TRANSPORT_SET = Set;
+const ACTION_TRANSPORT_SET_ADD = ACTION_TRANSPORT_SET.prototype.add;
+const ACTION_TRANSPORT_SET_HAS = ACTION_TRANSPORT_SET.prototype.has;
+
+function actionTransportSetAdd(set, value) {
+  ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_SET_ADD, set, [value]);
+}
+
+function actionTransportSetHas(set, value) {
+  return ACTION_TRANSPORT_REFLECT_APPLY(ACTION_TRANSPORT_SET_HAS, set, [value]);
+}
+
+function actionTransportSetFromArray(values) {
+  const result = new ACTION_TRANSPORT_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    actionTransportSetAdd(result, values[index]);
+  }
+  return result;
+}
+
 const ACTION_TRANSPORT_NUMBER = Number;
 const ACTION_TRANSPORT_NATIVE_ACTIONS = Symbol('veyra.validated_native_action_array');
 const ACTION_TRANSPORT_NATIVE_ACTION_COUNT = Symbol('veyra.validated_native_action_count');
@@ -230,10 +250,10 @@ const DEFAULT_ENDPOINTS = Object.freeze({
   action: 'pvp_battle_action.php'
 });
 
-const SOURCE_FIELD_SUMMARY_STATUSES = new Set([
+const SOURCE_FIELD_SUMMARY_STATUSES = actionTransportSetFromArray([
   'absent', 'single_field', 'ambiguous_multiple_fields'
 ]);
-const SOURCE_FIELD_STATE_CLASSES = new Set([
+const SOURCE_FIELD_STATE_CLASSES = actionTransportSetFromArray([
   'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
   'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
   'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
@@ -285,7 +305,7 @@ const REQUEST_TIMEOUT_MIN_MS = 1;
 const REQUEST_TIMEOUT_MAX_MS = 120000;
 const REQUEST_TIMEOUT_DEFAULT_MS = 15000;
 const REQUEST_TIMEOUT_ERROR_CODE = 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT';
-const REQUEST_TIMEOUT_KINDS = new Set([
+const REQUEST_TIMEOUT_KINDS = actionTransportSetFromArray([
   'battle_state_get',
   'csrf_page_get',
   'action_post'
@@ -567,7 +587,7 @@ function readOwnActionStateField(record, key, path, { rejectInherited = false } 
           path + ' prototype chain could not be inspected',
           { path, valueType: 'reflection_error' });
       }
-      const seenPrototypes = new Set([record]);
+      const seenPrototypes = actionTransportSetFromArray([record]);
       let prototypeDepth = 0;
       while (prototype !== null) {
         if (seenPrototypes.has(prototype)) {
@@ -630,7 +650,7 @@ const GAME_CLIENT_LIVE_ROSTER_SOURCE_FIELDS = Object.freeze([
   'advanced_resource_name', 'advanced_class_name'
 ]);
 
-const GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS = new Set([
+const GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS = actionTransportSetFromArray([
   'hp', 'hp_max', 'shield', 'tokens', 'advanced_resource', 'advanced_resource_max'
 ]);
 
@@ -775,14 +795,17 @@ function explicitRequestLogCursor(value) {
   return Number(value);
 }
 
-const AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES = new Set([
+const AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES = actionTransportSetFromArray([
   'outcome_unknown_requires_fresh_state',
   'already_accepted_this_turn',
   'server_rejected_this_turn',
   'reconciliation_blocked'
 ]);
-const AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES = new Set([
-  ...AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES,
+const AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES = actionTransportSetFromArray([
+  'outcome_unknown_requires_fresh_state',
+  'already_accepted_this_turn',
+  'server_rejected_this_turn',
+  'reconciliation_blocked',
   'accepted',
   'ambiguous',
   'rejected',
@@ -1137,7 +1160,7 @@ function buildGameClientUseSkillRequest({
     fail('GAME_CLIENT_ACTION_SKILL_INVENTORY_MISSING', 'live me.skills must be present before submitting a skill');
   }
   const liveSkillIds = payload.me.skills.filter(row => row && row.id != null).map(row => String(row.id));
-  if (new Set(liveSkillIds).size !== liveSkillIds.length) {
+  if (actionTransportSetFromArray(liveSkillIds).size !== liveSkillIds.length) {
     fail('GAME_CLIENT_ACTION_SKILL_ID_DUPLICATE', 'live me.skills contains duplicate IDs; exact skill-ID mapping is ambiguous', { liveSkillIds });
   }
   const matchingSkills = payload.me.skills.filter(row => row && String(row.name || '') === skillName);

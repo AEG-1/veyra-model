@@ -1322,7 +1322,7 @@ async function runScenario({
       'the unsupported-family failure retains its fixed diagnostic');
   } else if (expectedStatus === 'outcome_unresolved') {
     const result = observedStatus.lastResult;
-    assert.ok(result, 'legal Heal identity remains visible for unresolved outcome diagnostics');
+    assert.ok(result, 'legal Heal identity remains visible for unresolved outcome diagnostics; sanitized status=' + JSON.stringify(observedStatus));
     assert.equal(observedStatus.lastError, null,
       'the missing event-time Heal outcome is represented as a typed abstention, not an internal error');
     assert.equal(result.status, 'shadow_only');

@@ -57,6 +57,135 @@ const input = {
   decisionModule: LiveHypothesisDecision
 };
 const set = buildLiveMechanicsHypothesisSet(input);
+
+// Exercise the materializer with multiple independent option groups, multiple
+// state patches, and deduplicated unmodeled-event evidence. This is deliberately
+// separate from the provider-derived baseline above so the iterator-poison test
+// reaches every bounded materialization branch deterministically.
+const expandedMaterializerInput = {
+  matchId: 7001,
+  turnNo: 4,
+  actorId: 'paladin-1',
+  baselineState: structuredClone(roster),
+  sourceCursor: structuredClone(eventEvidence.cursor),
+  hypothesisGroups: [
+    {
+      id: 'poison-clock-sensitivity',
+      rationale: 'Compare the only two bounded Poison clock states while source fields are explicitly absent.',
+      evidenceRefs: ['fixture://status/poison/clock'],
+      options: [
+        {
+          id: 'poison-inactive',
+          assumption: 'No active Poison clock is present in this simulator alternative.',
+          evidenceClass: 'simulator_assumption',
+          evidenceRefs: ['fixture://status/poison/inactive'],
+          patches: [{ unitId: 'warrior-2', path: ['poisonTurns'], op: 'set', value: 0 }]
+        },
+        {
+          id: 'poison-active-two-turns',
+          assumption: 'A two-turn Poison clock is active in this simulator alternative.',
+          evidenceClass: 'simulator_assumption',
+          evidenceRefs: ['fixture://status/poison/active'],
+          patches: [{ unitId: 'warrior-2', path: ['poisonTurns'], op: 'set', value: 2 }]
+        }
+      ]
+    },
+    {
+      id: 'bleed-stack-sensitivity',
+      rationale: 'Compare an expired Bleed tuple with one bounded active stack tuple while source fields are absent.',
+      evidenceRefs: ['fixture://status/bleed/clock'],
+      options: [
+        {
+          id: 'bleed-expired',
+          assumption: 'Bleed is expired in this simulator alternative.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'warrior-2',
+            path: ['bleedStacks', 'bleedTurns'],
+            op: 'set',
+            value: { bleedStacks: 0, bleedTurns: 0 }
+          }]
+        },
+        {
+          id: 'bleed-active-one-stack',
+          assumption: 'Bleed has one active stack and two owner turns in this simulator alternative.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'warrior-2',
+            path: ['bleedStacks', 'bleedTurns'],
+            op: 'set',
+            value: { bleedStacks: 1, bleedTurns: 2 }
+          }]
+        }
+      ]
+    }
+  ],
+  unmodeledMechanics: [{
+    mechanic: 'Frostfire',
+    recipientId: 'rogue-1',
+    sourceActorId: 'paladin-1',
+    disposition: 'application_total_damage_and_current_loadout_unresolved',
+    rationale: 'The response records a candidate Frostfire event but does not establish total damage or current-loadout rate.',
+    eventLogIds: [42, 41, 42],
+    evidenceRefs: ['fixture://status/frostfire/z', 'fixture://status/frostfire/a', 'fixture://status/frostfire/z']
+  }],
+  maxScenarioCount: 8
+};
+const expandedSet = LiveHypothesisDecision.buildLiveHypothesisSet(expandedMaterializerInput);
+assert.equal(expandedSet.coverage.hypothesisGroupCount, 2);
+assert.equal(expandedSet.coverage.generatedScenarioCount, 4);
+assert.equal(expandedSet.coverage.optionCoverageComplete, true);
+assert.equal(expandedSet.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(expandedSet.coverage.unmodeledMechanics[0].eventLogIds, [41, 42]);
+assert.deepEqual(expandedSet.coverage.unmodeledMechanics[0].evidenceRefs,
+  ['fixture://status/frostfire/a', 'fixture://status/frostfire/z']);
+assert.deepEqual(expandedSet.hiddenStateSet.evidenceRefs, [
+  'fixture://status/bleed/clock',
+  'fixture://status/frostfire/a',
+  'fixture://status/frostfire/z',
+  'fixture://status/poison/clock',
+  'fixture://status/poison/active',
+  'fixture://status/poison/inactive'
+].sort());
+
+// Live mechanics are evaluated after userscript installation. A page that
+// poisons its Array iterator must not interrupt the maintained hypothesis path.
+{
+  const originalIteratorDescriptor = Object.getOwnPropertyDescriptor(
+    Array.prototype, Symbol.iterator);
+  let iteratorCalls = 0;
+  let poisonedResult;
+  let poisonedExpandedResult;
+  let failure = null;
+  Object.defineProperty(Array.prototype, Symbol.iterator, {
+    configurable: true, enumerable: false, writable: true,
+    value() {
+      iteratorCalls += 1;
+      throw new Error('live mechanics provider invoked the page Array iterator');
+    }
+  });
+  try {
+    poisonedResult = buildLiveMechanicsHypothesisSet(input);
+    poisonedExpandedResult = LiveHypothesisDecision.buildLiveHypothesisSet(expandedMaterializerInput);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+  }
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    originalIteratorDescriptor,
+    'the poisoned Array iterator is restored with its exact original descriptor'
+  );
+  assert.equal(failure, null,
+    'live mechanics hypothesis construction completes with the page iterator poisoned');
+  assert.equal(iteratorCalls, 0,
+    'live mechanics hypothesis construction does not dispatch Array.prototype[Symbol.iterator]');
+  assert.deepEqual(poisonedResult, set,
+    'iterator-independent execution preserves the provider hypothesis result');
+  assert.deepEqual(poisonedExpandedResult, expandedSet,
+    'the multi-group, multi-patch, unmodeled-evidence materializer remains identical under iterator poisoning');
+}
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.coverage.hypothesisGroupCount, 2);

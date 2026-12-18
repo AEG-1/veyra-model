@@ -22,9 +22,19 @@ const AVAILABILITY_GATES = Object.freeze([
 const DECISION_IDENTITY_FIELDS = Object.freeze([
   'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256'
 ]);
-const CALLBACK_BINDING_FIELDS = Object.freeze([
-  ...DECISION_IDENTITY_FIELDS, 'callbackKind', 'callbackInvocation', 'requestSha256'
-]);
+// This adapter may be imported lazily after page code has poisoned the
+// Array iterator. Copy the fixed decision identity fields by index so the
+// module-scope callback contract does not dispatch that page-owned iterator.
+const CALLBACK_BINDING_FIELDS = (() => {
+  const fields = [];
+  for (let index = 0; index < DECISION_IDENTITY_FIELDS.length; index += 1) {
+    fields[fields.length] = DECISION_IDENTITY_FIELDS[index];
+  }
+  fields[fields.length] = 'callbackKind';
+  fields[fields.length] = 'callbackInvocation';
+  fields[fields.length] = 'requestSha256';
+  return Object.freeze(fields);
+})();
 const CURRENT_RESPONSE_EVIDENCE = 'same-response pvp_battle_state.php me.skills descriptor; frontend-consumed field contract only; backend legality is not authenticated';
 const COOLDOWN_FIELDS = Object.freeze(['cooldownRemaining', 'cooldown_remaining']);
 const CHARGE_FIELDS = Object.freeze(['chargesRemaining', 'charges_remaining']);

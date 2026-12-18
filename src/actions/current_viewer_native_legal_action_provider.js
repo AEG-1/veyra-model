@@ -15,6 +15,27 @@ const DescriptorMetadataR422 = __require('src/actions/current_viewer_skill_descr
 const TargetProviderR423 = __require('src/actions/current_viewer_target_provider.js');
 const ActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 
+const CURRENT_VIEWER_SET_CONSTRUCTOR = Set;
+const CURRENT_VIEWER_SET_ADD = Set.prototype.add;
+const CURRENT_VIEWER_SET_HAS = Set.prototype.has;
+const CURRENT_VIEWER_REFLECT_APPLY = Reflect.apply;
+
+function currentViewerSetAdd(set, value) {
+  CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_SET_ADD, set, [value]);
+}
+
+function currentViewerSetHas(set, value) {
+  return CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_SET_HAS, set, [value]);
+}
+
+function currentViewerSetFromArray(values) {
+  const result = new CURRENT_VIEWER_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) {
+    currentViewerSetAdd(result, values[index]);
+  }
+  return result;
+}
+
 const CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
 const CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256 = 'cabb181d70c98c2e27b86e413993cfa324b2aaa2edf5beb53bbfbd34ded9c961';
 
@@ -31,7 +52,7 @@ function fail(code, message, details = {}) {
  * owns the skill reader identity and strict decision-binding settings.
  */
 const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS = Object.freeze(['rulesetId', 'maxActions']);
-const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET = new Set(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS);
+const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET = currentViewerSetFromArray(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELDS);
 
 function readCurrentViewerProviderConfiguration(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
@@ -50,7 +71,7 @@ function readCurrentViewerProviderConfiguration(options) {
   // caller-supplied provider getter is never invoked while we enforce the
   // source-bound composition owned by this factory.
   const unsupported = keys.filter(key => typeof key !== 'string'
-    || !CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET.has(key));
+    || !currentViewerSetHas(CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET, key));
   if (unsupported.length) {
     fail('VEYRA_CURRENT_VIEWER_PROVIDER_CONFIGURATION_OWNED',
       'the shared current-viewer factory owns its availability, target, action-envelope, resolver, catalog, inventory and decision-binding composition',
@@ -60,7 +81,8 @@ function readCurrentViewerProviderConfiguration(options) {
   }
 
   const configuration = Object.create(null);
-  for (const key of keys) {
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(options, key);
