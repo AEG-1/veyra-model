@@ -2296,9 +2296,10 @@ function addCombatProfile(row, values = {}) {
     'prototype validation and fail-closed snapshotting must never invoke inherited getters');
 }
 
-// An ordinary record is not safe when Object.prototype itself has been
-// extended: inherited source-state tags would disappear in the detached
-// null-prototype copy and could be mistaken for observed absence.
+// An ordinary record is not safe when the captured Object.getPrototypeOf
+// reports that Object.prototype itself has a parent. Object.prototype is
+// immutable in Node, so simulate a page-poisoned reflection intrinsic during
+// module initialization; the policy must fail closed on the captured result.
 {
   const payload = battlePayload();
   payload.teams.ally.players_by_num['1'].shield = 0;
@@ -2323,19 +2324,12 @@ function addCombatProfile(row, values = {}) {
     }],
     luckSamples: 0
   };
-  const originalObjectPrototypeParent = Object.getPrototypeOf(Object.prototype);
-  assert.equal(originalObjectPrototypeParent, null,
-    'the source-knownness test starts from the normal intrinsic prototype chain');
-  // Object.prototype has an immutable parent in current Node runtimes. Model
-  // inherited tag pollution by temporarily adding configurable own properties
-  // to the intrinsic object itself, then restore each original descriptor.
-  const originalAttackTag = Object.getOwnPropertyDescriptor(Object.prototype, 'attack_core_effective');
-  const originalProbeTag = Object.getOwnPropertyDescriptor(Object.prototype, 'source_state_probe');
-  let inheritedGetterCalls = 0;
-  Object.defineProperty(Object.prototype, 'attack_core_effective', {
+  const inheritedPrototypeTags = Object.create(null);
+  Object.defineProperty(inheritedPrototypeTags, 'attack_core_effective', {
     configurable: true, enumerable: true, writable: false, value: 'number_positive'
   });
-  Object.defineProperty(Object.prototype, 'source_state_probe', {
+  let inheritedGetterCalls = 0;
+  Object.defineProperty(inheritedPrototypeTags, 'source_state_probe', {
     configurable: true, enumerable: true,
     get() {
       inheritedGetterCalls += 1;
@@ -2343,29 +2337,36 @@ function addCombatProfile(row, values = {}) {
     }
   });
 
-  let decision;
+  const policyPath = require.resolve('../src/strategy/strategic_policy');
+  const cachedPolicyModule = require.cache[policyPath];
+  const nativeGetPrototypeOf = Object.getPrototypeOf;
+  let poisonedIntrinsicPolicy;
   try {
-    decision = strategicPolicy.chooseStrategicMove(request);
+    delete require.cache[policyPath];
+    Object.getPrototypeOf = function capturedHostileGetPrototypeOf(value) {
+      return value === Object.prototype
+        ? inheritedPrototypeTags
+        : nativeGetPrototypeOf(value);
+    };
+    poisonedIntrinsicPolicy = require('../src/strategy/strategic_policy');
   } finally {
-    if (originalAttackTag) Object.defineProperty(Object.prototype, 'attack_core_effective', originalAttackTag);
-    else delete Object.prototype.attack_core_effective;
-    if (originalProbeTag) Object.defineProperty(Object.prototype, 'source_state_probe', originalProbeTag);
-    else delete Object.prototype.source_state_probe;
+    Object.getPrototypeOf = nativeGetPrototypeOf;
+    delete require.cache[policyPath];
+    if (cachedPolicyModule) require.cache[policyPath] = cachedPolicyModule;
   }
 
+  const decision = poisonedIntrinsicPolicy.chooseStrategicMove(request);
   assert.equal(decision.chosenAction, null,
-    'extended Object.prototype makes ordinary source-state sidecars unresolved');
+    'an extended Object.prototype source chain must make the action unresolved');
   assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
   assert.equal(decision.rankedActions.length, 1,
-    'the legal candidate remains visible when the intrinsic prototype chain is extended');
+    'the legal candidate remains visible when Object.prototype has a reported parent');
   assert.equal(decision.rankedActions[0].rankingEligible, false,
-    'no action can be ranked from a source sidecar with a hostile intrinsic parent');
+    'the source sidecar cannot be downgraded to absent and ranked');
   assert.ok(decision.rankedActions[0].deterministic.unresolvedInputs.includes(
     'attacker.sourceFieldStates'));
   assert.equal(inheritedGetterCalls, 0,
-    'extended prototype data/accessors are rejected without property reads');
-  assert.equal(Object.getPrototypeOf(Object.prototype), originalObjectPrototypeParent,
-    'the test restores the intrinsic Object.prototype parent exactly');
+    'hostile Object.prototype data/accessors are rejected without property reads');
 }
 
 // A one-sided R244 receipt is mixed provenance, not the offline legacy
