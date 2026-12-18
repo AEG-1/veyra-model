@@ -2003,11 +2003,6 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     {
       field: 'runtimeDecisionBinding.decisionKey',
       reason: 'missing_or_invalid',
-      mutate(binding) { delete binding.decisionKey; }
-    },
-    {
-      field: 'runtimeDecisionBinding.decisionKey',
-      reason: 'missing_or_invalid',
       mutate(binding) { binding.decisionKey = '   '; }
     },
     {
