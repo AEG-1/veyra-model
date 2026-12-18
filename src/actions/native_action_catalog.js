@@ -1573,7 +1573,7 @@ function snapshotTargetProviderResult(value, skillName) {
 
   function snapshot(node, path, depth) {
     if (path.endsWith('.metadata') && node && typeof node === 'object') {
-      metadataGraphRoots.push(node);
+      tokenBoundaryArrayPush(metadataGraphRoots, node);
     }
     const identityCode = identityErrorCode(path);
     if (identityCode) {
@@ -1685,7 +1685,7 @@ function snapshotTargetProviderResult(value, skillName) {
           }
           failArray(path + '[' + index + ']', 'must be an own enumerable data element');
         }
-        rows.push(snapshot(descriptor.value, path + '[' + index + ']', depth + 1));
+        tokenBoundaryArrayPush(rows, snapshot(descriptor.value, path + '[' + index + ']', depth + 1));
       }
       result = rows;
     } else {
