@@ -409,6 +409,7 @@ let poisonedNativeNumberIsIntegerCalls = 0;
 let poisonedNativeNumberIsFiniteCalls = 0;
 let poisonedNativeStringCalls = 0;
 let poisonedNativeStringTrimCalls = 0;
+let poisonedNativeRegExpTestCalls = 0;
 const poisonedNativeStringMethodCalls = Object.create(null);
 const nativeStringMethods = ['includes', 'endsWith', 'replace', 'localeCompare', 'slice', 'toLowerCase'];
 const originalNativeStringMethodDescriptors = Object.create(null);
@@ -452,6 +453,7 @@ const originalNativeWeakSetDeleteDescriptor = Object.getOwnPropertyDescriptor(We
 const originalNativeGlobalNumberDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Number');
 const originalNativeGlobalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
 const originalNativeStringTrimDescriptor = Object.getOwnPropertyDescriptor(String.prototype, 'trim');
+const originalNativeRegExpTestDescriptor = Object.getOwnPropertyDescriptor(RegExp.prototype, 'test');
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
   catalog: nonEmptyNativeCatalog,
   availabilityProvider() {
@@ -597,6 +599,13 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
         }
       });
     }
+    Object.defineProperty(RegExp.prototype, 'test', {
+      ...originalNativeRegExpTestDescriptor,
+      value() {
+        poisonedNativeRegExpTestCalls += 1;
+        throw new Error('Native post-target validation must use captured RegExp.prototype.test');
+      }
+    });
     return { complete: true, evidence: nonEmptyNativeEvidence,
       targets: [{ targetId, targetCount: 1 }], coverage };
   },
@@ -642,6 +651,7 @@ try {
   for (const method of nativeStringMethods) {
     Object.defineProperty(String.prototype, method, originalNativeStringMethodDescriptors[method]);
   }
+  Object.defineProperty(RegExp.prototype, 'test', originalNativeRegExpTestDescriptor);
   for (const method of nativeCollectionMethods) {
     Object.defineProperty(Array.prototype, method, originalNativeCollectionDescriptors[method]);
   }
@@ -684,6 +694,8 @@ for (const method of nativeStringMethods) {
   assert.equal(poisonedNativeStringMethodCalls[method], 0,
     'Native post-target validation must use captured String.prototype.' + method);
 }
+assert.equal(poisonedNativeRegExpTestCalls, 0,
+  'Native post-target validation must use captured RegExp.prototype.test');
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];

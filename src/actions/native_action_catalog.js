@@ -13,6 +13,7 @@ const TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const TOKEN_BOUNDARY_NUMBER_IS_INTEGER = Number.isInteger;
 const TOKEN_BOUNDARY_NUMBER_IS_FINITE = Number.isFinite;
 const TOKEN_BOUNDARY_STRING = String;
+const TOKEN_BOUNDARY_REGEXP_TEST = RegExp.prototype.test;
 const TOKEN_BOUNDARY_STRING_TRIM = String.prototype.trim;
 const TOKEN_BOUNDARY_STRING_INCLUDES = String.prototype.includes;
 const TOKEN_BOUNDARY_STRING_ENDS_WITH = String.prototype.endsWith;
@@ -153,6 +154,10 @@ function tokenBoundarySetHas(set, value) {
 
 function tokenBoundaryStringTrim(value) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TRIM, value, []);
+}
+
+function tokenBoundaryRegExpTest(regex, value) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_REGEXP_TEST, regex, [value]);
 }
 
 function tokenBoundaryStringIncludes(value, search) {
@@ -1511,7 +1516,7 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
     const key = keys[keyIndex];
     if (key === 'length') continue;
-    if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)) {
+    if (typeof key !== 'string' || !tokenBoundaryRegExpTest(/^(0|[1-9][0-9]*)$/, key)) {
       fail(code, label + ' must not contain non-index array properties');
     }
     const index = TOKEN_BOUNDARY_NUMBER(key);
@@ -1735,7 +1740,7 @@ function snapshotTargetProviderResult(value, skillName) {
       for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
     const key = keys[keyIndex];
         if (key === 'length') continue;
-        if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)
+        if (typeof key !== 'string' || !tokenBoundaryRegExpTest(/^(0|[1-9][0-9]*)$/, key)
             || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(TOKEN_BOUNDARY_NUMBER(key)) || TOKEN_BOUNDARY_NUMBER(key) >= length) {
           failArray(path, 'must contain only in-range numeric indexes');
         }
@@ -2996,7 +3001,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
     'turnIdentitySha256', 'actorIdentitySha256', 'actorSide', 'actorSideSourcePath',
     'targetSide', 'targetSideSourcePath', 'targetCount', 'unresolvedFields', 'recipients', 'evidence'
   ]);
-  const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const isDigest = value => typeof value === 'string' && tokenBoundaryRegExpTest(/^[a-f0-9]{64}$/, value);
   if (!projection || typeof projection !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection)
       || tokenBoundaryArrayJoin(tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(projection)), '|')
         !== tokenBoundaryArrayJoin(projectionFields, '|')
@@ -3210,7 +3215,7 @@ function createNativeLegalActionProvider({
       throw new TypeError('runtimeSkillInventoryProviderId is required when runtimeSkillInventoryProvider is configured');
     }
     if (typeof runtimeSkillInventoryProviderConfigHash !== 'string'
-        || !/^[0-9a-f]{64}$/i.test(runtimeSkillInventoryProviderConfigHash)) {
+        || !tokenBoundaryRegExpTest(/^[0-9a-f]{64}$/i, runtimeSkillInventoryProviderConfigHash)) {
       throw new TypeError('runtimeSkillInventoryProviderConfigHash must be a 64-character SHA-256 digest');
     }
   } else if (runtimeSkillInventoryProviderId != null || runtimeSkillInventoryProviderConfigHash != null) {
