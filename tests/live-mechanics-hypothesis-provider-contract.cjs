@@ -1398,6 +1398,46 @@ let providerInheritedGetterCalls = 0;
 assert.equal(providerInheritedGetterCalls, 0,
   'provider source-field sanitization must never invoke inherited getters');
 
+// An uninspectable Proxy sidecar is a provider-level unknown, not a reason to
+// drop the source event or pass the unsafe roster into the direct materializer.
+{
+  const proxyFailureRoster = structuredClone(tauntInput.currentRoster);
+  const caster = proxyFailureRoster.find(unit => unit.id === 'rogue-1');
+  let prototypeTrapCalls = 0;
+  let propertyReads = 0;
+  caster.sourceFieldStates = new Proxy({
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  }, {
+    get() {
+      propertyReads += 1;
+      throw new Error('provider must not read Proxy sidecar properties');
+    },
+    getPrototypeOf() {
+      prototypeTrapCalls += 1;
+      throw new Error('Proxy source-sidecar prototype is uninspectable');
+    }
+  });
+  const suppressed = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: proxyFailureRoster, eventEvidence: tauntEvidence
+  });
+  assert.ok(suppressed, 'an uninspectable Proxy sidecar must leave a baseline-only result');
+  assert.equal(suppressed.coverage.hypothesisGroupCount, 0);
+  assert.equal(suppressed.coverage.generatedScenarioCount, 1);
+  assert.ok(suppressed.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(47)),
+  'the source Taunt candidate must remain in unmodeled coverage');
+  assert.ok(prototypeTrapCalls > 0, 'the failing Proxy prototype trap must be exercised');
+  assert.equal(propertyReads, 0, 'provider sanitization must not read Proxy sidecar properties');
+  const safeCaster = suppressed.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
+  assert.equal(Object.hasOwn(safeCaster, 'sourceFieldStates'), false,
+    'the uninspectable Proxy sidecar must be omitted from the detached baseline');
+}
+
 
 // Null-prototype own-data sidecars are a valid representation; prototype
 // inheritance is not.
