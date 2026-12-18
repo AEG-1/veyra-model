@@ -1434,6 +1434,9 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
   assert.equal(semanticallyInvalid.features.candidate_resource_transition_known, 1);
   assert.equal(semanticallyInvalid.features.candidate_resource_transition_present, 1);
   assert.equal(semanticallyInvalid.features.candidate_resource_transition_delta_known, 0);
+  assert.equal(semanticallyInvalid.features.actor_resource_known, 1,
+    'a malformed candidate transition does not erase an independently valid actor resource snapshot');
+  assert.equal(semanticallyInvalid.features.actor_resource_fraction, 1);
 
   let reflectionDescriptorCalls = 0;
   const reflectionFailureAction = new Proxy({
