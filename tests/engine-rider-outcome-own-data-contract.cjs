@@ -18,7 +18,7 @@ function fighter(id, side) {
   });
 }
 
-function runAttack(riderOutcomes, skillName = 'Slash') {
+function runAttack(riderOutcomes, skillName = 'Slash', skillOverride = null) {
   const attacker = fighter('rider-outcome-attacker', 'ally');
   const defender = fighter('rider-outcome-defender', 'enemy');
   const before = structuredClone([attacker, defender]);
@@ -26,7 +26,7 @@ function runAttack(riderOutcomes, skillName = 'Slash') {
     const result = api.engine.resolveAttack({
       attacker,
       defender,
-      skill: { name: skillName },
+      skill: skillOverride || { name: skillName },
       eventKey: 'rider-outcome-own-data-contract',
       rng: new api.triggers.RandomStream(55481),
       procConfig: [],
@@ -253,6 +253,36 @@ expectIntrinsicPoisonRejection('global TypeError constructor', globalThis, 'Type
   onCall => function () { onCall(); return {}; });
 expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty',
   onCall => function () { onCall(); return {}; });
+
+// The top-level attack boundary must establish its intrinsic baseline
+// before any caller-owned skill/proc callback can run. snapshotSkillOverrides()
+// executes before riderOutcomes is snapshotted; a skill Proxy that poisons an
+// Array method there must still be rejected before the later rider validator.
+{
+  let poisonCalls = 0;
+  const originalFilterDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'filter');
+  const skill = new Proxy({ name: 'Slash' }, {
+    ownKeys(target) {
+      testObjectDefineProperty(Array.prototype, 'filter', {
+        ...originalFilterDescriptor,
+        value: function () { poisonCalls += 1; return []; }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  let result;
+  try {
+    result = runAttack({}, 'Slash', skill);
+  } finally {
+    testObjectDefineProperty(Array.prototype, 'filter', originalFilterDescriptor);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'a skill Proxy that poisons an intrinsic before rider snapshotting must fail closed');
+  assert.equal(poisonCalls, 0,
+    'no poisoned intrinsic may run after the earlier skill Proxy callback');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'an earlier skill callback must be rejected before combatants mutate');
+}
 
 // Deeply frozen ordinary records and arrays are valid snapshot inputs. The
 // immutable graph reaches the existing semantic key validator unchanged.

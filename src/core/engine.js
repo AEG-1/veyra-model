@@ -1030,6 +1030,7 @@ function cloneCombatantSnapshot(value) {
 
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {}, aegisOverkillPolicy = null }) {
+  initializeRiderSnapshotIntrinsicGuard();
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
   if (aegisOverkillPolicy !== null
       && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(aegisOverkillPolicy)) {
