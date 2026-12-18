@@ -10150,7 +10150,7 @@ function commitTimedModifierPlans(plans) {
   applyWrites(counterWrites);
   if (!commitFailure) applyWrites(parentWrites);
   if (!commitFailure) {
-    for (let pass = 0; pass < 3; pass += 1) {
+    for (let pass = 0; pass < 4; pass += 1) {
       commitFailure = inspectWritesAndSources(
         'nextDescriptor', 'write_failure', 'source_changed_during_commit',
         pass % 2 === 1
@@ -10185,7 +10185,7 @@ function commitTimedModifierPlans(plans) {
   }
   let rollbackFailure = null;
   let sourceRollbackFailure = null;
-  for (let pass = 0; pass < 3; pass += 1) {
+  for (let pass = 0; pass < 4; pass += 1) {
     const rollbackCheck = inspectWritesAndSources(
       'beforeDescriptor',
       'rollback_failure',
