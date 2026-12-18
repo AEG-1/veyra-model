@@ -216,6 +216,30 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10,
     'identity-only partial binding must leave the policy input roster unchanged');
 
+  const bindingOnlyWithoutLedger = structuredClone(supplied);
+  bindingOnlyWithoutLedger.tokenTransition = null;
+  delete bindingOnlyWithoutLedger.legalityEvidence.currentViewerSkillDescriptor.identity;
+  let bindingOnlyResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [bindingOnlyWithoutLedger],
+    actionResolvers: {
+      Heal(args) {
+        bindingOnlyResolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'a null-ledger action retaining only the Engine decision binding must fail closed');
+  assert.equal(bindingOnlyResolverCalls, 0,
+    'decision-binding-only partial provenance must be rejected before the deterministic policy resolver runs');
+  assert.equal(roster[0].tokens, 10,
+    'decision-binding-only partial provenance must leave the policy input roster unchanged');
+
   assert.equal(NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
     action: supplied,
     transition: { before: 9, cost: 5, afterCost: 4 }
