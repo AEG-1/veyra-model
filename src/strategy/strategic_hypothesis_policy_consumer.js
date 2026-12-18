@@ -702,9 +702,17 @@ function scoreStrategicMovesAcrossReadinessHypotheses(options = {}) {
           });
         }
       }
-      if (candidateReadinessUnknown) {
+      const hasObservedBlock = currentViewerReadinessBlocks(candidate.observation, profile.id);
+      // The combined profile is disjunctive: one explicitly observed blocker
+      // is sufficient even if sibling fields are unknown. Keep those unknown
+      // fields visible in the receipt/source coverage, but do not let them
+      // cancel a known blocking value. With no observed blocker, unknownness
+      // still withholds the candidate instead of treating it as ready.
+      if (profile.id === 'any_observed_block' && hasObservedBlock) {
+        safeArrayPush(blockedCandidateHandles, candidate.candidateHandle);
+      } else if (candidateReadinessUnknown) {
         safeArrayPush(unknownCandidateHandles, candidate.candidateHandle);
-      } else if (currentViewerReadinessBlocks(candidate.observation, profile.id)) {
+      } else if (hasObservedBlock) {
         safeArrayPush(blockedCandidateHandles, candidate.candidateHandle);
       } else {
         safeArrayPush(eligible, candidate);

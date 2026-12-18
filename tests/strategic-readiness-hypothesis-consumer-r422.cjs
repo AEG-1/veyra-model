@@ -428,4 +428,68 @@ assert.equal(hostileResult.recommendation.status, 'withheld_incomplete_readiness
 assert.equal(hostileResult.readinessHypotheses[1].status, 'withheld_incomplete_readiness_evidence');
 assert.equal(hostileResult.readinessHypotheses[1].unknownCandidateHandles.length, 1);
 
+// The combined "any observed block" interpretation is disjunctive: one
+// explicit cooldown/charge/availability blocker is sufficient even when
+// sibling fields are unknown. Unknown fields remain visible and keep the
+// overall recommendation withheld.
+const positiveCooldownWithUnknownSiblings = descriptorAction({
+  cooldownRemaining: 2,
+  cooldownSourceState: 'number_positive',
+  chargesRemaining: null,
+  chargesSourceState: 'null',
+  available: null,
+  availableSourceState: 'null'
+});
+const partialBlockResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [positiveCooldownWithUnknownSiblings],
+  candidateSetProvider: () => ({
+    legalActions: [positiveCooldownWithUnknownSiblings],
+    complete: true
+  }),
+  policyOptions
+});
+const partialAnyBlock = partialBlockResult.readinessHypotheses.find(row =>
+  row.id === 'any_observed_block');
+assert.equal(partialAnyBlock.status, 'withheld_all_candidates_blocked',
+  'a known positive cooldown is sufficient for the combined block interpretation');
+assert.deepEqual(partialAnyBlock.blockedCandidateHandles,
+  [partialBlockResult.baselineAnalysis.ranking.rankedCandidates[0].candidateHandle]);
+assert.deepEqual(partialAnyBlock.unknownCandidateHandles, [],
+  'unknown siblings do not cancel a separately observed sufficient block');
+assert.ok(partialAnyBlock.unknownFields.some(row => row.field === 'chargesRemaining'));
+assert.ok(partialAnyBlock.unknownFields.some(row => row.field === 'available'));
+assert.equal(partialBlockResult.observationCoverage.complete, false,
+  'partial source knownness remains globally incomplete');
+assert.equal(partialBlockResult.recommendation.status, 'withheld_incomplete_readiness_evidence',
+  'a partial source receipt cannot produce a global recommendation');
+
+// With no observed block, an unknown sibling field must still withhold the
+// combined interpretation; it cannot be promoted to ready.
+const noKnownBlockWithUnknownSiblings = descriptorAction({
+  cooldownRemaining: 0,
+  cooldownSourceState: 'number_zero',
+  chargesRemaining: null,
+  chargesSourceState: 'null',
+  available: null,
+  availableSourceState: 'null'
+});
+const noKnownBlockResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [noKnownBlockWithUnknownSiblings],
+  candidateSetProvider: () => ({
+    legalActions: [noKnownBlockWithUnknownSiblings],
+    complete: true
+  }),
+  policyOptions
+});
+const noKnownBlockAny = noKnownBlockResult.readinessHypotheses.find(row =>
+  row.id === 'any_observed_block');
+assert.equal(noKnownBlockAny.status, 'withheld_incomplete_readiness_evidence');
+assert.equal(noKnownBlockAny.unknownCandidateHandles.length, 1);
+assert.deepEqual(noKnownBlockAny.blockedCandidateHandles, []);
+assert.equal(noKnownBlockResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
+
 console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, separate unweighted cooldown/charge/available interpretations, unknown-state abstention, no inferred legality or live submission');
