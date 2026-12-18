@@ -3198,36 +3198,47 @@ const RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES = [
   'Map', 'Set', 'Date', 'Promise', 'WeakMap', 'WeakSet', 'Math', 'JSON',
   'Reflect', 'Symbol', 'Error', 'TypeError', 'RangeError', 'structuredClone'
 ];
-const RIDER_SNAPSHOT_GUARDED_PROTOTYPE_SNAPSHOTS =
-  new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_PROTOTYPES.length);
-for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_PROTOTYPES.length; index += 1) {
-  const row = RIDER_SNAPSHOT_GUARDED_PROTOTYPES[index];
-  RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(RIDER_SNAPSHOT_GUARDED_PROTOTYPE_SNAPSHOTS,
-    RIDER_SNAPSHOT_STRING(index), {
+let RIDER_SNAPSHOT_INTRINSIC_GUARD = null;
+
+function initializeRiderSnapshotIntrinsicGuard() {
+  if (RIDER_SNAPSHOT_INTRINSIC_GUARD !== null) return RIDER_SNAPSHOT_INTRINSIC_GUARD;
+
+  // Initialize immediately before the first untrusted rider-outcome graph is
+  // inspected. Some maintained callers deliberately poison and restore a
+  // prototype during their own earlier preflight; that settled state is the
+  // correct baseline, not the state when this module happened to be imported.
+  const prototypeSnapshots = new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_PROTOTYPES.length);
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_PROTOTYPES.length; index += 1) {
+    const row = RIDER_SNAPSHOT_GUARDED_PROTOTYPES[index];
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(prototypeSnapshots, RIDER_SNAPSHOT_STRING(index), {
       value: captureRiderSnapshotDescriptorSet(row[1], row[0]),
       enumerable: true, configurable: true, writable: true
     });
-}
-const RIDER_SNAPSHOT_GUARDED_CONSTRUCTOR_SNAPSHOTS =
-  new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS.length);
-for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS.length; index += 1) {
-  const row = RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS[index];
-  RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(RIDER_SNAPSHOT_GUARDED_CONSTRUCTOR_SNAPSHOTS,
-    RIDER_SNAPSHOT_STRING(index), {
+  }
+
+  const constructorSnapshots = new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS.length);
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS.length; index += 1) {
+    const row = RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS[index];
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(constructorSnapshots, RIDER_SNAPSHOT_STRING(index), {
       value: captureRiderSnapshotDescriptorSet(row[1], 'constructor[' + row[0] + ']'),
       enumerable: true, configurable: true, writable: true
     });
-}
-const RIDER_SNAPSHOT_GUARDED_GLOBAL_DESCRIPTORS =
-  new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length);
-for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index += 1) {
-  RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(RIDER_SNAPSHOT_GUARDED_GLOBAL_DESCRIPTORS,
-    RIDER_SNAPSHOT_STRING(index), {
+  }
+
+  const globalDescriptors = new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length);
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index += 1) {
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(globalDescriptors, RIDER_SNAPSHOT_STRING(index), {
       value: RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(
         RIDER_SNAPSHOT_INTRINSIC_GLOBAL, RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index]
       ),
       enumerable: true, configurable: true, writable: true
     });
+  }
+
+  RIDER_SNAPSHOT_INTRINSIC_GUARD = {
+    prototypeSnapshots, constructorSnapshots, globalDescriptors
+  };
+  return RIDER_SNAPSHOT_INTRINSIC_GUARD;
 }
 
 function riderSnapshotSameOwnDescriptor(left, right) {
@@ -3266,13 +3277,14 @@ function riderSnapshotDescriptorSetMatches(snapshot) {
 }
 
 function assertRiderSnapshotIntrinsicsUnchanged() {
-  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_PROTOTYPE_SNAPSHOTS.length; index += 1) {
-    if (!riderSnapshotDescriptorSetMatches(RIDER_SNAPSHOT_GUARDED_PROTOTYPE_SNAPSHOTS[index])) {
+  const guard = initializeRiderSnapshotIntrinsicGuard();
+  for (let index = 0; index < guard.prototypeSnapshots.length; index += 1) {
+    if (!riderSnapshotDescriptorSetMatches(guard.prototypeSnapshots[index])) {
       rejectRiderOutcomeSnapshot();
     }
   }
-  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_CONSTRUCTOR_SNAPSHOTS.length; index += 1) {
-    if (!riderSnapshotDescriptorSetMatches(RIDER_SNAPSHOT_GUARDED_CONSTRUCTOR_SNAPSHOTS[index])) {
+  for (let index = 0; index < guard.constructorSnapshots.length; index += 1) {
+    if (!riderSnapshotDescriptorSetMatches(guard.constructorSnapshots[index])) {
       rejectRiderOutcomeSnapshot();
     }
   }
@@ -3280,9 +3292,9 @@ function assertRiderSnapshotIntrinsicsUnchanged() {
     const current = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(
       RIDER_SNAPSHOT_INTRINSIC_GLOBAL, RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index]
     );
-    if (!riderSnapshotSameOwnDescriptor(
-      current, RIDER_SNAPSHOT_GUARDED_GLOBAL_DESCRIPTORS[index]
-    )) rejectRiderOutcomeSnapshot();
+    if (!riderSnapshotSameOwnDescriptor(current, guard.globalDescriptors[index])) {
+      rejectRiderOutcomeSnapshot();
+    }
   }
 }
 
@@ -3383,6 +3395,8 @@ function snapshotRiderOutcomeNode(value, state, depth) {
 const RIDER_OUTCOME_SNAPSHOTS = new RIDER_SNAPSHOT_WEAKSET();
 
 function snapshotRiderOutcomes(value) {
+  // Capture the settled same-realm intrinsic baseline before caller reflection.
+  initializeRiderSnapshotIntrinsicGuard();
   // A snapshot produced here is deeply frozen and private-WeakSet branded.
   // Consumers can project it before Engine resolution; resolveAttack then
   // reuses the exact same detached value rather than traversing the caller's
