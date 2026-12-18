@@ -250,6 +250,7 @@ async function main() {
       if (reconcileCount === 1) return { status: 'matched', matchId: 'match-other' };
       if (reconcileCount === 2) return { status: 'matched', matchId: 'match-bound' };
       if (reconcileCount === 3) return { status: 'queued' };
+      if (reconcileCount === 4) return { status: 'rejected' };
       return { status: 'not_applied' };
     }
   };
@@ -274,6 +275,13 @@ async function main() {
     'a queued observation cannot prove an earlier start was not applied');
 
   await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start',
+    'a rejected reconciliation request cannot erase the original possibly-sent start');
+  assert.equal(h.controller.getStatus().requestOutcome, 'ambiguous');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_RECONCILIATION_REJECTED');
+
+  await h.fireNext();
   assert.equal(h.controller.getStatus().status, 'matched');
   assert.equal(h.controller.getStatus().pendingOperation, null);
   assert.equal(h.controller.getStatus().requestOutcome, 'not_applied');
@@ -283,8 +291,60 @@ async function main() {
   assert.deepEqual(startCalls.map(row => row.matchId), ['match-bound', 'match-bound']);
   assert.equal(h.controller.getStatus().status, 'in_match');
   assert.deepEqual(calls.filter(row => row.method === 'reconcile').map(row => row.requestId),
-    ['start-before-reconcile', 'start-before-reconcile', 'start-before-reconcile', 'start-before-reconcile'],
+    ['start-before-reconcile', 'start-before-reconcile', 'start-before-reconcile',
+      'start-before-reconcile', 'start-before-reconcile'],
     'all reconciliation polls refer to the original ambiguous start request');
+  h.controller.stop();
+}
+
+// Reconcile rejection is equally inconclusive for a possibly-sent join. The
+// join request identity must survive until the adapter explicitly says the
+// original request was not applied.
+{
+  const calls = [];
+  let joinCount = 0;
+  let reconcileCount = 0;
+  const adapter = {
+    async readStatus() {
+      calls.push({ method: 'readStatus' });
+      return { status: 'idle' };
+    },
+    async joinQueue({ requestId }) {
+      calls.push({ method: 'joinQueue', requestId });
+      joinCount += 1;
+      return joinCount === 1 ? { status: 'ambiguous' } : { status: 'queued' };
+    },
+    async startMatch() { throw new Error('not expected'); },
+    async reconcile({ operation, requestId, matchId }) {
+      calls.push({ method: 'reconcile', operation, requestId, matchId });
+      reconcileCount += 1;
+      return reconcileCount === 1 ? { status: 'rejected' } : { status: 'not_applied' };
+    }
+  };
+  const h = harness(adapter, ['join-before-reconcile', 'join-after-reconcile']);
+  assert.equal(h.controller.start(), true);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().pendingOperation, 'join');
+  const queueStateBeforeRejectedReconcile = h.controller.getStatus().queueState;
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'join',
+    'a rejected join reconciliation must retain the original join request');
+  assert.equal(h.controller.getStatus().lastErrorCode, 'MATCHMAKING_RECONCILIATION_REJECTED');
+  assert.equal(h.controller.getStatus().queueState, queueStateBeforeRejectedReconcile,
+    'a rejected reconcile call must not overwrite the prior queue observation');
+  assert.deepEqual(calls.filter(row => row.method === 'reconcile').map(row => row.requestId),
+    ['join-before-reconcile']);
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'idle');
+  assert.equal(h.controller.getStatus().pendingOperation, null);
+  assert.equal(h.controller.getStatus().requestOutcome, 'not_applied');
+  await h.fireNext();
+  assert.deepEqual(calls.filter(row => row.method === 'joinQueue').map(row => row.requestId),
+    ['join-before-reconcile', 'join-after-reconcile'],
+    'only explicit not_applied permits a new join request');
+  assert.deepEqual(calls.filter(row => row.method === 'reconcile').map(row => row.requestId),
+    ['join-before-reconcile', 'join-before-reconcile']);
   h.controller.stop();
 }
 
