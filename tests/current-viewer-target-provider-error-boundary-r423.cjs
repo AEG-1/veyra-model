@@ -8,6 +8,13 @@ const {
 } = require('../src/actions/current_viewer_target_provider.js');
 
 const NativeError = Error;
+const NativeArray = Array;
+const NativeMap = Map;
+const NativeSet = Set;
+const NativeObject = Object;
+const NativeNumber = Number;
+const NativeString = String;
+const NativeReflect = Reflect;
 const nativeDefineProperty = Object.defineProperty;
 const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const originalErrorDescriptor = nativeGetOwnPropertyDescriptor(globalThis, 'Error');
@@ -94,5 +101,217 @@ assert.equal(setterCalls, 0,
   'R423 must not invoke inherited Error.prototype.code setters');
 assert.equal(Object.prototype.hasOwnProperty.call(failure, 'field'), false,
   'R423 callback-binding rejection does not fabricate unrelated metadata');
+
+
+function installR423PageIntrinsicPoison() {
+  let poisonedCalls = 0;
+  const poison = function R423PagePoisonedIntrinsic() {
+    poisonedCalls += 1;
+    throw new NativeError('R423 target provider must not call a page-poisoned intrinsic');
+  };
+  const targets = [
+    [NativeArray, 'isArray'],
+    [NativeArray, 'from'],
+    [NativeArray.prototype, 'filter'],
+    [NativeArray.prototype, 'map'],
+    [NativeArray.prototype, 'some'],
+    [NativeArray.prototype, 'flatMap'],
+    [NativeArray.prototype, 'includes'],
+    [NativeArray.prototype, 'sort'],
+    [NativeArray.prototype, 'slice'],
+    [NativeArray.prototype, 'push'],
+    [NativeArray.prototype, 'forEach'],
+    [NativeArray.prototype, Symbol.iterator],
+    [NativeMap.prototype, 'has'],
+    [NativeMap.prototype, 'get'],
+    [NativeMap.prototype, 'set'],
+    [NativeMap.prototype, 'keys'],
+    [NativeMap.prototype, Symbol.iterator],
+    [NativeSet.prototype, 'has'],
+    [NativeSet.prototype, 'add'],
+    [NativeSet.prototype, 'values'],
+    [NativeSet.prototype, Symbol.iterator],
+    [NativeObject, 'keys'],
+    [NativeObject, 'entries'],
+    [NativeObject, 'values'],
+    [NativeObject, 'isFrozen'],
+    [NativeObject.prototype, 'hasOwnProperty'],
+    [NativeNumber, 'isFinite'],
+    [NativeNumber, 'isSafeInteger'],
+    [NativeString.prototype, 'trim'],
+    [NativeString.prototype, 'localeCompare'],
+    [NativeReflect, 'apply'],
+    [globalThis, 'Map'],
+    [globalThis, 'Set'],
+    [globalThis, 'String'],
+    [globalThis, 'structuredClone']
+  ];
+  const saved = [];
+  for (let index = 0; index < targets.length; index += 1) {
+    const target = targets[index][0];
+    const key = targets[index][1];
+    const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+    if (!descriptor || descriptor.configurable !== true) {
+      throw new NativeError('R423 test could not safely poison an intrinsic');
+    }
+    saved[index] = descriptor;
+    nativeDefineProperty(target, key, {
+      value: poison,
+      enumerable: descriptor.enumerable,
+      writable: descriptor.writable,
+      configurable: descriptor.configurable
+    });
+  }
+  return {
+    calls() { return poisonedCalls; },
+    restore() {
+      for (let index = targets.length - 1; index >= 0; index -= 1) {
+        nativeDefineProperty(targets[index][0], targets[index][1], saved[index]);
+      }
+    }
+  };
+}
+
+function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identity = null }) {
+  const allyRows = [];
+  const enemyRows = [];
+  const roster = [];
+  const nativeIdToBattleKey = {};
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const sourceRow = { key: row.key, side: row.side, hp: row.hp, alive: row.alive };
+    if (row.side === 'ally') allyRows[allyRows.length] = sourceRow;
+    else enemyRows[enemyRows.length] = sourceRow;
+    roster[roster.length] = {
+      id: row.id, side: row.side, hp: row.hp, alive: row.alive
+    };
+    nativeIdToBattleKey[row.id] = row.key;
+  }
+  const normalized = {
+    decision: { canSubmitServerRequest: true },
+    me: {
+      alive: true,
+      skills: [{ name: skillName, id: 'r423-source-skill', targetType }]
+    },
+    turn: { key: rows[0].key, side: 'ally' },
+    teams: { ally: allyRows, enemy: enemyRows }
+  };
+  let poisonState = null;
+  let result;
+  let failure;
+  const provider = createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState() { return normalized; },
+    readNormalizedSourceFieldState(unit, field) {
+      if (field === 'hp') return unit.hp === 0 ? 'number_zero' : 'number_positive';
+      if (field === 'alive') return unit.alive ? 'boolean_true' : 'boolean_false';
+      if (field === 'hp_max') return 'number_positive';
+      if (field === 'shield') return 'number_zero';
+      if (field === 'reviveShieldAmount' || field === 'reviveShieldTurns') {
+        return unit.alive ? 'absent' : 'number_zero';
+      }
+      return 'uninspectable';
+    },
+    resolveCurrentViewerSkillDescriptorBinding() {
+      poisonState = installR423PageIntrinsicPoison();
+      return { descriptor: { id: 'r423-source-skill', targetType }, identity };
+    }
+  });
+  const actor = roster[0];
+  try {
+    result = provider({
+      roster,
+      actor,
+      skill: { name: skillName, kind: skillKind },
+      context: {
+        runtimeProviderCallbackBinding: {
+          callbackKind: 'targetProvider',
+          decisionId: 'r423-page-intrinsic-canary'
+        },
+        gameClientBattleSide: 'ally',
+        gameClientState: {},
+        gameClientPageUserId: 'r423-viewer',
+        gameClientNativeIdToBattleKey: nativeIdToBattleKey,
+        gameClientActorId: actor.id,
+        gameClientActorBattleKey: rows[0].key
+      }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonState) poisonState.restore();
+  }
+  assert.equal(failure, undefined,
+    'R423 target enumeration must finish after descriptor callback intrinsics are poisoned');
+  assert.ok(poisonState, 'the descriptor callback must install the same-realm poison canary');
+  assert.equal(poisonState.calls(), 0,
+    'R423 must not dispatch to any poisoned page-realm intrinsic');
+  return result;
+}
+
+{
+  const result = runPoisonedR423Fixture({
+    skillName: 'Slash',
+    skillKind: 'atk',
+    targetType: 'enemy',
+    rows: [
+      { id: 'r423-native-actor', key: 'r423-source-actor', side: 'ally', hp: 100, alive: true },
+      { id: 'r423-native-enemy', key: 'r423-source-enemy', side: 'enemy', hp: 100, alive: true }
+    ]
+  });
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.targets, [{ targetId: 'r423-native-enemy' }]);
+  assert.deepEqual(result.coverage.evaluatedUnitIds,
+    ['r423-native-actor', 'r423-native-enemy']);
+  assert.deepEqual(result.coverage.eligibleUnitIds, ['r423-native-enemy']);
+}
+
+{
+  const identity = {
+    matchId: 'r423-page-poison-match',
+    lastLogId: 7,
+    turnNo: 2,
+    actorBattleKey: 'r423-source-actor',
+    viewerUserId: 'r423-viewer',
+    viewerSide: 'ally',
+    pageUserId: 'r423-viewer',
+    pageUserIdType: 'string'
+  };
+  const result = runPoisonedR423Fixture({
+    skillName: 'Revive',
+    skillKind: 'revive',
+    targetType: 'ally_dead',
+    identity,
+    rows: [
+      { id: 'r423-native-actor', key: 'r423-source-actor', side: 'ally', hp: 100, alive: true },
+      { id: 'r423-native-dead-ally', key: 'r423-source-dead-ally', side: 'ally', hp: 0, alive: false },
+      { id: 'r423-native-enemy', key: 'r423-source-enemy', side: 'enemy', hp: 100, alive: true }
+    ]
+  });
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.targets, [{ targetId: 'r423-native-dead-ally' }]);
+  assert.equal(result.reviveRecipientStateProjection.completeness, 'complete');
+  assert.equal(result.reviveRecipientStateProjection.targetCount, 2);
+}
+
+{
+  const result = runPoisonedR423Fixture({
+    skillName: 'Slash',
+    skillKind: 'atk',
+    targetType: 'ally_alive',
+    rows: [
+      { id: 'r423-native-actor', key: 'r423-source-actor', side: 'ally', hp: 100, alive: true },
+      { id: 'r423-native-enemy', key: 'r423-source-enemy', side: 'enemy', hp: 100, alive: true }
+    ]
+  });
+  assert.equal(result.status, 'unresolved');
+  assert.deepEqual(result.unresolvedInputs, [
+    'me.skills.target=ally_alive',
+    'nativeSkillKindToRuntimeTargetMapping'
+  ]);
+  assert.deepEqual(result.decisionBinding, {
+    callbackKind: 'targetProvider',
+    decisionId: 'r423-page-intrinsic-canary'
+  });
+}
 
 console.log('R423 target-provider error metadata boundary passed');
