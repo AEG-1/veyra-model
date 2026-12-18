@@ -731,7 +731,7 @@ function materialScore(units, weights = {}) {
       {
         ref: 'r455-actor-ref',
         side: 'self',
-        public: r455ActorFeatureRecord()
+        public: { ...r455ActorFeatureRecord(), alive: true }
       },
       {
         ref: 'r455-opponent-ref',
@@ -859,7 +859,7 @@ function materialScore(units, weights = {}) {
     const revokedActorRow = Proxy.revocable({
       ref: 'r455-actor-ref',
       side: 'self',
-      public: r455ActorFeatureRecord()
+      public: { ...r455ActorFeatureRecord(), alive: true }
     }, {});
     revokedActorRow.revoke();
     const observation = {
@@ -897,7 +897,7 @@ function materialScore(units, weights = {}) {
         {
           ref: 'r455-actor-ref',
           side: 'self',
-          public: r455ActorFeatureRecord()
+          public: { ...r455ActorFeatureRecord(), alive: true }
         },
         {
           ref: 'r455-opponent-ref',
@@ -946,7 +946,7 @@ function materialScore(units, weights = {}) {
         {
           ref: 'r455-actor-ref',
           side: 'self',
-          public: r455ActorFeatureRecord()
+          public: { ...r455ActorFeatureRecord(), alive: true }
         },
         {
           ref: 'r455-opponent-ref',
@@ -992,7 +992,7 @@ function materialScore(units, weights = {}) {
         {
           ref: 'r455-actor-ref',
           side: 'self',
-          public: r455ActorFeatureRecord()
+          public: { ...r455ActorFeatureRecord(), alive: true }
         },
         {
           ref: 'r455-opponent-ref',
@@ -1018,7 +1018,7 @@ function materialScore(units, weights = {}) {
         {
           ref: 'r455-actor-ref',
           side: 'self',
-          public: r455ActorFeatureRecord()
+          public: { ...r455ActorFeatureRecord(), alive: true }
         },
         {
           ref: 'r455-opponent-ref',
