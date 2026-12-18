@@ -303,7 +303,9 @@ function actorObservationAssertIntrinsicsIntact() {
   }
 }
 
-function actorObservationSnapshotOwnDescriptors(value, maximumKeys) {
+function actorObservationSnapshotOwnDescriptors(
+  value, maximumKeys, preserveUnreadableOwnFields = null
+) {
   const keys = ACTOR_OBSERVATION_REFLECT_OWN_KEYS(value);
   actorObservationAssertIntrinsicsIntact();
   if (!ACTOR_OBSERVATION_ARRAY_IS_ARRAY(keys) || keys.length > maximumKeys) {
@@ -312,8 +314,28 @@ function actorObservationSnapshotOwnDescriptors(value, maximumKeys) {
   const descriptors = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
-    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    let descriptor;
+    try {
+      descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    } catch (reflectionError) {
+      // A resource alias is ancillary to the legal candidate. Preserve only
+      // that field as unreadable; descriptor failures on identity or other
+      // actor state still reject the roster row as before.
+      actorObservationAssertIntrinsicsIntact();
+      if (!preserveUnreadableOwnFields || typeof key !== 'string'
+          || !actorObservationSetHas(preserveUnreadableOwnFields, key)) {
+        throw reflectionError;
+      }
+      descriptor = ACTOR_OBSERVATION_UNREADABLE_DESCRIPTOR;
+    }
     actorObservationAssertIntrinsicsIntact();
+    if (!descriptor && preserveUnreadableOwnFields
+        && typeof key === 'string'
+        && actorObservationSetHas(preserveUnreadableOwnFields, key)) {
+      // ownKeys listed this alias, but its descriptor disappeared before it
+      // could be read. Treat that inconsistency as unknown, not as absence.
+      descriptor = ACTOR_OBSERVATION_UNREADABLE_DESCRIPTOR;
+    }
     if (!descriptor) continue;
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(descriptors, key, {
       configurable: true, enumerable: true, writable: true, value: descriptor
@@ -460,6 +482,7 @@ const ACTOR_OBSERVABLE_TAUNT_SOURCE_VALUES = Object.freeze({
   Observed: true
 });
 const OMIT_ACTOR_OBSERVABLE_VALUE = Symbol('omit_actor_observable_value');
+const ACTOR_OBSERVATION_UNREADABLE_DESCRIPTOR = Symbol('actor_observation_unreadable_descriptor');
 
 function cloneActorObservableDataGraph(value, seen = new ACTOR_OBSERVATION_WEAK_MAP(), depth = 0) {
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
@@ -638,7 +661,9 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
   let snapshot;
   try {
     array = ACTOR_OBSERVATION_ARRAY_IS_ARRAY(unit);
-    snapshot = actorObservationSnapshotOwnDescriptors(unit, ACTOR_OBSERVATION_MAX_ROW_KEYS);
+    snapshot = actorObservationSnapshotOwnDescriptors(
+      unit, ACTOR_OBSERVATION_MAX_ROW_KEYS, ADVANCED_RESOURCE_OBSERVATION_FIELDS
+    );
   } catch (_reflectionError) {
     throw new TypeError('actor-observable roster row ' + index + ' could not be descriptor-snapshotted');
   }
