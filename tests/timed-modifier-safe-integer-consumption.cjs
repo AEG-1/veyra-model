@@ -405,4 +405,191 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'invalid imported timer must reject before the original attack exchange mutates');
 }
 
+
+
+// Applier-owned clock commits must verify the row's postcondition. A Proxy that
+// returns true without changing its own-data counter cannot silently preserve
+// an effect for an extra action.
+{
+  const row = timedRow(2);
+  const proxyRow = new Proxy(row, {
+    set(inner, key, value, receiver) {
+      if (key === 'turns') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  const target = fighter('timed-applier-noop-row-write', 'enemy');
+  target.effects = [proxyRow];
+  const originalEffects = target.effects;
+  const originalTurns = Object.getOwnPropertyDescriptor(row, 'turns');
+
+  assert.throws(() => api.effects.advanceApplierAction([target], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'write_failure');
+  assert.strictEqual(target.effects, originalEffects,
+    'a rejected counter write must not replace the effects parent');
+  assert.strictEqual(target.effects[0], proxyRow);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTurns,
+    'a no-op acknowledged counter write must leave the original exact descriptor');
+}
+
+// A later row's write trap may re-enter and mutate an earlier counter after
+// that counter's local postcondition passed. The complete write set must catch
+// the conflict and restore both original counters and parent-array identities.
+{
+  const firstRow = timedRow(2);
+  const secondRow = timedRow(2);
+  const proxySecondRow = new Proxy(secondRow, {
+    set(inner, key, value, receiver) {
+      const accepted = Reflect.set(inner, key, value, inner);
+      if (key === 'turns') firstRow.turns = 99;
+      return accepted;
+    }
+  });
+  const first = fighter('timed-applier-cross-row-first', 'ally', [firstRow]);
+  const second = fighter('timed-applier-cross-row-second', 'enemy', [proxySecondRow]);
+  const firstEffects = first.effects;
+  const secondEffects = second.effects;
+  const firstTurns = Object.getOwnPropertyDescriptor(firstRow, 'turns');
+  const secondTurns = Object.getOwnPropertyDescriptor(secondRow, 'turns');
+
+  assert.throws(() => api.effects.advanceApplierAction([first, second], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.field === 'turns'
+      && error.reason === 'write_failure');
+  assert.strictEqual(first.effects, firstEffects);
+  assert.strictEqual(second.effects, secondEffects);
+  assert.strictEqual(first.effects[0], firstRow);
+  assert.strictEqual(second.effects[0], proxySecondRow);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRow, 'turns'), firstTurns,
+    'the earlier row mutated by a later callback must be restored');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(secondRow, 'turns'), secondTurns,
+    'the later row must also return to its original own-data descriptor');
+}
+
+// If a later row refuses its write after an earlier row was decremented, the
+// whole applier-action timer transition rolls back instead of consuming only a
+// prefix of the roster.
+{
+  const firstRow = timedRow(2);
+  const secondRow = timedRow(2);
+  const proxySecondRow = new Proxy(secondRow, {
+    set(inner, key, value, receiver) {
+      if (key === 'turns') throw new Error('injected later timer write failure');
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  const first = fighter('timed-applier-later-failure-first', 'ally', [firstRow]);
+  const second = fighter('timed-applier-later-failure-second', 'enemy', [proxySecondRow]);
+  const firstEffects = first.effects;
+  const secondEffects = second.effects;
+  const firstTurns = Object.getOwnPropertyDescriptor(firstRow, 'turns');
+  const secondTurns = Object.getOwnPropertyDescriptor(secondRow, 'turns');
+
+  assert.throws(() => api.effects.advanceApplierAction([first, second], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 1
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'write_failure');
+  assert.strictEqual(first.effects, firstEffects);
+  assert.strictEqual(second.effects, secondEffects);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRow, 'turns'), firstTurns,
+    'an earlier successful row write must be undone after a later write failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(secondRow, 'turns'), secondTurns);
+}
+
+// The effects parent is part of the same transaction. A Proxy cannot
+// acknowledge dropping the newly expired parent array while leaving the stale
+// row reachable from the original array.
+{
+  const row = timedRow(1);
+  const target = fighter('timed-applier-noop-parent-write', 'enemy', [row]);
+  const originalEffects = target.effects;
+  const originalTurns = Object.getOwnPropertyDescriptor(row, 'turns');
+  const proxyTarget = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      if (key === 'effects') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceApplierAction([proxyTarget], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === null
+      && error.field === 'effects'
+      && error.reason === 'write_failure');
+  assert.strictEqual(target.effects, originalEffects,
+    'the no-op parent write must not hide the still-active original array');
+  assert.strictEqual(target.effects[0], row);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTurns,
+    'the counter decrement is rolled back when its containing parent cannot commit');
+}
+
+
+// Resolver actors may legitimately have no own effects parent. The transaction
+// normalizes descriptor API undefined to the planned absent state, creates the
+// empty destination, and verifies that exact new own-data array.
+{
+  const actor = { id: 'timed-applier-absent-effects-parent' };
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'effects'), false);
+  assert.deepEqual(api.effects.advanceApplierAction([actor], 'caster'), []);
+  assert.deepEqual(actor.effects, []);
+  const descriptor = Object.getOwnPropertyDescriptor(actor, 'effects');
+  assert.equal(Object.prototype.hasOwnProperty.call(descriptor, 'value'), true);
+  assert.deepEqual(descriptor.value, []);
+  assert.equal(descriptor.writable, true);
+  assert.equal(descriptor.enumerable, true);
+  assert.equal(descriptor.configurable, true);
+}
+
+
+// The source effects array is part of the timer transaction read set, not only
+// its parent pointer and the individual turns counters. A later unit's
+// descriptor trap must not append a new row to an earlier already-scanned
+// source array and have the stale filtered replacement silently discard it.
+{
+  const firstRow = timedRow(2);
+  const first = fighter('timed-applier-source-array-first', 'ally', [firstRow]);
+  const firstEffects = first.effects;
+  const firstTurns = Object.getOwnPropertyDescriptor(firstRow, 'turns');
+  const publishedRow = timedRow(4, 'other-caster');
+  const second = fighter('timed-applier-source-array-second', 'enemy');
+  let published = false;
+  const proxySecond = new Proxy(second, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'effects' && !published) {
+        published = true;
+        Object.defineProperty(firstEffects, '1', {
+          value: publishedRow,
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceApplierAction([first, proxySecond], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === null
+      && error.field === 'effects.length'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true,
+    'the later unit reflection trap must append a row after the earlier array was captured');
+  assert.strictEqual(first.effects, firstEffects,
+    'the stale filtered parent must not replace the earlier source array');
+  assert.strictEqual(first.effects[0], firstRow);
+  assert.strictEqual(first.effects[1], publishedRow,
+    'the caller-published row must remain reachable after the transaction aborts');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRow, 'turns'), firstTurns,
+    'source-array drift must be detected before any earlier timer counter is decremented');
+}
+
 console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');
