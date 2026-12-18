@@ -1367,6 +1367,36 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     assert.equal(coherentFeatures.candidate_resource_transition_delta_known, 0);
   }
 
+  // Default gain-gated transitions require a source-known alive flag in
+  // the reducer's combined actor/transition snapshot. Explicit ungated gain
+  // remains valid when life-state is absent, because it does not depend on
+  // post-action survival.
+  const unknownAliveFeatures = assertState({
+    ...baseAction(), resourceTransition: validTransition
+  }, 'own_data_valid', {
+    actor_resource_known: 0,
+    actor_resource_fraction: 0,
+    candidate_resource_transition_preview_blocked_by_actor_state: 1,
+    candidate_resource_transition_delta_known: 0
+  }, { resource: 40, resourceMax: 100, alive: undefined });
+  assert.equal(unknownAliveFeatures.features.candidate_resource_transition_state_own_data_valid, 1);
+
+  const ungatedWithoutAlive = assertState({
+    ...baseAction(),
+    resourceTransition: {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: false
+    }
+  }, 'own_data_valid', {
+    actor_resource_known: 1,
+    actor_resource_fraction: 0.4,
+    candidate_resource_transition_preview_blocked_by_actor_state: 0,
+    candidate_resource_transition_delta_known: 1,
+    candidate_resource_transition_delta: 25,
+    candidate_resource_transition_gain_allowed_known: 1,
+    candidate_resource_transition_gain_allowed: 1
+  }, { resource: 40, resourceMax: 100, alive: undefined });
+  assert.equal(ungatedWithoutAlive.features.candidate_resource_transition_state_own_data_valid, 1);
+
   // The reducer also validates same-response provenance alongside the
   // numeric aliases. A later resourceMax descriptor trap can publish a
   // provenance change after advanced_resource was captured. That is actor
