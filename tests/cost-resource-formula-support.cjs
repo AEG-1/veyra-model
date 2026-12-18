@@ -299,7 +299,8 @@ async function main() {
       authority: 'test_fixture_contract'
     },
     currentViewerSkillDescriptor: {
-      source: 'test-fixture/current-viewer-descriptor'
+      source: 'test-fixture/current-viewer-descriptor',
+      sourceFieldsPresent: ['cost']
     },
     tokenTransition: 'test fixture declares a cost and after-action gain in its action envelope'
   };
@@ -333,7 +334,7 @@ async function main() {
       costRuleAuthority: 'test_fixture_contract',
       currentViewerDescriptorSource: 'test-fixture/current-viewer-descriptor',
       currentViewerCostFieldPresent: true,
-      transitionEvidence: 'same-response skill cost matches the canonical skill rule; action envelope declares after-action gain'
+      transitionEvidence: 'test fixture declares a cost and after-action gain in its action envelope'
     }
   }, 'the default Native consumer preserves the full settlement and decision-time source provenance');
 
