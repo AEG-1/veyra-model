@@ -958,19 +958,18 @@ function applyDamage(target, amount, options = {}) {
   if (!(amount >= 0) || !Number.isFinite(amount)) throw new TypeError('Damage must be finite and non-negative');
   if (!target.alive) return { source, tag, input: amount, blocked: 0, postShieldDamage: 0, dealt: 0, hpDelta: 0, killed: false, ignored: true };
   let left = amount, blocked = 0, shieldAllocation = null;
+  let shieldDamageSnapshot = null;
   if (!ignoreShield) {
-    validateOathShieldLayerState(target);
-    validateManaShieldLayerState(target);
-    validateDivineBarrierLayerState(target);
-    validateRunicMomentumLayerState(target);
-    validateRuneboundSlashLayerState(target);
-    validateRadiantGuardShieldLayerState(target);
-    validateSacredOathShieldLayerState(target);
-    validateRadiantGuardSacredOathBundleState(target);
-    if (amount > 0) shieldAllocation = assertShieldDamageResolvable(target);
+    // Inspect the live record before any legacy validator can dereference a
+    // layer. Validators consume a detached projection; absorption uses the
+    // exact root/nested descriptors and values captured by this inspection.
+    shieldDamageSnapshot = inspectShieldLedger(target, true);
+    const validationTarget = createShieldDamageValidationSnapshot(shieldDamageSnapshot);
+    if (amount > 0) shieldAllocation = assertShieldDamageResolvable(validationTarget);
+    else validateShieldDamageProjection(validationTarget);
   }
-  if (!ignoreShield && target.shield > 0 && left > 0) {
-    const allocation = consumeShieldDamage(target, left, shieldAllocation);
+  if (!ignoreShield && shieldDamageSnapshot.aggregate > 0 && left > 0) {
+    const allocation = consumeShieldDamageFromSnapshot(shieldDamageSnapshot, shieldAllocation, left);
     blocked = allocation.blocked;
     left -= blocked;
   }
@@ -5999,6 +5998,190 @@ function expireRadiantGuardSacredOathBundleAtOwnerTurnStart(unit) {
     preservedLayers: oath ? [{ key: 'oathshield', remaining: oath.remaining }] : [],
     expiryClock: 'recipient_owner_turn_start'
   };
+}
+
+const SHIELD_DAMAGE_LAYER_PROPERTIES = Object.freeze({
+  oathshield: 'oathShieldLayer',
+  mana_shield: 'manaShieldLayer',
+  divine_barrier: 'divineBarrierLayer',
+  runic_momentum: 'runicMomentumLayer',
+  runebound_slash: 'runeboundSlashLayer',
+  runic_skill_cogrant_bundle: 'coGrantShieldBundle',
+  radiant_guard: 'radiantGuardShieldLayer',
+  sacred_oath: 'sacredOathShieldLayer',
+  radiant_guard_sacred_oath_bundle: 'radiantGuardSacredOathBundle'
+});
+const SHIELD_DAMAGE_CLEAR_ON_EMPTY = (() => {
+  const values = new EFFECTS_SET_CONSTRUCTOR();
+  effectsSetAdd(values, 'divine_barrier');
+  effectsSetAdd(values, 'runic_momentum');
+  effectsSetAdd(values, 'runebound_slash');
+  effectsSetAdd(values, 'runic_skill_cogrant_bundle');
+  effectsSetAdd(values, 'radiant_guard');
+  effectsSetAdd(values, 'sacred_oath');
+  effectsSetAdd(values, 'radiant_guard_sacred_oath_bundle');
+  return values;
+})();
+
+function shieldDamageReadCapturedValue(descriptor, field, unitId) {
+  if (!descriptor) return { present: false, value: undefined };
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Shield damage snapshot requires an own data property: ' + field);
+    error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
+    error.unitId = unitId;
+    error.field = field;
+    error.reason = 'own_accessor';
+    throw error;
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function createShieldDamageValidationSnapshot(snapshot) {
+  const source = snapshot.sourceReferences;
+  const rootDescriptors = source.rootDescriptors;
+  const validation = EFFECTS_OBJECT_CREATE(null);
+  const id = shieldDamageReadCapturedValue(rootDescriptors.id, 'id', snapshot.unitId);
+  if (id.present) validation.id = id.value;
+  const shield = shieldDamageReadCapturedValue(rootDescriptors.shield, 'shield', snapshot.unitId);
+  if (shield.present) validation.shield = shield.value;
+
+  const rootLayerProperties = [
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+    'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+    'radiantGuardSacredOathBundle'
+  ];
+  for (let index = 0; index < rootLayerProperties.length; index += 1) {
+    validation[rootLayerProperties[index]] = null;
+  }
+  for (let index = 0; index < snapshot.layers.length; index += 1) {
+    const layer = snapshot.layers[index];
+    const property = SHIELD_DAMAGE_LAYER_PROPERTIES[layer.key];
+    if (!property) continue;
+    const detachedLayer = EFFECTS_OBJECT_CREATE(null);
+    const keys = EFFECTS_REFLECT_OWN_KEYS(layer);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      if (typeof key === 'string' && key !== 'key' && key !== 'active') {
+        detachedLayer[key] = layer[key];
+      }
+    }
+    validation[property] = detachedLayer;
+  }
+
+  const reviveAmount = shieldDamageReadCapturedValue(
+    rootDescriptors.reviveShieldAmount, 'reviveShieldAmount', snapshot.unitId);
+  const reviveTurns = shieldDamageReadCapturedValue(
+    rootDescriptors.reviveShieldTurns, 'reviveShieldTurns', snapshot.unitId);
+  if (reviveAmount.present) validation.reviveShieldAmount = reviveAmount.value;
+  if (reviveTurns.present) validation.reviveShieldTurns = reviveTurns.value;
+
+  const manaTurns = shieldDamageReadCapturedValue(
+    rootDescriptors.manaShieldTurns, 'manaShieldTurns', snapshot.unitId);
+  if (manaTurns.present) validation.manaShieldTurns = manaTurns.value;
+
+  if (rootDescriptors.maxHP) {
+    const maxHP = shieldDamageReadCapturedValue(rootDescriptors.maxHP, 'maxHP', snapshot.unitId);
+    if (maxHP.present) validation.maxHP = maxHP.value;
+  }
+  return validation;
+}
+
+function defineShieldDamageSourceValue(owner, key, descriptor, expectedValue, nextValue, field, unitId) {
+  if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Shield damage commit requires an own data property: ' + field);
+    error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
+    error.unitId = unitId;
+    error.field = field;
+    error.reason = descriptor ? 'own_accessor' : 'missing_own_data';
+    throw error;
+  }
+  if (!descriptor.writable) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Shield damage commit requires a writable own data property: ' + field);
+    error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
+    error.unitId = unitId;
+    error.field = field;
+    error.reason = 'not_writable';
+    throw error;
+  }
+  if (!EFFECTS_OBJECT_IS(descriptor.value, expectedValue)) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Shield damage source changed after its own-data snapshot: ' + field);
+    error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
+    error.unitId = unitId;
+    error.field = field;
+    error.reason = 'snapshot_changed';
+    throw error;
+  }
+  EFFECTS_OBJECT_DEFINE_PROPERTY(owner, key, { ...descriptor, value: nextValue });
+}
+
+function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
+  if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount)) {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Shield consumption requires finite nonnegative damage');
+  }
+  const activeSource = allocation.activeSource;
+  let layer = null;
+  for (let index = 0; index < allocation.layers.length; index += 1) {
+    if (allocation.layers[index].key === activeSource) {
+      layer = allocation.layers[index];
+      break;
+    }
+  }
+  const remaining = activeSource === 'generic'
+    ? allocation.genericRemaining : layer?.remaining || 0;
+  const blocked = Math.min(remaining, amount);
+  if (blocked <= 0) return { blocked: 0, source: activeSource || 'none' };
+
+  const sourceReferences = snapshot.sourceReferences;
+  const rootDescriptors = sourceReferences.rootDescriptors;
+  if (activeSource && activeSource !== 'generic') {
+    if (activeSource === 'revive') {
+      defineShieldDamageSourceValue(sourceReferences.root, 'reviveShieldAmount',
+        rootDescriptors.reviveShieldAmount, layer.remaining,
+        Math.max(0, layer.remaining - blocked), 'reviveShieldAmount', snapshot.unitId);
+    } else {
+      const property = SHIELD_DAMAGE_LAYER_PROPERTIES[activeSource];
+      const layerReference = property ? sourceReferences.layerReferences[property] : null;
+      if (!layerReference || !layerReference.record || !layerReference.remainingDescriptor) {
+        const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+          'Shield damage source is missing its captured layer descriptor: ' + activeSource);
+        error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
+        error.unitId = snapshot.unitId;
+        error.field = property || activeSource;
+        error.reason = 'missing_own_data';
+        throw error;
+      }
+      const nextRemaining = Math.max(0, layer.remaining - blocked);
+      defineShieldDamageSourceValue(layerReference.record, 'remaining',
+        layerReference.remainingDescriptor, layer.remaining, nextRemaining,
+        property + '.remaining', snapshot.unitId);
+      if (nextRemaining <= SHIELD_EPSILON
+          && effectsSetHas(SHIELD_DAMAGE_CLEAR_ON_EMPTY, activeSource)) {
+        defineShieldDamageSourceValue(sourceReferences.root, property,
+          rootDescriptors[property], layerReference.record, null, property, snapshot.unitId);
+      }
+    }
+  }
+
+  defineShieldDamageSourceValue(sourceReferences.root, 'shield',
+    rootDescriptors.shield, allocation.aggregate, Math.max(0, allocation.aggregate - blocked),
+    'shield', snapshot.unitId);
+  return { blocked, source: activeSource || 'none' };
+}
+
+function validateShieldDamageProjection(unit) {
+  validateOathShieldLayerState(unit);
+  validateManaShieldLayerState(unit);
+  validateDivineBarrierLayerState(unit);
+  validateRunicMomentumLayerState(unit);
+  validateRuneboundSlashLayerState(unit);
+  validateRadiantGuardShieldLayerState(unit);
+  validateSacredOathShieldLayerState(unit);
+  validateRadiantGuardSacredOathBundleState(unit);
 }
 
 function assertShieldDamageResolvable(unit) {
