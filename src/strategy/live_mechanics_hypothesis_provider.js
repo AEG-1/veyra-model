@@ -2648,7 +2648,7 @@ const tokenTransitionHypothesisGroups = [];
     sourceCursor: eventEvidence.cursor,
     hypothesisGroups,
     unmodeledMechanics,
-    maxScenarioCount: 256
+    maxScenarioCount: 512
   });
 }
  
