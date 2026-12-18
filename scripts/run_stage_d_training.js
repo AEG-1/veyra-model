@@ -476,6 +476,12 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
 const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   ...LOCKED_SOURCE_PATHS,
   'config/engine-module-inventory.json',
+  'src/core/native_token_transition_contract.js',
+  'src/core/native_transition.js',
+  'tests/current-viewer-token-cost-evidence.cjs',
+  'tests/native-action-target-identity-contract-r817.cjs',
+  'tests/native-token-ledger-settlement-transaction-contract.cjs',
+  'tests/frostfire-state-boundary-r548.cjs',
   'data/plan07_simulator_root_seed_manifest_r557_v4.json',
   'scripts/run_stage_d_training_r557_v4.js',
   'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',

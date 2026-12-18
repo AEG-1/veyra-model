@@ -52,7 +52,13 @@ for (const file of [
   'src/strategy/strategic_value_observation.js',
   'training/wpr/policy_win_features_r557_v2.js',
   'tests/public-state-win-features-r557-v2-contract.cjs',
-  'tests/strategic-observation-source-snapshot-contract.cjs'
+  'tests/strategic-observation-source-snapshot-contract.cjs',
+  'src/core/native_token_transition_contract.js',
+  'src/core/native_transition.js',
+  'tests/current-viewer-token-cost-evidence.cjs',
+  'tests/native-action-target-identity-contract-r817.cjs',
+  'tests/native-token-ledger-settlement-transaction-contract.cjs',
+  'tests/frostfire-state-boundary-r548.cjs'
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
