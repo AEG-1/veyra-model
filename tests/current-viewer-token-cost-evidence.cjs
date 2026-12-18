@@ -17,6 +17,15 @@ const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 const CurrentViewerNativeLegalActionProvider =
   __require('src/actions/current_viewer_native_legal_action_provider.js');
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
+const { validateR509SkillCostEvidenceTranche } =
+  require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
+
+// The R509 historical row map and live descriptor-cost gate are one contract:
+// every live regression run must reconstruct the 174-row source map and retain
+// its explicit zero-qualification boundary.
+const r509TrancheReceipt = validateR509SkillCostEvidenceTranche(path.resolve(__dirname, '..'));
+assert.equal(r509TrancheReceipt.modeRowCount, 174);
+assert.equal(r509TrancheReceipt.qualificationEligibleRows, 0);
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   const descriptor = {

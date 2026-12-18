@@ -15,9 +15,17 @@ require('../training/pipeline/engine_selfplay_learning.js');
 require('../training/wpr/engine_selfplay_wpr_population.js');
 const rootSource = require('../training/pipeline/engine_simulator_root_source.js');
 const runner = require('../scripts/run_stage_d_training.js');
+const { TEST_GROUPS } = require('../scripts/test-groups.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
 const lock = runner.createTrainingRunLock(api);
+assert.ok(TEST_GROUPS['historical-data'].includes('tests/r509-token-cost-evidence-tranche-contract.cjs'),
+  'the R509 evidence contract must be registered in the historical-data group');
+const testGroupsSha256 = crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(ROOT, 'scripts/test-groups.js')))
+  .digest('hex');
+assert.equal(lock.sourceSha256['scripts/test-groups.js'], testGroupsSha256,
+  'the R557.4 training lock must bind the exact test-group registry that runs the R509 evidence contract');
 assert.equal(lock.schema, 'veyra.plan07.stage_d.training_run_lock.r557_v4.v1');
 assert.equal(lock.r557.rootGeneratorVersion, 'r557.4');
 assert.equal(lock.r557.trainingRootCount, 20);
@@ -35,6 +43,7 @@ for (const file of [
   'data/plan07_simulator_root_seed_manifest_r557_v4.json',
   'scripts/run_stage_d_training.js',
   'scripts/run_stage_d_training_r557_v4.js',
+  'scripts/test-groups.js',
   'scripts/run_stage_d_model_selection.js',
   'scripts/run_stage_d_model_selection_r557_v4.js',
   'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
