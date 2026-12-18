@@ -316,9 +316,19 @@ function noMutationResolver({ state }) {
     const cases = [
       {
         name: 'missing_own_data',
-        makeActor(state) {
+        makeActor(state, counters) {
           const actor = { ...state[0] };
           delete actor.alive;
+          const inheritedLife = Object.create(null);
+          Object.defineProperty(inheritedLife, 'alive', {
+            configurable: true,
+            enumerable: true,
+            get() {
+              counters.getterCalls += 1;
+              throw new Error('inherited alive getter must not execute');
+            }
+          });
+          Object.setPrototypeOf(actor, inheritedLife);
           return actor;
         },
         expectedReason: 'missing_own_data'
