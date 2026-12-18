@@ -8,7 +8,8 @@ const { extractLiveCombatStatObservationsResearch246 } =
 const {
   effectivePenetration,
   armorChannels,
-  deterministicDamage
+  deterministicDamage,
+  resolveCrit
 } = require('../src/core/combat_math.js');
 
 const HISTORICAL_ARMOR_FIELDS = [
