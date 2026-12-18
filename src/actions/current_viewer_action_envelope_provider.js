@@ -302,14 +302,7 @@ function createReviveOnlyActionEnvelopeProvider() {
       decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
       turnBonus: 1,
       resourceTransition: null,
-      tokenTransition: {
-        cost: canonicalCost,
-        gain: 0,
-        max: actor.tokensMax,
-        costPhase: 'before_action',
-        gainPhase: 'after_action',
-        gainOnlyIfActorAlive: true
-      },
+      tokenTransition: tokenTransition(actor, skill.name, canonicalCost),
       expiryClock: 'recipient_owner_turn',
       hpRate: 0.10,
       shieldRate: 0.10,
