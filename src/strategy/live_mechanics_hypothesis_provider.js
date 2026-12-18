@@ -1564,13 +1564,12 @@ const seenAegisLogIds = new Set();
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
   }
-  // With no speculative groups, preserve source-unmodeled event diagnostics
-  // through the decision module's own-data preflight. A second provider-side
-  // snapshot is unnecessary here and must not turn a valid baseline-only
-  // result into null merely because an optional status sidecar is unknown.
-  const materializerBaseline = hypothesisGroups.length === 0
-    ? currentRoster
-    : snapshotRosterForHypothesisMaterializer(currentRoster);
+  // The provider owns the source-sidecar sanitization boundary even when
+  // it emits no speculative groups. Preserve valid own-data sidecars, but
+  // strip inherited/accessor/Proxy sidecars before the direct materializer;
+  // otherwise a baseline-only diagnostic can throw instead of retaining its
+  // event in unmodeled coverage.
+  const materializerBaseline = snapshotRosterForHypothesisMaterializer(currentRoster);
   if (!materializerBaseline) return null;
   return decisionModule.buildLiveHypothesisSet({
     matchId,

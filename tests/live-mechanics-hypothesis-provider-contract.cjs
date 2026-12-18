@@ -1334,6 +1334,71 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
   assert.equal(incomplete.coverage.generatedScenarioCount, 1);
 }
 
+// The provider must detach baseline-only diagnostics after Taunt suppression.
+// An invalid inherited sidecar is omitted from the materialized roster while
+// the candidate event remains visible as unmodeled evidence.
+for (const inheritedTag of ['absent', 'number_positive', 'malformed_type']) {
+  const inheritedRoster = structuredClone(tauntInput.currentRoster);
+  const caster = inheritedRoster.find(unit => unit.id === 'rogue-1');
+  const ownStates = caster.sourceFieldStates;
+  const inheritedStates = Object.create({ tauntTurnsRemaining: inheritedTag });
+  for (const key of Object.keys(ownStates)) {
+    if (key === 'tauntTurnsRemaining') continue;
+    Object.defineProperty(inheritedStates, key, {
+      value: ownStates[key], enumerable: true, configurable: true, writable: true
+    });
+  }
+  caster.sourceFieldStates = inheritedStates;
+  const suppressed = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: inheritedRoster, eventEvidence: tauntEvidence
+  });
+  assert.ok(suppressed, 'an inherited sidecar must not make provider baseline materialization throw');
+  assert.equal(suppressed.coverage.hypothesisGroupCount, 0);
+  assert.equal(suppressed.coverage.generatedScenarioCount, 1);
+  assert.ok(suppressed.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(47)),
+  'the Taunt candidate must remain in unmodeled coverage: ' + inheritedTag);
+  const safeCaster = suppressed.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
+  assert.equal(Object.hasOwn(safeCaster, 'sourceFieldStates'), false,
+    'the unsafe inherited sidecar must be omitted from the detached baseline');
+}
+
+let providerInheritedGetterCalls = 0;
+{
+  const inheritedRoster = structuredClone(tauntInput.currentRoster);
+  const caster = inheritedRoster.find(unit => unit.id === 'rogue-1');
+  const ownStates = caster.sourceFieldStates;
+  const inheritedPrototype = {};
+  Object.defineProperty(inheritedPrototype, 'tauntTurnsRemaining', {
+    enumerable: true,
+    get() {
+      providerInheritedGetterCalls += 1;
+      throw new Error('inherited Taunt source-field getter must not execute');
+    }
+  });
+  const inheritedStates = Object.create(inheritedPrototype);
+  for (const key of Object.keys(ownStates)) {
+    if (key === 'tauntTurnsRemaining') continue;
+    Object.defineProperty(inheritedStates, key, {
+      value: ownStates[key], enumerable: true, configurable: true, writable: true
+    });
+  }
+  caster.sourceFieldStates = inheritedStates;
+  const suppressed = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: inheritedRoster, eventEvidence: tauntEvidence
+  });
+  assert.ok(suppressed, 'an inherited accessor sidecar must not escape the provider boundary');
+  assert.equal(suppressed.coverage.hypothesisGroupCount, 0);
+  assert.equal(suppressed.coverage.generatedScenarioCount, 1);
+  assert.ok(suppressed.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(47)));
+}
+assert.equal(providerInheritedGetterCalls, 0,
+  'provider source-field sanitization must never invoke inherited getters');
+
+
 // Null-prototype own-data sidecars are a valid representation; prototype
 // inheritance is not.
 {
