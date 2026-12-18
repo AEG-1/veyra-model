@@ -410,6 +410,8 @@ let poisonedNativeNumberIsFiniteCalls = 0;
 let poisonedNativeStringCalls = 0;
 let poisonedNativeStringTrimCalls = 0;
 let poisonedNativeRegExpTestCalls = 0;
+let poisonedNativeRegExpExecCalls = 0;
+let poisonedNativeRegExpReplaceCalls = 0;
 const poisonedNativeStringMethodCalls = Object.create(null);
 const nativeStringMethods = ['includes', 'endsWith', 'replace', 'localeCompare', 'slice', 'toLowerCase'];
 const originalNativeStringMethodDescriptors = Object.create(null);
@@ -454,6 +456,8 @@ const originalNativeGlobalNumberDescriptor = Object.getOwnPropertyDescriptor(glo
 const originalNativeGlobalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
 const originalNativeStringTrimDescriptor = Object.getOwnPropertyDescriptor(String.prototype, 'trim');
 const originalNativeRegExpTestDescriptor = Object.getOwnPropertyDescriptor(RegExp.prototype, 'test');
+const originalNativeRegExpExecDescriptor = Object.getOwnPropertyDescriptor(RegExp.prototype, 'exec');
+const originalNativeRegExpReplaceDescriptor = Object.getOwnPropertyDescriptor(RegExp.prototype, Symbol.replace);
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
   catalog: nonEmptyNativeCatalog,
   availabilityProvider() {
@@ -603,7 +607,21 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
       ...originalNativeRegExpTestDescriptor,
       value() {
         poisonedNativeRegExpTestCalls += 1;
-        throw new Error('Native post-target validation must use captured RegExp.prototype.test');
+        throw new Error('Native post-target validation must not dispatch RegExp.prototype.test');
+      }
+    });
+    Object.defineProperty(RegExp.prototype, 'exec', {
+      ...originalNativeRegExpExecDescriptor,
+      value() {
+        poisonedNativeRegExpExecCalls += 1;
+        throw new Error('Native post-target validation must not dispatch RegExp.prototype.exec');
+      }
+    });
+    Object.defineProperty(RegExp.prototype, Symbol.replace, {
+      ...originalNativeRegExpReplaceDescriptor,
+      value() {
+        poisonedNativeRegExpReplaceCalls += 1;
+        throw new Error('Native post-target validation must not dispatch RegExp.prototype[Symbol.replace]');
       }
     });
     return { complete: true, evidence: nonEmptyNativeEvidence,
@@ -652,6 +670,8 @@ try {
     Object.defineProperty(String.prototype, method, originalNativeStringMethodDescriptors[method]);
   }
   Object.defineProperty(RegExp.prototype, 'test', originalNativeRegExpTestDescriptor);
+  Object.defineProperty(RegExp.prototype, 'exec', originalNativeRegExpExecDescriptor);
+  Object.defineProperty(RegExp.prototype, Symbol.replace, originalNativeRegExpReplaceDescriptor);
   for (const method of nativeCollectionMethods) {
     Object.defineProperty(Array.prototype, method, originalNativeCollectionDescriptors[method]);
   }
@@ -695,7 +715,11 @@ for (const method of nativeStringMethods) {
     'Native post-target validation must use captured String.prototype.' + method);
 }
 assert.equal(poisonedNativeRegExpTestCalls, 0,
-  'Native post-target validation must use captured RegExp.prototype.test');
+  'Native post-target validation must avoid RegExp.prototype.test dispatch');
+assert.equal(poisonedNativeRegExpExecCalls, 0,
+  'Native post-target validation must avoid RegExp.prototype.exec dispatch inside captured matchers');
+assert.equal(poisonedNativeRegExpReplaceCalls, 0,
+  'Native post-target path normalization must not dispatch RegExp.prototype[Symbol.replace]');
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];
