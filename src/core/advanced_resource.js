@@ -815,7 +815,7 @@ function previewResourceTransition(unit, transition) {
   };
   const transitionResult = applyResourceTransition(previewUnit, safeTransition);
   const after = readAdvancedResource(previewUnit);
-  return Object.freeze({
+  return RESOURCE_TRANSITION_FREEZE({
     status: transitionResult?.status ?? 'applied',
     before: before.value,
     after: after.value,
@@ -826,9 +826,9 @@ function previewResourceTransition(unit, transition) {
     gainAllowed: typeof transitionResult?.gainAllowed === 'boolean'
       ? transitionResult.gainAllowed : null,
     requestedGain: typeof transitionResult?.requestedGain === 'number'
-      && Number.isFinite(transitionResult.requestedGain) ? transitionResult.requestedGain : null,
+      && RESOURCE_TRANSITION_NUMBER_IS_FINITE(transitionResult.requestedGain) ? transitionResult.requestedGain : null,
     appliedGain: typeof transitionResult?.appliedGain === 'number'
-      && Number.isFinite(transitionResult.appliedGain) ? transitionResult.appliedGain : null
+      && RESOURCE_TRANSITION_NUMBER_IS_FINITE(transitionResult.appliedGain) ? transitionResult.appliedGain : null
   });
 }
 

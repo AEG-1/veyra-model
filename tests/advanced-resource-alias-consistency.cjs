@@ -65,6 +65,81 @@ const {
   assert.deepEqual(fullMeter, fullMeterBefore, 'rejected preview must preserve the caller-owned actor');
 }
 
+// Preview must finish with the same module-captured intrinsics used by its
+// descriptor snapshotter. A transition Proxy can replace page-global
+// Object.freeze and Number.isFinite while the own-data operands are read;
+// the preview result must remain valid without invoking either replacement.
+{
+  const actor = { resource: 40, resourceMax: 100, alive: true };
+  const originalFreeze = Object.getOwnPropertyDescriptor(Object, 'freeze');
+  const originalIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const poisonedCalls = { freeze: 0, isFinite: 0 };
+  let poisoned = false;
+  const poisonPreviewIntrinsics = () => {
+    if (poisoned) return;
+    poisoned = true;
+    nativeDefineProperty(Object, 'freeze', {
+      ...originalFreeze,
+      value() {
+        poisonedCalls.freeze += 1;
+        throw new Error('resource preview must use captured Object.freeze');
+      }
+    });
+    nativeDefineProperty(Number, 'isFinite', {
+      ...originalIsFinite,
+      value() {
+        poisonedCalls.isFinite += 1;
+        throw new Error('resource preview must use captured Number.isFinite');
+      }
+    });
+  };
+  const transition = new Proxy({
+    gain: 25,
+    max: 100,
+    consumeAtMax: true,
+    gainOnlyIfAlive: true
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'gain') poisonPreviewIntrinsics();
+      return descriptor;
+    }
+  });
+  let preview;
+  let failure = null;
+  try {
+    preview = previewResourceTransition(actor, transition);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(Object, 'freeze', originalFreeze);
+    nativeDefineProperty(Number, 'isFinite', originalIsFinite);
+  }
+  assert.equal(poisoned, true,
+    'the transition descriptor callback must poison preview finalization intrinsics');
+  assert.equal(failure, null,
+    'the Engine preview must complete after a caller transition descriptor callback');
+  assert.deepEqual(poisonedCalls, { freeze: 0, isFinite: 0 },
+    'preview output freezing and numeric checks must use captured intrinsics');
+  assert.deepEqual(preview, {
+    status: 'applied',
+    before: 40,
+    after: 65,
+    delta: 25,
+    max: 100,
+    consumedBeforeGain: false,
+    gainAllowed: true,
+    requestedGain: 25,
+    appliedGain: 25
+  });
+  assert.equal(Object.isFrozen(preview), true,
+    'the preview result remains immutable after the caller intrinsics are restored');
+  assert.deepEqual(actor, { resource: 40, resourceMax: 100, alive: true },
+    'intrinsic hardening must preserve preview immutability for caller state');
+}
+
 const MAX_KEYS = [
   'resourceMax',
   'resource_max',
