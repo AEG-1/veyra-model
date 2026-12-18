@@ -1887,16 +1887,16 @@ for (const mutation of [
   });
   unit.bleedStacks = 1;
   unit.bleedTurns = 2;
-  let shieldDescriptorReads = 0;
+  let bleedDescriptorReads = 0;
   let injected = false;
   const proxy = new Proxy(unit, {
     getOwnPropertyDescriptor(inner, key) {
-      // The owner-start write-set snapshot reads the shield destination once
-      // and verifies it twice. The next shield descriptor belongs to the
-      // no-commit damage preflight; mutate the DoT read set from that callback.
-      if (key === 'shield') {
-        shieldDescriptorReads += 1;
-        if (shieldDescriptorReads === 4 && !injected) {
+      // Bleed is inspected once, then the read set is verified twice when it
+      // is captured and twice after the transaction snapshot. Its sixth
+      // descriptor read is the first post-damage-preflight read-set check.
+      if (key === 'bleedStacks') {
+        bleedDescriptorReads += 1;
+        if (bleedDescriptorReads === 6 && !injected) {
           injected = true;
           inner[mutation.field] = mutation.nextValue;
         }
@@ -1910,7 +1910,7 @@ for (const mutation of [
       && error.reason === 'read_set_changed_after_preflight');
   assert.equal(injected, true,
     mutation.field + ' must change during the callback-capable damage preflight');
-  assert.ok(shieldDescriptorReads >= 4);
+  assert.ok(bleedDescriptorReads >= 6);
   assert.equal(unit.hp, 1000,
     'no Frostfire, Poison, Burn or Bleed damage may commit from stale input');
   assert.equal(unit.bleedStacks, mutation.field === 'bleedStacks' ? 2 : 1,
