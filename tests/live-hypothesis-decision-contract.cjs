@@ -292,17 +292,49 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
   'a partial source sidecar is not proof that any missing Taunt field is absent');
 
-  const inheritedSidecar = structuredClone(tauntBaseline);
-  inheritedSidecar[2].sourceFieldStates = Object.assign(
-    Object.create({ tauntTurnsRemaining: 'absent' }),
+  const nullPrototypeSidecar = structuredClone(tauntBaseline);
+  nullPrototypeSidecar[2].sourceFieldStates = Object.assign(
+    Object.create(null), tauntBaseline[2].sourceFieldStates
+  );
+  const nullPrototypeSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: nullPrototypeSidecar, sourceCursor, hypothesisGroups: tauntGroups
+  });
+  assert.equal(nullPrototypeSet.coverage.generatedScenarioCount, 2,
+    'a null-prototype own-data sidecar is a supported representation');
+
+  for (const inheritedTag of ['absent', 'number_positive', 'malformed_type']) {
+    const inheritedSidecar = structuredClone(tauntBaseline);
+    inheritedSidecar[2].sourceFieldStates = Object.assign(
+      Object.create({ tauntTurnsRemaining: inheritedTag }),
+      { alive: 'boolean_true', hp: 'number_positive',
+        tauntSkipNextOwnerEnd: 'absent', tauntSource: 'absent' }
+    );
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: inheritedSidecar, sourceCursor, hypothesisGroups: tauntGroups
+    }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+    'inherited source tags cannot establish absence or hide known/malformed values: ' + inheritedTag);
+  }
+
+  let inheritedAccessorCalls = 0;
+  const inheritedAccessorSidecar = structuredClone(tauntBaseline);
+  const inheritedTagPrototype = {};
+  Object.defineProperty(inheritedTagPrototype, 'tauntTurnsRemaining', {
+    enumerable: true,
+    get() { inheritedAccessorCalls += 1; throw new Error('Inherited Taunt tag getter must not execute'); }
+  });
+  inheritedAccessorSidecar[2].sourceFieldStates = Object.assign(
+    Object.create(inheritedTagPrototype),
     { alive: 'boolean_true', hp: 'number_positive',
       tauntSkipNextOwnerEnd: 'absent', tauntSource: 'absent' }
   );
   assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     matchId: 7001, turnNo: 4, actorId: 'actor',
-    baselineState: inheritedSidecar, sourceCursor, hypothesisGroups: tauntGroups
-  }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-  'inherited sidecar tags cannot establish source absence');
+    baselineState: inheritedAccessorSidecar, sourceCursor, hypothesisGroups: tauntGroups
+  }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN');
+  assert.equal(inheritedAccessorCalls, 0,
+    'inherited accessor-backed Taunt tags must be rejected without getter execution');
 
   let accessorCalls = 0;
   const accessorSidecar = structuredClone(tauntBaseline);
@@ -324,6 +356,75 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
   'accessor-backed sidecar tags cannot establish source absence');
   assert.equal(accessorCalls, 0, 'Taunt source sidecar accessors must never execute');
+
+  // The direct materializer also uses module-captured reflection primitives
+  // when a source-owned Proxy poisons page globals during descriptor reads.
+  {
+    const poisonRoster = structuredClone(tauntBaseline ? baselineState : baselineState);
+    poisonRoster[2].alive = true;
+    poisonRoster[2].hp = 90;
+    const baseTags = {
+      alive: 'boolean_true', hp: 'number_positive',
+      tauntTurnsRemaining: 'absent',
+      tauntSkipNextOwnerEnd: 'absent',
+      tauntSource: 'absent'
+    };
+    const originalDefineProperty = Object.defineProperty;
+    const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+    const nativeReflectGetOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
+    const poisonedTargets = [
+      [Object, 'getOwnPropertyDescriptor'],
+      [Object, 'getPrototypeOf'],
+      [Array, 'isArray'],
+      [Number, 'isFinite']
+    ].map(([target, key]) => ({
+      target, key, descriptor: nativeGetOwnPropertyDescriptor(target, key)
+    }));
+    let poisonInstalled = false;
+    let poisonedCalls = 0;
+    const poison = () => {
+      poisonedCalls += 1;
+      throw new Error('direct materializer invoked a poisoned reflection intrinsic');
+    };
+    const installPoison = () => {
+      if (poisonInstalled) return;
+      poisonInstalled = true;
+      for (let index = 0; index < poisonedTargets.length; index += 1) {
+        const row = poisonedTargets[index];
+        originalDefineProperty(row.target, row.key, {
+          configurable: true, writable: true, value: poison
+        });
+      }
+    };
+    const proxyTags = new Proxy(baseTags, {
+      getPrototypeOf(target) {
+        installPoison();
+        return Object.prototype;
+      },
+      getOwnPropertyDescriptor(target, key) {
+        installPoison();
+        return nativeReflectGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    poisonRoster[2].sourceFieldStates = proxyTags;
+    let poisonedResult;
+    try {
+      poisonedResult = LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001, turnNo: 4, actorId: 'actor',
+        baselineState: poisonRoster, sourceCursor, hypothesisGroups: tauntGroups
+      });
+    } finally {
+      for (let index = 0; index < poisonedTargets.length; index += 1) {
+        const row = poisonedTargets[index];
+        originalDefineProperty(row.target, row.key, row.descriptor);
+      }
+    }
+    assert.equal(poisonInstalled, true,
+      'direct materializer must reach the source-sidecar Proxy boundary');
+    assert.equal(poisonedCalls, 0,
+      'direct materializer must use captured reflection/array/number intrinsics');
+    assert.equal(poisonedResult.coverage.generatedScenarioCount, 2);
+  }
 }
 
 // Judgment Seal patches are limited to an explicitly source-absent effects
