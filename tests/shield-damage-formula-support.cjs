@@ -366,6 +366,63 @@ async function main() {
     assert.notDeepEqual(accessorDescriptor, originalLayerDescriptor);
   }
 
+  // A descriptor trap can poison same-realm Array mutators after the live
+  // shield ledger is inspected. The public damage path must stage its writes
+  // through the module-captured own-index appender, not ambient Array#push.
+  {
+    let pushPoisonInstalled = false;
+    let poisonedPushCalls = 0;
+    const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+    const sourceLayer = new Proxy({ remaining: 20, capacity: 30, turnsRemaining: 1 }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'remaining' && !pushPoisonInstalled) {
+          pushPoisonInstalled = true;
+          Object.defineProperty(Array.prototype, 'push', {
+            configurable: true,
+            enumerable: false,
+            writable: true,
+            value() {
+              poisonedPushCalls += 1;
+              throw new Error('direct applyDamage invoked the poisoned page Array#push');
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const target = makeCombatant('apply-damage-poisoned-push', {
+      hp: 100,
+      maxHP: 100,
+      shield: 20,
+      oathShieldLayer: sourceLayer
+    });
+    let result = null;
+    let failure = null;
+    try {
+      result = api.effects.applyDamage(target, 10);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
+    }
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(Array.prototype, 'push'),
+      originalPushDescriptor,
+      'direct applyDamage restores the exact Array#push descriptor after a Proxy trap'
+    );
+    assert.equal(pushPoisonInstalled, true,
+      'the nested layer descriptor trap poisoned Array#push after module initialization');
+    assert.equal(poisonedPushCalls, 0,
+      'direct applyDamage does not dispatch through the poisoned Array#push');
+    assert.equal(failure, null,
+      'direct applyDamage completes after a nested descriptor trap poisons Array#push');
+    assert.equal(result.blocked, 10);
+    assert.equal(result.dealt, 0);
+    assert.equal(result.hpAfter, 100);
+    assert.equal(target.shield, 10);
+    assert.equal(target.oathShieldLayer.remaining, 10);
+  }
+
   // With exactly one active Oathshield source, a known damage transaction
   // consumes only that layer and reports shield-blocked vs HP-removed amounts.
   const oath = makeCombatant('oath-shield', {

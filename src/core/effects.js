@@ -6124,7 +6124,7 @@ function validateShieldDamageSourceDescriptor(descriptor, expectedValue, field, 
 function stageShieldDamageSourceWrite(writes, owner, key, descriptor,
   expectedValue, nextValue, field, unitId) {
   validateShieldDamageSourceDescriptor(descriptor, expectedValue, field, unitId);
-  writes.push({ owner, key, descriptor, nextValue });
+  effectsAppendArrayValue(writes, { owner, key, descriptor, nextValue });
 }
 
 function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
