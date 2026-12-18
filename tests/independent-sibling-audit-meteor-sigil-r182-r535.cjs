@@ -119,7 +119,7 @@ function fighter({id,side,className='Grand Mage',resource=0,attackCore=1000,atta
 }
 const transition={gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true};
 function cast({seed,resource=0,attackAtCast=1000,attackAtResolve=attackAtCast}={}){
- const owner=fighter({id:'grand-mage',side:'ally',resource,attackCore:attackAtCast,attackEquipment:attackAtCast*.2});
+ const owner=fighter({id:'grand-mage',side:'ally',resource,attackCore:attackAtCast,attackEquipment:attackAtCast*.2,petAttackContribution:0});
  const target=fighter({id:'selected-target',side:'enemy',className:'Paladin',resource:25,attackCore:100,attackEquipment:20,defenseCore:150,defenseEquipment:30});
  const result=api.engine.resolveAttack({attacker:owner,defender:target,skill:{name:SKILL},eventKey:'r535-'+seed,
   rng:new api.triggers.RandomStream(seed),resourceTransition:transition,riderOutcomes:{},procConfig:[],
