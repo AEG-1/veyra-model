@@ -612,6 +612,61 @@ for (const unsafe of [
     originalDescriptor, 'a false commit result must restore the exact original property descriptor');
 }
 
+// A caller-owned parent descriptor trap may mutate a previously validated
+// status row after the cleanse decision but before the parent-array commit.
+// The transaction must detect the changed read set and restore the exact row
+// descriptor without replacing or losing the original parent array.
+{
+  const owner = fighter({
+    id: 'cleanse-readset-owner', side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-readset-recipient', side: 'ally', className: 'Paladin'
+  });
+  const row = {
+    remainingDamage: 20,
+    turnsRemaining: 2,
+    totalDamage: 20,
+    turns: 2
+  };
+  recipient.frostfireEffects = [row];
+  const originalParent = recipient.frostfireEffects;
+  const originalRowDescriptor =
+    Object.getOwnPropertyDescriptor(row, 'remainingDamage');
+  let parentDescriptorReads = 0;
+  let lateMutationApplied = false;
+  const proxy = new Proxy(recipient, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'frostfireEffects') {
+        parentDescriptorReads += 1;
+        if (parentDescriptorReads === 2 && !lateMutationApplied) {
+          lateMutationApplied = true;
+          const descriptor = Object.getOwnPropertyDescriptor(
+            target.frostfireEffects[0], 'remainingDamage'
+          );
+          Object.defineProperty(target.frostfireEffects[0], 'remainingDamage', {
+            ...descriptor,
+            value: 0
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, proxy, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.reason === 'read_set_changed');
+  assert.equal(lateMutationApplied, true,
+    'the parent descriptor trap must mutate the row after its original snapshot');
+  assert.equal(row.remainingDamage, 20,
+    'the cleanse transaction restores the original row value after read-set failure');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'remainingDamage'),
+    originalRowDescriptor, 'the original row descriptor is restored exactly');
+  assert.strictEqual(recipient.frostfireEffects, originalParent,
+    'a failed late-mutation preflight leaves the original parent array identity intact');
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
