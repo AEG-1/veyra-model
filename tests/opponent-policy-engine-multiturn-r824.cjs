@@ -3554,6 +3554,78 @@ assert.throws(() => r389DirectPolicy.selectAction({
   ]
 }), error => error?.code === 'R389_CANDIDATE_SET_INVALID',
 'R389 must reject candidate handles that do not bind to the exact ordered candidate set');
+// Descriptor option Proxies can poison intrinsics before the descriptor
+// factory finishes ID validation and computes its stable identity digest.
+// Exercise the exact regex/hash path: captured RegExp.exec and JSON.stringify
+// must remain in force even when the caller trap mutates their prototypes.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const targets = [
+    [RegExp.prototype, 'exec'],
+    [JSON, 'stringify']
+  ];
+  const originalDescriptors = targets.map(([target, key]) =>
+    nativeGetOwnPropertyDescriptor(target, key)
+  );
+  const poisonedCalls = { regexpExec: 0, jsonStringify: 0 };
+  let poisoned = false;
+  const replacements = [
+    function poisonedExec() {
+      poisonedCalls.regexpExec += 1;
+      return null;
+    },
+    function poisonedJsonStringify() {
+      poisonedCalls.jsonStringify += 1;
+      return '{}';
+    }
+  ];
+  const options = new Proxy({ id: 'r389-options-proxy-integrity' }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'id' && !poisoned) {
+        poisoned = true;
+        for (let index = 0; index < targets.length; index += 1) {
+          const original = originalDescriptors[index];
+          nativeDefineProperty(targets[index][0], targets[index][1], {
+            value: replacements[index],
+            enumerable: original.enumerable,
+            configurable: original.configurable,
+            writable: original.writable
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  let descriptor;
+  let failure = null;
+  try {
+    descriptor = R389UltimatePolicy.createR389FullMeterUltimateDischargePolicyDescriptor(options);
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < targets.length; index += 1) {
+      nativeDefineProperty(targets[index][0], targets[index][1], originalDescriptors[index]);
+    }
+  }
+  assert.equal(poisoned, true,
+    'the descriptor own-data trap must poison regex and JSON builtins before ID/hash validation');
+  assert.equal(failure, null,
+    'descriptor validation and identity hashing must survive options Proxy intrinsic poisoning');
+  assert.equal(descriptor?.id, 'r389-options-proxy-integrity');
+  assert.match(descriptor?.configSha256 || '', /^[a-f0-9]{64}$/);
+  assert.deepEqual(poisonedCalls, { regexpExec: 0, jsonStringify: 0 },
+    'the ID validator and config digest must use their captured implementations');
+  for (let index = 0; index < targets.length; index += 1) {
+    assert.deepEqual(
+      nativeGetOwnPropertyDescriptor(targets[index][0], targets[index][1]),
+      originalDescriptors[index],
+      'the exact descriptor-factory intrinsic must be restored: ' + targets[index][1]
+    );
+  }
+}
+
 assert.equal(r389UltimatePolicy.describe().worldProbabilitiesAssigned, false);
 assert.equal(r389UltimatePolicy.describe().liveActionAuthority, false);
 let r389CapturedRuns = [];
