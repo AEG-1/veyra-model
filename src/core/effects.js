@@ -3561,6 +3561,11 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   const events = [];
   if (!unit.alive) return events;
   const poisonStatus = inspectPoisonStatus(unit);
+  // Capture all three target-owned DoT clocks before the first owner-start
+  // effect mutates HP, shields, counters or the phase marker. In particular,
+  // a malformed Burn tuple must not be discovered after Poison/Frostfire has
+  // already applied damage.
+  const burnStatus = inspectBurnStatus(unit);
   // Capture the paired Bleed clock/stacks before any owner-start effect runs.
   // The immutable values, not later Proxy [[Get]] results, decide whether and
   // how much Bleed damage resolves in this phase.
@@ -3569,6 +3574,21 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   // preflighted before the first owner-start mutation. A malformed Frostfire
   // row must not leave the phase marked as consumed.
   inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
+
+  // applyDamage() rejects shield ledgers with multiple positive sources whose
+  // absorption order is not established. Discover that failure before
+  // Frostfire, Poison, Burn or Bleed can partially consume this owner-start
+  // phase. The amount checks mirror the three subsequent tick calculations.
+  const poisonTickAmount = poisonStatus.hasTurnCounter && poisonStatus.turns > 0
+    ? jsRound(unit.maxHP * 0.01) : 0;
+  const burnTickAmount = burnStatus.turns > 0
+    ? jsRound(unit.maxHP * 0.01) : 0;
+  const bleedTickAmount = bleedStatus.stacks > 0 && bleedStatus.turns > 0
+    ? jsRound(unit.maxHP * 0.01 * bleedStatus.stacks) : 0;
+  if (poisonTickAmount > 0 || burnTickAmount > 0 || bleedTickAmount > 0) {
+    assertShieldDamageResolvable(unit);
+  }
+
   events.push(...tickFrostfireWhenDue(unit));
   unit.dotOwnerStartTicksApplied = true;
   // Captured target-owned DOT order: Frostfire → Poison → Burn → Bleed.
@@ -3576,29 +3596,38 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   // tickBlackSkyRainWhenDue(owner, combatants), not on this target's turn.
   if (unit.alive && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     // R338: damage resolves at owner-start; duration is consumed at owner-end.
-    events.push(applyDamage(unit, jsRound(unit.maxHP * 0.01), { source: 'poison', tag: 'poison_tick' }));
+    events.push(applyDamage(unit, poisonTickAmount, { source: 'poison', tag: 'poison_tick' }));
   }
   // Captured turn groups place Burn after Poison and before Bleed when they
   // overlap. The outgoing-damage penalty has its own state clock: a final
   // tick carries it through the upcoming action unless a captured cleanse has
   // already cleared burnDamagePenaltyActive. The native lifecycle sets the
   // one-action latch only after confirming the actor survives all owner-start DOT.
-  if (unit.alive && unit.burnTurns > 0) {
-    events.push(tickBurnWhenDue(unit, { outgoingPenaltyForAction: burnOutgoingPenaltyForAction }));
+  if (unit.alive && burnStatus.turns > 0) {
+    events.push(tickBurnWhenDue(unit, {
+      outgoingPenaltyForAction: burnOutgoingPenaltyForAction,
+      statusSnapshot: burnStatus
+    }));
   }
   if (unit.alive && bleedStatus.stacks > 0 && bleedStatus.turns > 0) {
     // R338: retain the captured stacks/duration through the recipient's action.
-    events.push(applyDamage(unit, jsRound(unit.maxHP * 0.01 * bleedStatus.stacks), { source: 'bleed', tag: 'bleed_tick' }));
+    events.push(applyDamage(unit, bleedTickAmount, { source: 'bleed', tag: 'bleed_tick' }));
   }
   return events;
 }
-function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
-  if (!unit.alive || unit.burnTurns <= 0) return null;
-  const turnsRemainingAtTick = unit.burnTurns;
+function tickBurnWhenDue(unit, {
+  outgoingPenaltyForAction = false,
+  statusSnapshot = null
+} = {}) {
+  const burnStatus = statusSnapshot || inspectBurnStatus(unit);
+  if (!unit.alive || burnStatus.turns <= 0) return null;
+  const turnsRemainingAtTick = burnStatus.turns;
   const e = applyDamage(unit, jsRound(unit.maxHP * 0.01), { source: 'burn', tag: 'burn_tick' });
   // R338: this duration remains active through the upcoming action.
-  const outgoingPenaltyActive = unit.burnDamagePenaltyActive !== false;
-  if (outgoingPenaltyForAction === true && turnsRemainingAtTick === 1 && outgoingPenaltyActive) unit.burnActionPending = true;
+  const outgoingPenaltyActive = burnStatus.outgoingDamagePenaltyActive;
+  if (outgoingPenaltyForAction === true && turnsRemainingAtTick === 1 && outgoingPenaltyActive) {
+    writeBurnStatusFields(unit, { burnActionPending: true }, burnStatus);
+  }
   return { ...e, turnsRemaining: turnsRemainingAtTick,
     turnsRemainingClock: 'recipient_owner_turn_end',
     outgoingDamageReduction: outgoingPenaltyActive ? 0.1 : 0,
