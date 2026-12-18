@@ -394,7 +394,9 @@ const nonEmptyNativeCatalog = structuredClone(SkillRules.skillBook());
 nonEmptyNativeCatalog.kits.Paladin = [rootSkill];
 const nonEmptyNativeEvidence = 'synthetic Native immutable-candidate fixture only';
 let poisonedNativeObjectFreezeCalls = 0;
+let poisonedNativeArraySliceCalls = 0;
 const originalNativeObjectFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
+const originalNativeArraySliceDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'slice');
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
   catalog: nonEmptyNativeCatalog,
   availabilityProvider() {
@@ -404,6 +406,13 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
       value() {
         poisonedNativeObjectFreezeCalls += 1;
         throw new Error('Native issuance must use the captured Object.freeze intrinsic');
+      }
+    });
+    Object.defineProperty(Array.prototype, 'slice', {
+      ...originalNativeArraySliceDescriptor,
+      value() {
+        poisonedNativeArraySliceCalls += 1;
+        throw new Error('Native issuance must use the captured Array.prototype.slice intrinsic');
       }
     });
     return {
@@ -464,9 +473,12 @@ try {
   nonEmptyNativeIssued = nonEmptyNativeProvider(baseScenario.initialState, actorId);
 } finally {
   Object.defineProperty(Object, 'freeze', originalNativeObjectFreezeDescriptor);
+  Object.defineProperty(Array.prototype, 'slice', originalNativeArraySliceDescriptor);
 }
 assert.equal(poisonedNativeObjectFreezeCalls, 0,
   'Native metadata and issued action freezing must not dispatch through mutable Object.freeze');
+assert.equal(poisonedNativeArraySliceCalls, 0,
+  'Native post-callback array copies must use the module-captured Array.prototype.slice');
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];
