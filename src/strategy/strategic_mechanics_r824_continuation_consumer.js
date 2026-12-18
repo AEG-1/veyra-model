@@ -8,6 +8,7 @@
 const LiveHypothesis = __require('src/strategy/live_hypothesis_decision.js');
 const Ensemble = __require('src/strategy/opponent_policy_ensemble.js');
 const Runner = __require('src/strategy/strategic_counterfactual_runner.js');
+const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 
 // The R824 consumer crosses caller-owned Proxy descriptor traps while
 // detaching world/context data. A same-realm caller can mutate built-in
@@ -634,6 +635,25 @@ function normalizeContext(value, label) {
   const suppliedLegalActionsProvider = context.legalActionsProvider;
   const guardedLegalActionsProvider = function (...args) {
     const result = invokeR824CallerCallback(suppliedLegalActionsProvider, undefined, args);
+    // Capture exact source-array identity before detaching. A copied
+    // non-enumerable metadata property is not issuer proof: NativeActionCatalog
+    // keeps a private WeakMap brand for each exact issued action array.
+    let issuedNativeDecisionMetadata = null;
+    if (result !== null && typeof result === 'object'
+        && !R824_CAPTURED_ARRAY_IS_ARRAY(result)) {
+      const sourceActionsDescriptor = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        result, 'actions'
+      );
+      assertR824CallerIntrinsicsIntact();
+      if (sourceActionsDescriptor
+          && R824_CAPTURED_REFLECT_APPLY(
+            R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, sourceActionsDescriptor, ['value']
+          )
+          && R824_CAPTURED_ARRAY_IS_ARRAY(sourceActionsDescriptor.value)) {
+        issuedNativeDecisionMetadata =
+          NativeActionCatalog.readNativeDecisionMetadataForIssuedActionSet(sourceActionsDescriptor.value);
+      }
+    }
     // Detach provider output before R173 performs any reads or validation.
     // A lazy Proxy may defer its ownKeys/descriptor traps until downstream;
     // materializing here ensures those traps run inside this guarded boundary.
@@ -660,6 +680,12 @@ function normalizeContext(value, label) {
           throw new R824_CAPTURED_TYPE_ERROR(
             label + '.actions._nativeDecisionMetadata must be an own non-enumerable NativeActionCatalog data sidecar'
           );
+        }
+        if (!issuedNativeDecisionMetadata
+            || Runner.hashJson(actionsMetadataDescriptor.value)
+              !== Runner.hashJson(issuedNativeDecisionMetadata)) {
+          fail('STRATEGIC_R824_NATIVE_EMPTY_SET_ISSUER_INVALID',
+            label + '.actions carried a lookalike Native sidecar that was not issued for this exact action array');
         }
         R824_CAPTURED_OBJECT_DEFINE_PROPERTY(coverage, 'nativeDecisionMetadata', {
           value: actionsMetadataDescriptor.value,
