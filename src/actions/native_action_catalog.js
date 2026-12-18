@@ -13,11 +13,9 @@ const TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const TOKEN_BOUNDARY_NUMBER_IS_INTEGER = Number.isInteger;
 const TOKEN_BOUNDARY_NUMBER_IS_FINITE = Number.isFinite;
 const TOKEN_BOUNDARY_STRING = String;
-const TOKEN_BOUNDARY_REGEXP_TEST = RegExp.prototype.test;
 const TOKEN_BOUNDARY_STRING_TRIM = String.prototype.trim;
 const TOKEN_BOUNDARY_STRING_INCLUDES = String.prototype.includes;
 const TOKEN_BOUNDARY_STRING_ENDS_WITH = String.prototype.endsWith;
-const TOKEN_BOUNDARY_STRING_REPLACE = String.prototype.replace;
 const TOKEN_BOUNDARY_STRING_LOCALE_COMPARE = String.prototype.localeCompare;
 const TOKEN_BOUNDARY_STRING_SLICE = String.prototype.slice;
 const TOKEN_BOUNDARY_STRING_TO_LOWER_CASE = String.prototype.toLowerCase;
@@ -156,20 +154,12 @@ function tokenBoundaryStringTrim(value) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TRIM, value, []);
 }
 
-function tokenBoundaryRegExpTest(regex, value) {
-  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_REGEXP_TEST, regex, [value]);
-}
-
 function tokenBoundaryStringIncludes(value, search) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_INCLUDES, value, [search]);
 }
 
 function tokenBoundaryStringEndsWith(value, search) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_ENDS_WITH, value, [search]);
-}
-
-function tokenBoundaryStringReplace(value, search, replacement) {
-  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_REPLACE, value, [search, replacement]);
 }
 
 function tokenBoundaryStringLocaleCompare(value, other) {
@@ -183,6 +173,40 @@ function tokenBoundaryStringSlice(value, start, end) {
 
 function tokenBoundaryStringToLowerCase(value) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TO_LOWER_CASE, value, []);
+}
+
+function tokenBoundaryArrayIndexFromKey(key, length) {
+  if (typeof key !== 'string' || key.length === 0) return -1;
+  if (key === '0') return length > 0 ? 0 : -1;
+  if (key[0] < '1' || key[0] > '9') return -1;
+  for (let index = 1; index < key.length; index += 1) {
+    if (key[index] < '0' || key[index] > '9') return -1;
+  }
+  const numericIndex = TOKEN_BOUNDARY_NUMBER(key);
+  if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(numericIndex)
+      || numericIndex >= length || TOKEN_BOUNDARY_STRING(numericIndex) !== key) return -1;
+  return numericIndex;
+}
+
+function tokenBoundaryIsSha256Hex(value, allowUpperCase = false) {
+  if (typeof value !== 'string' || value.length !== 64) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    const decimal = character >= '0' && character <= '9';
+    const lowerHex = character >= 'a' && character <= 'f';
+    const upperHex = allowUpperCase && character >= 'A' && character <= 'F';
+    if (!decimal && !lowerHex && !upperHex) return false;
+  }
+  return true;
+}
+
+function tokenBoundaryStripTrailingArrayIndex(value) {
+  if (typeof value !== 'string' || value.length < 3
+      || value[value.length - 1] !== ']') return value;
+  let index = value.length - 2;
+  while (index >= 0 && value[index] >= '0' && value[index] <= '9') index -= 1;
+  if (index === value.length - 2 || value[index] !== '[') return value;
+  return tokenBoundaryStringSlice(value, 0, index);
 }
 
 function tokenBoundarySetFromArray(values) {
@@ -1516,10 +1540,8 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
     const key = keys[keyIndex];
     if (key === 'length') continue;
-    if (typeof key !== 'string' || !tokenBoundaryRegExpTest(/^(0|[1-9][0-9]*)$/, key)) {
-      fail(code, label + ' must not contain non-index array properties');
-    }
-    const index = TOKEN_BOUNDARY_NUMBER(key);
+    const index = tokenBoundaryArrayIndexFromKey(key, length);
+    if (index < 0) fail(code, label + ' must not contain non-index array properties');
     if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(index) || index >= length) {
       fail(code, label + ' must contain only in-range array indexes');
     }
@@ -1627,7 +1649,7 @@ function snapshotTargetProviderResult(value, skillName) {
   function identityArrayErrorCode(path) {
     // Element-descriptor failures are reported at parent[index]; normalize
     // that suffix back to the semantic identity-array field.
-    const arrayPath = tokenBoundaryStringReplace(path,/\[\d+\]$/, '');
+    const arrayPath = tokenBoundaryStripTrailingArrayIndex(path);
     if (tokenBoundaryStringEndsWith(arrayPath,'.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
     if (tokenBoundaryStringEndsWith(arrayPath,'.coverage.evaluatedUnitIds')
         || tokenBoundaryStringEndsWith(arrayPath,'.coverage.eligibleUnitIds')
@@ -1740,8 +1762,7 @@ function snapshotTargetProviderResult(value, skillName) {
       for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
     const key = keys[keyIndex];
         if (key === 'length') continue;
-        if (typeof key !== 'string' || !tokenBoundaryRegExpTest(/^(0|[1-9][0-9]*)$/, key)
-            || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(TOKEN_BOUNDARY_NUMBER(key)) || TOKEN_BOUNDARY_NUMBER(key) >= length) {
+        if (tokenBoundaryArrayIndexFromKey(key, length) < 0) {
           failArray(path, 'must contain only in-range numeric indexes');
         }
       }
@@ -3001,7 +3022,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
     'turnIdentitySha256', 'actorIdentitySha256', 'actorSide', 'actorSideSourcePath',
     'targetSide', 'targetSideSourcePath', 'targetCount', 'unresolvedFields', 'recipients', 'evidence'
   ]);
-  const isDigest = value => typeof value === 'string' && tokenBoundaryRegExpTest(/^[a-f0-9]{64}$/, value);
+  const isDigest = value => tokenBoundaryIsSha256Hex(value);
   if (!projection || typeof projection !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(projection)
       || tokenBoundaryArrayJoin(tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(projection)), '|')
         !== tokenBoundaryArrayJoin(projectionFields, '|')
@@ -3215,7 +3236,7 @@ function createNativeLegalActionProvider({
       throw new TypeError('runtimeSkillInventoryProviderId is required when runtimeSkillInventoryProvider is configured');
     }
     if (typeof runtimeSkillInventoryProviderConfigHash !== 'string'
-        || !tokenBoundaryRegExpTest(/^[0-9a-f]{64}$/i, runtimeSkillInventoryProviderConfigHash)) {
+        || !tokenBoundaryIsSha256Hex(runtimeSkillInventoryProviderConfigHash, true)) {
       throw new TypeError('runtimeSkillInventoryProviderConfigHash must be a 64-character SHA-256 digest');
     }
   } else if (runtimeSkillInventoryProviderId != null || runtimeSkillInventoryProviderConfigHash != null) {
