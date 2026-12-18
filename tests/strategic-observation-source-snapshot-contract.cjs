@@ -150,6 +150,103 @@ function projectedOpponent(input) {
     'an action event retains its skill label in public history');
   assert.equal(serialized.includes('PubliclyAttributed Taunt'), true,
     'an already-public source-backed skillName remains available');
+
+  // Unclassified event rows do not establish that a nested skill label is
+  // public. Missing, unknown and accessor-backed kinds all fail closed.
+  const unclassifiedEvents = [
+    {
+      actorId: 'enemy-1', targetId: 'ally-1',
+      skill: { name: 'PRIVATE_MISSING_KIND' }, effect: 'Taunt'
+    },
+    {
+      kind: 'future_unknown_kind',
+      actorId: 'enemy-1', targetId: 'ally-1',
+      skill: { name: 'PRIVATE_UNKNOWN_KIND' }, effect: 'Poison'
+    }
+  ];
+  let kindGetterCalls = 0;
+  let skillNameGetterCalls = 0;
+  let skillGetterCalls = 0;
+  let nestedNameGetterCalls = 0;
+  const accessorKindEvent = {
+    actorId: 'enemy-1', targetId: 'ally-1',
+    skill: { name: 'PRIVATE_ACCESSOR_KIND' }, effect: 'Taunt'
+  };
+  Object.defineProperty(accessorKindEvent, 'kind', {
+    enumerable: true,
+    get() {
+      kindGetterCalls += 1;
+      return 'attack';
+    }
+  });
+  const accessorSkillNameEvent = {
+    kind: 'status', actorId: 'enemy-1', targetId: 'ally-1',
+    effect: 'Taunt'
+  };
+  Object.defineProperty(accessorSkillNameEvent, 'skillName', {
+    enumerable: true,
+    get() {
+      skillNameGetterCalls += 1;
+      return 'PRIVATE_ACCESSOR_SKILLNAME';
+    }
+  });
+  const accessorSkillEvent = {
+    kind: 'attack',
+    actorId: 'ally-1', targetId: 'enemy-1',
+    effect: 'Damage'
+  };
+  Object.defineProperty(accessorSkillEvent, 'skill', {
+    enumerable: true,
+    get() {
+      skillGetterCalls += 1;
+      return { name: 'PRIVATE_ACCESSOR_SKILL' };
+    }
+  });
+  const accessorNestedName = {};
+  Object.defineProperty(accessorNestedName, 'name', {
+    enumerable: true,
+    get() {
+      nestedNameGetterCalls += 1;
+      return 'PRIVATE_ACCESSOR_NESTED_NAME';
+    }
+  });
+  const accessorNestedSkillEvent = {
+    kind: 'attack',
+    actorId: 'ally-1', targetId: 'enemy-1',
+    skill: accessorNestedName,
+    effect: 'Damage'
+  };
+  const unclassifiedProjection = projectVeyraDecisionObservation({
+    roster: makeRoster(),
+    actorId: 'ally-1',
+    legalActions: [],
+    publicHistory: [
+      ...unclassifiedEvents,
+      accessorKindEvent,
+      accessorSkillNameEvent,
+      accessorSkillEvent,
+      accessorNestedSkillEvent
+    ]
+  });
+  assert.deepEqual(unclassifiedProjection.publicHistory, [
+    { effectName: 'Taunt', actorRef: 'enemy:1', targetRef: 'ally:1' },
+    { effectName: 'Poison', actorRef: 'enemy:1', targetRef: 'ally:1' },
+    { effectName: 'Taunt', actorRef: 'enemy:1', targetRef: 'ally:1' },
+    { effectName: 'Taunt', actorRef: 'enemy:1', targetRef: 'ally:1' },
+    { effectName: 'Damage', actorRef: 'ally:1', targetRef: 'enemy:1' },
+    { effectName: 'Damage', actorRef: 'ally:1', targetRef: 'enemy:1' }
+  ], 'only an explicitly allowlisted action kind may derive a public label from nested skill.name');
+  assert.deepEqual({
+    kindGetterCalls,
+    skillNameGetterCalls,
+    skillGetterCalls,
+    nestedNameGetterCalls
+  }, {
+    kindGetterCalls: 0,
+    skillNameGetterCalls: 0,
+    skillGetterCalls: 0,
+    nestedNameGetterCalls: 0
+  }, 'public event projection must inspect kind and every skill label through own data descriptors');
 }
 
 // Party AP is a runtime aggregate used by the Engine's attack formula.
