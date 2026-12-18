@@ -1741,6 +1741,26 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 
   {
+    const opaquePrototypeRoster = structuredClone(frostfireBaseline);
+    const recipientIndex = opaquePrototypeRoster.findIndex(unit => unit.id === 'recipient');
+    const recipient = opaquePrototypeRoster[recipientIndex];
+    let prototypeTrapCalls = 0;
+    opaquePrototypeRoster[recipientIndex] = new Proxy(recipient, {
+      getPrototypeOf() {
+        prototypeTrapCalls += 1;
+        throw new Error('Frostfire row prototype is not inspectable');
+      }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: opaquePrototypeRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an uninspectable Frostfire row prototype must not authorize an own absent marker');
+    assert.equal(prototypeTrapCalls, 1,
+      'Frostfire prototype inspection must fail closed without repeating the caller trap');
+  }
+
+  {
     const inheritedLedgerRoster = structuredClone(frostfireBaseline);
     const recipient = inheritedLedgerRoster.find(unit => unit.id === 'recipient');
     Object.setPrototypeOf(recipient, {
