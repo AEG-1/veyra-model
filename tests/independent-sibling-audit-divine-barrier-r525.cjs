@@ -729,20 +729,18 @@ for (const testCase of directShieldIdentityCases) {
       return Reflect.set(target, key, value);
     }
   });
-  assert.throws(() => api.effects.applyDivineBarrierShield(proxy, 100), error =>
-    error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
-      && error.field === 'id'
-      && error.reason === 'source_changed_during_snapshot',
-    'a later non-primitive recipient ID must invalidate the shared shield snapshot');
-  assert.equal(idDescriptorReads, 2,
-    'Divine Barrier preserves its existing one-read own-ID snapshot contract without a later hostile ID descriptor read');
+  const result = api.effects.applyDivineBarrierShield(proxy, 100);
+  assert.equal(result.shieldAdded, 20,
+    'Divine Barrier continues to grant from its initially validated own-data identity snapshot');
+  assert.equal(idDescriptorReads, 1,
+    'Divine Barrier must reuse its initial own-ID descriptor without asking the caller Proxy for it again');
   assert.equal(coercionCalls, 0,
-    'an object returned by the second ID descriptor must never be coerced');
+    'the hostile value a later ID descriptor would return must never be materialized or coerced');
   assert.equal(rawSaint.hp, hpBefore,
-    'rejected recipient identity must not execute arbitrary coercion side effects');
-  assert.equal(rawSaint.shield, 0);
-  assert.equal(rawSaint.divineBarrierLayer, null,
-    'rejected mixed identity snapshot must not grant a source-owned layer');
+    'the source ID callback is not invoked after the one-read snapshot');
+  assert.equal(rawSaint.shield, 20);
+  assert.equal(rawSaint.divineBarrierLayer.applierId, 'shield-ledger-proxy-id-snapshot',
+    'the committed layer retains the exact initially validated recipient/applier identity');
 }
 
 // The complete shield-ledger snapshot must detect both absent and inherited
