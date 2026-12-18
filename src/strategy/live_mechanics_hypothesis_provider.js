@@ -146,15 +146,6 @@ function inspectProjectedOwnField(unit, field) {
 
 function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
   try {
-    const relevantSourceFields = [
-      'frostfireEffects', 'frostfireEffectsFieldState', 'sourceFieldStates'
-    ];
-    if (hasInheritedFrostfireMaterializerField(
-      LIVE_MECHANICS_GET_PROTOTYPE_OF(unit), relevantSourceFields
-    )) {
-      return { valid: false, present: false, value: undefined };
-    }
-
     const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
     if (valueDescriptor
         && (!LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
@@ -169,46 +160,6 @@ function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
         || !isProjectedFrostfireSourceFieldState(stateDescriptor.value)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
-
-    // The older sourceFieldStates map is a separate, optional representation.
-    // If supplied, it must not conceal a Frostfire ledger/state on its own or
-    // through its prototype. A conflicting legacy tag makes the current
-    // Frostfire state unknown even when the dedicated sidecar says "absent".
-    const sourceStatesDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
-      unit, 'sourceFieldStates'
-    );
-    if (sourceStatesDescriptor) {
-      if (!LIVE_MECHANICS_REFLECT_APPLY(
-        LIVE_MECHANICS_HAS_OWN_PROPERTY, sourceStatesDescriptor, ['value'])
-          || sourceStatesDescriptor.enumerable !== true
-          || !sourceStatesDescriptor.value
-          || typeof sourceStatesDescriptor.value !== 'object'
-          || LIVE_MECHANICS_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
-        return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
-      }
-      const sourceStates = sourceStatesDescriptor.value;
-      if (hasInheritedFrostfireMaterializerField(
-        LIVE_MECHANICS_GET_PROTOTYPE_OF(sourceStates), relevantSourceFields
-      )) {
-        return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
-      }
-      const legacyFrostfireDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
-        sourceStates, 'frostfireEffects'
-      );
-      if (legacyFrostfireDescriptor
-          && (!LIVE_MECHANICS_REFLECT_APPLY(
-            LIVE_MECHANICS_HAS_OWN_PROPERTY, legacyFrostfireDescriptor, ['value'])
-            || legacyFrostfireDescriptor.enumerable !== true
-            || legacyFrostfireDescriptor.value !== 'absent')) {
-        return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
-      }
-      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
-        sourceStates, 'frostfireEffectsFieldState'
-      )) {
-        return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
-      }
-    }
-
     const sourceState = stateDescriptor.value;
     if (sourceState === 'accessor' || sourceState === 'inherited'
         || sourceState === 'uninspectable') {
