@@ -78,7 +78,7 @@ function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for thi
   };
 }
 
-function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined, envelopeTransform = null, callbackCounts = null }) {
+function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined, envelopeTransform = null, callbackCounts = null, runtimeInventoryCallbackCounts = null }) {
   const catalog = structuredClone(skillBook());
   assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
   catalog.kits.IdentityFixture = [skillName];
@@ -89,7 +89,7 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
     targets: [targetSpec],
     coverage
   };
-  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+  const providerOptions = {
     catalog,
     availabilityProvider() {
       if (callbackCounts) callbackCounts.availability += 1;
@@ -132,7 +132,21 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
         ? envelopeTransform(envelope, { actor, skill })
         : envelope;
     }
-  });
+  };
+  if (runtimeInventoryCallbackCounts) {
+    providerOptions.requireRuntimeSkillInventory = true;
+    providerOptions.runtimeSkillInventoryProviderId = 'test-r817-actor-token-ledger-inventory';
+    providerOptions.runtimeSkillInventoryProviderConfigHash = 'a'.repeat(64);
+    providerOptions.runtimeSkillInventoryProvider = () => {
+      runtimeInventoryCallbackCounts.inventory += 1;
+      return {
+        complete: true,
+        evidence: 'synthetic decision-bound inventory fixture only',
+        skillNames: [skillName]
+      };
+    };
+  }
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(providerOptions);
   return provider(roster, actorId, decisionContext);
 }
 
@@ -2810,18 +2824,19 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     configurable: true
   });
   const before = structuredClone(fixture.roster);
-  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const callbackCounts = { inventory: 0, availability: 0, target: 0, envelope: 0 };
   const actions = makeProvider({
     ...fixture,
     skillName: 'Power Slash',
     targetSpec: { targetId: fixture.enemyId },
     coverage: coverageFor(fixture.roster, [fixture.enemyId]),
-    callbackCounts
+    callbackCounts,
+    runtimeInventoryCallbackCounts: callbackCounts
   });
   assert.equal(actions.length, 1,
     'an unused opponent maximum must not block the controlled actor candidate');
-  assert.deepEqual(callbackCounts, { availability: 1, target: 1, envelope: 1 },
-    'valid controlled-actor state still follows the normal candidate provider path');
+  assert.deepEqual(callbackCounts, { inventory: 1, availability: 1, target: 1, envelope: 1 },
+    'valid controlled-actor state still reaches runtime inventory and all candidate providers');
   assert.deepEqual(fixture.roster, before,
     'ignoring an unused non-actor value must not mutate the source roster');
 }
@@ -2857,14 +2872,15 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       });
     }
     const before = structuredClone(fixture.roster);
-    const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+    const callbackCounts = { inventory: 0, availability: 0, target: 0, envelope: 0 };
     let failure;
     try {
       makeProvider({
         ...fixture,
         targetSpec: { targetId: fixture.enemyId },
         coverage: coverageFor(fixture.roster, [fixture.enemyId]),
-        callbackCounts
+        callbackCounts,
+        runtimeInventoryCallbackCounts: callbackCounts
       });
     } catch (error) {
       failure = error;
@@ -2873,8 +2889,8 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
       item.field + '=' + String(item.value) + ' must fail at actor token preflight');
     assert.equal(failure?.field, item.field);
     assert.equal(failure?.reason, item.reason);
-    assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
-      item.field + '=' + String(item.value) + ' must fail before every candidate provider');
+    assert.deepEqual(callbackCounts, { inventory: 0, availability: 0, target: 0, envelope: 0 },
+      item.field + '=' + String(item.value) + ' must fail before runtime inventory and every candidate provider');
     assert.deepEqual(fixture.roster, before,
       'actor token-ledger preflight must not mutate the caller roster');
   }
@@ -2887,12 +2903,13 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     else fixture.roster[0].tokensMax = null;
     const skillName = 'Power Slash';
     const canonicalCost = skillBook().skills[skillName].cost;
-    const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+    const callbackCounts = { inventory: 0, availability: 0, target: 0, envelope: 0 };
     const actions = makeProvider({
       ...fixture,
       skillName,
       targetSpec: { targetId: fixture.enemyId },
       coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+      runtimeInventoryCallbackCounts: callbackCounts,
       envelopeOverrides: {
         tokenTransition: {
           cost: canonicalCost, gain: 0, max: 100,
@@ -2904,9 +2921,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     });
     assert.equal(actions.length, 1,
       maxState + ' optional maximum must be completed by the explicit validated transition cap');
-    assert.equal(callbackCounts.availability, 1);
-    assert.equal(callbackCounts.target, 1);
-    assert.equal(callbackCounts.envelope, 1);
+    assert.deepEqual(callbackCounts, { inventory: 1, availability: 1, target: 1, envelope: 1 });
   }
 }
 
