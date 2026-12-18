@@ -1081,7 +1081,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       }
 
       recordUnmodeledMechanic('Frostfire', recipientId, row.logId,
-        'A same-response Frostfire application/refresh binds the source actor, recipient, match and log cursor. The historical corpus contributes unweighted 6%–15% per-unit rate sensitivities over the captured damage denominator only for non-Aegis rows; any Aegis redirect remains unmodeled because the source contract does not establish the target/protector formula-stage relationship. This still does not establish this actor's current loadout, exact rate, or remaining owner-turn clock.',
+        'A same-response Frostfire application/refresh binds the source actor, recipient, match and log cursor. The historical corpus contributes unweighted 6%–15% per-unit rate sensitivities over the captured damage denominator only for non-Aegis rows; any Aegis redirect remains unmodeled because the source contract does not establish the target/protector formula-stage relationship. This still does not establish the current actor loadout, exact rate, or remaining owner-turn clock.',
         sourceActorId, 'application_total_damage_and_current_loadout_unresolved');
       continue;
     }
