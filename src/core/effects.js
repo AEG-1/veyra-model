@@ -4837,7 +4837,8 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
     if (unit.alive && burnStatus.turns > 0) {
       effectsAppendArrayValue(events, tickBurnWhenDueWithSnapshot(unit, {
         outgoingPenaltyForAction: burnOutgoingPenaltyForAction,
-        statusSnapshot: burnStatus
+        statusSnapshot: burnStatus,
+        damageAmount: burnTickAmount
       }));
     }
     // Burn's own lifecycle is expected to write only its three clock fields.
@@ -4857,12 +4858,17 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
 }
 function tickBurnWhenDueWithSnapshot(unit, {
   outgoingPenaltyForAction = false,
-  statusSnapshot
+  statusSnapshot,
+  damageAmount
 } = {}) {
   const burnStatus = statusSnapshot;
   if (!unit.alive || burnStatus.turns <= 0) return null;
   const turnsRemainingAtTick = burnStatus.turns;
-  const e = applyDamage(unit, jsRound(unit.maxHP * 0.01), { source: 'burn', tag: 'burn_tick' });
+  // Owner-start passes the preflighted maxHP-derived scalar so a Proxy get
+  // trap cannot change Burn damage after the descriptor read-set was checked.
+  const resolvedDamageAmount = damageAmount === undefined
+    ? jsRound(unit.maxHP * 0.01) : damageAmount;
+  const e = applyDamage(unit, resolvedDamageAmount, { source: 'burn', tag: 'burn_tick' });
   // R338: this duration remains active through the upcoming action.
   const outgoingPenaltyActive = burnStatus.outgoingDamagePenaltyActive;
   if (outgoingPenaltyForAction === true && turnsRemainingAtTick === 1 && outgoingPenaltyActive) {
