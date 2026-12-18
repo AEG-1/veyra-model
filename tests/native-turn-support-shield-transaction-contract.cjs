@@ -231,7 +231,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
       value: before.id
     });
     assert.deepEqual(actor, before,
-      row.label + ': restoring the test's external ID mutation shows no Engine grant writes occurred');
+      row.label + ': restoring the external ID mutation shows no Engine grant writes occurred');
   }
 }
 
