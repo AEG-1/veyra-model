@@ -582,7 +582,7 @@ function makeBelief(source, options = {}) {
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -678,7 +678,7 @@ function makeBelief(source, options = {}) {
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -742,7 +742,7 @@ function makeBelief(source, options = {}) {
   const before = structuredClone(descriptorSource);
   const belief = makeBelief(descriptorSource);
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
 
   const row = (actorRef, field) => features.features.find(item =>
     item.actorRef === actorRef && item.field === field);
@@ -893,10 +893,6 @@ function makeBelief(source, options = {}) {
   assert.equal(factorized.worldCoverage.interactionCoverage, 'not_enumerated');
   assert.equal(factorized.worldCoverage.omittedCount, 1);
   assert.equal(factorized.worldCoverage.likelihoodsAssigned, false);
-  assert.equal(factorized.coverage.worldEnumerationDesign, 'one_factor_at_a_time');
-  assert.equal(factorized.coverage.worldFactorCount, 2);
-  assert.equal(factorized.coverage.worldSingleFactorWorldCount, 2);
-  assert.equal(factorized.coverage.worldInteractionsOmitted, 1);
   assert.equal(factorized.worldCoverage.factorCoverage.length, 2);
 
   const factorizedBaseline = new Map(factorized.worlds[0].alternatives.map(row =>
@@ -920,7 +916,7 @@ function makeBelief(source, options = {}) {
   assert.equal(factorized.decisionPointReady, false);
   assert.equal(factorized.worlds.every(world => world.decisionPointIdentity === null), true);
   const factorizedFeatures = projectOpponentRuntimeStateFeatures(factorized);
-  assert.equal(factorizedFeatures.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(factorizedFeatures.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   assert.equal(factorizedFeatures.wprReady, false);
   assert.equal(factorizedFeatures.likelihoodsAssigned, false);
 }
@@ -1345,7 +1341,7 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));

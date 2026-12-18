@@ -44,7 +44,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.12.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.11.0';
 const ISSUED_BELIEFS = new WeakSet();
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -4306,10 +4306,6 @@ function buildOpponentRuntimeStateBelief({
       theoreticalWorldCount: worldCoverage.theoreticalCount,
       worldsComplete: worldCoverage.complete,
       worldEnumerationStatus: worldCoverage.status,
-      worldEnumerationDesign: worldCoverage.design,
-      worldFactorCount: worldCoverage.factorCount,
-      worldSingleFactorWorldCount: worldCoverage.singleFactorWorldCount,
-      worldInteractionsOmitted: worldCoverage.omittedInteractionCount,
       worldsOmitted: worldCoverage.omittedCount
     },
     teammates: currentViewerBindingVerified ? teammates : [],
