@@ -1567,6 +1567,46 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
   assert.equal(unit.dotOwnerStartTicksApplied, false);
 }
 
+// A direct Frostfire HP setter can mutate the backing combatant and still
+// throw. The standalone public tick must roll back both the HP write and the
+// already-published Frostfire parent/counters.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-standalone-mutating-hp-setter-rollback',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  const originalEffects = unit.frostfireEffects;
+  const originalRow = originalEffects[0];
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    set(target, key, value) {
+      if (key === 'hp' && !injected) {
+        injected = true;
+        Reflect.set(target, key, value, target);
+        throw new Error('HP setter mutated backing state before rejecting Frostfire damage');
+      }
+      return Reflect.set(target, key, value, target);
+    }
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(proxy),
+    /HP setter mutated backing state before rejecting Frostfire damage/);
+  assert.equal(injected, true,
+    'the hostile HP setter must run after Frostfire has published its consumed parent');
+  assert.equal(unit.hp, 1000,
+    'standalone Frostfire rollback restores HP even after a setter mutates then throws');
+  assert.strictEqual(unit.frostfireEffects, originalEffects,
+    'standalone Frostfire rollback restores the original parent identity');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  });
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
 // The full ordered owner-start sequence preflights its later DoT damage before
 // the earlier Frostfire tick can publish a replacement parent or marker.
 {
