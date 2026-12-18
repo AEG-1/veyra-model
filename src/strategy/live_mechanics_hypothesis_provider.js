@@ -910,11 +910,11 @@ const aegisObservedLogIds = [];
       const side = readOwnNonemptyText(unit, 'side');
       const alive = readOwnDataValue(unit, 'alive');
       const hp = readOwnDataValue(unit, 'hp');
-      const targetableSameSideRecipient = Boolean(side && aegisActorSide && side === aegisActorSide
+      const targetableSameSideRecipient = Boolean(unitId !== actorId
+        && side && aegisActorSide && side === aegisActorSide
         && alive.valid && alive.value === true
         && hp.valid && typeof hp.value === 'number'
         && LIVE_MECHANICS_NUMBER_IS_FINITE(hp.value) && hp.value > 0);
-      liveMechanicsArrayAppend(aegisRosterLedgerUnknownIds, unitId);
 
       if (liveMechanicsMapHas(eventRecipientIds, unitId)) {
         const latest = liveMechanicsMapGet(eventRecipientIds, unitId);
@@ -960,10 +960,22 @@ const aegisObservedLogIds = [];
           source: 'Aegis Intervention'
         });
       }
-      if (possibleLinks.length > 0) anyPossibleForeignProtection = true;
-      liveMechanicsArrayAppend(aegisRosterLedgerMaxProtectionPatches, {
-        unitId, path: ['aegisProtections'], op: 'set', value: possibleLinks
-      });
+      if (possibleLinks.length > 0) {
+        anyPossibleForeignProtection = true;
+        // Missing ledgers are mechanically relevant only when a different
+        // known living same-side Paladin could protect this eligible recipient.
+        liveMechanicsArrayAppend(aegisRosterLedgerUnknownIds, unitId);
+        liveMechanicsArrayAppend(aegisRosterLedgerMaxProtectionPatches, {
+          unitId, path: ['aegisProtections'], op: 'set', value: possibleLinks
+        });
+      } else {
+        // No other eligible Paladin can protect this recipient in the current
+        // modeled roster, so an empty ledger is a structural scenario fact,
+        // not an unresolved recipient-domain alternative.
+        liveMechanicsArrayAppend(aegisRosterLedgerScaffoldPatches, {
+          unitId, path: ['aegisProtections'], op: 'set', value: []
+        });
+      }
     }
 
     if (anyPossibleForeignProtection) {
