@@ -836,6 +836,50 @@ function materialScore(units, weights = {}) {
   }
 
   {
+    const revokedPublic = Proxy.revocable({}, {});
+    revokedPublic.revoke();
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        { ref: 'r455-actor-ref', side: 'self', public: revokedPublic.proxy },
+        { ref: 'r455-opponent-ref', side: 'opponent', public: { alive: true } }
+      ]
+    };
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'alive'
+        && row.state === 'reflection_failure'),
+    'a revoked actor public record must preserve its reflection_failure diagnosis');
+  }
+
+  {
+    const revokedActorRow = Proxy.revocable({
+      ref: 'r455-actor-ref',
+      side: 'self',
+      public: r455ActorFeatureRecord()
+    }, {});
+    revokedActorRow.revoke();
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        revokedActorRow.proxy,
+        { ref: 'r455-opponent-ref', side: 'opponent', public: { alive: true } }
+      ]
+    };
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'alive'
+        && row.state === 'reflection_failure'),
+    'a revoked unit row must fail closed at the actor/roster boundary');
+  }
+
+  {
     const sparseUnits = new Array(1);
     assert.throws(() => PolicyRuntime.buildActionValueFeatures({
       perspective: { actorRef: 'r455-actor-ref' },
