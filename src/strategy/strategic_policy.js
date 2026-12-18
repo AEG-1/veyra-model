@@ -447,13 +447,17 @@ function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIn
   }
 
   // The deterministic Engine consumes five R246 mechanic tags plus the two
-  // Advanced Resource aliases. Copy exactly those nested source-state members
-  // by own descriptor so no caller Proxy/accessor crosses into Engine cloning.
+  // Advanced Resource aliases. The current-viewer attack resolver also needs
+  // the seven R244 combat-stat source states to avoid defaulting absent channels
+  // to zero. Copy only these nested members by own descriptor.
   const snapshot = MATERIAL_STATE_INTRINSICS.objectCreate(null);
   const fields = [
     'chaosMarks', 'stunTurns', 'burnTurns',
     'burnDamagePenaltyActive', 'burnActionPending',
-    'advanced_resource', 'advanced_resource_max'
+    'advanced_resource', 'advanced_resource_max',
+    'attack_core_effective', 'equipment_attack', 'pet_attack_contribution',
+    'defense_core_effective', 'equipment_defense',
+    'pet_defense_contribution', 'pet_defense_raw_total'
   ];
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index];
@@ -1442,6 +1446,116 @@ function settleDeterministicTokenTransition(afterState, ledger) {
   };
 }
 
+const CURRENT_VIEWER_COMBAT_STAT_SOURCE_FIELDS = Object.freeze([
+  'attack_core_effective', 'equipment_attack', 'pet_attack_contribution',
+  'defense_core_effective', 'equipment_defense',
+  'pet_defense_contribution', 'pet_defense_raw_total'
+]);
+const CURRENT_VIEWER_ATTACKER_COMBAT_CHANNELS = Object.freeze([
+  Object.freeze({ field: 'attackCore', sourceField: 'attack_core_effective' }),
+  Object.freeze({ field: 'attackEquipment', sourceField: 'equipment_attack' }),
+  Object.freeze({ field: 'petAttackContribution', sourceField: 'pet_attack_contribution' }),
+  Object.freeze({ field: 'defenseCore', sourceField: 'defense_core_effective' }),
+  Object.freeze({ field: 'defenseEquipment', sourceField: 'equipment_defense' }),
+  Object.freeze({ field: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
+  Object.freeze({ field: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
+]);
+const CURRENT_VIEWER_DEFENDER_COMBAT_CHANNELS = Object.freeze([
+  Object.freeze({ field: 'defenseCore', sourceField: 'defense_core_effective' }),
+  Object.freeze({ field: 'defenseEquipment', sourceField: 'equipment_defense' }),
+  Object.freeze({ field: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
+  Object.freeze({ field: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
+]);
+
+function readCurrentViewerCombatStatReceipt(unit) {
+  const sourceStates = inspectMaterialOwnField(unit, 'sourceFieldStates');
+  if (sourceStates.state === 'missing') return { present: false, valid: true, states: null };
+  if (sourceStates.state !== 'value' || sourceStates.value == null
+      || typeof sourceStates.value !== 'object'
+      || MATERIAL_STATE_INTRINSICS.isArray(sourceStates.value)) {
+    return { present: false, valid: false, state: sourceStates.state };
+  }
+  let present = false;
+  const states = MATERIAL_STATE_INTRINSICS.objectCreate(null);
+  for (let index = 0; index < CURRENT_VIEWER_COMBAT_STAT_SOURCE_FIELDS.length; index += 1) {
+    const field = CURRENT_VIEWER_COMBAT_STAT_SOURCE_FIELDS[index];
+    const observed = inspectMaterialOwnField(sourceStates.value, field);
+    if (observed.state !== 'missing') present = true;
+    if (observed.state === 'value' && typeof observed.value === 'string') {
+      MATERIAL_STATE_INTRINSICS.defineProperty(states, field, {
+        configurable: true, enumerable: true, writable: false, value: observed.value
+      });
+    } else if (observed.state !== 'missing') {
+      return { present: true, valid: false, state: observed.state, sourceField: field };
+    }
+  }
+  return { present, valid: true, states };
+}
+
+function requireCurrentViewerCombatStatChannels(attacker, defender) {
+  const attackerReceipt = readCurrentViewerCombatStatReceipt(attacker);
+  // Legacy/simulator rosters with no R244 combat-stat source sidecar retain
+  // their existing explicit Engine profile contract. A present but malformed
+  // sidecar is not equivalent to an offline roster and must fail closed.
+  if (!attackerReceipt.present && attackerReceipt.valid) return;
+  const unresolvedInputs = [];
+  const evidence = [];
+  const inspectChannels = (unit, role, specs, receipt) => {
+    if (!receipt.valid) {
+      appendMaterialArrayValue(unresolvedInputs, role + '.sourceFieldStates');
+      evidence.push({ unitRole: role, sourceField: receipt.sourceField || null,
+        state: receipt.state || 'invalid_source_field_states' });
+      return;
+    }
+    for (let index = 0; index < specs.length; index += 1) {
+      const spec = specs[index];
+      const value = inspectMaterialOwnField(unit, spec.field);
+      const sourceState = receipt.states
+        ? inspectMaterialOwnField(receipt.states, spec.sourceField) : { state: 'missing' };
+      const knownSourceState = sourceState.state === 'value'
+        && (sourceState.value === 'number_zero' || sourceState.value === 'number_positive');
+      const validValue = value.state === 'value'
+        && typeof value.value === 'number'
+        && MATERIAL_STATE_INTRINSICS.isFinite(value.value)
+        && value.value >= 0;
+      const valueMatchesSourceState = knownSourceState
+        && (sourceState.value === 'number_zero' ? value.value === 0 : value.value > 0);
+      if (!validValue || !valueMatchesSourceState) {
+        appendMaterialArrayValue(unresolvedInputs, role + '.' + spec.field);
+        evidence.push({
+          unitRole: role,
+          engineField: spec.field,
+          sourceField: spec.sourceField,
+          sourceState: sourceState.state === 'value' ? sourceState.value : sourceState.state,
+          valueState: value.state === 'value' ? 'observed' : value.state
+        });
+      }
+    }
+  };
+  inspectChannels(attacker, 'attacker', CURRENT_VIEWER_ATTACKER_COMBAT_CHANNELS, attackerReceipt);
+  const defenderReceipt = readCurrentViewerCombatStatReceipt(defender);
+  if (!defenderReceipt.present || !defenderReceipt.valid) {
+    appendMaterialArrayValue(unresolvedInputs, 'defender.sourceFieldStates');
+    evidence.push({ unitRole: 'defender', state: defenderReceipt.state || 'missing_combat_stat_receipt' });
+  } else {
+    inspectChannels(defender, 'defender', CURRENT_VIEWER_DEFENDER_COMBAT_CHANNELS, defenderReceipt);
+  }
+  if (unresolvedInputs.length) {
+    const unavailable = new Error(
+      'deterministic attack forecast is unavailable because current combat-stat channels are incomplete'
+    );
+    unavailable.code = 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE';
+    unavailable.reasonCode = 'current_viewer_combat_stat_channels_unknown';
+    unavailable.unresolvedInputs = unresolvedInputs;
+    unavailable.inputValidation = {
+      status: 'unavailable',
+      code: 'STRATEGY_COMBAT_INPUT_MISSING',
+      fields: evidence
+    };
+    throw unavailable;
+  }
+}
+
 function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0, aegisOverkillPolicy = null) {
   const action = normalizeAction(actionInput);
   if (action.outcomeStatus === 'unresolved') {
@@ -1485,6 +1599,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     const defender = findUnit(executionRoster, action.targetId, 'target');
     if (!defender.alive || defender.hp <= 0) throw new RangeError(`target ${action.targetId} is not alive`);
     if (String(attacker.side) === String(defender.side)) throw new TypeError('attack target must be on the opposing side');
+    requireCurrentViewerCombatStatChannels(sourceAttacker, findUnit(roster, action.targetId, 'source target'));
     let preview;
     try {
       preview = resolveDeterministicAttackPreview({
@@ -3120,7 +3235,7 @@ function chooseStrategicMove({
             outcomeStatus: 'unresolved',
             outcomeReasonCode: reasonCode,
             outcomeUnresolvedInputs: unresolvedInputs,
-            outcomeEvidence: 'deterministic Engine forecast unavailable: current Stun state is absent or uninspectable'
+            outcomeEvidence: 'deterministic Engine forecast unavailable: one or more required current mechanics or combat-stat inputs are absent, malformed or uninspectable'
           });
           const unavailable = {
             action: actionLineItem(action),
@@ -3147,7 +3262,7 @@ function chooseStrategicMove({
             outcomeStatus: 'unresolved',
             outcomeReasonCode: reasonCode,
             outcomeUnresolvedInputs: unresolvedInputs,
-            outcomeEvidence: 'deterministic Engine forecast unavailable: current Stun state is absent or uninspectable',
+            outcomeEvidence: 'deterministic Engine forecast unavailable: one or more required current mechanics or combat-stat inputs are absent, malformed or uninspectable',
             inputValidation: {
               status: 'unavailable',
               code: error.code,
