@@ -6725,20 +6725,30 @@ function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
     recipientOwnerTurnsRemaining: layer.recipientOwnerTurnsRemaining, expiryClock: layer.expiryClock };
 }
 
-function shieldLedgerInputFailure(unit, field, reason) {
+function shieldLedgerInputFailure(unit, field, reason, knownUnitId) {
   let unitId = null;
-  try {
-    const descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
-    if (descriptor && effectsHasOwnProperty(descriptor, 'value')) {
-      const value = descriptor.value;
-      // Diagnostics must never coerce a caller-owned object identity. Primitive
-      // values are safe to stringify; invalid object identities remain opaque.
-      if (value == null) unitId = null;
-      else if (typeof value === 'string' || typeof value === 'number'
-          || typeof value === 'bigint' || typeof value === 'symbol'
-          || typeof value === 'boolean') unitId = String(value);
+  if (arguments.length >= 4) {
+    // Prefer the exact validated snapshot identity when a caller Proxy has
+    // already been inspected. Error reporting must not trigger another own
+    // descriptor trap after the source read set has failed validation.
+    if (knownUnitId == null) unitId = null;
+    else if (typeof knownUnitId === 'string' || typeof knownUnitId === 'number') {
+      unitId = EFFECTS_STRING_CONSTRUCTOR(knownUnitId);
     }
-  } catch (_reflectionError) {}
+  } else {
+    try {
+      const descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+      if (descriptor && effectsHasOwnProperty(descriptor, 'value')) {
+        const value = descriptor.value;
+        // Diagnostics must never coerce a caller-owned object identity. Primitive
+        // values are safe to stringify; invalid object identities remain opaque.
+        if (value == null) unitId = null;
+        else if (typeof value === 'string' || typeof value === 'number'
+            || typeof value === 'bigint' || typeof value === 'symbol'
+            || typeof value === 'boolean') unitId = EFFECTS_STRING_CONSTRUCTOR(value);
+      }
+    } catch (_reflectionError) {}
+  }
   const error = new TypeError('Shield ledger input must use own data properties');
   error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
   error.unitId = unitId;
@@ -6919,7 +6929,7 @@ function shieldSourceDescriptorMatches(current, expected) {
     && EFFECTS_OBJECT_IS(current.set, expected.set);
 }
 
-function assertShieldLedgerSourceStable(unit, sourceReadSet) {
+function assertShieldLedgerSourceStable(unit, sourceReadSet, knownUnitId = undefined) {
   for (let pass = 0; pass < 3; pass += 1) {
     const reverse = pass === 1;
     for (let offset = 0; offset < sourceReadSet.length; offset += 1) {
@@ -6929,10 +6939,10 @@ function assertShieldLedgerSourceStable(unit, sourceReadSet) {
       try {
         current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, entry.field);
       } catch (_reflectionError) {
-        shieldLedgerInputFailure(unit, entry.field, 'source_revalidation_failed');
+        shieldLedgerInputFailure(unit, entry.field, 'source_revalidation_failed', knownUnitId);
       }
       if (!shieldSourceDescriptorMatches(current, entry.descriptor)) {
-        shieldLedgerInputFailure(unit, entry.field, 'source_changed_during_snapshot');
+        shieldLedgerInputFailure(unit, entry.field, 'source_changed_during_snapshot', knownUnitId);
       }
     }
   }
@@ -7047,7 +7057,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
 
   // Nested layer snapshots and scalar fields must remain one coherent
   // recipient snapshot before the detached ledger is used for a grant.
-  assertShieldLedgerSourceStable(unit, sourceReadSet);
+  assertShieldLedgerSourceStable(unit, sourceReadSet, snapshot.id);
   return {
     ...inspectedLedger,
     reviveShieldAmount,
@@ -7063,20 +7073,20 @@ function assertShieldGrantWriteDestinations(owner, fields, shieldLedger = null) 
     try {
       descriptor = Object.getOwnPropertyDescriptor(owner, field);
     } catch (_reflectionError) {
-      shieldLedgerInputFailure(owner, field, 'write_target_reflection_failure');
+      shieldLedgerInputFailure(owner, field, 'write_target_reflection_failure', shieldLedger?.sourceSnapshot?.id);
     }
-    if (!descriptor) shieldLedgerInputFailure(owner, field, 'write_target_missing');
+    if (!descriptor) shieldLedgerInputFailure(owner, field, 'write_target_missing', shieldLedger?.sourceSnapshot?.id);
     if (!effectsHasOwnProperty(descriptor, 'value')) {
-      shieldLedgerInputFailure(owner, field, 'write_target_accessor');
+      shieldLedgerInputFailure(owner, field, 'write_target_accessor', shieldLedger?.sourceSnapshot?.id);
     }
     if (descriptor.writable !== true) {
-      shieldLedgerInputFailure(owner, field, 'write_target_not_writable');
+      shieldLedgerInputFailure(owner, field, 'write_target_not_writable', shieldLedger?.sourceSnapshot?.id);
     }
   }
   // Destination descriptor traps run after the readiness snapshot. Reconfirm
   // the complete source read set after those callbacks and before any writes.
   if (shieldLedger && shieldLedger.sourceReadSet) {
-    assertShieldLedgerSourceStable(owner, shieldLedger.sourceReadSet);
+    assertShieldLedgerSourceStable(owner, shieldLedger.sourceReadSet, shieldLedger.sourceSnapshot.id);
   }
   return true;
 }
