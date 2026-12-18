@@ -4539,13 +4539,17 @@ var DOT_OWNER_START_LAYER_FIELDS = [
   'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
 ];
 
-function dotOwnerStartStateFailure(field, reason, message) {
+function dotOwnerStartStateFailure(field, reason, message, observedDescriptor) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
     message || 'Owner-start DoT transaction could not safely snapshot target state: ' + field
   );
   error.code = 'STRATEGY_DOT_OWNER_START_STATE_INVALID';
   error.field = field;
   error.reason = reason;
+  if (arguments.length >= 4) {
+    error.hasObservedDescriptor = true;
+    error.observedDescriptor = observedDescriptor;
+  }
   throw error;
 }
 
@@ -4640,7 +4644,7 @@ function assertDotOwnerStartReadSetUnchanged(snapshot, ignoredFields = []) {
       const actual = readDotOwnerStartDescriptor(entry.owner, entry.key, entry.field);
       if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) {
         dotOwnerStartStateFailure(entry.field, 'read_set_changed_after_preflight',
-          'Owner-start DoT input changed after its tick snapshot: ' + entry.field);
+          'Owner-start DoT input changed after its tick snapshot: ' + entry.field, actual);
       }
     }
   }
@@ -4677,7 +4681,14 @@ function captureDotOwnerStartTransaction(unit) {
   return snapshot;
 }
 
-function dotOwnerStartSnapshotMatches(snapshot) {
+function dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry) {
+  return preservedReadSetEntry
+    && entry.owner === preservedReadSetEntry.owner
+    && entry.key === preservedReadSetEntry.key
+    ? preservedReadSetEntry.descriptor : entry.descriptor;
+}
+
+function dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntry = null) {
   let matches = true;
   for (let pass = 0; pass < 2; pass += 1) {
     for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
@@ -4685,7 +4696,9 @@ function dotOwnerStartSnapshotMatches(snapshot) {
       let actual;
       try { actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null; }
       catch (_reflectionError) { matches = false; continue; }
-      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) matches = false;
+      if (!sameDotOwnerStartDescriptor(
+        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry)
+      )) matches = false;
     }
     for (let index = 0; index < snapshot.layerEntries.length; index += 1) {
       const entry = snapshot.layerEntries[index];
@@ -4717,7 +4730,25 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
   if (cause?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
       && cause?.field === 'frostfireEffects'
       && cause?.reason === 'destination_changed_after_preflight') return;
-  if (dotOwnerStartSnapshotMatches(snapshot)) return;
+  let preservedReadSetEntry = null;
+  if (cause?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && cause?.reason === 'read_set_changed_after_preflight'
+      && cause?.hasObservedDescriptor === true
+      && typeof cause.field === 'string') {
+    for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
+      const entry = snapshot.rootEntries[index];
+      if (entry.field === cause.field) {
+        preservedReadSetEntry = {
+          owner: entry.owner,
+          key: entry.key,
+          field: entry.field,
+          descriptor: cause.observedDescriptor
+        };
+        break;
+      }
+    }
+  }
+  if (dotOwnerStartSnapshotMatches(snapshot, preservedReadSetEntry)) return;
   let rollbackFailureField = null;
 
   // Restore nested layer balances before restoring their parent references.
@@ -4729,9 +4760,21 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
   }
   for (let index = snapshot.rootEntries.length - 1; index >= 0; index -= 1) {
     const entry = snapshot.rootEntries[index];
+    if (preservedReadSetEntry
+        && entry.owner === preservedReadSetEntry.owner
+        && entry.key === preservedReadSetEntry.key) continue;
     if (!restoreDotOwnerStartEntry(entry) && rollbackFailureField === null) {
       rollbackFailureField = entry.field;
     }
+  }
+  // A read-set field that is also an owner-start transaction destination (the
+  // Burn action latch) is caller-owned input when a re-entrant callback changes
+  // it during preflight. Reapply that exact observed descriptor only after all
+  // other rollback traps have returned, so sibling restoration cannot erase it.
+  if (preservedReadSetEntry
+      && !restoreDotOwnerStartEntry(preservedReadSetEntry)
+      && rollbackFailureField === null) {
+    rollbackFailureField = preservedReadSetEntry.field;
   }
 
   // Proxy restoration traps may mutate a sibling already restored. Verify the
@@ -4745,8 +4788,9 @@ function rollbackDotOwnerStartTransaction(snapshot, cause) {
         if (rollbackFailureField === null) rollbackFailureField = entry.field;
         continue;
       }
-      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)
-          && rollbackFailureField === null) rollbackFailureField = entry.field;
+      if (!sameDotOwnerStartDescriptor(
+        actual, dotOwnerStartExpectedDescriptor(entry, preservedReadSetEntry)
+      ) && rollbackFailureField === null) rollbackFailureField = entry.field;
     }
     for (let index = 0; index < snapshot.layerEntries.length; index += 1) {
       const entry = snapshot.layerEntries[index];
