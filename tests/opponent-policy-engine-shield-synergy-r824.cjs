@@ -434,7 +434,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
   const SHIELDED_ID = 'r824-r386-shielded-defender';
   const FIXTURE_EVIDENCE =
     'TEST-ONLY synthetic R824 R386 shield-synergy world; not observed opponent behavior or source-backed legality evidence';
-  const DIGEST = value => String(value).repeat(64);
+  const DIGEST = value => runner.hashJson({ fixture: value });
 
   function makeR386Combatant({
     id, side, className, position, hp, maxHP, shield = 0,
