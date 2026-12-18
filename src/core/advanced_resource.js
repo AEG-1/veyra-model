@@ -331,12 +331,12 @@ function resourceCommitError(message, code, details = {}) {
       value: details.field, configurable: true, enumerable: true, writable: true
     });
   }
-  if (details.cause != null) {
+  if (resourceTransitionHasOwn(details, 'cause')) {
     RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'cause', {
       value: details.cause, configurable: true, enumerable: true, writable: true
     });
   }
-  if (details.causeCode != null) {
+  if (resourceTransitionHasOwn(details, 'causeCode')) {
     RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'causeCode', {
       value: details.causeCode, configurable: true, enumerable: true, writable: true
     });
