@@ -2596,7 +2596,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       error.code = 'STRATEGY_RESOURCE_TRANSITION_UNDECLARED';
       throw error;
     }
-    const token = validateTokenTransition(actor, action.tokenTransition, action.skill.name, action.skill.cost, typeof resolverTable[action.skill.name] === 'function');
+    const token = validateTokenTransition(actor, action.tokenTransition, action.skill.name, action.skill.cost,
+      action.skill.kind !== 'atk' && Boolean(resolverTable[action.skill.name] || resolverTable[action.skill.kind]));
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
