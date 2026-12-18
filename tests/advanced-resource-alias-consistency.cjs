@@ -218,6 +218,92 @@ const {
     'typed resource diagnostics never call the poisoned constructor, descriptor writer or inherited setter');
 }
 
+// Preview uses one shared read set across transition, actor resource
+// aliases and the actor alive flag. A later alive descriptor callback cannot
+// change a meter value after it was captured and still return a stale preview.
+{
+  const actorBacking = { resource: 40, resourceMax: 100, alive: true };
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  let changed = false;
+  const actor = new Proxy(actorBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'alive' && !changed) {
+        changed = true;
+        nativeDefineProperty(target, 'resource', {
+          ...nativeGetOwnPropertyDescriptor(target, 'resource'),
+          value: 75
+        });
+      }
+      return descriptor;
+    }
+  });
+  let failure = null;
+  try {
+    previewResourceTransition(actor, {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(changed, true,
+    'the actor alive descriptor callback must publish the later resource update');
+  assert.equal(actorBacking.resource, 75,
+    'the caller-published meter change remains visible');
+  assert.equal(failure?.code, 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    'preview rejects mixed alive/resource snapshots');
+  assert.equal(failure.reason, 'source_changed_during_snapshot');
+  assert.equal(failure.field, 'resource');
+}
+
+// Actor resource reflection can also mutate a transition operand that was
+// captured earlier. Shared validation prevents mixing the stale transition
+// snapshot with the newer actor state.
+{
+  const transitionBacking = {
+    gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+  };
+  const actorBacking = { resource: 40, resourceMax: 100, alive: true };
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const transition = new Proxy(transitionBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      return nativeGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  let changed = false;
+  const actor = new Proxy(actorBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'resourceMax' && !changed) {
+        changed = true;
+        nativeDefineProperty(transitionBacking, 'gain', {
+          ...nativeGetOwnPropertyDescriptor(transitionBacking, 'gain'),
+          value: 50
+        });
+      }
+      return descriptor;
+    }
+  });
+  let failure = null;
+  try {
+    previewResourceTransition(actor, transition);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(changed, true,
+    'the actor resourceMax callback must publish the later transition update');
+  assert.equal(transitionBacking.gain, 50,
+    'the caller-published transition change remains visible');
+  assert.equal(failure?.code, 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    'preview rejects mixed transition/actor snapshots');
+  assert.equal(failure.reason, 'source_changed_during_snapshot');
+  assert.equal(failure.field, 'gain');
+  assert.deepEqual(actorBacking, { resource: 40, resourceMax: 100, alive: true },
+    'a rejected cross-input preview does not mutate the actor');
+}
+
 const MAX_KEYS = [
   'resourceMax',
   'resource_max',

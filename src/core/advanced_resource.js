@@ -310,34 +310,34 @@ function assertNumericResourceSourceState(statesEntry, sourceField, allowedState
 }
 
 /** Read one canonical resource value without guessing when aliases conflict. */
-function readAdvancedResource(unit, options = {}) {
+function readAdvancedResource(unit, options = {}, sourceReadSet = null) {
   if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) {
     throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
   }
   if (options === null) {
     throw new RESOURCE_TRANSITION_TYPE_ERROR('resource read options must be a record or undefined');
   }
-  const sourceReadSet = [];
+  const activeSourceReadSet = sourceReadSet || [];
   let maxOverride;
   if ((typeof options === 'object' || typeof options === 'function') && options !== null) {
-    const maxEntry = readOwnResourceField(options, 'max', 'options.max', sourceReadSet);
+    const maxEntry = readOwnResourceField(options, 'max', 'options.max', activeSourceReadSet);
     if (maxEntry.present) maxOverride = maxEntry.value;
   }
-  const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates', 'sourceFieldStates', sourceReadSet);
+  const sourceStatesEntry = readOwnResourceField(unit, 'sourceFieldStates', 'sourceFieldStates', activeSourceReadSet);
   assertNumericResourceSourceState(
     sourceStatesEntry, 'advanced_resource', ['number_zero', 'number_positive'],
-    'resource', false, sourceReadSet
+    'resource', false, activeSourceReadSet
   );
   assertNumericResourceSourceState(
     sourceStatesEntry, 'advanced_resource_max', ['number_positive'],
-    'resourceMax', true, sourceReadSet
+    'resourceMax', true, activeSourceReadSet
   );
   // Null, undefined and missing aliases are all unknown observations.
   // Resource and maximum state must be explicit own values; an explicit max
   // override may supply the maximum when no stored maximum alias exists.
-  const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS, sourceReadSet);
-  const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS, sourceReadSet);
-  resourceAssertReadSetStable(sourceReadSet, unknownResourceField);
+  const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS, activeSourceReadSet);
+  const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS, activeSourceReadSet);
+  resourceAssertReadSetStable(activeSourceReadSet, unknownResourceField);
   const unknownResourceFields = [];
   const unknownResourceMaxFields = [];
   for (let index = 0; index < resourceEntries.length; index += 1) {
@@ -841,7 +841,7 @@ function readOwnResourceTransitionField(record, field, path, sourceReadSet = nul
  * caller-owned accessor or nested formula record would let those two reads
  * disagree after the exchange has mutated participants.
  */
-function snapshotResourceTransition(transition) {
+function snapshotResourceTransition(transition, sourceReadSet = null) {
   if (transition == null) return transition;
   let transitionIsArray;
   try {
@@ -854,8 +854,8 @@ function snapshotResourceTransition(transition) {
   }
 
   const snapshot = RESOURCE_TRANSITION_CREATE(null);
-  const sourceReadSet = [];
-  const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula', sourceReadSet);
+  const activeSourceReadSet = sourceReadSet || [];
+  const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula', activeSourceReadSet);
   if (formulaEntry.present) {
     let formula = formulaEntry.value;
     // A truthy formula selects the captured replay path. The ordinary action
@@ -868,7 +868,7 @@ function snapshotResourceTransition(transition) {
       for (let formulaIndex = 0; formulaIndex < CAPTURED_RESOURCE_FORMULA_FIELDS.length; formulaIndex += 1) {
         const formulaField = CAPTURED_RESOURCE_FORMULA_FIELDS[formulaIndex];
         const formulaFieldEntry = readOwnResourceTransitionField(
-          formula, formulaField, 'formula.' + formulaField, sourceReadSet);
+          formula, formulaField, 'formula.' + formulaField, activeSourceReadSet);
         if (formulaFieldEntry.present) {
           RESOURCE_TRANSITION_DEFINE_PROPERTY(formulaSnapshot, formulaField, {
             value: formulaFieldEntry.value,
@@ -887,7 +887,7 @@ function snapshotResourceTransition(transition) {
       configurable: false
     });
     if (formula) {
-      resourceAssertReadSetStable(sourceReadSet, field =>
+      resourceAssertReadSetStable(activeSourceReadSet, field =>
         invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
       return RESOURCE_TRANSITION_FREEZE(snapshot);
     }
@@ -899,7 +899,7 @@ function snapshotResourceTransition(transition) {
   const actionResourceFields = ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'];
   for (let fieldIndex = 0; fieldIndex < actionResourceFields.length; fieldIndex += 1) {
     const field = actionResourceFields[fieldIndex];
-    const entry = readOwnResourceTransitionField(transition, field, field, sourceReadSet);
+    const entry = readOwnResourceTransitionField(transition, field, field, activeSourceReadSet);
     if (entry.present) {
       RESOURCE_TRANSITION_DEFINE_PROPERTY(snapshot, field, {
         value: entry.value,
@@ -909,7 +909,7 @@ function snapshotResourceTransition(transition) {
       });
     }
   }
-  resourceAssertReadSetStable(sourceReadSet, field =>
+  resourceAssertReadSetStable(activeSourceReadSet, field =>
     invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
   return RESOURCE_TRANSITION_FREEZE(snapshot);
 }
@@ -932,12 +932,13 @@ function applyResourceTransition(unit, transition) {
  */
 function previewResourceTransition(unit, transition) {
   if (transition == null) return null;
-  const safeTransition = snapshotResourceTransition(transition);
+  const sourceReadSet = [];
+  const safeTransition = snapshotResourceTransition(transition, sourceReadSet);
   const formula = safeTransition && safeTransition.formula;
   const maxOverride = formula && typeof formula === 'object'
     ? formula.max ?? null
     : (formula ? null : safeTransition.max ?? null);
-  const before = readAdvancedResource(unit, { max: maxOverride });
+  const before = readAdvancedResource(unit, { max: maxOverride }, sourceReadSet);
   let alive;
   let aliveDescriptor;
   try {
@@ -945,9 +946,14 @@ function previewResourceTransition(unit, transition) {
   } catch (_reflectionError) {
     throw new RESOURCE_TRANSITION_TYPE_ERROR('Combatant alive field could not be safely snapshotted for resource preview');
   }
+  if (!resourceCaptureOwnDescriptor(sourceReadSet, unit, 'alive', 'alive', aliveDescriptor)) {
+    invalidResourceTransitionInput('alive', 'snapshot_read_set_limit');
+  }
   if (aliveDescriptor && resourceTransitionHasOwn(aliveDescriptor, 'value')) {
     alive = aliveDescriptor.value;
   }
+  resourceAssertReadSetStable(sourceReadSet, field =>
+    invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
   const previewUnit = {
     resource: before.value,
     resourceMax: before.max,
