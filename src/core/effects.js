@@ -9789,6 +9789,194 @@ function timedModifierStateError(unitIndex, effectIndex, field, reason) {
   return error;
 }
 
+function timedModifierDescriptorMatches(actual, expected) {
+  if (!actual || !expected) return actual === expected;
+  const actualHasValue = effectsHasOwnProperty(actual, 'value');
+  const expectedHasValue = effectsHasOwnProperty(expected, 'value');
+  if (actualHasValue !== expectedHasValue) return false;
+  const payloadMatches = actualHasValue
+    ? EFFECTS_OBJECT_IS(actual.value, expected.value)
+    : actual.get === expected.get && actual.set === expected.set;
+  return payloadMatches
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function inspectTimedModifierCommitDestination(write, expectedDescriptor, mismatchReason) {
+  let actual;
+  try {
+    actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(write.target, write.field);
+  } catch (_reflectionError) {
+    return { write, reason: 'reflection_failure' };
+  }
+  if (!timedModifierDescriptorMatches(actual, expectedDescriptor)) {
+    return { write, reason: mismatchReason };
+  }
+  if (write.kind === 'effects' && expectedDescriptor === null) {
+    const inherited = effectsHasInheritedOwnDescriptor(write.target, write.field);
+    if (inherited.status !== 'absent') {
+      return { write, reason: inherited.status === 'reflection_failure'
+        ? 'reflection_failure' : mismatchReason };
+    }
+    let extensible;
+    try {
+      extensible = EFFECTS_OBJECT_IS_EXTENSIBLE(write.target);
+    } catch (_reflectionError) {
+      return { write, reason: 'reflection_failure' };
+    }
+    if (!extensible) return { write, reason: mismatchReason };
+  }
+  return null;
+}
+
+function commitTimedModifierPlans(plans) {
+  const counterWrites = [];
+  const parentWrites = [];
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
+      const update = plan.counterUpdates[updateIndex];
+      effectsAppendArrayValue(counterWrites, {
+        kind: 'counter',
+        target: update.effect,
+        field: 'turns',
+        beforeDescriptor: update.beforeDescriptor,
+        nextDescriptor: { ...update.beforeDescriptor, value: update.nextTurns },
+        unitIndex: update.unitIndex,
+        effectIndex: update.effectIndex
+      });
+    }
+
+    // A duplicate combatant reference can appear in a caller-supplied list.
+    // Its own-data snapshot produces the same replacement array; commit that
+    // parent slot once rather than invalidating the second plan's old descriptor.
+    let duplicateParent = false;
+    for (let priorIndex = 0; priorIndex < parentWrites.length; priorIndex += 1) {
+      if (parentWrites[priorIndex].target === plan.unit) {
+        duplicateParent = true;
+        break;
+      }
+    }
+    if (duplicateParent) continue;
+    const beforeDescriptor = plan.effectsDescriptor;
+    effectsAppendArrayValue(parentWrites, {
+      kind: 'effects',
+      target: plan.unit,
+      field: 'effects',
+      beforeDescriptor: beforeDescriptor || null,
+      nextDescriptor: beforeDescriptor
+        ? { ...beforeDescriptor, value: plan.nextEffects }
+        : { value: plan.nextEffects, writable: true, enumerable: true, configurable: true },
+      unitIndex: plan.unitIndex,
+      effectIndex: null
+    });
+  }
+
+  const allWrites = [];
+  for (let index = 0; index < counterWrites.length; index += 1) {
+    effectsAppendArrayValue(allWrites, counterWrites[index]);
+  }
+  for (let index = 0; index < parentWrites.length; index += 1) {
+    effectsAppendArrayValue(allWrites, parentWrites[index]);
+  }
+  const inspectAll = (expectedKey, mismatchReason) => {
+    for (let index = 0; index < allWrites.length; index += 1) {
+      const write = allWrites[index];
+      const failure = inspectTimedModifierCommitDestination(
+        write, write[expectedKey], mismatchReason
+      );
+      if (failure) return failure;
+    }
+    return null;
+  };
+
+  // Reflection traps used during the snapshot phase may have changed an
+  // earlier row or parent after it was first inspected. Recheck the complete
+  // write set before its first mutation.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const failure = inspectAll('beforeDescriptor', 'destination_changed_after_preflight');
+    if (failure) {
+      throw timedModifierStateError(
+        failure.write.unitIndex, failure.write.effectIndex,
+        failure.write.field, failure.reason
+      );
+    }
+  }
+
+  let commitFailure = null;
+  const applyWrites = writes => {
+    for (let index = 0; index < writes.length; index += 1) {
+      const write = writes[index];
+      let accepted = false;
+      try {
+        accepted = EFFECTS_REFLECT_SET(write.target, write.field, write.nextDescriptor.value);
+      } catch (_writeError) {
+        commitFailure = { write, reason: 'write_failure' };
+        return;
+      }
+      if (!accepted) {
+        commitFailure = { write, reason: 'write_failure' };
+        return;
+      }
+      const mismatch = inspectTimedModifierCommitDestination(
+        write, write.nextDescriptor, 'write_failure'
+      );
+      if (mismatch) {
+        commitFailure = mismatch;
+        return;
+      }
+    }
+  };
+
+  applyWrites(counterWrites);
+  if (!commitFailure) applyWrites(parentWrites);
+  if (!commitFailure) {
+    for (let pass = 0; pass < 2; pass += 1) {
+      commitFailure = inspectAll('nextDescriptor', 'write_failure');
+      if (commitFailure) break;
+    }
+  }
+  if (!commitFailure) return;
+
+  // A later Proxy write can invalidate an earlier row or parent. Restore every
+  // captured destination, not just the last attempted write, then verify the
+  // complete original set after all rollback traps have run.
+  for (let index = parentWrites.length - 1; index >= 0; index -= 1) {
+    const write = parentWrites[index];
+    try {
+      if (write.beforeDescriptor) {
+        EFFECTS_REFLECT_DEFINE_PROPERTY(write.target, write.field, write.beforeDescriptor);
+      } else {
+        EFFECTS_REFLECT_DELETE_PROPERTY(write.target, write.field);
+      }
+    } catch (_rollbackError) {
+      // Final descriptor verification classifies rollback success.
+    }
+  }
+  for (let index = counterWrites.length - 1; index >= 0; index -= 1) {
+    const write = counterWrites[index];
+    try {
+      EFFECTS_REFLECT_DEFINE_PROPERTY(write.target, write.field, write.beforeDescriptor);
+    } catch (_rollbackError) {
+      // Final descriptor verification classifies rollback success.
+    }
+  }
+  let rollbackFailure = null;
+  for (let pass = 0; pass < 2; pass += 1) {
+    rollbackFailure = inspectAll('beforeDescriptor', 'rollback_failure');
+    if (rollbackFailure) break;
+  }
+  const failure = rollbackFailure || commitFailure;
+  throw timedModifierStateError(
+    failure.write.unitIndex,
+    failure.write.effectIndex,
+    failure.write.field,
+    rollbackFailure ? 'rollback_failure' : commitFailure.reason
+  );
+}
+
+
 function readTimedModifierOwnField(record, field, unitIndex, effectIndex) {
   let descriptor;
   try {
@@ -9983,7 +10171,10 @@ function advanceApplierAction(units, applierId, {
       }
 
       const nextTurns = turns - 1;
-      effectsAppendArrayValue(counterUpdates, { effect, nextTurns });
+      effectsAppendArrayValue(counterUpdates, {
+        effect, nextTurns, beforeDescriptor: turnsField.descriptor,
+        unitIndex, effectIndex
+      });
       if (nextTurns > 0) {
         effectsAppendArrayValue(nextEffects, effect);
       } else {
@@ -9997,24 +10188,16 @@ function advanceApplierAction(units, applierId, {
         });
       }
     }
-    effectsAppendArrayValue(plans, { unit, nextEffects, counterUpdates });
+    effectsAppendArrayValue(plans, {
+      unit, unitIndex, nextEffects, counterUpdates,
+      effectsDescriptor: effectsField.present ? effectsField.descriptor : null
+    });
   }
 
-  // Commit only after the entire roster passed validation. The Engine's
-  // resolveAttack() runs this consumer once on its detached preview graph
-  // before committing the real exchange, so malformed persisted timers fail
-  // before live participant mutation as well.
-  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
-    const plan = plans[planIndex];
-    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
-      const update = plan.counterUpdates[updateIndex];
-      update.effect.turns = update.nextTurns;
-    }
-  }
-  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
-    const plan = plans[planIndex];
-    plan.unit.effects = plan.nextEffects;
-  }
+  // Commit only after the entire roster passed validation. Counter and parent
+  // writes share one descriptor-verified transaction: a Proxy may acknowledge a
+  // no-op write or mutate a sibling after that sibling's local check.
+  commitTimedModifierPlans(plans);
 
   // Only the Aegis-aware preview graph is privately branded. Ordinary
   // detached previews with no Engine-owned Aegis participants keep the
