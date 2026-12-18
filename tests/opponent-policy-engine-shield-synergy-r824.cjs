@@ -752,4 +752,308 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
   }
 }
 
+// R388 end-to-end R824 integration: exercise the versioned max-HP rider
+// policy through the real multi-world Engine rollout and continuation issuer,
+// not only through the standalone action selector.
+{
+  const ROOT_ID = 'r824-r388-owner-root';
+  const ENEMY_ID = 'r824-r388-assassin-responder';
+  const POISONED_ID = 'r824-r388-poisoned-high-max-hp-ally';
+  const FIXTURE_EVIDENCE =
+    'TEST-ONLY synthetic R824 R388 max-HP-rider world; not observed opponent behavior or source-backed legality evidence';
+  const POLICY_SEED = 38801;
+  const DIGEST = value => String(value).repeat(64);
+
+  function makeR388Combatant({
+    id, side, className, position, hp, maxHP, poisonTurns = 0, poisoned = poisonTurns > 0,
+    attackCore, attackEquipment = 0
+  }) {
+    const unit = api.effects.makeCombatant({
+      id, side, class: className, position, hp, maxHP, shield: 0,
+      tokens: 40, tokensMax: 40,
+      advancedResourceName: className === 'Assassin' ? 'Speed Energy' : 'Oath',
+      resource: 100, resourceMax: 100,
+      chaosRecoveryRate: 1,
+      armorPenBuff: 0, attackCore, attackEquipment,
+      petAttackContribution: 0, defenseCore: 5, defenseEquipment: 0,
+      petDefenseContribution: 0, petDefenseRaw: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1,
+      evadeChance: 0, poisonTurns, poisoned
+    });
+    unit.position = position;
+    unit.poisonTurns = poisonTurns;
+    unit.poisoned = poisoned;
+    return unit;
+  }
+
+  function makeR388Scenario(scenarioId, enemyAttackEquipment) {
+    return {
+      scenarioId,
+      sourceMatchId: 'synthetic-' + scenarioId,
+      sourceMatchStartedAtMs: 100,
+      sourceMatchFinalAtMs: 3000,
+      scenarioStartedAtMs: 110,
+      randomSeed: 38801 + enemyAttackEquipment,
+      initialActorId: ROOT_ID,
+      initiativeOrder: [ROOT_ID, ENEMY_ID, POISONED_ID],
+      initialStateCluster: 'r824-r388-max-hp-rider-value',
+      syntheticOnly: true,
+      initialState: [
+        makeR388Combatant({
+          id: ROOT_ID, side: 'ally', className: 'Paladin', position: 1,
+          hp: 40000, maxHP: 100000, poisonTurns: 0, poisoned: false,
+          attackCore: 1200
+        }),
+        makeR388Combatant({
+          id: ENEMY_ID, side: 'enemy', className: 'Assassin', position: 1,
+          hp: 20000, maxHP: 20000, poisonTurns: 0, poisoned: false,
+          attackCore: 100, attackEquipment: enemyAttackEquipment
+        }),
+        makeR388Combatant({
+          id: POISONED_ID, side: 'ally', className: 'Paladin', position: 2,
+          hp: 80000, maxHP: 200000, poisonTurns: 2, poisoned: true,
+          attackCore: 1200
+        })
+      ]
+    };
+  }
+
+  const scenarios = [
+    makeR388Scenario('r824-r388-standard', 0),
+    makeR388Scenario('r824-r388-equipped-world', 200)
+  ];
+
+  function legalActionsProvider(roster, currentActorId) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('R388 fixture received an unknown Engine actor');
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true
+        && unit.side !== actor.side
+        && unit.alive === true
+        && unit.hp > 0)
+      .map(unit => String(unit.id))
+      .sort();
+    const venomRendCost = SkillRules.getSkill('Venom Rend').cost;
+    const activeSkills = String(currentActorId) === ROOT_ID
+      ? ['Slash']
+      : String(currentActorId) === ENEMY_ID
+        ? [actor.tokens >= venomRendCost ? 'Venom Rend' : 'Slash']
+        : ['Slash'];
+    const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
+    const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => !activeSkills.includes(skillName))
+      .map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: 'r824_r388_fixture_inventory_exclusion',
+        reason: 'The synthetic fixture exposes only its explicitly declared response slot.',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+      skillName,
+      status: 'excluded',
+      reasonCode: 'r824_r388_fixture_native_action_exclusion',
+      reason: 'This focused fixture declares attack actions only.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+    const actions = [];
+    for (const skillName of activeSkills) {
+      const skill = SkillRules.getSkill(skillName);
+      for (const targetId of eligibleTargetIds) {
+        const action = {
+          actionId: 'r824-r388:' + currentActorId + ':' + skillName + ':' + targetId,
+          actorId: String(currentActorId),
+          skill: skillName,
+          kind: 'atk',
+          targetId,
+          turnBonus: 1
+        };
+        if (skill.cost > 0) {
+          action.tokenTransition = {
+            cost: skill.cost,
+            gain: 0,
+            max: actor.tokensMax,
+            costPhase: 'after_action',
+            gainPhase: 'after_action',
+            gainOnlyIfActorAlive: true
+          };
+          action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+        }
+        actions.push(action);
+      }
+    }
+    return {
+      complete: true,
+      evidence: FIXTURE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits: roster
+          .filter(unit => !eligibleTargetIds.includes(String(unit.id)))
+          .map(unit => ({
+            unitId: String(unit.id),
+            reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+            evidence: FIXTURE_EVIDENCE
+          })),
+        declaredSkillNames,
+        skillNames: activeSkills,
+        excludedSkills,
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions,
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  }
+
+  const rootProvided = legalActionsProvider(
+    structuredClone(scenarios[0].initialState), ROOT_ID
+  );
+  const rootCandidates = runner.validateActionSet(
+    scenarios[0].initialState, ROOT_ID, rootProvided
+  );
+  assert.equal(rootCandidates.length, 1);
+  assert.equal(rootCandidates[0].skill, 'Slash');
+  assert.equal(rootCandidates[0].targetId, ENEMY_ID);
+
+  const decisionPointIdentity = {
+    schema: Ensemble.DECISION_POINT_SCHEMA,
+    actorId: ROOT_ID,
+    side: 'ally',
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+    rootStateSha256: runner.hashJson(scenarios[0].initialState),
+    candidateSetSha256: runner.hashJson(rootCandidates),
+    candidateCount: rootCandidates.length
+  };
+  const legalActionProviderIdentity = {
+    id: 'r824-r388-synthetic-legal-action-provider',
+    version: 'v1',
+    configSha256: runner.hashJson({
+      root: 'Slash',
+      opponent: 'Venom Rend',
+      opponentCost: SkillRules.getSkill('Venom Rend').cost,
+      targetIds: [ROOT_ID, POISONED_ID]
+    })
+  };
+  const beliefProviderIdentity = {
+    id: 'r824-r388-synthetic-max-hp-poison-worlds',
+    version: 'v1',
+    configSha256: DIGEST('c'),
+    sourceSha256: DIGEST('d')
+  };
+  const baseline = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-venom-rend-target-control',
+    version: 'r376-r388-control-v1',
+    seed: POLICY_SEED,
+    defaultProfile: { rotationSlots: ['Venom Rend'], targetType: 'st_low' }
+  });
+  const synergy = Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
+    id: 'r824-r388-venom-rend-max-hp-rider-value',
+    seed: POLICY_SEED,
+    defaultProfile: { rotationSlots: ['Venom Rend'], targetType: 'st_low' }
+  });
+
+  const comparisons = [];
+  const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
+  let evaluation;
+  try {
+    runner.runCounterfactualActionComparison = function captureR388Comparison(args) {
+      const comparison = originalRunCounterfactualActionComparison(args);
+      comparisons.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    evaluation = Ensemble.runOpponentPolicyEnsemble({
+      worlds: scenarios.map((scenario, index) => ({
+        worldId: scenario.scenarioId,
+        scenario,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r824-r388/world-' + String(index + 1),
+        evidenceSha256: DIGEST(index === 0 ? 'e' : 'f')
+      })),
+      opponentPolicies: [baseline, synergy],
+      legalActionsProvider,
+      verifiedRootLegalActions: rootCandidates,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 1,
+      maxCells: 4,
+      maxTotalBranches: 4
+    });
+  } finally {
+    runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
+  }
+
+  assert.deepEqual(evaluation.evaluation.coverage, {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R824 R388 Engine cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+  assert.equal(evaluation.evaluation.worldCells.length, 4);
+  assert.equal(comparisons.length, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCount, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
+  assert.equal(evaluation.evaluation.continuationReceiptCoverage.omittedCellReceiptCount, 0);
+
+  const comparisonByCell = new Map(comparisons.map(row =>
+    [row.scenarioId + '|' + row.policyId, row.comparison]
+  ));
+  for (const cell of evaluation.evaluation.worldCells) {
+    const scenario = scenarios.find(row => row.scenarioId === cell.worldId);
+    assert.ok(scenario, 'every R388 matrix cell must retain its exact synthetic world');
+    const comparison = comparisonByCell.get(
+      scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id
+    );
+    assert.ok(comparison, 'every R388 world-policy cell must retain its Engine trace');
+    assert.equal(comparison.metadata.syntheticOnly, true);
+    assert.equal(comparison.traces.length, 1);
+    const firstResponse = comparison.traces[0].events.find(event =>
+      event.type === 'attack_action' && event.actorId === ENEMY_ID
+    );
+    assert.ok(firstResponse, 'the simulated Assassin must execute its legal Venom Rend response');
+    assert.equal(firstResponse.skill, 'Venom Rend');
+    const selectedByR388 = cell.opponentPolicyIdentity.id === synergy.id;
+    const expectedTarget = selectedByR388 ? POISONED_ID : ROOT_ID;
+    assert.equal(firstResponse.targetId, expectedTarget,
+      'R376 keeps low-HP target selection while R388 prefers the larger Poison-conditioned max-HP rider');
+    assert.equal(firstResponse.base.targetAfterSkill, selectedByR388 ? 12000 : 3000,
+      'the Engine trace must apply maxHP × 6% to the poisoned high-maxHP target or maxHP × 3% to the unpoisoned baseline target');
+    const selectedBefore = firstResponse.stateBeforeSnapshot.find(unit =>
+      String(unit.id) === expectedTarget
+    );
+    assert.ok(selectedBefore, 'the selected defender must be present in the same-event snapshot');
+    assert.equal(selectedBefore.maxHP, selectedByR388 ? 200000 : 100000);
+    assert.equal(selectedBefore.poisonTurns, selectedByR388 ? 2 : 0);
+    assert.equal(firstResponse.stateAfterSnapshot.find(unit =>
+      String(unit.id) === ROOT_ID
+    )?.alive, true, 'the controlled actor must survive the response for a later continuation receipt');
+    const outcome = cell.candidateOutcomes[0];
+    assert.equal(outcome.candidateHandle, 'candidate:0');
+    assert.equal(outcome.complete, true);
+    assert.equal(outcome.terminal, true);
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt));
+    assert.equal(outcome.continuationReceipt.opponentPolicyIdentity.id,
+      cell.opponentPolicyIdentity.id);
+  }
+}
+
 console.log('R386 shield-aware and R388 max-HP rider-value target synergy passed; simulator assumptions only.');
