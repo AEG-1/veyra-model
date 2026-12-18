@@ -16,7 +16,7 @@ const PRERELEASE_OUTPUT_NAME = 'veyra-shadow-controller-r508-shadow.user.js';
 const PRERELEASE_RELEASE_TAG = 'shadow-latest';
 const PRERELEASE_DOWNLOAD_URL = 'https://github.com/AEG-1/veyra-model/releases/download/'
   + PRERELEASE_RELEASE_TAG + '/' + PRERELEASE_OUTPUT_NAME;
-const SEMVER_VERSION_PATTERN = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$/;
+const SEMVER_VERSION_PATTERN = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)$/;
 const TARGET_ORIGIN = 'https://demonicscans.org';
 const TARGET_PATH = '/pvp_battle.php';
 const DECISION_GLOBAL = 'VEYRA_DECISION_KERNEL_R508';
@@ -77,7 +77,7 @@ function buildUserscript(options = {}) {
   }
   const version = prerelease ? options.version : USERSCRIPT_VERSION;
   if (prerelease && (typeof version !== 'string' || !SEMVER_VERSION_PATTERN.test(version))) {
-    throw new Error('shadow prerelease requires an explicit semantic version (for example 0.0.0-r508.shadow.1)');
+    throw new Error('shadow prerelease requires an explicit semantic version with a prerelease identifier (for example 0.0.0-r508.shadow.1)');
   }
   const userscriptName = prerelease
     ? 'VEYRA Browser Controller (R508 Shadow Prerelease)'
