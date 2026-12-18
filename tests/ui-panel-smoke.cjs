@@ -201,7 +201,7 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
           availability:{presentWorldCount:3,totalWorldCount:3},
           availabilityByWorld:[{
             worldIndex:0,status:'available',
-            resentation:{
+            candidatePresentation:{
               actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
               tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
               readinessGates:{
@@ -209,7 +209,7 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
                 resourceReadiness:'satisfied',statusRestrictions:'satisfied',
                 modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
               }
-            },,
+            },
             candidateDisposition:{
               status:'available',candidateOrigin:'baseline_current_viewer_candidate',
               candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
@@ -566,7 +566,7 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
       availabilityByWorldCount:null,
       availabilityByWorld:[{
         worldIndex:0,status:'available',
-        atePresentation:{
+        candidatePresentation:{
           actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
           tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
           readinessGates:{
@@ -574,7 +574,7 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
             resourceReadiness:'satisfied',statusRestrictions:'satisfied',
             modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
           }
-        },,
+            },
         candidateDisposition:{
           status:'available',candidateOrigin:'baseline_current_viewer_candidate',
           candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
