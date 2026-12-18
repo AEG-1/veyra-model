@@ -875,6 +875,7 @@ function validateTauntState(unit, label = 'combatant') {
 }
 function inspectTauntRecipientId(unit) {
   let descriptor;
+  let inheritedProperty = false;
   try {
     descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
   } catch (_reflectionError) {
@@ -882,16 +883,23 @@ function inspectTauntRecipientId(unit) {
       'combatant.id descriptor inspection failed before Taunt application');
   }
   if (!descriptor) {
-    tauntStatusFailure('id', 'missing_own_data',
-      'combatant.id must be an explicit own data property before Taunt application');
+    const inherited = effectsHasInheritedOwnDescriptor(unit, 'id');
+    if (inherited.status === 'reflection_failure') {
+      tauntStatusFailure('id', 'reflection_failure',
+        'combatant.id prototype descriptor inspection failed before Taunt application');
+    }
+    if (inherited.present) {
+      descriptor = inherited.descriptor;
+      inheritedProperty = true;
+    }
+  }
+  if (!descriptor) {
+    tauntStatusFailure('id', 'missing_data',
+      'combatant.id must be a data property before Taunt application');
   }
   if (!effectsHasOwnProperty(descriptor, 'value')) {
-    tauntStatusFailure('id', 'accessor',
-      'combatant.id must be an own data property before Taunt application');
-  }
-  if (descriptor.enumerable !== true) {
-    tauntStatusFailure('id', 'non_enumerable',
-      'combatant.id must be an enumerable own data property before Taunt application');
+    tauntStatusFailure('id', inheritedProperty ? 'inherited_accessor' : 'accessor',
+      'combatant.id must be a data property before Taunt application');
   }
   const value = descriptor.value;
   if (typeof value !== 'string' && !(typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value))) {
@@ -903,7 +911,6 @@ function inspectTauntRecipientId(unit) {
   // after the status transaction has committed.
   return EFFECTS_STRING_CONSTRUCTOR(value);
 }
-
 function inspectTauntOption(options, field, defaultValue) {
   const fail = reason => {
     const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
