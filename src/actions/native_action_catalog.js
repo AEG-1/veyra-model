@@ -3041,7 +3041,7 @@ function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
   }
   return {
     reasonCode: targetSet.reasonCode,
-    unresolvedInputs: tokenBoundaryArraySlice(targetSet.unresolvedInputs).sort(),
+    unresolvedInputs: tokenBoundaryArraySort(tokenBoundaryArraySlice(targetSet.unresolvedInputs)),
     evidence: targetSet.evidence,
     ...(hasReviveProjection
       ? { reviveRecipientStateProjection: validateReviveRecipientStateProjection(
