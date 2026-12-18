@@ -963,31 +963,26 @@ function previewResourceTransition(unit, transition) {
     : (formula ? null : safeTransition.max ?? null);
   const before = readAdvancedResourceWithReadSet(unit, { max: maxOverride }, sourceReadSet);
   let alive;
-  let aliveDescriptor;
-  try {
-    aliveDescriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'alive') || null;
-  } catch (_reflectionError) {
-    throw new RESOURCE_TRANSITION_TYPE_ERROR('Combatant alive field could not be safely snapshotted for resource preview');
-  }
-  if (!resourceCaptureOwnDescriptor(sourceReadSet, unit, 'alive', 'alive', aliveDescriptor)) {
-    invalidResourceTransitionInput('alive', 'snapshot_read_set_limit');
-  }
-  if (aliveDescriptor && resourceTransitionHasOwn(aliveDescriptor, 'value')) {
-    alive = aliveDescriptor.value;
+  const formulaTransition = !!formula;
+  const gainOnlyIfAlive = formulaTransition ? false : safeTransition.gainOnlyIfAlive;
+  if (!formulaTransition) {
+    if (gainOnlyIfAlive !== undefined && typeof gainOnlyIfAlive !== 'boolean') {
+      throw new RESOURCE_TRANSITION_TYPE_ERROR('gainOnlyIfAlive must be boolean');
+    }
+    // Survival-gated action gains consume an explicit same-actor boolean.
+    // Capture it in the same read set as transition operands/resource aliases;
+    // formula replay and explicitly ungated actions do not depend on alive and
+    // must not invoke its descriptor trap as an incidental side effect.
+    if (gainOnlyIfAlive !== false) {
+      const aliveEntry = readOwnResourceField(unit, 'alive', 'alive', sourceReadSet);
+      if (!aliveEntry.present || typeof aliveEntry.value !== 'boolean') {
+        unknownResourceField('alive');
+      }
+      alive = aliveEntry.value;
+    }
   }
   resourceAssertReadSetStable(sourceReadSet, field =>
     invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
-  // Survival-gated action gains need an explicit same-actor boolean. Capture
-  // it in the exact same read set as transition operands and resource aliases;
-  // a feature consumer must not preflight alive separately and then pair it
-  // with a later, apparently stable resource snapshot.
-  const requiresAliveKnown = !formula
-    && (safeTransition.gainOnlyIfAlive === undefined || safeTransition.gainOnlyIfAlive !== false);
-  if (requiresAliveKnown
-      && (!aliveDescriptor || !resourceTransitionHasOwn(aliveDescriptor, 'value')
-        || typeof alive !== 'boolean')) {
-    unknownResourceField('alive');
-  }
   const previewUnit = {
     resource: before.value,
     resourceMax: before.max,

@@ -64,7 +64,28 @@ const {
   }
 
   // Explicitly ungated gain and captured formula replay retain their own
-  // semantics and do not require an alive field.
+  // semantics and do not inspect an otherwise irrelevant alive descriptor.
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  for (const [label, transition] of [
+    ['ungated', { gain: 25, max: 100, gainOnlyIfAlive: false }],
+    ['formula', { formula: { before: 50, after: 75, max: 100, consumed_before_gain: false } }]
+  ]) {
+    let aliveDescriptorReads = 0;
+    const actor = new Proxy({ resource: 50, resourceMax: 100 }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'alive') {
+          aliveDescriptorReads += 1;
+          throw new Error(label + ' preview must not inspect unused alive');
+        }
+        return nativeGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    const result = previewResourceTransition(actor, transition);
+    assert.ok(result, label + ' preview remains available without an alive source');
+    assert.equal(aliveDescriptorReads, 0,
+      label + ' preview does not invoke an unused alive descriptor trap');
+  }
+
   const ungated = previewResourceTransition(
     { resource: 40, resourceMax: 100 },
     { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: false }
