@@ -1,6 +1,37 @@
 'use strict';
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
 const model = __require("training/models/r455/model.json");
+const POLICY_RUNTIME_SET = Set;
+const POLICY_RUNTIME_SET_ADD = POLICY_RUNTIME_SET.prototype.add;
+const POLICY_RUNTIME_SET_HAS = POLICY_RUNTIME_SET.prototype.has;
+const POLICY_RUNTIME_REFLECT_APPLY = Reflect.apply;
+const POLICY_RUNTIME_DEFINE_PROPERTY = Object.defineProperty;
+const POLICY_RUNTIME_STRING = String;
+
+function policyRuntimeSetAdd(set, value) {
+  POLICY_RUNTIME_REFLECT_APPLY(POLICY_RUNTIME_SET_ADD, set, [value]);
+}
+
+function policyRuntimeSetHas(set, value) {
+  return POLICY_RUNTIME_REFLECT_APPLY(POLICY_RUNTIME_SET_HAS, set, [value]);
+}
+
+function policyRuntimeSetFromArray(values) {
+  const result = new POLICY_RUNTIME_SET();
+  for (let index = 0; index < values.length; index += 1) policyRuntimeSetAdd(result, values[index]);
+  return result;
+}
+
+function copyPolicyFeatureNames() {
+  const source = model.featureNames;
+  const copied = [];
+  for (let index = 0; index < source.length; index += 1) {
+    POLICY_RUNTIME_DEFINE_PROPERTY(copied, POLICY_RUNTIME_STRING(index), {
+      configurable: true, enumerable: true, writable: true, value: source[index]
+    });
+  }
+  return copied;
+}
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
 if (!model || model.modelSha256 !== MODEL_SHA256 || model.featureNames?.length !== 66) {
@@ -14,7 +45,7 @@ const skillFeatures = model.featureNames.filter(name => name.startsWith('skill_'
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'tokens', 'tokensMax'
 ]);
-const POSITIVE_ACTOR_FEATURE_MAXIMA = new Set(['maxHP', 'resourceMax', 'tokensMax']);
+const POSITIVE_ACTOR_FEATURE_MAXIMA = policyRuntimeSetFromArray(['maxHP', 'resourceMax', 'tokensMax']);
 
 function collectUnknownActorFeatureInputs(actor) {
   const unknownInputs = [];
@@ -35,7 +66,7 @@ function collectUnknownActorFeatureInputs(actor) {
       unknownInputs.push({ field, state: 'malformed' });
       continue;
     }
-    if (POSITIVE_ACTOR_FEATURE_MAXIMA.has(field) && value <= 0) {
+    if (policyRuntimeSetHas(POSITIVE_ACTOR_FEATURE_MAXIMA, field) && value <= 0) {
       unknownInputs.push({ field, state: 'nonpositive_maximum' });
     }
   }
@@ -193,7 +224,7 @@ function incompleteEngineStateDecision(input, error) {
   // the independent missing/malformed mechanic-state blockers that prevented
   // the sibling candidate from being scored.
   const blockers = [...unresolvedOutcomes, ...mechanicBlockers];
-  const unresolvedOutcomeKeys = new Set(unresolvedOutcomes.map(row =>
+  const unresolvedOutcomeKeys = policyRuntimeSetFromArray(unresolvedOutcomes.map(row =>
     row.skillName + '::' + row.reasonCode));
   const rankedActions = actions.map((action, index) => {
     const skill = ownDataValue(action, 'skill');
@@ -366,7 +397,7 @@ function withPolicySelector(options = {}) {
 }
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
-    featureCount: model.featureNames.length, featureNames: [...model.featureNames], status: 'frozen_synthetic_research_policy',
+    featureCount: model.featureNames.length, featureNames: copyPolicyFeatureNames(), status: 'frozen_synthetic_research_policy',
     sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
 }
 module.exports = Object.freeze({
