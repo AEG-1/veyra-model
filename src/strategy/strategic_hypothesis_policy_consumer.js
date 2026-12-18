@@ -13,6 +13,62 @@ const RESULT_SCHEMA = 'veyra.strategic_mechanics_hypothesis_policy_decision.v1';
 const POLICY_QUALIFICATION = 'heuristic_reference_only_not_win_probability';
 const FIXED_RANDOM_SEED = 20261105;
 
+// This public adapter accepts caller-owned Proxy option records. Capture all
+// mutable same-realm intrinsics before descriptor traps can poison the realm.
+const SAFE_APPLY = Reflect.apply;
+const SAFE_ARRAY_IS_ARRAY = Array.isArray;
+const SAFE_ARRAY_MAP = Array.prototype.map;
+const SAFE_ARRAY_FILTER = Array.prototype.filter;
+const SAFE_ARRAY_FIND = Array.prototype.find;
+const SAFE_ARRAY_FLAT_MAP = Array.prototype.flatMap;
+const SAFE_ARRAY_SLICE = Array.prototype.slice;
+const SAFE_ARRAY_PUSH = Array.prototype.push;
+const SAFE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS = Object.getOwnPropertyDescriptors;
+const SAFE_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const SAFE_OBJECT_CREATE = Object.create;
+const SAFE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const SAFE_OBJECT_HAS_OWN = Object.hasOwn;
+const SAFE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const SAFE_OBJECT_KEYS = Object.keys;
+const SAFE_OBJECT_ENTRIES = Object.entries;
+const SAFE_NUMBER_IS_FINITE = Number.isFinite;
+const SAFE_SET_HAS = Set.prototype.has;
+const SAFE_SET_ADD = Set.prototype.add;
+const SAFE_MAP_HAS = Map.prototype.has;
+const SAFE_MAP_SET = Map.prototype.set;
+const SAFE_MAP_GET = Map.prototype.get;
+
+function safeArrayMap(value, callback) { return SAFE_APPLY(SAFE_ARRAY_MAP, value, [callback]); }
+function safeArrayFilter(value, callback) { return SAFE_APPLY(SAFE_ARRAY_FILTER, value, [callback]); }
+function safeArrayFind(value, callback) { return SAFE_APPLY(SAFE_ARRAY_FIND, value, [callback]); }
+function safeArrayFlatMap(value, callback) { return SAFE_APPLY(SAFE_ARRAY_FLAT_MAP, value, [callback]); }
+function safeArraySlice(value, start, end) {
+  return SAFE_APPLY(SAFE_ARRAY_SLICE, value, end === undefined ? [start] : [start, end]);
+}
+function safeArrayPush(value, item) { return SAFE_APPLY(SAFE_ARRAY_PUSH, value, [item]); }
+function safeSetHas(value, item) { return SAFE_APPLY(SAFE_SET_HAS, value, [item]); }
+function safeSetAdd(value, item) { return SAFE_APPLY(SAFE_SET_ADD, value, [item]); }
+function safeMapHas(value, item) { return SAFE_APPLY(SAFE_MAP_HAS, value, [item]); }
+function safeMapSet(value, key, item) { return SAFE_APPLY(SAFE_MAP_SET, value, [key, item]); }
+function safeMapGet(value, key) { return SAFE_APPLY(SAFE_MAP_GET, value, [key]); }
+function safeObjectHasOwn(value, key) { return SAFE_APPLY(SAFE_HAS_OWN_PROPERTY, value, [key]); }
+function safeArrayConcat(left, right) {
+  const output = [];
+  for (let index = 0; index < left.length; index += 1) safeArrayPush(output, left[index]);
+  for (let index = 0; index < right.length; index += 1) safeArrayPush(output, right[index]);
+  return output;
+}
+function safeObjectEntries(value) {
+  const keys = SAFE_OBJECT_KEYS(value);
+  const entries = [];
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    safeArrayPush(entries, [key, value[key]]);
+  }
+  return entries;
+}
+
 function fail(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -20,36 +76,36 @@ function fail(code, message) {
 }
 
 function ownDataRecord(value, label, allowedKeys = null) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || SAFE_ARRAY_IS_ARRAY(value)) {
     throw new TypeError(label + ' must be a plain own-data object');
   }
   let prototype;
   let descriptors;
   try {
-    prototype = Object.getPrototypeOf(value);
-    descriptors = Object.getOwnPropertyDescriptors(value);
+    prototype = SAFE_OBJECT_GET_PROTOTYPE_OF(value);
+    descriptors = SAFE_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
   } catch (_reflectionError) {
     throw new TypeError(label + ' descriptors must be safely readable');
   }
   if (prototype !== Object.prototype && prototype !== null) {
     throw new TypeError(label + ' must not inherit configuration values');
   }
-  const keys = Reflect.ownKeys(descriptors);
-  const output = Object.create(null);
-  for (const key of keys) {
+  const keys = SAFE_REFLECT_OWN_KEYS(descriptors);
+  const output = SAFE_OBJECT_CREATE(null);
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {\n    const key = keys[keyIndex];
     if (typeof key !== 'string') {
       throw new TypeError(label + ' cannot contain symbol keys');
     }
     const descriptor = descriptors[key];
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    if (!safeObjectHasOwn(descriptor, 'value')
         || descriptor.enumerable !== true) {
       throw new TypeError(label + ' must contain enumerable own data properties only');
     }
-    if (allowedKeys && !allowedKeys.has(key)) {
+    if (allowedKeys && !safeSetHas(allowedKeys, key)) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_OPTION_UNSUPPORTED',
         label + ' contains unsupported option: ' + key);
     }
-    Object.defineProperty(output, key, {
+    SAFE_OBJECT_DEFINE_PROPERTY(output, key, {
       value: descriptor.value,
       enumerable: true,
       configurable: true,
@@ -60,15 +116,15 @@ function ownDataRecord(value, label, allowedKeys = null) {
 }
 
 function normalizePolicyOptions(policyOptions) {
-  const allowed = new Set(['actionResolvers', 'weights']);
+  const allowed = new Set();\n  safeSetAdd(allowed, 'actionResolvers');\n  safeSetAdd(allowed, 'weights');
   const supplied = policyOptions === undefined
-    ? Object.create(null)
+    ? SAFE_OBJECT_CREATE(null)
     : ownDataRecord(policyOptions, 'policyOptions', allowed);
 
-  const actionResolvers = Object.hasOwn(supplied, 'actionResolvers')
+  const actionResolvers = SAFE_OBJECT_HAS_OWN(supplied, 'actionResolvers')
     ? ownDataRecord(supplied.actionResolvers, 'policyOptions.actionResolvers')
-    : Object.create(null);
-  for (const [name, resolver] of Object.entries(actionResolvers)) {
+    : SAFE_OBJECT_CREATE(null);
+  const resolverEntries = safeObjectEntries(actionResolvers);\n  for (let index = 0; index < resolverEntries.length; index += 1) {\n    const name = resolverEntries[index][0];\n    const resolver = resolverEntries[index][1];
     if (!name.trim() || name === '__proto__' || name === 'constructor'
         || typeof resolver !== 'function') {
       throw new TypeError('policyOptions.actionResolvers must map safe nonempty names to resolver functions');
@@ -76,14 +132,14 @@ function normalizePolicyOptions(policyOptions) {
   }
 
   const weights = { ...StrategicPolicy.DEFAULT_WEIGHTS };
-  if (Object.hasOwn(supplied, 'weights')) {
+  if (SAFE_OBJECT_HAS_OWN(supplied, 'weights')) {
     const overrides = ownDataRecord(supplied.weights, 'policyOptions.weights');
-    for (const [name, value] of Object.entries(overrides)) {
-      if (!Object.hasOwn(StrategicPolicy.DEFAULT_WEIGHTS, name)) {
+    const weightEntries = safeObjectEntries(overrides);\n    for (let index = 0; index < weightEntries.length; index += 1) {\n      const name = weightEntries[index][0];\n      const value = weightEntries[index][1];
+      if (!SAFE_OBJECT_HAS_OWN(StrategicPolicy.DEFAULT_WEIGHTS, name)) {
         fail('STRATEGIC_HYPOTHESIS_POLICY_WEIGHT_UNSUPPORTED',
           'policyOptions.weights contains an unsupported material weight: ' + name);
       }
-      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      if (typeof value !== 'number' || !SAFE_NUMBER_IS_FINITE(value) || value < 0) {
         throw new TypeError('policyOptions.weights values must be finite nonnegative numbers');
       }
       weights[name] = value;
@@ -112,7 +168,7 @@ function scorePolicyWorld({
     randomSeed: FIXED_RANDOM_SEED
   });
   if (!decision || decision.task !== 'strategic_move_selection'
-      || !Array.isArray(decision.rankedActions)
+      || !SAFE_ARRAY_IS_ARRAY(decision.rankedActions)
       || decision.rankedActions.length !== legalActions.length) {
     fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_COVERAGE_INCOMPLETE',
       'PolicyRuntime did not return one row for every current-world candidate');
@@ -127,38 +183,38 @@ function scorePolicyWorld({
   }
 
   const actionByExecutionKey = new Map();
-  for (const action of legalActions) {
+  for (let actionIndex = 0; actionIndex < legalActions.length; actionIndex += 1) {\n    const action = legalActions[actionIndex];
     const executionKey = LiveHypothesis.candidateExecutionIdentity(action);
-    if (actionByExecutionKey.has(executionKey)) {
+    if (safeMapHas(actionByExecutionKey, executionKey)) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_CANDIDATE_IDENTITY_LOST',
         'the world candidate set contains duplicate execution identities');
     }
-    actionByExecutionKey.set(executionKey, action);
+    safeMapSet(actionByExecutionKey, executionKey, action);
   }
   const seenExecutionKeys = new Set();
   const rankedActions = [];
   const candidateScores = [];
   let nextEligibleRank = 1;
-  for (const row of decision.rankedActions) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)
+  for (let rowIndex = 0; rowIndex < decision.rankedActions.length; rowIndex += 1) {\n    const row = decision.rankedActions[rowIndex];
+    if (!row || typeof row !== 'object' || SAFE_ARRAY_IS_ARRAY(row)
         || (row.rankingEligible !== true && row.rankingEligible !== false)) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_ROW_INVALID',
         'PolicyRuntime returned a malformed ranked action row');
     }
     const action = row.action;
     const executionKey = action && LiveHypothesis.candidateExecutionIdentity(action);
-    const originalAction = executionKey == null ? null : actionByExecutionKey.get(executionKey);
+    const originalAction = executionKey == null ? null : safeMapGet(actionByExecutionKey, executionKey);
     if (!originalAction || action !== originalAction
         || LiveHypothesis.candidateContractIdentity(action)
           !== LiveHypothesis.candidateContractIdentity(originalAction)
-        || seenExecutionKeys.has(executionKey)) {
+        || safeSetHas(seenExecutionKeys, executionKey)) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_CANDIDATE_IDENTITY_LOST',
         'PolicyRuntime did not preserve a unique exact source candidate object');
     }
-    seenExecutionKeys.add(executionKey);
+    safeSetAdd(seenExecutionKeys, executionKey);
     const decisionScore = row.decisionScore;
     if (hasQualifiedHeuristic && row.rankingEligible
-        && (typeof decisionScore !== 'number' || !Number.isFinite(decisionScore))) {
+        && (typeof decisionScore !== 'number' || !SAFE_NUMBER_IS_FINITE(decisionScore))) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_VALUE_INVALID',
         'a rankable StrategicPolicy candidate must have a finite deterministic score');
     }
@@ -172,37 +228,37 @@ function scorePolicyWorld({
     }
     const decisionBasis = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
       ? row.decisionBasis : null;
-    const uncertainty = Array.isArray(row.procResolutionUncertainty)
-      ? row.procResolutionUncertainty.filter(value => typeof value === 'string' && value.trim())
+    const uncertainty = SAFE_ARRAY_IS_ARRAY(row.procResolutionUncertainty)
+      ? safeArrayFilter(row.procResolutionUncertainty, value => typeof value === 'string' && value.trim())
       : [];
     const validation = row.inputValidation && typeof row.inputValidation === 'object'
-      && !Array.isArray(row.inputValidation)
+      && !SAFE_ARRAY_IS_ARRAY(row.inputValidation)
       ? {
         status: typeof row.inputValidation.status === 'string' ? row.inputValidation.status : null,
         code: typeof row.inputValidation.code === 'string' ? row.inputValidation.code : null,
         field: typeof row.inputValidation.field === 'string' ? row.inputValidation.field : null,
-        fields: Array.isArray(row.inputValidation.fields)
-          ? row.inputValidation.fields.filter(value => typeof value === 'string') : [],
-        reasons: Array.isArray(row.inputValidation.reasons)
-          ? row.inputValidation.reasons.filter(value => value && typeof value === 'object').map(value => ({
+        fields: SAFE_ARRAY_IS_ARRAY(row.inputValidation.fields)
+          ? safeArrayFilter(row.inputValidation.fields, value => typeof value === 'string') : [],
+        reasons: SAFE_ARRAY_IS_ARRAY(row.inputValidation.reasons)
+          ? safeArrayMap(safeArrayFilter(row.inputValidation.reasons, value => value && typeof value === 'object'), value => ({
             field: typeof value.field === 'string' ? value.field : null,
             code: typeof value.code === 'string' ? value.code : null,
             reason: typeof value.reason === 'string' ? value.reason : null
           })) : []
       } : null;
     const deterministic = row.deterministic && typeof row.deterministic === 'object'
-      && !Array.isArray(row.deterministic)
+      && !SAFE_ARRAY_IS_ARRAY(row.deterministic)
       ? {
         reasonCode: typeof row.deterministic.reasonCode === 'string'
           ? row.deterministic.reasonCode : null,
-        unresolvedInputs: Array.isArray(row.deterministic.unresolvedInputs)
-          ? row.deterministic.unresolvedInputs.map(value => typeof value === 'string'
+        unresolvedInputs: SAFE_ARRAY_IS_ARRAY(row.deterministic.unresolvedInputs)
+          ? safeArrayMap(row.deterministic.unresolvedInputs, value => typeof value === 'string'
             ? value : value && typeof value.field === 'string' ? value.field : null)
-            .filter(value => typeof value === 'string' && value.trim())
+            ).filter(value => typeof value === 'string' && value.trim())
           : []
       } : null;
 
-    rankedActions.push({
+    safeArrayPush(rankedActions, {
       action: originalAction,
       rankingEligible: row.rankingEligible,
       decisionScore: row.rankingEligible ? decisionScore : null,
@@ -211,7 +267,7 @@ function scorePolicyWorld({
       ...(validation ? { inputValidation: validation } : {}),
       ...(deterministic ? { deterministic } : {})
     });
-    candidateScores.push({
+    safeArrayPush(candidateScores, {
       executionKey,
       rankingEligible: row.rankingEligible,
       decisionScore: row.rankingEligible ? decisionScore : null,
@@ -248,18 +304,18 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
   if (typeof actorId !== 'string' || !actorId.trim()) {
     throw new TypeError('actorId must be a nonempty current-viewer actor identity');
   }
-  if (!Array.isArray(legalActions)) {
+  if (!SAFE_ARRAY_IS_ARRAY(legalActions)) {
     throw new TypeError('legalActions must be the baseline current-viewer candidate array');
   }
   if (candidateSetProvider != null && typeof candidateSetProvider !== 'function') {
     throw new TypeError('candidateSetProvider must be the maintained synchronous per-world candidate provider');
   }
-  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios)
+  if (!hypothesisSet || !SAFE_ARRAY_IS_ARRAY(hypothesisSet.scenarios)
       || hypothesisSet.scenarios.length === 0) {
     throw new TypeError('hypothesisSet must contain at least one mechanics world');
   }
   const normalized = normalizePolicyOptions(policyOptions);
-  const worldDiagnostics = hypothesisSet.scenarios.map((scenario, worldIndex) => ({
+  const worldDiagnostics = safeArrayMap(hypothesisSet.scenarios, (scenario, worldIndex) => ({
     worldIndex,
     scenarioId: String(scenario.scenarioId),
     status: 'not_scored_no_outcome_resolvable_candidates',
@@ -272,7 +328,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     scoreableCandidateCount: 0,
     rankingEligibleCandidateCount: 0
   }));
-  const scoreRowsByWorld = hypothesisSet.scenarios.map(() => []);
+  const scoreRowsByWorld = safeArrayMap(hypothesisSet.scenarios, () => []);
 
   const ranking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet,
@@ -296,7 +352,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
         hypothesisScenario: scenario
       });
       const diagnostic = worldDiagnostics[worldIndex];
-      const eligibleCount = scored.candidateScores.filter(row => row.rankingEligible).length;
+      const eligibleCount = safeArrayFilter(scored.candidateScores, row => row.rankingEligible).length;
       const selectionStatus = scored.decision.selectionStatus;
       diagnostic.status = scored.decision.evaluatorQualification === POLICY_QUALIFICATION
         ? (eligibleCount > 0 ? 'scored'
@@ -324,10 +380,10 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
 
   const handleByExecutionKey = new Map(ranking.rankedCandidates.map(row =>
     [row.executionKey, row.candidateHandle]));
-  const worldPolicyEvaluations = worldDiagnostics.map((diagnostic, worldIndex) => {
+  const worldPolicyEvaluations = safeArrayMap(worldDiagnostics, (diagnostic, worldIndex) => {
     const coverage = ranking.candidateSetCoverage.allWorlds[worldIndex];
-    const candidateScores = scoreRowsByWorld[worldIndex].map(row => ({
-      candidateHandle: handleByExecutionKey.get(row.executionKey) || null,
+    const candidateScores = safeArrayMap(scoreRowsByWorld[worldIndex], row => ({
+      candidateHandle: safeMapGet(handleByExecutionKey, row.executionKey) || null,
       rankingEligible: row.rankingEligible,
       decisionScore: row.decisionScore,
       decisionBasis: row.decisionBasis,
@@ -336,7 +392,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     // LiveHypothesis does not call PolicyRuntime for an unresolved candidate.
     // Preserve that exact candidate as an unscored row from its world-bound
     // availability receipt; do not submit it to the scorer or synthesize a score.
-    const unresolvedCandidateScores = ranking.rankedCandidates.flatMap(candidate => {
+    const unresolvedCandidateScores = safeArrayFlatMap(ranking.rankedCandidates, candidate => {
       // Legacy availabilityByWorld.status intentionally groups action-outcome
       // and Engine-input failures. Use the richer disposition: PolicyRuntime's
       // engine_unscorable row is already in candidateScores and must not be
@@ -354,8 +410,8 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
         decisionBasis: 'unresolved_action_outcome',
         rank: null,
         reasonCode: unresolvedWorld.reasonCode || 'ACTION_ORACLE_TERMINAL_OUTCOME_UNKNOWN',
-        unresolvedInputs: Array.isArray(unresolvedWorld.unresolvedInputs)
-          ? unresolvedWorld.unresolvedInputs.slice() : []
+        unresolvedInputs: SAFE_ARRAY_IS_ARRAY(unresolvedWorld.unresolvedInputs)
+          ? safeArraySlice(unresolvedWorld.unresolvedInputs, 0) : []
       }];
     });
     const allCandidatesActionUnresolved = (coverage?.candidateCount || 0) > 0
@@ -376,10 +432,10 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       candidateCount: coverage?.candidateCount ?? diagnostic.candidateCount,
       scoreableCandidateCount: coverage?.scoreableCandidateCount ?? diagnostic.scoreableCandidateCount,
       rankingEligibleCandidateCount: diagnostic.rankingEligibleCandidateCount,
-      candidateScores: [...candidateScores, ...unresolvedCandidateScores]
+      candidateScores: safeArrayConcat(candidateScores, unresolvedCandidateScores)
     };
   });
-  const firstPolicyWorld = worldPolicyEvaluations.find(row => row.modelVersion) || null;
+  const firstPolicyWorld = safeArrayFind(worldPolicyEvaluations, row => row.modelVersion) || null;
   const firstQualifiedWorld = worldPolicyEvaluations.find(row =>
     row.evaluatorQualification === POLICY_QUALIFICATION) || null;
   return {
@@ -400,8 +456,8 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
           && row.evaluatorQualification === POLICY_QUALIFICATION).length,
       abstainedWorldCount: worldPolicyEvaluations.filter(row =>
         row.status.startsWith('abstained_')).length,
-      actionResolverCount: Object.keys(normalized.actionResolvers).length,
-      actionResolverProvenance: Object.keys(normalized.actionResolvers).length
+      actionResolverCount: SAFE_OBJECT_KEYS(normalized.actionResolvers).length,
+      actionResolverProvenance: SAFE_OBJECT_KEYS(normalized.actionResolvers).length
         ? 'caller_supplied_not_authenticated_by_adapter' : 'none',
       weights: { ...normalized.weights },
       luckSampling: { status: 'disabled_for_world_comparison', samples: 0 }
