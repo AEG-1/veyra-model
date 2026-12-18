@@ -778,6 +778,13 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
             cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
             resourceReadiness:'satisfied',statusRestrictions:'satisfied',
             modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          },
+          currentViewerDescriptorObservation:{
+            source:'same_response_current_viewer_me_skills',
+            authority:'observational_only_not_legality',
+            cooldownRemaining:{status:'inherited',value:null,sourceState:'inherited'},
+            chargesRemaining:{status:'present_without_value',value:null,sourceState:'null'},
+            available:{status:'invalid_source_state',value:null}
           }
         },
         candidateDisposition:{
