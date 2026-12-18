@@ -1223,7 +1223,25 @@ for (const [label, configure, path] of [
   const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
   assert.equal(enemy.frostfireEffectsFieldState, 'accessor');
   assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
+  assert.equal(Object.hasOwn(enemy.sourceFieldStates, 'frostfireEffects'), false);
   assert.equal(getterCalls, 0);
+}
+
+// Present Frostfire source data uses the dedicated knownness property
+// without widening the strict Stun/Burn sourceFieldStates map.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.frostfireEffects = [{
+    remainingDamage: 20, totalDamage: 20, turns: 2, turnsRemaining: 2
+  }];
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.frostfireEffectsFieldState, 'nonempty_array');
+  assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
+  assert.equal(Object.hasOwn(enemy.sourceFieldStates, 'frostfireEffects'), false);
 }
 
 {
