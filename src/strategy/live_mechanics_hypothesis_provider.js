@@ -77,13 +77,16 @@ const PROJECTED_SOURCE_FIELD_STATES = Object.freeze([
   'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
   'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
   'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
-  'empty_object', 'nonempty_object', 'malformed_type', 'accessor', 'inherited', 'uninspectable'
+  'empty_object', 'nonempty_object', 'malformed_type', 'accessor', 'inherited'
 ]);
 function isProjectedSourceFieldState(value) {
   for (let index = 0; index < PROJECTED_SOURCE_FIELD_STATES.length; index += 1) {
     if (PROJECTED_SOURCE_FIELD_STATES[index] === value) return true;
   }
   return false;
+}
+function isProjectedFrostfireSourceFieldState(value) {
+  return value === 'uninspectable' || isProjectedSourceFieldState(value);
 }
 
 function inspectProjectedOwnField(unit, field) {
@@ -138,7 +141,7 @@ function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
         || !LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, stateDescriptor, ['value'])
         || stateDescriptor.enumerable !== true
         || typeof stateDescriptor.value !== 'string'
-        || !isProjectedSourceFieldState(stateDescriptor.value)) {
+        || !isProjectedFrostfireSourceFieldState(stateDescriptor.value)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
     const sourceState = stateDescriptor.value;
