@@ -98,7 +98,9 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
 function createLegalActionsProvider({
   enableRootPowerSlash = false,
   excludeRootTargetId = null,
-  markUnresolvedTargetId = null
+  markUnresolvedTargetId = null,
+  emptyRootCandidateSet = false,
+  omitNativeEmptyMetadata = false
 } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
   const declaredNativeActionNames = Runner.listCatalogNativeActionSkills('Paladin');
@@ -112,7 +114,7 @@ function createLegalActionsProvider({
     evidence: FIXTURE_EVIDENCE
   }));
 
-  return function legalActionsProvider(roster, currentActorId) {
+  return function legalActionsProvider(roster, currentActorId, decisionContext = {}) {
     const actor = roster.find(unit => String(unit.id) === String(currentActorId));
     if (!actor) throw new Error('R824 fixture received an unknown actor');
     const allLivingTargetIds = roster
@@ -139,8 +141,11 @@ function createLegalActionsProvider({
         evidence: FIXTURE_EVIDENCE
       }));
     const actionSkill = isRootActor ? rootSkill : responseSkill;
-    const availableSkillNames = new Set([actionSkill]);
-    if (isRootActor && eligibleTargetIds.length > 0 && enableRootPowerSlash === true) {
+    const availableSkillNames = new Set(
+      isRootActor && emptyRootCandidateSet === true ? [] : [actionSkill]
+    );
+    if (isRootActor && emptyRootCandidateSet !== true
+        && eligibleTargetIds.length > 0 && enableRootPowerSlash === true) {
       availableSkillNames.add('Power Slash');
     }
     const excludedSkills = declaredSkillNames
@@ -186,7 +191,7 @@ function createLegalActionsProvider({
         });
       }
     }
-    return {
+    const provided = {
       complete: true,
       evidence: FIXTURE_EVIDENCE,
       coverage: {
@@ -209,8 +214,99 @@ function createLegalActionsProvider({
       },
       actions
     };
+    if (isRootActor && emptyRootCandidateSet === true && omitNativeEmptyMetadata !== true) {
+      const decisionStateSha256 = typeof decisionContext.decisionStateSha256 === 'string'
+        ? decisionContext.decisionStateSha256 : DIGEST('8');
+      const decisionKey = 'r824-test-native-empty:' + String(currentActorId) + ':' + decisionStateSha256;
+      const skillDispositionReport = declaredSkillNames.map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: 'test_native_empty_set_no_legal_candidate',
+        reason: 'The complete synthetic Native fixture explicitly excluded this runtime skill in this decision world.',
+        evidence: FIXTURE_EVIDENCE,
+        legalActionCount: 0,
+        unresolvedGates: [],
+        unresolvedInputs: [],
+        providerCallbackBindings: {
+          availability: null,
+          target: null,
+          actionEnvelopes: []
+        }
+      }));
+      const nativeDecisionMetadata = {
+        actorId: String(currentActorId),
+        decisionKey,
+        decisionBinding: {
+          decisionKey,
+          decisionStateSha256,
+          invocation: 1,
+          providerId: 'veyra-r824-test-native-empty-provider',
+          providerConfigSha256: DIGEST('9')
+        },
+        providerCallbackBindingEchoRequired: true,
+        runtimeInventory: {
+          mode: 'decision_bound_runtime_inventory',
+          skillNames: declaredSkillNames.slice(),
+          candidateSkillNames: declaredSkillNames.slice(),
+          unrecognizedSkillNames: [],
+          unrecognizedSkillDispositions: [],
+          evidence: {
+            complete: true,
+            actorId: String(currentActorId),
+            decisionKey,
+            source: 'fixture-only R824 Native empty-set inventory'
+          }
+        },
+        skillDispositionReport
+      };
+      Object.defineProperty(actions, '_nativeDecisionMetadata', {
+        value: nativeDecisionMetadata,
+        enumerable: false,
+        configurable: false,
+        writable: false
+      });
+    }
+    return provided;
   };
 }
+
+const directNativeEmptyProvider = createLegalActionsProvider({
+  emptyRootCandidateSet: true
+});
+const directNativeEmptyProvided = directNativeEmptyProvider(
+  baseScenario.initialState,
+  actorId,
+  { decisionStateSha256: DIGEST('8') }
+);
+const directNativeEmptySummary = LiveHypothesis.summarizeExplicitNativeEmptyCandidateSetForTest(
+  directNativeEmptyProvided.actions._nativeDecisionMetadata,
+  actorId
+);
+const directNativeMetadata = directNativeEmptyProvided.actions._nativeDecisionMetadata;
+const directNativeInventory = directNativeMetadata?.runtimeInventory;
+const directNativeDecisionBinding = directNativeMetadata?.decisionBinding;
+assert.equal(directNativeEmptySummary.status, 'explicit_complete_native_empty_set',
+  'the Native fixture sidecar must satisfy the maintained empty-set evidence contract: '
+    + JSON.stringify({
+      summary: directNativeEmptySummary,
+      metadataPresent: directNativeMetadata != null,
+      actorMatches: directNativeMetadata?.actorId === actorId,
+      echoRequired: directNativeMetadata?.providerCallbackBindingEchoRequired === true,
+      metadataKeyMatches: directNativeMetadata?.decisionKey === directNativeDecisionBinding?.decisionKey,
+      evidenceComplete: directNativeInventory?.evidence?.complete === true,
+      inventoryActorMatches: directNativeInventory?.evidence?.actorId === actorId,
+      inventoryKeyMatches: directNativeInventory?.evidence?.decisionKey === directNativeDecisionBinding?.decisionKey,
+      inventoryMode: directNativeInventory?.mode,
+      skillNamesLength: directNativeInventory?.skillNames?.length,
+      unknownSkillNamesLength: directNativeInventory?.unrecognizedSkillNames?.length,
+      unknownSkillDispositionsLength: directNativeInventory?.unrecognizedSkillDispositions?.length,
+      stateDigestLength: directNativeDecisionBinding?.decisionStateSha256?.length,
+      stateDigestHex: /^[a-f0-9]{64}$/i.test(directNativeDecisionBinding?.decisionStateSha256 ?? ''),
+      providerConfigDigestLength: directNativeDecisionBinding?.providerConfigSha256?.length,
+      providerConfigDigestHex: /^[a-f0-9]{64}$/i.test(directNativeDecisionBinding?.providerConfigSha256 ?? ''),
+      invocation: directNativeDecisionBinding?.invocation,
+      providerId: directNativeDecisionBinding?.providerId
+    }));
 
 const standardProvider = createLegalActionsProvider();
 const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
@@ -220,6 +316,13 @@ const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   continuationPolicy: 'material_baseline',
   maxCandidates: 16
 }).legalActions;
+assert.ok(Array.isArray(baselineLegalActions) && baselineLegalActions.length > 0,
+  'the baseline provider must return at least one legal action before Native proof comparison');
+
+const directNativeProofRow =
+  directNativeEmptyProvided.actions._nativeDecisionMetadata.skillDispositionReport[0];
+assert.equal(directNativeProofRow?.reasonCode, 'test_native_empty_set_no_legal_candidate',
+  'the issuer proof report must retain its Native-specific exclusion reason');
 
 const lowTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-mechanics-join-low-target',
@@ -274,7 +377,12 @@ function createRolloutContextProvider({
   horizonPlies = 32,
   maxTotalBranches = 1024,
   scaleFixture = false,
-  reusePrevalidatedRootActionSet = false
+  reusePrevalidatedRootActionSet = false,
+  emptyRootCandidateWorldIndex = null,
+  omitNativeEmptyMetadata = false,
+  chaosEruptionInputsProvider = null,
+  chaosRecoveryHealMultiplierProvider = null,
+  chaosOwnerStartProviderIdentity = null
 } = {}) {
   return function rolloutContextProvider({ initialState, scenario, worldIndex }) {
     const hypothesisOptions = Array.isArray(scenario.hypothesisTrace)
@@ -284,7 +392,9 @@ function createRolloutContextProvider({
       ? 'enemy-paladin-5' : null;
     const legalActionsProvider = createLegalActionsProvider({
       enableRootPowerSlash,
-      excludeRootTargetId
+      excludeRootTargetId,
+      emptyRootCandidateSet: emptyRootCandidateWorldIndex === worldIndex,
+      omitNativeEmptyMetadata
     });
     const stateWorlds = [];
     for (let stateIndex = 0; stateIndex < stateWorldCount; stateIndex += 1) {
@@ -344,6 +454,9 @@ function createRolloutContextProvider({
       worlds: stateWorlds,
       opponentPolicies,
       legalActionsProvider,
+      ...(chaosEruptionInputsProvider != null ? { chaosEruptionInputsProvider } : {}),
+      ...(chaosRecoveryHealMultiplierProvider != null ? { chaosRecoveryHealMultiplierProvider } : {}),
+      ...(chaosOwnerStartProviderIdentity != null ? { chaosOwnerStartProviderIdentity } : {}),
       legalActionProviderIdentity: {
         id: 'r824-synthetic-mechanics-world-legal-actions',
         version: '1',
@@ -414,6 +527,78 @@ const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPol
   baselineLegalActions,
   rolloutContextProvider
 });
+
+// The conditional scorer may treat a mechanics world with no Native candidates
+// as an explicit absence only when the producer-issued hidden metadata sidecar
+// survives the R824 snapshot and R173 root preflight. The other mechanics world
+// still returns its normal candidate set, so this exercises a real world-wise
+// candidate union rather than an all-empty shortcut.
+const nativeEmptyWorldResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    emptyRootCandidateWorldIndex: 0
+  })
+});
+assert.equal(nativeEmptyWorldResult.ranking.candidateSetCoverage.complete, true,
+  'a producer-bound Native empty-set disposition completes candidate coverage for the absent mechanics world: '
+    + JSON.stringify({
+      candidateSetCoverage: {
+        complete: nativeEmptyWorldResult.ranking.candidateSetCoverage.complete,
+        allWorlds: nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds?.map(world => ({
+          worldIndex: world.worldIndex,
+          complete: world.complete,
+          candidateCount: world.candidateCount,
+          nativeEmptySetDisposition: world.nativeEmptySetDisposition
+        }))
+      },
+      candidateAvailability: nativeEmptyWorldResult.ranking.rankedCandidates[0]?.availabilityByWorld?.map(world => ({
+        worldIndex: world.worldIndex,
+        nativeEmptySetDisposition: world.nativeEmptySetDisposition
+      }))
+    }));
+assert.deepEqual(
+  nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds.map(world => world.candidateCount),
+  [0, nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds[1].candidateCount],
+  'the first mechanics world must retain its explicit zero-candidate disposition while the second keeps its candidates'
+);
+assert.ok(nativeEmptyWorldResult.ranking.candidateSetCoverage.allWorlds[1].candidateCount > 0);
+const nativeEmptyWorldCandidate = nativeEmptyWorldResult.ranking.rankedCandidates.find(row =>
+  row.executionKey === LiveHypothesis.candidateExecutionIdentity(baselineLegalActions[0]));
+assert.ok(nativeEmptyWorldCandidate);
+assert.equal(nativeEmptyWorldCandidate.availabilityByWorld[0].nativeEmptySetDisposition.status,
+  'explicit_complete_native_empty_set',
+  'R824 must forward the issuer decision binding and exact Native skill disposition report to LiveHypothesis');
+const nativeEmptyCandidateDisposition =
+  nativeEmptyWorldCandidate.availabilityByWorld[0].candidateDisposition;
+assert.equal(nativeEmptyCandidateDisposition.skillStatus, 'excluded');
+const issuerProofForCandidate = nativeEmptyWorldCandidate.availabilityByWorld[0]
+  .nativeEmptySetDisposition.excludedSkillDispositions.find(row =>
+    row.skillName === (typeof baselineLegalActions[0].skill === 'string'
+      ? baselineLegalActions[0].skill : baselineLegalActions[0].skill?.name));
+assert.equal(issuerProofForCandidate?.reasonCode, 'test_native_empty_set_no_legal_candidate',
+  'the explicit-empty proof summary must retain the issuer reason code');
+assert.equal(nativeEmptyCandidateDisposition.dispositionReportSource, 'candidate_disposition_report',
+  'LiveHypothesis must consume the separate R824 candidate/target projection for display, while the Native issuer report remains the empty-set proof');
+assert.deepEqual(nativeEmptyCandidateDisposition.targetDisposition, { status: 'eligible' },
+  'the scorer must use R824\'s separate target-disposition report without replacing the issuer proof report');
+assert.equal(nativeEmptyWorldResult.ranking.probabilitiesAssigned, false);
+assert.equal(nativeEmptyWorldResult.ranking.liveSubmissionAuthorized, false);
+
+// An empty array or caller-injected lookalike metadata is not an empty-set
+// receipt. The root preflight's opt-in must fail closed when the hidden Native
+// array sidecar is missing.
+assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+  hypothesisSet,
+  actorId,
+  baselineLegalActions,
+  rolloutContextProvider: createRolloutContextProvider({
+    emptyRootCandidateWorldIndex: 0,
+    omitNativeEmptyMetadata: true
+  })
+}), error => error?.code === 'COUNTERFACTUAL_LEGAL_ACTION_SET_INCOMPLETE',
+'an empty Native candidate array without the issuer sidecar must remain incomplete');
 
 function semanticContinuationReceipt(receipt) {
   if (receipt == null) return null;
@@ -1264,6 +1449,1586 @@ assert.equal(stressScale.coverage.issuedContinuationReceiptCount, 1728);
   assert.equal(excludedHeal.candidateDisposition.skillStatus, 'excluded');
   assert.equal(excludedHeal.candidateDisposition.targetDisposition.status, 'not_materialized',
     'an unavailable native action must not borrow the opposing attack target partition');
+}
+
+// A same-realm context Proxy can poison the shared built-ins from its
+// ownKeys/getOwnPropertyDescriptor trap. The public R824 consumer must fail
+// closed before candidate-provider/policy callbacks or per-world coverage can
+// observe a result computed under those replaced methods.
+{
+  let contextProviderCalls = 0;
+  let legalActionProviderCalls = 0;
+  let policyFactoryCalls = 0;
+  let poisonInstalled = false;
+  let failure = null;
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalReflectOwnKeys = Reflect.ownKeys;
+  const originalDeleteProperty = Reflect.deleteProperty;
+  const originalSetPrototypeOf = Object.setPrototypeOf;
+  const originalGetPrototypeOf = Object.getPrototypeOf;
+  const originalObjectCreate = Object.create;
+  const originalArrayPrototypeParent = originalGetPrototypeOf(Array.prototype);
+  const originalError = Error;
+  const originalArrayIndexZero = originalGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLength = originalGetOwnPropertyDescriptor(Array.prototype, 'length');
+  const originalArrayPrototypeOwnKeys = originalReflectOwnKeys(Array.prototype);
+  const originalArrayPrototypeDescriptors = new Array(originalArrayPrototypeOwnKeys.length);
+  for (let index = 0; index < originalArrayPrototypeOwnKeys.length; index += 1) {
+    originalArrayPrototypeDescriptors[index] = originalGetOwnPropertyDescriptor(
+      Array.prototype, originalArrayPrototypeOwnKeys[index]
+    );
+  }
+  const originalArrayIteratorPrototype = originalGetPrototypeOf([][Symbol.iterator]());
+  const originalMapIteratorPrototype = originalGetPrototypeOf(new Map().entries());
+  const originalSetIteratorPrototype = originalGetPrototypeOf(new Set().values());
+  const originalIteratorBasePrototype = originalGetPrototypeOf(originalArrayIteratorPrototype);
+  const protectedSlots = [
+    [Array.prototype, Symbol.iterator],
+    [Array.prototype, 'push'],
+    [Array.prototype, 'map'],
+    [Array.prototype, 'filter'],
+    [Array.prototype, 'find'],
+    [Array.prototype, 'includes'],
+    [Array.prototype, 'some'],
+    [Array.prototype, 'every'],
+    [originalArrayIteratorPrototype, 'next'],
+    [originalMapIteratorPrototype, 'next'],
+    [originalSetIteratorPrototype, 'next'],
+    [originalIteratorBasePrototype, Symbol.iterator],
+    [Map.prototype, 'get'],
+    [Map.prototype, 'set'],
+    [Map.prototype, 'has'],
+    [Set.prototype, 'add'],
+    [Set.prototype, 'has'],
+    [Date, 'now'],
+    [Date.prototype, 'getTime'],
+    [Promise.prototype, 'then'],
+    [Promise.prototype, 'catch'],
+    [Promise.prototype, 'finally'],
+    [Promise, 'resolve'],
+    [Promise, 'reject'],
+    [WeakMap.prototype, 'get'],
+    [WeakMap.prototype, 'set'],
+    [WeakMap.prototype, 'has'],
+    [WeakMap.prototype, 'delete'],
+    [WeakSet.prototype, 'add'],
+    [WeakSet.prototype, 'has'],
+    [WeakSet.prototype, 'delete'],
+    [globalThis, 'Date'],
+    [globalThis, 'Map'],
+    [globalThis, 'Set'],
+    [globalThis, 'Number'],
+    [globalThis, 'RegExp'],
+    [globalThis, 'Promise'],
+    [globalThis, 'WeakMap'],
+    [globalThis, 'WeakSet'],
+    [globalThis, 'structuredClone'],
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object, 'getOwnPropertyDescriptors'],
+    [Object, 'create'],
+    [Object, 'defineProperty'],
+    [Object.prototype, 'hasOwnProperty'],
+    [Reflect, 'ownKeys'],
+    [Number, 'isSafeInteger'],
+    [Number, 'isFinite'],
+    [globalThis, 'Error'],
+    [globalThis, 'String'],
+    [globalThis, 'TypeError'],
+    [globalThis, 'RangeError']
+  ];
+  const originals = new Array(protectedSlots.length);
+  for (let index = 0; index < protectedSlots.length; index += 1) {
+    originals[index] = {
+      target: protectedSlots[index][0],
+      key: protectedSlots[index][1],
+      descriptor: originalGetOwnPropertyDescriptor(
+        protectedSlots[index][0], protectedSlots[index][1]
+      )
+    };
+  }
+  const assertArrayPrototypeRestored = label => {
+    const currentOwnKeys = originalReflectOwnKeys(Array.prototype);
+    assert.deepEqual(currentOwnKeys, originalArrayPrototypeOwnKeys,
+      label + ': Array.prototype own keys must match the pre-poison baseline');
+    for (let index = 0; index < originalArrayPrototypeOwnKeys.length; index += 1) {
+      const key = originalArrayPrototypeOwnKeys[index];
+      assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, key),
+        originalArrayPrototypeDescriptors[index],
+        label + ': Array.prototype descriptor must be restored for ' + String(key));
+    }
+  };
+  let poisonCalls = 0;
+  const installPoison = () => {
+    const throwPoison = function () {
+      poisonCalls += 1;
+      throw new originalError('poisoned same-realm intrinsic must not reach R824 evaluation');
+    };
+    for (let index = 0; index < originals.length; index += 1) {
+      const row = originals[index];
+      if (row.key === Symbol.iterator || row.key === 'next' || row.key === 'push' || row.key === 'map'
+          || row.key === 'filter' || row.key === 'find' || row.key === 'includes'
+          || row.key === 'some' || row.key === 'every'
+          || row.key === 'get' || row.key === 'set' || row.key === 'has'
+          || row.key === 'add' || row.key === 'delete' || row.key === 'now' || row.key === 'getTime'
+          || row.key === 'Date' || row.key === 'Map' || row.key === 'Set'
+          || row.key === 'Number' || row.key === 'RegExp'
+          || row.key === 'Promise' || row.key === 'WeakMap' || row.key === 'WeakSet'
+          || row.key === 'then' || row.key === 'catch' || row.key === 'finally'
+          || row.key === 'resolve' || row.key === 'reject' || row.key === 'structuredClone' || row.key === 'getOwnPropertyDescriptor'
+          || row.key === 'getOwnPropertyDescriptors' || row.key === 'create'
+          || row.key === 'defineProperty' || row.key === 'hasOwnProperty'
+          || row.key === 'ownKeys' || row.key === 'isSafeInteger' || row.key === 'isFinite'
+          || row.key === 'Error' || row.key === 'TypeError' || row.key === 'RangeError'
+          || row.key === 'String') {
+        originalDefineProperty(row.target, row.key, {
+          configurable: true,
+          enumerable: row.descriptor?.enumerable ?? false,
+          writable: true,
+          value: throwPoison
+        });
+      }
+    }
+    originalDefineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      get() { throwPoison(); },
+      set() { throwPoison(); }
+    });
+    poisonInstalled = true;
+  };
+  const restorePoison = () => {
+    for (let index = 0; index < originals.length; index += 1) {
+      const row = originals[index];
+      if (row.descriptor) originalDefineProperty(row.target, row.key, row.descriptor);
+      else originalDeleteProperty(row.target, row.key);
+    }
+    if (originalArrayIndexZero) originalDefineProperty(Array.prototype, '0', originalArrayIndexZero);
+    else originalDeleteProperty(Array.prototype, '0');
+    // Defining Array.prototype[0] grows this array's length; deleting the
+    // accessor does not shrink it, so restore the original descriptor too.
+    originalDefineProperty(Array.prototype, 'length', originalArrayLength);
+  };
+  const context = {
+    worlds: [0, 1].map(stateIndex => ({
+      worldId: 'r824-intrinsic-guard-world-' + stateIndex,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/intrinsic-guard/' + stateIndex,
+      evidenceSha256: DIGEST(stateIndex === 0 ? 'a' : 'b'),
+      scenario: {
+        scenarioId: 'r824-intrinsic-guard-scenario-' + stateIndex,
+        sourceMatchId: 'r824-intrinsic-guard-match-' + stateIndex,
+        sourceMatchStartedAtMs: 100,
+        sourceMatchFinalAtMs: 3000,
+        scenarioStartedAtMs: 110,
+        randomSeed: 82490 + stateIndex,
+        initialActorId: actorId,
+        initiativeOrder: baseScenario.initiativeOrder.slice(),
+        initialStateCluster: 'r824-intrinsic-guard-cluster',
+        syntheticOnly: true,
+        initialState: structuredClone(baseScenario.initialState)
+      }
+    })),
+    opponentPolicies: [
+      {
+        id: 'r824-intrinsic-guard-low', version: '1', configSha256: DIGEST('c'),
+        createPolicy() { policyFactoryCalls += 1; return lowTargetPolicy.createPolicy(); }
+      },
+      {
+        id: 'r824-intrinsic-guard-high', version: '1', configSha256: DIGEST('d'),
+        createPolicy() { policyFactoryCalls += 1; return highTargetPolicy.createPolicy(); }
+      }
+    ],
+    legalActionsProvider(roster, currentActorId) {
+      legalActionProviderCalls += 1;
+      return standardProvider(roster, currentActorId);
+    },
+    legalActionProviderIdentity: {
+      id: 'r824-intrinsic-guard-provider', version: '1', configSha256: DIGEST('e')
+    },
+    beliefProviderIdentity: {
+      id: 'r824-intrinsic-guard-beliefs', version: '1',
+      configSha256: DIGEST('f'), sourceSha256: DIGEST('9')
+    },
+    worldInventory: { complete: false },
+    decisionCursor: { turnNo: 7, actionIndex: 0, eventOrder: 0 },
+    rolloutOptions: {
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 1024
+    }
+  };
+  // The descriptor-throw probe gets its own issuer-created capability
+  // before either same-realm poison cycle. The callback must not depend on a
+  // prior scorer invocation's internal per-scenario bookkeeping.
+  const malformedHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 824,
+    turnNo: 4,
+    actorId,
+    baselineState: baseScenario.initialState,
+    sourceCursor: {
+      sinceLogId: 100,
+      lastLogId: 101,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'mechanics-root-skill-candidate-set',
+      rationale: 'A synthetic mechanics alternative changes the controlled root action candidates while preserving the opponent target roster.',
+      evidenceRefs: ['fixture://r824/mechanics-candidate-union'],
+      options: [
+        {
+          id: 'power-slash-available',
+          assumption: 'The controlled root receives an additional Power Slash candidate against enemy-paladin-3.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'power-slash-unavailable',
+          assumption: 'The alternate mechanics world withholds that optional Power Slash candidate while retaining every Slash target.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
+  assert.equal(malformedHypothesisSet.scenarios.length, 2);
+  assert.equal(malformedHypothesisSet.coverage.truncated, false);
+  const hostileContext = new Proxy(context, {
+    ownKeys(target) {
+      installPoison();
+      return originalReflectOwnKeys(target);
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return hostileContext;
+      }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    restorePoison();
+  }
+  assert.equal(poisonInstalled, true,
+    'the public mechanics-world context ownKeys trap must install poisoned intrinsics');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the R824 continuation consumer must reject a context whose descriptor trap changed shared intrinsics');
+  assert.equal(contextProviderCalls, 1);
+  assert.equal(legalActionProviderCalls, 0,
+    'no legal-action candidate provider may run after a hostile context snapshot');
+  assert.equal(policyFactoryCalls, 0,
+    'no opponent policy factory may run after a hostile context snapshot');
+  assert.equal(poisonCalls, 0,
+    'no poisoned intrinsic, including a global error constructor, may execute during rejection');
+  for (let index = 0; index < originals.length; index += 1) {
+    const row = originals[index];
+    assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
+      'the exact original intrinsic descriptor must be restored for ' + String(row.key));
+  }
+  assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength,
+    'the first poison cycle must restore Array.prototype.length after deleting index zero');
+  assertArrayPrototypeRestored('first poison cycle');
+
+  // Iterator prototypes are distinct from Array.prototype and Map/Set
+  // prototypes. Poison each next method independently to prove the R824
+  // guard catches iterator-prototype mutation before a for-of/spread path can
+  // invoke the attacker-controlled next function.
+  let iteratorNextPrototypeCount = 0;
+  for (let index = 0; index < originals.length; index += 1) {
+    if (originals[index].key === 'next') iteratorNextPrototypeCount += 1;
+  }
+  assert.equal(iteratorNextPrototypeCount, 3,
+    'the test must cover Array, Map and Set iterator next prototypes');
+  for (let index = 0; index < originals.length; index += 1) {
+    const row = originals[index];
+    if (row.key !== 'next') continue;
+    poisonCalls = 0;
+    contextProviderCalls = 0;
+    legalActionProviderCalls = 0;
+    policyFactoryCalls = 0;
+    let iteratorOwnKeysCalls = 0;
+    let iteratorPoisonInstalled = false;
+    let iteratorFailure = null;
+    const iteratorHostileContext = new Proxy(context, {
+      ownKeys(target) {
+        iteratorOwnKeysCalls += 1;
+        originalDefineProperty(row.target, row.key, {
+          configurable: true,
+          enumerable: row.descriptor?.enumerable ?? false,
+          writable: true,
+          value() {
+            poisonCalls += 1;
+            throw new originalError('poisoned iterator next must not reach R824 evaluation');
+          }
+        });
+        iteratorPoisonInstalled = true;
+        return originalReflectOwnKeys(target);
+      }
+    });
+    try {
+      MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+        hypothesisSet,
+        actorId,
+        baselineLegalActions,
+        rolloutContextProvider() {
+          contextProviderCalls += 1;
+          return iteratorHostileContext;
+        }
+      });
+    } catch (error) {
+      iteratorFailure = error;
+    } finally {
+      restorePoison();
+    }
+    assert.equal(iteratorPoisonInstalled, true,
+      'the targeted iterator prototype ownKeys trap must install its next poison');
+    assert.equal(iteratorOwnKeysCalls, 1,
+      'the targeted iterator prototype ownKeys trap must execute exactly once');
+    assert.equal(iteratorFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+      'R824 must reject an iterator-prototype mutation at the descriptor boundary');
+    assert.equal(contextProviderCalls, 1);
+    assert.equal(poisonCalls, 0,
+      'a poisoned Array/Map/Set iterator next method must never execute');
+    assert.equal(legalActionProviderCalls, 0);
+    assert.equal(policyFactoryCalls, 0);
+    assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
+      'the exact iterator next descriptor must be restored after its probe');
+    assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLength,
+      'iterator-prototype probes must leave Array.prototype.length unchanged');
+    assertArrayPrototypeRestored('iterator-prototype poison cycle');
+  }
+  // Global collection/numeric constructor bindings are guarded separately
+  // from prototype methods. Poison each binding from the caller ownKeys trap
+  // so the integrity check must catch the replacement before new Map/Set,
+  // Number validation, or RegExp validation can observe it.
+  const guardedGlobalBindingKeys = ['Map', 'Set', 'Number', 'RegExp'];
+  for (let probeIndex = 0; probeIndex < guardedGlobalBindingKeys.length; probeIndex += 1) {
+    const key = guardedGlobalBindingKeys[probeIndex];
+    let row = null;
+    for (let index = 0; index < originals.length; index += 1) {
+      if (originals[index].target === globalThis && originals[index].key === key) {
+        row = originals[index];
+        break;
+      }
+    }
+    assert.ok(row && row.descriptor,
+      'the global ' + key + ' binding must have an exact pre-poison descriptor');
+    poisonCalls = 0;
+    contextProviderCalls = 0;
+    legalActionProviderCalls = 0;
+    policyFactoryCalls = 0;
+    let globalOwnKeysCalls = 0;
+    let globalFailure = null;
+    const globalHostileContext = new Proxy(context, {
+      ownKeys(target) {
+        globalOwnKeysCalls += 1;
+        originalDefineProperty(globalThis, key, {
+          configurable: row.descriptor.configurable,
+          enumerable: row.descriptor.enumerable,
+          writable: true,
+          value() {
+            poisonCalls += 1;
+            throw new originalError('poisoned global ' + key + ' binding must not execute');
+          }
+        });
+        return originalReflectOwnKeys(target);
+      }
+    });
+    try {
+      MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+        hypothesisSet,
+        actorId,
+        baselineLegalActions,
+        rolloutContextProvider() {
+          contextProviderCalls += 1;
+          return globalHostileContext;
+        }
+      });
+    } catch (error) {
+      globalFailure = error;
+    } finally {
+      originalDefineProperty(globalThis, key, row.descriptor);
+    }
+    assert.equal(globalOwnKeysCalls, 1,
+      'the global ' + key + ' poison probe must reach the context ownKeys trap');
+    assert.equal(contextProviderCalls, 1,
+      'the global ' + key + ' poison probe must reach the rollout context provider');
+    assert.equal(globalFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+      'R824 must reject a replaced global ' + key + ' binding before using it');
+    assert.equal(poisonCalls, 0,
+      'the poisoned global ' + key + ' binding must not execute');
+    assert.equal(legalActionProviderCalls, 0);
+    assert.equal(policyFactoryCalls, 0);
+    assert.deepEqual(originalGetOwnPropertyDescriptor(globalThis, key), row.descriptor,
+      'the global ' + key + ' descriptor must be restored exactly');
+  }
+
+  // The Proxy may also make the descriptor operation itself throw after
+  // poisoning globals. Its catch path must revalidate before inspecting or
+  // constructing an exception through the page's modified constructors.
+  poisonCalls = 0;
+  poisonInstalled = false;
+  contextProviderCalls = 0;
+  let malformedFailure = null;
+  let malformedOwnKeysCalls = 0;
+  let malformedInstallPoisonCalls = 0;
+  let malformedInstallPoisonCompleted = 0;
+  let malformedInstallPoisonFailure = null;
+  let malformedDescriptorTrapCalls = 0;
+  const malformedContextInput = {
+    ...context,
+    decisionCursor: { ...context.decisionCursor, turnNo: 4 }
+  };
+  assert.equal(malformedContextInput.decisionCursor.turnNo, 4,
+    'the malformed context must bind the same response turn as its trusted hypothesis set');
+  const malformedContext = new Proxy(malformedContextInput, {
+    ownKeys(target) {
+      malformedOwnKeysCalls += 1;
+      malformedInstallPoisonCalls += 1;
+      try {
+        installPoison();
+        malformedInstallPoisonCompleted += 1;
+      } catch (error) {
+        malformedInstallPoisonFailure = error;
+        throw error;
+      }
+      return originalReflectOwnKeys(target);
+    },
+    getOwnPropertyDescriptor() {
+      malformedDescriptorTrapCalls += 1;
+      throw new originalError('the caller descriptor trap failed after poisoning globals');
+    }
+  });
+  // Reuse the distinct issuer-created set prepared before either poison cycle.
+  assert.ok(malformedHypothesisSet,
+    'the second malformed-context probe requires its pre-issued trusted hypothesis set');
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet: malformedHypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return malformedContext;
+      }
+    });
+  } catch (error) {
+    malformedFailure = error;
+  } finally {
+    restorePoison();
+  }
+  assert.equal(malformedFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'malformed-context failure must report the fatal integrity sentinel before provider reachability is interpreted; received: '
+      + JSON.stringify({
+        name: malformedFailure?.name ?? null,
+        code: malformedFailure?.code ?? null,
+        message: malformedFailure?.message ?? null,
+        hypothesisSetId: malformedHypothesisSet.hypothesisSetId,
+        scenarioCount: malformedHypothesisSet.scenarios.length,
+        coverage: malformedHypothesisSet.coverage
+      }));
+  assert.equal(malformedOwnKeysCalls, 1,
+    'the malformed context ownKeys trap must be entered exactly once; observed: '
+      + JSON.stringify({
+        providerCalls: contextProviderCalls,
+        ownKeysCalls: malformedOwnKeysCalls,
+        descriptorTrapCalls: malformedDescriptorTrapCalls,
+        installerCalls: malformedInstallPoisonCalls,
+        installerCompleted: malformedInstallPoisonCompleted,
+        installerFailure: malformedInstallPoisonFailure?.message ?? null,
+        fatalName: malformedFailure?.name ?? null,
+        fatalCode: malformedFailure?.code ?? null,
+        fatalMessage: malformedFailure?.message ?? null
+      }));
+  assert.equal(contextProviderCalls, 1,
+    'the separately issued trusted two-world set must reach its rollout context provider exactly once');
+  assert.equal(malformedInstallPoisonCalls, 1,
+    'the malformed context trap must attempt intrinsic poisoning exactly once');
+  assert.equal(malformedInstallPoisonCompleted, 1,
+    'intrinsic poisoning must complete before descriptor access throws');
+  assert.equal(malformedInstallPoisonFailure, null,
+    'intrinsic poisoning must not abort before its completion flag is set');
+  assert.equal(poisonInstalled, true,
+    'the caller ownKeys trap must poison intrinsics before the descriptor trap throws');
+  assert.equal(malformedDescriptorTrapCalls, 1,
+    'the descriptor trap must throw inside the guarded own-data snapshot');
+  assert.equal(malformedFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the descriptor-read catch path must revalidate before returning its own TypeError');
+  assert.equal(poisonCalls, 0,
+    'the descriptor-read catch path must not invoke a poisoned String or error constructor');
+  assert.equal(contextProviderCalls, 1);
+  assert.equal(legalActionProviderCalls, 0);
+  assert.equal(policyFactoryCalls, 0);
+  for (let index = 0; index < originals.length; index += 1) {
+    const row = originals[index];
+    assert.deepEqual(originalGetOwnPropertyDescriptor(row.target, row.key), row.descriptor,
+      'the malformed Proxy path must restore the exact intrinsic descriptor for ' + String(row.key));
+  }
+  assertArrayPrototypeRestored('malformed descriptor-trap poison cycle');
+  assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, '0'), originalArrayIndexZero,
+    'the malformed Proxy path must restore the inherited numeric Array descriptor exactly');
+
+  // Prototype links are part of the intrinsic boundary too: a Proxy trap can
+  // change [[Prototype]] without changing any own property descriptor.
+  poisonCalls = 0;
+  contextProviderCalls = 0;
+  legalActionProviderCalls = 0;
+  policyFactoryCalls = 0;
+  let prototypeMutationInstalled = false;
+  let prototypeFailure = null;
+  const inheritedPoisonParent = originalObjectCreate(null);
+  const prototypeMutationContext = new Proxy(context, {
+    ownKeys(target) {
+      originalSetPrototypeOf(Array.prototype, inheritedPoisonParent);
+      prototypeMutationInstalled = true;
+      return originalReflectOwnKeys(target);
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return prototypeMutationContext;
+      }
+    });
+  } catch (error) {
+    prototypeFailure = error;
+  } finally {
+    originalSetPrototypeOf(Array.prototype, originalArrayPrototypeParent);
+  }
+  assert.equal(prototypeFailure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the R824 guard must reject prototype-chain changes even when all own descriptors are intact; received: '
+      + JSON.stringify({
+        name: prototypeFailure?.name ?? null,
+        code: prototypeFailure?.code ?? null,
+        message: prototypeFailure?.message ?? null,
+        providerCalls: contextProviderCalls,
+        trapInstalled: prototypeMutationInstalled
+      }));
+  assert.equal(contextProviderCalls, 1,
+    'the prototype-mutation probe must reach its caller-owned context Proxy');
+  assert.equal(prototypeMutationInstalled, true,
+    'the Proxy trap must change Array.prototype [[Prototype]] before returning descriptors');
+  assert.equal(contextProviderCalls, 1);
+  assert.equal(legalActionProviderCalls, 0,
+    'no legal-action provider may run after a built-in prototype-chain mutation');
+  assert.equal(policyFactoryCalls, 0,
+    'no policy factory may run after a built-in prototype-chain mutation');
+  assert.equal(originalGetPrototypeOf(Array.prototype), originalArrayPrototypeParent,
+    'the test must restore the exact original Array.prototype parent');
+}
+
+
+
+// The public callback guards must also detach callback results. These tests
+// return lazy Proxies whose ownKeys trap poisons a shared intrinsic only when
+// downstream code inspects the returned object. The consumer must materialize
+// each result itself and reject before R173/Ensemble can consume it.
+function makeR824IntrinsicGuardContext(overrides = {}) {
+  return {
+    worlds: [0, 1].map(stateIndex => ({
+      worldId: 'r824-return-guard-world-' + stateIndex,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/return-guard/' + stateIndex,
+      evidenceSha256: DIGEST(stateIndex === 0 ? 'a' : 'b'),
+      scenario: {
+        scenarioId: 'r824-return-guard-scenario-' + stateIndex,
+        sourceMatchId: 'r824-return-guard-match-' + stateIndex,
+        sourceMatchStartedAtMs: 100,
+        sourceMatchFinalAtMs: 3000,
+        scenarioStartedAtMs: 110,
+        randomSeed: 82491 + stateIndex,
+        initialActorId: actorId,
+        initiativeOrder: baseScenario.initiativeOrder.slice(),
+        initialStateCluster: 'r824-return-guard-cluster',
+        syntheticOnly: true,
+        initialState: structuredClone(baseScenario.initialState)
+      },
+      // Exercise a dense primitive leaf set; integrity sweeps should scale
+      // with object/Proxy boundaries, not with this array's 4,096 scalar slots.
+      snapshotStressValues: Array.from({ length: 4096 }, (_, valueIndex) => valueIndex)
+    })),
+    opponentPolicies: overrides.opponentPolicies ?? [lowTargetPolicy, highTargetPolicy],
+    legalActionsProvider: overrides.legalActionsProvider ?? standardProvider,
+    legalActionProviderIdentity: {
+      id: 'r824-return-guard-provider', version: '1', configSha256: DIGEST('e')
+    },
+    beliefProviderIdentity: {
+      id: 'r824-return-guard-beliefs', version: '1',
+      configSha256: DIGEST('f'), sourceSha256: DIGEST('9')
+    },
+    worldInventory: { complete: false },
+    decisionCursor: { turnNo: 7, actionIndex: 0, eventOrder: 0 },
+    rolloutOptions: {
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 1024,
+      ...(overrides.rolloutOptions ?? {})
+    }
+  };
+}
+
+function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes') {
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalReflectOwnKeys = Reflect.ownKeys;
+  const originalError = Error;
+  const originalMethodDescriptor = originalGetOwnPropertyDescriptor(Array.prototype, propertyKey);
+  let poisonInstalled = false;
+  let poisonCalls = 0;
+  let failure = null;
+  const methodLabel = typeof propertyKey === 'symbol' ? 'Symbol.iterator' : String(propertyKey);
+  const makeLazyPoisonProxy = value => new Proxy(value, {
+    ownKeys(target) {
+      if (!poisonInstalled) {
+        originalDefineProperty(Array.prototype, propertyKey, {
+          configurable: originalMethodDescriptor.configurable,
+          enumerable: originalMethodDescriptor.enumerable,
+          writable: originalMethodDescriptor.writable,
+          value() {
+            poisonCalls += 1;
+            throw new originalError('lazy R824 result Proxy escaped its guarded snapshot boundary');
+          }
+        });
+        poisonInstalled = true;
+      }
+      return originalReflectOwnKeys(target);
+    }
+  });
+  try {
+    const context = buildContext(makeLazyPoisonProxy);
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { return context; }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) {
+      originalDefineProperty(Array.prototype, propertyKey, originalMethodDescriptor);
+    }
+  }
+  assert.equal(poisonInstalled, true, label + ' must exercise a lazy returned-object ownKeys trap');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    label + ' must fail closed before using a replaced Array intrinsic');
+  assert.equal(poisonCalls, 0, label + ' must not invoke the poisoned Array intrinsic');
+  assert.deepEqual(
+    originalGetOwnPropertyDescriptor(Array.prototype, propertyKey),
+    originalMethodDescriptor,
+    label + ' must leave the caller intrinsic descriptor exactly restored'
+  );
+}
+
+{
+  let providerCalls = 0;
+  let policyFactoryCalls = 0;
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy => {
+    const guardedPolicies = [
+      {
+        id: lowTargetPolicy.id,
+        version: lowTargetPolicy.version,
+        configSha256: lowTargetPolicy.configSha256,
+        createPolicy() {
+          policyFactoryCalls += 1;
+          return lowTargetPolicy.createPolicy();
+        }
+      },
+      highTargetPolicy
+    ];
+    return makeR824IntrinsicGuardContext({
+      opponentPolicies: guardedPolicies,
+      legalActionsProvider(roster, currentActorId) {
+        providerCalls += 1;
+        return makeLazyPoisonProxy(standardProvider(roster, currentActorId));
+      }
+    });
+  }, 'R824 legalActionsProvider result');
+  assert.equal(providerCalls, 1);
+  assert.equal(policyFactoryCalls, 0,
+    'policy factories must not run after a poisoned provider result snapshot');
+}
+
+// Exercise every mutable Array method called by the maintained consumer.
+// A caller Proxy may poison any of these while exposing its descriptor set;
+// the guard must reject before the poisoned method or iterator is invoked.
+{
+  const methodKeys = [
+    'includes', 'some', 'every', 'filter', 'map', 'push', Symbol.iterator
+  ];
+  for (let index = 0; index < methodKeys.length; index += 1) {
+    const propertyKey = methodKeys[index];
+    let providerCalls = 0;
+    const methodLabel = typeof propertyKey === 'symbol' ? 'Symbol.iterator' : propertyKey;
+    runR824LazyProxyPoisonCase(makeLazyPoisonProxy =>
+      makeR824IntrinsicGuardContext({
+        legalActionsProvider(roster, currentActorId) {
+          providerCalls += 1;
+          return makeLazyPoisonProxy(standardProvider(roster, currentActorId));
+        }
+      }), 'R824 Array.prototype.' + methodLabel, propertyKey);
+    assert.equal(providerCalls, 1,
+      'the poisoned method case must enter the guarded legal-action provider exactly once');
+  }
+}
+
+// Cover the three independent public ingress points: the context record,
+// the worlds array, and the provider's recursive result snapshot. The first
+// two are checked before normalizeContext can traverse their returned data.
+{
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy =>
+    makeLazyPoisonProxy(makeR824IntrinsicGuardContext()),
+  'R824 ownDataRecord context boundary', Symbol.iterator);
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy => {
+    const context = makeR824IntrinsicGuardContext();
+    context.worlds = makeLazyPoisonProxy(context.worlds);
+    return context;
+  }, 'R824 denseArray worlds boundary', 'map');
+}
+
+{
+  let factoryCalls = 0;
+  let selectionCalls = 0;
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy => {
+    const guardedPolicy = {
+      id: lowTargetPolicy.id,
+      version: lowTargetPolicy.version,
+      configSha256: lowTargetPolicy.configSha256,
+      createPolicy() {
+        factoryCalls += 1;
+        const base = lowTargetPolicy.createPolicy();
+        return makeLazyPoisonProxy({
+          id: base.id,
+          version: base.version,
+          configSha256: base.configSha256,
+          selectAction(input) {
+            selectionCalls += 1;
+            return base.selectAction(input);
+          },
+          snapshotState: base.snapshotState,
+          restoreState: base.restoreState,
+          describe: base.describe
+        });
+      }
+    };
+    return makeR824IntrinsicGuardContext({
+      opponentPolicies: [guardedPolicy, highTargetPolicy]
+    });
+  }, 'R824 opponent policy instance');
+  assert.equal(factoryCalls, 1);
+  assert.equal(selectionCalls, 0,
+    'an untrusted lazy policy instance must be detached before policy selection');
+}
+
+{
+  let continuationFactoryCalls = 0;
+  let continuationSelectionCalls = 0;
+  runR824LazyProxyPoisonCase(makeLazyPoisonProxy => {
+    const guardedContinuationPolicy = {
+      id: lowTargetPolicy.id,
+      version: lowTargetPolicy.version,
+      configSha256: lowTargetPolicy.configSha256,
+      createPolicy() {
+        continuationFactoryCalls += 1;
+        const base = lowTargetPolicy.createPolicy();
+        return makeLazyPoisonProxy({
+          id: base.id,
+          version: base.version,
+          configSha256: base.configSha256,
+          selectAction(input) {
+            continuationSelectionCalls += 1;
+            return base.selectAction(input);
+          },
+          snapshotState: base.snapshotState,
+          restoreState: base.restoreState,
+          describe: base.describe
+        });
+      }
+    };
+    return makeR824IntrinsicGuardContext({
+      rolloutOptions: {
+        continuationPolicy: 'actor_observable_policy',
+        actorObservableContinuationPolicy: guardedContinuationPolicy
+      }
+    });
+  }, 'R824 actor-observable continuation policy instance');
+  assert.equal(continuationFactoryCalls, 1);
+  assert.equal(continuationSelectionCalls, 0,
+    'an untrusted lazy continuation-policy instance must be detached before selection');
+}
+
+// Safe lazy Proxies must be detached without invoking their getters. The
+// dense primitive payload also exercises the bounded traversal without a
+// full intrinsic scan per leaf.
+{
+  let providerGetCalls = 0;
+  let policyGetCalls = 0;
+  let selectionCalls = 0;
+  let densePayloadAttached = false;
+  const base = lowTargetPolicy.createPolicy();
+  const safePolicy = {
+    id: base.id,
+    version: base.version,
+    configSha256: base.configSha256,
+    engineActorRef: 'r824-test-hybrid-engine-ref',
+    rosterSize: 4,
+    selectAction(input) {
+      selectionCalls += 1;
+      assert.equal(this.id, base.id,
+        'the detached policy wrapper must preserve its own identity as method receiver');
+      assert.equal(this.engineActorRef, 'r824-test-hybrid-engine-ref',
+        'the detached policy wrapper must preserve R377 hybrid actor identity');
+      assert.equal(this.rosterSize, 4,
+        'the detached policy wrapper must preserve R377 hybrid roster size');
+      return base.selectAction(input);
+    },
+    snapshotState: base.snapshotState,
+    restoreState: base.restoreState,
+    describe: base.describe
+  };
+  const context = makeR824IntrinsicGuardContext({
+    opponentPolicies: [
+      {
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        createPolicy() {
+          return new Proxy(safePolicy, {
+            get() {
+              policyGetCalls += 1;
+              throw new Error('detachment must not read through the source policy Proxy');
+            }
+          });
+        }
+      },
+      highTargetPolicy
+    ],
+    legalActionsProvider(roster, currentActorId) {
+      const actionSet = standardProvider(roster, currentActorId);
+      const result = densePayloadAttached
+        ? actionSet
+        : {
+          ...actionSet,
+          densePrimitiveProbe: Array.from({ length: 4096 }, (_, index) => index)
+        };
+      densePayloadAttached = true;
+      return new Proxy(result, {
+        get() {
+          providerGetCalls += 1;
+          throw new Error('detachment must not read through the source provider Proxy');
+        }
+      });
+    },
+    rolloutOptions: {
+      horizonPlies: 2,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 128
+    }
+  });
+  const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() { return context; }
+  });
+  assert.ok(result, 'safe provider and policy Proxies must be usable after detachment');
+  assert.equal(densePayloadAttached, true,
+    'the R824 provider snapshot must traverse the dense primitive fixture');
+  assert.equal(providerGetCalls, 0,
+    'provider output detachment must use own-data descriptors, not Proxy getters');
+  assert.equal(policyGetCalls, 0,
+    'policy-instance detachment must use own-data descriptors, not Proxy getters');
+  assert.ok(selectionCalls > 0,
+    'the detached policy must still be invoked for eligible response-policy cells');
+}
+
+// Policy selection is also a caller callback boundary. Its contract is a
+// primitive candidate handle; never let a lazy Proxy escape to Ensemble's
+// subsequent thenable check.
+{
+  const base = lowTargetPolicy.createPolicy();
+  let selectionCalls = 0;
+  let thenGetCalls = 0;
+  let failure = null;
+  const descriptor = {
+    id: base.id,
+    version: base.version,
+    configSha256: base.configSha256,
+    createPolicy() {
+      return {
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        selectAction(input) {
+          selectionCalls += 1;
+          base.selectAction(input);
+          return new Proxy({}, {
+            get(_target, key) {
+              if (key === 'then') thenGetCalls += 1;
+              return function hostileThen() {};
+            }
+          });
+        }
+      };
+    }
+  };
+  const context = makeR824IntrinsicGuardContext({
+    opponentPolicies: [descriptor, highTargetPolicy],
+    rolloutOptions: {
+      horizonPlies: 2,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 128,
+      enableCellResultCache: false
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { return context; }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(selectionCalls > 0,
+    'the hostile policy selection callback must be reached');
+  assert.equal(failure?.code, 'R824_POLICY_SELECTION_RESULT_INVALID',
+    'the public consumer must reject non-string policy results inside the callback wrapper');
+  assert.equal(thenGetCalls, 0,
+    'no downstream consumer may dereference a Proxy selection result');
+}
+
+
+
+// A caller cannot spoof the public consumer's private validation
+// disposition by throwing an Error with the same visible code.
+{
+  const base = lowTargetPolicy.createPolicy();
+  // Use a distinct identity from the immediately preceding hostile-policy
+  // case so an Ensemble result cache cannot skip this callback and turn the
+  // assertion into a test of cache reuse rather than error normalization.
+  const lookalikePolicy = {
+    id: base.id + '-caller-error-canary',
+    version: base.version,
+    configSha256: 'e'.repeat(64)
+  };
+  let selectionCalls = 0;
+  let failure = null;
+  const descriptor = {
+    ...lookalikePolicy,
+    createPolicy() {
+      return {
+        ...lookalikePolicy,
+        selectAction() {
+          selectionCalls += 1;
+          const error = new Error('caller supplied a lookalike policy error');
+          error.code = 'R824_POLICY_SELECTION_RESULT_INVALID';
+          throw error;
+        }
+      };
+    }
+  };
+  const context = makeR824IntrinsicGuardContext({
+    opponentPolicies: [descriptor, highTargetPolicy],
+    rolloutOptions: {
+      horizonPlies: 2,
+      maxCandidates: 16,
+      maxCells: 4,
+      maxTotalBranches: 128
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { return context; }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(selectionCalls > 0,
+    'the caller-thrown lookalike policy callback must be reached');
+  assert.ok(failure,
+    'the public consumer must propagate a typed callback failure; got no error');
+  assert.equal(failure?.code, 'R824_CALLER_CALLBACK_FAILED',
+    'a caller-thrown lookalike code must be normalized to the generic callback failure, not the private policy-result disposition: '
+      + JSON.stringify({ name: failure?.name, message: failure?.message, code: failure?.code }));
+}
+
+// The baseline candidate list is caller-owned too. A shallow array copy still
+// leaves action objects and nested fields live: LiveHypothesis clones those
+// objects and can invoke getters before R824 reaches its context callback.
+// Snapshot them at this public boundary, and reject object-to-string actor IDs
+// rather than running a caller-controlled coercion hook.
+{
+  const accessorAction = structuredClone(baselineLegalActions[0]);
+  let baselineAccessorCalls = 0;
+  Object.defineProperty(accessorAction, 'actorId', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      baselineAccessorCalls += 1;
+      return actorId;
+    }
+  });
+  let contextProviderCalls = 0;
+  let failure = null;
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions: [accessorAction],
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return createRolloutContextProvider()({ initialState: baseScenario.initialState,
+          scenario: { scenarioId: 'baseline-accessor', hypothesisTrace: [] }, worldIndex: 0 });
+      }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof TypeError,
+    'baseline candidate accessors must be rejected before LiveHypothesis consumes the action');
+  assert.match(failure.message, /baselineLegalActions\[0\]\.actorId/);
+  assert.equal(baselineAccessorCalls, 0,
+    'baseline candidate detachment must not execute caller-owned getters');
+  assert.equal(contextProviderCalls, 0,
+    'an invalid baseline candidate must be rejected before mechanics-world callbacks');
+}
+
+{
+  let coercionCalls = 0;
+  let contextProviderCalls = 0;
+  let failure = null;
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId: {
+        toString() {
+          coercionCalls += 1;
+          return actorId;
+        }
+      },
+      rolloutContextProvider() {
+        contextProviderCalls += 1;
+        return null;
+      }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof TypeError,
+    'actorId must be a primitive string at the public R824 boundary');
+  assert.match(failure.message, /actor ID string/);
+  assert.equal(coercionCalls, 0,
+    'R824 must not run caller-controlled actorId coercion');
+  assert.equal(contextProviderCalls, 0,
+    'invalid actor identity must be rejected before mechanics-world callbacks');
+}
+
+
+
+// A callback that mutates a shared intrinsic and then throws must not bypass
+// the R824 post-callback integrity check. Verify each external callback
+// boundary (mechanics context, legal-action provider, policy factory and
+// policy selection) fails with the captured integrity error before another
+// callback or downstream consumer can observe the poisoned prototype.
+function runR824ThrowAfterPoisonCase(buildContext, label) {
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalError = Error;
+  const originalIncludes = originalGetOwnPropertyDescriptor(Array.prototype, 'includes');
+  let poisonInstalled = false;
+  let poisonCalls = 0;
+  let callbackCalls = 0;
+  let failure = null;
+  const poisonThenThrow = () => {
+    originalDefineProperty(Array.prototype, 'includes', {
+      configurable: originalIncludes.configurable,
+      enumerable: originalIncludes.enumerable,
+      writable: true,
+      value() {
+        poisonCalls += 1;
+        throw new originalError('poisoned includes must not be reached after callback failure');
+      }
+    });
+    poisonInstalled = true;
+    throw new originalError(label + ' deliberately threw after poisoning');
+  };
+  try {
+    const context = buildContext(poisonThenThrow, () => { callbackCalls += 1; });
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider: context
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) originalDefineProperty(Array.prototype, 'includes', originalIncludes);
+  }
+  assert.equal(poisonInstalled, true, label + ' must poison an intrinsic before throwing');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    label + ' must be replaced by the fail-closed intrinsic-integrity error');
+  assert.equal(poisonCalls, 0, label + ' must not invoke the poisoned intrinsic');
+  assert.equal(callbackCalls, 1, label + ' must run exactly once');
+  assert.deepEqual(
+    originalGetOwnPropertyDescriptor(Array.prototype, 'includes'),
+    originalIncludes,
+    label + ' must leave the caller intrinsic descriptor exactly restored by the test'
+  );
+}
+
+{
+  runR824ThrowAfterPoisonCase((poisonThenThrow, markCalled) => {
+    return function rolloutContextProvider() {
+      markCalled();
+      return poisonThenThrow();
+    };
+  }, 'R824 rolloutContextProvider throw path');
+}
+
+{
+  const baseContext = makeR824IntrinsicGuardContext();
+  runR824ThrowAfterPoisonCase((poisonThenThrow, markCalled) => {
+    return function rolloutContextProvider() {
+      markCalled();
+      return {
+        ...baseContext,
+        legalActionsProvider() {
+          return poisonThenThrow();
+        }
+      };
+    };
+  }, 'R824 legalActionsProvider throw path');
+}
+
+{
+  runR824ThrowAfterPoisonCase((poisonThenThrow, markCalled) => {
+    const base = lowTargetPolicy.createPolicy();
+    const context = makeR824IntrinsicGuardContext({
+      opponentPolicies: [{
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        createPolicy() {
+          markCalled();
+          return poisonThenThrow();
+        }
+      }, highTargetPolicy]
+    });
+    return function rolloutContextProvider() { return context; };
+  }, 'R824 createPolicy throw path');
+}
+
+{
+  runR824ThrowAfterPoisonCase((poisonThenThrow, markCalled) => {
+    const base = lowTargetPolicy.createPolicy();
+    const context = makeR824IntrinsicGuardContext({
+      opponentPolicies: [{
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        createPolicy() {
+          return {
+            id: base.id,
+            version: base.version,
+            configSha256: base.configSha256,
+            selectAction() {
+              markCalled();
+              return poisonThenThrow();
+            }
+          };
+        }
+      }, highTargetPolicy]
+    });
+    return function rolloutContextProvider() { return context; };
+  }, 'R824 selectAction throw path');
+}
+
+// The context callback is a property of the normalized public input. Its
+// receiver is the detached, allowlisted own-data options record, not the
+// caller's mutable input object.
+{
+  let observedReceiver = null;
+  const originalInput = {
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() {
+      observedReceiver = this;
+      return null;
+    }
+  };
+  let failure = null;
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies(originalInput);
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof TypeError,
+    'the receiver probe returns an invalid context after capturing this');
+  assert.ok(observedReceiver && observedReceiver !== originalInput,
+    'the callback receiver must be the detached options snapshot');
+  assert.equal(Object.getPrototypeOf(observedReceiver), null,
+    'the callback receiver must not inherit caller-controlled configuration');
+  assert.equal(observedReceiver.actorId, actorId);
+  assert.equal(observedReceiver.hypothesisSet, hypothesisSet);
+  assert.equal(observedReceiver.baselineLegalActions, baselineLegalActions);
+  assert.equal(typeof observedReceiver.rolloutContextProvider, 'function');
+  assert.deepEqual(Object.keys(observedReceiver).sort(),
+    ['actorId', 'baselineLegalActions', 'hypothesisSet', 'rolloutContextProvider'].sort());
+}
+
+// Thrown values are normalized through own data descriptors. A Proxy get trap
+// must not run when downstream Engine code reads the normalized error.
+{
+  let propertyGetCalls = 0;
+  let descriptorTrapCalls = 0;
+  const thrown = new Proxy({
+    message: 'safe callback failure',
+    code: 'TEST_R824_CALLER_FAILURE'
+  }, {
+    get() {
+      propertyGetCalls += 1;
+      throw new Error('thrown-error get trap must not be used');
+    },
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTrapCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let failure = null;
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { throw thrown; }
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof Error,
+    'a caller-thrown Proxy must be converted to a captured Error instance');
+  assert.equal(failure.code, 'TEST_R824_CALLER_FAILURE',
+    'safe own-data callback error codes must remain available to diagnostics');
+  assert.equal(failure.message, 'safe callback failure');
+  assert.equal(propertyGetCalls, 0,
+    'downstream catch blocks must never invoke a caller-thrown Proxy get trap');
+  assert.ok(descriptorTrapCalls >= 2,
+    'the normalizer should inspect only the message and code own descriptors');
+}
+
+// The reserved integrity error code cannot be forged by a callback exception.
+// If inspecting the thrown Proxy itself poisons an intrinsic, the guard wins.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalIncludes = originalGetOwnPropertyDescriptor(Array.prototype, 'includes');
+  let poisonInstalled = false;
+  let failure = null;
+  const thrown = new Proxy({
+    message: 'forged integrity error',
+    code: 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED'
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (!poisonInstalled) {
+        originalDefineProperty(Array.prototype, 'includes', {
+          configurable: originalIncludes.configurable,
+          enumerable: originalIncludes.enumerable,
+          writable: true,
+          value() { throw new Error('poisoned includes must not be reached'); }
+        });
+        poisonInstalled = true;
+      }
+      return originalGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { throw thrown; }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) {
+      originalDefineProperty(Array.prototype, 'includes', originalIncludes);
+    }
+  }
+  assert.equal(poisonInstalled, true,
+    'the thrown Proxy must poison an intrinsic while its error descriptors are inspected');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'the integrity guard must supersede caller-provided exception codes');
+  assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'includes'), originalIncludes,
+    'the malicious descriptor test must restore the exact Array.prototype.includes descriptor');
+}
+
+// Continuation receipt construction must propagate an intrinsic-integrity
+// failure from a later-turn legal-action callback instead of recording it as
+// an ordinary unavailable continuation.
+{
+  const originalDefineProperty = Object.defineProperty;
+  const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const originalIncludes = originalGetOwnPropertyDescriptor(Array.prototype, 'includes');
+  let rootProviderCalls = 0;
+  let continuationProviderCalls = 0;
+  let poisonCalls = 0;
+  let poisonInstalled = false;
+  let failure = null;
+  const context = makeR824IntrinsicGuardContext({
+    legalActionsProvider(roster, currentActorId, request) {
+      if (request?.phase === 'r824_candidate_continuation_pre_action') {
+        continuationProviderCalls += 1;
+        originalDefineProperty(Array.prototype, 'includes', {
+          configurable: originalIncludes.configurable,
+          enumerable: originalIncludes.enumerable,
+          writable: true,
+          value() {
+            poisonCalls += 1;
+            throw new Error('poisoned continuation includes must not execute');
+          }
+        });
+        poisonInstalled = true;
+        throw new Error('continuation provider failed after poisoning a shared intrinsic');
+      }
+      rootProviderCalls += 1;
+      return standardProvider(roster, currentActorId);
+    }
+  });
+  try {
+    MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+      hypothesisSet,
+      actorId,
+      baselineLegalActions,
+      rolloutContextProvider() { return context; }
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (poisonInstalled) {
+      originalDefineProperty(Array.prototype, 'includes', originalIncludes);
+    }
+  }
+  assert.ok(rootProviderCalls > 0,
+    'the root action provider must succeed before the continuation callback is exercised');
+  assert.ok(continuationProviderCalls > 0,
+    'at least one multi-turn receipt must request later-turn legal actions');
+  assert.equal(poisonInstalled, true,
+    'the later-turn provider must poison Array.prototype.includes');
+  assert.equal(failure?.code, 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED',
+    'continuation receipt construction must rethrow the R824 integrity failure');
+  assert.equal(poisonCalls, 0,
+    'continuation error handling must not invoke the poisoned intrinsic');
+  assert.deepEqual(originalGetOwnPropertyDescriptor(Array.prototype, 'includes'), originalIncludes,
+    'the continuation poison regression must restore the exact original descriptor');
+}
+
+// Stateful policy restoration is a synchronous callback too. Returning a
+// Promise must not escape through the Engine's restoreState hook, where it
+// would otherwise be ignored while its async continuation can still run.
+{
+  const base = lowTargetPolicy.createPolicy();
+  let restoreCalls = 0;
+  let selectionCalls = 0;
+  const context = makeR824IntrinsicGuardContext({
+    opponentPolicies: [{
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      createPolicy() {
+        return {
+          id: base.id,
+          version: base.version,
+          configSha256: base.configSha256,
+          selectAction(input) {
+            selectionCalls += 1;
+            return base.selectAction(input);
+          },
+          snapshotState() {
+            return base.snapshotState();
+          },
+          restoreState(snapshot) {
+            restoreCalls += 1;
+            base.restoreState(snapshot);
+            return Promise.resolve({ restored: true });
+          }
+        };
+      }
+    }, highTargetPolicy]
+  });
+  const result = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() { return context; }
+  });
+  assert.ok(result && Array.isArray(result.worldPolicyEvaluations),
+    'the public result must retain per-world matrix diagnostics');
+  assert.ok(restoreCalls > 0,
+    'the Engine must exercise the custom stateful policy restore callback');
+  assert.equal(selectionCalls, 0,
+    'the policy must not proceed to selection after an asynchronous restore result');
+  assert.ok(result.worldPolicyEvaluations.some(row =>
+    row.status === 'incomplete' || row.matrix?.gridComplete === false),
+  'the asynchronous restore result must fail the affected policy matrix closed');
+}
+
+
+
+// The public R824 consumer must carry the maintained paired Chaos
+// Eruption/Recovery lifecycle providers through root preflight and every
+// opponent-policy cell. This verifies real owner-start lifecycle execution,
+// evidence validation, exact provider identity and complete continuations.
+{
+  const chaosScenario = makeBaseScenario();
+  const chaosActor = chaosScenario.initialState.find(unit => unit.id === actorId);
+  assert.ok(chaosActor, 'the Chaos fixture must contain the controlled Paladin');
+  chaosActor.chaosMarks = 9;
+  chaosActor.chaosRecoveryRate = 0.1;
+
+  let eruptionCalls = 0;
+  let recoveryCalls = 0;
+  const chaosEruptionInputsProvider = args => {
+    eruptionCalls += 1;
+    assert.equal(args.phase, 'chaos_eruption');
+    return {
+      evidenceRef: 'fixture://r824/chaos/eruption',
+      evidenceSha256: DIGEST('a'),
+      slashBase: 10,
+      turnBonus: 1,
+      evasionRolls: {}
+    };
+  };
+  const chaosRecoveryHealMultiplierProvider = args => {
+    recoveryCalls += 1;
+    assert.equal(args.phase, 'chaos_recovery');
+    return {
+      evidenceRef: 'fixture://r824/chaos/recovery',
+      evidenceSha256: DIGEST('b'),
+      complete: true,
+      stage: 'pre_poison',
+      multiplier: 1
+    };
+  };
+  const chaosOwnerStartProviderIdentity = {
+    id: 'r824-synthetic-chaos-owner-start',
+    configSha256: DIGEST('c')
+  };
+
+  const chaosBaselineLegalActions = Runner.prepareCounterfactualRootDecision({
+    scenario: chaosScenario,
+    legalActionsProvider: standardProvider,
+    perspectiveSide: 'ally',
+    continuationPolicy: 'material_baseline',
+    maxCandidates: 16,
+    chaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider
+  }).legalActions;
+  assert.equal(chaosBaselineLegalActions.length, baselineLegalActions.length,
+    'the synthetic Chaos owner-start transition must preserve the exact root legal candidate count');
+
+  const chaosHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 824,
+    turnNo: 5,
+    actorId,
+    baselineState: chaosScenario.initialState,
+    sourceCursor: {
+      sinceLogId: 200,
+      lastLogId: 201,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'r824-chaos-owner-start-provider-pair',
+      rationale: 'A synthetic pending-Chaos fixture requires the maintained paired Eruption and Recovery owner-start inputs.',
+      evidenceRefs: ['fixture://r824/chaos/owner-start-pair'],
+      options: [
+        {
+          id: 'chaos-owner-start-world-a',
+          assumption: 'The pending Chaos lifecycle resolves with the supplied paired owner-start evidence.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'chaos-owner-start-world-b',
+          assumption: 'The same pending Chaos lifecycle is evaluated in an independent actor-state/policy cell.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
+
+  const chaosContextProvider = createRolloutContextProvider({
+    stateWorldCount: 2,
+    opponentPolicies: [lowTargetPolicy, highTargetPolicy],
+    horizonPlies: 32,
+    maxTotalBranches: 1024,
+    chaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider,
+    chaosOwnerStartProviderIdentity
+  });
+  const chaosResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet: chaosHypothesisSet,
+    actorId,
+    baselineLegalActions: chaosBaselineLegalActions,
+    rolloutContextProvider: chaosContextProvider
+  });
+  assert.equal(chaosResult.worldPolicyEvaluations.length, 2);
+  for (const world of chaosResult.worldPolicyEvaluations) {
+    assert.equal(world.status, 'complete',
+      'R824 must finish the pending-Chaos mechanics-world policy grid: '
+        + JSON.stringify(world.matrix?.recommendationWithheldReasonCode));
+    assert.equal(world.matrix.gridComplete, true);
+    assert.equal(world.matrix.receiptGridComplete, true);
+    assert.equal(world.matrix.expectedCellCount, 4);
+    assert.equal(world.matrix.completedCellCount, 4);
+    assert.ok(world.matrix.continuationReceiptCoverage.issuedReceiptCount > 0);
+    assert.equal(world.matrix.continuationReceiptCoverage.unavailableReceiptCount, 0);
+    assert.equal(world.matrix.continuationReceiptCoverage.omittedCellReceiptCount, 0);
+  }
+  assert.ok(eruptionCalls >= 2,
+    'the R824 public consumer must route Eruption evidence through each mechanics-world root preflight');
+  assert.ok(recoveryCalls >= 2,
+    'the R824 public consumer must route Recovery evidence through each mechanics-world root preflight');
+
+  // A lone provider is not an optional partial feature: R173 requires both
+  // halves and a stable owner-start identity to replay the same lifecycle.
+  assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet: chaosHypothesisSet,
+    actorId,
+    baselineLegalActions: chaosBaselineLegalActions,
+    rolloutContextProvider() {
+      const context = chaosContextProvider({
+        initialState: chaosScenario.initialState,
+        scenario: { scenarioId: 'r824-chaos-incomplete-pair', hypothesisTrace: [] },
+        worldIndex: 0
+      });
+      delete context.chaosRecoveryHealMultiplierProvider;
+      return context;
+    }
+  }), /Chaos Eruption and Recovery providers together/);
 }
 
 console.log('R824 mechanics-world × actor-state × response-policy continuation consumer and integrated scale benchmark passed');
