@@ -6757,14 +6757,15 @@ function shieldGrantIdentityFailure(field) {
 }
 
 function normalizeShieldGrantIdentity(value, field) {
-  if (!((typeof value === 'string' && value.trim() !== '' && value !== 'undefined')
+  const validString = typeof value === 'string'
+    && EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, value, []).length > 0
+    && value !== 'undefined';
+  if (!(validString
       || (typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value)))) {
     shieldGrantIdentityFailure(field);
   }
-  return String(value);
-}
-
-function resolveShieldGrantIdentity(snapshotId, suppliedApplierId) {
+  return EFFECTS_STRING_CONSTRUCTOR(value);
+}function resolveShieldGrantIdentity(snapshotId, suppliedApplierId) {
   const recipientId = normalizeShieldGrantIdentity(snapshotId, 'id');
   const resolvedApplierId = suppliedApplierId === undefined ? snapshotId : suppliedApplierId;
   const applierId = normalizeShieldGrantIdentity(resolvedApplierId, 'applierId');
@@ -7633,29 +7634,34 @@ function sacredOathShieldAmount(maxHP) {
   return jsRound(maxHP * 0.18);
 }
 
-function applyRadiantGuardShield(owner, { applierId = owner?.id, connectedHit = false } = {}) {
-  if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
+function applyRadiantGuardShield(owner, { applierId, connectedHit = false } = {}) {
+  if (!owner || typeof owner !== 'object') {
     const error = new Error('Radiant Guard shield requires a living Paladin, connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_OUTCOME_UNRESOLVED'; throw error;
   }
-  assertSupportShieldGrantReady(owner, 'Radiant Guard');
-  const amount = radiantGuardShieldAmount(owner.maxHP);
+  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const snapshot = shieldLedger.sourceSnapshot;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
+  if (resolveCombatClass(snapshot) !== 'Paladin'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
+      || !identity.isSelf || connectedHit !== true) {
+    const error = new Error('Radiant Guard shield requires a living Paladin, connected non-evaded hit, and self attribution');
+    error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_OUTCOME_UNRESOLVED'; throw error;
+  }
+  assertSupportShieldGrantReady(snapshot, 'Radiant Guard');
+  const amount = radiantGuardShieldAmount(snapshot.maxHP);
   if (!(amount > 0) || !EFFECTS_NUMBER_IS_INTEGER(amount)) {
     const error = new RangeError('Radiant Guard 12% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
   owner.shield = amount;
   owner.radiantGuardShieldLayer = { remaining: amount, grantedTotal: amount, rate: 0.12,
-    applierId: String(applierId), expiryClock: 'recipient_owner_turn_start' };
+    applierId: identity.applierId, expiryClock: 'recipient_owner_turn_start' };
   inspectShieldLedger(owner);
   return { status: 'granted', shieldAdded: amount, shieldAfter: owner.shield,
-    recipientId: String(owner.id), rate: 0.12, base: owner.maxHP,
+    recipientId: identity.recipientId, rate: 0.12, base: snapshot.maxHP,
     expiryClock: 'recipient_owner_turn_start', layer: { ...owner.radiantGuardShieldLayer } };
-}
-
-function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
+}function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
   const state = validateRadiantGuardShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
 
@@ -7685,40 +7691,52 @@ function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
     expiryClock: 'recipient_owner_turn_start' };
 }
 
-function applySacredOathShield(owner, { applierId = owner?.id, connectedHit = false } = {}) {
-  if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
+function applySacredOathShield(owner, { applierId, connectedHit = false } = {}) {
+  if (!owner || typeof owner !== 'object') {
     const error = new Error('Sacred Oath shield requires a living Paladin, connected non-evaded hit, and explicit self attribution');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED'; throw error;
   }
-  assertSupportShieldGrantReady(owner, 'Sacred Oath');
-  const amount = sacredOathShieldAmount(owner.maxHP);
+  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const snapshot = shieldLedger.sourceSnapshot;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
+  if (resolveCombatClass(snapshot) !== 'Paladin'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
+      || !identity.isSelf || connectedHit !== true) {
+    const error = new Error('Sacred Oath shield requires a living Paladin, connected non-evaded hit, and explicit self attribution');
+    error.code = 'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED'; throw error;
+  }
+  assertSupportShieldGrantReady(snapshot, 'Sacred Oath');
+  const amount = sacredOathShieldAmount(snapshot.maxHP);
   if (!(amount > 0) || !EFFECTS_NUMBER_IS_INTEGER(amount)) {
     const error = new RangeError('Sacred Oath 18% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
   owner.shield = amount;
   owner.sacredOathShieldLayer = { remaining: amount, grantedTotal: amount, rate: 0.18,
-    applierId: String(applierId), recipientOwnerTurnsRemaining: 1,
+    applierId: identity.applierId, recipientOwnerTurnsRemaining: 1,
     expiryClock: 'recipient_owner_turn_start' };
   inspectShieldLedger(owner);
   return { status: 'granted', shieldAdded: amount, shieldAfter: owner.shield,
-    recipientId: String(owner.id), rate: 0.18, base: owner.maxHP,
+    recipientId: identity.recipientId, rate: 0.18, base: snapshot.maxHP,
     recipientOwnerTurnsRemaining: 1, expiryClock: 'recipient_owner_turn_start',
     layer: { ...owner.sacredOathShieldLayer } };
-}
-
-function applyRadiantGuardSacredOathBundle(owner, { applierId = owner?.id, connectedHit = false } = {}) {
-  if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
+}function applyRadiantGuardSacredOathBundle(owner, { applierId, connectedHit = false } = {}) {
+  if (!owner || typeof owner !== 'object') {
     const error = new Error('Radiant Guard/Sacred Oath composite requires a living Paladin, connected hit, and self attribution');
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OUTCOME_UNRESOLVED'; throw error;
   }
-  assertSupportShieldGrantReady(owner, 'Radiant Guard/Sacred Oath');
-  const radiant = radiantGuardShieldAmount(owner.maxHP);
-  const sacred = sacredOathShieldAmount(owner.maxHP);
+  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const snapshot = shieldLedger.sourceSnapshot;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
+  if (resolveCombatClass(snapshot) !== 'Paladin'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
+      || !identity.isSelf || connectedHit !== true) {
+    const error = new Error('Radiant Guard/Sacred Oath composite requires a living Paladin, connected hit, and self attribution');
+    error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OUTCOME_UNRESOLVED'; throw error;
+  }
+  assertSupportShieldGrantReady(snapshot, 'Radiant Guard/Sacred Oath');
+  const radiant = radiantGuardShieldAmount(snapshot.maxHP);
+  const sacred = sacredOathShieldAmount(snapshot.maxHP);
   if (!(radiant > 0 && sacred > 0) || !EFFECTS_NUMBER_IS_INTEGER(radiant) || !EFFECTS_NUMBER_IS_INTEGER(sacred)) {
     const error = new RangeError('Radiant Guard/Sacred Oath components must each produce a positive integer grant');
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_AMOUNT_UNRESOLVED'; throw error;
@@ -7730,16 +7748,14 @@ function applyRadiantGuardSacredOathBundle(owner, { applierId = owner?.id, conne
   const amount = radiant + sacred;
   owner.shield = amount;
   owner.radiantGuardSacredOathBundle = { remaining: amount, grantedTotal: amount,
-    applierId: String(applierId), components, componentAllocation: 'unresolved',
+    applierId: identity.applierId, components, componentAllocation: 'unresolved',
     expiryClock: 'recipient_owner_turn_start' };
   inspectShieldLedger(owner);
   return { status: 'granted_as_composite_bundle', shieldAdded: amount, shieldAfter: owner.shield,
-    recipientId: String(owner.id), components, componentAllocation: 'unresolved',
+    recipientId: identity.recipientId, components, componentAllocation: 'unresolved',
     expiryClock: 'recipient_owner_turn_start',
     bundle: { ...owner.radiantGuardSacredOathBundle, components: components.map(component => ({ ...component })) } };
-}
-
-function expireSacredOathAtOwnerTurnStart(unit) {
+}function expireSacredOathAtOwnerTurnStart(unit) {
   const state = validateSacredOathShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
   if (Math.abs(unit.shield - state.remaining) > SHIELD_EPSILON) {
