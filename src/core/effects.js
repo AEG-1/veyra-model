@@ -4430,11 +4430,13 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     const beforeWriteMismatch = parentArraySnapshotMismatch(snapshot);
     if (beforeWriteMismatch) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-        'recipient.' + snapshot.field + ' entries changed during cleanse preflight',
+        'recipient.' + snapshot.field + ' inputs changed during cleanse preflight',
         {
           field: snapshot.field,
           ...(beforeWriteMismatch.index == null ? {} : { index: beforeWriteMismatch.index }),
-          reason: 'array_changed_during_preflight'
+          ...(beforeWriteMismatch.rowField == null ? {} : { rowField: beforeWriteMismatch.rowField }),
+          reason: beforeWriteMismatch.kind === 'row'
+            ? 'row_changed_during_preflight' : 'array_changed_during_preflight'
         });
     }
     const restoreOriginalDescriptor = () => {
@@ -4494,11 +4496,13 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       restoreOriginalDescriptor();
       if (afterWriteMismatch) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          'recipient.' + snapshot.field + ' entries changed during cleanse commit',
+          'recipient.' + snapshot.field + ' inputs changed during cleanse commit',
           {
             field: snapshot.field,
             ...(afterWriteMismatch.index == null ? {} : { index: afterWriteMismatch.index }),
-            reason: 'array_changed_during_commit'
+            ...(afterWriteMismatch.rowField == null ? {} : { rowField: afterWriteMismatch.rowField }),
+            reason: afterWriteMismatch.kind === 'row'
+              ? 'row_changed_during_commit' : 'array_changed_during_commit'
           });
       }
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
@@ -4740,20 +4744,21 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         if (!source.present || source.value !== 'Death Mark') {
           continue;
         }
-        const rowSnapshot = snapshotEnumerableRecord(mark, label);
-        effectsAppendArrayValue(snapshot.rowSnapshots, {
-          record: rowSnapshot.record, label: rowSnapshot.label, index: entry.index,
-          descriptors: rowSnapshot.descriptors
+        const turnsEntry = ownData(mark, 'turns', label);
+        const multiplierEntry = ownData(mark, 'multiplier', label);
+        const applierIdEntry = ownData(mark, 'applierId', label);
+        effectsAppendArrayValue(snapshot.sourceFieldSnapshots, {
+          record: mark, key: 'turns', descriptor: turnsEntry.descriptor, index: entry.index
         });
-        const snapshotSource = ownData(rowSnapshot.values, 'source', label, false);
-        if (!snapshotSource.present || snapshotSource.value !== source.value) {
-          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            label + '.source changed during snapshot',
-            { recipientId, effectName, field: 'targetMarks', index: entry.index, reason: 'row_field_changed' });
-        }
-        const turns = ownData(rowSnapshot.values, 'turns', label).value;
-        const multiplier = ownData(rowSnapshot.values, 'multiplier', label).value;
-        const applierId = ownData(rowSnapshot.values, 'applierId', label).value;
+        effectsAppendArrayValue(snapshot.sourceFieldSnapshots, {
+          record: mark, key: 'multiplier', descriptor: multiplierEntry.descriptor, index: entry.index
+        });
+        effectsAppendArrayValue(snapshot.sourceFieldSnapshots, {
+          record: mark, key: 'applierId', descriptor: applierIdEntry.descriptor, index: entry.index
+        });
+        const turns = turnsEntry.value;
+        const multiplier = multiplierEntry.value;
+        const applierId = applierIdEntry.value;
         if (!EFFECTS_NUMBER_IS_INTEGER(turns) || turns < 0
             || typeof multiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(multiplier)
             || applierId == null) {
@@ -4761,6 +4766,20 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
             label + ' is a malformed Death Mark', { recipientId, effectName, field: 'targetMarks', index: entry.index });
         }
         if (turns > 0) {
+          const rowSnapshot = snapshotEnumerableRecord(mark, label);
+          effectsAppendArrayValue(snapshot.rowSnapshots, {
+            record: rowSnapshot.record, label: rowSnapshot.label, index: entry.index,
+            descriptors: rowSnapshot.descriptors
+          });
+          const snapshotSource = ownData(rowSnapshot.values, 'source', label, false);
+          if (!snapshotSource.present || snapshotSource.value !== source.value
+              || ownData(rowSnapshot.values, 'turns', label).value !== turns
+              || ownData(rowSnapshot.values, 'multiplier', label).value !== multiplier
+              || ownData(rowSnapshot.values, 'applierId', label).value !== applierId) {
+            reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+              label + ' changed during snapshot',
+              { recipientId, effectName, field: 'targetMarks', index: entry.index, reason: 'row_field_changed' });
+          }
           effectsAppendArrayValue(active, {
             index: entry.index,
             turns,
