@@ -75,7 +75,10 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   const tauntBaseline = structuredClone(baselineState);
   tauntBaseline[2].sourceFieldStates = {
     alive: 'boolean_true',
-    hp: 'number_positive'
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
   };
   const tauntBaselineBefore = structuredClone(tauntBaseline);
   const tauntTuple = (turns, skip, source) => ({
