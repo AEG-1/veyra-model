@@ -92,7 +92,7 @@ const identity = {
 function descriptorAction(readiness, { staleMatch = false, accessorCooldown = false } = {}) {
   const descriptorIdentity = {
     ...identity,
-    ...(staleMatch ? { matchId: 82502 } : {})
+    ...(staleMatch ? { matchId: '82502' } : {})
   };
   const descriptorMetadata = {
     schema: metadataSchema,
