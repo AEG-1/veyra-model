@@ -4879,17 +4879,31 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
     // Poison damage callbacks cannot rebind the later Burn/Bleed source clocks.
     assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
     if (unit.alive && burnStatus.turns > 0) {
-      effectsAppendArrayValue(events, tickBurnWhenDueWithSnapshot(unit, {
+      const burnEvent = tickBurnWhenDueWithSnapshot(unit, {
         outgoingPenaltyForAction: burnOutgoingPenaltyForAction,
         statusSnapshot: burnStatus,
         damageAmount: burnTickAmount
-      }));
+      });
+      effectsAppendArrayValue(events, burnEvent);
+      // The private Burn helper may set only this one validated latch for the
+      // upcoming action. Advance the captured descriptor to that exact value;
+      // all later callbacks must still match the new read-set expectation.
+      if (burnEvent !== null && burnOutgoingPenaltyForAction === true
+          && burnStatus.turns === 1 && burnStatus.outgoingDamagePenaltyActive) {
+        const before = burnStatus.descriptors.burnActionPending;
+        const expected = { ...before, value: true };
+        for (let index = 0; index < ownerStartReadSet.entries.length; index += 1) {
+          const entry = ownerStartReadSet.entries[index];
+          if (entry.field === 'burnActionPending') {
+            entry.descriptor = expected;
+            break;
+          }
+        }
+      }
     }
-    // Burn's own lifecycle is expected to write only its three clock fields.
-    // Keep every still-pending input (including Bleed and maxHP) protected.
-    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet, [
-      'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
-    ]);
+    // The exact expected Burn latch write is now part of the read-set. Check
+    // all inputs again before the final Bleed tick can commit.
+    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
     if (unit.alive && bleedStatus.stacks > 0 && bleedStatus.turns > 0) {
       effectsAppendArrayValue(events,
         applyDamage(unit, bleedTickAmount, { source: 'bleed', tag: 'bleed_tick' }));
