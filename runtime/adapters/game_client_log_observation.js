@@ -144,9 +144,9 @@ function participantRef(participant, path) {
   if (participant == null) return null;
   requireRecord(participant, path);
   return {
-    key: optionalGAME_CLIENT_STRING(participant.key),
-    name: optionalGAME_CLIENT_STRING(participant.name),
-    side: optionalGAME_CLIENT_STRING(participant.side)
+    key: optionalString(participant.key),
+    name: optionalString(participant.name),
+    side: optionalString(participant.side)
   };
 }
 
@@ -186,8 +186,8 @@ function projectDetailedLog(log, matchId) {
   const skillValue = details ? ownDataValueOrFallback(details, 'skill') : null;
   const skill = isRecord(skillValue) ? {
     id: ownDataValueOrFallback(skillValue, 'id') ?? null,
-    name: optionalGAME_CLIENT_STRING(ownDataValueOrFallback(skillValue, 'name')),
-    sourceName: optionalGAME_CLIENT_STRING(ownDataValueOrFallback(skillValue, 'source_name')),
+    name: optionalString(ownDataValueOrFallback(skillValue, 'name')),
+    sourceName: optionalString(ownDataValueOrFallback(skillValue, 'source_name')),
     cost: ownDataValueOrFallback(skillValue, 'cost') ?? null,
     isSupportFollowup: ownDataValueOrFallback(skillValue, 'is_support_followup') ?? null
   } : null;
@@ -195,8 +195,8 @@ function projectDetailedLog(log, matchId) {
     matchId,
     logId,
     datetime: optionalString(log.datetime),
-    content: optionalGAME_CLIENT_STRING(log.content) || '',
-    kind: details ? optionalGAME_CLIENT_STRING(ownDataValueOrFallback(details, 'kind')) : null,
+    content: optionalString(log.content) || '',
+    kind: details ? optionalString(ownDataValueOrFallback(details, 'kind')) : null,
     detailsPresent: Boolean(details),
     actor: details ? participantRef(ownDataValueOrFallback(details, 'actor'), `new_logs[${logId}].details.actor`) : null,
     target: details ? participantRef(ownDataValueOrFallback(details, 'target'), `new_logs[${logId}].details.target`) : null,
