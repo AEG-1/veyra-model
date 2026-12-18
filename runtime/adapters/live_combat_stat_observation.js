@@ -302,6 +302,250 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
 }
 
 
+
+const TAUNT_LIFECYCLE_CONTEXT_SCHEMA = 'veyra.taunt_lifecycle_context.r246.v1';
+const TAUNT_LIFECYCLE_STATE_FIELDS = Object.freeze([
+  'tauntTurnsRemaining',
+  'tauntSkipNextOwnerEnd',
+  'tauntSource'
+]);
+
+/**
+ * Join exact Taunt/Rampage Howl event labels to the event actor/target's
+ * current same-response Taunt tuple. This is a co-occurrence observation only:
+ * it does not infer that the event applied the effect, who received it, which
+ * participant owns it, or how/when it expires.
+ */
+function projectTauntLifecycleContextR246(observationBatch, normalizedR244State = null) {
+  const batch = readIssuedObservationR246Batch(observationBatch, normalizedR244State);
+  if (!batch) {
+    fail('R246_TAUNT_LIFECYCLE_CONTEXT_BATCH_NOT_ISSUED',
+      'Taunt lifecycle context requires the exact immutable R246-issued batch and, when supplied, its matching R244 response snapshot');
+  }
+  const sequence = projectResponseEventSequenceR246(batch, normalizedR244State);
+  if (!LIVE_OBSERVATION_ARRAY_IS_ARRAY(batch.logRows)
+      || !LIVE_OBSERVATION_ARRAY_IS_ARRAY(batch.rosterState)) {
+    fail('R246_TAUNT_LIFECYCLE_CONTEXT_SOURCE_SHAPE_INVALID',
+      'Taunt lifecycle context requires the R246 log and roster projections');
+  }
+
+  function readOwnText(record, field) {
+    if (record === null || typeof record !== 'object') return null;
+    const descriptor = LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    if (!descriptor) return null;
+    const isData = LIVE_OBSERVATION_REFLECT_APPLY(
+      LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']);
+    return isData && typeof descriptor.value === 'string' ? descriptor.value : null;
+  }
+
+  function eventSignals(row) {
+    const signals = [];
+    const details = row.rawDetailsSnapshot;
+    if (details === null || typeof details !== 'object') return signals;
+
+    const skillDescriptor = LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, 'skill');
+    const skillIsData = skillDescriptor && LIVE_OBSERVATION_REFLECT_APPLY(
+      LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, skillDescriptor, ['value']);
+    const skill = skillIsData ? skillDescriptor.value : null;
+    const skillName = readOwnText(skill, 'name');
+    if (skillName === 'Taunt' || skillName === 'Rampage Howl') {
+      appendOwnArrayValue(signals, {
+        signal: skillName,
+        signalKind: 'skill_name',
+        sourcePath: 'new_logs[id=' + LIVE_OBSERVATION_STRING(row.logId) + '].details.skill.name'
+      });
+    }
+
+    if (row.kind === 'passive' || row.kind === 'status') {
+      const formulaDescriptor = LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, 'formula');
+      const formulaIsData = formulaDescriptor && LIVE_OBSERVATION_REFLECT_APPLY(
+        LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, formulaDescriptor, ['value']);
+      const formula = formulaIsData ? formulaDescriptor.value : null;
+      if (formula !== null && typeof formula === 'object') {
+        const candidates = ['effect', 'curse', 'status'];
+        let presentCount = 0;
+        let selectedField = null;
+        let selectedValue = null;
+        for (let fieldIndex = 0; fieldIndex < candidates.length; fieldIndex += 1) {
+          const field = candidates[fieldIndex];
+          const descriptor = LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(formula, field);
+          if (!descriptor) continue;
+          presentCount += 1;
+          const isData = LIVE_OBSERVATION_REFLECT_APPLY(
+            LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']);
+          if (isData) {
+            selectedField = field;
+            selectedValue = descriptor.value;
+          }
+        }
+        // Multiple aliases remain ambiguous even if their values agree.
+        if (presentCount === 1
+            && (selectedValue === 'Taunt' || selectedValue === 'Rampage Howl')) {
+          appendOwnArrayValue(signals, {
+            signal: selectedValue,
+            signalKind: 'effect_discriminator',
+            sourcePath: 'new_logs[id=' + LIVE_OBSERVATION_STRING(row.logId)
+              + '].details.formula.' + selectedField
+          });
+        }
+      }
+    }
+    return signals;
+  }
+
+  function roleState(ref, identityKnownness) {
+    let rosterRow = null;
+    if (ref !== null) {
+      for (let rosterIndex = 0; rosterIndex < batch.rosterState.length; rosterIndex += 1) {
+        const candidate = batch.rosterState[rosterIndex];
+        const candidateRef = LIVE_OBSERVATION_STRING(candidate.side)
+          + ':' + LIVE_OBSERVATION_STRING(candidate.slot);
+        if (candidateRef === ref) {
+          rosterRow = candidate;
+          break;
+        }
+      }
+    }
+
+    const fields = [];
+    let mechanicStateIncluded = false;
+    if (rosterRow !== null
+        && LIVE_OBSERVATION_ARRAY_IS_ARRAY(rosterRow.mechanicStateObservations)) {
+      mechanicStateIncluded = true;
+    }
+    for (let fieldIndex = 0; fieldIndex < TAUNT_LIFECYCLE_STATE_FIELDS.length; fieldIndex += 1) {
+      const field = TAUNT_LIFECYCLE_STATE_FIELDS[fieldIndex];
+      let observation = null;
+      if (rosterRow !== null) {
+        const collections = [
+          rosterRow.mechanicStateObservations,
+          rosterRow.statusObservations
+        ];
+        for (let collectionIndex = 0; collectionIndex < collections.length; collectionIndex += 1) {
+          const collection = collections[collectionIndex];
+          if (!LIVE_OBSERVATION_ARRAY_IS_ARRAY(collection)) continue;
+          for (let observationIndex = 0; observationIndex < collection.length; observationIndex += 1) {
+            const candidate = collection[observationIndex];
+            if (candidate && candidate.field === field) {
+              observation = candidate;
+              break;
+            }
+          }
+          if (observation !== null) break;
+        }
+      }
+
+      let knownness;
+      if (observation !== null && typeof observation.knownness === 'string') {
+        knownness = observation.knownness;
+      } else if (rosterRow !== null && mechanicStateIncluded) {
+        knownness = 'not_emitted_by_r246_projection';
+      } else if (identityKnownness === 'same_response_roster_not_included') {
+        knownness = 'same_response_roster_not_included';
+      } else if (ref === null) {
+        knownness = 'participant_identity_unresolved';
+      } else {
+        knownness = 'same_response_roster_state_unavailable';
+      }
+
+      appendOwnArrayValue(fields, {
+        field,
+        knownness,
+        value: observation && observation.value !== undefined ? observation.value : null,
+        sourceFieldState: observation && typeof observation.sourceFieldState === 'string'
+          ? observation.sourceFieldState : null,
+        sourcePath: observation && typeof observation.sourcePath === 'string'
+          ? observation.sourcePath : null
+      });
+    }
+
+    return {
+      ref,
+      identityKnownness,
+      stateKnownness: rosterRow === null
+        ? (identityKnownness === 'same_response_roster_not_included'
+          ? 'same_response_roster_not_included'
+          : 'participant_identity_or_state_unresolved')
+        : 'current_same_response_roster_state',
+      temporalScope: 'current_same_response_roster_not_event_time',
+      fields
+    };
+  }
+
+  const events = [];
+  let actorStateBoundCount = 0;
+  let targetStateBoundCount = 0;
+  let unresolvedActorStateCount = 0;
+  let unresolvedTargetStateCount = 0;
+  for (let eventIndex = 0; eventIndex < sequence.events.length; eventIndex += 1) {
+    const sequenceEvent = sequence.events[eventIndex];
+    const row = batch.logRows[eventIndex];
+    if (!row || row.logId !== sequenceEvent.logId) {
+      fail('R246_TAUNT_LIFECYCLE_CONTEXT_EVENT_ALIGNMENT_INVALID',
+        'R246 event and log projections must retain the same response-row alignment');
+    }
+    const signals = eventSignals(row);
+    if (signals.length === 0) continue;
+
+    const actorState = roleState(
+      sequenceEvent.actorRef, sequenceEvent.actorIdentityKnownness);
+    const targetState = roleState(
+      sequenceEvent.targetRef, sequenceEvent.targetIdentityKnownness);
+    if (actorState.stateKnownness === 'current_same_response_roster_state') actorStateBoundCount += 1;
+    else unresolvedActorStateCount += 1;
+    if (targetState.stateKnownness === 'current_same_response_roster_state') targetStateBoundCount += 1;
+    else unresolvedTargetStateCount += 1;
+
+    appendOwnArrayValue(events, {
+      eventRef: sequenceEvent.eventRef,
+      responseOrdinal: sequenceEvent.responseOrdinal,
+      logId: sequenceEvent.logId,
+      eventKind: sequenceEvent.eventKind,
+      signals,
+      eventActor: actorState,
+      eventTarget: targetState,
+      temporalScope: 'same_response_event_and_current_roster_cooccurrence_only',
+      lifecycle: {
+        application: 'not_established',
+        applier: 'not_established',
+        recipient: 'not_established',
+        effectOwner: 'not_established',
+        duration: 'not_established',
+        refresh: 'not_established',
+        ownerClock: 'not_established',
+        expiry: 'not_established',
+        cleanse: 'not_established',
+        targetRedirection: 'not_established'
+      },
+      decisionEligible: false,
+      likelihood: null
+    });
+  }
+
+  return freezeObservationSnapshot({
+    schema: TAUNT_LIFECYCLE_CONTEXT_SCHEMA,
+    source: SOURCE,
+    sourceResponse: sequence.sourceResponse,
+    responseCursor: sequence.responseCursor,
+    ordering: sequence.ordering,
+    events,
+    coverage: {
+      responseEventCount: sequence.events.length,
+      tauntSignalEventCount: events.length,
+      actorStateBoundCount,
+      targetStateBoundCount,
+      unresolvedActorStateCount,
+      unresolvedTargetStateCount
+    },
+    readiness: {
+      decisionPointReady: false,
+      wprReady: false,
+      likelihoodsAssigned: false,
+      reason: 'same_response_event_and_roster_cooccurrence_does_not_establish_effect_application_or_owner_action_chronology'
+    }
+  });
+}
+
 const CURRENT_COMBAT_STAT_FIELDS = Object.freeze([
   'attack_core', 'attack_core_base', 'attack_core_effective', 'equipment_attack', 'equipment_attack_base',
   'defense_core', 'defense_core_base', 'defense_core_effective', 'equipment_defense', 'equipment_defense_base',
@@ -1685,6 +1929,7 @@ module.exports = {
   extractLiveCombatStatObservationsResearch246,
   readIssuedObservationR246Batch,
   projectResponseEventSequenceR246,
+  projectTauntLifecycleContextR246,
   createLiveCombatStatObservationLedgerResearch246,
   ACTOR_ATTACK_FIELDS,
   ACTOR_DEFENSE_FIELDS,
