@@ -871,6 +871,75 @@ assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
   assert.equal(disposition.evidence.blockedGates[0].reason, 'synthetic mode block');
 }
 
+// Native own-data array validation accepts only canonical decimal indexes.
+// Keep the own-key count equal to length + 1 and leave the last dense slot
+// represented by a noncanonical key so this exercises index parsing itself.
+for (const malformedKey of ['00', '1e0', '-1']) {
+  const evidence = 'synthetic Native noncanonical array-index fixture';
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: nonEmptyNativeCatalog,
+    availabilityProvider() {
+      return {
+        status: 'available',
+        evidence,
+        gates: {
+          cooldown: { status: 'satisfied', evidence },
+          charges: { status: 'satisfied', evidence },
+          ultimateReadiness: { status: 'not_applicable', evidence },
+          resourceReadiness: { status: 'satisfied', evidence },
+          statusRestrictions: { status: 'satisfied', evidence },
+          modeRestrictions: { status: 'satisfied', evidence },
+          skillSpecificRestrictions: { status: 'satisfied', evidence }
+        }
+      };
+    },
+    targetProvider({ roster }) {
+      const targetId = 'enemy-paladin-1';
+      const evaluatedUnitIds = new Array(roster.length);
+      const excludedUnits = [];
+      for (let index = 0; index < roster.length; index += 1) {
+        const unit = roster[index];
+        if (index < roster.length - 1) {
+          evaluatedUnitIds[index] = String(unit.id);
+        } else {
+          Object.defineProperty(evaluatedUnitIds, malformedKey, {
+            value: String(unit.id), enumerable: true, configurable: true, writable: true
+          });
+        }
+        if (String(unit.id) !== targetId) {
+          excludedUnits[excludedUnits.length] = {
+            unitId: String(unit.id),
+            reason: 'not the selected synthetic opponent target',
+            evidence
+          };
+        }
+      }
+      return {
+        complete: true,
+        evidence,
+        targets: [{ targetId, targetCount: 1 }],
+        coverage: {
+          evaluatedUnitIds,
+          eligibleUnitIds: [targetId],
+          excludedUnits
+        }
+      };
+    },
+    actionEnvelopeProvider() {
+      throw new Error('invalid coverage index must fail before envelope construction');
+    }
+  });
+
+  let failure = null;
+  try {
+    provider(baseScenario.initialState, actorId);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'STRATEGY_TARGET_COVERAGE_ID_INVALID',
+    'noncanonical evaluatedUnitIds key ' + malformedKey + ' must fail closed');
+}
+
 // Poisoned filter/sort helpers must not suppress malformed provider fields.
 for (const malformed of [
   {
