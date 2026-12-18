@@ -1358,7 +1358,7 @@ async function main() {
     hp: 0, maxHP: 1000, className: 'Paladin'
   });
   assert.equal(api.effects.reviveUnit(accessorReviveDeathTarget).revived, true);
-  const accessorReviveBefore = {
+  const r401AccessorReviveBefore = {
     hp: accessorReviveDeathTarget.hp,
     alive: accessorReviveDeathTarget.alive,
     shield: accessorReviveDeathTarget.shield,
@@ -1391,7 +1391,7 @@ async function main() {
     alive: accessorReviveDeathTarget.alive,
     shield: accessorReviveDeathTarget.shield,
     reviveShieldAmount: accessorReviveDeathTarget.reviveShieldAmount
-  }, accessorReviveBefore,
+  }, r401AccessorReviveBefore,
   'malformed Revive clock must reject before HP, alive, or shield mutation');
   assert.equal(Object.getOwnPropertyDescriptor(
     accessorReviveDeathTarget, 'reviveShieldTurns'
