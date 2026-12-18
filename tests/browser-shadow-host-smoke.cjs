@@ -1906,7 +1906,7 @@ async function main() {
       }
     };
   }
-  async function exerciseClockFreshness(label, readClock, afterFreshRead) {
+  async function exerciseClockFreshness(label, readClock, afterFreshRead, initiallyFresh = true) {
     const killSwitch = createTestKillSwitch();
     const clockHost = createVeyraBrowserShadowHost({
       engineApi:clockBoundEngineApi(killSwitch),
@@ -1924,9 +1924,16 @@ async function main() {
     assert.equal(clockHost.startShadow(),true,label+': the read-only shadow host remains available');
     await new Promise(resolve=>setTimeout(resolve,0));
     const initiallyBound = clockHost.getStatus().lastResult;
-    assert.equal(initiallyBound.sourceWatermark.status,'same_response_bound',
-      label+': a usable monotonic clock binds a fresh decision');
-    assert.equal(initiallyBound.hypothesisAnalysis.rankedCandidates.length > 0,true);
+    if (initiallyFresh) {
+      assert.equal(initiallyBound.sourceWatermark.status,'same_response_bound',
+        label+': a usable monotonic clock binds a fresh decision');
+      assert.equal(initiallyBound.hypothesisAnalysis.rankedCandidates.length > 0,true);
+    } else {
+      assert.equal(initiallyBound.sourceWatermark.status,'freshness_unavailable',
+        label+': an absent monotonic source cannot bind a fresh decision');
+      assert.equal(initiallyBound.selectedAction.status,'withheld_unbound_source');
+      assert.deepEqual(initiallyBound.hypothesisAnalysis.rankedCandidates,[]);
+    }
     afterFreshRead();
     const invalidated = clockHost.getStatus().lastResult;
     assert.equal(invalidated.sourceWatermark.status,'freshness_unavailable',
@@ -1944,7 +1951,7 @@ async function main() {
   await exerciseClockFreshness('monotonic clock rollback',()=>rollbackClock,()=>{
     rollbackClock = 1999;
   });
-  await exerciseClockFreshness('unavailable monotonic clock',()=>null,()=>{});
+  await exerciseClockFreshness('unavailable monotonic clock',()=>null,()=>{},false);
 
   // An incomplete live-mechanics hypothesis set must remain visible to the
   // browser UI with a fixed cause category, while hostile lookalike codes are
