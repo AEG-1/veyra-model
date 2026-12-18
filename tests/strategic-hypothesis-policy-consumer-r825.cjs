@@ -1021,7 +1021,7 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
             break;
           }
         }
-        assert.ok(target);
+        if (!target) throw new Error('Heal resolver target must exist in the supplied state');
         const amount = target.id === 'actor' ? 20 : 10;
         target.hp += amount;
         if (target.hp > target.maxHP) target.hp = target.maxHP;
