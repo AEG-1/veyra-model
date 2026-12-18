@@ -3,6 +3,9 @@
 require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const CurrentViewerSkillDescriptorMetadataR422 = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const { skillBook } = require('../src/core/skill_rules.js');
@@ -72,7 +75,7 @@ function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for thi
   };
 }
 
-function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined, envelopeTransform = null }) {
+function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined, envelopeTransform = null, callbackCounts = null }) {
   const catalog = structuredClone(skillBook());
   assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
   catalog.kits.IdentityFixture = [skillName];
@@ -86,6 +89,7 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
   const provider = NativeActionCatalog.createNativeLegalActionProvider({
     catalog,
     availabilityProvider() {
+      if (callbackCounts) callbackCounts.availability += 1;
       return {
         status: 'available',
         evidence: 'synthetic availability fixture; not source legality evidence',
@@ -96,9 +100,11 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
       };
     },
     targetProvider() {
+      if (callbackCounts) callbackCounts.target += 1;
       return targetSet;
     },
     actionEnvelopeProvider({ actor, skill }) {
+      if (callbackCounts) callbackCounts.envelope += 1;
       const envelope = {
         turnBonus: 0,
         resourceTransition: null,
@@ -1482,6 +1488,715 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(rosterGetterCalls, 0, 'roster ID accessor must never execute');
 }
 
+// The Native module captures Array.isArray at load time. Candidate admission
+// must not consult a later page replacement before it reaches the captured
+// token/identity preflight.
+{
+  const fixture = baseRoster();
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const catalog = structuredClone(skillBook());
+  catalog.kits.IdentityFixture = ['Slash'];
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog,
+    availabilityProvider() {
+      callbackCounts.availability += 1;
+      throw new Error('availability must not run for a non-array roster');
+    },
+    targetProvider() {
+      callbackCounts.target += 1;
+      throw new Error('target must not run for a non-array roster');
+    },
+    actionEnvelopeProvider() {
+      callbackCounts.envelope += 1;
+      throw new Error('envelope must not run for a non-array roster');
+    }
+  });
+  const nativeDefine = Object.defineProperty;
+  const arrayIsArrayDescriptor = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  let hostileCalls = 0;
+  let failure = null;
+  try {
+    nativeDefine(Array, 'isArray', {
+      ...arrayIsArrayDescriptor,
+      value() {
+        hostileCalls += 1;
+        throw new Error('page-replaced Array.isArray must not run after Native module load');
+      }
+    });
+    try {
+      provider({}, fixture.actorId);
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    nativeDefine(Array, 'isArray', arrayIsArrayDescriptor);
+  }
+  assert.ok(failure instanceof TypeError);
+  assert.equal(failure.message, 'roster must be an array');
+  assert.equal(hostileCalls, 0,
+    'Native candidate admission must use the Array.isArray intrinsic captured before page mutation');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'invalid roster container must fail before every candidate provider');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), arrayIsArrayDescriptor);
+}
+
+// A valid roster Proxy may poison page-realm array and reflection intrinsics
+// during token descriptor preflight, then return normally. The complete Native
+// candidate path must continue through captured module-init operations.
+{
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetPrototype = Object.getPrototypeOf;
+  const nativeOwnKeys = Reflect.ownKeys;
+  const nativeIsArrayDescriptor = nativeGetOwn(Array, 'isArray');
+  const nativeGetOwnDescriptor = nativeGetOwn(Object, 'getOwnPropertyDescriptor');
+  const nativeGetPrototypeDescriptor = nativeGetOwn(Object, 'getPrototypeOf');
+  const nativeOwnKeysDescriptor = nativeGetOwn(Reflect, 'ownKeys');
+  const nativeHasOwnDescriptor = nativeGetOwn(Object.prototype, 'hasOwnProperty');
+  const nativeSafeIntegerDescriptor = nativeGetOwn(Number, 'isSafeInteger');
+  const nativeCreateDescriptor = nativeGetOwn(Object, 'create');
+  const nativeDefineDescriptor = nativeGetOwn(Object, 'defineProperty');
+  const nativeKeysDescriptor = nativeGetOwn(Object, 'keys');
+  let descriptorTrapCalls = 0;
+  let hostileCalls = 0;
+  let poisoned = false;
+
+  function hostile(name) {
+    return function hostilePageIntrinsic() {
+      hostileCalls += 1;
+      throw new Error(name + ' must not execute after a caller Proxy descriptor trap');
+    };
+  }
+
+  function poisonPageIntrinsics() {
+    if (poisoned) return;
+    poisoned = true;
+    nativeDefine(Array, 'isArray', {
+      ...nativeIsArrayDescriptor,
+      value: hostile('Array.isArray')
+    });
+    nativeDefine(Object, 'getOwnPropertyDescriptor', {
+      ...nativeGetOwnDescriptor,
+      value: hostile('Object.getOwnPropertyDescriptor')
+    });
+    nativeDefine(Object, 'getPrototypeOf', {
+      ...nativeGetPrototypeDescriptor,
+      value: hostile('Object.getPrototypeOf')
+    });
+    nativeDefine(Reflect, 'ownKeys', {
+      ...nativeOwnKeysDescriptor,
+      value: hostile('Reflect.ownKeys')
+    });
+    nativeDefine(Object.prototype, 'hasOwnProperty', {
+      ...nativeHasOwnDescriptor,
+      value: hostile('Object.prototype.hasOwnProperty')
+    });
+    nativeDefine(Number, 'isSafeInteger', {
+      ...nativeSafeIntegerDescriptor,
+      value: hostile('Number.isSafeInteger')
+    });
+    nativeDefine(Object, 'create', {
+      ...nativeCreateDescriptor,
+      value: hostile('Object.create')
+    });
+    nativeDefine(Object, 'defineProperty', {
+      ...nativeDefineDescriptor,
+      value: hostile('Object.defineProperty')
+    });
+    nativeDefine(Object, 'keys', {
+      ...nativeKeysDescriptor,
+      value: hostile('Object.keys')
+    });
+  }
+
+  const proxiedActor = new Proxy(fixture.roster[0], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'tokens') {
+        descriptorTrapCalls += 1;
+        poisonPageIntrinsics();
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  fixture.roster[0] = proxiedActor;
+  let actions;
+  try {
+    actions = makeProvider({
+      ...fixture,
+      roster: fixture.roster,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    });
+  } finally {
+    nativeDefine(Array, 'isArray', nativeIsArrayDescriptor);
+    nativeDefine(Object, 'getOwnPropertyDescriptor', nativeGetOwnDescriptor);
+    nativeDefine(Object, 'getPrototypeOf', nativeGetPrototypeDescriptor);
+    nativeDefine(Reflect, 'ownKeys', nativeOwnKeysDescriptor);
+    nativeDefine(Object.prototype, 'hasOwnProperty', nativeHasOwnDescriptor);
+    nativeDefine(Number, 'isSafeInteger', nativeSafeIntegerDescriptor);
+    nativeDefine(Object, 'create', nativeCreateDescriptor);
+    nativeDefine(Object, 'defineProperty', nativeDefineDescriptor);
+    nativeDefine(Object, 'keys', nativeKeysDescriptor);
+  }
+  assert.equal(poisoned, true,
+    'the valid roster descriptor Proxy must poison page intrinsics during preflight');
+  assert.ok(descriptorTrapCalls > 0,
+    'the Native token-ledger descriptor preflight must inspect the proxied actor');
+  assert.equal(hostileCalls, 0,
+    'the complete Native candidate path must not invoke replaced page array/reflection intrinsics');
+  assert.equal(actions.length, 1,
+    'a valid roster retains its original single Slash candidate after hostile descriptor traps');
+  assert.deepEqual(nativeGetOwn(Array, 'isArray'), nativeIsArrayDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'getOwnPropertyDescriptor'), nativeGetOwnDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), nativeGetPrototypeDescriptor);
+  assert.deepEqual(nativeGetOwn(Reflect, 'ownKeys'), nativeOwnKeysDescriptor);
+  assert.deepEqual(nativeGetOwn(Object.prototype, 'hasOwnProperty'), nativeHasOwnDescriptor);
+  assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), nativeSafeIntegerDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'create'), nativeCreateDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'defineProperty'), nativeDefineDescriptor);
+  assert.deepEqual(nativeGetOwn(Object, 'keys'), nativeKeysDescriptor);
+}
+
+// Token balance/cap descriptors must be validated before structuredClone,
+// which otherwise invokes enumerable own getters and turns their return values
+// into ordinary data properties. Missing values remain missing; no defaults
+// are introduced by this preflight.
+{
+  const cases = [
+    { unitIndex: 0, field: 'tokens', label: 'actor token balance' },
+    { unitIndex: 0, field: 'tokensMax', label: 'actor token maximum' },
+    { unitIndex: 1, field: 'tokens', label: 'opponent token balance' }
+  ];
+  for (const item of cases) {
+    const fixture = baseRoster();
+    const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+    let getterCalls = 0;
+    Object.defineProperty(fixture.roster[item.unitIndex], item.field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return 100;
+      }
+    });
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    item.label + ': accessor-backed token state must fail before roster cloning');
+    assert.equal(getterCalls, 0, item.label + ': token getter must never execute');
+  }
+}
+
+// structuredClone drops non-enumerable own data fields. Reject them
+// rather than allowing a validated source balance/cap to disappear in the
+// detached Engine roster.
+{
+  for (const field of ['tokens', 'tokensMax']) {
+    const fixture = baseRoster();
+    const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+    Object.defineProperty(fixture.roster[0], field, {
+      value: field === 'tokens' ? 40 : 40,
+      enumerable: false,
+      configurable: true,
+      writable: true
+    });
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    field + ': non-enumerable token state must fail before structuredClone');
+  }
+}
+
+// Inherited token state is not a substitute for a same-record ledger. In
+// particular, a getter on Object.prototype would otherwise survive cloning
+// and could be read while reporting a missing own balance.
+{
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  delete fixture.roster[0].tokens;
+  let getterCalls = 0;
+  const original = Object.getOwnPropertyDescriptor(Object.prototype, 'tokens');
+  Object.defineProperty(Object.prototype, 'tokens', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 100;
+    }
+  });
+  try {
+    assertCode(() => makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage
+    }), 'STRATEGY_TOKEN_STATE_INVALID',
+    'inherited token balance getter must fail before roster cloning');
+    assert.equal(getterCalls, 0, 'inherited token getter must never execute');
+  } finally {
+    if (original) Object.defineProperty(Object.prototype, 'tokens', original);
+    else delete Object.prototype.tokens;
+  }
+}
+
+// A caller Proxy may poison same-realm intrinsics from its descriptor traps.
+// Native roster identity and token-knownness preflight must keep using the
+// module-captured descriptor/number/string operations and indexed traversal.
+{
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const globalStringDescriptor = nativeGetOwn(globalThis, 'String');
+  const objectDescriptorDescriptor = nativeGetOwn(Object, 'getOwnPropertyDescriptor');
+  const objectPrototypeDescriptor = nativeGetOwn(Object, 'getPrototypeOf');
+  const hasOwnDescriptor = nativeGetOwn(Object.prototype, 'hasOwnProperty');
+  const safeIntegerDescriptor = nativeGetOwn(Number, 'isSafeInteger');
+  const iteratorDescriptor = nativeGetOwn(Array.prototype, Symbol.iterator);
+  const errorDescriptor = nativeGetOwn(globalThis, 'Error');
+  const objectAssignDescriptor = nativeGetOwn(Object, 'assign');
+  const reflectApplyDescriptor = nativeGetOwn(Reflect, 'apply');
+  const errorMetadataDescriptors = {
+    code: nativeGetOwn(NativeError.prototype, 'code'),
+    field: nativeGetOwn(NativeError.prototype, 'field'),
+    unitIndex: nativeGetOwn(NativeError.prototype, 'unitIndex'),
+    reason: nativeGetOwn(NativeError.prototype, 'reason')
+  };
+  const errorMetadataFields = ['code', 'field', 'unitIndex', 'reason'];
+
+  function exercise(poisonOn, inheritedBalance = false) {
+    const fixture = baseRoster();
+    const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+    const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+    let getterCalls = 0;
+    let hostileCalls = 0;
+    let poisoned = false;
+    const errorMetadataSetterCalls = { code: 0, field: 0, unitIndex: 0, reason: 0 };
+    const originalUnit = fixture.roster[0];
+
+    if (inheritedBalance) {
+      delete originalUnit.tokens;
+      const inherited = Object.create(Object.getPrototypeOf(originalUnit));
+      Object.defineProperty(inherited, 'tokens', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return 100;
+        }
+      });
+      Object.setPrototypeOf(originalUnit, inherited);
+    } else {
+      Object.defineProperty(originalUnit, 'tokens', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return 100;
+        }
+      });
+    }
+
+    function hostile(name) {
+      return function hostileIntrinsic() {
+        hostileCalls += 1;
+        throw new NativeError(name + ' must not execute after a roster Proxy trap');
+      };
+    }
+    function poisonIntrinsics() {
+      if (poisoned) return;
+      poisoned = true;
+      nativeDefine(Array.prototype, Symbol.iterator, {
+        ...iteratorDescriptor,
+        value: hostile('Array.prototype[Symbol.iterator]')
+      });
+      nativeDefine(Object, 'getOwnPropertyDescriptor', {
+        ...objectDescriptorDescriptor,
+        value: hostile('Object.getOwnPropertyDescriptor')
+      });
+      nativeDefine(Object, 'getPrototypeOf', {
+        ...objectPrototypeDescriptor,
+        value: hostile('Object.getPrototypeOf')
+      });
+      nativeDefine(Object.prototype, 'hasOwnProperty', {
+        ...hasOwnDescriptor,
+        value: hostile('Object.prototype.hasOwnProperty')
+      });
+      nativeDefine(Number, 'isSafeInteger', {
+        ...safeIntegerDescriptor,
+        value: hostile('Number.isSafeInteger')
+      });
+      nativeDefine(globalThis, 'String', {
+        ...globalStringDescriptor,
+        value: hostile('String')
+      });
+      nativeDefine(globalThis, 'Error', {
+        ...errorDescriptor,
+        value: hostile('Error')
+      });
+      nativeDefine(Object, 'assign', {
+        ...objectAssignDescriptor,
+        value: hostile('Object.assign')
+      });
+      nativeDefine(Reflect, 'apply', {
+        ...reflectApplyDescriptor,
+        value: hostile('Reflect.apply')
+      });
+      for (let fieldIndex = 0; fieldIndex < errorMetadataFields.length; fieldIndex += 1) {
+        const field = errorMetadataFields[fieldIndex];
+        nativeDefine(NativeError.prototype, field, {
+          configurable: true,
+          set() {
+            errorMetadataSetterCalls[field] += 1;
+            throw new NativeError('Error.prototype.' + field + ' setter must not run');
+          }
+        });
+      }
+    }
+
+    const proxiedUnit = new Proxy(originalUnit, {
+      getOwnPropertyDescriptor(target, field) {
+        if (field === 'tokens' && poisonOn === 'unit') poisonIntrinsics();
+        return nativeGetOwn(target, field);
+      }
+    });
+    fixture.roster[0] = proxiedUnit;
+    const rosterInput = poisonOn === 'length'
+      ? new Proxy(fixture.roster, {
+        getOwnPropertyDescriptor(target, field) {
+          if (field === 'length') poisonIntrinsics();
+          return nativeGetOwn(target, field);
+        }
+      })
+      : fixture.roster;
+
+    let failure = null;
+    try {
+      makeProvider({
+        ...fixture,
+        roster: rosterInput,
+        targetSpec: { targetId: fixture.enemyId },
+        coverage,
+        callbackCounts
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      // Restore before calling Node assert helpers: assert.throws itself
+      // iterates expectation metadata using the live Array iterator.
+      nativeDefine(Array.prototype, Symbol.iterator, iteratorDescriptor);
+      nativeDefine(Object, 'getOwnPropertyDescriptor', objectDescriptorDescriptor);
+      nativeDefine(Object, 'getPrototypeOf', objectPrototypeDescriptor);
+      nativeDefine(Object.prototype, 'hasOwnProperty', hasOwnDescriptor);
+      nativeDefine(Number, 'isSafeInteger', safeIntegerDescriptor);
+      nativeDefine(globalThis, 'String', globalStringDescriptor);
+      nativeDefine(globalThis, 'Error', errorDescriptor);
+      nativeDefine(Object, 'assign', objectAssignDescriptor);
+      nativeDefine(Reflect, 'apply', reflectApplyDescriptor);
+      for (let fieldIndex = 0; fieldIndex < errorMetadataFields.length; fieldIndex += 1) {
+        const field = errorMetadataFields[fieldIndex];
+        const descriptor = errorMetadataDescriptors[field];
+        if (descriptor) nativeDefine(NativeError.prototype, field, descriptor);
+        else Reflect.deleteProperty(NativeError.prototype, field);
+      }
+    }
+    assert.equal(failure?.code, 'STRATEGY_TOKEN_STATE_INVALID',
+      'poisoned roster/token descriptors must fail at the explicit token boundary; got '
+        + (failure ? failure.name + ': ' + failure.message + ' [code=' + failure.code + ']' : 'no error')
+        + '; hostileCalls=' + hostileCalls);
+    assert.equal(hostileCalls, 0,
+      'no replaced Array/Object/Number/String intrinsic may execute after the descriptor trap');
+    assert.equal(getterCalls, 0,
+      'own and inherited token accessors must not execute during pre-clone validation');
+    assert.deepEqual(errorMetadataSetterCalls, { code: 0, field: 0, unitIndex: 0, reason: 0 },
+      'typed preflight error metadata must be defined as own data without inherited Error.prototype setters');
+    assert.equal(failure.unitIndex, 0);
+    assert.equal(failure.field, 'tokens');
+    assert.equal(failure.reason, inheritedBalance ? 'inherited' : 'accessor');
+    assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+      'malformed token state must be rejected before all providers');
+    assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), iteratorDescriptor);
+    assert.deepEqual(nativeGetOwn(Object, 'getOwnPropertyDescriptor'), objectDescriptorDescriptor);
+    assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), objectPrototypeDescriptor);
+    assert.deepEqual(nativeGetOwn(Object.prototype, 'hasOwnProperty'), hasOwnDescriptor);
+    assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), safeIntegerDescriptor);
+    assert.deepEqual(nativeGetOwn(globalThis, 'String'), globalStringDescriptor);
+    assert.deepEqual(nativeGetOwn(globalThis, 'Error'), errorDescriptor);
+    assert.deepEqual(nativeGetOwn(Object, 'assign'), objectAssignDescriptor);
+    assert.deepEqual(nativeGetOwn(Reflect, 'apply'), reflectApplyDescriptor);
+  }
+
+  // Exercise the token preflight's own unit-descriptor trap. A Proxy on the
+  // roster length is inspected earlier by validateNativeRosterIdentitiesBeforeClone,
+  // a separate identity boundary; keep that probe in its own contract rather
+  // than attributing its error to this token-ledger validator.
+  exercise('unit', false);
+  exercise('unit', true);
+}
+
+// Revive-clock snapshotting is the next consumer after token/identity
+// preflight. A Proxy descriptor trap can poison the page iterator and reflection
+// helpers there; the detached roster and early Stun gate must remain usable.
+{
+  const fixture = baseRoster();
+  fixture.roster[0].stunTurns = 1;
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const globalDescriptors = {
+    iterator: nativeGetOwn(Array.prototype, Symbol.iterator),
+    map: nativeGetOwn(Array.prototype, 'map'),
+    slice: nativeGetOwn(Array.prototype, 'slice'),
+    objectKeys: nativeGetOwn(Object, 'keys'),
+    getOwn: nativeGetOwn(Object, 'getOwnPropertyDescriptor'),
+    define: nativeGetOwn(Object, 'defineProperty'),
+    hasOwn: nativeGetOwn(Object.prototype, 'hasOwnProperty'),
+    safeInteger: nativeGetOwn(Number, 'isSafeInteger'),
+    string: nativeGetOwn(globalThis, 'String'),
+    ownKeys: nativeGetOwn(Reflect, 'ownKeys'),
+    getPrototype: nativeGetOwn(Object, 'getPrototypeOf'),
+    structuredClone: nativeGetOwn(globalThis, 'structuredClone')
+  };
+  let hostileCalls = 0;
+  let poisoned = false;
+  function hostile(name) {
+    return function hostileIntrinsic() {
+      hostileCalls += 1;
+      throw new Error(name + ' must not execute after the Revive descriptor trap');
+    };
+  }
+  function poisonSnapshotIntrinsics() {
+    if (poisoned) return;
+    poisoned = true;
+    nativeDefine(Array.prototype, Symbol.iterator, {
+      ...globalDescriptors.iterator,
+      value: hostile('Array.prototype[Symbol.iterator]')
+    });
+    nativeDefine(Array.prototype, 'map', {
+      ...globalDescriptors.map,
+      value: hostile('Array.prototype.map')
+    });
+    nativeDefine(Array.prototype, 'slice', {
+      ...globalDescriptors.slice,
+      value: hostile('Array.prototype.slice')
+    });
+    nativeDefine(Object, 'keys', {
+      ...globalDescriptors.objectKeys,
+      value: hostile('Object.keys')
+    });
+    nativeDefine(Object, 'getOwnPropertyDescriptor', {
+      ...globalDescriptors.getOwn,
+      value: hostile('Object.getOwnPropertyDescriptor')
+    });
+    nativeDefine(Object, 'defineProperty', {
+      ...globalDescriptors.define,
+      value: hostile('Object.defineProperty')
+    });
+    nativeDefine(Reflect, 'ownKeys', {
+      ...globalDescriptors.ownKeys,
+      value: hostile('Reflect.ownKeys')
+    });
+    nativeDefine(Object, 'getPrototypeOf', {
+      ...globalDescriptors.getPrototype,
+      value: hostile('Object.getPrototypeOf')
+    });
+    nativeDefine(Object.prototype, 'hasOwnProperty', {
+      ...globalDescriptors.hasOwn,
+      value: hostile('Object.prototype.hasOwnProperty')
+    });
+    nativeDefine(Number, 'isSafeInteger', {
+      ...globalDescriptors.safeInteger,
+      value: hostile('Number.isSafeInteger')
+    });
+    nativeDefine(globalThis, 'String', {
+      ...globalDescriptors.string,
+      value: hostile('String')
+    });
+    nativeDefine(globalThis, 'structuredClone', {
+      ...globalDescriptors.structuredClone,
+      value: hostile('structuredClone')
+    });
+  }
+  const proxiedActor = new Proxy(fixture.roster[0], {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'reviveShieldTurns') poisonSnapshotIntrinsics();
+      return nativeGetOwn(target, field);
+    }
+  });
+  fixture.roster[0] = proxiedActor;
+  let failure = null;
+  try {
+    makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+      callbackCounts
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefine(Array.prototype, Symbol.iterator, globalDescriptors.iterator);
+    nativeDefine(Array.prototype, 'map', globalDescriptors.map);
+    nativeDefine(Array.prototype, 'slice', globalDescriptors.slice);
+    nativeDefine(Object, 'keys', globalDescriptors.objectKeys);
+    nativeDefine(Object, 'getOwnPropertyDescriptor', globalDescriptors.getOwn);
+    nativeDefine(Object, 'defineProperty', globalDescriptors.define);
+    nativeDefine(Reflect, 'ownKeys', globalDescriptors.ownKeys);
+    nativeDefine(Object, 'getPrototypeOf', globalDescriptors.getPrototype);
+    nativeDefine(Object.prototype, 'hasOwnProperty', globalDescriptors.hasOwn);
+    nativeDefine(Number, 'isSafeInteger', globalDescriptors.safeInteger);
+    nativeDefine(globalThis, 'String', globalDescriptors.string);
+    nativeDefine(globalThis, 'structuredClone', globalDescriptors.structuredClone);
+  }
+  assert.equal(failure?.code, 'STRATEGY_ACTOR_STUNNED_OWNER_START_REQUIRED',
+    'detached Revive snapshot must reach the pre-provider Stun gate; got '
+      + (failure ? failure.name + ': ' + failure.message + ' [code=' + failure.code + ']' : 'no error'));
+  assert.equal(hostileCalls, 0,
+    'captured snapshot, reflection and clone operations must not call poisoned page intrinsics');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'owner-start Stun rejection must still happen before providers after snapshotting');
+  assert.deepEqual(nativeGetOwn(Array.prototype, Symbol.iterator), globalDescriptors.iterator);
+  assert.deepEqual(nativeGetOwn(Array.prototype, 'map'), globalDescriptors.map);
+  assert.deepEqual(nativeGetOwn(Array.prototype, 'slice'), globalDescriptors.slice);
+  assert.deepEqual(nativeGetOwn(Object, 'keys'), globalDescriptors.objectKeys);
+  assert.deepEqual(nativeGetOwn(Object, 'getOwnPropertyDescriptor'), globalDescriptors.getOwn);
+  assert.deepEqual(nativeGetOwn(Object, 'defineProperty'), globalDescriptors.define);
+  assert.deepEqual(nativeGetOwn(Reflect, 'ownKeys'), globalDescriptors.ownKeys);
+  assert.deepEqual(nativeGetOwn(Object, 'getPrototypeOf'), globalDescriptors.getPrototype);
+  assert.deepEqual(nativeGetOwn(Object.prototype, 'hasOwnProperty'), globalDescriptors.hasOwn);
+  assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), globalDescriptors.safeInteger);
+  assert.deepEqual(nativeGetOwn(globalThis, 'String'), globalDescriptors.string);
+}
+
+// The detached Revive snapshot must be data-only. Copying an enumerable
+// accessor descriptor verbatim would let structuredClone invoke the source
+// getter after snapshot validation had apparently completed.
+{
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  let getterCalls = 0;
+  Object.defineProperty(fixture.roster[0], 'hp', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 100;
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage,
+    callbackCounts
+  }), 'STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+  'enumerable roster accessors must be rejected before structuredClone');
+  assert.equal(getterCalls, 0,
+    'snapshotting and structuredClone must never execute an enumerable roster getter');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'accessor-backed roster fields must fail before provider callbacks');
+}
+
+// Revive-snapshot failure metadata must remain typed when a caller-owned
+// row Proxy installs inherited Error setters, then rejects a later descriptor.
+{
+  const NativeError = Error;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const metadataFields = ['code', 'field', 'unitIndex', 'reason'];
+  const originalMetadataDescriptors = metadataFields.map(field =>
+    nativeGetOwn(NativeError.prototype, field));
+  let setterCalls = 0;
+
+  const fixture = baseRoster();
+  const originalUnit = fixture.roster[0];
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  let sourceGetterCalls = 0;
+  let metadataSettersInstalled = false;
+  nativeDefine(originalUnit, 'reviveShieldTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      sourceGetterCalls += 1;
+      return 1;
+    }
+  });
+
+  function installErrorMetadataSetters() {
+    for (let fieldIndex = 0; fieldIndex < metadataFields.length; fieldIndex += 1) {
+      const field = metadataFields[fieldIndex];
+      nativeDefine(NativeError.prototype, field, {
+        configurable: true,
+        set() {
+          setterCalls += 1;
+          throw new NativeError('Error.prototype.' + field + ' setter must not run');
+        }
+      });
+    }
+  }
+
+  const proxiedUnit = new Proxy(originalUnit, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'reviveShieldTurns' && !metadataSettersInstalled) {
+        metadataSettersInstalled = true;
+        installErrorMetadataSetters();
+        return nativeGetOwn(target, field);
+      }
+      if (metadataSettersInstalled && field !== 'reviveShieldTurns') {
+        throw new NativeError('synthetic Revive snapshot descriptor failure');
+      }
+      return nativeGetOwn(target, field);
+    }
+  });
+  fixture.roster[0] = proxiedUnit;
+
+  let failure = null;
+  try {
+    makeProvider({
+      ...fixture,
+      targetSpec: { targetId: fixture.enemyId },
+      coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+      callbackCounts
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let fieldIndex = 0; fieldIndex < metadataFields.length; fieldIndex += 1) {
+      const field = metadataFields[fieldIndex];
+      const descriptor = originalMetadataDescriptors[fieldIndex];
+      if (descriptor) nativeDefine(NativeError.prototype, field, descriptor);
+      else delete NativeError.prototype[field];
+    }
+  }
+
+  assert.ok(failure instanceof NativeError,
+    'Revive snapshot rejection must preserve the native Error instance');
+  assert.equal(failure.code, 'STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+    'Revive snapshot failure must preserve its stable error code');
+  assert.equal(nativeGetOwn(failure, 'code')?.value,
+    'STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+    'Revive failure code must be an own data property');
+  assert.equal(nativeGetOwn(failure, 'unitIndex')?.value, 0,
+    'Revive failure unitIndex must be copied as an own data property');
+  assert.equal(typeof nativeGetOwn(failure, 'field')?.value, 'string',
+    'Revive failure field must be copied as an own data property');
+  assert.equal(setterCalls, 0,
+    'Revive rejection must not invoke inherited Error metadata setters');
+  assert.equal(sourceGetterCalls, 0,
+    'Revive rejection must not execute the source accessor');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'Revive snapshot failure must happen before all provider callbacks');
+  for (let fieldIndex = 0; fieldIndex < metadataFields.length; fieldIndex += 1) {
+    const field = metadataFields[fieldIndex];
+    const descriptor = originalMetadataDescriptors[fieldIndex];
+    if (descriptor) nativeDefine(NativeError.prototype, field, descriptor);
+    else delete NativeError.prototype[field];
+  }
+}
+
 // Legacy offline Native fixtures retain safe-integer identity compatibility,
 // but the resulting actor and target keys are canonical strings.
 {
@@ -1715,16 +2430,88 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
 
   const fractionalActor = baseRoster();
   fractionalActor.roster[0].tokens = 0.5;
-  // Slash costs zero tokens, ensuring this malformed balance reaches the
-  // safe-integer state check instead of being filtered as merely unaffordable.
+  // Slash costs zero tokens, ensuring malformed state is rejected by the
+  // pre-callback affordability gate rather than only by envelope validation.
   const fractionalBalanceSkill = 'Slash';
+  const fractionalCallbackCounts = { availability: 0, target: 0, envelope: 0 };
   assert.throws(() => makeProvider({
     ...fractionalActor,
     skillName: fractionalBalanceSkill,
     targetSpec: { targetId: fractionalActor.enemyId },
-    coverage: coverageFor(fractionalActor.roster, [fractionalActor.enemyId])
+    coverage: coverageFor(fractionalActor.roster, [fractionalActor.enemyId]),
+    callbackCounts: fractionalCallbackCounts
   }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
-  'a fractional own-data actor balance must not enter Native candidate admission');
+  'a fractional own-data actor balance must fail the pre-callback Native gate');
+  assert.deepEqual(fractionalCallbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'fractional token state must be rejected before any provider callback');
+
+  const unsafeActor = baseRoster();
+  unsafeActor.roster[0].tokens = Number.MAX_SAFE_INTEGER + 1;
+  const unsafeCallbackCounts = { availability: 0, target: 0, envelope: 0 };
+  assert.throws(() => makeProvider({
+    ...unsafeActor,
+    skillName: fractionalBalanceSkill,
+    targetSpec: { targetId: unsafeActor.enemyId },
+    coverage: coverageFor(unsafeActor.roster, [unsafeActor.enemyId]),
+    callbackCounts: unsafeCallbackCounts
+  }), error => error?.code === 'STRATEGY_TOKEN_STATE_INVALID',
+  'an unsafe-integer actor balance must fail the pre-callback Native gate');
+  assert.deepEqual(unsafeCallbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'unsafe-integer token state must be rejected before any provider callback');
+}
+
+// The canonical fixed-cost check runs after roster Proxy inspection.
+// A page-replaced Number.isSafeInteger must not decide whether a skill has a
+// source-backed fixed cost or whether an actor can afford it.
+{
+  const fixture = baseRoster();
+  fixture.roster[0].tokens = 0;
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const nativeDefine = Object.defineProperty;
+  const safeIntegerDescriptor = nativeGetOwn(Number, 'isSafeInteger');
+  const nativeSafeInteger = safeIntegerDescriptor.value;
+  let hostileCalls = 0;
+  const proxiedActor = new Proxy(fixture.roster[0], {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'tokens') {
+        nativeDefine(Number, 'isSafeInteger', {
+          ...safeIntegerDescriptor,
+          value(value) {
+            hostileCalls += 1;
+            return nativeSafeInteger(value);
+          }
+        });
+      }
+      return nativeGetOwn(target, field);
+    }
+  });
+  fixture.roster[0] = proxiedActor;
+  let actions;
+  let failure = null;
+  try {
+    actions = makeProvider({
+      ...fixture,
+      skillName: 'Revive',
+      targetSpec: { targetId: fixture.enemyId },
+      coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+      callbackCounts
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefine(Number, 'isSafeInteger', safeIntegerDescriptor);
+  }
+  assert.equal(failure, null,
+    'captured token cost and balance validators must survive Number.isSafeInteger replacement');
+  assert.equal(hostileCalls, 0,
+    'canonical fixed-cost and actor-balance preflight must not call the replaced Number helper');
+  assert.equal(actions.length, 0,
+    'zero-token actor must be excluded by the canonical Revive fixed cost before providers');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'unaffordable action must not invoke availability, target or envelope providers');
+  assert.deepEqual(nativeGetOwn(Number, 'isSafeInteger'), safeIntegerDescriptor,
+    'original Number.isSafeInteger descriptor must be restored exactly');
 }
 
 // The top-level tokenTransition slot must be captured as an own data
@@ -1914,6 +2701,58 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(actions[0].tokenTransition.cost, 0,
     'downstream action construction must use the descriptor snapshot, not the original Proxy');
   assert.equal(actions[0].tokenTransition.max, 100);
+}
+
+
+// A Native catalog loaded in an isolated page-like realm without structuredClone
+// must remain importable, but provider construction must fail closed when its
+// catalogue snapshot needs the captured clone. This realm does not share the
+// test host's globals or module cache.
+{
+  const repositoryRoot = path.resolve(__dirname, '..');
+  const nativeSourcePath = path.join(repositoryRoot, 'src/actions/native_action_catalog.js');
+  const pageRealm = vm.createContext({
+    module: { exports: {} },
+    __require(moduleId) {
+      return require(path.resolve(repositoryRoot, moduleId));
+    }
+  });
+  vm.runInContext('delete globalThis.structuredClone', pageRealm);
+  assert.equal(vm.runInContext('typeof globalThis.structuredClone', pageRealm), 'undefined',
+    'the isolated page-like realm must not expose structuredClone');
+
+  assert.doesNotThrow(() => {
+    vm.runInContext(fs.readFileSync(nativeSourcePath, 'utf8'), pageRealm, {
+      filename: 'src/actions/native_action_catalog.js'
+    });
+  }, 'Native catalogue import must not require structuredClone at module initialization');
+
+  const missingCloneCatalog = pageRealm.module.exports;
+  assert.equal(typeof missingCloneCatalog.createNativeLegalActionProvider, 'function',
+    'the Native provider factory remains available after import without structuredClone');
+
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  assertCode(() => missingCloneCatalog.createNativeLegalActionProvider({
+    // The resolver validator is host-module code: supply its table from the
+    // host realm rather than allowing the VM realm's default Object prototype.
+    actionResolvers: Object.create(null),
+    catalog: skillBook(),
+    availabilityProvider() {
+      callbackCounts.availability += 1;
+      return validAvailabilityResult();
+    },
+    targetProvider() {
+      callbackCounts.target += 1;
+      return { complete: true, evidence: 'synthetic missing-clone fixture', targets: [] };
+    },
+    actionEnvelopeProvider() {
+      callbackCounts.envelope += 1;
+      return {};
+    }
+  }), 'STRATEGY_NATIVE_ROSTER_CLONE_UNAVAILABLE',
+  'Native provider setup must fail closed when its captured clone is unavailable');
+  assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
+    'missing captured structuredClone must fail before any Native provider callback');
 }
 
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
