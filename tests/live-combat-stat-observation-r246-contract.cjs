@@ -1480,6 +1480,43 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
 }
 
 
+// Event-kind knownness distinguishes absent, explicit-null and unsupported
+// values after issuance; inherited prototype state cannot supply the field.
+{
+  const absentSource = makePayload({});
+  delete absentSource.new_logs[0].details.kind;
+  const absentBatch = extractLiveCombatStatObservationsResearch246(absentSource);
+  const nullSource = makePayload({});
+  nullSource.new_logs[0].details.kind = null;
+  const nullBatch = extractLiveCombatStatObservationsResearch246(nullSource);
+  const unsupportedSource = makePayload({}, 'future_unrecognized_kind');
+  const unsupportedBatch = extractLiveCombatStatObservationsResearch246(unsupportedSource);
+  let inheritedKindGetterCalls = 0;
+  const originalKindDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'kind');
+  Object.defineProperty(Object.prototype, 'kind', {
+    configurable: true,
+    get() {
+      inheritedKindGetterCalls += 1;
+      throw new Error('inherited kind getter must remain inert after batch issuance');
+    }
+  });
+  try {
+    const absent = projectResponseEventSequenceR246(absentBatch).events[0];
+    const explicitNull = projectResponseEventSequenceR246(nullBatch).events[0];
+    const unsupported = projectResponseEventSequenceR246(unsupportedBatch).events[0];
+    assert.equal(absent.eventKind, null);
+    assert.equal(absent.eventKindKnownness, 'details_present_kind_absent');
+    assert.equal(explicitNull.eventKind, null);
+    assert.equal(explicitNull.eventKindKnownness, 'observed_explicit_null');
+    assert.equal(unsupported.eventKind, 'other_kind');
+    assert.equal(unsupported.eventKindKnownness, 'observed_unrecognized_kind');
+    assert.equal(inheritedKindGetterCalls, 0);
+  } finally {
+    if (originalKindDescriptor) Object.defineProperty(Object.prototype, 'kind', originalKindDescriptor);
+    else delete Object.prototype.kind;
+  }
+}
+
 // The response projector and its shared record/freezing predicates do not
 // dispatch through page-owned Array statics or Array prototype methods after
 // the exact R246 issuer has detached and frozen the response batch.
@@ -1489,9 +1526,13 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
   const pushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
   const includesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
   const isArrayDescriptor = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const stringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
+  const hasOwnDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
   let poisonedPushCalls = 0;
   let poisonedIncludesCalls = 0;
   let poisonedIsArrayCalls = 0;
+  let poisonedStringCalls = 0;
+  let poisonedHasOwnCalls = 0;
   let sequence = null;
   let failure = null;
   try {
@@ -1516,6 +1557,20 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
         throw new Error('response projector must not call ambient Array.isArray');
       }
     });
+    Object.defineProperty(globalThis, 'String', {
+      ...stringDescriptor,
+      value: function poisonedString() {
+        poisonedStringCalls += 1;
+        throw new Error('response projector must not call mutable global String');
+      }
+    });
+    Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+      ...hasOwnDescriptor,
+      value: function poisonedHasOwnProperty() {
+        poisonedHasOwnCalls += 1;
+        throw new Error('response projector must not dispatch through Object.prototype.hasOwnProperty');
+      }
+    });
     try {
       sequence = projectResponseEventSequenceR246(batch);
     } catch (error) {
@@ -1525,6 +1580,8 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
     Object.defineProperty(Array.prototype, 'push', pushDescriptor);
     Object.defineProperty(Array.prototype, 'includes', includesDescriptor);
     Object.defineProperty(Array, 'isArray', isArrayDescriptor);
+    Object.defineProperty(globalThis, 'String', stringDescriptor);
+    Object.defineProperty(Object.prototype, 'hasOwnProperty', hasOwnDescriptor);
   }
   assert.equal(failure, null, failure && failure.stack);
   assert.ok(sequence);
@@ -1541,4 +1598,6 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
   assert.equal(poisonedPushCalls, 0);
   assert.equal(poisonedIncludesCalls, 0);
   assert.equal(poisonedIsArrayCalls, 0);
+  assert.equal(poisonedStringCalls, 0);
+  assert.equal(poisonedHasOwnCalls, 0);
 }
