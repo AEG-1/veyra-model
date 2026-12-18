@@ -1480,15 +1480,18 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
 }
 
 
-// The response projector does not dispatch through page-owned Array.prototype
-// push/includes after the R246 issuer has detached and frozen its batch.
+// The response projector and its shared record/freezing predicates do not
+// dispatch through page-owned Array statics or Array prototype methods after
+// the exact R246 issuer has detached and frozen the response batch.
 {
   const source = makePayload({});
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 0 });
   const pushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
   const includesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const isArrayDescriptor = Object.getOwnPropertyDescriptor(Array, 'isArray');
   let poisonedPushCalls = 0;
   let poisonedIncludesCalls = 0;
+  let poisonedIsArrayCalls = 0;
   let sequence = null;
   let failure = null;
   try {
@@ -1506,6 +1509,13 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
         throw new Error('response projector must not call ambient Array.prototype.includes');
       }
     });
+    Object.defineProperty(Array, 'isArray', {
+      ...isArrayDescriptor,
+      value: function poisonedIsArray() {
+        poisonedIsArrayCalls += 1;
+        throw new Error('response projector must not call ambient Array.isArray');
+      }
+    });
     try {
       sequence = projectResponseEventSequenceR246(batch);
     } catch (error) {
@@ -1514,12 +1524,21 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
   } finally {
     Object.defineProperty(Array.prototype, 'push', pushDescriptor);
     Object.defineProperty(Array.prototype, 'includes', includesDescriptor);
+    Object.defineProperty(Array, 'isArray', isArrayDescriptor);
   }
   assert.equal(failure, null, failure && failure.stack);
   assert.ok(sequence);
   assert.equal(sequence.events.length, batch.logRows.length);
   assert.deepEqual(sequence.events.map(row => row.responseOrdinal),
     batch.logRows.map((_row, index) => index));
+  assert.equal(sequence.responseCursor.status, 'contiguous_response_batch_only');
+  assert.deepEqual(sequence.events.map(row => [row.actorRef, row.targetRef]), [
+    ['ally:1', 'enemy:1']
+  ]);
+  assert.equal(sequence.readiness.decisionPointReady, false);
+  assert.equal(sequence.readiness.wprReady, false);
+  assert.equal(sequence.readiness.likelihoodsAssigned, false);
   assert.equal(poisonedPushCalls, 0);
   assert.equal(poisonedIncludesCalls, 0);
+  assert.equal(poisonedIsArrayCalls, 0);
 }
