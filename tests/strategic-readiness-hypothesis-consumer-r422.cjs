@@ -79,7 +79,7 @@ const bindingSchema = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
 const metadataSchema = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
 const descriptorSource = 'same-response pvp_battle_state.php me.skills; viewer-private current actor only';
 const identity = {
-  matchId: 82501,
+  matchId: '82501',
   lastLogId: 41,
   turnNo: 4,
   actorBattleKey: 'ally:1',
