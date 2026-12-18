@@ -6411,9 +6411,16 @@ async function main() {
 
     // The positive scoring fixture below supplies explicit own-data ledgers as
     // synthetic Engine model state; it does not claim that R244 currently
-    // projects Aegis protection state from the page response.
+    // projects Aegis protection state from the page response. Use a distinct
+    // source-response object and update every supported match identity field:
+    // the R244 pre-callback registry is keyed by object identity and must never
+    // accept two different normalized snapshots for the same response object.
+    const modeledLedgerPayload = structuredClone(livePayload);
+    modeledLedgerPayload.season_match.id = 7002;
+    modeledLedgerPayload.match_id = 7002;
+    modeledLedgerPayload.match.match_id = 7002;
     const liveResult = await actionTransport.runGameClientEngineTurn({
-      payload: livePayload,
+      payload: modeledLedgerPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       // This is a separate, fully specified synthetic model-state case. It
