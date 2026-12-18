@@ -2839,356 +2839,356 @@ assert.ok(r381StrategicConsumerResult.worldPolicyEvaluations.every(world =>
   'the maintained Strategic Move consumer must score only complete R381 candidate × state × policy receipt grids');
 
 
- // R389 adds a resource-aware response alternative: spend a ready, supported
- // full-meter ultimate when the Engine has admitted it into the exact current
- // candidate set; otherwise preserve the provider's first-candidate fallback.
- // Both worlds keep the controlled-side root and candidate set unchanged.
- const R389_RESPONSE_ACTOR_ID = 'enemy-paladin-1';
- const r389Worlds = r381Worlds.map((world, index) => {
-   const scenario = {
-     ...world.scenario,
-     scenarioId: world.scenario.scenarioId + '-r389-ultimate-' + (index === 0 ? 'ready' : 'not-ready'),
-     initialState: structuredClone(world.scenario.initialState),
-     initialStateCluster: 'r824-synthetic-r389-ultimate-cluster'
-   };
-   const archer = scenario.initialState.find(unit => String(unit.id) === R389_RESPONSE_ACTOR_ID);
-   assert.ok(archer, 'R389 world must retain its designated Archer response actor');
-   archer.class = 'Archer';
-   archer.advancedResourceName = 'Focus';
-   archer.resource = index === 0 ? 100 : 75;
-   archer.resourceMax = 100;
-   archer.hp = 1000000;
-   archer.maxHP = 1000000;
-   archer.alive = true;
-   return {
-     ...world,
-     worldId: world.worldId + (index === 0 ? '-r389-ultimate-ready' : '-r389-ultimate-not-ready'),
-     evidenceClass: 'simulator_assumption',
-     evidenceRef: 'fixture://r824/r389-ultimate-world-' + String(index + 1),
-     evidenceSha256: DIGEST(index === 0 ? 'g' : 'h'),
-     scenario
-   };
- });
- const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) => {
-   if (String(currentActorId) !== R389_RESPONSE_ACTOR_ID) {
-     return r381ResponseLegalActionsProvider(roster, currentActorId, context);
-   }
-   const base = legalActionsProvider(roster, currentActorId, context);
-   const actor = roster.find(unit => String(unit.id) === R389_RESPONSE_ACTOR_ID);
-   assert.ok(actor && actor.class === 'Archer',
-     'R389 response provider must bind only the declared Archer actor');
-   const declaredSkillNames = runner.listCatalogAttackSkills('Archer');
-   const declaredNativeActionNames = runner.listCatalogNativeActionSkills('Archer');
-   const responseSkills = actor.resource === 100 && actor.resourceMax === 100
-     ? ['Deadeye Release', 'Piercing Starshot']
-     : ['Deadeye Release'];
-   const excludedSkills = declaredSkillNames
-     .filter(skillName => !responseSkills.includes(skillName))
-     .map(skillName => ({
-       skillName,
-       status: 'excluded',
-       reasonCode: 'r389_fixture_inventory_exclusion',
-       reason: 'The bounded R389 fixture exposes only the declared Archer fallback and readiness-gated ultimate.',
-       evidence: FIXTURE_EVIDENCE
-     }));
-   const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
-     skillName,
-     status: 'excluded',
-     reasonCode: 'r389_fixture_native_action_exclusion',
-     reason: 'This fixture models only the two declared Archer attack choices.',
-     evidence: FIXTURE_EVIDENCE
-   }));
-   const unitById = new Map(roster.map(unit => [String(unit.id), unit]));
-   const responseTargetIds = base.coverage.eligibleTargetIds.slice().sort((left, right) => {
-     const leftUnit = unitById.get(String(left));
-     const rightUnit = unitById.get(String(right));
-     return Number(leftUnit.hp) - Number(rightUnit.hp)
-       || Number(leftUnit.position) - Number(rightUnit.position)
-       || String(left).localeCompare(String(right));
-   });
-   const actions = [];
-   for (const targetId of responseTargetIds) {
-     for (const skillName of responseSkills) {
-       const skill = skillRules.getSkill(skillName);
-       const action = {
-         actionId: 'r389-test-only:' + context.scenarioId + ':' + R389_RESPONSE_ACTOR_ID + ':' + skillName + ':' + targetId,
-         actorId: R389_RESPONSE_ACTOR_ID,
-         skill: skillName,
-         kind: 'atk',
-         targetId,
-         turnBonus: 1,
-         cost: skill.cost
-       };
-       if (skill.cost > 0) {
-         action.tokenTransition = {
-           cost: skill.cost,
-           gain: 0,
-           max: actor.tokensMax,
-           costPhase: 'after_action',
-           gainPhase: 'after_action',
-           gainOnlyIfActorAlive: true
-         };
-         action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
-       }
-       if (skillName === 'Piercing Starshot') {
-         action.resourceTransition = {
-           gain: 25,
-           max: 100,
-           consumeAtMax: true,
-           gainOnlyIfAlive: true
-         };
-         action.resourceTransitionEvidence = FIXTURE_EVIDENCE;
-       }
-       actions.push(action);
-     }
-   }
-   return {
-     ...base,
-     coverage: {
-       ...base.coverage,
-       declaredSkillNames,
-       skillNames: responseSkills.slice(),
-       excludedSkills,
-       unresolvedSkills: [],
-       declaredNativeActionNames,
-       nativeActionNames: [],
-       excludedNativeActions,
-       unresolvedNativeActions: [],
-       nativeActionTargetCoverage: [],
-       actionSetCompleteness: 'complete',
-       trainingEligible: false,
-       winProbabilityEligible: false,
-       fixtureQualification: 'synthetic_test_only'
-     },
-     actions
-   };
- };
- const r389ProviderIdentity = {
-   id: 'r824-r389-full-meter-ultimate-legal-actions',
-   version: 'v1',
-   configSha256: runner.hashJson({
-     id: 'r824-r389-full-meter-ultimate-legal-actions',
-     responseActorId: R389_RESPONSE_ACTOR_ID,
-     responseSkills: ['Deadeye Release', 'Piercing Starshot'],
-     ultimateReadiness: { resource: 100, resourceMax: 100 },
-     ultimateTransition: {
-       gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
-     }
-   })
- };
- const r389RootPreflight = runner.runCounterfactualActionComparison({
-   scenarios: [r389Worlds[0].scenario],
-   legalActionsProvider: r389ResponseLegalActionsProvider,
-   opponentPolicy: actions => actions[0],
-   opponentPolicyId: 'r824-r389-engine-root-preflight',
-   opponentPolicyVersion: 'v1',
-   opponentPolicyConfigHash: DIGEST('i'),
-   legalActionProviderId: r389ProviderIdentity.id,
-   legalActionProviderConfigHash: r389ProviderIdentity.configSha256,
-   continuationPolicy: 'material_baseline',
-   informationMode: 'full_information_diagnostic',
-   perspectiveSide: 'ally',
-   searchPlies: 2,
-   nodeBudget: 1,
-   maxPlies: 32,
-   maxCandidates: 3,
-   maxTotalBranches: 3
- });
- assert.equal(r389RootPreflight.decisions.length, 1);
- const r389PreparedRootCandidates = r389RootPreflight.decisions[0].rootLegalActions;
- assert.deepEqual(
-   r389PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
-   r381PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
-   'R389 must preserve the exact verified controlled-side root action set'
- );
- const r389PreparedIdentity = runner.prepareCounterfactualRootDecision({
-   scenario: r389Worlds[0].scenario,
-   legalActionsProvider: r389ResponseLegalActionsProvider,
-   perspectiveSide: 'ally',
-   continuationPolicy: 'material_baseline',
-   maxCandidates: 3
- });
- assert.deepEqual(
-   r389PreparedIdentity.legalActions.map(action => runner.counterfactualActionExecutionKey(action)),
-   r389PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
-   'R389 producer identity must use the prepared current-viewer candidate set'
- );
- const r389DecisionPointIdentity = {
-   schema: Ensemble.DECISION_POINT_SCHEMA,
-   actorId: r389PreparedIdentity.actorId,
-   side: r389PreparedIdentity.side,
-   decisionCursor: structuredClone(decisionPointIdentity.decisionCursor),
-   rootStateSha256: r389PreparedIdentity.decisionStateSha256,
-   candidateSetSha256: runner.hashJson(r389PreparedIdentity.legalActions),
-   candidateCount: r389PreparedIdentity.legalActions.length
- };
- assert.equal(r389DecisionPointIdentity.candidateCount, r389PreparedRootCandidates.length);
- const r389ControlPolicy = Ensemble.createR376OpponentPolicyDescriptor({
-   id: 'r824-r376-archer-ultimate-conservation-control',
-   version: 'r376-archer-rotation-control-v1',
-   seed: 38901,
-   defaultProfile: { rotationSlots: ['Deadeye Release'], targetType: 'st_low' }
- });
- const r389UltimatePolicy = R389UltimatePolicy.createR389FullMeterUltimateDischargePolicyDescriptor({
-   id: 'r824-r389-full-meter-ultimate-discharge'
- });
- assert.equal(skillRules.getSkill('Deadeye Release').ultimate, false);
- assert.equal(skillRules.getSkill('Piercing Starshot').ultimate, true);
- assert.equal(R389UltimatePolicy.R389_SUPPORTED_ULTIMATES.includes('Piercing Starshot'), true);
- const r389DirectPolicy = r389UltimatePolicy.createPolicy();
- const r389DirectInput = {
-   observation: {
-     perspective: { actorRef: 'self:archer' },
-     units: [{
-       ref: 'self:archer',
-       public: { resource: 100, resourceMax: 100 }
-     }]
-   },
-   candidates: [
-     { handle: 'candidate:0', skill: 'Deadeye Release' },
-     { handle: 'candidate:1', skill: 'Piercing Starshot' }
-   ]
- };
- const r389DirectStateBefore = r389DirectPolicy.snapshotState();
- assert.equal(r389DirectPolicy.selectAction(r389DirectInput), 'candidate:1',
-   'R389 must prefer a supported ultimate only when the acting unit has an explicit full 100/100 meter');
- const r389DirectStateAfter = r389DirectPolicy.snapshotState();
- assert.equal(r389DirectStateAfter.decisionCount, r389DirectStateBefore.decisionCount + 1);
- r389DirectPolicy.restoreState(r389DirectStateBefore);
- const r389NotReadyInput = structuredClone(r389DirectInput);
- r389NotReadyInput.observation.units[0].public.resource = 75;
- assert.equal(r389DirectPolicy.selectAction(r389NotReadyInput), 'candidate:0',
-   'R389 must not promote an ultimate when the actor is below full resource');
- const r389MissingResourceInput = structuredClone(r389DirectInput);
- delete r389MissingResourceInput.observation.units[0].public.resource;
- assert.equal(r389DirectPolicy.selectAction(r389MissingResourceInput), 'candidate:0',
-   'R389 must not infer readiness from a missing resource observation');
- assert.throws(() => r389DirectPolicy.selectAction({
-   ...r389DirectInput,
-   candidates: [
-     { handle: 'candidate:1', skill: 'Deadeye Release' },
-     { handle: 'candidate:0', skill: 'Piercing Starshot' }
-   ]
- }), error => error?.code === 'R389_CANDIDATE_SET_INVALID',
- 'R389 must reject candidate handles that do not bind to the exact ordered candidate set');
- assert.equal(r389UltimatePolicy.describe().worldProbabilitiesAssigned, false);
- assert.equal(r389UltimatePolicy.describe().liveActionAuthority, false);
- let r389CapturedRuns = [];
- const r389OriginalComparison = runner.runCounterfactualActionComparison;
- let r389EngineEnvelope;
- try {
-   runner.runCounterfactualActionComparison = function(args) {
-     const comparison = Reflect.apply(r389OriginalComparison, runner, [args]);
-     r389CapturedRuns.push({
-       scenarioId: args.scenarios?.[0]?.scenarioId,
-       policyId: args.opponentPolicyId,
-       comparison
-     });
-     return comparison;
-   };
-   r389EngineEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
-     worlds: r389Worlds,
-     opponentPolicies: [r389ControlPolicy, r389UltimatePolicy],
-     legalActionsProvider: r389ResponseLegalActionsProvider,
-     verifiedRootLegalActions: r389PreparedRootCandidates,
-     verifiedRootCandidateSetSha256: r389DecisionPointIdentity.candidateSetSha256,
-     legalActionProviderIdentity: r389ProviderIdentity,
-     beliefProviderIdentity,
-     decisionPointIdentity: r389DecisionPointIdentity,
-     worldInventory: { complete: false },
-     continuationPolicy: 'material_baseline',
-     horizonPlies: 32,
-     maxCandidates: 32,
-     maxCells: 4,
-     maxTotalBranches: 256
-   });
- } finally {
-   runner.runCounterfactualActionComparison = r389OriginalComparison;
- }
- const r389EngineComparison = r389EngineEnvelope.output;
- assert.equal(r389EngineComparison.evaluation.coverage.expectedCellCount, 4);
- assert.equal(r389EngineComparison.evaluation.coverage.completedCellCount, 4);
- assert.equal(r389EngineComparison.evaluation.coverage.gridComplete, true);
- assert.equal(r389CapturedRuns.length, 4,
-   'R389 must produce a separately identified Engine rollout for every world-policy cell');
- assert.ok(r389EngineComparison.evaluation.worldCells.every(cell =>
-   cell.candidateOutcomes.length === r389PreparedRootCandidates.length
-     && cell.candidateOutcomes.every(row => row.complete === true
-       && row.completedPlies >= 2 && row.continuationReceipt)),
-   'R389 must preserve every verified own candidate through multi-turn continuation');
- const r389ReceiptRows = r389EngineComparison.evaluation.worldCells.flatMap(cell =>
-   cell.candidateOutcomes.map(row => row.continuationReceipt));
- assert.ok(r389ReceiptRows.every(receipt => Ensemble.isSimulatorCreatedContinuationReceipt(receipt)),
-   'every R389 multi-turn outcome must retain a simulator-issued continuation receipt');
- for (const world of r389Worlds) {
-   const ready = world.worldId.includes('-ultimate-ready');
-   for (const policy of [r389ControlPolicy, r389UltimatePolicy]) {
-     const captured = r389CapturedRuns.find(row =>
-       row.scenarioId === world.scenario.scenarioId && row.policyId === policy.id);
-     assert.ok(captured, 'R389 must retain a captured run for each exact world-policy identity');
-     assert.equal(captured.comparison.traces.length, r389PreparedRootCandidates.length);
-     for (const trace of captured.comparison.traces) {
-       const response = trace.events.find(event =>
-         String(event.actorId) === R389_RESPONSE_ACTOR_ID
-           && (event.skill === 'Deadeye Release' || event.skill === 'Piercing Starshot'));
-       assert.ok(response, 'the Archer must execute a legal response before the rollout ends');
-       const expectedSkill = ready && policy.id === r389UltimatePolicy.id
-         ? 'Piercing Starshot' : 'Deadeye Release';
-       assert.equal(response.skill, expectedSkill,
-         'R389 must spend a ready supported ultimate; control and non-ready worlds retain the ordinary response');
-       if (expectedSkill === 'Piercing Starshot') {
-         const actorAfter = response.stateAfterSnapshot.find(unit =>
-           String(unit.id) === R389_RESPONSE_ACTOR_ID);
-         assert.equal(actorAfter.resource, 25,
-           'the Engine must consume the 100/100 meter and apply the captured +25 post-action gain');
-       }
-     }
-   }
- }
- const r389ReadyControlCell = r389EngineComparison.evaluation.worldCells.find(cell =>
-   cell.worldId === r389Worlds[0].worldId
-     && cell.opponentPolicyIdentity.id === r389ControlPolicy.id);
- const r389ReadyUltimateCell = r389EngineComparison.evaluation.worldCells.find(cell =>
-   cell.worldId === r389Worlds[0].worldId
-     && cell.opponentPolicyIdentity.id === r389UltimatePolicy.id);
- assert.ok(r389ReadyControlCell && r389ReadyUltimateCell);
- assert.notEqual(
-   r389ReadyControlCell.candidateOutcomes[0].trajectorySha256,
-   r389ReadyUltimateCell.candidateOutcomes[0].trajectorySha256,
-   'spending the full-meter ultimate must produce a distinct Engine trajectory from the ordinary-rotation control'
- );
- const r389ConsumerHypotheses = makeR824ResponsePolicyHypothesisSet(
-   'r389-full-meter-ultimate-policy-consumer',
-   824389,
-   r389Worlds[0].scenario.initialState
- );
- const r389StrategicConsumerResult = evaluateR824ResponsePolicyConsumer({
-   hypothesisSet: r389ConsumerHypotheses,
-   baselineLegalActions: r389PreparedRootCandidates,
-   stateWorlds: r389Worlds,
-   opponentPolicies: [r389ControlPolicy, r389UltimatePolicy],
-   legalActionsProvider: r389ResponseLegalActionsProvider,
-   legalActionProviderIdentity: r389ProviderIdentity,
-   maxCells: 4
- });
- assert.equal(r389StrategicConsumerResult.schema, MechanicsR824.RESULT_SCHEMA);
- assert.equal(r389StrategicConsumerResult.probabilitiesAssigned, false);
- assert.equal(r389StrategicConsumerResult.liveSubmissionAuthorized, false);
- assert.equal(r389StrategicConsumerResult.worldPolicyEvaluations.length, 2);
- assert.equal(r389StrategicConsumerResult.ranking.candidateSetCoverage.complete, true);
- assert.ok(r389StrategicConsumerResult.worldPolicyEvaluations.every(world =>
-   world.status === 'complete'
-     && world.matrix.gridComplete === true
-     && world.matrix.receiptGridComplete === true
-     && world.matrix.expectedCellCount === 4
-     && world.matrix.completedCellCount === 4
-     && world.matrix.candidates.length === r389PreparedRootCandidates.length
-     && world.matrix.cells.every(cell =>
-       cell.candidateOutcomes.length === r389PreparedRootCandidates.length
-         && cell.candidateOutcomes.every(row => row.receiptAvailable === true
-           && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
- 'the Strategic Move consumer must preserve complete R389 resource-policy receipt grids');
- 
+// R389 adds a resource-aware response alternative: spend a ready, supported
+// full-meter ultimate when the Engine has admitted it into the exact current
+// candidate set; otherwise preserve the provider's first-candidate fallback.
+// Both worlds keep the controlled-side root and candidate set unchanged.
+const R389_RESPONSE_ACTOR_ID = 'enemy-paladin-1';
+const r389Worlds = r381Worlds.map((world, index) => {
+  const scenario = {
+    ...world.scenario,
+    scenarioId: world.scenario.scenarioId + '-r389-ultimate-' + (index === 0 ? 'ready' : 'not-ready'),
+    initialState: structuredClone(world.scenario.initialState),
+    initialStateCluster: 'r824-synthetic-r389-ultimate-cluster'
+  };
+  const archer = scenario.initialState.find(unit => String(unit.id) === R389_RESPONSE_ACTOR_ID);
+  assert.ok(archer, 'R389 world must retain its designated Archer response actor');
+  archer.class = 'Archer';
+  archer.advancedResourceName = 'Focus';
+  archer.resource = index === 0 ? 100 : 75;
+  archer.resourceMax = 100;
+  archer.hp = 1000000;
+  archer.maxHP = 1000000;
+  archer.alive = true;
+  return {
+    ...world,
+    worldId: world.worldId + (index === 0 ? '-r389-ultimate-ready' : '-r389-ultimate-not-ready'),
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824/r389-ultimate-world-' + String(index + 1),
+    evidenceSha256: DIGEST(index === 0 ? 'g' : 'h'),
+    scenario
+  };
+});
+const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (String(currentActorId) !== R389_RESPONSE_ACTOR_ID) {
+    return r381ResponseLegalActionsProvider(roster, currentActorId, context);
+  }
+  const base = legalActionsProvider(roster, currentActorId, context);
+  const actor = roster.find(unit => String(unit.id) === R389_RESPONSE_ACTOR_ID);
+  assert.ok(actor && actor.class === 'Archer',
+    'R389 response provider must bind only the declared Archer actor');
+  const declaredSkillNames = runner.listCatalogAttackSkills('Archer');
+  const declaredNativeActionNames = runner.listCatalogNativeActionSkills('Archer');
+  const responseSkills = actor.resource === 100 && actor.resourceMax === 100
+    ? ['Deadeye Release', 'Piercing Starshot']
+    : ['Deadeye Release'];
+  const excludedSkills = declaredSkillNames
+    .filter(skillName => !responseSkills.includes(skillName))
+    .map(skillName => ({
+      skillName,
+      status: 'excluded',
+      reasonCode: 'r389_fixture_inventory_exclusion',
+      reason: 'The bounded R389 fixture exposes only the declared Archer fallback and readiness-gated ultimate.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+  const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+    skillName,
+    status: 'excluded',
+    reasonCode: 'r389_fixture_native_action_exclusion',
+    reason: 'This fixture models only the two declared Archer attack choices.',
+    evidence: FIXTURE_EVIDENCE
+  }));
+  const unitById = new Map(roster.map(unit => [String(unit.id), unit]));
+  const responseTargetIds = base.coverage.eligibleTargetIds.slice().sort((left, right) => {
+    const leftUnit = unitById.get(String(left));
+    const rightUnit = unitById.get(String(right));
+    return Number(leftUnit.hp) - Number(rightUnit.hp)
+      || Number(leftUnit.position) - Number(rightUnit.position)
+      || String(left).localeCompare(String(right));
+  });
+  const actions = [];
+  for (const targetId of responseTargetIds) {
+    for (const skillName of responseSkills) {
+      const skill = skillRules.getSkill(skillName);
+      const action = {
+        actionId: 'r389-test-only:' + context.scenarioId + ':' + R389_RESPONSE_ACTOR_ID + ':' + skillName + ':' + targetId,
+        actorId: R389_RESPONSE_ACTOR_ID,
+        skill: skillName,
+        kind: 'atk',
+        targetId,
+        turnBonus: 1,
+        cost: skill.cost
+      };
+      if (skill.cost > 0) {
+        action.tokenTransition = {
+          cost: skill.cost,
+          gain: 0,
+          max: actor.tokensMax,
+          costPhase: 'after_action',
+          gainPhase: 'after_action',
+          gainOnlyIfActorAlive: true
+        };
+        action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+      }
+      if (skillName === 'Piercing Starshot') {
+        action.resourceTransition = {
+          gain: 25,
+          max: 100,
+          consumeAtMax: true,
+          gainOnlyIfAlive: true
+        };
+        action.resourceTransitionEvidence = FIXTURE_EVIDENCE;
+      }
+      actions.push(action);
+    }
+  }
+  return {
+    ...base,
+    coverage: {
+      ...base.coverage,
+      declaredSkillNames,
+      skillNames: responseSkills.slice(),
+      excludedSkills,
+      unresolvedSkills: [],
+      declaredNativeActionNames,
+      nativeActionNames: [],
+      excludedNativeActions,
+      unresolvedNativeActions: [],
+      nativeActionTargetCoverage: [],
+      actionSetCompleteness: 'complete',
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      fixtureQualification: 'synthetic_test_only'
+    },
+    actions
+  };
+};
+const r389ProviderIdentity = {
+  id: 'r824-r389-full-meter-ultimate-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-r389-full-meter-ultimate-legal-actions',
+    responseActorId: R389_RESPONSE_ACTOR_ID,
+    responseSkills: ['Deadeye Release', 'Piercing Starshot'],
+    ultimateReadiness: { resource: 100, resourceMax: 100 },
+    ultimateTransition: {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+    }
+  })
+};
+const r389RootPreflight = runner.runCounterfactualActionComparison({
+  scenarios: [r389Worlds[0].scenario],
+  legalActionsProvider: r389ResponseLegalActionsProvider,
+  opponentPolicy: actions => actions[0],
+  opponentPolicyId: 'r824-r389-engine-root-preflight',
+  opponentPolicyVersion: 'v1',
+  opponentPolicyConfigHash: DIGEST('i'),
+  legalActionProviderId: r389ProviderIdentity.id,
+  legalActionProviderConfigHash: r389ProviderIdentity.configSha256,
+  continuationPolicy: 'material_baseline',
+  informationMode: 'full_information_diagnostic',
+  perspectiveSide: 'ally',
+  searchPlies: 2,
+  nodeBudget: 1,
+  maxPlies: 32,
+  maxCandidates: 3,
+  maxTotalBranches: 3
+});
+assert.equal(r389RootPreflight.decisions.length, 1);
+const r389PreparedRootCandidates = r389RootPreflight.decisions[0].rootLegalActions;
+assert.deepEqual(
+  r389PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  r381PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'R389 must preserve the exact verified controlled-side root action set'
+);
+const r389PreparedIdentity = runner.prepareCounterfactualRootDecision({
+  scenario: r389Worlds[0].scenario,
+  legalActionsProvider: r389ResponseLegalActionsProvider,
+  perspectiveSide: 'ally',
+  continuationPolicy: 'material_baseline',
+  maxCandidates: 3
+});
+assert.deepEqual(
+  r389PreparedIdentity.legalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+  r389PreparedRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'R389 producer identity must use the prepared current-viewer candidate set'
+);
+const r389DecisionPointIdentity = {
+  schema: Ensemble.DECISION_POINT_SCHEMA,
+  actorId: r389PreparedIdentity.actorId,
+  side: r389PreparedIdentity.side,
+  decisionCursor: structuredClone(decisionPointIdentity.decisionCursor),
+  rootStateSha256: r389PreparedIdentity.decisionStateSha256,
+  candidateSetSha256: runner.hashJson(r389PreparedIdentity.legalActions),
+  candidateCount: r389PreparedIdentity.legalActions.length
+};
+assert.equal(r389DecisionPointIdentity.candidateCount, r389PreparedRootCandidates.length);
+const r389ControlPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-archer-ultimate-conservation-control',
+  version: 'r376-archer-rotation-control-v1',
+  seed: 38901,
+  defaultProfile: { rotationSlots: ['Deadeye Release'], targetType: 'st_low' }
+});
+const r389UltimatePolicy = R389UltimatePolicy.createR389FullMeterUltimateDischargePolicyDescriptor({
+  id: 'r824-r389-full-meter-ultimate-discharge'
+});
+assert.equal(skillRules.getSkill('Deadeye Release').ultimate, false);
+assert.equal(skillRules.getSkill('Piercing Starshot').ultimate, true);
+assert.equal(R389UltimatePolicy.R389_SUPPORTED_ULTIMATES.includes('Piercing Starshot'), true);
+const r389DirectPolicy = r389UltimatePolicy.createPolicy();
+const r389DirectInput = {
+  observation: {
+    perspective: { actorRef: 'self:archer' },
+    units: [{
+      ref: 'self:archer',
+      public: { resource: 100, resourceMax: 100 }
+    }]
+  },
+  candidates: [
+    { handle: 'candidate:0', skill: 'Deadeye Release' },
+    { handle: 'candidate:1', skill: 'Piercing Starshot' }
+  ]
+};
+const r389DirectStateBefore = r389DirectPolicy.snapshotState();
+assert.equal(r389DirectPolicy.selectAction(r389DirectInput), 'candidate:1',
+  'R389 must prefer a supported ultimate only when the acting unit has an explicit full 100/100 meter');
+const r389DirectStateAfter = r389DirectPolicy.snapshotState();
+assert.equal(r389DirectStateAfter.decisionCount, r389DirectStateBefore.decisionCount + 1);
+r389DirectPolicy.restoreState(r389DirectStateBefore);
+const r389NotReadyInput = structuredClone(r389DirectInput);
+r389NotReadyInput.observation.units[0].public.resource = 75;
+assert.equal(r389DirectPolicy.selectAction(r389NotReadyInput), 'candidate:0',
+  'R389 must not promote an ultimate when the actor is below full resource');
+const r389MissingResourceInput = structuredClone(r389DirectInput);
+delete r389MissingResourceInput.observation.units[0].public.resource;
+assert.equal(r389DirectPolicy.selectAction(r389MissingResourceInput), 'candidate:0',
+  'R389 must not infer readiness from a missing resource observation');
+assert.throws(() => r389DirectPolicy.selectAction({
+  ...r389DirectInput,
+  candidates: [
+    { handle: 'candidate:1', skill: 'Deadeye Release' },
+    { handle: 'candidate:0', skill: 'Piercing Starshot' }
+  ]
+}), error => error?.code === 'R389_CANDIDATE_SET_INVALID',
+'R389 must reject candidate handles that do not bind to the exact ordered candidate set');
+assert.equal(r389UltimatePolicy.describe().worldProbabilitiesAssigned, false);
+assert.equal(r389UltimatePolicy.describe().liveActionAuthority, false);
+let r389CapturedRuns = [];
+const r389OriginalComparison = runner.runCounterfactualActionComparison;
+let r389EngineEnvelope;
+try {
+  runner.runCounterfactualActionComparison = function(args) {
+    const comparison = Reflect.apply(r389OriginalComparison, runner, [args]);
+    r389CapturedRuns.push({
+      scenarioId: args.scenarios?.[0]?.scenarioId,
+      policyId: args.opponentPolicyId,
+      comparison
+    });
+    return comparison;
+  };
+  r389EngineEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+    worlds: r389Worlds,
+    opponentPolicies: [r389ControlPolicy, r389UltimatePolicy],
+    legalActionsProvider: r389ResponseLegalActionsProvider,
+    verifiedRootLegalActions: r389PreparedRootCandidates,
+    verifiedRootCandidateSetSha256: r389DecisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity: r389ProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity: r389DecisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells: 4,
+    maxTotalBranches: 256
+  });
+} finally {
+  runner.runCounterfactualActionComparison = r389OriginalComparison;
+}
+const r389EngineComparison = r389EngineEnvelope.output;
+assert.equal(r389EngineComparison.evaluation.coverage.expectedCellCount, 4);
+assert.equal(r389EngineComparison.evaluation.coverage.completedCellCount, 4);
+assert.equal(r389EngineComparison.evaluation.coverage.gridComplete, true);
+assert.equal(r389CapturedRuns.length, 4,
+  'R389 must produce a separately identified Engine rollout for every world-policy cell');
+assert.ok(r389EngineComparison.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === r389PreparedRootCandidates.length
+    && cell.candidateOutcomes.every(row => row.complete === true
+      && row.completedPlies >= 2 && row.continuationReceipt)),
+  'R389 must preserve every verified own candidate through multi-turn continuation');
+const r389ReceiptRows = r389EngineComparison.evaluation.worldCells.flatMap(cell =>
+  cell.candidateOutcomes.map(row => row.continuationReceipt));
+assert.ok(r389ReceiptRows.every(receipt => Ensemble.isSimulatorCreatedContinuationReceipt(receipt)),
+  'every R389 multi-turn outcome must retain a simulator-issued continuation receipt');
+for (const world of r389Worlds) {
+  const ready = world.worldId.includes('-ultimate-ready');
+  for (const policy of [r389ControlPolicy, r389UltimatePolicy]) {
+    const captured = r389CapturedRuns.find(row =>
+      row.scenarioId === world.scenario.scenarioId && row.policyId === policy.id);
+    assert.ok(captured, 'R389 must retain a captured run for each exact world-policy identity');
+    assert.equal(captured.comparison.traces.length, r389PreparedRootCandidates.length);
+    for (const trace of captured.comparison.traces) {
+      const response = trace.events.find(event =>
+        String(event.actorId) === R389_RESPONSE_ACTOR_ID
+          && (event.skill === 'Deadeye Release' || event.skill === 'Piercing Starshot'));
+      assert.ok(response, 'the Archer must execute a legal response before the rollout ends');
+      const expectedSkill = ready && policy.id === r389UltimatePolicy.id
+        ? 'Piercing Starshot' : 'Deadeye Release';
+      assert.equal(response.skill, expectedSkill,
+        'R389 must spend a ready supported ultimate; control and non-ready worlds retain the ordinary response');
+      if (expectedSkill === 'Piercing Starshot') {
+        const actorAfter = response.stateAfterSnapshot.find(unit =>
+          String(unit.id) === R389_RESPONSE_ACTOR_ID);
+        assert.equal(actorAfter.resource, 25,
+          'the Engine must consume the 100/100 meter and apply the captured +25 post-action gain');
+      }
+    }
+  }
+}
+const r389ReadyControlCell = r389EngineComparison.evaluation.worldCells.find(cell =>
+  cell.worldId === r389Worlds[0].worldId
+    && cell.opponentPolicyIdentity.id === r389ControlPolicy.id);
+const r389ReadyUltimateCell = r389EngineComparison.evaluation.worldCells.find(cell =>
+  cell.worldId === r389Worlds[0].worldId
+    && cell.opponentPolicyIdentity.id === r389UltimatePolicy.id);
+assert.ok(r389ReadyControlCell && r389ReadyUltimateCell);
+assert.notEqual(
+  r389ReadyControlCell.candidateOutcomes[0].trajectorySha256,
+  r389ReadyUltimateCell.candidateOutcomes[0].trajectorySha256,
+  'spending the full-meter ultimate must produce a distinct Engine trajectory from the ordinary-rotation control'
+);
+const r389ConsumerHypotheses = makeR824ResponsePolicyHypothesisSet(
+  'r389-full-meter-ultimate-policy-consumer',
+  824389,
+  r389Worlds[0].scenario.initialState
+);
+const r389StrategicConsumerResult = evaluateR824ResponsePolicyConsumer({
+  hypothesisSet: r389ConsumerHypotheses,
+  baselineLegalActions: r389PreparedRootCandidates,
+  stateWorlds: r389Worlds,
+  opponentPolicies: [r389ControlPolicy, r389UltimatePolicy],
+  legalActionsProvider: r389ResponseLegalActionsProvider,
+  legalActionProviderIdentity: r389ProviderIdentity,
+  maxCells: 4
+});
+assert.equal(r389StrategicConsumerResult.schema, MechanicsR824.RESULT_SCHEMA);
+assert.equal(r389StrategicConsumerResult.probabilitiesAssigned, false);
+assert.equal(r389StrategicConsumerResult.liveSubmissionAuthorized, false);
+assert.equal(r389StrategicConsumerResult.worldPolicyEvaluations.length, 2);
+assert.equal(r389StrategicConsumerResult.ranking.candidateSetCoverage.complete, true);
+assert.ok(r389StrategicConsumerResult.worldPolicyEvaluations.every(world =>
+  world.status === 'complete'
+    && world.matrix.gridComplete === true
+    && world.matrix.receiptGridComplete === true
+    && world.matrix.expectedCellCount === 4
+    && world.matrix.completedCellCount === 4
+    && world.matrix.candidates.length === r389PreparedRootCandidates.length
+    && world.matrix.cells.every(cell =>
+      cell.candidateOutcomes.length === r389PreparedRootCandidates.length
+        && cell.candidateOutcomes.every(row => row.receiptAvailable === true
+          && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt)))),
+'the Strategic Move consumer must preserve complete R389 resource-policy receipt grids');
+
 // R382/R383 are also exercised through the full multi-turn producer. The
 // current source capture exposes team effect summaries but no source-bound
 // numeric stunTurns counter. Engine combatants initialize stunTurns to zero,
