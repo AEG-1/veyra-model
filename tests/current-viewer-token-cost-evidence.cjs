@@ -275,18 +275,18 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     });
   }
 
-  const cleanRevive = resolveEnvelope('Revive', 'Cleric');
-  assert.equal(cleanRevive.tokenTransition.gain, 0,
+  const cleanHeal = resolveEnvelope('Heal', 'Cleric');
+  assert.equal(cleanHeal.tokenTransition.gain, 0,
     'a live same-response descriptor with no lifecycle field preserves the canonical no-gain rule');
-  assert.deepEqual(cleanRevive.tokenTransition, {
-    cost: 10,
+  assert.deepEqual(cleanHeal.tokenTransition, {
+    cost: 5,
     gain: 0,
     max: 40,
     costPhase: 'before_action',
     gainPhase: 'after_action',
     gainOnlyIfActorAlive: true
-  }, 'the real current-viewer envelope path must emit the shared canonical token ledger');
-  assert.equal(Object.isFrozen(cleanRevive.tokenTransition), true,
+  }, 'the real current-viewer Heal path must emit the shared canonical token ledger');
+  assert.equal(Object.isFrozen(cleanHeal.tokenTransition), true,
     'the candidate envelope receives the shared contract\u2019s immutable normalized ledger');
 
   const offlineReviveWithoutDescriptor = resolveEnvelope('Revive', 'Cleric', null, null, {
