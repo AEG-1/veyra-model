@@ -4481,6 +4481,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           label + ' field disappeared during snapshot', { field: label, reason: 'descriptor_changed' });
       }
+      rememberRead(record, key, descriptor);
       if (!descriptor.enumerable) continue;
       if (!effectsHasOwnProperty(descriptor, 'value')) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
@@ -4547,6 +4548,10 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         let counters;
         try {
           counters = snapshotFrostfireRecord(entry.value, entry.index);
+          for (let descriptorIndex = 0; descriptorIndex < counters.descriptors.length; descriptorIndex += 1) {
+            const descriptorRow = counters.descriptors[descriptorIndex];
+            rememberRead(entry.value, descriptorRow.key, descriptorRow.descriptor);
+          }
         } catch (_snapshotError) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
             recipientId + '.frostfireEffects[' + entry.index + '] is malformed',
