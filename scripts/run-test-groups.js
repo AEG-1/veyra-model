@@ -139,7 +139,9 @@ async function runParallelTests(groupName, testPaths, { signal, onFailure } = {}
       if (result.stdout) process.stdout.write(result.stdout);
       if (result.stderr) process.stderr.write(result.stderr);
 
-      if (result.aborted) return;\n\n      if (result.error) {
+      if (result.aborted) return;
+
+      if (result.error) {
         process.stderr.write(
           `[${groupName}] failed to start ${testPath}: ${result.error.message}\n`
         );
