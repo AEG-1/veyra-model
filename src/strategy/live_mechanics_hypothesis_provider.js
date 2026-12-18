@@ -1477,9 +1477,9 @@ const seenAegisLogIds = new Set();
   // a status-effect row. An attack row is only a candidate application event:
   // it does not prove the modifier landed, expose its recipient clock, or
   // establish what happens if the applier is defeated before expiry.
-  const attackObservationRows = eventEvidence.attackObservations || [];
-  for (let rowIndex = 0; rowIndex < attackObservationRows.length; rowIndex += 1) {
-    const row = attackObservationRows[rowIndex];
+  const judgmentSealAttackObservationRows = eventEvidence.attackObservations || [];
+  for (let rowIndex = 0; rowIndex < judgmentSealAttackObservationRows.length; rowIndex += 1) {
+    const row = judgmentSealAttackObservationRows[rowIndex];
     if (row?.skill?.name !== 'Judgment Seal') continue;
     const sourceLog = Number.isSafeInteger(row.logId)
       ? sourceLogById.get(row.logId) : null;
