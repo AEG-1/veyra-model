@@ -2003,8 +2003,10 @@ assert.deepEqual(rampageHowlOnly.coverage.unmodeledMechanics.map(row => [
   [48], ['live-response:7001:log:48']
 ]], 'the skill candidate remains attached to its source actor and logged target without proving application');
 
-// A same-response attack row before the response's final cursor is retained
-// only as an unmodeled event; its duration cannot be projected to this decision.
+// A same-response Rampage Howl candidate before a later unrelated log
+// remains a bounded hypothesis. Response-array position cannot prove that a
+// caster action consumed the aura; inactive/expired, base and empowered
+// remaining-clock alternatives stay explicit rather than choosing one duration.
 const staleRampageHowl = buildLiveMechanicsHypothesisSet({
   ...tauntInput,
   eventEvidence: {
@@ -2016,9 +2018,18 @@ const staleRampageHowl = buildLiveMechanicsHypothesisSet({
     ]
   }
 });
-assert.equal(staleRampageHowl.coverage.hypothesisGroupCount, 0);
-assert.equal(staleRampageHowl.coverage.generatedScenarioCount, 1);
-assert.equal(staleRampageHowl.coverage.unmodeledMechanics[0].eventLogIds[0], 48);
+assert.equal(staleRampageHowl.coverage.hypothesisGroupCount, 1);
+assert.equal(staleRampageHowl.coverage.generatedScenarioCount, 3);
+assert.deepEqual(staleRampageHowl.scenarios.map(scenario => [
+  scenario.hypothesisTrace[0].optionId,
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+]), [
+  ['not-applied-or-expired-before-decision', 0, null],
+  ['active-caster-owned-base-rampage-howl', 1, 'Rampage Howl'],
+  ['active-caster-owned-empowered-rampage-howl', 2, 'Rampage Howl']
+]);
+assert.deepEqual(staleRampageHowl.coverage.unmodeledMechanics[0].eventLogIds, [48]);
 
 // Repeated candidate skills cannot collapse into one guessed refresh/resource
 // phase or choose one event's source-owned owner-action clock.
@@ -2226,14 +2237,13 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(repeated.coverage.unmodeledMechanics[0].eventLogIds.length, 2);
 }
 
-// A Taunt event before the final response cursor does not establish its
-// application/expiry state at the current decision boundary.
+// A Taunt event before the final response cursor retains inactive/expired
+// and active caster-owned alternatives. The later response row does not prove
+// that this caster took another owner action or consumed the Taunt clock.
 {
   const staleTauntEvidence = {
     ...tauntEvidence,
     cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
-    // Keep one unique contiguous response interval. Taunt remains at 47, but
-    // the final cursor is a different event and must not create a lifecycle world.
     logRows: Array.from({ length: 8 }, (_, index) => ({
       logId: 41 + index,
       kind: index === 6 ? 'passive' : 'other',
@@ -2246,9 +2256,17 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   const stale = buildLiveMechanicsHypothesisSet({
     ...tauntInput, eventEvidence: staleTauntEvidence
   });
-  assert.ok(stale, 'a valid stale event remains visible as an unmodeled diagnostic');
-  assert.equal(stale.coverage.hypothesisGroupCount, 0);
-  assert.equal(stale.coverage.generatedScenarioCount, 1);
+  assert.ok(stale, 'a valid earlier Taunt event remains visible as bounded alternatives');
+  assert.equal(stale.coverage.hypothesisGroupCount, 1);
+  assert.equal(stale.coverage.generatedScenarioCount, 2);
+  assert.deepEqual(stale.scenarios.map(scenario => [
+    scenario.hypothesisTrace[0].optionId,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]), [
+    ['not-applied-or-expired-before-decision', 0, null],
+    ['active-caster-owned-one-action-taunt', 1, 'Taunt']
+  ]);
   assert.deepEqual(stale.coverage.unmodeledMechanics[0].eventLogIds, [47]);
 }
 
