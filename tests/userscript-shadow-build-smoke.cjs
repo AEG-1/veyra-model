@@ -1228,7 +1228,8 @@ async function runScenario({
     assert.equal(result?.hypothesisAnalysis?.recommendation?.status, 'not_observed');
     assert.equal(result?.hypothesisAnalysis?.recommendation?.candidateHandle, null);
     assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false);
-    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.selectedAction?.status, 'withheld_unresolved_outcome',
+      'missing source-backed combat channels are represented as a typed abstention');
     assert.equal(result?.selectedAction?.candidateHandle, null);
     assert.equal(result?.requestOutcome?.requestSent, false,
       'an incomplete mechanic state never sends an action request');
@@ -1304,7 +1305,8 @@ async function runScenario({
     assert.equal(result?.hypothesisAnalysis?.recommendation?.status, 'not_observed');
     assert.equal(result?.hypothesisAnalysis?.recommendation?.candidateHandle, null);
     assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false);
-    assert.equal(result?.selectedAction?.status, 'not_selected');
+    assert.equal(result?.selectedAction?.status, 'withheld_unresolved_outcome',
+      'missing source-backed combat channels are represented as a typed abstention');
     assert.equal(result?.selectedAction?.candidateHandle, null);
     assert.equal(result?.requestOutcome?.requestSent, false);
     assert.equal(result?.turnCycleObservation?.realMatchQualified, false);
