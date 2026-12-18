@@ -506,7 +506,304 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
   };
 }
 
+
+const READINESS_RESULT_SCHEMA = 'veyra.strategic_current_viewer_readiness_hypothesis_decision.v1';
+const CURRENT_VIEWER_READINESS_SOURCE = 'same-response pvp_battle_state.php me.skills; viewer-private current actor only';
+const CURRENT_VIEWER_READINESS_AUTHORITY = 'observational_only_not_legality';
+
+function currentViewerReadinessObservation(candidate) {
+  const worlds = candidate && SAFE_ARRAY_IS_ARRAY(candidate.availabilityByWorld)
+    ? candidate.availabilityByWorld : [];
+  if (worlds.length === 0) return null;
+  let first = null;
+  for (let index = 0; index < worlds.length; index += 1) {
+    const world = worlds[index];
+    if (!world || world.status !== 'available') return null;
+    const presentation = world.candidatePresentation;
+    const actorProfileObservation = presentation && presentation.actorCombatProfileObservation;
+    if (actorProfileObservation
+        && actorProfileObservation.status !== 'complete'
+        && actorProfileObservation.status !== 'incomplete') return null;
+    const observation = presentation && presentation.currentViewerDescriptorObservation;
+    if (!observation
+        || observation.source !== 'same_response_current_viewer_me_skills'
+        || observation.authority !== CURRENT_VIEWER_READINESS_AUTHORITY) return null;
+    if (first === null) {
+      first = observation;
+      continue;
+    }
+    const readinessFields = ['cooldownRemaining', 'chargesRemaining', 'available'];
+    for (let fieldIndex = 0; fieldIndex < readinessFields.length; fieldIndex += 1) {
+      const field = readinessFields[fieldIndex];
+      const left = first[field];
+      const right = observation[field];
+      if (!left || !right || left.status !== right.status
+          || left.value !== right.value || left.sourceState !== right.sourceState) return null;
+    }
+  }
+  return first;
+}
+
+function currentViewerReadinessFieldKnown(observation, field) {
+  const row = observation && observation[field];
+  if (!row || row.status !== 'observed') return false;
+  if (field === 'available') {
+    return typeof row.value === 'boolean'
+      && ((row.value === true && row.sourceState === 'boolean_true')
+        || (row.value === false && row.sourceState === 'boolean_false'));
+  }
+  return typeof row.value === 'number' && SAFE_NUMBER_IS_FINITE(row.value) && row.value >= 0
+    && (row.sourceState === 'number_zero' || row.sourceState === 'number_positive')
+    && ((row.value === 0 && row.sourceState === 'number_zero')
+      || (row.value > 0 && row.sourceState === 'number_positive'));
+}
+
+function currentViewerReadinessBlocks(observation, hypothesisId) {
+  const cooldown = observation && observation.cooldownRemaining;
+  const charges = observation && observation.chargesRemaining;
+  const available = observation && observation.available;
+  const cooldownBlocks = currentViewerReadinessFieldKnown(observation, 'cooldownRemaining')
+    && cooldown.value > 0;
+  const chargesBlock = currentViewerReadinessFieldKnown(observation, 'chargesRemaining')
+    && charges.value === 0;
+  const availableBlocks = currentViewerReadinessFieldKnown(observation, 'available')
+    && available.value === false;
+  if (hypothesisId === 'positive_cooldown_blocks') return cooldownBlocks;
+  if (hypothesisId === 'zero_charges_blocks') return chargesBlock;
+  if (hypothesisId === 'explicit_unavailable_blocks') return availableBlocks;
+  if (hypothesisId === 'any_observed_block') return cooldownBlocks || chargesBlock || availableBlocks;
+  return false;
+}
+
+function readinessUnknownFields(candidateHandle, observation) {
+  const fields = [];
+  const readinessFields = ['cooldownRemaining', 'chargesRemaining', 'available'];
+  for (let fieldIndex = 0; fieldIndex < readinessFields.length; fieldIndex += 1) {
+    const field = readinessFields[fieldIndex];
+    const row = observation && observation[field];
+    if (!currentViewerReadinessFieldKnown(observation, field)) {
+      safeArrayPush(fields, {
+        candidateHandle,
+        field,
+        status: row && typeof row.status === 'string' ? row.status : 'unbound',
+        sourceState: row && typeof row.sourceState === 'string' ? row.sourceState : 'not_reported'
+      });
+    }
+  }
+  return fields;
+}
+
+/**
+ * Score the maintained Native candidate set once, then compare that score
+ * under five explicit, unweighted interpretations of the same-response
+ * current-viewer readiness observations. These overlays only suppress
+ * candidates; they never create candidates, alter Native legality, or submit
+ * an action. Missing or unbound descriptor fields make the cross-interpretation
+ * result incomplete instead of being treated as ready.
+ */
+function scoreStrategicMovesAcrossReadinessHypotheses(options = {}) {
+  const baselineAnalysis = scoreStrategicMovesAcrossMechanicsHypotheses(options);
+  const ranking = baselineAnalysis.ranking;
+  const candidateRows = ranking && SAFE_ARRAY_IS_ARRAY(ranking.rankedCandidates)
+    ? ranking.rankedCandidates : [];
+  const worldCount = ranking && SAFE_NUMBER_IS_SAFE_INTEGER(ranking.worldCount)
+    ? ranking.worldCount : 0;
+  const sourceCoverage = {
+    totalCandidateCount: candidateRows.length,
+    boundCandidateCount: 0,
+    fullyObservedCandidateCount: 0,
+    unknownFields: []
+  };
+  const projectedCandidates = [];
+  let allCandidateScoresRobust = candidateRows.length > 0;
+  for (let index = 0; index < candidateRows.length; index += 1) {
+    const candidate = candidateRows[index];
+    const observation = currentViewerReadinessObservation(candidate);
+    const robust = candidate.status === 'ranked'
+      && candidate.contractStable === true
+      && SAFE_NUMBER_IS_FINITE(candidate.worstCaseScore)
+      && candidate.availability?.presentWorldCount === worldCount
+      && candidate.availability?.totalWorldCount === worldCount;
+    if (!robust) allCandidateScoresRobust = false;
+    if (observation) sourceCoverage.boundCandidateCount += 1;
+    const unknown = readinessUnknownFields(candidate.candidateHandle, observation);
+    if (unknown.length === 0 && observation) sourceCoverage.fullyObservedCandidateCount += 1;
+    for (let unknownIndex = 0; unknownIndex < unknown.length; unknownIndex += 1) {
+      safeArrayPush(sourceCoverage.unknownFields, unknown[unknownIndex]);
+    }
+    safeArrayPush(projectedCandidates, {
+      candidateHandle: candidate.candidateHandle,
+      executionKey: candidate.executionKey,
+      worstCaseScore: robust ? candidate.worstCaseScore : null,
+      robust,
+      observation
+    });
+  }
+  const candidateSetCoverage = ranking && ranking.candidateSetCoverage;
+  const coverageComplete = !!candidateSetCoverage
+    && candidateSetCoverage.complete === true
+    && candidateSetCoverage.variesAcrossWorlds === false
+    && allCandidateScoresRobust
+    && sourceCoverage.boundCandidateCount === candidateRows.length
+    && sourceCoverage.fullyObservedCandidateCount === candidateRows.length;
+
+  const profileDefinitions = [
+    {
+      id: 'descriptor_ignored',
+      assumption: 'Keep the Native candidate set unchanged; descriptor observations do not affect this interpretation.'
+    },
+    {
+      id: 'positive_cooldown_blocks',
+      assumption: 'Treat an explicitly observed positive cooldown as a possible candidate block.'
+    },
+    {
+      id: 'zero_charges_blocks',
+      assumption: 'Treat an explicitly observed zero remaining charges as a possible candidate block.'
+    },
+    {
+      id: 'explicit_unavailable_blocks',
+      assumption: 'Treat an explicitly observed available=false descriptor as a possible candidate block.'
+    },
+    {
+      id: 'any_observed_block',
+      assumption: 'Treat any one of the three explicit block observations as sufficient in this counterfactual.'
+    }
+  ];
+  const readinessHypotheses = [];
+  for (let profileIndex = 0; profileIndex < profileDefinitions.length; profileIndex += 1) {
+    const profile = profileDefinitions[profileIndex];
+    const requiredReadinessFields = profile.id === 'positive_cooldown_blocks'
+      ? ['cooldownRemaining']
+      : profile.id === 'zero_charges_blocks' ? ['chargesRemaining']
+        : profile.id === 'explicit_unavailable_blocks' ? ['available']
+          : profile.id === 'any_observed_block'
+            ? ['cooldownRemaining', 'chargesRemaining', 'available'] : [];
+    const eligible = [];
+    const blockedCandidateHandles = [];
+    const unknownCandidateHandles = [];
+    const unscoredCandidateHandles = [];
+    const unknownFields = [];
+    for (let candidateIndex = 0; candidateIndex < projectedCandidates.length; candidateIndex += 1) {
+      const candidate = projectedCandidates[candidateIndex];
+      if (!candidate.robust) {
+        safeArrayPush(unscoredCandidateHandles, candidate.candidateHandle);
+        continue;
+      }
+      let candidateReadinessUnknown = false;
+      for (let fieldIndex = 0; fieldIndex < requiredReadinessFields.length; fieldIndex += 1) {
+        const field = requiredReadinessFields[fieldIndex];
+        if (!currentViewerReadinessFieldKnown(candidate.observation, field)) {
+          candidateReadinessUnknown = true;
+          const row = candidate.observation && candidate.observation[field];
+          safeArrayPush(unknownFields, {
+            candidateHandle: candidate.candidateHandle,
+            field,
+            status: row && typeof row.status === 'string' ? row.status : 'unbound',
+            sourceState: row && typeof row.sourceState === 'string' ? row.sourceState : 'not_reported'
+          });
+        }
+      }
+      const hasObservedBlock = currentViewerReadinessBlocks(candidate.observation, profile.id);
+      // The combined profile is disjunctive: one explicitly observed blocker
+      // is sufficient even if sibling fields are unknown. Keep those unknown
+      // fields visible in the receipt/source coverage, but do not let them
+      // cancel a known blocking value. With no observed blocker, unknownness
+      // still withholds the candidate instead of treating it as ready.
+      if (profile.id === 'any_observed_block' && hasObservedBlock) {
+        safeArrayPush(blockedCandidateHandles, candidate.candidateHandle);
+      } else if (candidateReadinessUnknown) {
+        safeArrayPush(unknownCandidateHandles, candidate.candidateHandle);
+      } else if (hasObservedBlock) {
+        safeArrayPush(blockedCandidateHandles, candidate.candidateHandle);
+      } else {
+        safeArrayPush(eligible, candidate);
+      }
+    }
+    let bestScore = null;
+    let bestRows = [];
+    for (let candidateIndex = 0; candidateIndex < eligible.length; candidateIndex += 1) {
+      const candidate = eligible[candidateIndex];
+      if (bestScore === null || candidate.worstCaseScore > bestScore) {
+        bestScore = candidate.worstCaseScore;
+        bestRows = [candidate];
+      } else if (candidate.worstCaseScore === bestScore) {
+        safeArrayPush(bestRows, candidate);
+      }
+    }
+    const profileIncomplete = unknownCandidateHandles.length > 0 || unscoredCandidateHandles.length > 0;
+    const uniqueBest = bestRows.length === 1 && !profileIncomplete;
+    const status = profileIncomplete
+      ? (unknownCandidateHandles.length > 0
+        ? 'withheld_incomplete_readiness_evidence' : 'withheld_incomplete_candidate_coverage')
+      : eligible.length === 0
+        ? (blockedCandidateHandles.length > 0
+          ? 'withheld_all_candidates_blocked' : 'withheld_no_robust_scored_candidates')
+        : uniqueBest ? 'unique_best_under_interpretation' : 'withheld_readiness_tie';
+    safeArrayPush(readinessHypotheses, {
+      id: profile.id,
+      assumption: profile.assumption,
+      candidateCount: eligible.length,
+      blockedCandidateHandles,
+      unknownCandidateHandles,
+      unscoredCandidateHandles,
+      unknownFields,
+      status,
+      candidateHandle: uniqueBest ? bestRows[0].candidateHandle : null,
+      worstCaseScore: uniqueBest ? bestRows[0].worstCaseScore : null
+    });
+  }
+
+  const firstHandle = readinessHypotheses[0].candidateHandle;
+  let sameUniqueChoice = firstHandle !== null;
+  for (let index = 0; index < readinessHypotheses.length; index += 1) {
+    if (readinessHypotheses[index].status !== 'unique_best_under_interpretation'
+        || readinessHypotheses[index].candidateHandle !== firstHandle) {
+      sameUniqueChoice = false;
+    }
+  }
+  const recommendation = !coverageComplete ? {
+    status: 'withheld_incomplete_readiness_evidence',
+    candidateHandle: null,
+    liveSubmissionAuthorized: false
+  } : sameUniqueChoice ? {
+    status: 'stable_across_enumerated_readiness_interpretations',
+    candidateHandle: firstHandle,
+    qualification: 'stable_only_under_the_five_explicit_current_viewer_readiness_interpretations',
+    liveSubmissionAuthorized: false
+  } : {
+    status: 'withheld_readiness_interpretation_sensitivity',
+    candidateHandle: null,
+    liveSubmissionAuthorized: false
+  };
+
+  return {
+    schema: READINESS_RESULT_SCHEMA,
+    status: recommendation.status,
+    source: CURRENT_VIEWER_READINESS_SOURCE,
+    authority: CURRENT_VIEWER_READINESS_AUTHORITY,
+    candidateProvider: baselineAnalysis.candidateProvider,
+    provenanceAuthenticatedByAdapter:
+      baselineAnalysis.candidateProvider?.provenanceAuthenticatedByAdapter === true,
+    interpretation: 'counterfactual_candidate_suppression_only',
+    observationCoverage: {
+      complete: coverageComplete,
+      candidateSetStableAcrossMechanicsWorlds: candidateSetCoverage?.variesAcrossWorlds === false,
+      nativeCandidateCoverageComplete: candidateSetCoverage?.complete === true,
+      ...sourceCoverage
+    },
+    readinessHypotheses,
+    recommendation,
+    baselineAnalysis,
+    probabilitiesAssigned: false,
+    liveSubmissionAuthorized: false,
+    qualification: 'unweighted_readiness_sensitivity_over_native_candidates_not_authoritative_legality_or_win_probability'
+  };
+}
+
+
 module.exports = {
   RESULT_SCHEMA,
-  scoreStrategicMovesAcrossMechanicsHypotheses
+  READINESS_RESULT_SCHEMA,
+  scoreStrategicMovesAcrossMechanicsHypotheses,
+  scoreStrategicMovesAcrossReadinessHypotheses
 };
