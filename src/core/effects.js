@@ -10088,12 +10088,14 @@ function commitTimedModifierPlans(plans) {
     expectedKey, writeMismatchReason, sourceMismatchReason = writeMismatchReason,
     sourceFirst = false
   ) => {
-    // Both reflection surfaces are caller-controlled callbacks. Alternate the
-    // order, then perform four bounded confirmation sweeps. The fourth
-    // begins with source descriptors and follows them with destination checks,
-    // so a final source callback cannot publish a stale timer row or parent.
-    // This schedule is used before writes, after commit and after rollback.
-    // after commit and after rollback.
+    // Both reflection surfaces are caller-controlled callbacks. The
+    // alternating sweeps provide bounded drift detection around commit and
+    // rollback; they do not make arbitrary cross-object Proxy side effects
+    // atomic. A trap on the terminal reflection can still mutate a source or
+    // destination already inspected in that phase. Supported runtime state
+    // is JSON-derived own-data input; accessors, inherited and malformed
+    // fields are rejected, while drift observed by these checks aborts or
+    // rolls back the transition.
     if (sourceFirst) {
       const sourceFailure = inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
       if (sourceFailure) return sourceFailure;
