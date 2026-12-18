@@ -309,6 +309,23 @@ function noMutationResolver({ state }) {
     assert.deepEqual(roster, before,
       'a rejected life-state gate must leave the caller-owned action root unchanged');
   }
+
+  const ungatedAction = action();
+  ungatedAction.tokenTransition.gainOnlyIfActorAlive = false;
+  const ungatedRoster = makeRoster();
+  const ungatedResolver = ({ state }) => {
+    const afterState = state.slice();
+    afterState[0] = { ...state[0], alive: 'unknown' };
+    return {
+      afterState,
+      mutations: [{ unitId: 'token-ledger-owner', fields: ['alive'] }],
+      uncertainty: []
+    };
+  };
+  assert.throws(() => transitionWith(ungatedResolver)(ungatedRoster, ungatedAction, {
+    rng: new RandomStream(762), eventKey: 'native-token-life-ungated-resolver-validation'
+  }), error => error?.code === 'STRATEGY_RESOLVER_HP_STATE_INVALID',
+  'an action without alive-gated token gain keeps the existing generic resolver HP/alive error');
 }
 
 // Error metadata from this same settlement boundary must remain own data after
