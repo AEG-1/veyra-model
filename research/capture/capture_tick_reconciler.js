@@ -13,6 +13,26 @@
  */
 
 const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
+const CAPTURE_ARRAY_IS_ARRAY = Array.isArray;
+const CAPTURE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const CAPTURE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const CAPTURE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const CAPTURE_REFLECT_APPLY = Reflect.apply;
+const CAPTURE_NUMBER_CONSTRUCTOR = Number;
+const CAPTURE_NUMBER_IS_FINITE = Number.isFinite;
+const CAPTURE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const CAPTURE_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function' ? globalThis.structuredClone : null;
+const CAPTURE_STRING = String;
+
+function appendCaptureArrayValue(array, value) {
+  const index = array.length;
+  CAPTURE_OBJECT_DEFINE_PROPERTY(array, index, {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value
+  });
+}
 
 const CAPTURE_TICK_SET = Set;
 const CAPTURE_TICK_SET_ADD = CAPTURE_TICK_SET.prototype.add;
@@ -58,15 +78,19 @@ const PROFILE_FIELDS = Object.freeze({
 });
 
 function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === 'object' && !CAPTURE_ARRAY_IS_ARRAY(value);
 }
 
 function clone(value) {
-  return value == null ? value : structuredClone(value);
+  if (value == null) return value;
+  if (typeof CAPTURE_STRUCTURED_CLONE !== 'function') {
+    throw new TypeError('R430 capture cloning requires the module-captured structuredClone intrinsic');
+  }
+  return CAPTURE_STRUCTURED_CLONE(value);
 }
 
 function own(value, key) {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return CAPTURE_REFLECT_APPLY(CAPTURE_OBJECT_HAS_OWN_PROPERTY, value, [key]);
 }
 
 function manifestValue(member, path) {
@@ -80,12 +104,12 @@ function manifestValue(member, path) {
 }
 
 function normalizedNonnegativeNumber(value) {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value === 'number' && CAPTURE_NUMBER_IS_FINITE(value) && value >= 0) return value;
   if (typeof value === 'string') {
     const text = value.trim();
     if (/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) {
-      const parsed = Number(text);
-      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+      const parsed = CAPTURE_NUMBER_CONSTRUCTOR(text);
+      if (CAPTURE_NUMBER_IS_FINITE(parsed) && parsed >= 0) return parsed;
     }
   }
   return null;
@@ -168,7 +192,7 @@ function applyFieldObservation(state, rawValue, logId) {
       lastLogId: state.pending.lastLogId,
       observationCount: state.pending.observationCount
     };
-    state.confirmedRegimes.push(regime);
+    appendCaptureArrayValue(state.confirmedRegimes, regime);
     state.confirmedValue = regime.value;
     state.confirmedSourceLogId = logId;
     state.pending = null;
@@ -272,12 +296,12 @@ function summarizeField(state, manifest) {
 
 function getParticipant(details, role) {
   const participant = details?.[role];
-  if (!isRecord(participant) || participant.key == null || String(participant.key).trim() === '') return null;
-  const side = participant.side == null ? null : String(participant.side);
+  if (!isRecord(participant) || participant.key == null || CAPTURE_STRING(participant.key).trim() === '') return null;
+  const side = participant.side == null ? null : CAPTURE_STRING(participant.side);
   if (side !== 'ally' && side !== 'enemy') return null;
   return {
-    unitKey: String(participant.key), side,
-    name: participant.name == null ? null : String(participant.name)
+    unitKey: CAPTURE_STRING(participant.key), side,
+    name: participant.name == null ? null : CAPTURE_STRING(participant.name)
   };
 }
 
@@ -303,6 +327,16 @@ function getOrCreateProfile(profiles, manifestMembers, unitKey, side) {
 const TOKEN_ACTION_KINDS = captureTickSetFromArray([
   'attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage'
 ]);
+const TOKEN_DESCRIPTOR_OBSERVATION_SCHEMA =
+  'veyra.capture_token_descriptor_observations.r430.v1';
+const TOKEN_DESCRIPTOR_OBSERVATION_SOURCE_FIELDS = Object.freeze([
+  'cost',
+  'cost_base',
+  'cost_scaled',
+  'cost_multiplier',
+  'free_token_chance',
+  'free_token_chance_mode'
+]);
 const TOKEN_VALID_OBSERVATION_STATUSES = captureTickSetFromArray([
   'numeric_zero', 'numeric_positive', 'numeric_string_zero', 'numeric_string_positive'
 ]);
@@ -323,7 +357,7 @@ function ownDataValue(record, key) {
   if (!isRecord(record)) return { status: 'missing_container', value: undefined };
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(record, key);
+    descriptor = CAPTURE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
   } catch (_reflectionError) {
     return { status: 'reflection_failure', value: undefined };
   }
@@ -341,8 +375,8 @@ function normalizeObservedNonnegativeInteger(read) {
     return { status: 'explicit_null', rawValue: null, normalizedValue: null };
   }
   if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      return { status: 'malformed', rawValue: Number.isFinite(value) ? value : null, normalizedValue: null };
+    if (!CAPTURE_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
+      return { status: 'malformed', rawValue: CAPTURE_NUMBER_IS_FINITE(value) ? value : null, normalizedValue: null };
     }
     return {
       status: value === 0 ? 'numeric_zero' : 'numeric_positive',
@@ -352,8 +386,8 @@ function normalizeObservedNonnegativeInteger(read) {
   }
   if (typeof value === 'string') {
     if (/^\d+$/.test(value.trim())) {
-      const normalizedValue = Number(value.trim());
-      if (Number.isSafeInteger(normalizedValue) && normalizedValue >= 0) {
+      const normalizedValue = CAPTURE_NUMBER_CONSTRUCTOR(value.trim());
+      if (CAPTURE_NUMBER_IS_SAFE_INTEGER(normalizedValue) && normalizedValue >= 0) {
         return {
           status: normalizedValue === 0 ? 'numeric_string_zero' : 'numeric_string_positive',
           rawValue: value,
@@ -370,16 +404,154 @@ function normalizeObservedNonnegativeInteger(read) {
   };
 }
 
+function observeTokenDescriptorField(skill, field) {
+  const read = ownDataValue(skill, field);
+  const propertyPresent = read.status === 'present' || read.status === 'accessor'
+    ? true : read.status === 'absent' ? false : null;
+  const dataPresent = read.status === 'present';
+  let valueType = read.status;
+  let value = null;
+
+  if (read.status === 'present') {
+    const rawValue = read.value;
+    if (rawValue === null) {
+      valueType = 'null';
+    } else if (typeof rawValue === 'number') {
+      valueType = CAPTURE_NUMBER_IS_FINITE(rawValue) ? 'number' : 'non_finite_number';
+      if (valueType === 'number') value = rawValue;
+    } else if (typeof rawValue === 'string') {
+      valueType = rawValue.length <= 128 ? 'string' : 'string_too_long';
+      if (valueType === 'string') value = rawValue;
+    } else if (typeof rawValue === 'boolean') {
+      valueType = 'boolean';
+      value = rawValue;
+    } else if (typeof rawValue === 'undefined') {
+      valueType = 'undefined';
+    } else if (typeof rawValue === 'object') {
+      try {
+        valueType = CAPTURE_ARRAY_IS_ARRAY(rawValue) ? 'array' : 'object';
+      } catch (_reflectionError) {
+        valueType = 'reflection_failure';
+      }
+    } else if (typeof rawValue === 'function') {
+      valueType = 'function';
+    } else if (typeof rawValue === 'symbol') {
+      valueType = 'symbol';
+    } else if (typeof rawValue === 'bigint') {
+      valueType = 'bigint';
+    } else {
+      valueType = 'unsupported';
+    }
+  }
+
+  return {
+    field,
+    readStatus: read.status,
+    propertyPresent,
+    dataPresent,
+    valueType,
+    value
+  };
+}
+
+function inspectTokenDescriptorSkillContainer(skillRead) {
+  const readStatus = skillRead?.status || 'missing_container';
+  let valueType = readStatus;
+  let skill = null;
+
+  if (readStatus === 'present') {
+    const rawValue = skillRead.value;
+    if (rawValue === null) {
+      valueType = 'null';
+    } else if (typeof rawValue === 'undefined') {
+      valueType = 'undefined';
+    } else if (typeof rawValue === 'object') {
+      try {
+        if (CAPTURE_ARRAY_IS_ARRAY(rawValue)) {
+          valueType = 'array';
+        } else {
+          valueType = 'object';
+          skill = rawValue;
+        }
+      } catch (_reflectionError) {
+        valueType = 'reflection_failure';
+      }
+    } else {
+      valueType = typeof rawValue;
+    }
+  }
+
+  return {
+    skill,
+    observation: {
+      readStatus,
+      propertyPresent: readStatus === 'present' || readStatus === 'accessor'
+        ? true : readStatus === 'absent' ? false : null,
+      dataPresent: readStatus === 'present',
+      valueType
+    }
+  };
+}
+
+function observeTokenDescriptorFields(skill, skillContainer) {
+  const fields = [];
+  for (let index = 0; index < TOKEN_DESCRIPTOR_OBSERVATION_SOURCE_FIELDS.length; index += 1) {
+    appendCaptureArrayValue(fields, observeTokenDescriptorField(
+      skill, TOKEN_DESCRIPTOR_OBSERVATION_SOURCE_FIELDS[index]
+    ));
+  }
+  return {
+    schema: TOKEN_DESCRIPTOR_OBSERVATION_SCHEMA,
+    source: 'capture_log.details.skill',
+    scope: 'historical_event_skill_payload_only_not_live_skill_descriptor_or_debit_proof',
+    skillContainer,
+    fields
+  };
+}
+
+// The event-tick payload keeps a bounded diagnostic skill summary. Never
+// structuredClone a caller-owned skill record: it evaluates accessors and
+// defeats the descriptor-only token observation contract before the sidecar
+// can report those fields as accessor/reflection_failure.
+const TOKEN_EVENT_SKILL_FIELDS = Object.freeze([
+  'name',
+  'cost',
+  'cost_base',
+  'cost_scaled',
+  'cost_multiplier',
+  'free_token_chance',
+  'free_token_chance_mode'
+]);
+
+function snapshotTokenEventSkill(skill) {
+  if (!isRecord(skill)) return null;
+  const snapshot = {};
+  for (let index = 0; index < TOKEN_EVENT_SKILL_FIELDS.length; index += 1) {
+    const field = TOKEN_EVENT_SKILL_FIELDS[index];
+    const read = ownDataValue(skill, field);
+    if (read.status !== 'present') continue;
+    const value = read.value;
+    if (value === null || typeof value === 'boolean'
+        || (typeof value === 'number' && CAPTURE_NUMBER_IS_FINITE(value))
+        || (typeof value === 'string' && value.length <= 128)) {
+      CAPTURE_OBJECT_DEFINE_PROPERTY(snapshot, field, {
+        configurable: true, enumerable: true, writable: true, value
+      });
+    }
+  }
+  return snapshot;
+}
+
 function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
   const rawMapKeyRead = ownDataValue(unit, 'sourcePlayerMapKey');
   const rawMapKey = rawMapKeyRead.status === 'present'
     && typeof rawMapKeyRead.value === 'string' && rawMapKeyRead.value.trim()
       ? rawMapKeyRead.value : null;
   const fallbackSourcePath = sourceFamily === 'turns'
-    ? 'turns.d.units[unitIndex=' + String(unitIndex) + '].tok'
+    ? 'turns.d.units[unitIndex=' + CAPTURE_STRING(unitIndex) + '].tok'
     : rawMapKey == null
-      ? 'raw.d.state.teams[side].players_by_num[unitKey=' + String(unit?.unitKey ?? '') + '].tokens'
-      : 'raw.d.state.teams.' + String(unit?.side ?? '') + '.players_by_num.' + rawMapKey + '.tokens';
+      ? 'raw.d.state.teams[side].players_by_num[unitKey=' + CAPTURE_STRING(unit?.unitKey ?? '') + '].tokens'
+      : 'raw.d.state.teams.' + CAPTURE_STRING(unit?.side ?? '') + '.players_by_num.' + rawMapKey + '.tokens';
   const observationRead = ownDataValue(unit, 'tokenBalanceObservation');
   if (observationRead.status === 'present' && isRecord(observationRead.value)) {
     const source = observationRead.value;
@@ -397,24 +569,24 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
     const rawType = rawTypeRead.status === 'present' && typeof rawTypeRead.value === 'string'
       ? rawTypeRead.value : null;
     const candidateValue = normalizedRead.status === 'present'
-      && Number.isSafeInteger(normalizedRead.value) && normalizedRead.value >= 0
+      && CAPTURE_NUMBER_IS_SAFE_INTEGER(normalizedRead.value) && normalizedRead.value >= 0
       ? normalizedRead.value : null;
     const normalizedIsNull = normalizedRead.status === 'present'
       && normalizedRead.value === null;
     const validStatusConsistent = status === 'numeric_zero'
       ? rawType === 'number' && rawValue === 0 && candidateValue === 0
       : status === 'numeric_positive'
-        ? rawType === 'number' && Number.isSafeInteger(rawValue)
+        ? rawType === 'number' && CAPTURE_NUMBER_IS_SAFE_INTEGER(rawValue)
           && rawValue > 0 && candidateValue === rawValue
         : status === 'numeric_string_zero'
           ? rawType === 'string' && typeof rawValue === 'string'
-            && /^\d+$/.test(rawValue.trim()) && Number(rawValue.trim()) === 0
+            && /^\d+$/.test(rawValue.trim()) && CAPTURE_NUMBER_CONSTRUCTOR(rawValue.trim()) === 0
             && candidateValue === 0
           : status === 'numeric_string_positive'
             ? rawType === 'string' && typeof rawValue === 'string'
               && /^\d+$/.test(rawValue.trim())
-              && Number.isSafeInteger(Number(rawValue.trim()))
-              && Number(rawValue.trim()) > 0 && candidateValue === Number(rawValue.trim())
+              && CAPTURE_NUMBER_IS_SAFE_INTEGER(CAPTURE_NUMBER_CONSTRUCTOR(rawValue.trim()))
+              && CAPTURE_NUMBER_CONSTRUCTOR(rawValue.trim()) > 0 && candidateValue === CAPTURE_NUMBER_CONSTRUCTOR(rawValue.trim())
             : false;
     const knownNonvalueStatusConsistent = captureTickSetHas(TOKEN_NONVALUE_OBSERVATION_STATUSES, status)
       && normalizedIsNull
@@ -425,9 +597,9 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
     const path = pathRead.status === 'present' && typeof pathRead.value === 'string'
       ? pathRead.value : '';
     const sourcePathMatches = sourceFamily === 'turns'
-      ? path === 'turns.d.units[' + String(unitIndex) + '].tok'
+      ? path === 'turns.d.units[' + CAPTURE_STRING(unitIndex) + '].tok'
       : rawMapKey != null
-        && path === 'raw.d.state.teams.' + String(unit?.side ?? '')
+        && path === 'raw.d.state.teams.' + CAPTURE_STRING(unit?.side ?? '')
           + '.players_by_num.' + rawMapKey + '.tokens';
     const rawFieldMatches = tokensRead.status === 'present'
       && rawValueIsScalar && Object.is(tokensRead.value, rawValue);
@@ -447,7 +619,7 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
   const normalized = normalizeObservedNonnegativeInteger(raw);
   const rawType = raw.status === 'present'
     ? raw.value === null ? 'null'
-      : Array.isArray(raw.value) ? 'array' : typeof raw.value
+      : CAPTURE_ARRAY_IS_ARRAY(raw.value) ? 'array' : typeof raw.value
     : raw.status === 'reflection_failure' ? 'unreadable' : raw.status;
   return {
     ...normalized,
@@ -486,42 +658,63 @@ function tokenSnapshotRows(bundle) {
 }
 
 function actionLikeTokenLog(row) {
-  const details = isRecord(row?.details) ? row.details : null;
-  const detailKind = details?.kind == null ? null : String(details.kind);
-  const kind = String(detailKind || row?.kind || '');
-  const content = typeof row?.content === 'string' ? row.content
-    : typeof row?.text === 'string' ? row.text : '';
-  return captureTickSetHas(TOKEN_ACTION_KINDS, kind)
-    || isRecord(details?.skill)
-    || /\b(?:used|cast)\b/i.test(content);
+  const detailsRead = ownDataValue(row, 'details');
+  const details = detailsRead.status === 'present' && isRecord(detailsRead.value)
+    ? detailsRead.value : null;
+  const detailKindRead = ownDataValue(details, 'kind');
+  const rowKindRead = ownDataValue(row, 'kind');
+  const detailKind = detailKindRead.status === 'present'
+    && typeof detailKindRead.value === 'string' ? detailKindRead.value : null;
+  const rowKind = rowKindRead.status === 'present'
+    && typeof rowKindRead.value === 'string' ? rowKindRead.value : null;
+  const kind = detailKind || rowKind || '';
+  const contentRead = ownDataValue(row, 'content');
+  const textRead = ownDataValue(row, 'text');
+  const content = contentRead.status === 'present' && typeof contentRead.value === 'string'
+    ? contentRead.value
+    : textRead.status === 'present' && typeof textRead.value === 'string'
+      ? textRead.value : '';
+
+  if (captureTickSetHas(TOKEN_ACTION_KINDS, kind) || /\b(?:used|cast)\b/i.test(content)) {
+    return true;
+  }
+  const skillRead = ownDataValue(details, 'skill');
+  return skillRead.status === 'present' && isRecord(skillRead.value);
 }
 
 function observedActionTokenCost(row) {
-  const details = isRecord(row?.details) ? row.details : null;
+  const detailsRead = ownDataValue(row, 'details');
+  const details = detailsRead.status === 'present' && isRecord(detailsRead.value)
+    ? detailsRead.value : null;
   const skillRead = ownDataValue(details, 'skill');
-  const skill = skillRead.status === 'present' && isRecord(skillRead.value)
-    ? skillRead.value : null;
+  const skillContainer = inspectTokenDescriptorSkillContainer(skillRead);
+  const skill = skillContainer.skill;
   const actorRead = ownDataValue(details, 'actor');
   const actor = actorRead.status === 'present' && isRecord(actorRead.value)
     ? actorRead.value : null;
   const actorKeyRead = ownDataValue(actor, 'key');
   const actorKey = actorKeyRead.status === 'present'
     && (typeof actorKeyRead.value === 'string' || typeof actorKeyRead.value === 'number')
-    && String(actorKeyRead.value).trim() !== ''
-      ? String(actorKeyRead.value) : null;
+    && CAPTURE_STRING(actorKeyRead.value).trim() !== ''
+      ? CAPTURE_STRING(actorKeyRead.value) : null;
   const actorSideRead = ownDataValue(actor, 'side');
   const actorSide = actorSideRead.status === 'present'
-    && ['ally', 'enemy'].includes(String(actorSideRead.value))
-      ? String(actorSideRead.value) : null;
+    && ['ally', 'enemy'].includes(CAPTURE_STRING(actorSideRead.value))
+      ? CAPTURE_STRING(actorSideRead.value) : null;
   const skillNameRead = ownDataValue(skill, 'name');
   const skillName = skillNameRead.status === 'present'
     && typeof skillNameRead.value === 'string' && skillNameRead.value.trim()
       ? skillNameRead.value : null;
   const costRead = ownDataValue(skill, 'cost');
   const cost = normalizeObservedNonnegativeInteger(costRead);
+  const rowKindRead = ownDataValue(row, 'kind');
+  const detailKindRead = ownDataValue(details, 'kind');
+  const observedKind = rowKindRead.status === 'present' && rowKindRead.value != null
+    ? rowKindRead.value
+    : detailKindRead.status === 'present' ? detailKindRead.value ?? null : null;
   return {
-    logId: Number(row.logId),
-    kind: row.kind ?? details?.kind ?? null,
+    logId: CAPTURE_NUMBER_CONSTRUCTOR(row.logId),
+    kind: observedKind,
     actorKey,
     actorSide,
     actorBinding: actorKey == null ? 'actor_unresolved' : 'structured_event_actor_key',
@@ -531,10 +724,10 @@ function observedActionTokenCost(row) {
     observedTokenCostStatus: cost.status,
     rawObservedTokenCost: clone(cost.rawValue),
     costSemantics: 'observed_skill_cost_field_not_proven_token_debit',
+    tokenDescriptorObservations: observeTokenDescriptorFields(skill, skillContainer.observation),
     provenance: clone(row.provenance || [])
   };
 }
-
 function resolveIntervalActionActorIdentity(row, beforeIndex, afterIndex, expectedActorSide) {
   if (row.actorKey == null) {
     return { status: 'actor_identity_key_missing', beforeSide: null, afterSide: null };
@@ -548,8 +741,8 @@ function resolveIntervalActionActorIdentity(row, beforeIndex, afterIndex, expect
   if (!beforeEntry || !afterEntry) {
     return { status: 'actor_identity_not_unique_in_snapshot_pair', beforeSide: null, afterSide: null };
   }
-  const beforeSide = beforeEntry.unit?.side == null ? null : String(beforeEntry.unit.side);
-  const afterSide = afterEntry.unit?.side == null ? null : String(afterEntry.unit.side);
+  const beforeSide = beforeEntry.unit?.side == null ? null : CAPTURE_STRING(beforeEntry.unit.side);
+  const afterSide = afterEntry.unit?.side == null ? null : CAPTURE_STRING(afterEntry.unit.side);
   const sideMismatch = (beforeSide != null && afterSide != null && beforeSide !== afterSide)
     || (row.actorSide != null
       && ((beforeSide != null && beforeSide !== row.actorSide)
@@ -567,26 +760,26 @@ function resolveIntervalActionActorIdentity(row, beforeIndex, afterIndex, expect
 }
 
 function actionIntervalForTokenTransition(bundle, before, after, actorKey, actorSide) {
-  const allRows = Array.isArray(bundle.logRows) ? bundle.logRows : [];
-  const conflicts = captureTickSetFromArray((bundle.conflicts || []).map(item => Number(item.logId))
-    .filter(Number.isSafeInteger));
+  const allRows = CAPTURE_ARRAY_IS_ARRAY(bundle.logRows) ? bundle.logRows : [];
+  const conflicts = captureTickSetFromArray((bundle.conflicts || []).map(item => CAPTURE_NUMBER_CONSTRUCTOR(item.logId))
+    .filter(CAPTURE_NUMBER_IS_SAFE_INTEGER));
   const beforeCursor = before.sourceFamily === 'raw' ? before.lastLogId : null;
   const afterCursor = after.sourceFamily === 'raw' ? after.lastLogId : null;
   let intervalRows = [];
   let intervalStatus = 'timestamp_window_only_not_complete';
   let intervalReason = 'raw_snapshot_cursor_pair_unavailable';
-  if (Number.isSafeInteger(beforeCursor) && beforeCursor >= 0
-      && Number.isSafeInteger(afterCursor) && afterCursor >= beforeCursor) {
+  if (CAPTURE_NUMBER_IS_SAFE_INTEGER(beforeCursor) && beforeCursor >= 0
+      && CAPTURE_NUMBER_IS_SAFE_INTEGER(afterCursor) && afterCursor >= beforeCursor) {
     const audit = bundle.cursorAudit || {};
     const rangeSize = afterCursor - beforeCursor;
     if (rangeSize > 250000) {
       intervalReason = 'cursor_interval_exceeds_reconciliation_limit';
     } else {
-      intervalRows = allRows.filter(row => Number.isSafeInteger(Number(row.logId))
-        && Number(row.logId) > beforeCursor && Number(row.logId) <= afterCursor)
-        .sort((left, right) => Number(left.logId) - Number(right.logId));
+      intervalRows = allRows.filter(row => CAPTURE_NUMBER_IS_SAFE_INTEGER(CAPTURE_NUMBER_CONSTRUCTOR(row.logId))
+        && CAPTURE_NUMBER_CONSTRUCTOR(row.logId) > beforeCursor && CAPTURE_NUMBER_CONSTRUCTOR(row.logId) <= afterCursor)
+        .sort((left, right) => CAPTURE_NUMBER_CONSTRUCTOR(left.logId) - CAPTURE_NUMBER_CONSTRUCTOR(right.logId));
       const expectedIds = Array.from({ length: rangeSize }, (_, index) => beforeCursor + index + 1);
-      const actualIds = intervalRows.map(row => Number(row.logId));
+      const actualIds = intervalRows.map(row => CAPTURE_NUMBER_CONSTRUCTOR(row.logId));
       const exactIds = actualIds.length === expectedIds.length
         && actualIds.every((id, index) => id === expectedIds[index]);
       const intervalHasConflict = [...conflicts].some(id => id > beforeCursor && id <= afterCursor);
@@ -608,10 +801,10 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
   } else {
     const beforeTime = before.capturedAtMs;
     const afterTime = after.capturedAtMs;
-    if (Number.isFinite(beforeTime) && Number.isFinite(afterTime) && afterTime > beforeTime) {
-      intervalRows = allRows.filter(row => Number.isFinite(row.capturedAtMs)
+    if (CAPTURE_NUMBER_IS_FINITE(beforeTime) && CAPTURE_NUMBER_IS_FINITE(afterTime) && afterTime > beforeTime) {
+      intervalRows = allRows.filter(row => CAPTURE_NUMBER_IS_FINITE(row.capturedAtMs)
         && row.capturedAtMs > beforeTime && row.capturedAtMs <= afterTime)
-        .sort((left, right) => Number(left.logId) - Number(right.logId));
+        .sort((left, right) => CAPTURE_NUMBER_CONSTRUCTOR(left.logId) - CAPTURE_NUMBER_CONSTRUCTOR(right.logId));
     } else {
       intervalReason = 'strict_capture_timestamp_window_unavailable';
     }
@@ -645,7 +838,7 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
     : null;
   return {
     status: intervalComplete ? 'cursor_interval_observed'
-      : Number.isSafeInteger(beforeCursor) && Number.isSafeInteger(afterCursor)
+      : CAPTURE_NUMBER_IS_SAFE_INTEGER(beforeCursor) && CAPTURE_NUMBER_IS_SAFE_INTEGER(afterCursor)
         && afterCursor >= beforeCursor && intervalRows.length
         ? 'cursor_interval_rows_observed_not_complete'
         : intervalRows.length ? 'timestamp_window_actions_observed_not_complete' : intervalStatus,
@@ -681,7 +874,7 @@ function indexSnapshotUnitsByKey(units) {
     const key = typeof unit?.unitKey === 'string' && unit.unitKey.trim() ? unit.unitKey : null;
     if (!key) continue;
     const rows = occurrences.get(key) || [];
-    rows.push({ unit, unitIndex });
+    appendCaptureArrayValue(rows, { unit, unitIndex });
     occurrences.set(key, rows);
   }
   const unique = new Map();
@@ -698,7 +891,7 @@ function indexSnapshotUnitsByKey(units) {
 function snapshotIdentityRows(rows) {
   return rows.map(({ unit, unitIndex }) => ({
     unitIndex,
-    side: unit?.side == null ? null : String(unit.side),
+    side: unit?.side == null ? null : CAPTURE_STRING(unit.side),
     sourcePlayerMapKey: typeof unit?.sourcePlayerMapKey === 'string'
       ? unit.sourcePlayerMapKey : null
   }));
@@ -710,7 +903,7 @@ function buildTokenBalanceReconciliation(bundle) {
   for (let snapshotIndex = 0; snapshotIndex < snapshots.length; snapshotIndex += 1) {
     const snapshot = snapshots[snapshotIndex];
     const list = byFamily.get(snapshot.sourceFamily) || [];
-    list.push(snapshot);
+    appendCaptureArrayValue(list, snapshot);
     byFamily.set(snapshot.sourceFamily, list);
   }
   const transitions = [];
@@ -722,19 +915,19 @@ function buildTokenBalanceReconciliation(bundle) {
     const sourceFamily = familyEntry[0];
     const rows = familyEntry[1];
     rows.sort((left, right) => {
-      const leftTime = Number.isFinite(left.capturedAtMs) ? left.capturedAtMs : Infinity;
-      const rightTime = Number.isFinite(right.capturedAtMs) ? right.capturedAtMs : Infinity;
+      const leftTime = CAPTURE_NUMBER_IS_FINITE(left.capturedAtMs) ? left.capturedAtMs : Infinity;
+      const rightTime = CAPTURE_NUMBER_IS_FINITE(right.capturedAtMs) ? right.capturedAtMs : Infinity;
       return leftTime - rightTime || left.snapshotIndex - right.snapshotIndex;
     });
     for (let index = 1; index < rows.length; index += 1) {
       const before = rows[index - 1];
       const after = rows[index];
       sourceSnapshotPairCount += 1;
-      const pairId = String(bundle.matchId) + ':' + sourceFamily + ':'
-        + String(before.snapshotIndex) + '->' + String(after.snapshotIndex);
-      if (!Number.isFinite(before.capturedAtMs) || !Number.isFinite(after.capturedAtMs)
+      const pairId = CAPTURE_STRING(bundle.matchId) + ':' + sourceFamily + ':'
+        + CAPTURE_STRING(before.snapshotIndex) + '->' + CAPTURE_STRING(after.snapshotIndex);
+      if (!CAPTURE_NUMBER_IS_FINITE(before.capturedAtMs) || !CAPTURE_NUMBER_IS_FINITE(after.capturedAtMs)
           || after.capturedAtMs <= before.capturedAtMs) {
-        pairGaps.push({
+        appendCaptureArrayValue(pairGaps, {
           pairId, sourceFamily,
           status: 'snapshot_chronology_not_established',
           beforeCapturedAtMs: before.capturedAtMs,
@@ -753,7 +946,7 @@ function buildTokenBalanceReconciliation(bundle) {
         const unitKey = sortedAmbiguousKeys[ambiguousIndex];
         const beforeRows = beforeIndex.ambiguous.get(unitKey) || [];
         const afterRows = afterIndex.ambiguous.get(unitKey) || [];
-        actorIdentityAmbiguities.push({
+        appendCaptureArrayValue(actorIdentityAmbiguities, {
           pairId,
           sourceFamily,
           unitKey,
@@ -786,20 +979,20 @@ function buildTokenBalanceReconciliation(bundle) {
         const afterBalance = tokenObservationForUnit(
           afterUnit, sourceFamily, after.snapshotIndex, afterEntry.unitIndex);
         const beforeValid = captureTickSetHas(TOKEN_VALID_OBSERVATION_STATUSES, beforeBalance.status)
-          && Number.isSafeInteger(beforeBalance.normalizedValue) && beforeBalance.normalizedValue >= 0;
+          && CAPTURE_NUMBER_IS_SAFE_INTEGER(beforeBalance.normalizedValue) && beforeBalance.normalizedValue >= 0;
         const afterValid = captureTickSetHas(TOKEN_VALID_OBSERVATION_STATUSES, afterBalance.status)
-          && Number.isSafeInteger(afterBalance.normalizedValue) && afterBalance.normalizedValue >= 0;
+          && CAPTURE_NUMBER_IS_SAFE_INTEGER(afterBalance.normalizedValue) && afterBalance.normalizedValue >= 0;
         const sideMatches = beforeUnit.side == null || afterUnit.side == null
-          || String(beforeUnit.side) === String(afterUnit.side);
+          || CAPTURE_STRING(beforeUnit.side) === CAPTURE_STRING(afterUnit.side);
         const observedBalanceDelta = beforeValid && afterValid && sideMatches
           ? afterBalance.normalizedValue - beforeBalance.normalizedValue : null;
         const costEvidence = actionIntervalForTokenTransition(bundle, before, after, unitKey,
           afterUnit.side ?? beforeUnit.side ?? null);
         const netResidual = observedBalanceDelta != null && costEvidence.reportedSkillCostTotal != null
           ? observedBalanceDelta + costEvidence.reportedSkillCostTotal : null;
-        transitions.push({
+        appendCaptureArrayValue(transitions, {
           transitionId: pairId + ':' + unitKey,
-          matchId: String(bundle.matchId),
+          matchId: CAPTURE_STRING(bundle.matchId),
           unitKey,
           side: afterUnit.side ?? beforeUnit.side ?? null,
           sourceFamily,
@@ -902,29 +1095,29 @@ function projectSnapshotTicks(bundle) {
 }
 
 function buildCaptureTickLedgerResearch430(bundle) {
-  if (!isRecord(bundle) || bundle.matchId == null || !Array.isArray(bundle.logRows)) {
+  if (!isRecord(bundle) || bundle.matchId == null || !CAPTURE_ARRAY_IS_ARRAY(bundle.logRows)) {
     const error = new TypeError('R430 requires one normalized R247 capture observation bundle');
     error.code = 'R430_CAPTURE_BUNDLE_INVALID';
     throw error;
   }
 
-  const matchId = String(bundle.matchId);
+  const matchId = CAPTURE_STRING(bundle.matchId);
   const manifestMembers = captureTickMapFromEntries((bundle.manifest?.roster || [])
-    .map(member => [String(member.unitKey), member]));
+    .map(member => [CAPTURE_STRING(member.unitKey), member]));
   const profiles = new Map();
   for (const member of manifestMembers.values()) {
-    getOrCreateProfile(profiles, manifestMembers, String(member.unitKey), member.side ?? null);
+    getOrCreateProfile(profiles, manifestMembers, CAPTURE_STRING(member.unitKey), member.side ?? null);
   }
-  const conflictedLogIds = captureTickSetFromArray((bundle.conflicts || []).map(item => Number(item.logId))
-    .filter(Number.isSafeInteger));
+  const conflictedLogIds = captureTickSetFromArray((bundle.conflicts || []).map(item => CAPTURE_NUMBER_CONSTRUCTOR(item.logId))
+    .filter(CAPTURE_NUMBER_IS_SAFE_INTEGER));
   const eventTicks = [];
-  const sortedRows = bundle.logRows.slice().sort((a, b) => Number(a.logId) - Number(b.logId));
+  const sortedRows = bundle.logRows.slice().sort((a, b) => CAPTURE_NUMBER_CONSTRUCTOR(a.logId) - CAPTURE_NUMBER_CONSTRUCTOR(b.logId));
   let previousLogId = null;
 
   for (let rowIndex = 0; rowIndex < sortedRows.length; rowIndex += 1) {
     const row = sortedRows[rowIndex];
-    const logId = Number(row.logId);
-    if (!Number.isSafeInteger(logId) || logId <= 0 || captureTickSetHas(conflictedLogIds, logId)) continue;
+    const logId = CAPTURE_NUMBER_CONSTRUCTOR(row.logId);
+    if (!CAPTURE_NUMBER_IS_SAFE_INTEGER(logId) || logId <= 0 || captureTickSetHas(conflictedLogIds, logId)) continue;
     if (previousLogId !== null && logId <= previousLogId) {
       const error = new Error('R430 log rows must have unique, strictly increasing log IDs after R247 conflict resolution');
       error.code = 'R430_LOG_ORDER_INVALID';
@@ -933,8 +1126,12 @@ function buildCaptureTickLedgerResearch430(bundle) {
     }
     previousLogId = logId;
 
-    const details = isRecord(row.details) ? row.details : null;
-    const formula = isRecord(details?.formula) ? details.formula : {};
+    const detailsRead = ownDataValue(row, 'details');
+    const details = detailsRead.status === 'present' && isRecord(detailsRead.value)
+      ? detailsRead.value : null;
+    const formulaRead = ownDataValue(details, 'formula');
+    const formula = formulaRead.status === 'present' && isRecord(formulaRead.value)
+      ? formulaRead.value : {};
     const actor = getParticipant(details, 'actor');
     const target = getParticipant(details, 'target');
     const roleParticipants = { actor, target };
@@ -966,8 +1163,13 @@ function buildCaptureTickLedgerResearch430(bundle) {
     }
 
     const unitProfileAfter = {};
-    const touchedUnitKeys = captureTickSetFromArray([actor?.unitKey, target?.unitKey].filter(Boolean));
-    for (const unitKey of touchedUnitKeys) {
+    const touchedUnitKeys = [];
+    if (actor?.unitKey) appendCaptureArrayValue(touchedUnitKeys, actor.unitKey);
+    if (target?.unitKey && target.unitKey !== actor?.unitKey) {
+      appendCaptureArrayValue(touchedUnitKeys, target.unitKey);
+    }
+    for (let touchedIndex = 0; touchedIndex < touchedUnitKeys.length; touchedIndex += 1) {
+      const unitKey = touchedUnitKeys[touchedIndex];
       const profile = getOrCreateProfile(profiles, manifestMembers, unitKey,
         roleParticipants.actor?.unitKey === unitKey ? roleParticipants.actor.side : roleParticipants.target?.side);
       const fieldAfter = {};
@@ -982,7 +1184,7 @@ function buildCaptureTickLedgerResearch430(bundle) {
       unitProfileAfter[unitKey] = fieldAfter;
     }
 
-    eventTicks.push({
+    appendCaptureArrayValue(eventTicks, {
       tickId: `${matchId}:${logId}`,
       matchId,
       logId,
@@ -992,7 +1194,9 @@ function buildCaptureTickLedgerResearch430(bundle) {
       kind: row.kind ?? details?.kind ?? null,
       actor,
       target,
-      skill: isRecord(details?.skill) ? clone(details.skill) : null,
+      skill: snapshotTokenEventSkill(inspectTokenDescriptorSkillContainer(
+        ownDataValue(details, 'skill')
+      ).skill),
       formulaPresent: Object.keys(formula).length > 0,
       rawFormula: clone(formula),
       profileUpdates: touched,
@@ -1097,7 +1301,7 @@ function buildCaptureObservationTickBundleResearch430(records, options = {}) {
  * locally so it cannot discard valid sibling match ledgers.
  */
 function buildCaptureObservationTickLedgerSetResearch430(matchGroups, { archiveSha256 = null } = {}) {
-  if (!Array.isArray(matchGroups)) {
+  if (!CAPTURE_ARRAY_IS_ARRAY(matchGroups)) {
     const error = new TypeError('matchGroups must be an array of { matchId, records } groups');
     error.code = 'R430_MATCH_GROUPS_INVALID';
     throw error;
@@ -1107,24 +1311,24 @@ function buildCaptureObservationTickLedgerSetResearch430(matchGroups, { archiveS
   let inputRecordCount = 0;
   for (let groupIndex = 0; groupIndex < matchGroups.length; groupIndex += 1) {
     const group = matchGroups[groupIndex];
-    const matchId = group?.matchId == null ? null : String(group.matchId);
-    if (!matchId || !Array.isArray(group.records)) {
-      rejectedMatches.push({ matchId, code: 'R430_MATCH_GROUP_INVALID', message: 'group requires a matchId and records array' });
+    const matchId = group?.matchId == null ? null : CAPTURE_STRING(group.matchId);
+    if (!matchId || !CAPTURE_ARRAY_IS_ARRAY(group.records)) {
+      appendCaptureArrayValue(rejectedMatches, { matchId, code: 'R430_MATCH_GROUP_INVALID', message: 'group requires a matchId and records array' });
       continue;
     }
     inputRecordCount += group.records.length;
-    if (Object.prototype.hasOwnProperty.call(matches, matchId)) {
-      rejectedMatches.push({ matchId, code: 'R430_DUPLICATE_MATCH_GROUP', message: 'duplicate match group was not merged implicitly' });
+    if (own(matches, matchId)) {
+      appendCaptureArrayValue(rejectedMatches, { matchId, code: 'R430_DUPLICATE_MATCH_GROUP', message: 'duplicate match group was not merged implicitly' });
       continue;
     }
     try {
       const built = buildCaptureObservationTickBundleResearch430(group.records, { matchId, archiveSha256 });
       matches[matchId] = built.tickLedger;
     } catch (error) {
-      rejectedMatches.push({
+      appendCaptureArrayValue(rejectedMatches, {
         matchId,
         code: error?.code || 'R430_MATCH_GROUP_REJECTED',
-        message: String(error?.message || error)
+        message: CAPTURE_STRING(error?.message || error)
       });
     }
   }
@@ -1142,12 +1346,12 @@ function buildCaptureObservationTickLedgerSetResearch430(matchGroups, { archiveS
       eventTicks: ledgers.reduce((sum, ledger) => sum + ledger.counts.resolvedEventTicks, 0),
       unitProfiles: ledgers.reduce((sum, ledger) => sum + ledger.counts.unitProfiles, 0),
       matchesWithFormulaTicks: ledgers.filter(ledger => ledger.counts.unitsWithFormulaObservedFields > 0).length,
-      tokenSnapshotPairs: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.tokenSnapshotPairs || 0), 0),
+      tokenSnapshotPairs: ledgers.reduce((sum, ledger) => sum + CAPTURE_NUMBER_CONSTRUCTOR(ledger.counts.tokenSnapshotPairs || 0), 0),
       ambiguousTokenActorIdentities: ledgers.reduce((sum, ledger) =>
-        sum + Number(ledger.counts.ambiguousTokenActorIdentities || 0), 0),
-      observedTokenBalanceDeltas: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.observedTokenBalanceDeltas || 0), 0),
-      tokenCostTotalsEstablished: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.tokenCostTotalsEstablished || 0), 0),
-      unattributedTokenResiduals: ledgers.reduce((sum, ledger) => sum + Number(ledger.counts.unattributedTokenResiduals || 0), 0)
+        sum + CAPTURE_NUMBER_CONSTRUCTOR(ledger.counts.ambiguousTokenActorIdentities || 0), 0),
+      observedTokenBalanceDeltas: ledgers.reduce((sum, ledger) => sum + CAPTURE_NUMBER_CONSTRUCTOR(ledger.counts.observedTokenBalanceDeltas || 0), 0),
+      tokenCostTotalsEstablished: ledgers.reduce((sum, ledger) => sum + CAPTURE_NUMBER_CONSTRUCTOR(ledger.counts.tokenCostTotalsEstablished || 0), 0),
+      unattributedTokenResiduals: ledgers.reduce((sum, ledger) => sum + CAPTURE_NUMBER_CONSTRUCTOR(ledger.counts.unattributedTokenResiduals || 0), 0)
     },
     qualification: {
       observationReconciliationOnly: true,

@@ -1,14 +1,6 @@
 
 'use strict';
 
-// Detail projections run on page-sourced objects. Capture descriptor
-// primitives before any caller Proxy trap can mutate the same realm.
-const LOG_ARRAY_IS_ARRAY = Array.isArray;
-const LOG_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
-const LOG_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
-const LOG_REFLECT_APPLY = Reflect.apply;
-const LOG_STRING = String;
-
 /**
  * Read-only adapter for the current Solo PvP state's new_logs[].details payloads.
  *
@@ -27,8 +19,44 @@ function fail(code, message, details = {}) {
   throw error;
 }
 
+const GAME_CLIENT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const GAME_CLIENT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const GAME_CLIENT_REFLECT_APPLY = Reflect.apply;
+const GAME_CLIENT_NUMBER = Number;
+const GAME_CLIENT_NUMBER_IS_SAFE_INTEGER = GAME_CLIENT_NUMBER.isSafeInteger;
+const GAME_CLIENT_NUMBER_MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
+const GAME_CLIENT_ARRAY_PUSH = Array.prototype.push;
+const GAME_CLIENT_ARRAY_FILTER = Array.prototype.filter;
+const GAME_CLIENT_ARRAY_MAP = Array.prototype.map;
+const GAME_CLIENT_ARRAY_IS_ARRAY = Array.isArray;
+const GAME_CLIENT_STRING = String;
+
+function gameClientArrayPush(array, value) {
+  return GAME_CLIENT_REFLECT_APPLY(GAME_CLIENT_ARRAY_PUSH, array, [value]);
+}
+function gameClientArrayFilter(array, callback) {
+  return GAME_CLIENT_REFLECT_APPLY(GAME_CLIENT_ARRAY_FILTER, array, [callback]);
+}
+function gameClientArrayMap(array, callback) {
+  return GAME_CLIENT_REFLECT_APPLY(GAME_CLIENT_ARRAY_MAP, array, [callback]);
+}
+function ownDataValueOrFallback(source, key, fallback = null) {
+  if (source === null || (typeof source !== 'object' && typeof source !== 'function')) return fallback;
+  try {
+    const descriptor = GAME_CLIENT_GET_OWN_PROPERTY_DESCRIPTOR(source, key);
+    if (!descriptor || !GAME_CLIENT_REFLECT_APPLY(GAME_CLIENT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      return fallback;
+    }
+    return descriptor.value;
+  } catch (_reflectionError) {
+    // A hostile Proxy descriptor trap is unavailable evidence, never a reason
+    // to abort the shared read-only projection before rawDetails is retained.
+    return fallback;
+  }
+}
+
 function isRecord(value) {
-  return value !== null && typeof value === 'object' && !LOG_ARRAY_IS_ARRAY(value);
+  return value !== null && typeof value === 'object' && !GAME_CLIENT_ARRAY_IS_ARRAY(value);
 }
 
 function requireRecord(value, path) {
@@ -41,21 +69,21 @@ function safeNonNegativeInteger(value, path) {
   // booleans, null, empty strings or arbitrary objects into cursor/log IDs.
   const isDecimalString = typeof value === 'string' && /^[0-9]+$/.test(value);
   const isNumber = typeof value === 'number';
-  const number = isNumber || isDecimalString ? Number(value) : NaN;
-  if (!Number.isSafeInteger(number) || number < 0) {
+  const number = isNumber || isDecimalString ? GAME_CLIENT_NUMBER(value) : NaN;
+  if (!GAME_CLIENT_NUMBER_IS_SAFE_INTEGER(number) || number < 0) {
     fail('GAME_CLIENT_LOG_INTEGER_INVALID', `${path} must be a nonnegative safe integer or decimal digit string`, { path, value });
   }
   return number;
 }
 
 function optionalString(value) {
-  return value == null ? null : String(value);
+  return value == null ? null : GAME_CLIENT_STRING(value);
 }
 
 function pickPresent(source, keys) {
   const result = {};
   for (const key of keys) {
-    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== null && source[key] !== undefined) {
+    if (GAME_CLIENT_REFLECT_APPLY(GAME_CLIENT_HAS_OWN_PROPERTY, source, [key]) && source[key] !== null && source[key] !== undefined) {
       result[key] = source[key];
     }
   }
@@ -112,52 +140,13 @@ const TARGET_ATTACK_FIELDS = Object.freeze([
   'defender_pet_attack_raw_total'
 ]);
 
-function readOwnDataField(record, field) {
-  if (record === null || typeof record !== 'object') return { present: false, value: undefined };
-  try {
-    const descriptor = LOG_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
-    if (!descriptor || !LOG_REFLECT_APPLY(LOG_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-      return { present: false, value: undefined };
-    }
-    return { present: true, value: descriptor.value };
-  } catch (_reflectionError) {
-    return { present: false, value: undefined };
-  }
-}
-
-function optionalScalarString(value) {
-  if (value == null) return null;
-  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return null;
-  return LOG_STRING(value);
-}
-
-function projectSkill(details) {
-  const container = readOwnDataField(details, 'skill');
-  if (!container.present || !isRecord(container.value)) return null;
-  const skill = container.value;
-  const scalar = field => {
-    const result = readOwnDataField(skill, field);
-    if (!result.present) return null;
-    const value = result.value;
-    return value === null || typeof value === 'string'
-      || typeof value === 'number' || typeof value === 'boolean' ? value : null;
-  };
-  return {
-    id: scalar('id'),
-    name: optionalScalarString(scalar('name')),
-    sourceName: optionalScalarString(scalar('source_name')),
-    cost: scalar('cost'),
-    isSupportFollowup: scalar('is_support_followup')
-  };
-}
-
 function participantRef(participant, path) {
   if (participant == null) return null;
   requireRecord(participant, path);
   return {
-    key: optionalString(participant.key),
-    name: optionalString(participant.name),
-    side: optionalString(participant.side)
+    key: optionalGAME_CLIENT_STRING(participant.key),
+    name: optionalGAME_CLIENT_STRING(participant.name),
+    side: optionalGAME_CLIENT_STRING(participant.side)
   };
 }
 
@@ -189,18 +178,31 @@ function projectDetailedLog(log, matchId) {
   requireRecord(log, 'new_logs[]');
   const logId = safeNonNegativeInteger(log.id, 'new_logs[].id');
   if (logId <= 0) fail('GAME_CLIENT_LOG_ID_INVALID', 'new_logs[].id must be > 0', { logId });
-  const details = isRecord(log.details) ? log.details : null;
+  // Project only own data properties from the untrusted response payload.
+  // In particular, a details.skill accessor must remain an accessor in rawDetails
+  // for downstream evidence classification; never execute it while projecting.
+  const detailsValue = ownDataValueOrFallback(log, 'details');
+  const details = isRecord(detailsValue) ? detailsValue : null;
+  const skillValue = details ? ownDataValueOrFallback(details, 'skill') : null;
+  const skill = isRecord(skillValue) ? {
+    id: ownDataValueOrFallback(skillValue, 'id') ?? null,
+    name: optionalGAME_CLIENT_STRING(ownDataValueOrFallback(skillValue, 'name')),
+    sourceName: optionalGAME_CLIENT_STRING(ownDataValueOrFallback(skillValue, 'source_name')),
+    cost: ownDataValueOrFallback(skillValue, 'cost') ?? null,
+    isSupportFollowup: ownDataValueOrFallback(skillValue, 'is_support_followup') ?? null
+  } : null;
   const base = {
     matchId,
     logId,
-    datetime: optionalString(log.datetime),
-    content: optionalString(log.content) || '',
-    kind: details ? optionalString(details.kind) : null,
+    datetime: optionalGAME_CLIENT_STRING(log.datetime),
+    content: optionalGAME_CLIENT_STRING(log.content) || '',
+    kind: details ? optionalGAME_CLIENT_STRING(ownDataValueOrFallback(details, 'kind')) : null,
     detailsPresent: Boolean(details),
-    actor: details ? participantRef(details.actor, `new_logs[${logId}].details.actor`) : null,
-    target: details ? participantRef(details.target, `new_logs[${logId}].details.target`) : null,
-    skill: details ? projectSkill(details) : null,
-    formula: details && isRecord(details.formula) ? details.formula : {},
+    actor: details ? participantRef(ownDataValueOrFallback(details, 'actor'), `new_logs[${logId}].details.actor`) : null,
+    target: details ? participantRef(ownDataValueOrFallback(details, 'target'), `new_logs[${logId}].details.target`) : null,
+    skill,
+    formula: details && isRecord(ownDataValueOrFallback(details, 'formula'))
+      ? ownDataValueOrFallback(details, 'formula') : {},
     rawDetails: details
   };
 
@@ -224,8 +226,8 @@ function projectDetailedLog(log, matchId) {
         defenseBuild: pickPresent(formula, TARGET_DEFENSE_FIELDS)
       } : null,
       sourceNotes: {
-        attack: Array.isArray(formula.attack_notes) ? formula.attack_notes.slice() : [],
-        defense: Array.isArray(formula.defense_notes) ? formula.defense_notes.slice() : []
+        attack: GAME_CLIENT_ARRAY_IS_ARRAY(formula.attack_notes) ? formula.attack_notes.slice() : [],
+        defense: GAME_CLIENT_ARRAY_IS_ARRAY(formula.defense_notes) ? formula.defense_notes.slice() : []
       },
       exchangeOutcome: exchangeOutcome(details, formula)
     };
@@ -282,10 +284,10 @@ function computeGapRanges(afterLogId, reportedLastLogId, observedIds) {
   let expected = afterLogId + 1;
   for (const id of observedIds) {
     if (id < expected) continue;
-    if (id > expected) gaps.push({ from: expected, to: id - 1 });
+    if (id > expected) gameClientArrayPush(gaps, { from: expected, to: id - 1 });
     expected = id + 1;
   }
-  if (expected <= reportedLastLogId) gaps.push({ from: expected, to: reportedLastLogId });
+  if (expected <= reportedLastLogId) gameClientArrayPush(gaps, { from: expected, to: reportedLastLogId });
   return gaps;
 }
 
@@ -305,14 +307,14 @@ function extractGameClientLogObservationsResearch246(payload, {
   const seasonMatch = requireRecord(payload.season_match, 'season_match');
   const matchId = safeNonNegativeInteger(seasonMatch.id, 'season_match.id');
   if (matchId <= 0) fail('GAME_CLIENT_LOG_MATCH_ID_INVALID', 'season_match.id must be > 0');
-  if (expectedMatchId != null && String(matchId) !== String(expectedMatchId)) {
+  if (expectedMatchId != null && GAME_CLIENT_STRING(matchId) !== GAME_CLIENT_STRING(expectedMatchId)) {
     fail('GAME_CLIENT_LOG_MATCH_ID_MISMATCH', 'state response belongs to a different match', {
-      expectedMatchId: String(expectedMatchId), actualMatchId: String(matchId)
+      expectedMatchId: GAME_CLIENT_STRING(expectedMatchId), actualMatchId: GAME_CLIENT_STRING(matchId)
     });
   }
   const reportedLastLogId = safeNonNegativeInteger(payload.last_log_id, 'last_log_id');
   const cursor = afterLogId == null ? null : safeNonNegativeInteger(afterLogId, 'afterLogId');
-  const logs = Array.isArray(payload.new_logs) ? payload.new_logs : null;
+  const logs = GAME_CLIENT_ARRAY_IS_ARRAY(payload.new_logs) ? payload.new_logs : null;
   if (!logs) fail('GAME_CLIENT_LOG_ARRAY_MISSING', 'pvp_battle_state response must include new_logs[]');
 
   const records = [];
@@ -328,8 +330,8 @@ function extractGameClientLogObservationsResearch246(payload, {
       });
     }
     previousId = logId;
-    observedIds.push(logId);
-    records.push(projectDetailedLog(log, matchId));
+    gameClientArrayPush(observedIds, logId);
+    gameClientArrayPush(records, projectDetailedLog(log, matchId));
   }
   if (observedIds.length && observedIds[observedIds.length - 1] > reportedLastLogId) {
     fail('GAME_CLIENT_LOG_CURSOR_BEHIND_ROWS', 'last_log_id is earlier than a row returned in new_logs[]', {
@@ -351,10 +353,10 @@ function extractGameClientLogObservationsResearch246(payload, {
     contiguousFromCursor,
     gapRanges,
     records,
-    statObservations: records.filter(record => record.statObservation).map(record => record.statObservation),
-    effectObservations: records.filter(record => record.effectObservation).map(record => record.effectObservation),
-    resourceObservations: records.filter(record => record.resourceObservation).map(record => record.resourceObservation),
-    supportObservations: records.filter(record => record.supportObservation).map(record => record.supportObservation),
+    statObservations: gameClientArrayMap(gameClientArrayFilter(records, record => record.statObservation), record => record.statObservation),
+    effectObservations: gameClientArrayMap(gameClientArrayFilter(records, record => record.effectObservation), record => record.effectObservation),
+    resourceObservations: gameClientArrayMap(gameClientArrayFilter(records, record => record.resourceObservation), record => record.resourceObservation),
+    supportObservations: gameClientArrayMap(gameClientArrayFilter(records, record => record.supportObservation), record => record.supportObservation),
     qualification: 'observed_event_evidence_only_not_full_current_state_reconstruction'
   };
 }

@@ -36,6 +36,215 @@ function assertCode(fn, code, label) {
   assert.throws(fn, error => error && error.code === code, label);
 }
 
+// Detailed-skill projection is a convenience view only. An accessor or a
+// Proxy descriptor failure remains raw evidence for downstream R430 capture;
+// the shared R246 projector must never execute or erase it.
+{
+  const details = new Proxy({
+    kind: 'attack',
+    actor: { key: 'synthetic-actor', name: 'actor', side: 'ally' },
+    target: { key: 'synthetic-target', name: 'target', side: 'enemy' },
+    formula: { effect: 'synthetic-only' }
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'skill') throw new Error('synthetic skill descriptor reflection failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const result = extractGameClientLogObservationsResearch246(makePayload({
+    last_log_id: 1,
+    new_logs: [{ id: 1, datetime: null, content: 'synthetic', details }]
+  }), { afterLogId: 0 });
+  assert.equal(result.observedLogCount, 1);
+  assert.equal(result.records[0].skill, null,
+    'an uninspectable skill descriptor is unavailable in the convenience projection');
+  assert.strictEqual(result.records[0].rawDetails, details,
+    'the original descriptor-bearing details object is retained for R430 reflection classification');
+}
+
+// Nested skill accessors are retained for downstream reflection analysis
+// but must never execute while the convenience summary is projected.
+{
+  let nameGetterCalls = 0;
+  const skill = { id: 17, cost: 3, is_support_followup: false };
+  Object.defineProperty(skill, 'name', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nameGetterCalls += 1;
+      throw new Error('synthetic nested skill name getter must not execute');
+    }
+  });
+  const details = { ...makeLog(1).details, skill };
+  const result = extractGameClientLogObservationsResearch246(makePayload({
+    last_log_id: 1,
+    new_logs: [{ id: 1, datetime: null, content: 'synthetic', details }]
+  }), { afterLogId: 0 });
+  assert.equal(nameGetterCalls, 0);
+  assert.equal(result.records[0].skill.name, null);
+  assert.strictEqual(result.records[0].rawDetails.skill, skill);
+  const nameDescriptor = Object.getOwnPropertyDescriptor(result.records[0].rawDetails.skill, 'name');
+  assert.equal(typeof nameDescriptor.get, 'function',
+    'the original accessor descriptor remains available for R430 source classification');
+}
+
+// Own data values explicitly set to undefined retain the established null
+// shape in the convenience projection; rawDetails remains untouched.
+{
+  const skill = {
+    id: undefined,
+    name: 'synthetic undefined fields',
+    cost: undefined,
+    is_support_followup: undefined
+  };
+  const details = { ...makeLog(1).details, skill };
+  const result = extractGameClientLogObservationsResearch246(makePayload({
+    last_log_id: 1,
+    new_logs: [{ id: 1, datetime: null, content: 'synthetic', details }]
+  }), { afterLogId: 0 });
+  assert.deepEqual(result.records[0].skill, {
+    id: null,
+    name: 'synthetic undefined fields',
+    sourceName: null,
+    cost: null,
+    isSupportFollowup: null
+  });
+  assert.strictEqual(result.records[0].rawDetails.skill, skill);
+  assert.equal(Object.getOwnPropertyDescriptor(skill, 'id').value, undefined);
+}
+
+// A hostile own-descriptor callback may poison page-realm globals after the
+// R246 skill container is read. The convenience projection uses captured
+// Array/String bindings and preserves the original raw descriptor-bearing row.
+{
+  const skill = {
+    id: 17,
+    name: 'safe projected skill',
+    source_name: 'synthetic source',
+    cost: 3,
+    is_support_followup: false
+  };
+  const detailsTarget = { ...makeLog(1).details, skill };
+  let descriptorTrapCalls = 0;
+  let poisonedArrayIsArrayCalls = 0;
+  let poisonedStringCalls = 0;
+  let poisonedNumberCalls = 0;
+  let poisonedSafeIntegerCalls = 0;
+  let poisonedPushCalls = 0;
+  let poisonedFilterCalls = 0;
+  let poisonedMapCalls = 0;
+  const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const originalString = Object.getOwnPropertyDescriptor(globalThis, 'String');
+  const originalNumber = Object.getOwnPropertyDescriptor(globalThis, 'Number');
+  const numberConstructor = Number;
+  const originalSafeInteger = Object.getOwnPropertyDescriptor(numberConstructor, 'isSafeInteger');
+  const originalPush = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+  const originalFilter = Object.getOwnPropertyDescriptor(Array.prototype, 'filter');
+  const originalMap = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
+  const details = new Proxy(detailsTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'skill') {
+        descriptorTrapCalls += 1;
+        Object.defineProperty(Array, 'isArray', {
+          ...originalArrayIsArray,
+          value() {
+            poisonedArrayIsArrayCalls += 1;
+            throw new Error('mutable Array.isArray must not run after the skill descriptor trap');
+          }
+        });
+        Object.defineProperty(globalThis, 'String', {
+          ...originalString,
+          value() {
+            poisonedStringCalls += 1;
+            throw new Error('mutable global String must not run after the skill descriptor trap');
+          }
+        });
+        Object.defineProperty(globalThis, 'Number', {
+          ...originalNumber,
+          value() {
+            poisonedNumberCalls += 1;
+            throw new Error('mutable global Number must not run after the skill descriptor trap');
+          }
+        });
+        Object.defineProperty(numberConstructor, 'isSafeInteger', {
+          ...originalSafeInteger,
+          value() {
+            poisonedSafeIntegerCalls += 1;
+            throw new Error('mutable Number.isSafeInteger must not run after the skill descriptor trap');
+          }
+        });
+        Object.defineProperty(Array.prototype, 'push', {
+          ...originalPush,
+          value() {
+            poisonedPushCalls += 1;
+            throw new Error('mutable Array.prototype.push must not run after the skill descriptor trap');
+          }
+        });
+        Object.defineProperty(Array.prototype, 'filter', {
+          ...originalFilter,
+          value() {
+            poisonedFilterCalls += 1;
+            throw new Error('mutable Array.prototype.filter must not run after the skill descriptor trap');
+          }
+        });
+        Object.defineProperty(Array.prototype, 'map', {
+          ...originalMap,
+          value() {
+            poisonedMapCalls += 1;
+            throw new Error('mutable Array.prototype.map must not run after the skill descriptor trap');
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result;
+  try {
+    result = extractGameClientLogObservationsResearch246(makePayload({
+      last_log_id: 4,
+      new_logs: [
+        { id: 1, datetime: null, content: 'synthetic', details },
+        makeLog(2, { details: { kind: 'advanced_resource', actor: { key: 'actor-2', name: 'actor', side: 'ally' }, target: { key: 'target-2', name: 'target', side: 'enemy' }, formula: { resource: 2 } } }),
+        makeLog(3, { details: { kind: 'status', actor: { key: 'actor-3', name: 'actor', side: 'ally' }, target: { key: 'target-3', name: 'target', side: 'enemy' }, formula: { effect: 'synthetic-status' } } }),
+        makeLog(4, { details: { kind: 'support', actor: { key: 'actor-4', name: 'actor', side: 'ally' }, target: { key: 'target-4', name: 'target', side: 'enemy' }, formula: { support: true } } })
+      ]
+    }), { afterLogId: 0 });
+  } finally {
+    Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+    Object.defineProperty(globalThis, 'String', originalString);
+    Object.defineProperty(globalThis, 'Number', originalNumber);
+    Object.defineProperty(numberConstructor, 'isSafeInteger', originalSafeInteger);
+    Object.defineProperty(Array.prototype, 'push', originalPush);
+    Object.defineProperty(Array.prototype, 'filter', originalFilter);
+    Object.defineProperty(Array.prototype, 'map', originalMap);
+  }
+  assert.ok(descriptorTrapCalls > 0, 'the caller-owned skill descriptor trap was exercised');
+  assert.equal(poisonedArrayIsArrayCalls, 0,
+    'R246 record classification must use the captured Array.isArray intrinsic');
+  assert.equal(poisonedStringCalls, 0,
+    'R246 skill/participant summary normalization must use the captured String intrinsic');
+  assert.equal(poisonedNumberCalls, 0, 'R246 cursor normalization must use captured Number');
+  assert.equal(poisonedSafeIntegerCalls, 0, 'R246 cursor validation must use captured Number.isSafeInteger');
+  assert.equal(poisonedPushCalls, 0, 'R246 multi-row admission must not use mutable Array.push');
+  assert.equal(poisonedFilterCalls, 0, 'R246 summary partitions must not use mutable Array.filter');
+  assert.equal(poisonedMapCalls, 0, 'R246 summary partitions must not use mutable Array.map');
+  assert.equal(result.records.length, 4, 'subsequent rows remain admitted after the first-row callback poisons globals');
+  assert.equal(result.statObservations.length, 1);
+  assert.equal(result.effectObservations.length, 2);
+  assert.equal(result.resourceObservations.length, 1);
+  assert.equal(result.supportObservations.length, 1,
+    'all summary partitions remain populated after the first callback poisons array methods');
+  assert.deepEqual(result.records[0].skill, {
+    id: 17,
+    name: 'safe projected skill',
+    sourceName: 'synthetic source',
+    cost: 3,
+    isSupportFollowup: false
+  });
+  assert.strictEqual(result.records[0].rawDetails, details,
+    'the exact original proxy-backed rawDetails remains available to R430');
+}
+
 // A supplied request cursor scopes the returned rows and watermark. No
 // chronology, timestamp, ownership or authorization interpretation is added.
 {
@@ -246,52 +455,76 @@ for (const [input, expected] of [
   assert.equal(result.records[0].datetime, expected);
 }
 
-// Legacy skill projection must never execute an accessor on the skill
-// container. Keep the original details reference so downstream descriptor-only
-// research adapters can record the container as unread rather than absent.
+// A skill descriptor trap may poison page-global String/Array.isArray after
+// it runs. Projection must use the adapter's captured intrinsics and preserve
+// the own-data summary without invoking any hostile accessor.
 {
-  const log = makeLog(1);
-  let getterCalls = 0;
-  Object.defineProperty(log.details, 'skill', {
-    configurable: true,
-    enumerable: true,
-    get() {
-      getterCalls += 1;
-      throw new Error('skill container getter must not execute');
+  const arrayIsArrayDescriptor = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const stringDescriptor = Object.getOwnPropertyDescriptor(global, 'String');
+  let poisonedArrayIsArrayCalls = 0;
+  let poisonedStringCalls = 0;
+  const skill = {
+    id: 17,
+    name: 'synthetic captured-intrinsic skill',
+    source_name: 'synthetic source',
+    cost: 3,
+    is_support_followup: false
+  };
+  const detailsTarget = {
+    kind: 'attack',
+    actor: { key: 'synthetic-actor', name: 'actor', side: 'ally' },
+    target: { key: 'synthetic-target', name: 'target', side: 'enemy' },
+    formula: { effect: 'synthetic-only' }
+  };
+  const details = new Proxy(detailsTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'skill') {
+        Object.defineProperty(Array, 'isArray', {
+          ...arrayIsArrayDescriptor,
+          value() {
+            poisonedArrayIsArrayCalls += 1;
+            throw new Error('captured Array.isArray must be used after the skill descriptor trap');
+          }
+        });
+        Object.defineProperty(global, 'String', {
+          ...stringDescriptor,
+          value() {
+            poisonedStringCalls += 1;
+            throw new Error('captured String must be used after the skill descriptor trap');
+          }
+        });
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: skill
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
-  const result = extractGameClientLogObservationsResearch246(makePayload({
-    last_log_id: 1,
-    new_logs: [log]
-  }), { afterLogId: 0 });
-  assert.equal(result.records[0].skill, null);
-  assert.strictEqual(result.records[0].rawDetails, log.details,
-    'raw detail provenance remains available to the downstream own-descriptor observer');
-  assert.equal(getterCalls, 0);
-}
-
-// Nested skill accessors are omitted from the legacy summary without being
-// evaluated; the raw details object retains the exact source descriptor for
-// the downstream historical descriptor observation.
-{
-  const log = makeLog(1);
-  let getterCalls = 0;
-  Object.defineProperty(log.details.skill, 'cost', {
-    configurable: true,
-    enumerable: true,
-    get() {
-      getterCalls += 1;
-      throw new Error('skill cost getter must not execute');
-    }
+  let result;
+  try {
+    result = extractGameClientLogObservationsResearch246(makePayload({
+      last_log_id: 1,
+      new_logs: [{ id: 1, datetime: null, content: 'synthetic', details }]
+    }), { afterLogId: 0 });
+  } finally {
+    Object.defineProperty(Array, 'isArray', arrayIsArrayDescriptor);
+    Object.defineProperty(global, 'String', stringDescriptor);
+  }
+  assert.equal(poisonedArrayIsArrayCalls, 0,
+    'record checks must not dispatch through the page-poisoned Array.isArray');
+  assert.equal(poisonedStringCalls, 0,
+    'display projection must not dispatch through the page-poisoned String');
+  assert.deepEqual(result.records[0].skill, {
+    id: 17,
+    name: 'synthetic captured-intrinsic skill',
+    sourceName: 'synthetic source',
+    cost: 3,
+    isSupportFollowup: false
   });
-  const result = extractGameClientLogObservationsResearch246(makePayload({
-    last_log_id: 1,
-    new_logs: [log]
-  }), { afterLogId: 0 });
-  assert.equal(result.records[0].skill.name, 'synthetic skill');
-  assert.equal(result.records[0].skill.cost, null);
-  assert.strictEqual(result.records[0].rawDetails, log.details);
-  assert.equal(getterCalls, 0);
+  assert.strictEqual(result.records[0].rawDetails.skill, skill);
 }
 
 console.log('R246 log observation contract passed: strict ID typing, cursor-bounded gaps, fail-closed ordering, read-only event projection and opaque datetime preservation');

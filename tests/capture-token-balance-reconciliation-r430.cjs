@@ -145,10 +145,18 @@ function build(records) {
 // A source-complete raw cursor interval links the exact action log rows to the
 // same actor's before/after balances. Costs remain observed skill fields only.
 {
+  const slash = action(1, 'ally:1', 'ally', 'Slash', 3);
+  Object.assign(slash.d.details.skill, {
+    cost_base: 2,
+    cost_scaled: null,
+    cost_multiplier: 1.5,
+    free_token_chance: 0,
+    free_token_chance_mode: 'observed_mode'
+  });
   const records = [
     manifest(),
     rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
-    action(1, 'ally:1', 'ally', 'Slash', 3),
+    slash,
     action(2, 'ally:2', 'ally', 'Fireball', 2, 'support'),
     rawSnapshot('final', 300, 2, { alpha: 37, bravo: 40 })
   ];
@@ -179,10 +187,51 @@ function build(records) {
   assert.equal(bravo.observedBalanceDelta, 0);
   assert.equal(bravo.costEvidence.reportedSkillCostTotal, 2);
   assert.equal(bravo.netResidualAfterObservedCosts, 2);
+  const bravoDescriptorObservations = bravo.costEvidence.actorActionRows[0].tokenDescriptorObservations;
+  const bravoFreeChance = bravoDescriptorObservations.fields.find(row => row.field === 'free_token_chance');
+  assert.deepEqual(bravoFreeChance, {
+    field: 'free_token_chance',
+    readStatus: 'absent',
+    propertyPresent: false,
+    dataPresent: false,
+    valueType: 'absent',
+    value: null
+  }, 'a missing event-detail field remains absent, not an explicit zero');
   assert.equal(bravo.netResidualInterpretation,
     'unattributed_residual_not_yet_refund_proc_or_gain');
   assert.equal(alpha.costEvidence.actorActionRows[0].costSemantics,
     'observed_skill_cost_field_not_proven_token_debit');
+  const descriptorObservations = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations;
+  assert.equal(descriptorObservations.schema, 'veyra.capture_token_descriptor_observations.r430.v1');
+  assert.equal(descriptorObservations.source, 'capture_log.details.skill');
+  assert.equal(descriptorObservations.scope,
+    'historical_event_skill_payload_only_not_live_skill_descriptor_or_debit_proof');
+  const observedField = name => descriptorObservations.fields.find(row => row.field === name);
+  assert.deepEqual({
+    readStatus: observedField('cost_base').readStatus,
+    propertyPresent: observedField('cost_base').propertyPresent,
+    dataPresent: observedField('cost_base').dataPresent,
+    valueType: observedField('cost_base').valueType,
+    value: observedField('cost_base').value
+  }, { readStatus: 'present', propertyPresent: true, dataPresent: true, valueType: 'number', value: 2 });
+  assert.deepEqual({
+    readStatus: observedField('cost_scaled').readStatus,
+    propertyPresent: observedField('cost_scaled').propertyPresent,
+    dataPresent: observedField('cost_scaled').dataPresent,
+    valueType: observedField('cost_scaled').valueType,
+    value: observedField('cost_scaled').value
+  }, { readStatus: 'present', propertyPresent: true, dataPresent: true, valueType: 'null', value: null });
+  assert.equal(observedField('free_token_chance').valueType, 'number');
+  assert.equal(observedField('free_token_chance').value, 0,
+    'explicit zero chance remains a source observation, not a no-proc rule');
+  assert.equal(observedField('free_token_chance_mode').valueType, 'string');
+  assert.equal(observedField('free_token_chance_mode').value, 'observed_mode');
+  assert.equal(observedField('tokenGain'), undefined,
+    'the R430 event observation schema remains a fixed six-field allowlist');
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, 3,
+    'non-cost descriptor observations do not change the established skill-cost sum');
+  assert.equal(alpha.netResidualAfterObservedCosts, 0,
+    'descriptor observation does not reinterpret the unattributed residual');
   const turnCycleBundle = CaptureTurnCycleObserver.buildCaptureObservationTurnCycleBundleResearch439(records);
   const ledgerSet = CaptureTickReconciler.buildCaptureObservationTickLedgerSetResearch430([
     { matchId: '7001', records }
@@ -274,6 +323,450 @@ function build(records) {
   assert.equal(bravo.afterBalance.rawType, 'string');
   assert.equal(bravo.observedBalanceDelta, null);
   assert.equal(getterCalls, 0, 'raw token accessors remain unexecuted end to end');
+}
+
+// Historical token descriptor observation uses own descriptors only.
+// An accessor is retained as present-but-unreadable; it is never invoked.
+{
+  const row = action(1, 'ally:1', 'ally', 'Slash', 3);
+  const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    row,
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ], { matchId: '7001' });
+  const normalizedRow = bundle.logRows.find(item => item.logId === 1);
+  assert.ok(normalizedRow && normalizedRow.details && normalizedRow.details.skill);
+  let getterCalls = 0;
+  Object.defineProperty(normalizedRow.details.skill, 'free_token_chance', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('free-token chance getter must not execute');
+    }
+  });
+  const ledger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(item =>
+    item.sourceFamily === 'raw' && item.unitKey === 'ally:1');
+  const observed = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations.fields
+    .find(item => item.field === 'free_token_chance');
+  assert.deepEqual(observed, {
+    field: 'free_token_chance',
+    readStatus: 'accessor',
+    propertyPresent: true,
+    dataPresent: false,
+    valueType: 'accessor',
+    value: null
+  });
+  assert.equal(getterCalls, 0);
+  const tick = ledger.eventTicks.find(item => item.logId === 1);
+  assert.deepEqual(tick.skill, { name: 'Slash', cost: 3 },
+    'event-tick diagnostics retain only own-data skill scalars and omit accessor values');
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, 3);
+  assert.equal(alpha.netResidualAfterObservedCosts, 0);
+}
+
+// A reflection failure and a missing skill container are not collapsed into
+// an absent field; their scope remains explicitly unknown.
+{
+  const row = action(1, 'ally:1', 'ally', 'Slash', 3);
+  const originalSkill = row.d.details.skill;
+  row.d.details.skill = new Proxy(originalSkill, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'free_token_chance') throw new Error('descriptor unavailable');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    row,
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(item =>
+    item.sourceFamily === 'raw' && item.unitKey === 'ally:1');
+  const observed = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations.fields
+    .find(item => item.field === 'free_token_chance');
+  assert.deepEqual(observed, {
+    field: 'free_token_chance',
+    readStatus: 'reflection_failure',
+    propertyPresent: null,
+    dataPresent: false,
+    valueType: 'reflection_failure',
+    value: null
+  });
+}
+
+{
+  const row = action(1, 'ally:1', 'ally', 'Slash', 3);
+  delete row.d.details.skill;
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    row,
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(item =>
+    item.sourceFamily === 'raw' && item.unitKey === 'ally:1');
+  const observation = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations;
+  assert.equal(observation.scope,
+    'historical_event_skill_payload_only_not_live_skill_descriptor_or_debit_proof');
+  assert.deepEqual(observation.skillContainer, {
+    readStatus: 'absent',
+    propertyPresent: false,
+    dataPresent: false,
+    valueType: 'absent'
+  }, 'an absent details.skill container remains distinguishable from an unreadable container');
+  assert.ok(observation.fields.every(item => item.readStatus === 'missing_container'
+    && item.propertyPresent === null && item.dataPresent === false),
+  'missing event skill payload must not be described as six absent fields');
+}
+
+// Accessor/reflection failure on the details.skill container itself must not be
+// collapsed into an absent skill object or cause the getter to execute. The
+// canonical R247 producer materializes its own safe observation first; inject
+// the hostile own-data descriptor only at the R430 consumer boundary.
+{
+  const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    action(1, 'ally:1', 'ally', 'Slash', 3),
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ], { matchId: '7001' });
+  const actionRow = bundle.logRows.find(item => item.logId === 1);
+  assert.ok(actionRow && actionRow.details && actionRow.details.skill);
+  let getterCalls = 0;
+  const hostileDetails = { ...actionRow.details };
+  Object.defineProperty(hostileDetails, 'skill', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('skill container getter must not execute');
+    }
+  });
+  const protectedActionRow = { ...actionRow, details: hostileDetails };
+  const poisonedBundle = {
+    ...bundle,
+    logRows: bundle.logRows.map(item => item === actionRow ? protectedActionRow : item)
+  };
+  const ledger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(poisonedBundle);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(item =>
+    item.sourceFamily === 'raw' && item.unitKey === 'ally:1');
+  const observation = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations;
+  assert.deepEqual(observation.skillContainer, {
+    readStatus: 'accessor',
+    propertyPresent: true,
+    dataPresent: false,
+    valueType: 'accessor'
+  });
+  assert.ok(observation.fields.every(item => item.readStatus === 'missing_container'));
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const row = action(1, 'ally:1', 'ally', 'Slash', 3);
+  row.d.details = new Proxy(row.d.details, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'skill') throw new Error('skill container descriptor unavailable');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    row,
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(item =>
+    item.sourceFamily === 'raw' && item.unitKey === 'ally:1');
+  const observation = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations;
+  assert.deepEqual(observation.skillContainer, {
+    readStatus: 'reflection_failure',
+    propertyPresent: null,
+    dataPresent: false,
+    valueType: 'reflection_failure'
+  });
+  assert.ok(observation.fields.every(item => item.readStatus === 'missing_container'));
+}
+
+// An unrecognized event kind can still be an action from its text, but the
+// fallback must preserve an own details.skill accessor without invoking it.
+{
+  const row = action(1, 'ally:1', 'ally', 'Slash', 3);
+  row.d.kind = 'unrecognized_action';
+  row.d.details.kind = 'unrecognized_action';
+  row.d.content = 'Alpha used Slash';
+  let getterCalls = 0;
+  Object.defineProperty(row.d.details, 'skill', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('unrecognized action skill getter must not execute');
+    }
+  });
+  const { ledger } = build([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    row,
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ]);
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(item =>
+    item.sourceFamily === 'raw' && item.unitKey === 'ally:1');
+  const observation = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations;
+  assert.deepEqual(observation.skillContainer, {
+    readStatus: 'accessor',
+    propertyPresent: true,
+    dataPresent: false,
+    valueType: 'accessor'
+  });
+  assert.ok(observation.fields.every(item => item.readStatus === 'missing_container'));
+  assert.equal(getterCalls, 0,
+    'unrecognized action-kind fallback must not invoke details.skill accessors');
+}
+
+// A skill-field descriptor trap can poison Array.prototype.push after
+// the current event has already crossed the details container boundary.
+// The bounded field accumulator must use its captured own-index writer.
+{
+  const slash = action(1, 'ally:1', 'ally', 'Slash', 3);
+  Object.assign(slash.d.details.skill, {
+    cost_base: 2,
+    free_token_chance: 0,
+    free_token_chance_mode: 'observed_mode'
+  });
+  const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    slash,
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ], { matchId: '7001' });
+  const actionRow = bundle.logRows.find(item => item.logId === 1);
+  assert.ok(actionRow && actionRow.details && actionRow.details.skill);
+  let descriptorTrapCalls = 0;
+  let poisonedPushCalls = 0;
+  let poisonedStringCalls = 0;
+  let poisonedDescriptorCalls = 0;
+  let poisonedHasOwnCalls = 0;
+  let poisonedNumberFiniteCalls = 0;
+  let poisonedNumberSafeIntegerCalls = 0;
+  let poisonedNumberConstructorCalls = 0;
+  let poisonedStructuredCloneCalls = 0;
+  const originalStructuredCloneDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'structuredClone');
+  const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+  const originalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
+  const originalGetOwnPropertyDescriptorDescriptor =
+    Object.getOwnPropertyDescriptor(Object, 'getOwnPropertyDescriptor');
+  const originalHasOwnPropertyDescriptor =
+    Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
+  const originalNumberBindingDescriptor =
+    Object.getOwnPropertyDescriptor(globalThis, 'Number');
+  const numberConstructor = Number;
+  const originalNumberIsFiniteDescriptor =
+    Object.getOwnPropertyDescriptor(numberConstructor, 'isFinite');
+  const originalNumberIsSafeIntegerDescriptor =
+    Object.getOwnPropertyDescriptor(numberConstructor, 'isSafeInteger');
+  const hostileSkillTarget = { ...actionRow.details.skill, cost: '3' };
+  const hostileSkill = new Proxy(hostileSkillTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'cost') {
+        descriptorTrapCalls += 1;
+        Object.defineProperty(Array.prototype, 'push', {
+          ...originalPushDescriptor,
+          value() {
+            poisonedPushCalls += 1;
+            throw new Error('ambient Array.prototype.push must not append token observations');
+          }
+        });
+        Object.defineProperty(globalThis, 'String', {
+          ...originalStringDescriptor,
+          value() {
+            poisonedStringCalls += 1;
+            throw new Error('mutable global String must not append token observations');
+          }
+        });
+        Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+          ...originalGetOwnPropertyDescriptorDescriptor,
+          value() {
+            poisonedDescriptorCalls += 1;
+            throw new Error('mutable Object.getOwnPropertyDescriptor must not read token observations');
+          }
+        });
+        Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+          ...originalHasOwnPropertyDescriptor,
+          value() {
+            poisonedHasOwnCalls += 1;
+            throw new Error('mutable hasOwnProperty must not classify token descriptors');
+          }
+        });
+        Object.defineProperty(globalThis, 'Number', {
+          ...originalNumberBindingDescriptor,
+          value: function poisonedNumberConstructor() {
+            poisonedNumberConstructorCalls += 1;
+            throw new Error('mutable Number constructor must not normalize observations');
+          }
+        });
+        Object.defineProperty(numberConstructor, 'isFinite', {
+          ...originalNumberIsFiniteDescriptor,
+          value() {
+            poisonedNumberFiniteCalls += 1;
+            throw new Error('mutable Number.isFinite must not classify token observations');
+          }
+        });
+        Object.defineProperty(numberConstructor, 'isSafeInteger', {
+          ...originalNumberIsSafeIntegerDescriptor,
+          value() {
+            poisonedNumberSafeIntegerCalls += 1;
+            throw new Error('mutable Number.isSafeInteger must not normalize token cost');
+          }
+        });
+        Object.defineProperty(globalThis, 'structuredClone', {
+          ...originalStructuredCloneDescriptor,
+          value() {
+            poisonedStructuredCloneCalls += 1;
+            throw new Error('mutable global structuredClone must not clone token observations');
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const protectedActionRow = {
+    ...actionRow,
+    details: { ...actionRow.details, skill: hostileSkill }
+  };
+  const poisonedBundle = {
+    ...bundle,
+    logRows: bundle.logRows.map(item => item === actionRow ? protectedActionRow : item)
+  };
+  let ledger;
+  try {
+    ledger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(poisonedBundle);
+  } finally {
+    Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
+    Object.defineProperty(globalThis, 'String', originalStringDescriptor);
+    Object.defineProperty(Object, 'getOwnPropertyDescriptor',
+      originalGetOwnPropertyDescriptorDescriptor);
+    Object.defineProperty(Object.prototype, 'hasOwnProperty',
+      originalHasOwnPropertyDescriptor);
+    Object.defineProperty(globalThis, 'Number', originalNumberBindingDescriptor);
+    Object.defineProperty(numberConstructor, 'isFinite', originalNumberIsFiniteDescriptor);
+    Object.defineProperty(Number, 'isSafeInteger', originalNumberIsSafeIntegerDescriptor);
+    Object.defineProperty(globalThis, 'structuredClone', originalStructuredCloneDescriptor);
+  }
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(item =>
+    item.sourceFamily === 'raw' && item.unitKey === 'ally:1');
+  const observation = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations;
+  assert.ok(descriptorTrapCalls > 0, 'the hostile skill-field descriptor trap was exercised');
+  assert.equal(poisonedPushCalls, 0,
+    'R430 must not append token descriptor rows through the poisoned page push method');
+  assert.equal(poisonedStringCalls, 0,
+    'R430 must not append token descriptor rows through mutable global String');
+  assert.equal(poisonedDescriptorCalls, 0,
+    'R430 must not read own-data token fields through mutable Object.getOwnPropertyDescriptor');
+  assert.equal(poisonedHasOwnCalls, 0,
+    'R430 must not classify own descriptors through mutable hasOwnProperty');
+  assert.equal(poisonedNumberFiniteCalls, 0,
+    'R430 must not classify numeric observations through mutable Number.isFinite');
+  assert.equal(poisonedNumberConstructorCalls, 0,
+    'R430 must not convert observed numeric strings through mutable global Number');
+  assert.equal(poisonedNumberSafeIntegerCalls, 0,
+    'R430 must not normalize observed costs through mutable Number.isSafeInteger');
+  assert.equal(poisonedStructuredCloneCalls, 0,
+    'R430 must not clone token observation data through mutable global structuredClone');
+  assert.equal(observation.fields.find(item => item.field === 'cost').value, '3',
+    'numeric-string cost remains a source observation under poisoned Number');
+  assert.equal(observation.fields.length, 6,
+    'the six-field observation contract remains complete');
+  assert.deepEqual(observation.fields.map(item => item.field), [
+    'cost', 'cost_base', 'cost_scaled', 'cost_multiplier',
+    'free_token_chance', 'free_token_chance_mode'
+  ]);
+  assert.equal(observation.fields.find(item => item.field === 'free_token_chance').value, 0,
+    'zero remains an observation, not a rule');
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, 3);
+  assert.equal(alpha.netResidualAfterObservedCosts, 0);
+  assert.equal(alpha.netResidualInterpretation,
+    'unattributed_residual_not_yet_refund_proc_or_gain');
+}
+
+// A descriptor trap can mutate the page realm after the event row is read.
+// R430 record and field classification must use its module-captured predicate.
+{
+  const slash = action(1, 'ally:1', 'ally', 'Slash', 3);
+  Object.assign(slash.d.details.skill, {
+    cost_base: 2,
+    free_token_chance: 0,
+    free_token_chance_mode: 'observed_mode'
+  });
+  const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247([
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    slash,
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ], { matchId: '7001' });
+  const actionRow = bundle.logRows.find(item => item.logId === 1);
+  assert.ok(actionRow && actionRow.details, 'the normalized source event row is available');
+  let descriptorTrapCalls = 0;
+  let poisonedArrayCalls = 0;
+  const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const poisonedDetails = new Proxy(actionRow.details, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'skill') {
+        descriptorTrapCalls += 1;
+        Object.defineProperty(Array, 'isArray', {
+          configurable: true,
+          enumerable: false,
+          writable: true,
+          value() {
+            poisonedArrayCalls += 1;
+            throw new Error('ambient Array.isArray must not classify capture event payloads');
+          }
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const protectedActionRow = { ...actionRow, details: poisonedDetails };
+  const poisonedBundle = {
+    ...bundle,
+    logRows: bundle.logRows.map(item => item === actionRow ? protectedActionRow : item)
+  };
+  let ledger;
+  try {
+    ledger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(poisonedBundle);
+  } finally {
+    Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+  }
+  const alpha = ledger.tokenBalanceReconciliation.transitions.find(item =>
+    item.sourceFamily === 'raw' && item.unitKey === 'ally:1');
+  const observations = alpha.costEvidence.actorActionRows[0].tokenDescriptorObservations;
+  const fields = name => observations.fields.find(item => item.field === name);
+  assert.ok(descriptorTrapCalls > 0, 'the hostile details descriptor trap was exercised');
+  assert.equal(poisonedArrayCalls, 0,
+    'R430 must not dispatch to Array.isArray after observing caller-owned descriptors');
+  assert.deepEqual(observations.skillContainer, {
+    readStatus: 'present',
+    propertyPresent: true,
+    dataPresent: true,
+    valueType: 'object'
+  });
+  assert.deepEqual({
+    readStatus: fields('cost_base').readStatus,
+    valueType: fields('cost_base').valueType,
+    value: fields('cost_base').value
+  }, { readStatus: 'present', valueType: 'number', value: 2 });
+  assert.deepEqual({
+    readStatus: fields('free_token_chance').readStatus,
+    valueType: fields('free_token_chance').valueType,
+    value: fields('free_token_chance').value
+  }, { readStatus: 'present', valueType: 'number', value: 0 });
+  assert.equal(alpha.costEvidence.reportedSkillCostTotal, 3,
+    'captured classification must preserve the existing observed-cost total');
+  assert.equal(alpha.netResidualInterpretation,
+    'unattributed_residual_not_yet_refund_proc_or_gain');
 }
 
 // A missing cost on an action prevents a total; it is not silently treated as
