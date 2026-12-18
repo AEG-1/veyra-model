@@ -65,7 +65,7 @@ function policyInheritedFieldStatus(record, field) {
   return 'reflection_failure';
 }
 
-function policySnapshotDenseArray(value) {
+function policySnapshotDenseArray(value, maximumLength = 64) {
   const arrayCheck = policyIsArray(value);
   if (arrayCheck.status !== 'data') {
     return { status: arrayCheck.status, value: [] };
@@ -84,7 +84,7 @@ function policySnapshotDenseArray(value) {
       || lengthDescriptor.enumerable !== false
       || !POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(lengthDescriptor.value)
       || lengthDescriptor.value < 0
-      || lengthDescriptor.value > 64) {
+      || lengthDescriptor.value > maximumLength) {
     return { status: 'invalid_length', value: [] };
   }
 
@@ -614,7 +614,7 @@ function capturePolicyDecisionRequest(input) {
 
   const legalActionsField = policyReadOwnDataField(request, 'legalActions');
   if (legalActionsField.status === 'data') {
-    const legalActionsSnapshot = policySnapshotDenseArray(legalActionsField.value);
+    const legalActionsSnapshot = policySnapshotDenseArray(legalActionsField.value, 256);
     if (legalActionsSnapshot.status !== 'data') {
       unknownInputs.push({ field: 'legalActions', state: legalActionsSnapshot.status });
     } else {
