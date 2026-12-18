@@ -182,7 +182,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.28.0');
+  assert.equal(belief.provider.version, '1.29.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -586,7 +586,7 @@ function makeBelief(source, options = {}) {
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.13.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -682,7 +682,7 @@ function makeBelief(source, options = {}) {
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.13.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -746,7 +746,7 @@ function makeBelief(source, options = {}) {
   const before = structuredClone(descriptorSource);
   const belief = makeBelief(descriptorSource);
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.13.0');
 
   const row = (actorRef, field) => features.features.find(item =>
     item.actorRef === actorRef && item.field === field);
@@ -773,12 +773,20 @@ function makeBelief(source, options = {}) {
   assert.equal(explicitNull.knownness, 'explicit_null');
   assert.equal(explicitNull.sourceField, 'charges_remaining');
   assert.equal(explicitNull.sourcePath, 'me.skills[0].charges_remaining');
+  assert.equal(explicitNull.sourceWireState, 'null');
 
   const absentCooldown = row('ally:1', 'actor_skill.0.descriptor.cooldownRemaining');
   assert.equal(absentCooldown.value, null);
   assert.equal(absentCooldown.knownness, 'source_field_absent');
   assert.equal(absentCooldown.sourceField, null);
   assert.equal(absentCooldown.sourcePath, 'me.skills[0].cooldown_remaining');
+  assert.equal(absentCooldown.sourceWireState, 'absent');
+
+  const availableTrue = row('ally:1', 'actor_skill.0.descriptor.available');
+  assert.equal(availableTrue.value, true);
+  assert.equal(availableTrue.knownness, 'observed_boolean_true');
+  assert.equal(availableTrue.sourceWireState, 'boolean_true');
+  assert.equal(availableTrue.decisionEligible, false);
 
   const advancedEffect = row('ally:1', 'actor_skill.0.descriptor.advancedEffectJson');
   assert.deepEqual(advancedEffect.value, {
@@ -829,6 +837,83 @@ function makeBelief(source, options = {}) {
 }
 
 
+// R422 v2 source-wire labels survive the complete normalizer -> belief ->
+// world digest -> feature projection path without becoming legal evidence.
+{
+  const source = payload({
+    skillInventory: [{
+      id: 'wire-skill-1',
+      name: 'Wire State Probe',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: false,
+      advanced_skill_id: 0,
+      cooldown_remaining: 0,
+      charges_remaining: undefined,
+      available: false
+    }]
+  });
+  const belief = makeBelief(source);
+  const features = projectOpponentRuntimeStateFeatures(belief);
+  const row = field => features.features.find(item =>
+    item.actorRef === 'ally:1' && item.field === 'actor_skill.0.descriptor.' + field);
+
+  const cooldown = row('cooldownRemaining');
+  assert.equal(cooldown.value, 0);
+  assert.equal(cooldown.knownness, 'observed_numeric_zero');
+  assert.equal(cooldown.sourceWireState, 'number_zero');
+  assert.equal(cooldown.decisionEligible, false);
+
+  const charges = row('chargesRemaining');
+  assert.equal(charges.value, null);
+  assert.equal(charges.knownness, 'explicit_undefined');
+  assert.equal(charges.sourceWireState, 'undefined');
+  assert.equal(charges.evidenceClass, 'unknown');
+  assert.equal(charges.decisionEligible, false);
+
+  const available = row('available');
+  assert.equal(available.value, false);
+  assert.equal(available.knownness, 'observed_boolean_false');
+  assert.equal(available.sourceWireState, 'boolean_false');
+  assert.equal(available.decisionEligible, false);
+  assert.equal(available.serverActionAcceptance, 'not_established_by_skill_descriptor');
+
+  const digestFields = belief.worlds[0].knownnessMap.controlledActorSkills.skills[0]
+    .descriptorMetadata.fields;
+  assert.equal(digestFields.cooldownRemaining.sourceWireState, 'number_zero');
+  assert.equal(digestFields.chargesRemaining.sourceWireState, 'undefined');
+  assert.equal(digestFields.available.sourceWireState, 'boolean_false');
+
+  const conflictSource = payload({
+    skillInventory: [{
+      id: 'alias-skill-1',
+      name: 'Alias Conflict Probe',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: false,
+      advanced_skill_id: 0,
+      cooldown_remaining: 1,
+      cooldownRemaining: 2,
+      charges_remaining: 1,
+      available: true
+    }]
+  });
+  const conflictBelief = makeBelief(conflictSource);
+  const conflictFeatures = projectOpponentRuntimeStateFeatures(conflictBelief);
+  const conflict = conflictFeatures.features.find(item =>
+    item.actorRef === 'ally:1' && item.field === 'actor_skill.0.descriptor.cooldownRemaining');
+  assert.equal(conflict.value, null,
+    'ambiguous cooldown aliases are withheld rather than choosing a plausible numeric value');
+  assert.equal(conflict.knownness, 'conflicting_source_aliases');
+  assert.equal(conflict.sourceWireState, 'multiple_aliases');
+  assert.equal(conflict.evidenceClass, 'unknown');
+  assert.equal(conflict.decisionEligible, false);
+}
+
+
+// Versioned feature and knownness outputs remain bound to the current provider.
 {
   const original = makeBelief(payload());
   const changed = makeBelief(payload({ changed: true }));
@@ -920,7 +1005,7 @@ function makeBelief(source, options = {}) {
   assert.equal(factorized.decisionPointReady, false);
   assert.equal(factorized.worlds.every(world => world.decisionPointIdentity === null), true);
   const factorizedFeatures = projectOpponentRuntimeStateFeatures(factorized);
-  assert.equal(factorizedFeatures.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(factorizedFeatures.schema, 'veyra.opponent_runtime_state_features.v1.13.0');
   assert.equal(factorizedFeatures.wprReady, false);
   assert.equal(factorizedFeatures.likelihoodsAssigned, false);
 }
@@ -1345,7 +1430,7 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.13.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
