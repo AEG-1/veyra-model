@@ -1434,18 +1434,20 @@ function preflightSourceFieldStatesForClone(roster) {
 
     let tauntUnknown = false;
     let rowPrototype = null;
+    let rowPrototypeInspectable = true;
     try {
       rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(row);
       tauntUnknown = inheritedTauntState(rowPrototype);
     } catch (_rowPrototypeError) {
       tauntUnknown = true;
+      rowPrototypeInspectable = false;
     }
 
     // Frostfire's R244 knownness is a separate top-level sidecar, not part of
     // sourceFieldStates. Detach accessor/non-enumerable/inherited forms before
     // structuredClone so an untrusted baseline getter can never become a
     // forged data property whose value is then mistaken for explicit absence.
-    let frostfireKnownnessUnknown = false;
+    let frostfireKnownnessUnknown = !rowPrototypeInspectable;
     const frostfireKnownnessDescriptor = rowDescriptors.frostfireEffectsFieldState;
     if (frostfireKnownnessDescriptor
         && (!hasValueDescriptor(frostfireKnownnessDescriptor)
