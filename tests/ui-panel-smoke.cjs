@@ -562,13 +562,42 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
       status:'ranked',
       scoreRange:{min:-0.25,max:0.75},
       rankRange:{best:1,worst:2},
-      availability:{presentWorldCount:3,totalWorldCount:3}
+      availability:{presentWorldCount:3,totalWorldCount:3},
+      candidatePresentation:{
+        actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+        tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+        readinessGates:{
+          cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+          resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+          modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+        }
+      },
+      availabilityByWorldCount:null,
+      availabilityByWorld:[{
+        worldIndex:0,status:'available',
+        candidateDisposition:{
+          status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+          candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+          skillStatus:'available',targetStatus:'eligible',
+          readinessGates:{
+            cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          },
+          hypothesisAssumptions:[{
+            assumption:'Poison may be active in this mechanics world.',
+            evidenceClass:'simulator_assumption'
+          }]
+        }
+      }]
     },
     ...Array.from({length:4},(_,index)=>({
       status:'conditionally_available_or_unscored',
       scoreRange:{min:-0.2 + index * 0.01,max:0.3 + index * 0.01},
       rankRange:{best:2,worst:4},
-      availability:{presentWorldCount:2,totalWorldCount:3}
+      availability:{presentWorldCount:2,totalWorldCount:3},
+      availabilityByWorldCount:null,
+      availabilityByWorld:[]
     }))
   ]
 }, 'diagnostic JSON retains bounded candidate ranges and availability without handles or unbounded assumptions');
