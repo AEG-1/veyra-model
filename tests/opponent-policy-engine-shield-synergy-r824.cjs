@@ -77,6 +77,17 @@ function makeR386Policy(skillName) {
   return descriptor.createPolicy();
 }
 
+function makeR388Policy(skillName) {
+  const descriptor = Ensemble.createR388ShieldAsBuffSynergyPolicyDescriptor({
+    id: 'r388-shield-as-buff-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    seed: 38801,
+    defaultProfile: { rotationSlots: [skillName], targetType: 'st_low' }
+  });
+  assert.equal(descriptor.version, GameAI.R388_SHIELD_AS_BUFF_SYNERGY_POLICY_VERSION);
+  assert.match(descriptor.configSha256, /^[a-f0-9]{64}$/);
+  return descriptor.createPolicy();
+}
+
 function assertSelected(policy, input, expectedHandle, message) {
   const selectedHandle = policy.selectAction(input);
   assert.ok(input.candidates.some(candidate => candidate.handle === selectedHandle),
@@ -103,6 +114,69 @@ function assertSelected(policy, input, expectedHandle, message) {
   assert.notEqual(shieldTarget.target, baselineTarget.target);
   assert.equal(GameAI.getSkill('Mana Collapse')?.riders?.damageVsShieldMultiplier, 1.35,
     'the policy is qualified by the canonical Engine rider');
+}
+
+// Purifying Flame's canonical damageVsBuffMultiplier activates on any target
+// with a positive shield because the Engine includes shield > 0 in hasBuff.
+// R388 uses that sufficient condition without assuming shieldless targets are
+// free of other buff sources.
+{
+  const baselineInput = makeInput('Purifying Flame', SHIELDED_ROWS, 'Inquisitor');
+  const buffInput = makeInput('Purifying Flame', SHIELDED_ROWS, 'Inquisitor');
+  const baselineTarget = assertSelected(
+    makeR376Control('Purifying Flame'), baselineInput, 'candidate:0',
+    'R376 baseline retains its low-HP target choice for Purifying Flame'
+  );
+  const buffTarget = assertSelected(
+    makeR388Policy('Purifying Flame'), buffInput, 'candidate:1',
+    'R388 prefers a known shield-positive legal target for Purifying Flame'
+  );
+  assert.equal(buffTarget.target, buffInput.observation.units[2].ref);
+  assert.notEqual(buffTarget.target, baselineTarget.target);
+  assert.equal(GameAI.getSkill('Purifying Flame')?.riders?.damageVsBuffMultiplier, 1.4,
+    'R388 is qualified by the canonical Purifying Flame Engine rider');
+  const description = makeR388Policy('Purifying Flame').describe();
+  assert.equal(description.shieldAsBuffTargetPreference.startsWith('prefer_known_positive_shield_targets'), true);
+  assert.match(description.shieldAsBuffTargetQualification, /zero_shield_does_not_establish_no_other_buff/);
+}
+
+// R388 is not a general shield preference: skills without a canonical
+// damageVsBuffMultiplier keep the R376 target choice.
+{
+  const input = makeInput('Slash', SHIELDED_ROWS, 'Inquisitor');
+  assertSelected(makeR388Policy('Slash'), input, 'candidate:0',
+    'R388 does not use shield state for a skill without the Engine buff-damage rider');
+}
+
+// Unknown, malformed, non-enumerable and accessor-backed shields cannot prove
+// the R388 sufficient condition; every legal target must have own-data shield.
+for (const [label, rows] of [
+  ['missing shield', [
+    { id: 'r388-unknown-shield', hp: 10 },
+    { id: 'r388-known-shield-a', hp: 800, shield: 500 }
+  ]],
+  ['malformed shield', [
+    { id: 'r388-malformed-shield', hp: 10, shield: '500' },
+    { id: 'r388-known-shield-b', hp: 800, shield: 500 }
+  ]],
+  ['non-enumerable shield', [
+    { id: 'r388-hidden-shield', hp: 10, shieldNonEnumerable: true, shieldValue: 0 },
+    { id: 'r388-known-shield-c', hp: 800, shield: 500 }
+  ]]
+]) {
+  const input = makeInput('Purifying Flame', rows, 'Inquisitor');
+  assertSelected(makeR388Policy('Purifying Flame'), input, 'candidate:0',
+    'R388 ' + label + ' preserves baseline targeting');
+}
+{
+  const rows = [
+    { id: 'r388-accessor-shield', hp: 10, shieldAccessor: true, shieldValue: 0 },
+    { id: 'r388-known-shield-d', hp: 800, shield: 500 }
+  ];
+  const input = makeInput('Purifying Flame', rows, 'Inquisitor');
+  assertSelected(makeR388Policy('Purifying Flame'), input, 'candidate:0',
+    'R388 accessor-backed shield cannot establish a target preference');
+  assert.equal(rows[0].shieldGetterCalls || 0, 0, 'the R388 shield getter must never execute');
 }
 
 // Skills without the selected-defender shield rider preserve R376 targeting.
@@ -176,6 +250,37 @@ assert.equal(unshieldedEngine.skillRiders.skillRiderMultiplier, 1);
 assert.equal(shieldedEngine.skillRiders.skillRiderMultiplier, 1.35,
   'the Engine applies Mana Collapse 1.35 only against a shielded selected defender');
 
+function resolvePurifyingFlame(targetShield, seed) {
+  const attacker = api.effects.makeCombatant({
+    id: 'r388-purifying-flame-actor-' + seed, side: 'ally', class: 'Inquisitor',
+    position: 1, hp: 100000, maxHP: 100000, shield: 0,
+    tokens: 100, tokensMax: 100, advancedResourceName: 'Zeal',
+    resource: 100, resourceMax: 100, attackCore: 1200, attackEquipment: 0,
+    defenseCore: 100, defenseEquipment: 0, critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0
+  });
+  const defender = api.effects.makeCombatant({
+    id: 'r388-purifying-flame-target-' + seed, side: 'enemy', class: 'Warrior',
+    position: 1, hp: 100000, maxHP: 100000, shield: targetShield,
+    tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
+    resource: 100, resourceMax: 100, attackCore: 100, attackEquipment: 0,
+    defenseCore: 100, defenseEquipment: 0, critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0
+  });
+  return api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Purifying Flame' },
+    eventKey: 'r388-purifying-flame-' + seed, rng: new api.triggers.RandomStream(seed),
+    combatants: [attacker, defender], procConfig: [], riderOutcomes: {},
+    resourceTransition: null
+  });
+}
+
+const unshieldedPurifyingFlame = resolvePurifyingFlame(0, 38841);
+const shieldedPurifyingFlame = resolvePurifyingFlame(80000, 38842);
+assert.equal(unshieldedPurifyingFlame.skillRiders.skillRiderMultiplier, 1);
+assert.equal(shieldedPurifyingFlame.skillRiders.skillRiderMultiplier, 1.4,
+  'the Engine applies Purifying Flame 1.4 when a positive shield satisfies hasBuff');
+
 // R386 remains an independently pinned simulator policy, not a generic R376
 // configuration switch.
 assert.throws(() => GameAI.createGameAiBehaviorPolicy({
@@ -187,6 +292,19 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
   version: GameAI.R386_SHIELD_SYNERGY_POLICY_VERSION,
   configuration: { shieldAwareTargetPreference: false }
 }), error => error?.code === 'R386_POLICY_VERSION_MISMATCH');
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r388-unversioned-shield-as-buff',
+  configuration: { shieldAsBuffTargetPreference: true }
+}), error => error?.code === 'R388_POLICY_VERSION_MISMATCH');
+assert.throws(() => GameAI.createGameAiBehaviorPolicy({
+  id: 'r388-version-disabled',
+  version: GameAI.R388_SHIELD_AS_BUFF_SYNERGY_POLICY_VERSION,
+  configuration: { shieldAsBuffTargetPreference: false }
+}), error => error?.code === 'R388_POLICY_VERSION_MISMATCH');
+assert.throws(() => Ensemble.createR388ShieldAsBuffSynergyPolicyDescriptor({
+  id: 'r388-disabled',
+  configuration: { shieldAsBuffTargetPreference: false }
+}), error => error?.code === 'R388_SHIELD_AS_BUFF_CONFIGURATION_INVALID');
 
 
 // End-to-end R824 integration: R376 and R386 receive the same verified
@@ -516,4 +634,4 @@ assert.throws(() => GameAI.createGameAiBehaviorPolicy({
   }
 }
 
-console.log('R386 shield-aware target synergy passed; simulator assumption only.');
+console.log('R386 shield-aware and R388 shield-as-buff target synergy passed; simulator assumptions only.');
