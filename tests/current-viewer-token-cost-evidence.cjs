@@ -1974,6 +1974,12 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       mutate(action) { action.tokenTransition.costPhase = 'after_action'; }
     },
     {
+      label: 'changed current-viewer gain phase',
+      field: 'tokenTransition.gainPhase',
+      expectedReason: 'unsupported_current_viewer_gain_phase',
+      mutate(action) { action.tokenTransition.gainPhase = 'before_action'; }
+    },
+    {
       label: 'changed current-viewer alive-gated gain metadata',
       field: 'tokenTransition.gainOnlyIfActorAlive',
       expectedReason: 'unsupported_current_viewer_alive_gate',
