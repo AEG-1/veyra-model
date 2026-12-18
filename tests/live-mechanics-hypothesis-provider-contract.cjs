@@ -3545,7 +3545,8 @@ assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 2);
 assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 6);
 assert.equal(runicPlusAegisSet.coverage.mechanicCoverageComplete, false);
 assert.deepEqual(runicPlusAegisSet.coverage.unmodeledMechanics.map(row => row.mechanic).sort(),
-  ['Aegis Intervention', 'Runic Momentum']);
+  ['Runic Momentum'],
+  'the event-backed Aegis recipient and allocation axes remain modeled; only the separate Runic mechanics gap remains unmodeled without another eligible Paladin');
 const runicPlusAegisDecision = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet: runicPlusAegisSet,
   actorId: 'paladin-1',
@@ -3567,7 +3568,8 @@ assert.equal(runicPlusAegisDecision.recommendation.status, 'conditional_candidat
 assert.equal(runicPlusAegisDecision.recommendation.candidateHandle, 'candidate:1');
 assert.equal(runicPlusAegisDecision.recommendation.mechanicCoverageComplete, false);
 assert.deepEqual(runicPlusAegisDecision.recommendation.unmodeledMechanics.map(row => row.mechanic).sort(),
-  ['Aegis Intervention', 'Runic Momentum']);
+  ['Runic Momentum'],
+  'the conditional recommendation retains only the independently unresolved Runic mechanics disposition');
 assert.equal(runicPlusAegisDecision.rankedCandidates.every(row => row.worstCaseScore === null), true);
 assert.equal(runicPlusAegisDecision.liveSubmissionAuthorized, false);
 assert.equal(runicPlusAegisDecision.recommendation.liveSubmissionAuthorized, false);
