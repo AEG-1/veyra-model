@@ -266,6 +266,7 @@
       0,
       1
     ],
-    "purpose": "One root candidate removes the only lethal opponent before its first reply; the other candidates leave that opponent alive. Values come only from the maintained known-terminal-outcome utility."
+    "purpose": "One root candidate removes the only lethal opponent before its first reply; the other candidates leave that opponent alive. Values come only from the maintained known-terminal-outcome utility.",
+    "pairedWorldCount": 2
   }
 }
