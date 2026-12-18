@@ -315,7 +315,7 @@ async function main() {
   assert.equal(beforeActionCost.events[0].tokenCost, 10);
   assert.equal(beforeActionCost.events[0].tokenGain, 25);
   assert.deepEqual(beforeActionCost.events[0].tokenSettlement, {
-    schema: 'veyra.native_token_settlement.v1',
+    schema: 'veyra.native_token_settlement.v2',
     before: 40,
     cost: 10,
     costPhase: 'before_action',
@@ -335,6 +335,7 @@ async function main() {
       currentViewerDescriptorSource: 'test-fixture/current-viewer-descriptor',
       currentViewerCostFieldPresent: true,
       currentViewerTokenDescriptorObservations: null,
+      decisionSourceBinding: null,
       transitionEvidence: 'test fixture declares a cost and after-action gain in its action envelope'
     }
   }, 'the default Native consumer preserves the full settlement and decision-time source provenance');
@@ -513,6 +514,7 @@ async function main() {
       currentViewerDescriptorSource: null,
       currentViewerCostFieldPresent: null,
       currentViewerTokenDescriptorObservations: null,
+      decisionSourceBinding: null,
       transitionEvidence: null
     }
   }, 'after-action debit chronology remains explicit and unbound direct actions do not fabricate provenance');
