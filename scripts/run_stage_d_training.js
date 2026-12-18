@@ -494,6 +494,7 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'tests/live-mechanics-hypothesis-provider-contract.cjs',
   'tests/opponent-runtime-state-belief-contract.cjs',
   'tests/strategic-mechanics-r824-continuation-consumer.cjs',
+  'tests/opponent-policy-engine-poison-synergy-r824.cjs',
   'data/plan07_simulator_root_seed_manifest_r557_v4.json',
   'scripts/run_stage_d_training_r557_v4.js',
   'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
