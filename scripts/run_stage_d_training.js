@@ -1823,88 +1823,67 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
         safeTransition = null;
       }
       if (safeTransition !== null) {
-        const formulaDescriptor = Object.getOwnPropertyDescriptor(safeTransition, 'formula');
-        const formulaTransition = !!formulaDescriptor
-          && Object.prototype.hasOwnProperty.call(formulaDescriptor, 'value')
-          && !!formulaDescriptor.value;
-        const gainOnlyIfAliveDescriptor =
-          Object.getOwnPropertyDescriptor(safeTransition, 'gainOnlyIfAlive');
-        const gainOnlyIfAlive = !gainOnlyIfAliveDescriptor
-          || !Object.prototype.hasOwnProperty.call(gainOnlyIfAliveDescriptor, 'value')
-          || gainOnlyIfAliveDescriptor.value !== false;
-        const requiresAliveKnown = !formulaTransition && gainOnlyIfAlive;
-        let actorAliveKnown = !requiresAliveKnown;
-        if (requiresAliveKnown) {
-          try {
-            const aliveDescriptor = Object.getOwnPropertyDescriptor(
-              resourceTransitionActor.public, 'alive'
-            );
-            actorAliveKnown = !!aliveDescriptor
-              && Object.prototype.hasOwnProperty.call(aliveDescriptor, 'value')
-              && typeof aliveDescriptor.value === 'boolean';
-          } catch (_aliveDescriptorError) {
-            actorAliveKnown = false;
+        try {
+          // previewResourceTransition captures transition operands, actor
+          // resource aliases and required alive state in one shared read set.
+          // Do not perform a separate alive preflight here: its Proxy callback
+          // could mutate a resource descriptor before the reducer snapshots it.
+          actorResourceSnapshotAttempted = true;
+          const preview = trainingModules().AdvancedResource.previewResourceTransition(
+            resourceTransitionActor.public, safeTransition
+          );
+          if (preview) {
+            actorResourceSnapshot = { value: preview.before, max: preview.max };
+            values.candidate_resource_transition_delta_known = 1;
+            values.candidate_resource_transition_delta = preview.delta;
+            values.candidate_resource_transition_max_known = 1;
+            values.candidate_resource_transition_max = preview.max;
+            if (typeof preview.consumedBeforeGain === 'boolean') {
+              values.candidate_resource_transition_consumed_before_gain_known = 1;
+              values.candidate_resource_transition_consumed_before_gain =
+                preview.consumedBeforeGain ? 1 : 0;
+            }
+            if (typeof preview.gainAllowed === 'boolean') {
+              values.candidate_resource_transition_gain_allowed_known = 1;
+              values.candidate_resource_transition_gain_allowed = preview.gainAllowed ? 1 : 0;
+            }
+            if (typeof preview.requestedGain === 'number') {
+              values.candidate_resource_transition_requested_gain_known = 1;
+              values.candidate_resource_transition_requested_gain = preview.requestedGain;
+            }
+            if (typeof preview.appliedGain === 'number') {
+              values.candidate_resource_transition_applied_gain_known = 1;
+              values.candidate_resource_transition_applied_gain = preview.appliedGain;
+            }
+          }
+          } catch (error) {
+          // Actor-ledger unknownness/conflicts block a valid transition
+          // preview; malformed formulas/operands stay in a separate class.
+          const actorResourceFields = [
+          'resource', 'advancedResource', 'advanced_resource',
+          'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
+          'sourceFieldStates', 'sourceFieldStates.advanced_resource',
+          'sourceFieldStates.advanced_resource_max', 'alive'
+          ];
+          const actorSourceReadSetRejected =
+          error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+          && ['source_changed_during_snapshot', 'snapshot_read_set_limit'].includes(error?.reason)
+          && actorResourceFields.includes(error?.field);
+          if (error?.code === 'RESOURCE_STATE_UNKNOWN'
+            || error?.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
+            || actorSourceReadSetRejected) {
+          values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
+          } else {
+          // The transition operands can be malformed independently of
+          // the actor's own resource ledger. In that case keep the useful
+          // actor resource feature from one standalone reducer snapshot.
+          actorResourceSnapshotAttempted = false;
+          setTransitionDisposition('malformed');
           }
         }
-        if (!actorAliveKnown) {
-          values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
-        } else {
-          try {
-            actorResourceSnapshotAttempted = true;
-            const preview = trainingModules().AdvancedResource.previewResourceTransition(
-              resourceTransitionActor.public, safeTransition
-            );
-            if (preview) {
-              actorResourceSnapshot = { value: preview.before, max: preview.max };
-              values.candidate_resource_transition_delta_known = 1;
-              values.candidate_resource_transition_delta = preview.delta;
-              values.candidate_resource_transition_max_known = 1;
-              values.candidate_resource_transition_max = preview.max;
-              if (typeof preview.consumedBeforeGain === 'boolean') {
-                values.candidate_resource_transition_consumed_before_gain_known = 1;
-                values.candidate_resource_transition_consumed_before_gain =
-                  preview.consumedBeforeGain ? 1 : 0;
-              }
-              if (typeof preview.gainAllowed === 'boolean') {
-                values.candidate_resource_transition_gain_allowed_known = 1;
-                values.candidate_resource_transition_gain_allowed = preview.gainAllowed ? 1 : 0;
-              }
-              if (typeof preview.requestedGain === 'number') {
-                values.candidate_resource_transition_requested_gain_known = 1;
-                values.candidate_resource_transition_requested_gain = preview.requestedGain;
-              }
-              if (typeof preview.appliedGain === 'number') {
-                values.candidate_resource_transition_applied_gain_known = 1;
-                values.candidate_resource_transition_applied_gain = preview.appliedGain;
-              }
-            }
-          } catch (error) {
-            // Actor-ledger unknownness/conflicts block a valid transition
-            // preview; malformed formulas/operands stay in a separate class.
-            const actorResourceFields = [
-              'resource', 'advancedResource', 'advanced_resource',
-              'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
-              'sourceFieldStates', 'sourceFieldStates.advanced_resource',
-              'sourceFieldStates.advanced_resource_max', 'alive'
-            ];
-            const actorSourceReadSetRejected =
-              error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
-              && ['source_changed_during_snapshot', 'snapshot_read_set_limit'].includes(error?.reason)
-              && actorResourceFields.includes(error?.field);
-            if (error?.code === 'RESOURCE_STATE_UNKNOWN'
-                || error?.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
-                || actorSourceReadSetRejected) {
-              values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
-            } else {
-              // The transition operands can be malformed independently of
-              // the actor's own resource ledger. In that case keep the useful
-              // actor resource feature from one standalone reducer snapshot.
-              actorResourceSnapshotAttempted = false;
-              setTransitionDisposition('malformed');
-            }
-          }
         }
       }
+
     }
   }
   // Candidate action effects and actor resource fraction must describe the
