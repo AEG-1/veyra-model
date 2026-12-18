@@ -1337,7 +1337,8 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   }
   assert.equal(failure, null, 'resource alias read survives a same-realm descriptor trap');
   assert.deepEqual(result, { value: 25, max: 100, sourceKey: 'resource' });
-  assert.equal(trapCalls, 1, 'source provenance descriptor is captured once');
+  assert.equal(trapCalls, 4,
+    'source provenance descriptor is captured once and revalidated in three bounded read-set sweeps');
   assert.deepEqual(calls, { map: 0, filter: 0, some: 0, find: 0, push: 0, includes: 0 },
     'resource alias read must not invoke page-owned Array methods after source snapshot');
   assert.equal(setterCalls, 0, 'resource alias scratch arrays use own numeric data properties');
