@@ -1746,17 +1746,18 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     remainingDamage: 5, totalDamage: 10, turns: 2, turnsRemaining: 1
   }], 'one owner-start tick keeps the exact Engine Math.round residual');
 
-  // A caller Proxy can poison Math.round while its effect record descriptors
-  // are inspected; validation must continue using the module-captured function.
+  // A caller-owned group accessor can poison Math.round before the patch
+  // record is validated; validation must use the module-captured function.
   {
     const originalRound = Object.getOwnPropertyDescriptor(Math, 'round');
     let poisonInstalled = false;
     let poisonedCalls = 0;
-    const effect = new Proxy({
-      remainingDamage: 5, totalDamage: 10, turns: 2, turnsRemaining: 1
-    }, {
-      getOwnPropertyDescriptor(target, key) {
-        if (key === 'remainingDamage' && !poisonInstalled) {
+    const poisonedClockGroup = { ...partialClockGroup };
+    Object.defineProperty(poisonedClockGroup, 'id', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (!poisonInstalled) {
           poisonInstalled = true;
           Object.defineProperty(Math, 'round', {
             ...originalRound,
@@ -1766,18 +1767,9 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
             }
           });
         }
-        return Reflect.getOwnPropertyDescriptor(target, key);
+        return partialClockGroup.id;
       }
     });
-    const poisonedClockGroup = {
-      ...partialClockGroup,
-      options: [partialClockGroup.options[0], {
-        ...partialClockGroup.options[1],
-        patches: [{
-          unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value: [effect]
-        }]
-      }]
-    };
     let poisonedClockSet;
     try {
       poisonedClockSet = LiveHypothesis.buildLiveHypothesisSet({
