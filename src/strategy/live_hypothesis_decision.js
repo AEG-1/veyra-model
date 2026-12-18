@@ -603,7 +603,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
             || !['before_action', 'after_action'].includes(policy.costPhase)
             || !['none', 'declared_gain', 'refund_cost'].includes(policy.gainMode)
             || typeof policy.gainOnlyIfActorAlive !== 'boolean') {
-          throw new TypeError('token transition Engine assumption is malformed or unsupported');
+          throw new TypeError('token transition Engine assumptions are malformed or unsupported');
         }
         resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
           costMode: policy.costMode,
