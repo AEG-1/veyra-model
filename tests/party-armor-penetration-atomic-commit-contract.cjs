@@ -1188,6 +1188,72 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(recipient.armorPenBuff, 0.13);
 }
 
+// Taunt and Bleed have their own verified tuple writers, but their
+// successful writes precede the Party AP plan's final source recheck. A
+// descriptor Proxy can make that later recheck reject after both clocks were
+// advanced. The owner-end boundary must restore the earlier tuples as one
+// failed prelude instead of consuming effects on a turn that did not commit.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+
+  recipient.tauntTurnsRemaining = 1;
+  recipient.tauntSource = 'Taunt';
+  recipient.bleedStacks = 2;
+  recipient.bleedTurns = 1;
+  recipient.dotOwnerStartTicksApplied = true;
+
+  const beforeTaunt = {
+    turns: Object.getOwnPropertyDescriptor(recipient, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(recipient, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(recipient, 'tauntSource')
+  };
+  const beforeBleed = {
+    stacks: Object.getOwnPropertyDescriptor(recipient, 'bleedStacks'),
+    turns: Object.getOwnPropertyDescriptor(recipient, 'bleedTurns')
+  };
+  let injected = false;
+  const proxy = new Proxy(recipient, {
+    getOwnPropertyDescriptor(target, field) {
+      const actual = Reflect.getOwnPropertyDescriptor(target, field);
+      if (field === 'partyArmorPenTurns' && !injected
+          && target.tauntTurnsRemaining === 0 && target.bleedTurns === 0) {
+        injected = true;
+        // Configurable own-data fields may be reported with a changed value.
+        // The Party AP plan must reject this changed source snapshot.
+        return { ...actual, value: actual.value + 1 };
+      }
+      return actual;
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+      && error.unitId === 'recipient'
+      && error.field === 'partyArmorPenTurns'
+      && error.reason === 'destination_changed_after_preflight',
+  'a later Party AP source mismatch must reject the combined owner-end prelude');
+  assert.equal(injected, true,
+    'the hostile Party AP descriptor must be reached after Taunt and Bleed staged writes');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'tauntTurnsRemaining'),
+    beforeTaunt.turns, 'failed owner-end prelude restores the Taunt clock');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'tauntSkipNextOwnerEnd'),
+    beforeTaunt.skip, 'failed owner-end prelude restores the Taunt skip latch');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'tauntSource'),
+    beforeTaunt.source, 'failed owner-end prelude restores the Taunt source');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'bleedStacks'),
+    beforeBleed.stacks, 'failed owner-end prelude restores Bleed stacks');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'bleedTurns'),
+    beforeBleed.turns, 'failed owner-end prelude restores the Bleed clock');
+  assert.equal(recipient.dotOwnerStartTicksApplied, true,
+    'the failed owner-end prelude must not consume the DoT owner-start phase marker');
+  assert.equal(recipient.partyArmorPenTurns, 1,
+    'the descriptor-only mismatch does not mutate the source Party AP ledger');
+  assert.equal(recipient.partyArmorPenBuff, 0.10);
+  assert.equal(recipient.armorPenBuff, 0.13);
+}
+
 // The recipient's own owner-turn expiry clears the temporary contribution
 // exactly once while preserving the recipient's pre-existing armor penetration.
 {
