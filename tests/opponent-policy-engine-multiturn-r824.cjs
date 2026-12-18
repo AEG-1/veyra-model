@@ -3312,6 +3312,79 @@ assert.equal(r389CandidateLengthReads, 0,
 assert.equal(r389UnitsLengthReads, 0,
   'observation-unit-array length must come from its captured own data descriptor, not a Proxy get trap');
 
+// A later readiness descriptor trap can publish a new meter value after the
+// earlier resource field was copied. The combined source read set must reject
+// the stale 100/100 pair and preserve the ordinary first-candidate choice.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const publicState = { resource: 100, resourceMax: 100 };
+  let changed = false;
+  const publicProxy = new Proxy(publicState, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'resourceMax' && !changed) {
+        changed = true;
+        nativeDefineProperty(target, 'resource', {
+          ...nativeGetOwnPropertyDescriptor(target, 'resource'),
+          value: 75
+        });
+      }
+      return descriptor;
+    }
+  });
+  const input = {
+    observation: {
+      perspective: { actorRef: 'self:archer' },
+      units: [{ ref: 'self:archer', public: publicProxy }]
+    },
+    candidates: r389DirectInput.candidates
+  };
+  assert.equal(r389DirectPolicy.selectAction(input), 'candidate:0',
+    'a changed public meter must not promote the ultimate from a stale 100/100 snapshot');
+  assert.equal(changed, true,
+    'the resourceMax descriptor trap must publish the adversarial meter change');
+  assert.equal(publicState.resource, 75,
+    'the caller-published 75/100 meter remains visible after the policy falls back');
+}
+
+// A later candidate's descriptor trap can mutate an earlier candidate after
+// its handle/skill have been copied. Revalidate array length/slots and both
+// decision-bearing candidate fields before using any ultimate classification.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const firstCandidate = { handle: 'candidate:0', skill: 'Deadeye Release' };
+  const laterCandidateState = {
+    handle: 'candidate:1',
+    skill: 'Piercing Starshot'
+  };
+  let changed = false;
+  const laterCandidate = new Proxy(laterCandidateState, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'skill' && !changed) {
+        changed = true;
+        nativeDefineProperty(firstCandidate, 'skill', {
+          ...nativeGetOwnPropertyDescriptor(firstCandidate, 'skill'),
+          value: 'Piercing Starshot'
+        });
+      }
+      return descriptor;
+    }
+  });
+  const input = {
+    observation: r389DirectInput.observation,
+    candidates: [firstCandidate, laterCandidate]
+  };
+  assert.equal(r389DirectPolicy.selectAction(input), 'candidate:0',
+    'a candidate mutation during the scan must suppress stale ultimate ranking and use the first candidate');
+  assert.equal(changed, true,
+    'the later candidate descriptor trap must mutate the earlier scanned candidate');
+  assert.equal(firstCandidate.skill, 'Piercing Starshot',
+    'the caller-published candidate change remains visible after fallback');
+}
+
 let r389RevokedCandidateGets = 0;
 const r389RevokedCandidates = Proxy.revocable([], {
   get() {
