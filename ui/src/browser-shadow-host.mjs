@@ -1228,7 +1228,25 @@ export function createVeyraBrowserShadowHost({
     const rawTargetBinding = ownDataValue(raw, 'targetBinding');
     const rawCostEvidence = ownDataValue(raw, 'tokenCostEvidence');
     const rawReadinessStatus = ownDataValue(raw, 'readinessStatus');
-    const readiness = summarizeHypothesisReadinessGates(ownDataValue(raw, 'readinessGates'));
+    const rawGates = ownDataValue(raw, 'readinessGates');
+    const readinessGates = {};
+    let observedGateCount = 0;
+    let hasBlockedGate = false;
+    let hasUnknownGate = false;
+    for (let index = 0; index < HYPOTHESIS_DISPLAY_GATE_NAMES.length; index += 1) {
+      const name = HYPOTHESIS_DISPLAY_GATE_NAMES[index];
+      const status = ownDataValue(rawGates, name);
+      if (status !== 'satisfied' && status !== 'blocked'
+          && status !== 'not_applicable' && status !== 'unknown') continue;
+      readinessGates[name] = status;
+      observedGateCount += 1;
+      if (status === 'blocked') hasBlockedGate = true;
+      if (status === 'unknown') hasUnknownGate = true;
+    }
+    const summarizedReadinessStatus = hasBlockedGate ? 'blocked'
+      : hasUnknownGate ? 'unknown'
+        : observedGateCount === HYPOTHESIS_DISPLAY_GATE_NAMES.length ? 'ready'
+          : observedGateCount > 0 ? 'incomplete' : 'not_observed';
     return HOST_OBJECT_FREEZE({
       actionType: rawActionType === 'skill' || rawActionType === 'other' ? rawActionType : 'not_observed',
       skillKind: rawSkillKind === 'atk' || rawSkillKind === 'heal'
@@ -1243,8 +1261,8 @@ export function createVeyraBrowserShadowHost({
         ? 'canonical_fixed_game_rule' : 'not_observed',
       readinessStatus: rawReadinessStatus === 'ready' || rawReadinessStatus === 'blocked'
           || rawReadinessStatus === 'unknown' || rawReadinessStatus === 'incomplete'
-        ? rawReadinessStatus : readiness?.status ?? 'not_observed',
-      readinessGates: readiness?.gates ?? HOST_OBJECT_FREEZE({})
+        ? rawReadinessStatus : summarizedReadinessStatus,
+      readinessGates: HOST_OBJECT_FREEZE(readinessGates)
     });
   }
 
