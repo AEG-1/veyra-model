@@ -1063,6 +1063,10 @@ function runUniqueTopDecisionChoiceProbe() {
     'same-root paired replicas must expose identical ordered candidate payloads');
   const probeWorlds = [world, comparisonWorld];
   const probeCandidateSets = [candidateSet, comparisonCandidateSet];
+  // Both replica worlds have the same validated ordered candidate payload and
+  // digest. Use that exact candidate-set binding for the outcome/target join;
+  // the local variable inside bindProbeWorld() is not visible in this scope.
+  const probeLegalActions = candidateSet.legalActions;
   const probeDecisionPointIdentity = createDecisionPointIdentity(world, candidateSet);
   const probePolicies = policies.slice(0, 2);
   const result = Ensemble.runOpponentPolicyEnsemble({
@@ -1088,7 +1092,7 @@ function runUniqueTopDecisionChoiceProbe() {
   assert.ok(result.diagnostics.cells.every(cell => cell.status === 'complete'));
   const expectedUtilities = definition.expectedTerminalUtilities.slice().sort((a, b) => a - b);
   const uniqueTopRows = result.evaluation.worldCells.map(cell => {
-    assert.equal(cell.candidateOutcomes.length, legalActions.length);
+    assert.equal(cell.candidateOutcomes.length, probeLegalActions.length);
     const observedUtilities = cell.candidateOutcomes.map(row => row.utility).sort((a, b) => a - b);
     assert.deepEqual(observedUtilities, expectedUtilities,
       'the retained terminal evaluator must produce two losses and one win for this same-root candidate set');
@@ -1097,7 +1101,7 @@ function runUniqueTopDecisionChoiceProbe() {
       'the decision-choice probe must expose one unique maximum terminal utility');
     assert.ok(top.candidateHandle);
     const topIndex = cell.candidateOutcomes.findIndex(row => row.candidateHandle === top.candidateHandle);
-    assert.equal(legalActions[topIndex].targetId,
+    assert.equal(probeLegalActions[topIndex].targetId,
       'enemy-paladin-' + definition.highThreatTargetPosition,
       'the unique win must come from removing the lethal opponent before its first reply');
     return {
@@ -1124,7 +1128,7 @@ function runUniqueTopDecisionChoiceProbe() {
   process.stdout.write('R824 non-tied terminal-utility decision probe: ' + JSON.stringify({
     evidenceClass: 'synthetic_assumption',
     syntheticOnly: true,
-    rootCandidateCount: legalActions.length,
+    rootCandidateCount: probeLegalActions.length,
     utilityScale: { loss: 0, confirmedDraw: 0.5, win: 1 },
     uniqueTopRows,
     pairedDecisionChoice: comparison.decisionChoice,
