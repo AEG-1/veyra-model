@@ -550,6 +550,59 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
 }
 exerciseBootstrapIdentityOwnDataBoundary();
 
+// Freshness authority is only an own captured monotonic performance.now.
+// Date.now is wall-clock time and must never be used as its fallback.
+function exerciseMissingMonotonicClockDoesNotUseDateNow() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let observedClock;
+  let client = null;
+  const browserHostApi = {
+    createVeyraBrowserShadowHost(options) {
+      observedClock = options.nowImpl();
+      return {
+        startShadow() { return true; },
+        stop() { return false; },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
+      return { refresh() { return true; }, destroy() {} };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    AbortController,
+    // An available wall clock must not be mistaken for monotonic time.
+    Date: { now: () => 900000 },
+    fetch: async () => { throw new Error('clock-only bootstrap must not issue a GET'); },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() { return {}; } },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    __VEYRA_MATCHMAKING_CONTROLLER_R508: MATCHMAKING_API_FIXTURE
+  });
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.ok(client, 'the userscript can install when performance.now is unavailable');
+  assert.equal(typeof client.startShadow, 'function');
+  assert.equal(observedClock, null,
+    'the host receives an unavailable freshness clock instead of Date.now');
+  context.__VEYRA_SHADOW_CONTROLLER_R508__?.destroy();
+}
+exerciseMissingMonotonicClockDoesNotUseDateNow();
+
 // Start must use the URL APIs captured from own data descriptors during
 // bootstrap, not page-replaced globals that may change before the user clicks.
 function exerciseUrlConstructorsPinnedAtBootstrap() {

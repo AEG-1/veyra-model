@@ -843,13 +843,19 @@ export function createVeyraBrowserShadowHost({
   function localStateReadAgeMs() {
     const now = localNow();
     if (lastStateReadAtMs == null || now == null) return null;
-    return hostMathMax(0, hostMathRound(now - lastStateReadAtMs));
+    const delta = now - lastStateReadAtMs;
+    // A monotonic clock cannot move backward. Treat a reset/rollback as
+    // unavailable rather than clamping it to a fresh zero-age observation.
+    if (!hostNumberIsFinite(delta) || delta < 0) return null;
+    return hostMathRound(delta);
   }
 
   function lastResultStateReadAgeMs() {
     const now = localNow();
     if (lastResultStateReadAtMs == null || now == null) return null;
-    return hostMathMax(0, hostMathRound(now - lastResultStateReadAtMs));
+    const delta = now - lastResultStateReadAtMs;
+    if (!hostNumberIsFinite(delta) || delta < 0) return null;
+    return hostMathRound(delta);
   }
 
   function projectLastResultForCurrentFreshness() {
