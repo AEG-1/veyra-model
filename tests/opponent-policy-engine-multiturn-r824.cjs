@@ -2890,8 +2890,9 @@ const r389Worlds = worlds.map((world, index) => {
     'the synthetic Archer token balance must afford the canonical ultimate cost');
   assert.equal(archer.tokensMax, 100,
     'the paired R389 roots must carry an explicit own-data token maximum');
-  archer.hp = 1000000;
-  archer.maxHP = 1000000;
+  // Keep the source fixture's 5,000-HP survival margin: it is enough for
+  // the Archer to take the opening response, while remaining defeatable inside
+  // the 32-ply terminal-completeness horizon.
   archer.alive = true;
   return {
     ...world,
@@ -3209,7 +3210,10 @@ const r389ControlPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-archer-ultimate-conservation-control',
   version: 'r376-archer-rotation-control-v1',
   seed: 38901,
-  defaultProfile: { rotationSlots: ['Deadeye Release'], targetType: 'st_low' }
+  // The Archer-specific candidate set exposes Deadeye Release; the other
+  // Paladin responders expose Power Slash. The ordered alternatives let the
+  // same R376 control remain legal for every actor in the shared roster.
+  defaultProfile: { rotationSlots: ['Deadeye Release', 'Power Slash'], targetType: 'st_low' }
 });
 const r389UltimatePolicy = R389UltimatePolicy.createR389FullMeterUltimateDischargePolicyDescriptor({
   id: 'r824-r389-full-meter-ultimate-discharge'
