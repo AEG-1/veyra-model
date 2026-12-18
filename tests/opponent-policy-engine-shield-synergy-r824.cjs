@@ -282,7 +282,7 @@ function resolveVenomRend(targetMaxHP, poisonTurns, seed) {
   const attacker = api.effects.makeCombatant({
     id: 'r388-venom-rend-actor-' + seed, side: 'ally', class: 'Assassin',
     position: 1, hp: 100000, maxHP: 100000, shield: 0,
-    tokens: 100, tokensMax: 100, advancedResourceName: 'Focus',
+    tokens: 100, tokensMax: 100, advancedResourceName: 'Speed Energy',
     resource: 100, resourceMax: 100, attackCore: 1200, attackEquipment: 0,
     defenseCore: 100, defenseEquipment: 0, critChance: 0, critMultiplier: 1,
     retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0
