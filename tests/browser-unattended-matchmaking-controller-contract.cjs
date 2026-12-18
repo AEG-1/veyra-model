@@ -225,8 +225,10 @@ async function main() {
 }
 
 // Reconciliation may discover a match for an ambiguous join, but it may not
-// replace the identity of a pending start. A changed ID keeps the original
-// start unresolved; a later same-ID reconciliation can safely resume it.
+// replace or silently release the identity of a pending start. A same-ID
+// "matched" observation, just like a different match or a queue observation,
+// is not proof that the original start was not applied. Only explicit
+// not_applied permits a new start request.
 {
   const calls = [];
   let reconcileCount = 0;
@@ -245,9 +247,10 @@ async function main() {
     async reconcile({ operation, requestId, matchId }) {
       calls.push({ method: 'reconcile', operation, requestId, matchId });
       reconcileCount += 1;
-      return reconcileCount === 1
-        ? { status: 'matched', matchId: 'match-other' }
-        : { status: 'matched', matchId: 'match-bound' };
+      if (reconcileCount === 1) return { status: 'matched', matchId: 'match-other' };
+      if (reconcileCount === 2) return { status: 'matched', matchId: 'match-bound' };
+      if (reconcileCount === 3) return { status: 'queued' };
+      return { status: 'not_applied' };
     }
   };
   const h = harness(adapter, ['start-before-reconcile', 'start-after-reconcile']);
@@ -258,15 +261,30 @@ async function main() {
   assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
   assert.equal(h.controller.getStatus().pendingOperation, 'start');
   assert.equal(h.controller.getStatus().requestOutcome, 'ambiguous');
+
   await h.fireNext();
-  const reconcileCalls = calls.filter(row => row.method === 'reconcile');
-  assert.deepEqual(reconcileCalls.map(row => row.matchId), ['match-bound', 'match-bound']);
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start');
+  assert.equal(h.controller.getStatus().lastErrorCode, null,
+    'a same-ID matched observation remains inconclusive rather than releasing the request');
+
+  await h.fireNext();
+  assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required');
+  assert.equal(h.controller.getStatus().pendingOperation, 'start',
+    'a queued observation cannot prove an earlier start was not applied');
+
+  await h.fireNext();
   assert.equal(h.controller.getStatus().status, 'matched');
   assert.equal(h.controller.getStatus().pendingOperation, null);
+  assert.equal(h.controller.getStatus().requestOutcome, 'not_applied');
+
   await h.fireNext();
   const startCalls = calls.filter(row => row.method === 'startMatch');
   assert.deepEqual(startCalls.map(row => row.matchId), ['match-bound', 'match-bound']);
   assert.equal(h.controller.getStatus().status, 'in_match');
+  assert.deepEqual(calls.filter(row => row.method === 'reconcile').map(row => row.requestId),
+    ['start-before-reconcile', 'start-before-reconcile', 'start-before-reconcile', 'start-before-reconcile'],
+    'all reconciliation polls refer to the original ambiguous start request');
   h.controller.stop();
 }
 
