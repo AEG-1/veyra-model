@@ -8,6 +8,8 @@ const path = require('node:path');
 global.__require = id => require(path.resolve(__dirname, '..', id));
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const NativeTransition = global.__require('src/core/native_transition.js');
+const skillRules = global.__require('src/core/skill_rules.js');
 const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
 const currentViewerSkillDescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const currentViewerTargetProvider = require('../src/actions/current_viewer_target_provider.js');
@@ -1356,6 +1358,165 @@ for (const [label, configure, path] of [
   assert.equal(enemy.sourceFieldStates.bleedTurns, 'absent');
   assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
   assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
+}
+
+// R244 captures explicit absence/accessor state for the Engine Frostfire
+// ledger field without inventing an empty active ledger from a UI effect label.
+{
+  const payload = battlePayload();
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.frostfireEffectsFieldState, 'absent');
+  assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
+  assert.equal(Object.hasOwn(enemy.sourceFieldStates, 'frostfireEffects'), false,
+    'Frostfire knownness must remain outside NativeTransition’s strict Stun/Burn sourceFieldStates schema');
+}
+
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(enemyRow, 'frostfireEffects', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('Frostfire ledger accessor must not execute');
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.frostfireEffectsFieldState, 'accessor');
+  assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
+  assert.equal(Object.hasOwn(enemy.sourceFieldStates, 'frostfireEffects'), false);
+  assert.equal(getterCalls, 0);
+}
+
+// Present Frostfire source data uses the dedicated knownness property
+// without widening the strict Stun/Burn sourceFieldStates map.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.frostfireEffects = [{
+    remainingDamage: 20, totalDamage: 20, turns: 2, turnsRemaining: 2
+  }];
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.frostfireEffectsFieldState, 'nonempty_array');
+  assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
+  assert.equal(Object.hasOwn(enemy.sourceFieldStates, 'frostfireEffects'), false);
+}
+
+// The R244 -> R245 Frostfire knownness sidecar must pass through the
+// maintained NativeTransition unchanged for absent, present and accessor
+// source fields. It remains separate from the strict R246 sourceFieldStates
+// map and does not materialize the client ledger as Engine Frostfire state.
+for (const frostfireCase of [
+  {
+    name: 'absent',
+    expected: 'absent',
+    install() {}
+  },
+  {
+    name: 'present',
+    expected: 'nonempty_array',
+    install(row) {
+      row.frostfireEffects = [{
+        remainingDamage: 50,
+        totalDamage: 100,
+        turns: 2,
+        turnsRemaining: 2
+      }];
+    }
+  },
+  {
+    name: 'accessor',
+    expected: 'accessor',
+    install(row, counter) {
+      Object.defineProperty(row, 'frostfireEffects', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          counter.count += 1;
+          throw new Error('R244 Frostfire sidecar must not invoke the source accessor');
+        }
+      });
+    }
+  }
+]) {
+  const payload = battlePayload();
+  const actorRow = payload.teams.ally.players_by_num['1'];
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  actorRow.advanced_class_name = 'Cleric';
+  actorRow.tokens = 10;
+  actorRow.tokens_max = 40;
+  enemyRow.tokens = 20;
+  enemyRow.tokens_max = 40;
+  // NativeTransition validates resource provenance for every roster row, not
+  // only the acting unit. Supply an explicit source-backed zero for this
+  // fixture so the Frostfire sidecar regression reaches the Native consumer.
+  enemyRow.advanced_resource = 0;
+  enemyRow.advanced_resource_max = 100;
+  enemyRow.advanced_resource_name = 'Focus';
+  addCombatProfile(actorRow);
+  addCombatProfile(enemyRow);
+  const accessorCounter = { count: 0 };
+  frostfireCase.install(enemyRow, accessorCounter);
+
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(enemy.frostfireEffectsFieldState, frostfireCase.expected,
+    frostfireCase.name + ' Frostfire state is preserved by the R244/R245 adapter');
+  assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false,
+    'R244 observation never becomes a trusted active Engine ledger');
+  assert.equal(Object.hasOwn(enemy.sourceFieldStates, 'frostfireEffects'), false,
+    'Frostfire state never widens the strict R246 source-field map');
+
+  const transition = NativeTransition.createNativeActionTransition({
+    actionResolvers: {
+      Heal({ state }) {
+        return { afterState: state.slice(), mutations: [], uncertainty: [] };
+      }
+    }
+  });
+  const result = transition(engineInput.roster, {
+    actorId: actor.id,
+    targetId: actor.id,
+    skill: skillRules.getSkill('Heal'),
+    turnBonus: 0,
+    resourceTransition: null,
+    tokenTransition: {
+      cost: 5,
+      gain: 4,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  }, {
+    rng: new RandomStream(940),
+    eventKey: 'r244-native-frostfire-knownness-' + frostfireCase.name
+  });
+
+  const detachedActor = result.afterState.find(unit => unit.id === actor.id);
+  const detachedEnemy = result.afterState.find(unit => unit.id === enemy.id);
+  assert.equal(detachedActor.tokens, 9,
+    'the maintained Native token transition remains operational with Frostfire ' + frostfireCase.name + ' knownness');
+  assert.equal(detachedEnemy.frostfireEffectsFieldState, frostfireCase.expected,
+    'NativeTransition carries the independent Frostfire knownness sidecar');
+  assert.equal(Object.hasOwn(detachedEnemy.sourceFieldStates, 'frostfireEffects'), false,
+    'the strict R246 provenance record remains unchanged after Native detachment');
+  assert.equal(accessorCounter.count, 0,
+    frostfireCase.name + ' raw Frostfire accessors must never execute');
 }
 
 {

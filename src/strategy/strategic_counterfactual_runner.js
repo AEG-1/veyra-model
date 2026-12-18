@@ -95,7 +95,8 @@ const ALLOWED_UNIT_FIELDS = new Set([
   'reviveShieldTurns', ...SHIELD_LAYER_FIELDS, 'partyArmorPenTurns', 'partyArmorPenBuff', 'armorPenBuff',
   'partyArmorPenSkipNextOwnerEnd', 'partyArmorPenApplierId', 'aegisProtections', 'miracleThreadUsed',
   'resourceMax', 'resource_max', 'advancedResource', 'advanced_resource', 'advancedResourceMax',
-  'advanced_resource_max', 'advancedResourceName', 'advanced_resource_name'
+  'advanced_resource_max', 'advancedResourceName', 'advanced_resource_name',
+  'frostfireEffectsFieldState'
 ]);
 
 function stableValue(value) {
@@ -1094,6 +1095,63 @@ function buildTargetMarkTransitions(beforeRoster, afterRoster, applierId) {
   };
 }
 
+const FROSTFIRE_SOURCE_FIELD_STATES = new Set([
+  'absent', 'empty_array', 'nonempty_array', 'inherited', 'accessor',
+  'undefined', 'null', 'empty_string', 'nonempty_string',
+  'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
+  'boolean_true', 'boolean_false', 'empty_object', 'nonempty_object', 'malformed_type',
+  'uninspectable'
+]);
+
+function validateFrostfireSourceFieldState(unit, index) {
+  const field = 'frostfireEffectsFieldState';
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    throw new TypeError(`combatants[${index}].${field} could not be inspected`);
+  }
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(unit);
+    } catch (_prototypeError) {
+      throw new TypeError(`combatants[${index}].${field} prototype could not be inspected`);
+    }
+    const seen = new Set([unit]);
+    let depth = 0;
+    while (prototype !== null) {
+      if (seen.has(prototype) || depth >= 128) {
+        throw new TypeError(`combatants[${index}].${field} prototype chain is not inspectable`);
+      }
+      seen.add(prototype);
+      depth += 1;
+      let inherited;
+      try {
+        inherited = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_inheritedError) {
+        throw new TypeError(`combatants[${index}].${field} inherited descriptor could not be inspected`);
+      }
+      if (inherited) {
+        throw new TypeError(`combatants[${index}].${field} must be an own enumerable data property`);
+      }
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_nextPrototypeError) {
+        throw new TypeError(`combatants[${index}].${field} prototype chain is not inspectable`);
+      }
+    }
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
+    throw new TypeError(`combatants[${index}].${field} must be an own enumerable data property`);
+  }
+  if (typeof descriptor.value !== 'string' || !FROSTFIRE_SOURCE_FIELD_STATES.has(descriptor.value)) {
+    throw new TypeError(`combatants[${index}].${field} is not a recognized R244 source state`);
+  }
+  return descriptor.value;
+}
+
 function validateCombatant(unit, index) {
   const unknownFields = Object.keys(unit || {}).filter(field => !ALLOWED_UNIT_FIELDS.has(field));
   if (unknownFields.length) {
@@ -1151,6 +1209,12 @@ function validateCombatant(unit, index) {
   if (!Array.isArray(unit.frostfireEffects) || unit.frostfireEffects.length > 1) {
     throw new TypeError(`combatants[${index}].frostfireEffects must be an explicit array with at most one target-scoped effect`);
   }
+  // This is provenance about the observed R244 input, not the simulator's
+  // current Frostfire ledger. A mechanics hypothesis may add, remove or vary
+  // the simulated ledger while retaining the original source-knownness label.
+  // Validate the sidecar's own-data shape and enum, but never gate simulated
+  // effect state or candidate legality on the captured source label.
+  validateFrostfireSourceFieldState(unit, index);
   for (const [effectIndex, effect] of unit.frostfireEffects.entries()) {
     if (!effect || typeof effect !== 'object' || Array.isArray(effect)
         || !Number.isSafeInteger(effect.remainingDamage) || effect.remainingDamage < 0

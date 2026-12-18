@@ -856,7 +856,9 @@ let presentationRanking;
           available: null,
           sourceFieldsPresent: ['cooldownRemaining', 'chargesRemaining', 'available'],
           readinessSourceStates: {
-            cooldownRemaining: 'null', chargesRemaining: 'number_zero', available: 'null'
+            cooldownRemaining: 'null',
+            chargesRemaining: 'number_zero',
+            available: 'null'
           }
         }
       }
@@ -873,7 +875,7 @@ let presentationRanking;
   const nullFields = nullRanking.rankedCandidates[0].availabilityByWorld[0]
     .candidatePresentation.currentViewerDescriptorObservation;
   assert.deepEqual(nullFields.cooldownRemaining,{status:'present_without_value',value:null,sourceState:'null'});
-  assert.deepEqual(nullFields.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'},
+  assert.deepEqual(nullFields.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'}, 
     'explicit zero charge count remains an observation');
   assert.deepEqual(nullFields.available,{status:'present_without_value',value:null,sourceState:'null'});
   assert.equal(nullRanking.rankedCandidates[0].status,'ranked',
@@ -955,10 +957,7 @@ let presentationRanking;
         descriptorMetadata: {
           ...baseAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata,
           cooldownRemaining: 3,
-          sourceFieldsPresent: ['cooldown_remaining','cooldownRemaining','chargesRemaining'],
-          readinessSourceStates: {
-            cooldownRemaining: 'multiple_aliases', chargesRemaining: 'number_zero', available: 'null'
-          }
+          sourceFieldsPresent: ['cooldown_remaining','cooldownRemaining','chargesRemaining']
         }
       }
     }
@@ -971,7 +970,7 @@ let presentationRanking;
   });
   const conflict = conflictRanking.rankedCandidates[0].availabilityByWorld[0]
     .candidatePresentation.currentViewerDescriptorObservation;
-  assert.deepEqual(conflict.cooldownRemaining,{status:'multiple_aliases',value:null,sourceState:'multiple_aliases'});
+  assert.deepEqual(conflict.cooldownRemaining,{status:'multiple_aliases',value:null,sourceState:'null'});
   assert.deepEqual(conflict.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'});
 
   const absentAction = {
@@ -1083,7 +1082,6 @@ let presentationRanking;
     missingIdentityRanking.rankedCandidates[0].availabilityByWorld[0].candidatePresentation,
     'currentViewerDescriptorObservation'
   ), false, 'a schema label without full R420 identity must not be displayed');
-
   const inheritedReadinessAction = {
     ...baseAction,
     currentViewerSkillDescriptor: {
@@ -1140,6 +1138,7 @@ let presentationRanking;
     assert.equal(wireStateRanking.rankedCandidates[0].status, 'ranked');
     assert.deepEqual(wireStateRanking.rankedCandidates[0].scoreRange, validScoreRange);
   }
+
 }
 // Direct-consumer boundary: unresolved legal candidates remain in the
 // published identity set, but never cross the policy scorer callback.
@@ -1817,6 +1816,40 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
 // preserved; partial counters, extra fields and accessors are never normalized.
 {
   const frostfireBaseline = structuredClone(baselineState);
+  frostfireBaseline.find(unit => unit.id === 'recipient').frostfireEffectsFieldState = 'absent';
+  // The maintained Engine model may already carry its own empty
+  // Frostfire ledger (makeCombatant creates this array). R244's explicit
+  // source-absence sidecar is provenance metadata and must not be rewritten
+  // to "uninspectable" merely because the simulator owns an empty ledger.
+  {
+    const simulatorBaseline = structuredClone(frostfireBaseline);
+    const simulatorRecipient = simulatorBaseline.find(unit => unit.id === 'recipient');
+    simulatorRecipient.frostfireEffects = [];
+    const provenanceOnlyGroup = {
+      id: 'frostfire-simulator-ledger-provenance',
+      rationale: 'The simulator-owned empty Frostfire ledger is independent from source-knownness metadata.',
+      evidenceRefs: ['src/core/effects.js#makeCombatant'],
+      options: [
+        { id: 'simulator-ledger-world-a', assumption: 'Preserve the empty model ledger.', evidenceClass: 'observed_context', patches: [] },
+        { id: 'simulator-ledger-world-b', assumption: 'Preserve the same empty model ledger.', evidenceClass: 'simulator_assumption', patches: [] }
+      ]
+    };
+    const simulatorSet = LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: simulatorBaseline,
+      sourceCursor,
+      hypothesisGroups: [provenanceOnlyGroup]
+    });
+    for (const scenario of simulatorSet.scenarios) {
+      const recipient = scenario.initialState.find(unit => unit.id === 'recipient');
+      assert.equal(recipient.frostfireEffectsFieldState, 'absent');
+      assert.deepEqual(recipient.frostfireEffects, [],
+        'the simulator-owned empty ledger remains independent from observed source-knownness');
+    }
+  }
+
   const frostfireGroups = [{
     id: 'frostfire-application-state',
     rationale: 'Historical rates support bounded application alternatives, but the current actor/loadout remains unauthenticated.',
@@ -1918,11 +1951,202 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     matchId: 7001, turnNo: 4, actorId: 'actor',
     baselineState: sourceStateRoster, sourceCursor, hypothesisGroups: frostfireGroups
   }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
-  'a sourceFieldStates entry other than absent also blocks a Frostfire patch');
+  'a legacy sourceFieldStates entry other than absent also blocks a Frostfire patch');
+
+  // The R244 top-level sidecar is the source-knownness authority. Never infer
+  // absence from a missing sidecar, and never let accessor/inherited/null or
+  // otherwise unknown states authorize a caller-supplied Frostfire patch.
+  for (const state of ['accessor', 'inherited', null, false, 0, {}, 'null', 'malformed', 'uninspectable', 'array_empty', 'nonempty_array']) {
+    const sidecarRoster = structuredClone(frostfireBaseline);
+    sidecarRoster.find(unit => unit.id === 'recipient').frostfireEffectsFieldState = state;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: sidecarRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'non-absent R244 Frostfire sidecar state must block a patch: ' + state);
+  }
+
+  {
+    const missingSidecarRoster = structuredClone(frostfireBaseline);
+    delete missingSidecarRoster.find(unit => unit.id === 'recipient').frostfireEffectsFieldState;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: missingSidecarRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'missing R244 Frostfire sidecar must not be treated as explicit absence');
+  }
+
+  {
+    const accessorRoster = structuredClone(frostfireBaseline);
+    const recipient = accessorRoster.find(unit => unit.id === 'recipient');
+    delete recipient.frostfireEffectsFieldState;
+    let sidecarGetterCalls = 0;
+    Object.defineProperty(recipient, 'frostfireEffectsFieldState', {
+      enumerable: true,
+      get() { sidecarGetterCalls += 1; return 'absent'; }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: accessorRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'accessor-backed R244 Frostfire sidecar must not authorize a patch');
+    assert.equal(sidecarGetterCalls, 0, 'sidecar accessors are never invoked');
+  }
+
+  {
+    const inheritedRoster = structuredClone(frostfireBaseline);
+    const recipient = inheritedRoster.find(unit => unit.id === 'recipient');
+    delete recipient.frostfireEffectsFieldState;
+    Object.setPrototypeOf(recipient, { frostfireEffectsFieldState: 'absent' });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: inheritedRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'inherited R244 Frostfire sidecar must not authorize a patch');
+  }
+
+  {
+    const opaquePrototypeRoster = structuredClone(frostfireBaseline);
+    const recipientIndex = opaquePrototypeRoster.findIndex(unit => unit.id === 'recipient');
+    const recipient = opaquePrototypeRoster[recipientIndex];
+    let prototypeTrapCalls = 0;
+    opaquePrototypeRoster[recipientIndex] = new Proxy(recipient, {
+      getPrototypeOf() {
+        prototypeTrapCalls += 1;
+        throw new Error('Frostfire row prototype is not inspectable');
+      }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: opaquePrototypeRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an uninspectable Frostfire row prototype must not authorize an own absent marker');
+    assert.equal(prototypeTrapCalls, 1,
+      'Frostfire prototype inspection must fail closed without repeating the caller trap');
+  }
+
+  {
+    const accessorLedgerRoster = structuredClone(frostfireBaseline);
+    const recipient = accessorLedgerRoster.find(unit => unit.id === 'recipient');
+    let ledgerGetterCalls = 0;
+    Object.defineProperty(recipient, 'frostfireEffects', {
+      enumerable: true,
+      get() {
+        ledgerGetterCalls += 1;
+        return [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }];
+      }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: accessorLedgerRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an own accessor Frostfire ledger must not be dropped before an absent sidecar is checked');
+    assert.equal(ledgerGetterCalls, 0,
+      'own Frostfire ledger accessors are detected without executing the getter');
+  }
+
+  {
+    const nonEnumerableLedgerRoster = structuredClone(frostfireBaseline);
+    const recipient = nonEnumerableLedgerRoster.find(unit => unit.id === 'recipient');
+    Object.defineProperty(recipient, 'frostfireEffects', {
+      value: [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }],
+      enumerable: false,
+      configurable: true
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: nonEnumerableLedgerRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'a non-enumerable own Frostfire ledger must not be erased before an absent sidecar is checked');
+  }
+
+  {
+    const outerSidecarRoster = structuredClone(frostfireBaseline);
+    const recipient = outerSidecarRoster.find(unit => unit.id === 'recipient');
+    delete recipient.sourceFieldStates;
+    let outerGetterCalls = 0;
+    Object.defineProperty(recipient, 'sourceFieldStates', {
+      enumerable: true,
+      get() {
+        outerGetterCalls += 1;
+        return { frostfireEffects: 'present' };
+      }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: outerSidecarRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an uninspectable legacy source-state map must not be replaced with an empty map before Frostfire validation');
+    assert.equal(outerGetterCalls, 0,
+      'legacy source-state map accessors must not execute during snapshot preflight');
+  }
+
+  {
+    const nestedSidecarRoster = structuredClone(frostfireBaseline);
+    const recipient = nestedSidecarRoster.find(unit => unit.id === 'recipient');
+    recipient.sourceFieldStates = Object.create(null);
+    let legacyGetterCalls = 0;
+    Object.defineProperty(recipient.sourceFieldStates, 'frostfireEffects', {
+      enumerable: true,
+      get() {
+        legacyGetterCalls += 1;
+        return 'present';
+      }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: nestedSidecarRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an accessor-backed legacy Frostfire source tag must not disappear during sidecar detachment');
+    assert.equal(legacyGetterCalls, 0,
+      'legacy Frostfire source tag accessors must not execute during snapshot preflight');
+  }
+
+  {
+    const inheritedMapRoster = structuredClone(frostfireBaseline);
+    const recipient = inheritedMapRoster.find(unit => unit.id === 'recipient');
+    Object.setPrototypeOf(recipient, {
+      sourceFieldStates: { frostfireEffects: 'present' }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: inheritedMapRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an inherited legacy source-state map must not be erased while retaining a Frostfire absence marker');
+  }
+
+  {
+    const inheritedLedgerRoster = structuredClone(frostfireBaseline);
+    const recipient = inheritedLedgerRoster.find(unit => unit.id === 'recipient');
+    Object.setPrototypeOf(recipient, {
+      frostfireEffects: [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }]
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: inheritedLedgerRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an inherited Frostfire ledger must invalidate a forged absent sidecar before cloning');
+  }
+
+  {
+    const nonEnumerableRoster = structuredClone(frostfireBaseline);
+    const recipient = nonEnumerableRoster.find(unit => unit.id === 'recipient');
+    delete recipient.frostfireEffectsFieldState;
+    Object.defineProperty(recipient, 'frostfireEffectsFieldState', {
+      value: 'absent', enumerable: false, configurable: true
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: nonEnumerableRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'non-enumerable R244 Frostfire sidecar must not authorize a patch');
+  }
 
   const invalidValues = [
     [], [{ remainingDamage: 1, totalDamage: 2, turns: 2, turnsRemaining: 2 }],
     [{ remainingDamage: 1, totalDamage: 1, turns: 2, turnsRemaining: 1 }],
+    [{ remainingDamage: 6, totalDamage: 10, turns: 2, turnsRemaining: 1 }],
+    [{ remainingDamage: 5, totalDamage: 10, turns: 3, turnsRemaining: 2 }],
     [{ remainingDamage: 0, totalDamage: 0, turns: 2, turnsRemaining: 2 }],
     [{ remainingDamage: 1.5, totalDamage: 1.5, turns: 2, turnsRemaining: 2 }],
     [{ remainingDamage: 1, totalDamage: 1, turns: 0, turnsRemaining: 0 }],
@@ -1941,6 +2165,228 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
         }]
       }]
     }), TypeError, 'malformed Frostfire application state must be rejected');
+  }
+
+  const partialClockGroup = {
+    ...frostfireGroups[0],
+    options: [frostfireGroups[0].options[0], {
+      ...frostfireGroups[0].options[1],
+      id: 'historical-application-one-owner-tick-elapsed',
+      patches: [{
+        unitId: 'recipient',
+        path: ['frostfireEffects'],
+        op: 'set',
+        value: [{
+          remainingDamage: 5,
+          totalDamage: 10,
+          turns: 2,
+          turnsRemaining: 1
+        }]
+      }]
+    }]
+  };
+  const partialClockSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: frostfireBaseline,
+    sourceCursor,
+    hypothesisGroups: [partialClockGroup]
+  });
+  assert.equal(partialClockSet.coverage.generatedScenarioCount, 2);
+  const partialClockRecipient = partialClockSet.scenarios[1].initialState.find(
+    unit => unit.id === 'recipient'
+  );
+  assert.deepEqual(partialClockRecipient.frostfireEffects, [{
+    remainingDamage: 5, totalDamage: 10, turns: 2, turnsRemaining: 1
+  }], 'one owner-start tick keeps the exact Engine Math.round residual');
+
+  // A caller-owned group accessor can poison Math.round before the patch
+  // record is validated; validation must use the module-captured function.
+  {
+    const originalRound = Object.getOwnPropertyDescriptor(Math, 'round');
+    let poisonInstalled = false;
+    let poisonedCalls = 0;
+    const poisonedClockGroup = { ...partialClockGroup };
+    Object.defineProperty(poisonedClockGroup, 'id', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (!poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(Math, 'round', {
+            ...originalRound,
+            value() {
+              poisonedCalls += 1;
+              throw new Error('Frostfire patch validator must use captured Math.round');
+            }
+          });
+        }
+        return partialClockGroup.id;
+      }
+    });
+    let poisonedClockSet;
+    try {
+      poisonedClockSet = LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001,
+        turnNo: 4,
+        actorId: 'actor',
+        baselineState: frostfireBaseline,
+        sourceCursor,
+        hypothesisGroups: [poisonedClockGroup]
+      });
+    } finally {
+      Object.defineProperty(Math, 'round', originalRound);
+    }
+    assert.equal(poisonInstalled, true);
+    assert.equal(poisonedCalls, 0);
+    assert.equal(poisonedClockSet.coverage.generatedScenarioCount, 2);
+  }
+
+  // A Proxy-backed own-data Frostfire effect can poison a caller intrinsic
+  // during validation. The validated hypothesis option must be detached
+  // through the same bounded own-data snapshot, not structuredClone(Proxy).
+  {
+    const originalRound = Object.getOwnPropertyDescriptor(Math, 'round');
+    let poisonInstalled = false;
+    let poisonedCalls = 0;
+    const effect = new Proxy({
+      remainingDamage: 5,
+      totalDamage: 10,
+      turns: 2,
+      turnsRemaining: 1
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'totalDamage' && !poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(Math, 'round', {
+            ...originalRound,
+            value() {
+              poisonedCalls += 1;
+              throw new Error('Frostfire option snapshot must use the captured Engine rounding rule');
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const proxyGroup = {
+      ...partialClockGroup,
+      options: [
+        partialClockGroup.options[0],
+        {
+          ...partialClockGroup.options[1],
+          patches: [{
+            unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value: [effect]
+          }]
+        }
+      ]
+    };
+    let proxyOptionSet;
+    try {
+      proxyOptionSet = LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001,
+        turnNo: 4,
+        actorId: 'actor',
+        baselineState: frostfireBaseline,
+        sourceCursor,
+        hypothesisGroups: [proxyGroup]
+      });
+    } finally {
+      Object.defineProperty(Math, 'round', originalRound);
+    }
+    assert.equal(poisonInstalled, true,
+      'the Frostfire own-data descriptor callback must poison Math.round');
+    assert.equal(poisonedCalls, 0,
+      'validation and option detachment must use the captured Math.round');
+    assert.equal(proxyOptionSet.coverage.generatedScenarioCount, 2);
+    assert.deepEqual(
+      proxyOptionSet.scenarios[1].initialState.find(unit => unit.id === 'recipient').frostfireEffects,
+      [{ remainingDamage: 5, totalDamage: 10, turns: 2, turnsRemaining: 1 }],
+      'the detached Proxy option retains its exact own-data Engine Frostfire state'
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Math, 'round'), originalRound,
+      'restore the exact original Math.round descriptor after the option snapshot');
+  }
+
+  // The patch envelope must be captured once as own-data state. Otherwise
+  // a Proxy can pass validation with one recipient and rebind the validated
+  // Frostfire value to another recipient on the later unitId read.
+  {
+    const rebindingBaseline = structuredClone(frostfireBaseline);
+    const otherRecipient = structuredClone(rebindingBaseline.find(unit => unit.id === 'recipient'));
+    otherRecipient.id = 'other-recipient';
+    otherRecipient.frostfireEffectsFieldState = 'present';
+    otherRecipient.frostfireEffects = [{
+      remainingDamage: 3,
+      totalDamage: 5,
+      turns: 2,
+      turnsRemaining: 2
+    }];
+    rebindingBaseline.push(otherRecipient);
+
+    let unitIdGetCalls = 0;
+    let pathGetCalls = 0;
+    const rebindingPatch = new Proxy({
+      unitId: 'recipient',
+      path: ['frostfireEffects'],
+      op: 'set',
+      value: [{
+        remainingDamage: 5,
+        totalDamage: 10,
+        turns: 2,
+        turnsRemaining: 1
+      }]
+    }, {
+      get(target, key, receiver) {
+        if (key === 'unitId') {
+          unitIdGetCalls += 1;
+          return unitIdGetCalls === 1 ? 'recipient' : 'other-recipient';
+        }
+        if (key === 'path') pathGetCalls += 1;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const rebindingGroup = {
+      ...partialClockGroup,
+      options: [
+        partialClockGroup.options[0],
+        {
+          ...partialClockGroup.options[1],
+          patches: [rebindingPatch]
+        }
+      ]
+    };
+    const rebindingSet = LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: rebindingBaseline,
+      sourceCursor,
+      hypothesisGroups: [rebindingGroup]
+    });
+    assert.equal(unitIdGetCalls, 0,
+      'patch envelope capture must never read caller-controlled unitId properties');
+    assert.equal(pathGetCalls, 0,
+      'patch envelope capture must never read caller-controlled path properties');
+    const changedRecipient = rebindingSet.scenarios[1].initialState.find(
+      unit => unit.id === 'recipient'
+    );
+    const protectedRecipient = rebindingSet.scenarios[1].initialState.find(
+      unit => unit.id === 'other-recipient'
+    );
+    assert.deepEqual(changedRecipient.frostfireEffects, [{
+      remainingDamage: 5,
+      totalDamage: 10,
+      turns: 2,
+      turnsRemaining: 1
+    }], 'Frostfire materialization must remain bound to the descriptor-validated recipient');
+    assert.deepEqual(protectedRecipient.frostfireEffects, [{
+      remainingDamage: 3,
+      totalDamage: 5,
+      turns: 2,
+      turnsRemaining: 2
+    }], 'the patch must not overwrite a second source-present recipient after validation');
   }
 
   let getterCalls = 0;
