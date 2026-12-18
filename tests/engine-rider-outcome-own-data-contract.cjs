@@ -517,18 +517,74 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       'sourceFieldStates', 'invalid_member', () => getterReads);
   }
 
-  // The maintained R244 Native producer can emit exactly 22 tags. The
-  // boundary accepts that maximum but rejects a larger ownKeys report before
-  // fetching any per-key descriptor.
+  {
+    const actor = makeNativeCombatant('native-mechanic-unknown-sidecar-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-unknown-sidecar-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    const roster = [actor, defender];
+    const sourceFieldStates = {
+      ...makeStatusTags(defender),
+      unregisteredSourceTag: 'absent'
+    };
+    // Establish the no-mutation baseline before adding the descriptor-counting
+    // Proxy so test-side reflection does not count as Native consumer activity.
+    defender.sourceFieldStates = sourceFieldStates;
+    const before = snapshotNativeRosterWithoutSourceFieldStates(roster);
+    let descriptorReads = 0;
+    Object.defineProperty(defender, 'sourceFieldStates', {
+      value: new Proxy(sourceFieldStates, {
+        getOwnPropertyDescriptor(target, key) {
+          descriptorReads += 1;
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        }
+      }),
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55819),
+      eventKey: 'native-mechanic-unregistered-source-tag'
+    }), error => error.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+      && error.field === 'sourceFieldStates' && error.reason === 'unknown_member',
+    'an unregistered in-cap source tag must be rejected at the Native consumer boundary');
+    assert.equal(descriptorReads, 0,
+      'Native must reject an unregistered tag before per-key descriptor reads');
+    Object.defineProperty(defender, 'sourceFieldStates', {
+      value: sourceFieldStates,
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+    assert.deepEqual(snapshotNativeRosterWithoutSourceFieldStates(roster), before,
+      'unregistered source-tag rejection must leave the caller roster unchanged');
+  }
+
+  // The maintained R244 Native producer can emit exactly 32 tags across the
+  // core ledger, Poison/Bleed, Revive, Stun/Burn, Taunt and role-applicable
+  // combat-profile fields. The boundary accepts that maximum but rejects a
+  // larger ownKeys report before fetching any per-key descriptor.
   {
     const actor = makeNativeCombatant('native-mechanic-max-sidecar-attacker', 'ally');
     const defender = makeNativeCombatant('native-mechanic-max-sidecar-defender', 'enemy');
     const action = makeNativeAttackAction(actor.id, defender.id);
     const sourceFieldStates = makeStatusTags(defender);
-    for (let index = 0; index < 17; index += 1) {
-      sourceFieldStates['native-source-field-' + index] = 'absent';
+    const r244SourceFieldNames = [
+      'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
+      'advanced_resource', 'advanced_resource_max', 'advanced_resource_name',
+      'advanced_class_name', 'role',
+      'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+      'reviveShieldAmount', 'reviveShieldTurns',
+      'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+      'attack_core_effective', 'equipment_attack', 'pet_attack_contribution',
+      'defense_core_effective', 'equipment_defense',
+      'pet_defense_contribution', 'pet_defense_raw_total', 'alive'
+    ];
+    for (let index = 0; index < r244SourceFieldNames.length; index += 1) {
+      sourceFieldStates[r244SourceFieldNames[index]] = 'absent';
     }
-    assert.equal(Object.keys(sourceFieldStates).length, 22);
+    assert.equal(Object.keys(sourceFieldStates).length, 32,
+      'the positive boundary canary must use the exact 27 R244 tags outside the five R246 mechanic tags');
     defender.sourceFieldStates = sourceFieldStates;
     const result = nativeTransition([actor, defender], action, {
       rng: new api.triggers.RandomStream(55821),
@@ -544,7 +600,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     const action = makeNativeAttackAction(actor.id, defender.id);
     const roster = [actor, defender];
     const before = snapshotNativeRosterWithoutSourceFieldStates(roster);
-    const oversizedKeys = Array.from({ length: 23 }, (_, index) => 'reported-field-' + index);
+    const oversizedKeys = Array.from({ length: 33 }, (_, index) => 'reported-field-' + index);
     let ownKeysCalls = 0;
     let descriptorReads = 0;
     const sourceFieldStates = new Proxy(Object.create(null), {
@@ -579,7 +635,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   }
 
   // Bound the outer caller-owned combatant reflection before any
-  // per-key descriptor read, independently of the nested 22-key sidecar cap.
+  // per-key descriptor read, independently of the nested 32-key sidecar cap.
   {
     const actor = makeNativeCombatant('native-mechanic-oversized-combatant-attacker', 'ally');
     const defender = makeNativeCombatant('native-mechanic-oversized-combatant-defender', 'enemy');

@@ -63,6 +63,7 @@ const NATIVE_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
 const NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const NATIVE_SNAPSHOT_NUMBER_IS_FINITE = Number.isFinite;
 const NATIVE_SNAPSHOT_OBJECT_IS = Object.is;
+const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v1';
 const NATIVE_SNAPSHOT_REFLECT_SET = Reflect.set;
 const NATIVE_SNAPSHOT_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
 const NATIVE_SNAPSHOT_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
@@ -1291,6 +1292,8 @@ function applyTokenGain(actor, token) {
     gainPhase: token.gainPhase,
     afterCost: token.afterCost,
     requestedGain: token.gain,
+    eligibleGain: requestedGain,
+    gainOnlyIfActorAlive: token.gainOnlyIfActorAlive,
     gainAllowed,
     appliedGain: after - beforeGain,
     overflow: NATIVE_SNAPSHOT_MATH_MAX(0, beforeGain + requestedGain - token.max),
@@ -1304,6 +1307,11 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
   const targetBefore = action.targetId == null ? null : byId(beforeState, action.targetId, 'pre-action target');
   const targetAfter = action.targetId == null ? null : byId(afterState, action.targetId, 'post-action target');
+  const legalityEvidence = action.legalityEvidence && typeof action.legalityEvidence === 'object'
+    ? action.legalityEvidence : null;
+  const tokenCostEvidence = legalityEvidence?.tokenCost;
+  const currentViewerSkillEvidence = legalityEvidence?.currentViewerSkillDescriptor;
+  const tokenTransitionEvidence = legalityEvidence?.tokenTransition;
   const event = {
     type: 'action_resolved',
     actorId: action.actorId,
@@ -1314,7 +1322,38 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
     actorShieldDelta: Number(actorAfter.shield || 0) - Number(actorBefore.shield || 0),
     tokensAfter: tokenResult.after,
     tokenCost: tokenResult.cost,
-    tokenGain: tokenResult.appliedGain
+    tokenGain: tokenResult.appliedGain,
+    // This is the modeled Engine settlement, not a server acceptance receipt.
+    // Retain the declared gain separately from the gain request allowed by the
+    // post-action survival gate so death suppression is auditable.
+    tokenSettlement: {
+      schema: NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA,
+      before: tokenResult.before,
+      cost: tokenResult.cost,
+      costPhase: tokenResult.costPhase,
+      afterCost: tokenResult.afterCost,
+      gainPhase: tokenResult.gainPhase,
+      declaredGain: tokenResult.requestedGain,
+      requestedGain: tokenResult.eligibleGain,
+      gainOnlyIfActorAlive: tokenResult.gainOnlyIfActorAlive,
+      gainAllowed: tokenResult.gainAllowed,
+      appliedGain: tokenResult.appliedGain,
+      overflow: tokenResult.overflow,
+      after: tokenResult.after,
+      max: tokenResult.max,
+      provenance: {
+        costRuleSource: typeof tokenCostEvidence?.source === 'string'
+          ? tokenCostEvidence.source : null,
+        costRuleAuthority: typeof tokenCostEvidence?.authority === 'string'
+          ? tokenCostEvidence.authority : null,
+        currentViewerDescriptorSource: typeof currentViewerSkillEvidence?.source === 'string'
+          ? currentViewerSkillEvidence.source : null,
+        currentViewerCostFieldPresent: NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(currentViewerSkillEvidence?.sourceFieldsPresent)
+          ? nativeSnapshotArrayIncludes(currentViewerSkillEvidence.sourceFieldsPresent, 'cost') : null,
+        transitionEvidence: typeof tokenTransitionEvidence === 'string'
+          ? tokenTransitionEvidence : null
+      }
+    }
   };
   if (targetBefore && targetAfter) {
     event.targetHpDelta = targetAfter.hp - targetBefore.hp;
@@ -1350,10 +1389,30 @@ const NATIVE_MECHANIC_STATE_FIELD_NAMES = Object.freeze([
 const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
 ]);
-// The maintained R244 Native producer emits at most 22 source tags:
-// 10 core Engine fields + 6 additional status fields + 5 R246 mechanic
-// fields + alive. Keep this consumer ceiling aligned with that producer.
-const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = 22;
+// The maintained R244 Native producer emits at most 32 source tags:
+// 10 core Engine fields + 4 Poison/Bleed fields + 2 Revive fields +
+// 5 R246 Stun/Burn fields + 3 Taunt fields + 7 current combat-profile
+// fields + alive. Keep this bounded consumer ceiling aligned with the
+// exact producer projection; roster rows with fewer role-applicable profile
+// fields naturally emit fewer tags.
+const NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS = Object.freeze([
+  // R244 core combatant fields (role is present only when it supplies class).
+  'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
+  'advanced_resource', 'advanced_resource_max', 'advanced_resource_name',
+  'advanced_class_name', 'role',
+  // R244 Poison/Bleed, Revive, Stun/Burn and Taunt status observations.
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns',
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+  // The controlled actor contributes three attack and four defense channels;
+  // non-actor rows contribute only their applicable defense channels.
+  'attack_core_effective', 'equipment_attack', 'pet_attack_contribution',
+  'defense_core_effective', 'equipment_defense',
+  'pet_defense_contribution', 'pet_defense_raw_total',
+  'alive'
+]);
+const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS.length;
 // Combatant records carry the full Engine simulation state as well as the
 // bounded R246 mechanic sidecar. Keep a wider but finite outer reflection
 // envelope; only the fixed mechanic/source fields below receive descriptors.
@@ -1848,12 +1907,27 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
     nativeMechanicStateFailure('sourceFieldStates', 'too_many_members');
   }
 
-  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE);
+  // Validate the entire untrusted key list against the R244 producer schema
+  // before invoking any per-key descriptor trap. An unknown later key must
+  // not allow earlier descriptors to be read first.
   for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
     const key = ownKeys[keyIndex];
     if (typeof key !== 'string' || key.length > 128) {
       nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
     }
+    let allowedField = false;
+    for (let allowedIndex = 0; allowedIndex < NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS.length; allowedIndex += 1) {
+      if (NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS[allowedIndex] === key) {
+        allowedField = true;
+        break;
+      }
+    }
+    if (!allowedField) nativeMechanicStateFailure('sourceFieldStates', 'unknown_member');
+  }
+
+  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE);
+  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+    const key = ownKeys[keyIndex];
     let descriptor;
     try {
       descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
@@ -1880,13 +1954,6 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
   return snapshot;
 }
 
-/**
- * Detach caller-owned nested action records using descriptors only. The Native
- * bridge subsequently structured-clones this private graph; leaving even one
- * nested object by reference would let structuredClone invoke its getters.
- * Only JSON-shaped records and arrays are accepted at this boundary. Skill,
- * modifier and proc metadata are ordinary data records, not class instances.
- */
 function snapshotNativeActionValue(
   value, field, context = null, depth = 0,
   recordPrototype = NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE
