@@ -538,6 +538,8 @@ function snapshotLiveCandidateProviderResult(providerResult, integrityBaseline =
  // without reflecting over them, so getters and Proxy traps cannot execute.
  const trustedScenarioAegisOverkillPolicy = new WeakMap();
 const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
+const trustedScenarioTokenTransitionPolicy = new WeakMap();
+const trustedBuiltScenarioTokenTransitionPolicy = new WeakMap();
 const trustedHypothesisSets = new WeakSet();
 
 function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
@@ -555,42 +557,103 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
   return LIVE_PROVIDER_OBJECT_FREEZE(value);
 }
 
- function aegisOverkillPolicyFromTrustedTrace(trace) {
-   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(trace)) throw new TypeError('trusted hypothesis trace must be an array');
-   const assumptions = [];
-   for (let index = 0; index < trace.length; index += 1) {
-     if (!Object.hasOwn(trace, index)) {
-       throw new TypeError('trusted hypothesis trace must be dense');
-     }
-     const row = trace[index];
-     if (row && typeof row === 'object' && Object.hasOwn(row, 'engineAssumptions')) {
-       assumptions.push(row);
-     }
-   }
-   if (assumptions.length === 0) return null;
-   if (assumptions.length !== 1) {
-     throw new TypeError('a hypothesis scenario may carry at most one Engine assumption record');
-   }
-   const row = assumptions[0];
-   const engineAssumptions = row.engineAssumptions;
-   if (!engineAssumptions || typeof engineAssumptions !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(engineAssumptions)
-       || Object.keys(engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
-       || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
-         .includes(engineAssumptions.aegisOverkillPolicy)
-       || row.evidenceClass !== 'simulator_assumption') {
-     throw new TypeError('Aegis overkill Engine assumptions require one supported policy marked simulator_assumption');
-   }
-   return engineAssumptions.aegisOverkillPolicy;
- }
+ function engineAssumptionsFromTrustedTrace(trace) {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(trace)) {
+    throw new TypeError('trusted hypothesis trace must be an array');
+  }
+  const resolved = {
+    aegisOverkillPolicy: null,
+    tokenTransitionPolicy: null
+  };
+  for (let index = 0; index < trace.length; index += 1) {
+    if (!Object.hasOwn(trace, index)) {
+      throw new TypeError('trusted hypothesis trace must be dense');
+    }
+    const row = trace[index];
+    if (!row || typeof row !== 'object' || !Object.hasOwn(row, 'engineAssumptions')) continue;
+    const assumptions = row.engineAssumptions;
+    if (!assumptions || typeof assumptions !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(assumptions)
+        || row.evidenceClass !== 'simulator_assumption') {
+      throw new TypeError('Engine assumptions must be an object marked simulator_assumption');
+    }
+    const keys = Object.keys(assumptions).sort();
+    if (keys.length === 0) {
+      throw new TypeError('Engine assumptions must declare a supported assumption');
+    }
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      if (key === 'aegisOverkillPolicy') {
+        if (resolved.aegisOverkillPolicy !== null
+            || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
+              .includes(assumptions.aegisOverkillPolicy)) {
+          throw new TypeError('Aegis overkill Engine assumptions are duplicated or unsupported');
+        }
+        resolved.aegisOverkillPolicy = assumptions.aegisOverkillPolicy;
+        continue;
+      }
+      if (key === 'tokenTransitionPolicy') {
+        if (resolved.tokenTransitionPolicy !== null) {
+          throw new TypeError('token transition Engine assumption is duplicated');
+        }
+        const policy = assumptions.tokenTransitionPolicy;
+        if (!policy || typeof policy !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(policy)
+            || Object.keys(policy).sort().join('|')
+              !== 'actorId|candidateExecutionIdentity|canonicalCost|costMode|costPhase|gainMode|gainOnlyIfActorAlive'
+            || typeof policy.actorId !== 'string' || !liveProviderStringTrim(policy.actorId)
+            || policy.actorId.length > 256
+            || typeof policy.candidateExecutionIdentity !== 'string'
+            || !liveProviderStringTrim(policy.candidateExecutionIdentity)
+            || policy.candidateExecutionIdentity.length > 4096
+            || !Number.isSafeInteger(policy.canonicalCost) || policy.canonicalCost < 0
+            || !['canonical', 'free_proc'].includes(policy.costMode)
+            || !['before_action', 'after_action'].includes(policy.costPhase)
+            || !['none', 'declared_gain', 'refund_cost'].includes(policy.gainMode)
+            || typeof policy.gainOnlyIfActorAlive !== 'boolean') {
+          throw new TypeError('token transition Engine assumptions are malformed or unsupported');
+        }
+        resolved.tokenTransitionPolicy = LIVE_PROVIDER_OBJECT_FREEZE({
+          actorId: policy.actorId,
+          candidateExecutionIdentity: policy.candidateExecutionIdentity,
+          canonicalCost: policy.canonicalCost,
+          costMode: policy.costMode,
+          costPhase: policy.costPhase,
+          gainMode: policy.gainMode,
+          gainOnlyIfActorAlive: policy.gainOnlyIfActorAlive
+        });
+        continue;
+      }
+      throw new TypeError('unsupported Engine assumptions field: ' + key);
+    }
+  }
+  return resolved;
+}
 
- function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
-   if (scenario == null) return null;
-   if ((typeof scenario !== 'object' && typeof scenario !== 'function')
-       || !liveProviderWeakMapHas(trustedScenarioAegisOverkillPolicy, scenario)) {
-     throw new TypeError('Aegis overkill policy requires an exact scenario issued by the maintained live hypothesis scorer');
-   }
-   return liveProviderWeakMapGet(trustedScenarioAegisOverkillPolicy, scenario);
- }
+function aegisOverkillPolicyFromTrustedTrace(trace) {
+  return engineAssumptionsFromTrustedTrace(trace).aegisOverkillPolicy;
+}
+
+function tokenTransitionPolicyFromTrustedTrace(trace) {
+  return engineAssumptionsFromTrustedTrace(trace).tokenTransitionPolicy;
+}
+
+function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
+  if (scenario == null) return null;
+  if ((typeof scenario !== 'object' && typeof scenario !== 'function')
+      || !liveProviderWeakMapHas(trustedScenarioAegisOverkillPolicy, scenario)) {
+    throw new TypeError('Aegis overkill policy requires an exact scenario issued by the maintained live hypothesis scorer');
+  }
+  return liveProviderWeakMapGet(trustedScenarioAegisOverkillPolicy, scenario);
+}
+
+function resolveTrustedHypothesisScenarioTokenTransitionPolicy(scenario) {
+  if (scenario == null) return null;
+  if ((typeof scenario !== 'object' && typeof scenario !== 'function')
+      || !liveProviderWeakMapHas(trustedScenarioTokenTransitionPolicy, scenario)) {
+    throw new TypeError('token transition policy requires an exact scenario issued by the maintained live hypothesis scorer');
+  }
+  return liveProviderWeakMapGet(trustedScenarioTokenTransitionPolicy, scenario);
+}
+
 
 
 function fail(code, message) {
@@ -2193,8 +2256,18 @@ function buildLiveHypothesisSet({
       hypothesisOnly: true,
       hypothesisTrace: trace
     };
+    const engineAssumptions = engineAssumptionsFromTrustedTrace(trace);
     trustedBuiltScenarioAegisOverkillPolicy.set(
-      scenario, aegisOverkillPolicyFromTrustedTrace(trace)
+      scenario, engineAssumptions.aegisOverkillPolicy
+    );
+    const scenarioTokenTransitionPolicy = engineAssumptions.tokenTransitionPolicy === null
+      ? null
+      : LIVE_PROVIDER_OBJECT_FREEZE({
+        ...engineAssumptions.tokenTransitionPolicy,
+        actorId: scenario.initialActorId
+      });
+    trustedBuiltScenarioTokenTransitionPolicy.set(
+      scenario, scenarioTokenTransitionPolicy
     );
     liveProviderArrayPush(scenarios, freezeHypothesisGraph(scenario));
   }
@@ -3119,7 +3192,8 @@ function scoreLiveCandidatesAcrossHypotheses({
     const scenario = hypothesisSet.scenarios[worldIndex];
     // This capability is a WeakMap (the companion policy lookup is in the
     // same map); use its captured has operation, not the WeakSet intrinsic.
-    if (!liveProviderWeakMapHas(trustedBuiltScenarioAegisOverkillPolicy, scenario)) {
+    if (!liveProviderWeakMapHas(trustedBuiltScenarioAegisOverkillPolicy, scenario)
+        || !liveProviderWeakMapHas(trustedBuiltScenarioTokenTransitionPolicy, scenario)) {
       const error = new TypeError('every hypothesis scenario must be the exact immutable object emitted by buildLiveHypothesisSet');
       error.code = 'LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED';
       throw error;
@@ -3132,6 +3206,8 @@ function scoreLiveCandidatesAcrossHypotheses({
     });
     liveProviderWeakMapSet(trustedScenarioAegisOverkillPolicy,
       scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioAegisOverkillPolicy, scenario));
+    liveProviderWeakMapSet(trustedScenarioTokenTransitionPolicy,
+      scenarioForConsumer, liveProviderWeakMapGet(trustedBuiltScenarioTokenTransitionPolicy, scenario));
     if (stableJson(identity) !== stableJson(baselineIdentity)) {
       fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH',
         'live hypothesis worlds cannot change actor identity, side or roster position');
@@ -3737,5 +3813,6 @@ module.exports = {
   candidateContractIdentity,
   candidateExecutionIdentity,
   summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
-  resolveTrustedHypothesisScenarioAegisOverkillPolicy
+  resolveTrustedHypothesisScenarioAegisOverkillPolicy,
+  resolveTrustedHypothesisScenarioTokenTransitionPolicy
 };

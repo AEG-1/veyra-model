@@ -9,6 +9,7 @@ const {
   createLiveMechanicsHypothesisSession
 } = require('../src/strategy/live_mechanics_hypothesis_provider.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
+const { skillBook } = require('../src/core/skill_rules.js');
 
 const roster = [
   { id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true },
@@ -4814,4 +4815,93 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
 }
 
 
+// Same-response Native token balance/max are observed inputs; settlement
+// timing, free-proc/refund and death gains remain explicit unweighted Engine
+// assumptions in the existing per-world hypothesis path.
+{
+  const tokenRoster = structuredClone(roster);
+  const tokenActor = tokenRoster.find(unit => unit.id === 'paladin-1');
+  tokenActor.tokens = 20;
+  tokenActor.tokensMax = 40;
+  tokenActor.sourceFieldStates = {
+    tokens: 'number_positive',
+    tokensMax: 'number_positive'
+  };
+  const canonicalSkills = skillBook().skills;
+  const tokenCandidates = ['Heal', 'Revive'].map(skillName => {
+    const skill = canonicalSkills[skillName];
+    assert.ok(skill && Number.isSafeInteger(skill.cost) && skill.cost > 0,
+      skillName + ' must have a positive canonical Native token cost');
+    return {
+      actionId: 'native-provider-token-' + skillName,
+      actorId: 'paladin-1',
+      skill: { name: skillName, cost: skill.cost, kind: skill.kind },
+      kind: skill.kind,
+      targetId: 'warrior-2',
+      tokenTransition: {
+        cost: skill.cost,
+        gain: 0,
+        max: 40,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      }
+    };
+  });
+  const noCandidateSet = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: tokenRoster,
+    currentLegalActions: []
+  });
+  const noCandidateTokenPolicies = (noCandidateSet?.scenarios || []).flatMap(scenario =>
+    scenario.hypothesisTrace.filter(trace =>
+      trace.engineAssumptions && trace.engineAssumptions.tokenTransitionPolicy));
+  assert.equal(noCandidateTokenPolicies.length, 0,
+    'an observed token ledger alone must not create token worlds without a current Native token candidate');
+  const tokenSet = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: tokenRoster,
+    currentLegalActions: tokenCandidates
+  });
+  assert.ok(tokenSet, 'a known same-response actor token ledger should produce settlement worlds');
+  assert.equal(tokenSet.coverage.probabilitiesAssigned, false);
+  assert.equal(tokenSet.coverage.truncated, false);
+  assert.equal(tokenSet.coverage.generatedScenarioCount, tokenSet.scenarios.length,
+    'candidate-scoped token worlds remain a complete, untruncated scenario product');
+  const policyRows = [];
+  for (const scenario of tokenSet.scenarios) {
+    const row = scenario.hypothesisTrace.find(trace =>
+      trace.engineAssumptions && trace.engineAssumptions.tokenTransitionPolicy);
+    if (row) policyRows.push(row.engineAssumptions.tokenTransitionPolicy);
+    assert.equal(scenario.initialState.find(unit => unit.id === 'paladin-1').tokens, 20,
+      'token assumptions must not patch the observed actor balance');
+    assert.equal(scenario.initialState.find(unit => unit.id === 'paladin-1').tokensMax, 40,
+      'token assumptions must not patch the observed actor maximum');
+  }
+  const expectedBindings = new Map(tokenCandidates.map(action => [
+    LiveHypothesisDecision.candidateExecutionIdentity(action),
+    action.skill.cost
+  ]));
+  const signature = policy => [
+    policy.actorId, policy.candidateExecutionIdentity, policy.canonicalCost,
+    policy.costMode, policy.costPhase, policy.gainMode, policy.gainOnlyIfActorAlive
+  ].join('|');
+  const distinct = [...new Set(policyRows.map(signature))];
+  assert.equal(distinct.length, 8,
+    'two current zero-gain Native candidates each receive four unique settlement alternatives');
+  assert.ok(policyRows.every(policy => policy.actorId === 'paladin-1'
+      && expectedBindings.has(policy.candidateExecutionIdentity)
+      && expectedBindings.get(policy.candidateExecutionIdentity) === policy.canonicalCost),
+    'every alternative is bound to the controlled actor, exact candidate and canonical cost');
+  assert.equal(new Set(policyRows.map(policy => policy.candidateExecutionIdentity)).size, 2,
+    'the provider emits candidate-specific alternatives for both current token-bearing skills');
+  assert.ok(policyRows.every(policy => policy.gainMode !== 'declared_gain'),
+    'zero-gain current Native candidates do not generate duplicate declared-gain worlds');
+  assert.ok(tokenSet.scenarios.filter(scenario => scenario.hypothesisTrace
+    .some(row => row.engineAssumptions?.tokenTransitionPolicy)).every(scenario => scenario.hypothesisTrace
+    .some(row => row.evidenceRefs.some(ref => ref ===
+      'live-response:7001:cursor:41:actor:paladin-1:token-ledger'))),
+  'each Engine settlement alternative must retain its exact same-response actor ledger reference');
+}
+ 
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
