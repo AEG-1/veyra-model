@@ -37,7 +37,7 @@ function shieldError(message, code, fields = {}) {
   const error = new SHIELD_ERROR(message);
   shieldDefineErrorField(error, 'code', code);
   for (const key of ['unitId', 'field', 'reason', 'cause', 'aggregateShield', 'trackedTotal',
-    'componentTotal', 'grantedTotal', 'layers', 'reviveShieldAmount', 'reviveShieldTurns']) {
+    'componentTotal', 'grantedTotal', 'layers', 'reviveShieldAmount', 'reviveShieldTurns', 'value']) {
     if (SHIELD_REFLECT_APPLY(SHIELD_OBJECT_HAS_OWN_PROPERTY, fields, [key])) {
       shieldDefineErrorField(error, key, fields[key]);
     }
@@ -285,6 +285,7 @@ function inspectShieldLedger(unit) {
 
   const idValue = readOwnData(unit, 'id', 'id', null);
   const unitId = normalizeUnitId(idValue);
+  const unitIdText = unitId;
   const shieldValue = readOwnData(unit, 'shield', 'shield', unitId);
   const aggregate = numericAmount(shieldValue == null ? 0 : shieldValue, 'shield', unitId);
   const layers = [];
