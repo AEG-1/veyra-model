@@ -10,6 +10,22 @@ const LiveHypothesis = __require('src/strategy/live_hypothesis_decision.js');
 const EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
 const PER_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v4';
 const DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
+const CELL_ERROR_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const CELL_ERROR_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const CELL_ERROR_REFLECT_APPLY = Reflect.apply;
+
+function safeCellErrorField(error, field) {
+  if (!error || (typeof error !== 'object' && typeof error !== 'function')) return null;
+  try {
+    const descriptor = CELL_ERROR_GET_OWN_PROPERTY_DESCRIPTOR(error, field);
+    if (!descriptor
+        || !CELL_ERROR_REFLECT_APPLY(CELL_ERROR_HAS_OWN_PROPERTY, descriptor, ['value'])
+        || typeof descriptor.value !== 'string') return null;
+    return descriptor.value.slice(0, 120);
+  } catch (_reflectionError) {
+    return null;
+  }
+}
 const EVIDENCE_CLASSES = new Set(['observed_context',
 'cross_source_inference',
 'historical_inference',
@@ -3806,7 +3822,9 @@ function runOpponentPolicyEnsemble({
         status: 'omitted',
         durationMs,
         errorCode: error?.code || 'R824_CELL_FAILED',
-        errorMessage: typeof error?.message === 'string' ? error.message.slice(0, 200) : 'unknown cell failure'
+        errorMessage: typeof error?.message === 'string' ? error.message.slice(0, 200) : 'unknown cell failure',
+        ...(safeCellErrorField(error, 'integrityField')
+          ? { errorField: safeCellErrorField(error, 'integrityField') } : {})
       });
     }
   }
