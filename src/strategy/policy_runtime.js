@@ -636,7 +636,9 @@ function capturePolicyDecisionRequest(input) {
     unknownInputs.push({ field: 'replyActorIds', state: replyActorIdsField.status });
   }
 
-  for (const field of ['actionResolvers', 'weights']) {
+  const nestedSnapshotFields = ['actionResolvers', 'weights'];
+  for (let fieldIndex = 0; fieldIndex < nestedSnapshotFields.length; fieldIndex += 1) {
+    const field = nestedSnapshotFields[fieldIndex];
     const captured = policyReadOwnDataField(request, field);
     if (captured.status === 'data' && captured.value != null
         && typeof captured.value === 'object') {
@@ -694,7 +696,10 @@ function captureActorFeatureKnownnessRequest(input) {
     }
   }
   const actor = matches.length === 1 ? matches[0] : null;
-  unknownInputs.push(...collectUnknownActorFeatureInputs(actor));
+  const actorUnknownInputs = collectUnknownActorFeatureInputs(actor);
+  for (let index = 0; index < actorUnknownInputs.length; index += 1) {
+    unknownInputs.push(actorUnknownInputs[index]);
+  }
   if (matches.length !== 1) {
     unknownInputs.push({
       field: 'actor',
