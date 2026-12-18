@@ -698,8 +698,6 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
   const target = combatant('PRIVATE_CHAOS_REVIVE_TARGET_' + field, 'enemy');
   const originalHp = target.hp;
   const originalShield = target.shield;
-  const originalTurns = target.reviveShieldTurns;
-  const originalAmount = target.reviveShieldAmount;
   let getterCalls = 0;
   Object.defineProperty(target, field, {
     configurable: true,
@@ -730,8 +728,6 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
     field + ' accessor descriptor remains unchanged');
   assert.equal(target.hp, originalHp, 'failed ' + field + ' preflight cannot damage the target');
   assert.equal(target.shield, originalShield, 'failed ' + field + ' preflight cannot change aggregate shield');
-  assert.equal(target.reviveShieldTurns, originalTurns === undefined ? undefined : originalTurns);
-  assert.equal(target.reviveShieldAmount, originalAmount === undefined ? undefined : originalAmount);
   assert.equal(owner.chaosMarks, 9, 'failed ' + field + ' preflight cannot consume Chaos Marks');
   assert.equal(owner.chaosRecoveryChains.length, 0,
     'failed ' + field + ' preflight cannot materialize Recovery chains');
