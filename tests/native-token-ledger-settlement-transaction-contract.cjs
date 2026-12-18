@@ -888,52 +888,52 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
 
-// The optional maximum is part of the same ledger write. A no-op max write
-// after the balance changed must restore the original pair before failing.
+// A genuinely absent maximum is materialized through defineProperty as part
+// of the same ledger write. A Proxy acknowledgement without storage must fail,
+// restore the original pair and leave the maximum absent.
 {
-  let maxSetCalls = 0;
+  let maxDefineCalls = 0;
   let rawActor;
-  const roster = makeRoster({ tokensMax: null });
+  const roster = makeRoster();
+  delete roster[0].tokensMax;
   assert.throws(() => transitionWith(({ state }) => {
     rawActor = state[0];
     const proxyActor = new Proxy(rawActor, {
-      set(target, key, value) {
+      defineProperty(target, key, descriptor) {
         if (key === 'tokensMax') {
-          maxSetCalls += 1;
+          maxDefineCalls += 1;
           return true;
         }
-        return Reflect.set(target, key, value, target);
+        return Reflect.defineProperty(target, key, descriptor);
       }
     });
     return { afterState: [proxyActor, state[1]], mutations: [], uncertainty: [] };
   })(roster, action(), {
-    rng: new RandomStream(734), eventKey: 'native-token-ledger-max-noop'
+    rng: new RandomStream(734), eventKey: 'native-token-ledger-absent-max-noop'
   }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
-    && error.field === 'tokensMax' && error.reason === 'postcondition_mismatch');
-  assert.equal(maxSetCalls, 1);
+    && error.field === 'tokensMax' && error.reason === 'missing_own_data');
+  assert.equal(maxDefineCalls, 1);
   assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokens'), {
     value: 10, writable: true, enumerable: true, configurable: true
   });
-  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokensMax'), {
-    value: null, writable: true, enumerable: true, configurable: true
-  });
+  assert.equal(Object.prototype.hasOwnProperty.call(rawActor, 'tokensMax'), false);
   assert.equal(roster[0].tokens, 10);
+  assert.equal(Object.prototype.hasOwnProperty.call(roster[0], 'tokensMax'), false);
 }
 
-// A reverse-order rollback trap can corrupt the already-restored maximum.
-// The whole original pair must be checked after all restores, and the failure
-// must not be downgraded to an ordinary forward-write rejection.
+// A reverse-order rollback trap can corrupt the already-restored maximum. The
+// maximum is genuinely absent at the start; a Proxy acknowledges its materialize
+// write without storing it, then corrupts absence while the outer transaction
+// restores the original token balance.
 {
   let rawActor;
-  const roster = makeRoster({ tokensMax: null });
+  const roster = makeRoster();
+  delete roster[0].tokensMax;
   assert.throws(() => transitionWith(({ state }) => {
     rawActor = state[0];
     const proxyActor = new Proxy(rawActor, {
-      set(target, key, value) {
-        if (key === 'tokensMax') return true;
-        return Reflect.set(target, key, value, target);
-      },
       defineProperty(target, key, descriptor) {
+        if (key === 'tokensMax') return true;
         const accepted = Reflect.defineProperty(target, key, descriptor);
         if (accepted && key === 'tokens' && Object.is(descriptor.value, 10)) {
           Reflect.defineProperty(target, 'tokensMax', {
@@ -952,10 +952,9 @@ function noMutationResolver({ state }) {
   assert.equal(rawActor.tokens, 10);
   assert.equal(rawActor.tokensMax, 40,
     'the intentionally reentrant rollback defect remains detected rather than returned as a valid state');
-  assert.equal(roster[0].tokens, 10,
-    'the failed detached transition never mutates the original caller roster');
+  assert.equal(roster[0].tokens, 10);
 }
-
+ 
 // Resolver-owned token ledgers are immutable by descriptor as well as value.
 // These changes keep the same enumerable key and numeric value, so an
 // Object.keys()/value-only mutation audit would silently accept them.
