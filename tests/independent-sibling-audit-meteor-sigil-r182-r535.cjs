@@ -179,4 +179,35 @@ const missing=cast({seed:53525,resource:0});
 assert.deepEqual(api.effects.resolveMeteorAtTurnStart(missing.owner,[]),[]);
 assert.equal(missing.owner.meteorQueue.length,0);
 
+// Native Meteor preflight uses the same own-data shield boundary before
+// reading the queued target's shield or Revive state.
+function assertMeteorTargetShieldAccessor({ nested }) {
+ const queued=cast({seed:nested?53527:53526,resource:0});
+ const owner=queued.owner, target=queued.target;
+ const originalHp=target.hp, originalShield=target.shield;
+ const originalQueue=structuredClone(owner.meteorQueue);
+ api.effects.applyRadiantGuardShield(target,{connectedHit:true});
+ const shieldAfterLayer=target.shield;
+ const layer=target.radiantGuardShieldLayer;
+ let getterCalls=0;
+ if(nested){
+  const originalRemaining=layer.remaining;
+  Object.defineProperty(layer,'remaining',{configurable:true,enumerable:true,get(){getterCalls+=1;return originalRemaining;}});
+ }else{
+  Object.defineProperty(target,'shield',{configurable:true,enumerable:true,get(){getterCalls+=1;return shieldAfterLayer;}});
+ }
+ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle()
+  .prepareActorTurn([owner,target],owner.id),error=>{
+   assert.equal(error.code,nested?'NATIVE_TURN_SHIELD_LAYER_UNRESOLVED':'NATIVE_TURN_METEOR_INPUT_INVALID');
+   assert.equal(error.field,nested?'radiantGuardShieldLayer.remaining':'shield');
+   return true;
+  });
+ assert.equal(getterCalls,0,'Meteor Sigil must reject target shield accessors before shield/Revive reads');
+ assert.equal(target.hp,originalHp);
+ assert.deepEqual(owner.meteorQueue,originalQueue);
+ assert.equal(Object.getOwnPropertyDescriptor(target,'shield').get!==undefined,!nested);
+}
+assertMeteorTargetShieldAccessor({nested:false});
+assertMeteorTargetShieldAccessor({nested:true});
+
 console.log('R535 Meteor Sigil R182 audit passed: 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one explosion while full-at-start 100 queues two despite the no-consume +25 transition; delayed target-only explosions resolve at next owner turn start from current caster stats, drain the queue, and skip dead/missing targets; Tier 1 only');

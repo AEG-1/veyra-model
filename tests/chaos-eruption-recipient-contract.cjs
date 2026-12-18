@@ -635,4 +635,53 @@ function assertChaosEruptionPreflightError({
 }
 
 
+// A live recipient's shield snapshot is taken before any aggregate or
+// Revive [[Get]]. Both root and nested accessors are rejected identity-free.
+function assertChaosTargetShieldAccessor({ nested }) {
+  const owner = combatant('PRIVATE_CHAOS_SHIELD_OWNER', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const target = combatant('PRIVATE_CHAOS_SHIELD_TARGET', 'enemy');
+  const originalHp = target.hp;
+  api.effects.applyRadiantGuardShield(target, { connectedHit: true });
+  const originalShield = target.shield;
+  const layer = target.radiantGuardShieldLayer;
+  let getterCalls = 0;
+  if (nested) {
+    const originalRemaining = layer.remaining;
+    Object.defineProperty(layer, 'remaining', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return originalRemaining; }
+    });
+  } else {
+    Object.defineProperty(target, 'shield', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return originalShield; }
+    });
+  }
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+  assert.throws(() => lifecycle.prepareActorTurn([owner, target], owner.id), error => {
+    assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID');
+    assert.equal(error.field, 'shieldDamageState');
+    assert.equal(error.targetIndex, 0);
+    assertIdentityFreeError(error, [owner.id, target.id]);
+    return true;
+  });
+  assert.equal(getterCalls, 0, 'Chaos Eruption must not invoke target shield accessors');
+  assert.equal(target.hp, originalHp);
+  assert.equal(target.shield, originalShield);
+  assert.equal(owner.chaosMarks, 9);
+  assert.equal(owner.chaosRecoveryChains.length, 0);
+}
+assertChaosTargetShieldAccessor({ nested: false });
+assertChaosTargetShieldAccessor({ nested: true });
+
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');

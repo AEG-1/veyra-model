@@ -244,6 +244,48 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
 }
 
 {
+  const actor = makeActor('r526-rg-poisoned-starts-with');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const actorId = actor.id;
+  const layer = actor.radiantGuardShieldLayer;
+  const originalShield = actor.shield;
+  Object.defineProperty(actor, 'radiantGuardShieldLayer', {
+    configurable: true,
+    enumerable: true,
+    get() { return layer; }
+  });
+  let descriptorTrapCalls = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, field) {
+      if (field === 'radiantGuardShieldLayer') {
+        descriptorTrapCalls += 1;
+        String.prototype.startsWith = function () {
+          throw new Error('poisoned String.prototype.startsWith during shield preflight');
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    }
+  });
+  const originalStartsWith = String.prototype.startsWith;
+  let caught = null;
+  try {
+    api.nativeTurnPreparation.createNativeTurnLifecycle()
+      .prepareActorTurn([proxy], actorId);
+  } catch (error) {
+    caught = error;
+  } finally {
+    String.prototype.startsWith = originalStartsWith;
+  }
+  assert.ok(caught, 'hostile descriptor trap must still produce a typed owner-turn rejection');
+  assert.equal(caught.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+  assert.equal(caught.field, 'radiantGuardShieldLayer');
+  assert.equal(caught.reason, 'accessor');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(actor.shield, originalShield);
+  assert.equal(Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer').get !== undefined, true);
+}
+
+{
   const actor = makeActor('r526-rg-nested-accessor-first-read');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
   const originalLayer = actor.radiantGuardShieldLayer;

@@ -240,4 +240,34 @@ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareA
  error=>error.code==='NATIVE_TURN_BLACK_SKY_INPUT_INVALID'
  && error.causeCode==='STRATEGY_POISON_STATUS_STATE_CONFLICT');
 
+// Native Black Sky target shield/Revive inspection rejects untrusted data
+// before a target accessor can run or owner-start damage/queue state can mutate.
+function assertBlackSkyTargetShieldAccessor({ nested }) {
+ const owner=fighter({id:'black-sky-accessor-owner',side:'ally',className:'Archer',resource:0});
+ const target=fighter({id:'black-sky-accessor-target',side:'enemy',className:'Paladin',resource:25});
+ owner.blackSkyRainQueue=[{targetId:target.id,damage:10,turnsRemaining:2,poisonedMultiplier:1.5}];
+ api.effects.applyRadiantGuardShield(target,{connectedHit:true});
+ const originalShield=target.shield, originalHp=target.hp, originalQueue=structuredClone(owner.blackSkyRainQueue);
+ const layer=target.radiantGuardShieldLayer;
+ let getterCalls=0;
+ if(nested){
+  const originalRemaining=layer.remaining;
+  Object.defineProperty(layer,'remaining',{configurable:true,enumerable:true,get(){getterCalls+=1;return originalRemaining;}});
+ }else{
+  Object.defineProperty(target,'shield',{configurable:true,enumerable:true,get(){getterCalls+=1;return originalShield;}});
+ }
+ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle()
+  .prepareActorTurn([owner,target],owner.id),error=>{
+   assert.equal(error.code,nested?'NATIVE_TURN_SHIELD_LAYER_UNRESOLVED':'NATIVE_TURN_BLACK_SKY_INPUT_INVALID');
+   assert.equal(error.field,nested?'radiantGuardShieldLayer.remaining':'shield/reviveShield');
+   return true;
+  });
+ assert.equal(getterCalls,0,'Black Sky must reject top-level and nested shield accessors without invoking them');
+ assert.equal(target.hp,originalHp);
+ assert.deepEqual(owner.blackSkyRainQueue,originalQueue);
+ assert.equal(target.shield,originalShield);
+}
+assertBlackSkyTargetShieldAccessor({nested:false});
+assertBlackSkyTargetShieldAccessor({nested:true});
+
 console.log('R536 Black Sky Volley R182 audit passed: 15 exact Focus 5v5 action candidates; wrong Oath and 1v1 quarantined; 10% immediate target rain and two caster-owner-start ticks; poison ×1.5 is evaluated at cast/tick time; recast refreshes target entries; native lifecycle rejects DOT overlap and dead/missing target queue expiry; Tier 1 only');
