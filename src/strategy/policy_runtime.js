@@ -1,6 +1,7 @@
 'use strict';
 const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   reflectApply: Reflect.apply,
+  arrayIsArray: Array.isArray,
   arrayMap: Array.prototype.map,
   arrayFilter: Array.prototype.filter,
   arrayFlatMap: Array.prototype.flatMap,
@@ -13,6 +14,10 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   stringStartsWith: String.prototype.startsWith,
   numberIsSafeInteger: Number.isSafeInteger
 });
+function runtimeArrayIsArray(value) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(
+    POLICY_RUNTIME_INTRINSICS.arrayIsArray, Array, [value]);
+}
 function runtimeArrayMap(value, callback) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayMap, value, [callback]);
 }
@@ -84,7 +89,7 @@ const POSITIVE_ACTOR_FEATURE_MAXIMA = new Set(['maxHP', 'resourceMax', 'tokensMa
 
 function collectUnknownActorFeatureInputs(actor) {
   const unknownInputs = [];
-  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) {
+  if (!actor || typeof actor !== 'object' || runtimeArrayIsArray(actor)) {
     return [{ field: 'actor', state: 'missing_actor_profile' }];
   }
   for (let fieldIndex = 0; fieldIndex < REQUIRED_ACTOR_FEATURE_FIELDS.length; fieldIndex += 1) {
@@ -128,7 +133,7 @@ function throwActorFeatureKnownnessError(unknownInputs) {
 }
 
 function buildActionValueFeatures(observation, candidate) {
-  const units = Array.isArray(observation?.units) ? observation.units : [];
+  const units = runtimeArrayIsArray(observation?.units) ? observation.units : [];
   const actorRef = observation?.perspective?.actorRef;
   const hasActorRef = typeof actorRef === 'string' && runtimeStringTrim(actorRef).length > 0;
   const actorMatches = hasActorRef
@@ -145,12 +150,12 @@ function buildActionValueFeatures(observation, candidate) {
   // false is a known defeated state and true is a known living state.
   for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
     const unit = units[unitIndex];
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    if (!unit || typeof unit !== 'object' || runtimeArrayIsArray(unit)) {
       unknownInputs.push({ field: 'alive', state: 'malformed_unit' });
       continue;
     }
     const publicState = unit.public;
-    if (!publicState || typeof publicState !== 'object' || Array.isArray(publicState)) {
+    if (!publicState || typeof publicState !== 'object' || runtimeArrayIsArray(publicState)) {
       unknownInputs.push({ field: 'alive', state: 'missing' });
       continue;
     }
@@ -174,7 +179,7 @@ function buildActionValueFeatures(observation, candidate) {
   throwActorFeatureKnownnessError(unknownInputs);
 
   const target = String(candidate?.target || '');
-  const targetCount = Array.isArray(candidate?.targets) && candidate.targets.length > 0
+  const targetCount = runtimeArrayIsArray(candidate?.targets) && candidate.targets.length > 0
     ? candidate.targets.length
     : POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0
       ? candidate.targetCount
@@ -208,7 +213,7 @@ function buildActionValueFeatures(observation, candidate) {
 function assertActorFeatureKnownness(input) {
   const roster = input.state?.combatants;
   const actorId = input.actorId == null ? '' : String(input.actorId);
-  const matches = Array.isArray(roster) ? runtimeArrayFilter(roster, unit => unit && String(unit.id) === actorId) : [];
+  const matches = runtimeArrayIsArray(roster) ? runtimeArrayFilter(roster, unit => unit && String(unit.id) === actorId) : [];
   const actor = matches.length === 1 ? matches[0] : null;
   const unknownInputs = collectUnknownActorFeatureInputs(actor);
   if (matches.length !== 1) {
@@ -238,7 +243,7 @@ function unresolvedActionOutcomeBlockers(actions) {
     return [{
       skillName: typeof skillName === 'string' ? skillName : 'unknown',
       reasonCode: typeof reasonCode === 'string' ? reasonCode : 'action_outcome_unresolved',
-      unresolvedInputs: Array.isArray(unresolvedInputs)
+      unresolvedInputs: runtimeArrayIsArray(unresolvedInputs)
         ? runtimeArrayFilter(unresolvedInputs, value => typeof value === 'string') : []
     }];
   });
@@ -247,7 +252,7 @@ function unresolvedActionOutcomeBlockers(actions) {
 function incompleteEngineStateDecision(input, error) {
   const mechanicStateFailure = error.code === 'STRATEGY_CHAOS_MARK_STATE_INVALID'
     || error.code === 'STRATEGY_MECHANIC_STATE_INVALID';
-  const actions = Array.isArray(input.legalActions) ? input.legalActions : [];
+  const actions = runtimeArrayIsArray(input.legalActions) ? input.legalActions : [];
   const unresolvedOutcomes = unresolvedActionOutcomeBlockers(actions);
   const selectionStatus = unresolvedOutcomes.length > 0
     ? 'abstain_unresolved_action_outcomes'
@@ -255,7 +260,7 @@ function incompleteEngineStateDecision(input, error) {
   const decisionBasis = unresolvedOutcomes.length > 0
     ? 'unresolved_action_outcome'
     : mechanicStateFailure ? 'incomplete_mechanic_state_abstention' : 'incomplete_engine_input_abstention';
-  const fields = Array.isArray(error.missingFields) && error.missingFields.length
+  const fields = runtimeArrayIsArray(error.missingFields) && error.missingFields.length
     ? runtimeUniqueStrings(runtimeArrayFilter(error.missingFields, field => typeof field === 'string'))
     : [typeof error.field === 'string' ? error.field : 'unknown'];
   const mechanicBlockers = runtimeArrayMap(fields, field => ({
@@ -291,7 +296,7 @@ function incompleteEngineStateDecision(input, error) {
         utilityDelta: null,
         reasonCode: rowCode,
         unresolvedInputs: isUnresolvedOutcome
-          ? (Array.isArray(ownDataValue(action, 'outcomeUnresolvedInputs'))
+          ? (runtimeArrayIsArray(ownDataValue(action, 'outcomeUnresolvedInputs'))
             ? runtimeArraySlice(ownDataValue(action, 'outcomeUnresolvedInputs')) : [])
           : runtimeArrayMap(mechanicBlockers, item => ({ ...item }))
       },
@@ -374,10 +379,10 @@ function chooseStrategicMove(input = {}) {
 // unchanged and expose the deterministic Engine utility as a separate,
 // explicitly heuristic hypothesis scorer.
 function chooseMechanicsMove(input = {}) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!input || typeof input !== 'object' || runtimeArrayIsArray(input)) {
     throw new TypeError('mechanics hypothesis move input must be an object');
   }
-  if (!Array.isArray(input.legalActions) || input.legalActions.length === 0) {
+  if (!runtimeArrayIsArray(input.legalActions) || input.legalActions.length === 0) {
     throw new TypeError('mechanics hypothesis chooser requires the caller-verified legal candidate array');
   }
   let result;
@@ -391,10 +396,10 @@ function chooseMechanicsMove(input = {}) {
     if (!isIncompleteEngineStateError(error)) throw error;
     result = incompleteEngineStateDecision(input, error);
   }
-  if (!Array.isArray(result.rankedActions) || result.rankedActions.length !== input.legalActions.length) {
+  if (!runtimeArrayIsArray(result.rankedActions) || result.rankedActions.length !== input.legalActions.length) {
     throw new TypeError('mechanics hypothesis chooser must score the complete caller-verified candidate array');
   }
-  const seen = new Set();
+  const seen = new POLICY_RUNTIME_INTRINSICS.setConstructor();
   const rankedActions = runtimeArrayMap(result.rankedActions, row => {
     const index = row?._sourceCandidateIndex;
     if (!POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(index) || index < 0 || index >= input.legalActions.length || runtimeSetHas(seen, index)) {
@@ -417,7 +422,7 @@ function chooseMechanicsMove(input = {}) {
   };
 }
 function withPolicySelector(options = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || runtimeArrayIsArray(options)) {
     throw new TypeError('runtime factory options must be an object');
   }
   const configured = { ...options };

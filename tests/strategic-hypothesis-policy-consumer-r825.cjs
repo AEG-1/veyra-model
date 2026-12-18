@@ -1001,7 +1001,8 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     },
     trim: Object.getOwnPropertyDescriptor(String.prototype, 'trim'),
     startsWith: Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'),
-    safeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger')
+    safeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray')
   };
   let trapCalls = 0;
   let poisonedMethodCalls = 0;
@@ -1067,6 +1068,9 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     Object.defineProperty(Number, 'isSafeInteger', {
       ...originals.safeInteger, value: fail('Number.isSafeInteger')
     });
+    Object.defineProperty(Array, 'isArray', {
+      ...originals.arrayIsArray, value: fail('Array.isArray')
+    });
   };
   const hostileOptions = new Proxy(policyOptionsBacking, {
     getOwnPropertyDescriptor(target, key) {
@@ -1110,6 +1114,7 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     Object.defineProperty(String.prototype, 'trim', originals.trim);
     Object.defineProperty(String.prototype, 'startsWith', originals.startsWith);
     Object.defineProperty(Number, 'isSafeInteger', originals.safeInteger);
+    Object.defineProperty(Array, 'isArray', originals.arrayIsArray);
   }
   // Verify exact restoration of every same-realm descriptor before running
   // any assertion or follow-up test that relies on those shared intrinsics.
@@ -1139,6 +1144,8 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     'restore the exact String.prototype.startsWith descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originals.safeInteger,
     'restore the exact Number.isSafeInteger descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'), originals.arrayIsArray,
+    'restore the exact Array.isArray descriptor');
 
   assert.equal(trapCalls, 1, 'the caller Proxy descriptor trap must poison intrinsics during normalization');
   assert.equal(poisonedMethodCalls, 0,
