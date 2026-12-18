@@ -1,0 +1,120 @@
+name: Publish VEYRA read-only Shadow prerelease
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Unique semantic version, for example 0.0.0-r508.shadow.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: veyra-shadow-prerelease-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-shadow-prerelease:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the exact main revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify dispatch is from main and version is explicit
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          test -n "$RELEASE_VERSION"
+          printf 'Preparing read-only Shadow prerelease %s from %s\n' "$RELEASE_VERSION" "$GITHUB_SHA"
+
+      - name: Refresh deterministic source and build manifests
+        run: npm run build:refresh
+
+      - name: Run the complete browser userscript and UI regression group
+        env:
+          VEYRA_SOURCE_COMMIT_SHA: ${{ github.sha }}
+        run: npm run test:browser-userscript
+
+      - name: Build installable prerelease and immutable versioned rollback assets
+        env:
+          VEYRA_USERSCRIPT_VERSION: ${{ inputs.version }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_EVENT_NAME: workflow_dispatch
+          VEYRA_SOURCE_COMMIT_SHA: ${{ github.sha }}
+        run: npm run build:userscript:shadow-release
+
+      - name: Publish or update the read-only Shadow prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          TAG="shadow-latest"
+          STABLE_ASSET="veyra-shadow-controller-r508-shadow.user.js"
+          STABLE_MANIFEST="$STABLE_ASSET.manifest.json"
+          VERSIONED_ASSET="veyra-shadow-controller-r508-shadow-$RELEASE_VERSION.user.js"
+          VERSIONED_MANIFEST="$VERSIONED_ASSET.manifest.json"
+          RELEASE_TITLE="VEYRA Read-only Shadow (prerelease)"
+
+          if gh release view "$TAG" --json assets > /tmp/veyra-shadow-release.json 2>/dev/null; then
+            if node -e '
+              const fs = require("node:fs");
+              const names = JSON.parse(fs.readFileSync("/tmp/veyra-shadow-release.json", "utf8"))
+                .assets.map(asset => asset.name);
+              const requested = process.argv.slice(1);
+              process.exit(requested.some(name => names.includes(name)) ? 0 : 1);
+            ' "$VERSIONED_ASSET" "$VERSIONED_MANIFEST"; then
+              echo "Version $RELEASE_VERSION already has immutable rollback assets; choose a new version."
+              exit 1
+            fi
+
+            RELEASE_ID="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.id')"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" \
+                -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            else
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            fi
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+              -f tag_name="$TAG" \
+              -f target_commitish="main" \
+              -f name="$RELEASE_TITLE" \
+              -f body="Installable development Shadow only. Same-origin GET observations; gameplay action submission is disabled. Not a production release or model acceptance." \
+              -F prerelease=true -f make_latest=false >/dev/null
+          else
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" \
+                -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            else
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            fi
+            gh release create "$TAG" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_TITLE" \
+              --notes "Installable development Shadow only. Same-origin GET observations; gameplay action submission is disabled. Not a production release or model acceptance." \
+              --prerelease
+          fi
+
+          gh release upload "$TAG" \
+            "dist/$STABLE_ASSET" \
+            "dist/$STABLE_MANIFEST" \
+            "dist/$VERSIONED_ASSET" \
+            "dist/$VERSIONED_MANIFEST"

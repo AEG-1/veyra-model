@@ -112,6 +112,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/browser-shadow-host-smoke.cjs',
     'tests/browser-r249-turn-cycle-observation-contract.cjs',
     'tests/userscript-shadow-build-smoke.cjs',
+    'tests/userscript-installable-shadow-release.cjs',
     'tests/userscript-page-context-boundary-smoke.cjs',
     'tests/opponent-belief-lazy-load-iterator-contract.cjs',
     'tests/browser-unattended-matchmaking-controller-contract.cjs',
