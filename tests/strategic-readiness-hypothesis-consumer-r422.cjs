@@ -275,21 +275,79 @@ assert.equal(staleResult.recommendation.status, 'withheld_incomplete_readiness_e
 assert.equal(staleResult.readinessHypotheses[1].status, 'unique_best_under_interpretation',
   'a stale positive cooldown cannot block the current candidate');
 
-const originalActorProfile = hypothesisSet.actorCombatProfileObservation;
-hypothesisSet.actorCombatProfileObservation = {
+const profileFields = [
+  ['attackCore', 'attack_core_effective', 50, 'number_positive'],
+  ['attackEquipment', 'equipment_attack', 0, 'number_zero'],
+  ['petAttackContribution', 'pet_attack_contribution', 0, 'number_zero'],
+  ['defenseCore', 'defense_core_effective', 10, 'number_positive'],
+  ['defenseEquipment', 'equipment_defense', 0, 'number_zero'],
+  ['petDefenseContribution', 'pet_defense_contribution', 0, 'number_zero'],
+  ['petDefenseRaw', 'pet_defense_raw_total', 0, 'number_zero']
+];
+const mismatchedActorBaseline = structuredClone(baselineState);
+const mismatchedActor = mismatchedActorBaseline.find(unit => unit.id === 'actor');
+const mismatchedSourceFieldStates = {};
+const mismatchedProfileFields = profileFields.map(([engineField, sourceField, value, state]) => {
+  mismatchedActor[engineField] = value;
+  mismatchedSourceFieldStates[sourceField] = state;
+  return {
+    engineField,
+    sourceField,
+    sourcePath: 'teams.ally.players_by_num.1.' + sourceField,
+    state
+  };
+});
+mismatchedActor.sourceFieldStates = mismatchedSourceFieldStates;
+mismatchedActor.currentCombatProfile = {
+  schema: 'veyra.current_viewer_combat_profile.r244.v1',
+  source: 'pvp_battle_state.php',
+  temporalScope: 'current_same_response_roster_snapshot',
+  profileStage: 'current_effective_combat_channels',
+  matchId: 82501,
+  turnNo: 4,
+  lastLogId: 41,
   actorUnitKey: 'different-actor-key',
+  actorSide: 'ally',
   status: 'complete',
-  knownFieldCount: 7,
-  fieldCount: 7,
-  fields: []
+  combatStatChannelsComplete: true,
+  fields: mismatchedProfileFields
 };
+const mismatchedActorHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+  matchId: 82501,
+  turnNo: 4,
+  actorId: 'actor',
+  baselineState: mismatchedActorBaseline,
+  sourceCursor: {
+    sinceLogId: 40,
+    lastLogId: 41,
+    status: 'contiguous_response_batch_only'
+  },
+  hypothesisGroups: [{
+    id: 'enemy-poison-clock',
+    rationale: 'The current response cursor does not expose the enemy poison duration.',
+    evidenceRefs: ['live-response:82501:log:41'],
+    options: [
+      {
+        id: 'no-poison',
+        assumption: 'No poison duration remains.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 0 }]
+      },
+      {
+        id: 'one-turn',
+        assumption: 'One poison turn remains.',
+        evidenceClass: 'cross_source_inference',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 1 }]
+      }
+    ]
+  }]
+});
 const mismatchedActorKeyResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
-  hypothesisSet,
+  hypothesisSet: mismatchedActorHypothesisSet,
   actorId: 'actor',
   legalActions: [positiveCooldown],
   policyOptions
 });
-hypothesisSet.actorCombatProfileObservation = originalActorProfile;
 assert.equal(mismatchedActorKeyResult.observationCoverage.complete, false,
   'a descriptor whose battle key conflicts with the current actor profile is not consumed');
 assert.equal(mismatchedActorKeyResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
