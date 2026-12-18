@@ -434,7 +434,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
   const SHIELDED_ID = 'r824-r386-shielded-defender';
   const FIXTURE_EVIDENCE =
     'TEST-ONLY synthetic R824 R386 shield-synergy world; not observed opponent behavior or source-backed legality evidence';
-  const DIGEST = value => String(value).repeat(64);
+  const DIGEST = value => runner.hashJson({ fixture: value });
 
   function makeR386Combatant({
     id, side, className, position, hp, maxHP, shield = 0,
@@ -636,6 +636,13 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
     defaultProfile: { rotationSlots: ['Mana Collapse'], targetType: 'st_low' }
   });
 
+  // Frostfire's R244 knownness marker is provenance metadata, not a
+  // controlled-side gameplay mutation. Paired worlds may disagree on this
+  // quarantine tag while retaining identical ally combat state.
+  const frostfireMetadataOnlyUnit = scenarios[1].initialState.find(unit => unit.side === 'ally');
+  assert.ok(frostfireMetadataOnlyUnit, 'the Frostfire metadata regression requires a controlled-side combatant');
+  frostfireMetadataOnlyUnit.frostfireEffectsFieldState = 'uninspectable';
+
   const comparisons = [];
   const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
   let evaluation;
@@ -677,6 +684,32 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
   } finally {
     runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
   }
+
+  const alteredGameplayWorlds = scenarios.map((scenario, index) => ({
+    worldId: scenario.scenarioId,
+    scenario: structuredClone(scenario),
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824-r386/controlled-side-gameplay-change',
+    evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
+  }));
+  alteredGameplayWorlds[1].scenario.initialState.find(unit => unit.side === 'ally').hp += 1;
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: alteredGameplayWorlds,
+    opponentPolicies: [baseline, synergy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 1,
+    maxCells: 4,
+    maxTotalBranches: 4
+  }), error => error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH',
+  'the digest must still reject actual controlled-side combat-state changes');
 
   assert.deepEqual(evaluation.evaluation.coverage, {
     expectedCellCount: 4,
@@ -762,7 +795,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
   const FIXTURE_EVIDENCE =
     'TEST-ONLY synthetic R824 R388 max-HP-rider world; not observed opponent behavior or source-backed legality evidence';
   const POLICY_SEED = 38801;
-  const DIGEST = value => String(value).repeat(64);
+  const DIGEST = value => runner.hashJson({ fixture: value });
   const CHAOS_EVIDENCE_REF = 'TEST-ONLY:r824-r388-chaos-owner-start-inputs';
   const CHAOS_EVIDENCE_SHA256 = DIGEST('8');
   const CHAOS_OWNER_START_PROVIDER_ID = 'r824-r388-synthetic-chaos-owner-start';

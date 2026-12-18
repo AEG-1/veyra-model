@@ -10,6 +10,11 @@ const { resolveDeterministicAttackPreview } = __require("src/strategy/determinis
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
+const {
+  readAdvancedResource,
+  applyResourceTransition,
+  snapshotResourceTransition
+} = __require("src/core/advanced_resource.js");
 const { resolveCombatClass, cloneCombatantsPreservingExistingOwnership } =
   __require("src/core/effects.js");
 const { buildPublicStateValueObservation, terminalWinProbability, validateObservableOutcomeEvaluator } = __require("src/strategy/strategic_value_observation.js");
@@ -17,7 +22,11 @@ const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCH
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
-const { resolveTrustedHypothesisScenarioAegisOverkillPolicy } = __require("src/strategy/live_hypothesis_decision.js");
+const {
+  candidateExecutionIdentity,
+  resolveTrustedHypothesisScenarioAegisOverkillPolicy,
+  resolveTrustedHypothesisScenarioTokenTransitionPolicy
+} = __require("src/strategy/live_hypothesis_decision.js");
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -1324,6 +1333,32 @@ function normalizeAction(action, expectedActorId = null) {
   const procConfig = action.procConfig == null ? [] : action.procConfig;
   if (!MATERIAL_STATE_INTRINSICS.isArray(procConfig)) throw new TypeError('action.procConfig must be an array');
 
+  // Capture the transition slot as own data before the object spread below.
+  // The shared AdvancedResource snapshotter then copies only operands that the
+  // Engine reducer actually consumes and rejects nested accessors before any
+  // action resolver can execute.
+  let resourceTransitionDescriptor;
+  try {
+    resourceTransitionDescriptor =
+      MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(action, 'resourceTransition');
+  } catch (_resourceDescriptorError) {
+    const error = new TypeError('action.resourceTransition must be an own data property');
+    error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
+    error.field = 'resourceTransition';
+    throw error;
+  }
+  if (resourceTransitionDescriptor
+      && !materialHasOwn(resourceTransitionDescriptor, 'value')) {
+    const error = new TypeError('action.resourceTransition must be an own data property');
+    error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
+    error.field = 'resourceTransition';
+    throw error;
+  }
+  const resourceTransitionDeclared = resourceTransitionDescriptor !== undefined;
+  const resourceTransition = resourceTransitionDeclared
+    ? snapshotResourceTransition(resourceTransitionDescriptor.value)
+    : null;
+
   let outcomeUnresolvedInputs = action.outcomeUnresolvedInputs;
   if (action.outcomeStatus != null) {
     let validUnresolvedInputs = false;
@@ -1373,8 +1408,9 @@ function normalizeAction(action, expectedActorId = null) {
     modifiers: action.modifiers || {},
     procConfig,
     // A resource transition is explicit: not every action is assumed to emit +25.
-    resourceTransitionDeclared: materialHasOwn(action, 'resourceTransition'),
-    resourceTransition: materialHasOwn(action, 'resourceTransition') ? action.resourceTransition : null,
+    // The nested operands above are already snapshotted and descriptor-checked.
+    resourceTransitionDeclared,
+    resourceTransition,
     eventKey: action.eventKey || `strategic-policy:${actorId}:${skill.name}:${targetId ?? 'self'}`
   };
 }
@@ -1435,7 +1471,7 @@ function validateResolverState(beforeRoster, afterRoster, action) {
   return safeAfterRoster;
 }
 
-function prepareDeterministicTokenTransition(roster, action) {
+function prepareDeterministicTokenTransition(roster, action, tokenTransitionPolicy = null) {
   const canonicalSkills = skillBook().skills;
   const canonicalSkill = MATERIAL_STATE_INTRINSICS.objectHasOwn(
     canonicalSkills, action.skill.name)
@@ -1512,32 +1548,76 @@ function prepareDeterministicTokenTransition(roster, action) {
       || beforeActor.tokens > transition.max) {
     throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
   }
-  const executionRoster = cloneCombatantRoster(roster);
-  const executionActor = findUnit(executionRoster, action.actorId, 'token-ledger execution actor');
-  const afterCost = beforeActor.tokens - transition.cost;
+  // The current-viewer readiness receipt is always validated against the
+  // canonical observed ledger above. A trusted hypothesis may alter only the
+  // detached simulator transition that follows; it never rewrites the source
+  // action, affordability proof, actor input or live Native request.
+  const observedAfterCost = beforeActor.tokens - transition.cost;
   NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
     action,
     transition: {
       before: beforeActor.tokens,
       cost: transition.cost,
-      afterCost
+      afterCost: observedAfterCost
     }
   });
-  if (transition.costPhase === 'before_action') executionActor.tokens = afterCost;
+
+  let effectiveCost = transition.cost;
+  let effectiveCostPhase = transition.costPhase;
+  let effectiveGain = transition.gain;
+  let effectiveGainOnlyIfActorAlive = transition.gainOnlyIfActorAlive;
+  if (tokenTransitionPolicy != null
+      && (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
+        || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
+        || typeof tokenTransitionPolicy.actorId !== 'string'
+        || !materialStringTrim(tokenTransitionPolicy.actorId)
+        || typeof tokenTransitionPolicy.candidateExecutionIdentity !== 'string'
+        || !materialStringTrim(tokenTransitionPolicy.candidateExecutionIdentity)
+        || tokenTransitionPolicy.candidateExecutionIdentity.length > 4096
+        || !MATERIAL_STATE_INTRINSICS.isSafeInteger(tokenTransitionPolicy.canonicalCost)
+        || tokenTransitionPolicy.canonicalCost < 0)) {
+    throw new TypeError('trusted token transition hypothesis must be bound to one actor, candidate and canonical cost');
+  }
+  // A scenario's token alternative is limited to one exact current Native
+  // candidate. Multi-ply continuation actions—including other token-bearing
+  // skills used by the same actor—retain the canonical Native settlement.
+  const tokenPolicyMatchesCandidate = tokenTransitionPolicy != null
+    && action.actorId === tokenTransitionPolicy.actorId
+    && canonicalCost === tokenTransitionPolicy.canonicalCost
+    && candidateExecutionIdentity(action) === tokenTransitionPolicy.candidateExecutionIdentity;
+  if (tokenPolicyMatchesCandidate) {
+    if (!['canonical', 'free_proc'].includes(tokenTransitionPolicy.costMode)
+        || !['before_action', 'after_action'].includes(tokenTransitionPolicy.costPhase)
+        || !['none', 'declared_gain', 'refund_cost'].includes(tokenTransitionPolicy.gainMode)
+        || typeof tokenTransitionPolicy.gainOnlyIfActorAlive !== 'boolean') {
+      throw new TypeError('trusted token transition hypothesis policy is malformed');
+    }
+    effectiveCost = tokenTransitionPolicy.costMode === 'free_proc' ? 0 : transition.cost;
+    effectiveCostPhase = tokenTransitionPolicy.costPhase;
+    effectiveGain = tokenTransitionPolicy.gainMode === 'refund_cost'
+      ? canonicalCost
+      : tokenTransitionPolicy.gainMode === 'declared_gain' ? transition.gain : 0;
+    effectiveGainOnlyIfActorAlive = tokenTransitionPolicy.gainOnlyIfActorAlive;
+  }
+  const effectiveAfterCost = beforeActor.tokens - effectiveCost;
+  const executionRoster = cloneCombatantRoster(roster);
+  const executionActor = findUnit(executionRoster, action.actorId, 'token-ledger execution actor');
+  if (effectiveCostPhase === 'before_action') executionActor.tokens = effectiveAfterCost;
   return {
     executionRoster,
     ledger: {
       actorId: String(action.actorId),
       skillName: action.skill.name,
       before: beforeActor.tokens,
-      afterCost,
-      cost: transition.cost,
-      gain: transition.gain,
+      afterCost: effectiveAfterCost,
+      cost: effectiveCost,
+      gain: effectiveGain,
       max: transition.max,
-      costPhase: transition.costPhase,
-      gainPhase: transition.gainPhase,
-      gainOnlyIfActorAlive: transition.gainOnlyIfActorAlive,
-      evidence: action.tokenTransitionEvidence ?? null
+      costPhase: effectiveCostPhase,
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: effectiveGainOnlyIfActorAlive,
+      evidence: action.tokenTransitionEvidence ?? null,
+      hypothesisApplied: tokenPolicyMatchesCandidate
     }
   };
 }
@@ -1693,7 +1773,7 @@ function requireCurrentViewerCombatStatChannels(attacker, defender) {
   }
 }
 
-function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0, aegisOverkillPolicy = null) {
+function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0, aegisOverkillPolicy = null, tokenTransitionPolicy = null) {
   const action = normalizeAction(actionInput);
   if (action.outcomeStatus === 'unresolved') {
     const error = new Error(`cannot simulate ${action.skill.name}: its action legality is known but its outcome mechanics are unresolved`);
@@ -1727,7 +1807,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     }
   }
 
-  const tokenContext = prepareDeterministicTokenTransition(roster, action);
+  const tokenContext = prepareDeterministicTokenTransition(roster, action, tokenTransitionPolicy);
   const executionRoster = tokenContext ? tokenContext.executionRoster : roster;
   const attacker = findUnit(executionRoster, action.actorId, 'actor');
   if (!attacker.alive || attacker.hp <= 0) throw new RangeError(`actor ${action.actorId} is not alive`);
@@ -1788,6 +1868,18 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     return { action, preview, afterState, kind: 'attack', tokenTransition, procResolutionUncertainty };
   }
 
+  // NativeTransition applies a non-attack action resource transition only
+  // after a successful resolver. Capture the prior ledger now, on the detached
+  // execution roster, so resolver-owned resource changes cannot be counted a
+  // second time by the declared Engine transition.
+  const resourceMaximumOverride = action.resourceTransition == null
+    ? null
+    : (action.resourceTransition.formula
+      ? action.resourceTransition.formula.max ?? null
+      : action.resourceTransition.max ?? null);
+  const resourceBefore = action.resourceTransition == null
+    ? null
+    : readAdvancedResource(attacker, { max: resourceMaximumOverride });
   const resolver = actionResolvers[action.skill.name] || actionResolvers[action.skill.kind];
   if (typeof resolver !== 'function') {
     const error = new TypeError(`no validated action resolver supplied for ${action.skill.kind} skill ${action.skill.name}`);
@@ -1809,6 +1901,23 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     throw new TypeError(`resolver for ${action.skill.name} must return { afterState: fullCombatantRoster }`);
   }
   const afterState = validateResolverState(executionRoster, output.afterState, action);
+  let resourceTransition = null;
+  if (resourceBefore !== null) {
+    const afterActor = findUnit(afterState, action.actorId, 'post-action resource actor');
+    const resolverResource = readAdvancedResource(afterActor, { max: resourceMaximumOverride });
+    if (resolverResource.value !== resourceBefore.value
+        || resolverResource.max !== resourceBefore.max) {
+      const error = new Error(action.skill.name
+        + ' resolver changed advanced resource outside its declared resourceTransition');
+      error.code = 'STRATEGY_DETERMINISTIC_RESOURCE_LEDGER_CONFLICT';
+      error.expected = { value: resourceBefore.value, max: resourceBefore.max };
+      error.actual = { value: resolverResource.value, max: resolverResource.max };
+      throw error;
+    }
+    // Match NativeTransition's non-attack order: action resolution succeeds,
+    // AdvancedResource is committed once, then Native token gain is settled.
+    resourceTransition = applyResourceTransition(afterActor, action.resourceTransition);
+  }
   const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
   const resolverOutput = { events: output.events ?? null, uncertainty: output.uncertainty ?? [] };
   if (!MATERIAL_STATE_INTRINSICS.isArray(resolverOutput.uncertainty)) throw new TypeError(`resolver for ${action.skill.name} uncertainty must be an array`);
@@ -1818,6 +1927,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     afterState,
     kind: action.skill.kind,
     resolverOutput,
+    resourceTransition,
     tokenTransition,
     procResolutionUncertainty: []
   };
@@ -1848,7 +1958,7 @@ function knownLuckContract(action, roster) {
   };
 }
 
-function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, samples, seed, aegisOverkillPolicy = null }) {
+function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, samples, seed, aegisOverkillPolicy = null, tokenTransitionPolicy = null }) {
   if (samples <= 0) return { status: 'not_requested', samples: 0, rankingEligible: false };
   const contract = knownLuckContract(action, roster);
   const values = [];
@@ -1861,7 +1971,7 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
     // cost/gain can be absent from the sampled utility even though the report
     // presents it as a comparable counterfactual outcome.
     const rootScenario = cloneCombatantRoster(roster);
-    const tokenContext = prepareDeterministicTokenTransition(rootScenario, action);
+    const tokenContext = prepareDeterministicTokenTransition(rootScenario, action, tokenTransitionPolicy);
     const scenario = tokenContext ? tokenContext.executionRoster : rootScenario;
     const attacker = findUnit(scenario, action.actorId, 'actor');
     const defender = findUnit(scenario, action.targetId, 'target');
@@ -2035,7 +2145,7 @@ function branchHistoryTransition({ stage, beforeState, afterState, action, resol
   };
 }
 
-function buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, luckSamples, seed, rootLegalActions = [], rootValueContext = null, publicHistoryBranchProjector = null, aegisOverkillPolicy = null) {
+function buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, luckSamples, seed, rootLegalActions = [], rootValueContext = null, publicHistoryBranchProjector = null, aegisOverkillPolicy = null, tokenTransitionPolicy = null) {
   const beforeContext = rootValueContext ?? resolvePublicValueContext(valueContextProvider, roster, {
     stage: 'before_action', action: actionLineItem(action), ply: 0, activeActorId: action.actorId,
     legalActionCount: rootLegalActions.length, legalActions: rootLegalActions, perspectiveSide
@@ -2060,7 +2170,7 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
   if (resolved.kind === 'attack') {
     const { preview } = resolved;
     const result = preview.result;
-    const luck = sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, samples: luckSamples, seed, aegisOverkillPolicy });
+    const luck = sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, samples: luckSamples, seed, aegisOverkillPolicy, tokenTransitionPolicy });
     const classMatchup = {
       actorClass: resolveCombatClass(actorBefore) || actorBefore.class,
       targetClass: resolveCombatClass(targetBefore) || targetBefore.class,
@@ -2183,6 +2293,7 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
         unitDeltas,
         resolverEvents: resolved.resolverOutput?.events ?? null
       },
+      resourceTransition: resolved.resourceTransition ?? null,
       tokenTransition: resolved.tokenTransition ?? null,
       unpricedFutureEffects: resolved.resolverOutput?.uncertainty || []
     },
@@ -2997,7 +3108,8 @@ function searchScheduledContinuation({
   advanceState,
   maxPlies,
   budget,
-  aegisOverkillPolicy = null
+  aegisOverkillPolicy = null,
+  tokenTransitionPolicy = null
 }) {
   const startNodes = budget.nodes;
   const rootLine = [actionLineItem(rootAction)];
@@ -3094,7 +3206,7 @@ function searchScheduledContinuation({
         error.code = 'STRATEGY_NODE_BUDGET_EXCEEDED';
         throw error;
       }
-      const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply, aegisOverkillPolicy);
+      const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply, aegisOverkillPolicy, tokenTransitionPolicy);
       assertDeterministicProcOutcomesResolved(resolved, 'scheduled search action ' + action.skill.name);
       const advanced = advance(resolved.afterState, action, resolved, ply, workingSchedulerState);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
@@ -3155,7 +3267,7 @@ function searchScheduledContinuation({
   };
 }
 
-function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, replyActorIds, legalActionsProvider, actionResolvers, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, nodeBudget, aegisOverkillPolicy = null }) {
+function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, replyActorIds, legalActionsProvider, actionResolvers, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, nodeBudget, aegisOverkillPolicy = null, tokenTransitionPolicy = null }) {
   let nodes = 0;
   function recurse(currentRoster, ply, alpha, beta, line, branchHistoryState) {
     const currentActorId = replyActorIds[ply] ?? null;
@@ -3182,7 +3294,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
         error.code = 'STRATEGY_NODE_BUDGET_EXCEEDED';
         throw error;
       }
-      const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply, aegisOverkillPolicy);
+      const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply, aegisOverkillPolicy, tokenTransitionPolicy);
       assertDeterministicProcOutcomesResolved(resolved, 'reply search action ' + reply.skill.name);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
         publicHistoryBranchProjector, branchHistoryTransition({
@@ -3223,6 +3335,9 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
  */
 function resolveHypothesisAegisOverkillPolicy(hypothesisScenario) {
   return resolveTrustedHypothesisScenarioAegisOverkillPolicy(hypothesisScenario);
+}
+function resolveHypothesisTokenTransitionPolicy(hypothesisScenario) {
+  return resolveTrustedHypothesisScenarioTokenTransitionPolicy(hypothesisScenario);
 }
 function chooseStrategicMove({
   state,
@@ -3273,6 +3388,7 @@ function chooseStrategicMove({
   if (actionValueModel != null && typeof actionFeatureProvider !== 'function') throw new TypeError('actionFeatureProvider is required with actionValueModel');
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
   const aegisOverkillPolicy = resolveHypothesisAegisOverkillPolicy(hypothesisScenario);
+  const tokenTransitionPolicy = resolveHypothesisTokenTransitionPolicy(hypothesisScenario);
   const normalizedActions = materialArrayMap(legalActions,
     action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
@@ -3353,7 +3469,7 @@ function chooseStrategicMove({
       };
     } else {
       try {
-        resolved = resolveDeterministicAction(roster, action, actionResolvers, 0, aegisOverkillPolicy);
+        resolved = resolveDeterministicAction(roster, action, actionResolvers, 0, aegisOverkillPolicy, tokenTransitionPolicy);
       } catch (error) {
         if (error?.code === 'STRATEGY_MECHANICS_INPUT_UNAVAILABLE') {
           const reasonCode = typeof error.reasonCode === 'string'
@@ -3463,7 +3579,7 @@ function chooseStrategicMove({
         return rejected;
       }
       report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
-        valueContextProvider, luckSamples, randomSeed >>> 0, scoreableActions, rootValueContext, publicHistoryBranchProjector, aegisOverkillPolicy);
+        valueContextProvider, luckSamples, randomSeed >>> 0, scoreableActions, rootValueContext, publicHistoryBranchProjector, aegisOverkillPolicy, tokenTransitionPolicy);
     }
     let search = null;
     let rankingEligible = !unresolvedOutcome && report.deterministic.rankingEligible !== false;
@@ -3504,7 +3620,8 @@ function chooseStrategicMove({
           advanceState,
           maxPlies,
           budget: scheduledBudget,
-          aegisOverkillPolicy
+          aegisOverkillPolicy,
+          tokenTransitionPolicy
         });
         decisionScore = search.score;
         decisionBasis = 'minimax_with_explicit_turn_and_transition_providers';
@@ -3531,7 +3648,8 @@ function chooseStrategicMove({
           rootValueContext,
           publicHistoryBranchProjector,
           nodeBudget,
-          aegisOverkillPolicy
+          aegisOverkillPolicy,
+          tokenTransitionPolicy
         });
         decisionScore = search.score;
         decisionBasis = 'minimax_after_explicit_reply_sequence';

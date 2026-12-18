@@ -9,6 +9,7 @@ const {
   createLiveMechanicsHypothesisSession
 } = require('../src/strategy/live_mechanics_hypothesis_provider.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
+const { skillBook } = require('../src/core/skill_rules.js');
 
 const roster = [
   { id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true },
@@ -19,6 +20,7 @@ const roster = [
       bleedStacks: 'absent', bleedTurns: 'absent',
       burnTurns: 'absent', burnDamagePenaltyActive: 'absent', burnActionPending: 'absent'
     },
+    frostfireEffectsFieldState: 'absent',
     effects: [], effectsFieldPresent: false, effectsFieldState: 'missing'
   },
   { id: 'rogue-1', side: 'enemy', position: 1, hp: 90, alive: true }
@@ -2966,7 +2968,14 @@ const judgmentSealSameRecipientFrostfireEvidence = {
     logId: 43,
     actor: { key: 'enemy:1', side: 'enemy' },
     target: { key: 'ally:2', side: 'ally' },
-    effect: 'Frostfire'
+    effect: 'Frostfire',
+    // The shared formula contract does not establish the target/protector
+    // subtraction stage. Keep this Aegis-redirected row classified but
+    // unmodeled while testing its independence from Judgment Seal.
+    formula: {
+      target_damage_dealt: 1000,
+      aegis_redirected_protector_post_shield_hp_damage: 250
+    }
   }]
 };
 const sameRecipientFrostfireKeepsSealSensitivity = buildLiveMechanicsHypothesisSet({
@@ -4375,6 +4384,224 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
 }
 
+// A fully joined current-response Frostfire event can seed unweighted
+// historical-rate sensitivities when the source damage denominator and
+// explicit target-ledger absence are known. No current-loadout rate is inferred.
+{
+  const frostfireObservation = {
+    ...poisonObservation,
+    logId: 47,
+    effect: 'Frostfire',
+    formula: {
+      target_damage_dealt: 1000,
+      aegis_redirected_protector_post_shield_hp_damage: 250
+    }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 47 },
+    logRows: [{ logId: 47, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [frostfireObservation]
+  };
+  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    'an Aegis redirect must not create Frostfire sensitivity worlds without a source-bound formula-stage relationship');
+  assert.equal(result.coverage.generatedScenarioCount, 1,
+    'Aegis-redirected Frostfire remains an explicit unmodeled event over the independent baseline');
+  assert.equal(result.scenarios.every(scenario => {
+    const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return !recipient.frostfireEffects || recipient.frostfireEffects.length === 0;
+  }), true, 'Aegis-redirected Frostfire must not be materialized with an assumed subtraction');
+  assert.ok(result.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Frostfire'
+      && row.disposition === 'application_total_damage_and_current_loadout_unresolved'
+      && row.eventLogIds.includes(47)),
+  'the source-joined Aegis Frostfire row remains explicitly unmodeled');
+}
+
+{
+  const first = {
+    ...poisonObservation, logId: 47, effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const second = {
+    ...first, logId: 48, formula: { target_damage_dealt: 1200 }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 48 },
+    logRows: [47, 48].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true })),
+    supportObservations: [],
+    effectObservations: [first, second]
+  };
+  const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    'repeated Frostfire events suppress a single-row remaining-ledger sensitivity');
+  assert.equal(result.coverage.generatedScenarioCount, 1);
+}
+
+{
+  const frostfireObservation = {
+    ...poisonObservation,
+    logId: 47,
+    effect: 'Frostfire',
+    formula: { target_damage_dealt: 1000 }
+  };
+  const frostfireEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 47 },
+    logRows: [{ logId: 47, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [frostfireObservation]
+  };
+  const sourceStateRoster = structuredClone(roster);
+  sourceStateRoster.find(unit => unit.id === 'warrior-2').frostfireEffectsFieldState = 'nonempty_array';
+  const result = buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: sourceStateRoster, eventEvidence: frostfireEvidence
+  });
+  assert.equal(result.coverage.hypothesisGroupCount, 0,
+    'a source-present or ambiguous Frostfire ledger is never overwritten');
+
+  const nonEnumerableStateRoster = structuredClone(roster);
+  const nonEnumerableStateRecipient = nonEnumerableStateRoster.find(unit => unit.id === 'warrior-2');
+  delete nonEnumerableStateRecipient.frostfireEffectsFieldState;
+  Object.defineProperty(nonEnumerableStateRecipient, 'frostfireEffectsFieldState', {
+    value: 'absent', enumerable: false, configurable: true
+  });
+  const nonEnumerableStateResult = buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: nonEnumerableStateRoster, eventEvidence: frostfireEvidence
+  });
+  assert.equal(nonEnumerableStateResult.coverage.hypothesisGroupCount, 0,
+    'a non-enumerable Frostfire absence sidecar cannot authorize sensitivity worlds');
+  assert.equal(nonEnumerableStateResult.coverage.generatedScenarioCount, 1,
+    'a non-enumerable sidecar leaves only the unchanged baseline world');
+
+  // An ambiguous Frostfire tuple is quarantined on the detached baseline,
+  // but it does not discard unrelated hypothesis coverage.
+  function assertFrostfireBaselineQuarantined(result, label) {
+    assert.ok(result, label + ': unrelated baseline coverage remains available');
+    assert.equal(result.coverage.hypothesisGroupCount, 0,
+      label + ': unknown Frostfire state cannot generate sensitivity patches');
+    assert.equal(result.coverage.generatedScenarioCount, 1,
+      label + ': only the unchanged baseline world is retained');
+    const target = result.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
+    assert.equal(target.frostfireEffectsFieldState, 'uninspectable',
+      label + ': the detached roster carries explicit unknown Frostfire provenance');
+  }
+
+  // The provider snapshots caller rosters into plain data before the stricter
+  // LiveHypothesisDecision clone preflight. It must not drop inherited Frostfire
+  // state while retaining an own R244 "absent" marker.
+  const inheritedLedgerRoster = structuredClone(roster);
+  const inheritedLedgerRecipient = inheritedLedgerRoster.find(unit => unit.id === 'warrior-2');
+  Object.setPrototypeOf(inheritedLedgerRecipient, {
+    frostfireEffects: [{ remainingDamage: 12, totalDamage: 12, turns: 2, turnsRemaining: 2 }]
+  });
+  assertFrostfireBaselineQuarantined(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: inheritedLedgerRoster, eventEvidence: frostfireEvidence
+  }), 'inherited active Frostfire ledger');
+
+  // The legacy sourceFieldStates map is also part of the Frostfire absence
+  // proof. Inherited or accessor-backed nested tags cannot be dropped by the
+  // provider snapshot while the top-level sidecar still says "absent".
+  const inheritedLegacyMapRoster = structuredClone(roster);
+  const inheritedLegacyRecipient = inheritedLegacyMapRoster.find(unit => unit.id === 'warrior-2');
+  inheritedLegacyRecipient.sourceFieldStates = Object.create({ frostfireEffects: 'present' });
+  assertFrostfireBaselineQuarantined(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: inheritedLegacyMapRoster, eventEvidence: frostfireEvidence
+  }), 'inherited legacy Frostfire tag');
+
+  const accessorLegacyMapRoster = structuredClone(roster);
+  const accessorLegacyRecipient = accessorLegacyMapRoster.find(unit => unit.id === 'warrior-2');
+  let legacyFrostfireGetterCalls = 0;
+  Object.defineProperty(accessorLegacyRecipient.sourceFieldStates, 'frostfireEffects', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      legacyFrostfireGetterCalls += 1;
+      return 'present';
+    }
+  });
+  assertFrostfireBaselineQuarantined(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: accessorLegacyMapRoster, eventEvidence: frostfireEvidence
+  }), 'accessor-backed legacy Frostfire tag');
+  assert.equal(legacyFrostfireGetterCalls, 0,
+    'the provider must classify nested Frostfire source accessors without invoking them');
+}
+
+// The formula descriptor callback is caller-controlled and can poison page
+// Number/String/Math intrinsics before the provider materializes historical
+// rate and clock options. Those post-callback operations stay on captured APIs.
+//
+{
+  const originals = {
+    safeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    string: Object.getOwnPropertyDescriptor(globalThis, 'String'),
+    round: Object.getOwnPropertyDescriptor(Math, 'round')
+  };
+  const poisonedCalls = { safeInteger: 0, string: 0, round: 0 };
+  let poisonInstalled = false;
+  const poisonIntrinsics = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    Object.defineProperty(Number, 'isSafeInteger', {
+      ...originals.safeInteger,
+      value() {
+        poisonedCalls.safeInteger += 1;
+        throw new Error('Frostfire emitter must use captured Number.isSafeInteger');
+      }
+    });
+    Object.defineProperty(globalThis, 'String', {
+      ...originals.string,
+      value() {
+        poisonedCalls.string += 1;
+        throw new Error('Frostfire emitter must use captured String');
+      }
+    });
+    Object.defineProperty(Math, 'round', {
+      ...originals.round,
+      value() {
+        poisonedCalls.round += 1;
+        throw new Error('Frostfire emitter must use captured Math.round');
+      }
+    });
+  };
+  const formula = new Proxy({ target_damage_dealt: 1000 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'target_damage_dealt') poisonIntrinsics();
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const observation = {
+    ...poisonObservation,
+    logId: 52,
+    effect: 'Frostfire',
+    formula
+  };
+  const evidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 52 },
+    logRows: [{ logId: 52, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [observation]
+  };
+  let result;
+  try {
+    result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: evidence });
+  } finally {
+    Object.defineProperty(Number, 'isSafeInteger', originals.safeInteger);
+    Object.defineProperty(globalThis, 'String', originals.string);
+    Object.defineProperty(Math, 'round', originals.round);
+  }
+  assert.equal(poisonInstalled, true,
+    'the formula own-descriptor callback must install the intrinsic poisons');
+  assert.deepEqual(poisonedCalls, { safeInteger: 0, string: 0, round: 0 },
+    'Frostfire option generation must never dispatch through poisoned globals');
+  assert.equal(result.coverage.generatedScenarioCount, 11,
+    'captured Number/String/Math operations preserve all three remaining-clock alternatives');
+}
+
 // Frostfire application events are part of the live evidence denominator, but
 // an application event alone cannot reconstruct the target-owned remaining
 // damage ledger. Historical per-unit rates are not current-loadout facts.
@@ -4561,7 +4788,13 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       logId: 43,
       effect: 'Frostfire',
       actor: { key: 'enemy:1', side: 'enemy' },
-      target: { key: 'ally:2', side: 'ally' }
+      target: { key: 'ally:2', side: 'ally' },
+      // This cross-mechanic isolation fixture keeps Frostfire explicitly
+      // unmodeled now that only non-Aegis rows may seed rate sensitivities.
+      formula: {
+        target_damage_dealt: 1000,
+        aegis_redirected_protector_post_shield_hp_damage: 250
+      }
     }]
   };
   const frostfireWithSeal = buildLiveMechanicsHypothesisSet({
@@ -4582,4 +4815,93 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
 }
 
 
+// Same-response Native token balance/max are observed inputs; settlement
+// timing, free-proc/refund and death gains remain explicit unweighted Engine
+// assumptions in the existing per-world hypothesis path.
+{
+  const tokenRoster = structuredClone(roster);
+  const tokenActor = tokenRoster.find(unit => unit.id === 'paladin-1');
+  tokenActor.tokens = 20;
+  tokenActor.tokensMax = 40;
+  tokenActor.sourceFieldStates = {
+    tokens: 'number_positive',
+    tokensMax: 'number_positive'
+  };
+  const canonicalSkills = skillBook().skills;
+  const tokenCandidates = ['Heal', 'Revive'].map(skillName => {
+    const skill = canonicalSkills[skillName];
+    assert.ok(skill && Number.isSafeInteger(skill.cost) && skill.cost > 0,
+      skillName + ' must have a positive canonical Native token cost');
+    return {
+      actionId: 'native-provider-token-' + skillName,
+      actorId: 'paladin-1',
+      skill: { name: skillName, cost: skill.cost, kind: skill.kind },
+      kind: skill.kind,
+      targetId: 'warrior-2',
+      tokenTransition: {
+        cost: skill.cost,
+        gain: 0,
+        max: 40,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      }
+    };
+  });
+  const noCandidateSet = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: tokenRoster,
+    currentLegalActions: []
+  });
+  const noCandidateTokenPolicies = (noCandidateSet?.scenarios || []).flatMap(scenario =>
+    scenario.hypothesisTrace.filter(trace =>
+      trace.engineAssumptions && trace.engineAssumptions.tokenTransitionPolicy));
+  assert.equal(noCandidateTokenPolicies.length, 0,
+    'an observed token ledger alone must not create token worlds without a current Native token candidate');
+  const tokenSet = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: tokenRoster,
+    currentLegalActions: tokenCandidates
+  });
+  assert.ok(tokenSet, 'a known same-response actor token ledger should produce settlement worlds');
+  assert.equal(tokenSet.coverage.probabilitiesAssigned, false);
+  assert.equal(tokenSet.coverage.truncated, false);
+  assert.equal(tokenSet.coverage.generatedScenarioCount, tokenSet.scenarios.length,
+    'candidate-scoped token worlds remain a complete, untruncated scenario product');
+  const policyRows = [];
+  for (const scenario of tokenSet.scenarios) {
+    const row = scenario.hypothesisTrace.find(trace =>
+      trace.engineAssumptions && trace.engineAssumptions.tokenTransitionPolicy);
+    if (row) policyRows.push(row.engineAssumptions.tokenTransitionPolicy);
+    assert.equal(scenario.initialState.find(unit => unit.id === 'paladin-1').tokens, 20,
+      'token assumptions must not patch the observed actor balance');
+    assert.equal(scenario.initialState.find(unit => unit.id === 'paladin-1').tokensMax, 40,
+      'token assumptions must not patch the observed actor maximum');
+  }
+  const expectedBindings = new Map(tokenCandidates.map(action => [
+    LiveHypothesisDecision.candidateExecutionIdentity(action),
+    action.skill.cost
+  ]));
+  const signature = policy => [
+    policy.actorId, policy.candidateExecutionIdentity, policy.canonicalCost,
+    policy.costMode, policy.costPhase, policy.gainMode, policy.gainOnlyIfActorAlive
+  ].join('|');
+  const distinct = [...new Set(policyRows.map(signature))];
+  assert.equal(distinct.length, 8,
+    'two current zero-gain Native candidates each receive four unique settlement alternatives');
+  assert.ok(policyRows.every(policy => policy.actorId === 'paladin-1'
+      && expectedBindings.has(policy.candidateExecutionIdentity)
+      && expectedBindings.get(policy.candidateExecutionIdentity) === policy.canonicalCost),
+    'every alternative is bound to the controlled actor, exact candidate and canonical cost');
+  assert.equal(new Set(policyRows.map(policy => policy.candidateExecutionIdentity)).size, 2,
+    'the provider emits candidate-specific alternatives for both current token-bearing skills');
+  assert.ok(policyRows.every(policy => policy.gainMode !== 'declared_gain'),
+    'zero-gain current Native candidates do not generate duplicate declared-gain worlds');
+  assert.ok(tokenSet.scenarios.filter(scenario => scenario.hypothesisTrace
+    .some(row => row.engineAssumptions?.tokenTransitionPolicy)).every(scenario => scenario.hypothesisTrace
+    .some(row => row.evidenceRefs.some(ref => ref ===
+      'live-response:7001:cursor:41:actor:paladin-1:token-ledger'))),
+  'each Engine settlement alternative must retain its exact same-response actor ledger reference');
+}
+ 
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');

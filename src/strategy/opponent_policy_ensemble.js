@@ -25,6 +25,11 @@ const WORLD_INVENTORY_INTRINSICS = Object.freeze({
   getOwnPropertyDescriptors: Object.getOwnPropertyDescriptors,
   getOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor,
   ownKeys: Reflect.ownKeys,
+  reflectApply: Reflect.apply,
+  objectCreate: Object.create,
+  defineProperty: Object.defineProperty,
+  hasOwnProperty: Object.prototype.hasOwnProperty,
+  numberIsSafeInteger: Number.isSafeInteger,
   objectPrototype: Object.prototype
 });
 function isRecord(value) {
@@ -1284,6 +1289,111 @@ function createR383StunAvoidancePolicyDescriptor(options = {}) {
     configSha256: first.configSha256,
     createPolicy
   });
+}
+
+function controlledSideGameplayStateDigest(initialState, side) {
+  let arrayState = false;
+  try {
+    arrayState = WORLD_INVENTORY_INTRINSICS.isArray(initialState);
+  } catch (_reflectionError) {
+    arrayState = false;
+  }
+  if (!arrayState) throw new TypeError('controlled-side initial state must be an array');
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(initialState, 'length');
+  } catch (_reflectionError) {
+    lengthDescriptor = null;
+  }
+  if (!lengthDescriptor
+      || !WORLD_INVENTORY_INTRINSICS.reflectApply(
+        WORLD_INVENTORY_INTRINSICS.hasOwnProperty, lengthDescriptor, ['value'])
+      || !WORLD_INVENTORY_INTRINSICS.numberIsSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 512) {
+    const error = new TypeError('controlled-side initial state requires a bounded own-data array length');
+    error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+    throw error;
+  }
+  const ownSide = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let unitSlot;
+    try {
+      unitSlot = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(initialState, String(index));
+    } catch (_reflectionError) {
+      unitSlot = null;
+    }
+    if (!unitSlot
+        || !WORLD_INVENTORY_INTRINSICS.reflectApply(
+          WORLD_INVENTORY_INTRINSICS.hasOwnProperty, unitSlot, ['value'])) {
+      const error = new TypeError('controlled-side initial state must use dense own-data rows');
+      error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+      throw error;
+    }
+    const unit = unitSlot.value;
+    let unitIsArray = false;
+    try {
+      unitIsArray = WORLD_INVENTORY_INTRINSICS.isArray(unit);
+    } catch (_reflectionError) {
+      unitIsArray = true;
+    }
+    if (!unit || typeof unit !== 'object' || unitIsArray) {
+      const error = new TypeError('controlled-side combatants must be own-data records');
+      error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+      throw error;
+    }
+    let sideDescriptor;
+    try {
+      sideDescriptor = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(unit, 'side');
+    } catch (_reflectionError) {
+      sideDescriptor = null;
+    }
+    if (!sideDescriptor || sideDescriptor.enumerable !== true
+        || !WORLD_INVENTORY_INTRINSICS.reflectApply(
+          WORLD_INVENTORY_INTRINSICS.hasOwnProperty, sideDescriptor, ['value'])) {
+      const error = new TypeError('controlled-side combatants require enumerable own-data side identity');
+      error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+      throw error;
+    }
+    if (sideDescriptor.value !== side) continue;
+    const row = WORLD_INVENTORY_INTRINSICS.objectCreate(null);
+    let keys;
+    try {
+      keys = WORLD_INVENTORY_INTRINSICS.ownKeys(unit);
+    } catch (_reflectionError) {
+      const error = new TypeError('controlled-side combatant keys must be inspectable');
+      error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+      throw error;
+    }
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      // R244 Frostfire knownness is provenance metadata, not gameplay state.
+      // Retain the actual Frostfire ledger and every other gameplay field.
+      if (key === 'frostfireEffectsFieldState' || typeof key !== 'string') continue;
+      let descriptor;
+      try {
+        descriptor = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(unit, key);
+      } catch (_reflectionError) {
+        descriptor = null;
+      }
+      if (!descriptor) {
+        const error = new TypeError('controlled-side combatant descriptors must be inspectable');
+        error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+        throw error;
+      }
+      if (descriptor.enumerable !== true) continue;
+      if (!WORLD_INVENTORY_INTRINSICS.reflectApply(
+        WORLD_INVENTORY_INTRINSICS.hasOwnProperty, descriptor, ['value'])) {
+        const error = new Error('controlled-side combat state must use enumerable own-data fields');
+        error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+        throw error;
+      }
+      WORLD_INVENTORY_INTRINSICS.defineProperty(row, key, {
+        value: descriptor.value, enumerable: true, configurable: true, writable: true
+      });
+    }
+    ownSide[ownSide.length] = row;
+  }
+  return R173.hashJson(ownSide);
 }
 
 const R384_POISON_SYNERGY_POLICY_VERSION = GameAI.R384_POISON_SYNERGY_POLICY_VERSION;
@@ -3213,10 +3323,13 @@ function runOpponentPolicyEnsemble({
     error.code = 'R824_ROOT_ACTOR_SIDE_MISMATCH';
     throw error;
   }
-  const ownSideRosterDigest = R173.hashJson(normalizedWorlds[0].scenario.initialState.filter(unit => unit.side === point.side));
+  const ownSideRosterDigest = controlledSideGameplayStateDigest(
+    normalizedWorlds[0].scenario.initialState, point.side);
   const initiativeOrderDigest = R173.hashJson(normalizedWorlds[0].scenario.initiativeOrder);
   for (const world of normalizedWorlds.slice(1)) {
-    if (R173.hashJson(world.scenario.initialState.filter(unit => unit.side === point.side)) !== ownSideRosterDigest || R173.hashJson(world.scenario.initiativeOrder) !== initiativeOrderDigest) {
+    if (controlledSideGameplayStateDigest(world.scenario.initialState, point.side)
+        !== ownSideRosterDigest
+        || R173.hashJson(world.scenario.initiativeOrder) !== initiativeOrderDigest) {
       const error = new Error('opponent-state worlds changed the controlled-side roster or initiative order');
       error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
       throw error;
