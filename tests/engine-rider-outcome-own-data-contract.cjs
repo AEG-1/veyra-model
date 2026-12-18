@@ -313,6 +313,38 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
     'constructor mutation must be rejected before combatants mutate');
 }
 
+// The integrity sweep must not call Symbol.prototype.description while
+// rendering diagnostic keys: a caller-owned Proxy trap can poison that getter
+// before the sweep inspects symbol-keyed intrinsic descriptors.
+{
+  let poisonCalls = 0;
+  const originalDescription = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description');
+  const outcomes = new Proxy({ unsupportedOutcome: { observed: true } }, {
+    ownKeys(target) {
+      testObjectDefineProperty(Symbol.prototype, 'description', {
+        ...originalDescription,
+        get() {
+          poisonCalls += 1;
+          return 'caller-controlled-symbol-description';
+        }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  let result;
+  try {
+    result = runAttack(outcomes);
+  } finally {
+    testObjectDefineProperty(Symbol.prototype, 'description', originalDescription);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'a caller trap that replaces Symbol.prototype.description must fail closed');
+  assert.equal(poisonCalls, 0,
+    'the integrity sweep must not execute the poisoned Symbol.prototype.description getter');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'Symbol prototype mutation must be rejected before combatants mutate');
+}
+
 // Deeply frozen ordinary records and arrays are valid snapshot inputs. The
 // immutable graph reaches the existing semantic key validator unchanged.
 {
