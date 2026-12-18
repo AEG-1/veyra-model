@@ -1342,12 +1342,14 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
       after: tokenResult.after,
       max: tokenResult.max,
       provenance: {
-        canonicalCostSource: typeof tokenCostEvidence?.source === 'string'
+        costRuleSource: typeof tokenCostEvidence?.source === 'string'
           ? tokenCostEvidence.source : null,
-        canonicalCostAuthority: typeof tokenCostEvidence?.authority === 'string'
+        costRuleAuthority: typeof tokenCostEvidence?.authority === 'string'
           ? tokenCostEvidence.authority : null,
         currentViewerDescriptorSource: typeof currentViewerSkillEvidence?.source === 'string'
           ? currentViewerSkillEvidence.source : null,
+        currentViewerCostFieldPresent: Array.isArray(currentViewerSkillEvidence?.sourceFieldsPresent)
+          ? nativeSnapshotArrayIncludes(currentViewerSkillEvidence.sourceFieldsPresent, 'cost') : null,
         transitionEvidence: typeof tokenTransitionEvidence === 'string'
           ? tokenTransitionEvidence : null
       }

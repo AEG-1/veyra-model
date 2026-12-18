@@ -290,15 +290,18 @@ async function main() {
   assert.deepEqual(invalidReplayActor, invalidReplayBefore,
     'invalid captured resource flags must fail before mutation');
 
+  // These are explicit fixture labels to exercise event projection only; they
+  // are not a live game receipt. The production catalog attaches the same
+  // fields only after its same-response and canonical-cost checks pass.
   const tokenSettlementEvidence = {
     tokenCost: {
-      source: 'data/skill_book.json',
-      authority: 'canonical_fixed_game_rule'
+      source: 'test-fixture/custom-token-rule',
+      authority: 'test_fixture_contract'
     },
     currentViewerSkillDescriptor: {
-      source: 'pvp_battle_state.php.me.skills[]'
+      source: 'test-fixture/current-viewer-descriptor'
     },
-    tokenTransition: 'same-response skill cost matches the canonical skill rule; action envelope declares after-action gain'
+    tokenTransition: 'test fixture declares a cost and after-action gain in its action envelope'
   };
   // The native action ledger separates before-action and after-action cost
   // phases, then applies the +25 gain. Historical skill_cost_* path names do
@@ -326,9 +329,10 @@ async function main() {
     after: 55,
     max: 100,
     provenance: {
-      canonicalCostSource: 'data/skill_book.json',
-      canonicalCostAuthority: 'canonical_fixed_game_rule',
-      currentViewerDescriptorSource: 'pvp_battle_state.php.me.skills[]',
+      costRuleSource: 'test-fixture/custom-token-rule',
+      costRuleAuthority: 'test_fixture_contract',
+      currentViewerDescriptorSource: 'test-fixture/current-viewer-descriptor',
+      currentViewerCostFieldPresent: true,
       transitionEvidence: 'same-response skill cost matches the canonical skill rule; action envelope declares after-action gain'
     }
   }, 'the default Native consumer preserves the full settlement and decision-time source provenance');
@@ -427,9 +431,10 @@ async function main() {
   }, {
     before: 40, afterCost: 30, costPhase: 'after_action', gainPhase: 'after_action', after: 55,
     provenance: {
-      canonicalCostSource: null,
-      canonicalCostAuthority: null,
+      costRuleSource: null,
+      costRuleAuthority: null,
       currentViewerDescriptorSource: null,
+      currentViewerCostFieldPresent: null,
       transitionEvidence: null
     }
   }, 'after-action debit chronology remains explicit and unbound direct actions do not fabricate provenance');
