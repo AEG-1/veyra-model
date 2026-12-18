@@ -411,6 +411,59 @@ function targetNumberFromPublicSnapshot(value) {
 // Read the target's public wrapper once, then detach only the scalar fields
 // consumed by the policy. Accessor-backed, inherited, hidden and uninspectable
 // values remain unavailable; no later consumer touches unit.public again.
+const R376_TAUNT_SOURCE_VALUES = Object.freeze({
+  Taunt: true,
+  'Rampage Howl': true,
+  Observed: true
+});
+
+// Taunt is a three-field Engine tuple, not a freestanding positive timer.
+// An incomplete, malformed or internally inconsistent tuple must not narrow
+// the game-managed policy's already-legal target candidates.
+function snapshotTargetTauntState(publicSource, mechanicCountersEligible) {
+  if (!mechanicCountersEligible) return { known: false, active: false };
+
+  let turnsDescriptor;
+  let skipDescriptor;
+  let sourceDescriptor;
+  try {
+    turnsDescriptor = Object.getOwnPropertyDescriptor(publicSource, 'tauntTurnsRemaining');
+    skipDescriptor = Object.getOwnPropertyDescriptor(publicSource, 'tauntSkipNextOwnerEnd');
+    sourceDescriptor = Object.getOwnPropertyDescriptor(publicSource, 'tauntSource');
+  } catch (_reflectionError) {
+    return { known: false, active: false };
+  }
+
+  const isEnumerableOwnData = descriptor => descriptor
+    && descriptor.enumerable === true
+    && Object.prototype.hasOwnProperty.call(descriptor, 'value');
+  if (!isEnumerableOwnData(turnsDescriptor)
+      || !isEnumerableOwnData(skipDescriptor)
+      || !isEnumerableOwnData(sourceDescriptor)) {
+    return { known: false, active: false };
+  }
+
+  const turns = turnsDescriptor.value;
+  const skip = skipDescriptor.value;
+  const source = sourceDescriptor.value;
+  if (!Number.isSafeInteger(turns) || turns < 0 || turns > 2
+      || typeof skip !== 'boolean'
+      || !(source === null || (typeof source === 'string'
+        && Object.prototype.hasOwnProperty.call(R376_TAUNT_SOURCE_VALUES, source)))) {
+    return { known: false, active: false };
+  }
+
+  const active = turns > 0;
+  // Engine's nullable_taunt_source contract allows an active owner clock
+  // without a known source label. Once expired, however, the clock must be
+  // exactly (0, false, null) or it is stale/inconsistent.
+  if (!active && (skip !== false || source !== null)) {
+    return { known: false, active: false };
+  }
+
+  return { known: true, active };
+}
+
 function snapshotTargetPublicState(unit) {
   let wrapperDescriptor;
   try {
@@ -438,7 +491,7 @@ function snapshotTargetPublicState(unit) {
 
   const snapshot = Object.create(null);
   const fields = [
-    'alive', 'hp', 'maxHP', 'shield', 'role', 'class', 'stunTurns', 'tauntTurnsRemaining'
+    'alive', 'hp', 'maxHP', 'shield', 'role', 'class', 'stunTurns'
   ];
   for (const field of fields) {
     let descriptor;
@@ -453,12 +506,11 @@ function snapshotTargetPublicState(unit) {
     }
 
     const value = descriptor.value;
-    if (field === 'stunTurns' || field === 'tauntTurnsRemaining') {
+    if (field === 'stunTurns') {
       if (!mechanicCountersEligible) continue;
-      const known = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-        && (field !== 'tauntTurnsRemaining' || value <= 2);
-      snapshot[field + 'Known'] = known;
-      if (known) snapshot[field] = value;
+      const known = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+      snapshot.stunTurnsKnown = known;
+      if (known) snapshot.stunTurns = value;
     } else if (field === 'hp' || field === 'maxHP') {
       const number = targetNumberFromPublicSnapshot(value);
       if (Number.isFinite(number)) snapshot[field] = number;
@@ -484,7 +536,9 @@ function snapshotTargetPublicState(unit) {
   }
 
   snapshot.stunTurnsKnown = snapshot.stunTurnsKnown === true;
-  snapshot.tauntTurnsRemainingKnown = snapshot.tauntTurnsRemainingKnown === true;
+  const tauntState = snapshotTargetTauntState(publicSource, mechanicCountersEligible);
+  snapshot.tauntTupleKnown = tauntState.known;
+  snapshot.tauntActive = tauntState.active;
   snapshot.shieldKnown = snapshot.shieldKnown === true;
   snapshot.maxHpNumericKnown = snapshot.maxHpNumericKnown === true;
   const poisonStatus = snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible);
@@ -796,9 +850,8 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       ...(publicState.shieldKnown === true ? { shield: publicState.shield } : {}),
       stunTurnsKnown: publicState.stunTurnsKnown,
       ...(publicState.stunTurnsKnown ? { stunTurns: publicState.stunTurns } : {}),
-      tauntTurnsRemainingKnown: publicState.tauntTurnsRemainingKnown,
-      ...(publicState.tauntTurnsRemainingKnown
-        ? { tauntTurnsRemaining: publicState.tauntTurnsRemaining } : {}),
+      tauntTupleKnown: publicState.tauntTupleKnown === true,
+      tauntActive: publicState.tauntActive === true,
       poisonedKnown: publicState.poisonedKnown === true,
       ...(publicState.poisonedKnown === true ? { poisoned: publicState.poisoned } : {})
     });
@@ -811,7 +864,7 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   // server-enforced redirect/taunt rule.
   if (configuration.tauntAwareTargetPreference !== false) {
     const tauntCandidates = candidates.filter(row =>
-      row.tauntTurnsRemainingKnown === true && row.tauntTurnsRemaining > 0);
+      row.tauntTupleKnown === true && row.tauntActive === true);
     if (tauntCandidates.length) candidates = tauntCandidates;
   }
   // R382 is an explicit simulator-assumption preference over the same current
