@@ -1111,9 +1111,40 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     Object.defineProperty(String.prototype, 'startsWith', originals.startsWith);
     Object.defineProperty(Number, 'isSafeInteger', originals.safeInteger);
   }
+  // Verify exact restoration of every same-realm descriptor before running
+  // any assertion or follow-up test that relies on those shared intrinsics.
+  const restoredArrayNames = Object.keys(originals.array);
+  for (let index = 0; index < restoredArrayNames.length; index += 1) {
+    const name = restoredArrayNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, name), originals.array[name],
+      'restore the exact Array.prototype.' + name + ' descriptor');
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), originals.iterator,
+    'restore the exact Array.prototype iterator descriptor');
+  const restoredSetNames = ['has','add'];
+  for (let index = 0; index < restoredSetNames.length; index += 1) {
+    const name = restoredSetNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Set.prototype, name), originals.set[name],
+      'restore the exact Set.prototype.' + name + ' descriptor');
+  }
+  const restoredMapNames = ['has','get','set'];
+  for (let index = 0; index < restoredMapNames.length; index += 1) {
+    const name = restoredMapNames[index];
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Map.prototype, name), originals.map[name],
+      'restore the exact Map.prototype.' + name + ' descriptor');
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'trim'), originals.trim,
+    'restore the exact String.prototype.trim descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'), originals.startsWith,
+    'restore the exact String.prototype.startsWith descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'), originals.safeInteger,
+    'restore the exact Number.isSafeInteger descriptor');
+
   assert.equal(trapCalls, 1, 'the caller Proxy descriptor trap must poison intrinsics during normalization');
   assert.equal(poisonedMethodCalls, 0,
     'the public consumer must use captured intrinsics after the caller Proxy trap returns');
+  assert.deepEqual(poisonedResult, result,
+    'the entire public result—including world dispositions, candidate identities, rankings and coverage receipts—matches the ordinary call');
   assert.deepEqual(poisonedResult.worldPolicyEvaluations, expectedWorlds,
     'per-world dispositions, evaluator qualification and candidate scores remain deterministic');
   assert.deepEqual(poisonedResult.ranking.rankedCandidates.map(row => ({
