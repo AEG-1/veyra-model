@@ -1366,6 +1366,80 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
   assert.equal(unit.dotOwnerStartTicksApplied, false);
 }
 
+// A retained-row descriptor callback can re-enter and replace the
+// target-scoped parent after the initial Frostfire snapshot. Refresh must not
+// overwrite that newer parent with a projection built from stale rows.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-refresh-stale-parent-after-row-callback',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const originalRow = { remainingDamage: 80, turnsRemaining: 2, totalDamage: 80, turns: 2 };
+  const replacementEffects = [
+    { remainingDamage: 25, turnsRemaining: 1, totalDamage: 25, turns: 1 }
+  ];
+  let reentered = false;
+  const row = new Proxy(originalRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'remainingDamage' && !reentered) {
+        reentered = true;
+        unit.frostfireEffects = replacementEffects;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  unit.frostfireEffects = [row];
+  assert.throws(() => addFrostfire(unit, 120, 3), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && error.reason === 'destination_changed_after_preflight');
+  assert.equal(reentered, true,
+    'the retained Frostfire row callback must run during refresh preflight');
+  assert.strictEqual(unit.frostfireEffects, replacementEffects,
+    'refresh must not overwrite a parent replacement made by a row descriptor callback');
+  assert.deepEqual(originalRow, {
+    remainingDamage: 80, turnsRemaining: 2, totalDamage: 80, turns: 2
+  }, 'a rejected stale refresh preserves the original row counters');
+}
+
+// The same re-entrant parent check protects owner-start: no Frostfire clock
+// or HP damage is consumed when a row descriptor callback replaces the
+// target-owned parent after the initial snapshot.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-stale-parent-after-row-callback',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const originalRow = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  const replacementEffects = [
+    { remainingDamage: 30, turnsRemaining: 1, totalDamage: 30, turns: 1 }
+  ];
+  let reentered = false;
+  const row = new Proxy(originalRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'remainingDamage' && !reentered) {
+        reentered = true;
+        unit.frostfireEffects = replacementEffects;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  unit.frostfireEffects = [row];
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && error.reason === 'destination_changed_after_preflight');
+  assert.equal(reentered, true,
+    'the retained Frostfire row callback must run during owner-start snapshotting');
+  assert.strictEqual(unit.frostfireEffects, replacementEffects,
+    'owner-start must preserve the newer parent installed by the row descriptor callback');
+  assert.equal(unit.hp, hpBefore, 'a rejected stale tick must not damage HP');
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  }, 'a rejected stale tick must not consume the original counters');
+}
+
 // Imported duplicate active records are not guessed/combined by the runtime.
 const duplicate = makeCombatant({
   id: 'frostfire-duplicate-target',
