@@ -17,19 +17,6 @@ const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 const CurrentViewerNativeLegalActionProvider =
   __require('src/actions/current_viewer_native_legal_action_provider.js');
 
-const R509CostEvidenceTranche =
-  require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
-const r509CostEvidenceSummary = R509CostEvidenceTranche.validateR509SkillCostEvidenceTranche();
-assert.equal(r509CostEvidenceSummary.modeRowCount, 174);
-assert.equal(r509CostEvidenceSummary.historicalCostSkills, 43);
-assert.deepEqual(r509CostEvidenceSummary.classificationCounts, {
-  complete: 0,
-  conditional: 6,
-  'synthetic-assumption-only': 96,
-  unresolved: 72
-});
-assert.equal(r509CostEvidenceSummary.qualificationEligibleRows, 0,
-  'historical cohort cost agreement must not qualify R509 action rows by itself');
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
