@@ -3855,4 +3855,60 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'deleteProperty'), original.reflectDelete);
 }
 
+
+//
+// R244 may carry Frostfire ledger knownness alongside the R246 Stun/Burn
+// sidecar. It is optional provenance, not another required mechanic tuple and
+// must not be rejected by the NativeTransition's bounded producer schema.
+//
+{
+  const roster = makeRoster();
+  const target = roster[1];
+  target.sourceFieldStates = {
+    chaosMarks: 'number_zero',
+    stunTurns: 'number_zero',
+    burnTurns: 'number_zero',
+    burnDamagePenaltyActive: 'boolean_false',
+    burnActionPending: 'boolean_false',
+    frostfireEffects: 'absent'
+  };
+  const result = transitionWith(noMutationResolver)(roster, action(), {
+    rng: new RandomStream(772),
+    eventKey: 'native-token-ledger-frostfire-source-knownness'
+  });
+  assert.equal(result.afterState[1].sourceFieldStates.frostfireEffects, 'absent',
+    'Native snapshots must preserve the optional R244 Frostfire ledger knownness tag');
+  assert.equal(result.afterState[0].tokens, 5,
+    'the additional optional source tag must not change the independent token settlement');
+}
+
+{
+  const roster = makeRoster();
+  roster[1].sourceFieldStates = {
+    chaosMarks: 'number_zero',
+    stunTurns: 'number_zero',
+    burnTurns: 'number_zero',
+    burnDamagePenaltyActive: 'boolean_false',
+    burnActionPending: 'boolean_false',
+    frostfireEffects: 'absent',
+    unexpectedMechanicLedger: 'nonempty_array'
+  };
+  let resolverCalls = 0;
+  const transition = transitionWith(({ state }) => {
+    resolverCalls += 1;
+    return noMutationResolver({ state });
+  });
+  assert.throws(() => transition(roster, action(), {
+    rng: new RandomStream(773),
+    eventKey: 'native-token-ledger-unknown-source-tag'
+  }), error => error?.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+    && error.field === 'sourceFieldStates'
+    && error.reason === 'unknown_member',
+  'the Native source-field schema must continue rejecting unregistered provenance tags');
+  assert.equal(resolverCalls, 0,
+    'unknown source-field tags fail before resolver invocation or token settlement');
+  assert.equal(roster[0].tokens, 10,
+    'a rejected unknown source-field tag leaves the caller-owned roster unchanged');
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
