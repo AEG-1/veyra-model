@@ -273,20 +273,67 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   if (legalityEvidence == null) return false;
   if (typeof legalityEvidence !== 'object' || ARRAY_IS_ARRAY(legalityEvidence)) return false;
 
-  let decisionBinding;
+  let decisionBindingDescriptor;
+  let currentViewerDescriptorDescriptor;
   try {
-    const bindingDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(legalityEvidence, 'runtimeDecisionBinding');
-    if (!bindingDescriptor) return false;
-    if (bindingDescriptor.enumerable !== true || !hasOwn(bindingDescriptor, 'value')) {
-      tokenReadinessFailure('runtimeDecisionBinding', 'not_own_enumerable_data');
-    }
-    decisionBinding = bindingDescriptor.value;
+    decisionBindingDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(legalityEvidence, 'runtimeDecisionBinding');
+    currentViewerDescriptorDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(legalityEvidence, 'currentViewerSkillDescriptor');
   } catch (_reflectionError) {
-    tokenReadinessFailure('runtimeDecisionBinding', 'descriptor_reflection_failed');
+    tokenReadinessFailure('decisionSourceBinding', 'descriptor_reflection_failed');
   }
-  if (!decisionBinding || typeof decisionBinding !== 'object' || ARRAY_IS_ARRAY(decisionBinding)) return false;
-  const providerId = ownEnumerableDataValue(decisionBinding, 'providerId', 'runtimeDecisionBinding.providerId');
-  if (providerId !== CURRENT_VIEWER_TOKEN_PROVIDER_ID) return false;
+
+  const decisionBinding = decisionBindingDescriptor && hasOwn(decisionBindingDescriptor, 'value')
+    ? decisionBindingDescriptor.value : null;
+  const currentViewerDescriptor = currentViewerDescriptorDescriptor
+    && hasOwn(currentViewerDescriptorDescriptor, 'value')
+    ? currentViewerDescriptorDescriptor.value : null;
+  const providerId = decisionBinding && typeof decisionBinding === 'object'
+      && !ARRAY_IS_ARRAY(decisionBinding)
+    ? ownEnumerableDataValue(decisionBinding, 'providerId', 'runtimeDecisionBinding.providerId')
+    : null;
+  const isCurrentViewerDecision = providerId === CURRENT_VIEWER_TOKEN_PROVIDER_ID
+    || currentViewerDescriptor != null;
+  if (!isCurrentViewerDecision) return false;
+
+  // The R244 decision hash and its current-viewer descriptor identity are one
+  // provenance pair. Neither half can stand alone as settlement authority.
+  if (!decisionBindingDescriptor || !currentViewerDescriptorDescriptor) {
+    tokenReadinessFailure('decisionSourceBinding', 'partial_current_viewer_binding');
+  }
+  if (decisionBindingDescriptor.enumerable !== true
+      || !hasOwn(decisionBindingDescriptor, 'value')
+      || currentViewerDescriptorDescriptor.enumerable !== true
+      || !hasOwn(currentViewerDescriptorDescriptor, 'value')) {
+    tokenReadinessFailure('decisionSourceBinding', 'not_own_enumerable_data');
+  }
+  if (!decisionBinding || typeof decisionBinding !== 'object' || ARRAY_IS_ARRAY(decisionBinding)
+      || providerId !== CURRENT_VIEWER_TOKEN_PROVIDER_ID
+      || !currentViewerDescriptor || typeof currentViewerDescriptor !== 'object'
+      || ARRAY_IS_ARRAY(currentViewerDescriptor)) {
+    tokenReadinessFailure('decisionSourceBinding', 'current_viewer_provider_identity_mismatch');
+  }
+  const descriptorSource = ownEnumerableDataValue(
+    currentViewerDescriptor, 'source', 'currentViewerSkillDescriptor.source');
+  const currentViewerIdentity = ownEnumerableDataValue(
+    currentViewerDescriptor, 'identity', 'currentViewerSkillDescriptor.identity');
+  if (typeof descriptorSource !== 'string' || !descriptorSource.trim()
+      || !currentViewerIdentity || typeof currentViewerIdentity !== 'object'
+      || ARRAY_IS_ARRAY(currentViewerIdentity)) {
+    tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'missing_or_invalid');
+  }
+  const matchId = ownEnumerableDataValue(currentViewerIdentity, 'matchId', 'currentViewerSkillDescriptor.identity.matchId');
+  const lastLogId = ownEnumerableDataValue(currentViewerIdentity, 'lastLogId', 'currentViewerSkillDescriptor.identity.lastLogId');
+  const turnNo = ownEnumerableDataValue(currentViewerIdentity, 'turnNo', 'currentViewerSkillDescriptor.identity.turnNo');
+  const actorBattleKey = ownEnumerableDataValue(currentViewerIdentity, 'actorBattleKey', 'currentViewerSkillDescriptor.identity.actorBattleKey');
+  const viewerSide = ownEnumerableDataValue(currentViewerIdentity, 'viewerSide', 'currentViewerSkillDescriptor.identity.viewerSide');
+  if (!((typeof matchId === 'string' && matchId.trim())
+      || NUMBER_IS_SAFE_INTEGER(matchId))
+      || !NUMBER_IS_SAFE_INTEGER(lastLogId) || lastLogId < 0
+      || !NUMBER_IS_SAFE_INTEGER(turnNo) || turnNo < 0
+      || typeof actorBattleKey !== 'string' || !actorBattleKey.trim()
+      || (viewerSide !== 'ally' && viewerSide !== 'enemy')) {
+    tokenReadinessFailure('currentViewerSkillDescriptor.identity', 'invalid_same_response_identity');
+  }
 
   const tokenCostEvidence = ownEnumerableDataValue(legalityEvidence, 'tokenCost', 'tokenCost');
   if (!tokenCostEvidence || typeof tokenCostEvidence !== 'object' || ARRAY_IS_ARRAY(tokenCostEvidence)) {
@@ -333,8 +380,7 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
       || !NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value !== 2) {
     tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
   }
-  if (evidence.length !== 2
-      || ownEnumerableDataValue(evidence, '0', 'readiness.evidence[0]') !== 'data/skill_book.json'
+  if (ownEnumerableDataValue(evidence, '0', 'readiness.evidence[0]') !== 'data/skill_book.json'
       || ownEnumerableDataValue(evidence, '1', 'readiness.evidence[1]') !== 'data/skill_cost_reference_2026-11-06.json') {
     tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
   }
