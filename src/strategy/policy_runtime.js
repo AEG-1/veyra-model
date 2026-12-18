@@ -3,6 +3,7 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   reflectApply: Reflect.apply,
   arrayMap: Array.prototype.map,
   arrayFilter: Array.prototype.filter,
+  arrayFlatMap: Array.prototype.flatMap,
   arraySlice: Array.prototype.slice,
   arrayIncludes: Array.prototype.includes,
   setConstructor: Set,
@@ -17,6 +18,9 @@ function runtimeArrayMap(value, callback) {
 }
 function runtimeArrayFilter(value, callback) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayFilter, value, [callback]);
+}
+function runtimeArrayFlatMap(value, callback) {
+  return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayFlatMap, value, [callback]);
 }
 function runtimeArraySlice(value) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arraySlice, value, []);
@@ -172,7 +176,7 @@ function buildActionValueFeatures(observation, candidate) {
   const target = String(candidate?.target || '');
   const targetCount = Array.isArray(candidate?.targets) && candidate.targets.length > 0
     ? candidate.targets.length
-    : Number.isSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0
+    : POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0
       ? candidate.targetCount
       : typeof candidate?.target === 'string' && candidate.target.length > 0 ? 1 : 0;
   const features = {
@@ -204,7 +208,7 @@ function buildActionValueFeatures(observation, candidate) {
 function assertActorFeatureKnownness(input) {
   const roster = input.state?.combatants;
   const actorId = input.actorId == null ? '' : String(input.actorId);
-  const matches = Array.isArray(roster) ? roster.filter(unit => unit && String(unit.id) === actorId) : [];
+  const matches = Array.isArray(roster) ? runtimeArrayFilter(roster, unit => unit && String(unit.id) === actorId) : [];
   const actor = matches.length === 1 ? matches[0] : null;
   const unknownInputs = collectUnknownActorFeatureInputs(actor);
   if (matches.length !== 1) {
@@ -225,7 +229,7 @@ function ownDataValue(object, field) {
 }
 
 function unresolvedActionOutcomeBlockers(actions) {
-  return actions.flatMap(action => {
+  return runtimeArrayFlatMap(actions, action => {
     if (ownDataValue(action, 'outcomeStatus') !== 'unresolved') return [];
     const skill = ownDataValue(action, 'skill');
     const skillName = ownDataValue(skill, 'name');
@@ -252,7 +256,7 @@ function incompleteEngineStateDecision(input, error) {
     ? 'unresolved_action_outcome'
     : mechanicStateFailure ? 'incomplete_mechanic_state_abstention' : 'incomplete_engine_input_abstention';
   const fields = Array.isArray(error.missingFields) && error.missingFields.length
-    ? [...new Set(runtimeArrayFilter(error.missingFields, field => typeof field === 'string'))]
+    ? runtimeUniqueStrings(runtimeArrayFilter(error.missingFields, field => typeof field === 'string'))
     : [typeof error.field === 'string' ? error.field : 'unknown'];
   const mechanicBlockers = runtimeArrayMap(fields, field => ({
     field,
