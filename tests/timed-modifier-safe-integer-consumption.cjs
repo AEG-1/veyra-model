@@ -437,8 +437,9 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
 }
 
 // A later row's write trap may re-enter and mutate an earlier counter after
-// that counter's local postcondition passed. The complete write set must catch
-// the conflict and restore both original counters and parent-array identities.
+// that counter's local postcondition passed. The bounded read-set checks
+// must detect this observed conflict and restore the original counters and
+// parent-array identities.
 {
   const firstRow = timedRow(2);
   const secondRow = timedRow(2);
@@ -892,4 +893,4 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'rollback restores the exact transaction-start timer descriptor');
 }
 
-console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');
+console.log('Timed modifier contract passed: own-data clocks are validated and detected read-set/write failures preserve the original transaction state.');
