@@ -1587,10 +1587,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // aggregate or nested-layer accessor cannot run during combatant projection.
   // Keep Revive overlap deferred here; the existing damage-resolvability check
   // below retains the established absorption/overlap diagnostic.
-  if (!completeShieldPreflight) {
-    validateCompleteShieldLedgerState(attackerRead, { deferReviveOverlap: true });
-  }
-  validateCompleteShieldLedgerState(defender, { deferReviveOverlap: true });
+  if (!completeShieldPreflight) inspectShieldLedger(attackerRead);
+  inspectShieldLedger(defender);
 
   const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
     attackCore: (attackerRead.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
