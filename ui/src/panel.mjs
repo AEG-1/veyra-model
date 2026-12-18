@@ -220,6 +220,79 @@ export function mountVeyraStatusPanel({
     return label + ' unavailable' + wireSuffix;
   }
 
+
+  const DISPLAY_CURRENT_VIEWER_COMBAT_PROFILE_FIELDS = [
+    ['attackCore', 'attack_core_effective'],
+    ['attackEquipment', 'equipment_attack'],
+    ['petAttackContribution', 'pet_attack_contribution'],
+    ['defenseCore', 'defense_core_effective'],
+    ['defenseEquipment', 'equipment_defense'],
+    ['petDefenseContribution', 'pet_defense_contribution'],
+    ['petDefenseRaw', 'pet_defense_raw_total']
+  ];
+  const DISPLAY_CURRENT_VIEWER_COMBAT_PROFILE_STATUSES = [
+    'complete', 'incomplete', 'not_observed', 'accessor', 'inherited',
+    'non_enumerable', 'invalid', 'reflection_error', 'stale_or_mismatched',
+    'actor_binding_mismatch'
+  ];
+  const DISPLAY_CURRENT_VIEWER_COMBAT_PROFILE_SOURCE_STATES = [
+    'absent', 'number_zero', 'number_positive', 'number_negative', 'non_finite_number',
+    'null', 'undefined', 'empty_string', 'nonempty_string',
+    'boolean_true', 'boolean_false', 'malformed_type', 'inherited',
+    'accessor', 'source_state_accessor', 'source_state_malformed',
+    'source_state_mismatch', 'not_consumed', 'uninspectable',
+    'empty_array', 'nonempty_array', 'empty_object', 'nonempty_object',
+    'reflection_error'
+  ];
+
+  function projectDiagnosticActorCombatProfileObservation(value) {
+    if (!isDisplayRecord(value)
+        || ownDataValue(value, 'schema') !== 'veyra.current_viewer_combat_profile_preview.r244.v1'
+        || ownDataValue(value, 'source') !== 'pvp_battle_state.php'
+        || ownDataValue(value, 'authority') !== 'observational_only_not_legality') return null;
+    const status = displayEnum(value, 'status', DISPLAY_CURRENT_VIEWER_COMBAT_PROFILE_STATUSES);
+    const fieldCount = boundedDisplayInteger(ownDataValue(value, 'fieldCount'), 7, 7);
+    const declaredKnownCount = boundedDisplayInteger(ownDataValue(value, 'knownFieldCount'), 0, 7);
+    if (status === null || fieldCount !== 7 || declaredKnownCount === null) return null;
+    const rows = displayArrayRows(ownDataValue(value, 'fields'), 7);
+    if ((status === 'complete' || status === 'incomplete') && rows.length !== 7) return null;
+    const fields = [];
+    let knownCount = 0;
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      const expected = DISPLAY_CURRENT_VIEWER_COMBAT_PROFILE_FIELDS[index];
+      if (!isDisplayRecord(row)
+          || ownDataValue(row, 'engineField') !== expected[0]
+          || ownDataValue(row, 'sourceField') !== expected[1]) return null;
+      const sourceState = ownDataValue(row, 'sourceState');
+      if (typeof sourceState !== 'string'
+          || !DISPLAY_CURRENT_VIEWER_COMBAT_PROFILE_SOURCE_STATES.includes(sourceState)) return null;
+      const field = { engineField: expected[0], sourceField: expected[1], sourceState };
+      if (sourceState === 'number_zero' || sourceState === 'number_positive') {
+        const numericValue = ownDataValue(row, 'value');
+        if (typeof numericValue !== 'number' || !Number.isFinite(numericValue)
+            || numericValue < 0 || numericValue > 100000000) return null;
+        if ((sourceState === 'number_zero' && numericValue !== 0)
+            || (sourceState === 'number_positive' && numericValue <= 0)) return null;
+        field.value = numericValue;
+        knownCount += 1;
+      }
+      fields.push(field);
+    }
+    if (knownCount !== declaredKnownCount
+        || (status === 'complete' && knownCount !== 7)
+        || (status === 'incomplete' && knownCount === 7)) return null;
+    return {
+      schema: 'veyra.current_viewer_combat_profile_preview.r244.v1',
+      source: 'pvp_battle_state.php',
+      authority: 'observational_only_not_legality',
+      status,
+      knownFieldCount: knownCount,
+      fieldCount: 7,
+      fields
+    };
+  }
+
   function projectDiagnosticCandidatePresentation(value) {
     if (!isDisplayRecord(value)) return null;
     return {
@@ -237,6 +310,10 @@ export function mountVeyraStatusPanel({
         'ready', 'blocked', 'unknown', 'incomplete', 'not_observed'
       ]),
       readinessGates: projectDiagnosticReadinessGates(ownDataValue(value, 'readinessGates')),
+      ...(projectDiagnosticActorCombatProfileObservation(
+        ownDataValue(value, 'actorCombatProfileObservation'))
+        ? { actorCombatProfileObservation: projectDiagnosticActorCombatProfileObservation(
+          ownDataValue(value, 'actorCombatProfileObservation')) } : {}),
       ...(projectDiagnosticCurrentViewerDescriptorObservation(
         ownDataValue(value, 'currentViewerDescriptorObservation'))
         ? { currentViewerDescriptorObservation: projectDiagnosticCurrentViewerDescriptorObservation(
@@ -743,6 +820,30 @@ export function mountVeyraStatusPanel({
                         ownDataValue(descriptorObservation, 'chargesRemaining')) + '; '
                       + describeCurrentViewerDescriptorField('UI availability hint',
                         ownDataValue(descriptorObservation, 'available'))
+                      + '; not used as a legality gate.');
+                  }
+                  const actorProfile = ownDataValue(presentation, 'actorCombatProfileObservation');
+                  if (isDisplayRecord(actorProfile)) {
+                    const profileFields = displayArrayRows(ownDataValue(actorProfile, 'fields'), 7);
+                    const profileKnown = boundedDisplayInteger(
+                      ownDataValue(actorProfile, 'knownFieldCount'), 0, 7);
+                    const profileParts = [];
+                    for (let profileIndex = 0; profileIndex < profileFields.length; profileIndex += 1) {
+                      const profileField = profileFields[profileIndex];
+                      const engineField = ownDataValue(profileField, 'engineField');
+                      const sourceState = ownDataValue(profileField, 'sourceState');
+                      const numericValue = ownDataValue(profileField, 'value');
+                      if (typeof engineField !== 'string' || typeof sourceState !== 'string') continue;
+                      profileParts.push(engineField + '='
+                        + ((sourceState === 'number_zero' || sourceState === 'number_positive')
+                          && typeof numericValue === 'number' && Number.isFinite(numericValue)
+                          ? String(numericValue) : sourceState));
+                    }
+                    const profileStatus = ownDataValue(actorProfile, 'status');
+                    candidateLines.push(worldLabel + ' current-actor combat profile (same-response; observational only): '
+                      + String(profileKnown === null ? 0 : profileKnown) + '/7 channels known'
+                      + (profileParts.length ? '; ' + profileParts.join(', ') : '')
+                      + '; status ' + String(profileStatus || 'not observed')
                       + '; not used as a legality gate.');
                   }
                   const skillKind = ownDataValue(presentation, 'skillKind');
