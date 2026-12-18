@@ -65,6 +65,7 @@ const LIVE_PROVIDER_MAP_HAS = Map.prototype.has;
 const LIVE_PROVIDER_MAP_GET = Map.prototype.get;
 const LIVE_PROVIDER_MAP_SET = Map.prototype.set;
 const LIVE_PROVIDER_WEAK_MAP = WeakMap;
+const LIVE_PROVIDER_WEAK_MAP_HAS = WeakMap.prototype.has;
 const LIVE_PROVIDER_WEAK_MAP_GET = WeakMap.prototype.get;
 const LIVE_PROVIDER_WEAK_MAP_SET = WeakMap.prototype.set;
 const LIVE_PROVIDER_WEAK_SET = WeakSet;
@@ -118,6 +119,9 @@ function liveProviderMapGet(map, key) {
 }
 function liveProviderMapSet(map, key, value) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_MAP_SET, map, [key, value]);
+}
+function liveProviderWeakMapHas(map, key) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_WEAK_MAP_HAS, map, [key]);
 }
 function liveProviderWeakMapGet(map, key) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_WEAK_MAP_GET, map, [key]);
@@ -1956,7 +1960,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   scoreScenario
 } = {}) {
   if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
-      || hypothesisSet === null || !trustedHypothesisSets.has(hypothesisSet)) {
+      || hypothesisSet === null || !liveProviderWeakSetHas(trustedHypothesisSets, hypothesisSet)) {
     const error = new TypeError('hypothesisSet must be the exact immutable result of buildLiveHypothesisSet');
     error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
     throw error;
@@ -2031,7 +2035,9 @@ function scoreLiveCandidatesAcrossHypotheses({
 
   for (let worldIndex = 0; worldIndex < hypothesisSet.scenarios.length; worldIndex += 1) {
     const scenario = hypothesisSet.scenarios[worldIndex];
-    if (!liveProviderWeakSetHas(trustedBuiltScenarioAegisOverkillPolicy, scenario)) {
+    // This capability is a WeakMap (the companion policy lookup is in the
+    // same map); use its captured has operation, not the WeakSet intrinsic.
+    if (!liveProviderWeakMapHas(trustedBuiltScenarioAegisOverkillPolicy, scenario)) {
       const error = new TypeError('every hypothesis scenario must be the exact immutable object emitted by buildLiveHypothesisSet');
       error.code = 'LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED';
       throw error;
