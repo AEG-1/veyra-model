@@ -818,6 +818,24 @@ function materialScore(units, weights = {}) {
   }
 
   {
+    const accessorUnits = [{}];
+    Object.defineProperty(accessorUnits, '0', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        throw new Error('R455 observation units index accessor must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures({
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: accessorUnits
+    }, { skill: 'Slash', kind: 'atk', target: 'r455-opponent-ref' }),
+    error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'units' && row.state === 'accessor'),
+    'an accessor-backed observation.units index must fail closed without invoking its getter');
+  }
+
+  {
     const sparseUnits = new Array(1);
     assert.throws(() => PolicyRuntime.buildActionValueFeatures({
       perspective: { actorRef: 'r455-actor-ref' },
