@@ -1009,7 +1009,9 @@ function buildCaptureTickLedgerResearch430(bundle) {
     const fields = {};
     const fieldStateEntries = Object.entries(profile.fieldStates);
     for (let fieldIndex = 0; fieldIndex < fieldStateEntries.length; fieldIndex += 1) {
-      const [fieldName, state] = fieldStateEntries[fieldIndex];
+      const fieldStateEntry = fieldStateEntries[fieldIndex];
+      const fieldName = fieldStateEntry[0];
+      const state = fieldStateEntry[1];
       const definition = PROFILE_FIELDS[fieldName];
       const manifest = manifestValue(profile.manifestMember, definition.manifestPath);
       fields[fieldName] = summarizeField(state, manifest);
