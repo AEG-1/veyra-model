@@ -5,6 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { TEST_GROUPS, TEST_GROUP_ORDER } = require('../scripts/test-groups.js');
+const {
+  PARALLEL_TESTS,
+  PARALLEL_TEST_CONCURRENCY,
+  resolveGroupPlan
+} = require('../scripts/run-test-groups.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const EXPECTED_GROUPS = [
@@ -31,6 +36,39 @@ for (const testPath of flattened) {
     `registered test does not exist: ${testPath}`);
 }
 
+// Only the four measured CPU-heavy simulator fixtures run concurrently.
+// All tests remain in the canonical group and still execute on every full run.
+assert.equal(PARALLEL_TEST_CONCURRENCY, 2,
+  'parallel simulation must remain bounded to two workers on standard CI runners');
+assert.equal(new Set(PARALLEL_TESTS).size, PARALLEL_TESTS.length,
+  'parallel test inventory must not contain duplicates');
+for (const testPath of PARALLEL_TESTS) {
+  assert.ok(TEST_GROUPS['training-evaluation'].includes(testPath),
+    `parallel test must remain in the canonical training-evaluation group: ${testPath}`);
+}
+const markLifecycleIndex = TEST_GROUPS['training-evaluation']
+  .indexOf('tests/opponent-policy-engine-brand-guilt-r824.cjs');
+assert.ok(markLifecycleIndex >= 0, 'R824 mark-lifecycle preflight must remain registered');
+for (const testPath of PARALLEL_TESTS) {
+  assert.ok(
+    markLifecycleIndex < TEST_GROUPS['training-evaluation'].indexOf(testPath),
+    `R824 mark-lifecycle preflight must run before parallel rollout fixture: ${testPath}`
+  );
+}
+
+const fullTrainingPlan = resolveGroupPlan('training-evaluation');
+assert.deepEqual(fullTrainingPlan.deferredTests, []);
+assert.deepEqual(fullTrainingPlan.parallelTests, PARALLEL_TESTS);
+const fastTrainingPlan = resolveGroupPlan('training-evaluation', { fast: true });
+assert.deepEqual(fastTrainingPlan.parallelTests, []);
+assert.deepEqual(fastTrainingPlan.deferredTests, PARALLEL_TESTS);
+assert.equal(fastTrainingPlan.serialTests.length + fastTrainingPlan.deferredTests.length,
+  TEST_GROUPS['training-evaluation'].length,
+  'Draft fast mode may defer only the explicitly inventoried heavy fixtures');
+for (const groupName of EXPECTED_GROUPS.filter(name => name !== 'training-evaluation')) {
+  assert.deepEqual(resolveGroupPlan(groupName, { fast: true }).deferredTests, []);
+}
+
 function listCjsFiles(directory, relative = 'tests') {
   const output = [];
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -55,6 +93,7 @@ assert.ok(Object.values(intentionalExclusions).every(reason => reason.length > 1
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 assert.equal(packageJson.scripts['test:smoke'], 'node scripts/run-test-groups.js all');
+assert.equal(packageJson.scripts['test:smoke:fast'], 'node scripts/run-test-groups.js fast');
 assert.ok(packageJson.scripts['verify:source'].includes('tests/verify-source-integrity-contract.cjs'));
 for (const group of EXPECTED_GROUPS) {
   assert.equal(packageJson.scripts[`test:${group}`], `node scripts/run-test-groups.js ${group}`);
@@ -67,4 +106,7 @@ const invalid = spawnSync(process.execPath, ['scripts/run-test-groups.js', 'not-
 assert.equal(invalid.status, 2);
 assert.match(invalid.stderr, /Available groups: mechanics, action-runtime, browser-userscript/);
 
-console.log(`Test-group contract passed: ${flattened.length} smoke tests across ${EXPECTED_GROUPS.length} groups`);
+console.log(
+  `Test-group contract passed: ${flattened.length} smoke tests across ${EXPECTED_GROUPS.length} groups; `
+    + `${PARALLEL_TESTS.length} heavy simulation fixtures use ${PARALLEL_TEST_CONCURRENCY} workers`
+);

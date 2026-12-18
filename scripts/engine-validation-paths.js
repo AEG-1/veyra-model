@@ -14,6 +14,15 @@ const SOURCE_ROOT_EXTENSIONS = Object.freeze({
   tests: /\.(?:cjs|js|json)$/i
 });
 
+const STAGE_D_ENGINE_INPUT_PATHS = Object.freeze([
+  'PLAN.md',
+  'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
+  'scripts/candidate_coverage_bridge.js',
+  'scripts/run_stage_d_training.js',
+  'dist/veyra-headless-runtime-r508.cjs',
+  '.github/workflows/plan07-stage-d-training.yml'
+]);
+
 const BUILD_TOOL_PATHS = Object.freeze([
   /^scripts\/build-[^/]+\.js$/,
   /^scripts\/(?:verify-source-integrity|refresh-source-manifests|verify-build-artifacts|refresh-build-artifacts|audit-repository-structure|run-test-groups|test-groups|engine-validation-paths)\.js$/
@@ -22,6 +31,8 @@ const BUILD_TOOL_PATHS = Object.freeze([
 function isModularEngineInputPath(value) {
   if (typeof value !== 'string' || value.length === 0) return false;
   const filePath = value.replace(/^\.\//, '');
+
+  if (STAGE_D_ENGINE_INPUT_PATHS.includes(filePath)) return true;
 
   if (filePath === 'package.json'
       || filePath === 'package-lock.json'
@@ -91,6 +102,7 @@ if (require.main === module) {
 
 module.exports = {
   SOURCE_ROOT_EXTENSIONS,
+  STAGE_D_ENGINE_INPUT_PATHS,
   isModularEngineInputPath,
   isLegacyEngineInputPath,
   classifyChangedPaths,

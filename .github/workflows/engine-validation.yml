@@ -2,6 +2,7 @@ name: VEYRA Engine validation
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 
 permissions:
@@ -97,7 +98,7 @@ jobs:
   engine-validation:
     name: R508 syntax and retained suites
     needs: repository-preflight
-    if: ${{ needs.repository-preflight.outputs.engine_present == 'true' && needs.repository-preflight.outputs.legacy_changed == 'true' }}
+    if: ${{ needs.repository-preflight.outputs.engine_present == 'true' && needs.repository-preflight.outputs.legacy_changed == 'true' && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -125,10 +126,88 @@ jobs:
       - name: R508 slow suite
         run: node Veyra_Headless_Automator_R508.cjs --test slow --shard 1/1
 
+  legacy-engine-draft-fast-feedback:
+    name: R508 legacy draft fast feedback (not full validation)
+    needs: repository-preflight
+    if: ${{ needs.repository-preflight.outputs.engine_present == 'true' && needs.repository-preflight.outputs.legacy_changed == 'true' && github.event.pull_request.draft == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify exact legacy Engine identity
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const manifest = JSON.parse(fs.readFileSync('work/CURRENT_ENGINE.json', 'utf8'));
+          const engine = 'Veyra_Headless_Automator_R508.cjs';
+          const stat = fs.statSync(engine);
+          if (stat.size !== manifest.engine.bytes) throw new Error('R508 byte count mismatch');
+          if (crypto.createHash('sha256').update(fs.readFileSync(engine)).digest('hex') !== manifest.engine.sha256) {
+            throw new Error('R508 SHA-256 mismatch');
+          }
+          NODE
+      - name: Syntax check
+        run: node --check Veyra_Headless_Automator_R508.cjs
+      - name: R508 fast suite
+        run: node Veyra_Headless_Automator_R508.cjs --test fast
+
+  modular-source-draft-fast-feedback:
+    name: R508 modular draft fast feedback (not full validation)
+    needs: repository-preflight
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate current source manifests in the CI workspace
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/refresh-source-manifests.js
+      - name: Generate deterministic build outputs in the CI workspace
+        run: npm run build:refresh
+      - name: Verify generated source and build outputs
+        run: npm run build:verify
+      - name: Run all non-heavy smoke tests (four heavy simulator fixtures deferred)
+        run: npm run test:smoke:fast
+      - name: Confirm release build remains fail-closed
+        shell: bash
+        run: |
+          set +e
+          npm run build:release
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "Expected gated release build to exit 2; got $status" >&2
+            exit 1
+          fi
+          test ! -e dist/veyra-player-userscript-r508.js
+      - name: Upload exact generated source/build provenance
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-generated-draft-fast-feedback-${{ github.sha }}
+          path: |
+            build/module-registry.json
+            SHA256SUMS_SOURCE.txt
+            build/SHA256SUMS_DIST.txt
+            work/CURRENT_ENGINE.json
+          if-no-files-found: error
+          retention-days: 7
+
   modular-source-validation:
     name: R508 modular integrity, builds and smoke tests
     needs: repository-preflight
-    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' }}
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
