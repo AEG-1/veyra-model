@@ -867,7 +867,110 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function validateTauntStatePatch({ roster, unitId, path, op, value }) {
+  const fields = ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'];
+  if (!Array.isArray(path) || path.length !== fields.length
+      || fields.some((field, index) => path[index] !== field) || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Taunt hypothesis patches must set the complete caster-owned state tuple atomically');
+  }
+  const caster = roster.find(unit => String(unit.id) === String(unitId));
+  if (!caster) throw new TypeError('Taunt hypothesis patch requires an existing caster');
+
+  let casterDescriptors;
+  try {
+    casterDescriptors = LIVE_EMPTY_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(caster);
+  } catch (_reflectionError) {
+    throw new TypeError('Taunt caster source descriptors must be safely readable');
+  }
+  const aliveDescriptor = casterDescriptors.alive;
+  const hpDescriptor = casterDescriptors.hp;
+  if (!aliveDescriptor || !Object.prototype.hasOwnProperty.call(aliveDescriptor, 'value')
+      || !aliveDescriptor.enumerable || aliveDescriptor.value !== true
+      || !hpDescriptor || !Object.prototype.hasOwnProperty.call(hpDescriptor, 'value')
+      || !hpDescriptor.enumerable || typeof hpDescriptor.value !== 'number'
+      || !Number.isFinite(hpDescriptor.value) || hpDescriptor.value <= 0) {
+    fail('LIVE_HYPOTHESIS_TAUNT_CASTER_LIFE_UNRESOLVED',
+      'Taunt caster state alternatives require an explicitly living source actor');
+  }
+
+  const sourceStatesDescriptor = casterDescriptors.sourceFieldStates;
+  if (!sourceStatesDescriptor
+      || !Object.prototype.hasOwnProperty.call(sourceStatesDescriptor, 'value')
+      || !sourceStatesDescriptor.enumerable) {
+    fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+      'Taunt alternatives require an own-data source-field ledger');
+  }
+  const sourceStates = sourceStatesDescriptor.value;
+  if (!sourceStates || typeof sourceStates !== 'object'
+      || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStates)) {
+    fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+      'Taunt alternatives require an own-data source-field ledger');
+  }
+  let sourceStateDescriptors;
+  try {
+    sourceStateDescriptors = LIVE_EMPTY_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sourceStates);
+  } catch (_reflectionError) {
+    throw new TypeError('Taunt source-field descriptors must be safely readable');
+  }
+  for (const field of fields) {
+    if (Object.prototype.hasOwnProperty.call(casterDescriptors, field)) {
+      fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+        'a Taunt hypothesis may not overwrite a source-present caster tuple');
+    }
+    const descriptor = sourceStateDescriptors[field];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !descriptor.enumerable || descriptor.value !== 'absent') {
+      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+        'Taunt alternatives require explicit source absence for ' + field);
+    }
+  }
+
+  let valueDescriptors;
+  let valuePrototype;
+  try {
+    valuePrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
+    if (value && typeof value === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
+      valueDescriptors = LIVE_EMPTY_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    }
+  } catch (_reflectionError) {
+    throw new TypeError('Taunt state tuple must be safely inspectable own-data state');
+  }
+  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)
+      || !valueDescriptors
+      || (valuePrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && valuePrototype !== null)) {
+    throw new TypeError('Taunt patch value must be a plain own-data state tuple');
+  }
+  const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(valueDescriptors);
+  if (keys.length !== fields.length
+      || keys.some(key => typeof key !== 'string' || !fields.includes(key))) {
+    throw new TypeError('Taunt patch value must contain exactly three tuple fields');
+  }
+  for (const field of fields) {
+    const descriptor = valueDescriptors[field];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || !descriptor.enumerable) {
+      throw new TypeError('Taunt tuple fields must be enumerable own data properties');
+    }
+  }
+  const turns = valueDescriptors.tauntTurnsRemaining.value;
+  const skip = valueDescriptors.tauntSkipNextOwnerEnd.value;
+  const source = valueDescriptors.tauntSource.value;
+  const inactive = turns === 0 && skip === false && source === null;
+  const active = turns === 1 && skip === true && source === 'Taunt';
+  if (!inactive && !active) {
+    throw new TypeError('Taunt tuple must be either inactive (0,false,null) or active (1,true,Taunt)');
+  }
+}
+
 function validateHypothesisPatch(patch) {
+  if (Array.isArray(patch.path) && patch.path.length === 3
+      && patch.path[0] === 'tauntTurnsRemaining'
+      && patch.path[1] === 'tauntSkipNextOwnerEnd'
+      && patch.path[2] === 'tauntSource'
+      && patch.op === 'set') {
+    return validateTauntStatePatch(patch);
+  }
   if (Array.isArray(patch.path) && patch.path.length === 3
       && patch.path[0] === 'burnTurns'
       && patch.path[1] === 'burnDamagePenaltyActive'
@@ -889,7 +992,7 @@ function validateHypothesisPatch(patch) {
   if (patch.path[0] === 'frostfireEffects') return validateFrostfireEffectsPatch(patch);
   if (patch.path[0] === 'effects') return validateJudgmentSealEffectsPatch(patch);
   fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-    'live hypothesis patches permit only aegisProtections, missing status state, a missing atomic Frostfire effect, or a source-absent Judgment Seal effects array');
+    'live hypothesis patches permit only modeled Aegis, status, Taunt, Frostfire and Judgment Seal state transitions');
 }
 
 function buildLiveHypothesisSet({
@@ -1028,6 +1131,20 @@ function buildLiveHypothesisSet({
             burnActionPending: {
               value: burnState.burnActionPending, enumerable: true, writable: true, configurable: true
             }
+          });
+        } else if (patch.path.length === 3
+            && patch.path[0] === 'tauntTurnsRemaining'
+            && patch.path[1] === 'tauntSkipNextOwnerEnd'
+            && patch.path[2] === 'tauntSource') {
+          const tauntState = clone(patch.value);
+          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(recipient, 'tauntTurnsRemaining', {
+            value: tauntState.tauntTurnsRemaining, enumerable: true, writable: true, configurable: true
+          });
+          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(recipient, 'tauntSkipNextOwnerEnd', {
+            value: tauntState.tauntSkipNextOwnerEnd, enumerable: true, writable: true, configurable: true
+          });
+          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(recipient, 'tauntSource', {
+            value: tauntState.tauntSource, enumerable: true, writable: true, configurable: true
           });
         } else if (patch.path.length === 1 && patch.path[0] === 'poisonTurns') {
           // Poison's legacy boolean is a compatibility projection of the
