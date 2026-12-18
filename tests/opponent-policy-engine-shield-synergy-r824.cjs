@@ -805,7 +805,11 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
       initialState: [
         makeR388Combatant({
           id: ROOT_ID, side: 'ally', className: 'Paladin', position: 1,
-          hp: 20000, maxHP: 100000, poisonTurns: 0, poisoned: false,
+          // Four 10-token Venom Rend responses apply 3% of this target's
+          // 100k max HP (3k each). Start at 10k so the branch can terminate
+          // inside the supported 32-ply horizon while the first response
+          // still leaves the controlled root alive.
+          hp: 10000, maxHP: 100000, poisonTurns: 0, poisoned: false,
           attackCore: 6000
         }),
         makeR388Combatant({
@@ -815,7 +819,10 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
         }),
         makeR388Combatant({
           id: POISONED_ID, side: 'ally', className: 'Paladin', position: 2,
-          hp: 150000, maxHP: 200000, poisonTurns: 2, poisoned: true,
+          // The Poison-conditioned 6% max-HP rider is 12k per
+          // 10-token Venom Rend; four uses can terminate this 40k fixture
+          // without changing max HP, Poison semantics or the root response.
+          hp: 40000, maxHP: 200000, poisonTurns: 2, poisoned: true,
           attackCore: 6000
         })
       ]
