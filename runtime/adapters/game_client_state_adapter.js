@@ -53,6 +53,18 @@ const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
 ]);
+// Only direct same-response roster fields are eligible to seed the Native
+// combat profile. These are current effective channels, not exchange-log
+// snapshots, historical loadouts, UI display values, or reconstructed totals.
+const NATIVE_COMBAT_PROFILE_FIELDS = Object.freeze([
+  Object.freeze({ sourceField: 'attack_core_effective', nativeField: 'attackCore', role: 'actor' }),
+  Object.freeze({ sourceField: 'equipment_attack', nativeField: 'attackEquipment', role: 'actor' }),
+  Object.freeze({ sourceField: 'pet_attack_contribution', nativeField: 'petAttackContribution', role: 'actor' }),
+  Object.freeze({ sourceField: 'defense_core_effective', nativeField: 'defenseCore', role: 'both' }),
+  Object.freeze({ sourceField: 'equipment_defense', nativeField: 'defenseEquipment', role: 'both' }),
+  Object.freeze({ sourceField: 'pet_defense_contribution', nativeField: 'petDefenseContribution', role: 'both' }),
+  Object.freeze({ sourceField: 'pet_defense_raw_total', nativeField: 'petDefenseRaw', role: 'both' })
+]);
 const NATIVE_TAUNT_SOURCES = clientStateSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
@@ -66,6 +78,7 @@ const R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES = new WeakMap();
 // Proxy descriptor trap from changing the value after its source-state proof
 // has already been recorded.
 const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
+const R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
@@ -159,6 +172,20 @@ function readNormalizedR244StatusFieldSnapshot(unit, field) {
   if (!snapshot) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_STATUS_SNAPSHOT_MISSING',
       'same-response Native status field is missing its normalizer-owned snapshot', {
+        field, valueType: 'uninspectable'
+      });
+  }
+  return snapshot;
+}
+
+function readNormalizedR244CombatProfileFieldSnapshot(unit, field) {
+  const snapshots = unit && typeof unit === 'object'
+    ? R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS.get(unit) : null;
+  const snapshot = snapshots && Object.prototype.hasOwnProperty.call(snapshots, field)
+    ? snapshots[field] : null;
+  if (!snapshot) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_PROFILE_SNAPSHOT_MISSING',
+      'same-response Native combat profile field is missing its normalizer-owned snapshot', {
         field, valueType: 'uninspectable'
       });
   }
@@ -935,6 +962,10 @@ function normalizeClientUnitMap(rawMap, side) {
       NATIVE_STATUS_SOURCE_FIELDS.map(field => [
         field, inspectOwnStatusSourceField(raw, field, rowPath)
       ]));
+    const nativeCombatProfileSourceFields = clientStateObjectFromEntries(
+      NATIVE_COMBAT_PROFILE_FIELDS.map(spec => [
+        spec.sourceField, inspectOwnStatusSourceField(raw, spec.sourceField, rowPath)
+      ]));
     const reviveShieldAmountSource = nativeStatusSourceFields.reviveShieldAmount;
     const reviveShieldTurnsSource = nativeStatusSourceFields.reviveShieldTurns;
     const advancedClassName = clientStateText(
@@ -1011,6 +1042,10 @@ function normalizeClientUnitMap(rawMap, side) {
         : classifySourceFieldState(nativeSourceValues, field);
     }
     nativeEngineSourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
+    for (let profileIndex = 0; profileIndex < NATIVE_COMBAT_PROFILE_FIELDS.length; profileIndex += 1) {
+      const sourceField = NATIVE_COMBAT_PROFILE_FIELDS[profileIndex].sourceField;
+      nativeEngineSourceFieldStates[sourceField] = nativeCombatProfileSourceFields[sourceField].state;
+    }
     Object.freeze(nativeEngineSourceFieldStates);
 
     // Preserve the stable public R244 source-state contract consumed by
@@ -1064,6 +1099,10 @@ function normalizeClientUnitMap(rawMap, side) {
     R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
       clientStateObjectFromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
         field, Object.freeze({ ...nativeStatusSourceFields[field] })
+      ]))));
+    R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
+      clientStateObjectFromEntries(NATIVE_COMBAT_PROFILE_FIELDS.map(spec => [
+        spec.sourceField, Object.freeze({ ...nativeCombatProfileSourceFields[spec.sourceField] })
       ]))));
     units.push(normalizedUnit);
   }
@@ -1785,6 +1824,16 @@ function buildGameClientNativeEngineInput({
         sourceFieldStates[field] = tauntStateSources[field].state;
       }
       sourceFieldStates.alive = unit.aliveSourceState;
+      const isCurrentViewerActor = side === normalized.turn.side && battleKey === normalized.turn.key;
+      const applicableCombatProfileFields = [];
+      for (let profileIndex = 0; profileIndex < NATIVE_COMBAT_PROFILE_FIELDS.length; profileIndex += 1) {
+        const spec = NATIVE_COMBAT_PROFILE_FIELDS[profileIndex];
+        if (spec.role === 'actor' && !isCurrentViewerActor) continue;
+        applicableCombatProfileFields.push({
+          spec,
+          snapshot: readNormalizedR244CombatProfileFieldSnapshot(unit, spec.sourceField)
+        });
+      }
       const nativeUnit = {
         id: nativeId,
         side,
@@ -1868,6 +1917,39 @@ function buildGameClientNativeEngineInput({
         nativeUnit.tauntSource = tauntSource;
       }
 
+      const combatProfileFieldEvidence = [];
+      let combatProfileComplete = true;
+      for (let profileIndex = 0; profileIndex < applicableCombatProfileFields.length; profileIndex += 1) {
+        const { spec, snapshot } = applicableCombatProfileFields[profileIndex];
+        const state = snapshot.state;
+        sourceFieldStates[spec.sourceField] = state;
+        if (snapshot.hasOwnDataValue) nativeUnit[spec.nativeField] = snapshot.value;
+        const numericKnown = state === 'number_zero' || state === 'number_positive';
+        if (!numericKnown) combatProfileComplete = false;
+        combatProfileFieldEvidence.push({
+          engineField: spec.nativeField,
+          sourceField: spec.sourceField,
+          sourcePath: 'teams.' + side + '.players_by_num.' + slot + '.' + spec.sourceField,
+          state
+        });
+      }
+      if (isCurrentViewerActor) {
+        nativeUnit.currentCombatProfile = {
+          schema: 'veyra.current_viewer_combat_profile.r244.v1',
+          source: 'pvp_battle_state.php',
+          temporalScope: 'current_same_response_roster_snapshot',
+          profileStage: 'current_effective_combat_channels',
+          matchId: normalized.match.matchId,
+          turnNo: normalized.match.turnNo,
+          lastLogId: normalized.stream.lastLogId,
+          actorUnitKey: battleKey,
+          actorSide: side,
+          status: combatProfileComplete ? 'complete' : 'incomplete',
+          decisionEligible: combatProfileComplete,
+          fields: combatProfileFieldEvidence
+        };
+      }
+
       // Match R245's established page-class comparison exactly. Do not use
       // any other page label or an inferred profile as class evidence.
       const className = unit.advancedClassName != null && String(unit.advancedClassName).trim() !== ''
@@ -1930,6 +2012,7 @@ module.exports = {
   readNormalizedR244SkillInventoryObservation,
   readNormalizedR244EffectMemberObservations,
   readNormalizedR244CurrentViewerBinding,
+  readNormalizedR244CombatProfileFieldSnapshot,
   freezeNormalizedR244State
 };
 
