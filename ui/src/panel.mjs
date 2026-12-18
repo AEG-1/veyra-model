@@ -164,6 +164,8 @@ export function mountVeyraStatusPanel({
     const targetStatus = displayEnum(disposition, 'targetStatus', [
       'eligible', 'excluded', 'not_materialized', 'not_observed'
     ]);
+    const presentation = projectDiagnosticCandidatePresentation(
+      ownDataValue(value, 'candidatePresentation'));
     const rawAssumptions = displayArrayRows(
       ownDataValue(disposition, 'hypothesisAssumptions'), 3
     );
@@ -181,6 +183,7 @@ export function mountVeyraStatusPanel({
     return {
       worldIndex: boundedDisplayInteger(ownDataValue(value, 'worldIndex'), 0, 255),
       status: displayEnum(value, 'status', ['available', 'not_available', 'outcome_unresolved', 'not_observed']),
+      ...(presentation ? { candidatePresentation: presentation } : {}),
       candidateDisposition: {
         status: displayEnum(disposition, 'status', [
           'available', 'not_available', 'outcome_unresolved', 'unresolved_provider_disposition'
@@ -220,9 +223,6 @@ export function mountVeyraStatusPanel({
         && presentWorldCount <= totalWorldCount
         ? { presentWorldCount, totalWorldCount } : null
     };
-    const presentation = projectDiagnosticCandidatePresentation(
-      ownDataValue(row, 'candidatePresentation'));
-    if (presentation) result.candidatePresentation = presentation;
     const rawWorlds = displayArrayRows(ownDataValue(row, 'availabilityByWorld'), 16);
     result.availabilityByWorldCount = boundedDisplayInteger(
       ownDataValue(row, 'availabilityByWorldCount'), 0, 256);
@@ -588,52 +588,6 @@ export function mountVeyraStatusPanel({
                   + (presentWorldCount < totalWorldCount
                     ? '; ranges cover present worlds only' : '')
                 : 'availability unavailable';
-              const presentation = ownDataValue(row, 'candidatePresentation');
-              if (isDisplayRecord(presentation)) {
-                const skillKind = ownDataValue(presentation, 'skillKind');
-                const kindLabel = skillKind === 'atk' ? 'attack'
-                  : skillKind === 'heal' ? 'heal'
-                    : skillKind === 'revive' ? 'revive'
-                      : skillKind === 'support' ? 'support' : 'unclassified';
-                const actionLabel = ownDataValue(presentation, 'actionType') === 'skill'
-                  ? kindLabel + ' skill' : 'other action';
-                const targetCount = boundedDisplayInteger(ownDataValue(presentation, 'targetCount'), 0, 512);
-                const targetBinding = ownDataValue(presentation, 'targetBinding');
-                const targetLabel = targetBinding === 'multiple_targets'
-                    || targetBinding === 'single_target' || targetBinding === 'count_only'
-                  ? (targetCount === null ? 'target count unavailable'
-                    : String(targetCount) + (targetCount === 1 ? ' target' : ' targets')
-                      + (targetBinding === 'count_only' ? ' (count only)' : ' (target IDs hidden)'))
-                  : targetBinding === 'none' ? 'no target' : 'target binding unavailable';
-                const tokenCost = boundedDisplayInteger(ownDataValue(presentation, 'tokenCost'), 0, 100000);
-                const tokenEvidence = ownDataValue(presentation, 'tokenCostEvidence') === 'canonical_fixed_game_rule'
-                  ? 'canonical fixed rule' : 'evidence unavailable';
-                const readinessStatus = ownDataValue(presentation, 'readinessStatus');
-                const readinessLabel = readinessStatus === 'ready' || readinessStatus === 'blocked'
-                    || readinessStatus === 'unknown' || readinessStatus === 'incomplete'
-                  ? readinessStatus : 'not observed';
-                candidateLines.push(candidateLabel + ' action: ' + actionLabel + '; ' + targetLabel
-                  + '; token cost ' + (tokenCost === null ? 'not observed' : String(tokenCost))
-                  + ' (' + tokenEvidence + '); readiness ' + readinessLabel + '.');
-                const gates = ownDataValue(presentation, 'readinessGates');
-                const gateDetails = [];
-                for (let gateIndex = 0; gateIndex < DISPLAY_READINESS_GATES.length; gateIndex += 1) {
-                  const gateName = DISPLAY_READINESS_GATES[gateIndex];
-                  const gateStatus = ownDataValue(gates, gateName);
-                  if (gateStatus === 'satisfied' || gateStatus === 'blocked'
-                      || gateStatus === 'not_applicable' || gateStatus === 'unknown') {
-                    gateDetails[gateDetails.length] = gateName + '=' + gateStatus;
-                  }
-                }
-                if (gateDetails.length > 0) {
-                  let gateSummary = '';
-                  for (let gateIndex = 0; gateIndex < gateDetails.length; gateIndex += 1) {
-                    gateSummary += (gateIndex === 0 ? '' : ', ') + gateDetails[gateIndex];
-                  }
-                  candidateLines.push(candidateLabel + ' readiness gates: ' + gateSummary + '.');
-                }
-              }
-
               const worlds = displayArrayRows(ownDataValue(row, 'availabilityByWorld'), 16);
               let assumptionsRendered = 0;
               for (let worldIndex = 0; worldIndex < Math.min(worlds.length, 2); worldIndex += 1) {
@@ -663,6 +617,52 @@ export function mountVeyraStatusPanel({
                     : worldStatus === 'not_available' ? 'not available'
                       : worldStatus === 'outcome_unresolved' ? 'outcome unresolved' : 'status unknown')
                   + '; ' + originLabel + '; ' + legalityLabel + '; ' + targetLabel + '.');
+                const presentation = ownDataValue(world, 'candidatePresentation');
+                if (isDisplayRecord(presentation)) {
+                  const skillKind = ownDataValue(presentation, 'skillKind');
+                  const kindLabel = skillKind === 'atk' ? 'attack'
+                    : skillKind === 'heal' ? 'heal'
+                      : skillKind === 'revive' ? 'revive'
+                        : skillKind === 'support' ? 'support' : 'unclassified';
+                  const actionLabel = ownDataValue(presentation, 'actionType') === 'skill'
+                    ? kindLabel + ' skill' : 'other action';
+                  const targetCount = boundedDisplayInteger(ownDataValue(presentation, 'targetCount'), 0, 512);
+                  const targetBinding = ownDataValue(presentation, 'targetBinding');
+                  const targetLabel = targetBinding === 'multiple_targets'
+                      || targetBinding === 'single_target' || targetBinding === 'count_only'
+                    ? (targetCount === null ? 'target count unavailable'
+                      : String(targetCount) + (targetCount === 1 ? ' target' : ' targets')
+                        + (targetBinding === 'count_only' ? ' (count only)' : ' (target IDs hidden)'))
+                    : targetBinding === 'none' ? 'no target' : 'target binding unavailable';
+                  const tokenCost = boundedDisplayInteger(ownDataValue(presentation, 'tokenCost'), 0, 100000);
+                  const tokenEvidence = ownDataValue(presentation, 'tokenCostEvidence') === 'canonical_fixed_game_rule'
+                    ? 'canonical fixed rule' : 'evidence unavailable';
+                  const readinessStatus = ownDataValue(presentation, 'readinessStatus');
+                  const readinessLabel = readinessStatus === 'ready' || readinessStatus === 'blocked'
+                      || readinessStatus === 'unknown' || readinessStatus === 'incomplete'
+                    ? readinessStatus : 'not observed';
+                  const worldLabel = candidateLabel + ' world ' + String(worldIndex + 1);
+                  candidateLines.push(worldLabel + ' action: ' + actionLabel + '; ' + targetLabel
+                    + '; token cost ' + (tokenCost === null ? 'not observed' : String(tokenCost))
+                    + ' (' + tokenEvidence + '); readiness ' + readinessLabel + '.');
+                  const gates = ownDataValue(presentation, 'readinessGates');
+                  const gateDetails = [];
+                  for (let gateIndex = 0; gateIndex < DISPLAY_READINESS_GATES.length; gateIndex += 1) {
+                    const gateName = DISPLAY_READINESS_GATES[gateIndex];
+                    const gateStatus = ownDataValue(gates, gateName);
+                    if (gateStatus === 'satisfied' || gateStatus === 'blocked'
+                        || gateStatus === 'not_applicable' || gateStatus === 'unknown') {
+                      gateDetails[gateDetails.length] = gateName + '=' + gateStatus;
+                    }
+                  }
+                  if (gateDetails.length > 0) {
+                    let gateSummary = '';
+                    for (let gateIndex = 0; gateIndex < gateDetails.length; gateIndex += 1) {
+                      gateSummary += (gateIndex === 0 ? '' : ', ') + gateDetails[gateIndex];
+                    }
+                    candidateLines.push(worldLabel + ' readiness gates: ' + gateSummary + '.');
+                  }
+                }
                 const assumptions = displayArrayRows(
                   ownDataValue(disposition, 'hypothesisAssumptions'), 3);
                 for (let assumptionIndex = 0; assumptionIndex < assumptions.length
