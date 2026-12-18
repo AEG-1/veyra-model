@@ -454,11 +454,6 @@ function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
           'roster token-ledger fields must be enumerable so cloning preserves their values',
           { unitIndex, field, reason: 'non_enumerable' });
       }
-      if (descriptor && field === 'tokensMax' && descriptor.value === undefined) {
-        fail('STRATEGY_TOKEN_STATE_INVALID',
-          'actor token maximum must be a valid numeric value, the established null sentinel, or genuinely absent',
-          { unitIndex, field, reason: 'undefined_own_data' });
-      }
       if (!descriptor) {
         const inherited = inspectInheritedTokenLedgerField(unit, field);
         if (inherited.status !== 'absent') {
