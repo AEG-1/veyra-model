@@ -575,4 +575,56 @@ function build(records) {
     'snapshot_chronology_not_established');
 }
 
+// R430 can run from a same-realm page after its Array iterator is poisoned.
+// Exercise formula-tick profile materialization and raw snapshot-pair indexing
+// together so Object.entries tuple reads and Map-entry tuple reads cannot
+// dispatch through Array.prototype[Symbol.iterator].
+{
+  const records = [
+    manifest(),
+    rawSnapshot('first', 100, 0, { alpha: 40, bravo: 40 }),
+    action(1, 'ally:1', 'ally', 'Slash', 3),
+    rawSnapshot('final', 300, 1, { alpha: 37, bravo: 40 })
+  ];
+  const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247(
+    records, { matchId: '7001' });
+  const originalIteratorDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  let iteratorCalls = 0;
+  let result = null;
+  let failure = null;
+  Object.defineProperty(Array.prototype, Symbol.iterator, {
+    configurable: true,
+    enumerable: false,
+    writable: true,
+    value() {
+      iteratorCalls += 1;
+      throw new Error('R430 capture reconciliation invoked the page Array iterator');
+    }
+  });
+  try {
+    result = CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+  }
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    originalIteratorDescriptor,
+    'R430 restores the exact original Array iterator descriptor'
+  );
+  assert.equal(failure, null,
+    'R430 profile and snapshot reconciliation completes with the page Array iterator poisoned');
+  assert.equal(iteratorCalls, 0,
+    'R430 does not dispatch through the page Array iterator after bundle construction');
+  assert.equal(result.eventTicks.length, 1,
+    'the prepared action event remains present after hostile-realm reconciliation');
+  assert.equal(result.unitProfiles['ally:1'].unitKey, 'ally:1',
+    'profile map entries are materialized without tuple destructuring');
+  assert.equal(result.tokenBalanceReconciliation.counts.reconciledSnapshotPairs, 1,
+    'raw snapshot-pair reconciliation remains active under iterator poisoning');
+  assert.equal(result.tokenBalanceReconciliation.transitions.length, 3,
+    'all uniquely bound actors remain represented in the reconciled snapshot pair');
+}
+
 console.log('R430 token-balance reconciliation passed: typed balances, actor-linked costs, cursor gaps and unattributed residuals');
