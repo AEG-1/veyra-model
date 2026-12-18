@@ -2223,6 +2223,58 @@ function addCombatProfile(row, values = {}) {
   assert.equal(partialActor.petAttackContribution, '10', 'numeric strings are not coerced into stat values');
 }
 
+// A present source-knownness ledger with inherited tags is invalid, not a
+// legacy simulator roster with no R244 sidecar. Keep the own numeric channels
+// intact so this exercises the exact provenance fallback rather than missing
+// or malformed Engine numbers.
+{
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num['1'].shield = 0;
+  payload.teams.enemy.players_by_num['1'].shield = 0;
+  addCombatProfile(payload.teams.ally.players_by_num['1']);
+  addCombatProfile(payload.teams.enemy.players_by_num['1']);
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  const target = bridge.roster.find(unit => unit.side === 'enemy');
+  const ownStates = actor.sourceFieldStates;
+  const inheritedStates = Object.create({
+    attack_core_effective: 'number_positive'
+  });
+  for (const key of Object.keys(ownStates)) {
+    if (key === 'attack_core_effective') continue;
+    Object.defineProperty(inheritedStates, key, {
+      value: ownStates[key], enumerable: true, configurable: true, writable: true
+    });
+  }
+  Object.defineProperty(actor, 'sourceFieldStates', {
+    value: inheritedStates, enumerable: true, configurable: true, writable: true
+  });
+
+  const decision = strategicPolicy.chooseStrategicMove({
+    state: { combatants: bridge.roster },
+    actorId: bridge.actorId,
+    legalActions: [{
+      actorId: bridge.actorId,
+      targetId: target.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(decision.chosenAction, null,
+    'an inherited R244 provenance tag must not let own numeric channels bypass the source-knownness gate');
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.rankedActions.length, 1,
+    'the legal candidate remains visible even though its outcome cannot be ranked');
+  assert.equal(decision.rankedActions[0].rankingEligible, false);
+  assert.equal(decision.rankedActions[0].deterministic.reasonCode,
+    'current_viewer_combat_stat_channels_unknown');
+  assert.ok(decision.rankedActions[0].deterministic.unresolvedInputs.includes(
+    'attacker.sourceFieldStates'));
+}
+
 // Optional profile fields are captured through own descriptors. Accessors are
 // never invoked and inherited values are not accepted as current actor stats.
 {
