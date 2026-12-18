@@ -388,13 +388,98 @@ function buildActionValueFeatures(observation, candidate) {
   const opponentRoster = runtimeArrayFilter(unitFacts, unit => unit.side === 'opponent');
   const own = runtimeArrayFilter(ownRoster, unit => unit.alive);
   const opponents = runtimeArrayFilter(opponentRoster, unit => unit.alive);
-  const skill = typeof candidate?.skill === 'string' ? candidate.skill : (candidate?.skill?.name || candidate?.skillName || '');
+  const skillField = policyReadOwnDataField(candidate, 'skill');
+  let skill = '';
+  let skillState = 'missing';
+  if (skillField.status === 'data') {
+    if (typeof skillField.value === 'string') {
+      skill = skillField.value;
+      skillState = 'data';
+    } else if (skillField.value && typeof skillField.value === 'object') {
+      const nameField = policyReadOwnDataField(skillField.value, 'name');
+      if (nameField.status === 'data' && typeof nameField.value === 'string') {
+        skill = nameField.value;
+        skillState = 'data';
+      } else {
+        const aliasField = policyReadOwnDataField(candidate, 'skillName');
+        if (aliasField.status === 'data' && typeof aliasField.value === 'string') {
+          skill = aliasField.value;
+          skillState = 'data';
+        } else {
+          skillState = nameField.status === 'missing' ? aliasField.status : nameField.status;
+        }
+      }
+    } else {
+      const aliasField = policyReadOwnDataField(candidate, 'skillName');
+      if (aliasField.status === 'data' && typeof aliasField.value === 'string') {
+        skill = aliasField.value;
+        skillState = 'data';
+      } else {
+        skillState = aliasField.status === 'missing' ? 'malformed' : aliasField.status;
+      }
+    }
+  } else if (skillField.status === 'missing') {
+    const aliasField = policyReadOwnDataField(candidate, 'skillName');
+    if (aliasField.status === 'data' && typeof aliasField.value === 'string') {
+      skill = aliasField.value;
+      skillState = 'data';
+    } else {
+      skillState = aliasField.status;
+    }
+  } else {
+    skillState = skillField.status;
+  }
   const skillFeature = 'skill_' + slug(skill);
-  if (typeof skill !== 'string' || !runtimeStringTrim(skill)) {
-    unknownInputs.push({ field: 'skill', state: 'missing_or_malformed' });
+  if (skillState !== 'data' || !runtimeStringTrim(skill)) {
+    unknownInputs.push({ field: 'skill', state: skillState === 'data' ? 'missing_or_malformed' : skillState });
   } else if (!runtimeArrayIncludes(skillFeatures, skillFeature)) {
     unknownInputs.push({ field: 'skill', state: 'not_in_model_vocabulary' });
   }
+
+  const kindField = policyReadOwnDataField(candidate, 'kind');
+  const kind = kindField.status === 'data' ? kindField.value : undefined;
+  if (kindField.status !== 'data') {
+    unknownInputs.push({ field: 'kind', state: kindField.status });
+  } else if (typeof kind !== 'string' || !runtimeStringTrim(kind)) {
+    unknownInputs.push({ field: 'kind', state: 'malformed' });
+  }
+
+  const targetField = policyReadOwnDataField(candidate, 'target');
+  let target = '';
+  if (targetField.status === 'data') {
+    if (typeof targetField.value === 'string') target = targetField.value;
+    else if (typeof targetField.value === 'number'
+        && POLICY_RUNTIME_INTRINSICS.numberIsFinite(targetField.value)) target = `${targetField.value}`;
+    else if (targetField.value != null) unknownInputs.push({ field: 'target', state: 'malformed' });
+  } else if (targetField.status !== 'missing') {
+    unknownInputs.push({ field: 'target', state: targetField.status });
+  }
+
+  const targetsField = policyReadOwnDataField(candidate, 'targets');
+  let targetArrayCount = 0;
+  if (targetsField.status === 'data' && targetsField.value != null) {
+    const targetsSnapshot = policySnapshotDenseArray(targetsField.value);
+    if (targetsSnapshot.status === 'data') targetArrayCount = targetsSnapshot.value.length;
+    else unknownInputs.push({ field: 'targets', state: targetsSnapshot.status });
+  } else if (targetsField.status !== 'data' && targetsField.status !== 'missing') {
+    unknownInputs.push({ field: 'targets', state: targetsField.status });
+  }
+
+  const targetCountField = policyReadOwnDataField(candidate, 'targetCount');
+  let declaredTargetCount = null;
+  if (targetCountField.status === 'data') {
+    if (POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(targetCountField.value)
+        && targetCountField.value >= 0) {
+      declaredTargetCount = targetCountField.value;
+    } else {
+      unknownInputs.push({ field: 'targetCount', state: 'malformed' });
+    }
+  } else if (targetCountField.status !== 'missing') {
+    unknownInputs.push({ field: 'targetCount', state: targetCountField.status });
+  }
+  const targetCount = targetArrayCount > 0
+    ? targetArrayCount
+    : declaredTargetCount !== null ? declaredTargetCount : target.length > 0 ? 1 : 0;
   throwActorFeatureKnownnessError(unknownInputs);
 
   const target = String(candidate?.target || '');
@@ -407,8 +492,8 @@ function buildActionValueFeatures(observation, candidate) {
     // The canonical native action catalog encodes attack skills as "atk".
     // Keep the R455 feature vocabulary's attack/native distinction aligned
     // with both the strategic observation projection and public catalog.
-    isAttack: candidate?.kind === 'attack' || candidate?.kind === 'atk' ? 1 : 0,
-    isNative: candidate?.kind === 'attack' || candidate?.kind === 'atk' ? 0 : 1,
+    isAttack: kind === 'attack' || kind === 'atk' ? 1 : 0,
+    isNative: kind === 'attack' || kind === 'atk' ? 0 : 1,
     actorHpFraction: actorPublic.hp / actorPublic.maxHP,
     actorShieldFraction: actorPublic.shield / actorPublic.maxHP,
     actorResourceFraction: actorPublic.resource / actorPublic.resourceMax,
