@@ -1348,7 +1348,7 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
           ? tokenCostEvidence.authority : null,
         currentViewerDescriptorSource: typeof currentViewerSkillEvidence?.source === 'string'
           ? currentViewerSkillEvidence.source : null,
-        currentViewerCostFieldPresent: Array.isArray(currentViewerSkillEvidence?.sourceFieldsPresent)
+        currentViewerCostFieldPresent: NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(currentViewerSkillEvidence?.sourceFieldsPresent)
           ? nativeSnapshotArrayIncludes(currentViewerSkillEvidence.sourceFieldsPresent, 'cost') : null,
         transitionEvidence: typeof tokenTransitionEvidence === 'string'
           ? tokenTransitionEvidence : null
