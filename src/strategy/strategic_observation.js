@@ -2,6 +2,7 @@
 'use strict';
 
 const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } = __require("src/strategy/opponent_runtime_state_belief.js");
+const { snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const ACTOR_OBSERVATION_OBJECT = Object;
@@ -14,6 +15,7 @@ const ACTOR_OBSERVATION_SET = Set;
 const ACTOR_OBSERVATION_SET_ADD = ACTOR_OBSERVATION_SET.prototype.add;
 const ACTOR_OBSERVATION_SET_HAS = ACTOR_OBSERVATION_SET.prototype.has;
 const ACTOR_OBSERVATION_GLOBAL = globalThis;
+const ACTOR_OBSERVATION_STRUCTURED_CLONE = ACTOR_OBSERVATION_GLOBAL.structuredClone;
 const ACTOR_OBSERVATION_OBJECT_PROTOTYPE = Object.prototype;
 const ACTOR_OBSERVATION_FUNCTION_PROTOTYPE = Function.prototype;
 
@@ -39,6 +41,8 @@ const ACTOR_OBSERVATION_MAX_NESTED_KEYS = 128;
 const ACTOR_OBSERVATION_MAX_SOURCE_STATE_KEYS = 32;
 const ACTOR_OBSERVATION_MAX_GRAPH_DEPTH = 64;
 const ACTOR_OBSERVATION_MAX_ARRAY_LENGTH = 100000;
+const ACTOR_OBSERVATION_MAX_RESOURCE_TRANSITION_PROTOTYPE_DEPTH = 32;
+const ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATUS_BY_ACTION = new ACTOR_OBSERVATION_WEAK_MAP();
 
 function actorObservationHasOwn(object, key) {
   return ACTOR_OBSERVATION_REFLECT_APPLY(
@@ -63,6 +67,115 @@ function actorObservationOwnDataValue(record, field) {
   } catch (_reflectionError) {
     return undefined;
   }
+}
+
+const ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATES = Object.freeze([
+  'missing',
+  'explicit_null',
+  'own_data_valid',
+  'accessor',
+  'inherited',
+  'reflection_failed',
+  'malformed'
+]);
+
+function actorObservationResourceTransitionFailureReason(error) {
+  if (!error || (typeof error !== 'object' && typeof error !== 'function')) return null;
+  try {
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(error, 'reason');
+    actorObservationAssertIntrinsicsIntact();
+    if (descriptor && actorObservationHasOwn(descriptor, 'value')
+        && typeof descriptor.value === 'string') return descriptor.value;
+  } catch (_reflectionError) {
+    actorObservationAssertIntrinsicsIntact();
+  }
+  return null;
+}
+
+function actorObservationInspectResourceTransition(action) {
+  if (!action || typeof action !== 'object') return { state: 'malformed', value: undefined };
+
+  let descriptor;
+  let ownDescriptorFailed = false;
+  try {
+    descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, 'resourceTransition');
+  } catch (_reflectionError) {
+    ownDescriptorFailed = true;
+  }
+  actorObservationAssertIntrinsicsIntact();
+  if (ownDescriptorFailed) return { state: 'reflection_failed', value: undefined };
+
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(action);
+    } catch (_reflectionError) {
+      return { state: 'reflection_failed', value: undefined };
+    }
+    actorObservationAssertIntrinsicsIntact();
+    for (let depth = 0; prototype !== null
+        && depth < ACTOR_OBSERVATION_MAX_RESOURCE_TRANSITION_PROTOTYPE_DEPTH; depth += 1) {
+      let inheritedDescriptor;
+      try {
+        inheritedDescriptor =
+          ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, 'resourceTransition');
+      } catch (_reflectionError) {
+        return { state: 'reflection_failed', value: undefined };
+      }
+      actorObservationAssertIntrinsicsIntact();
+      if (inheritedDescriptor) return { state: 'inherited', value: undefined };
+      try {
+        prototype = ACTOR_OBSERVATION_OBJECT_GET_PROTOTYPE_OF(prototype);
+      } catch (_reflectionError) {
+        return { state: 'reflection_failed', value: undefined };
+      }
+      actorObservationAssertIntrinsicsIntact();
+    }
+    if (prototype !== null) return { state: 'reflection_failed', value: undefined };
+    return { state: 'missing', value: undefined };
+  }
+
+  if (!actorObservationHasOwn(descriptor, 'value')) {
+    return { state: 'accessor', value: undefined };
+  }
+  if (!descriptor.enumerable) return { state: 'malformed', value: undefined };
+  if (descriptor.value === null) return { state: 'explicit_null', value: null };
+  if (descriptor.value === undefined) return { state: 'malformed', value: undefined };
+
+  let snapshot;
+  try {
+    snapshot = snapshotResourceTransition(descriptor.value);
+  } catch (error) {
+    actorObservationAssertIntrinsicsIntact();
+    const reason = actorObservationResourceTransitionFailureReason(error);
+    if (reason === 'accessor' || reason === 'inherited' || reason === 'reflection_failed') {
+      return { state: reason, value: undefined };
+    }
+    return { state: 'malformed', value: undefined };
+  }
+  actorObservationAssertIntrinsicsIntact();
+  if (snapshot === null) return { state: 'explicit_null', value: null };
+  return { state: 'own_data_valid', value: snapshot };
+}
+
+function actorObservationResourceTransitionInfo(action) {
+  if (action && typeof action === 'object') {
+    try {
+      const info = ACTOR_OBSERVATION_REFLECT_APPLY(
+        ACTOR_OBSERVATION_WEAK_MAP_GET,
+        ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATUS_BY_ACTION,
+        [action]
+      );
+      if (info && ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATES.includes(info.state)) return info;
+    } catch (_weakMapError) {
+      actorObservationAssertIntrinsicsIntact();
+    }
+  }
+  return actorObservationInspectResourceTransition(action);
+}
+
+function getActorObservableResourceTransitionDisposition(candidate) {
+  return actorObservationResourceTransitionInfo(candidate).state;
 }
 
 function actorObservationSetFromArray(values) {
@@ -157,7 +270,8 @@ const ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS = [
   ['Array', ACTOR_OBSERVATION_ARRAY],
   ['Number', ACTOR_OBSERVATION_NUMBER],
   ['String', ACTOR_OBSERVATION_STRING],
-  ['WeakMap', ACTOR_OBSERVATION_WEAK_MAP]
+  ['WeakMap', ACTOR_OBSERVATION_WEAK_MAP],
+  ['structuredClone', ACTOR_OBSERVATION_STRUCTURED_CLONE]
 ];
 const ACTOR_OBSERVATION_GUARDED_GLOBAL_DESCRIPTORS = [];
 for (let index = 0; index < ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
@@ -222,8 +336,9 @@ function appendActorObservationArrayValue(array, value) {
 
 const PUBLIC_UNIT_FIELDS = Object.freeze([
   'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
-  'tokens', 'tokensMax', 'resource',
-  'resourceMax', 'damageDealt', 'chaosMarks', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'tokens', 'tokensMax', 'resource', 'advancedResource', 'advanced_resource',
+  'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
+  'advancedResourceName', 'advanced_resource_name', 'damageDealt', 'chaosMarks', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending', 'stunTurns',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
   'debuffCount', 'effects', 'frostfireEffects'
@@ -971,6 +1086,22 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       const value = safeScalar(action[field] ?? action.skill?.[field]);
       if (value !== undefined) projected[field] = value;
     }
+    // Preserve a non-sensitive disposition for the source slot. The reducer
+    // operands themselves cross this boundary only when a complete own-data
+    // snapshot succeeded; invalid transition metadata never removes a legal
+    // candidate and never masquerades as an explicit no-transition action.
+    const resourceTransitionInfo = actorObservationResourceTransitionInfo(action);
+    projected.resourceTransitionState = resourceTransitionInfo.state;
+    if (resourceTransitionInfo.state === 'explicit_null') {
+      projected.resourceTransition = null;
+    } else if (resourceTransitionInfo.state === 'own_data_valid') {
+      projected.resourceTransition = resourceTransitionInfo.value;
+    }
+    ACTOR_OBSERVATION_REFLECT_APPLY(
+      ACTOR_OBSERVATION_WEAK_MAP_SET,
+      ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATUS_BY_ACTION,
+      [projected, resourceTransitionInfo]
+    );
     if (Array.isArray(action.targetIds)) {
       projected.targets = action.targetIds.map(id => targetRef(id, refs)).filter(Boolean);
     }
@@ -1175,6 +1306,43 @@ function deepFreezeSelectorInput(value) {
 // The selector boundary is shared by counterfactual training and the live
 // decision path. Native identities/action metadata are replaced by structural
 // refs/handles before any learned feature callback is invoked.
+function cloneActorObservableLegalAction(action) {
+  if (!action || typeof action !== 'object') return ACTOR_OBSERVATION_STRUCTURED_CLONE(action);
+
+  // structuredClone reads enumerable getters. Inspect and snapshot the
+  // resourceTransition slot before cloning the rest of the action. Keep its
+  // bounded disposition in a private WeakMap so caller-supplied sidecar fields
+  // cannot forge knownness or cross into the actor-observable projection.
+  const transitionInfo = actorObservationInspectResourceTransition(action);
+  actorObservationAssertIntrinsicsIntact();
+
+  const cloneSource = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  const keys = ACTOR_OBSERVATION_OBJECT_KEYS(action);
+  actorObservationAssertIntrinsicsIntact();
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (key === 'resourceTransition' || key === 'resourceTransitionState') continue;
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
+    actorObservationAssertIntrinsicsIntact();
+    if (!descriptor || !descriptor.enumerable) continue;
+    cloneSource[key] = actorObservationHasOwn(descriptor, 'value')
+      ? descriptor.value : action[key];
+  }
+  // Descriptor/own-key callbacks above may poison the page realm. Detect
+  // changed globals before the captured clone intrinsic is used.
+  actorObservationAssertIntrinsicsIntact();
+  const safe = ACTOR_OBSERVATION_STRUCTURED_CLONE(cloneSource);
+  if (transitionInfo.state === 'own_data_valid' || transitionInfo.state === 'explicit_null') {
+    safe.resourceTransition = transitionInfo.value;
+  }
+  ACTOR_OBSERVATION_REFLECT_APPLY(
+    ACTOR_OBSERVATION_WEAK_MAP_SET,
+    ACTOR_OBSERVATION_RESOURCE_TRANSITION_STATUS_BY_ACTION,
+    [safe, transitionInfo]
+  );
+  return safe;
+}
+
 function buildActorObservableSelectorInput({ roster, actorId, legalActions, perspectiveSide, ply, schedulerState = null }) {
   if (!Array.isArray(roster) || !Array.isArray(legalActions)) throw new TypeError('roster and legalActions arrays are required');
   const sideCounts = new Map();
@@ -1182,7 +1350,7 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
   const safeRoster = roster.map((unit, index) => {
     // Snapshot own data descriptors before any clone or policy projection.
     // In particular, raw roster accessors must not be materialized by
-    // structuredClone() and mistaken for source-observed status counters.
+    // ACTOR_OBSERVATION_STRUCTURED_CLONE() and mistaken for source-observed status counters.
     const safeSourceUnit = snapshotActorObservableRosterUnit(unit, index);
     if (safeSourceUnit.id == null || safeSourceUnit.side == null) {
       throw new TypeError('actor-observable roster row ' + index + ' requires own data id and side');
@@ -1209,7 +1377,7 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
   const safeActorId = idMap.get(String(actorId));
   if (!safeActorId) throw new RangeError('actor-observable selector could not map the active actor');
   const safeActions = legalActions.map(action => {
-    const safe = structuredClone(action);
+    const safe = cloneActorObservableLegalAction(action);
     safe.actorId = idMap.get(String(action.actorId ?? actorId));
     if (safe.actorId == null) throw new RangeError('actor-observable legal action has an unmapped actor');
     if (action.targetId != null) {
@@ -1225,9 +1393,9 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
       const recipientIds = action.riderOutcomes.aegisProtection.recipientIds;
       if (!Array.isArray(recipientIds)) throw new TypeError('Aegis candidate recipientIds must be an array');
       safe.riderOutcomes = {
-        ...structuredClone(action.riderOutcomes),
+        ...ACTOR_OBSERVATION_STRUCTURED_CLONE(action.riderOutcomes),
         aegisProtection: {
-          ...structuredClone(action.riderOutcomes.aegisProtection),
+          ...ACTOR_OBSERVATION_STRUCTURED_CLONE(action.riderOutcomes.aegisProtection),
           recipientIds: recipientIds.map(id => {
             const mapped = idMap.get(String(id));
             if (mapped == null) throw new RangeError('actor-observable Aegis recipient contains an unmapped combatant');
@@ -1250,14 +1418,14 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
       return mapped;
     };
     const projected = {
-      ...structuredClone(schedulerState),
+      ...ACTOR_OBSERVATION_STRUCTURED_CLONE(schedulerState),
       order: schedulerState.order.map(id => mapId(id, 'order')),
       currentActorId: mapId(schedulerState.currentActorId, 'currentActorId'),
       eligibleActorIds: schedulerState.eligibleActorIds.map(id => mapId(id, 'eligibleActorIds'))
     };
     if (schedulerState.pendingTurnGrant != null) {
       projected.pendingTurnGrant = {
-        ...structuredClone(schedulerState.pendingTurnGrant),
+        ...ACTOR_OBSERVATION_STRUCTURED_CLONE(schedulerState.pendingTurnGrant),
         actorId: mapId(schedulerState.pendingTurnGrant.actorId, 'pendingTurnGrant.actorId'),
         resumeAfterActorId: mapId(schedulerState.pendingTurnGrant.resumeAfterActorId, 'pendingTurnGrant.resumeAfterActorId')
       };
@@ -1508,6 +1676,7 @@ module.exports = {
   projectVeyraDecisionObservation,
   projectSchedulerState,
   buildActorObservableSelectorInput,
+  getActorObservableResourceTransitionDisposition,
   snapshotActorObservablePublicRoster,
   createVeyraObservationKeyProvider,
   auditHiddenProfileDomainContract,

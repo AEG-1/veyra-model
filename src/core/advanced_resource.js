@@ -653,10 +653,26 @@ const CAPTURED_RESOURCE_FORMULA_FIELDS = Object.freeze([
   'before', 'after', 'max', 'consumed_before_gain'
 ]);
 
-function invalidResourceTransitionInput(field) {
+function invalidResourceTransitionInput(field, reason = 'malformed') {
   const error = new TypeError('resourceTransition ' + field + ' must be an own data property');
-  error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
-  error.field = field;
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'field', {
+    value: field,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'reason', {
+    value: reason,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
   throw error;
 }
 
@@ -667,7 +683,7 @@ function readOwnResourceTransitionField(record, field, path) {
   } catch (_reflectionError) {
     // Proxy reflection traps can execute here, but their exceptions are
     // normalized without reading caller-controlled error properties.
-    invalidResourceTransitionInput(path);
+    invalidResourceTransitionInput(path, 'reflection_failed');
   }
   if (!descriptor) {
     let inherited;
@@ -675,13 +691,13 @@ function readOwnResourceTransitionField(record, field, path) {
       inherited = field in record;
     } catch (_reflectionError) {
       // The `in` operator can also invoke a Proxy has trap.
-      invalidResourceTransitionInput(path);
+      invalidResourceTransitionInput(path, 'reflection_failed');
     }
-    if (inherited) invalidResourceTransitionInput(path);
+    if (inherited) invalidResourceTransitionInput(path, 'inherited');
     return { present: false, value: undefined };
   }
   if (!resourceTransitionHasOwn(descriptor, 'value')) {
-    invalidResourceTransitionInput(path);
+    invalidResourceTransitionInput(path, 'accessor');
   }
   return { present: true, value: descriptor.value };
 }
@@ -694,7 +710,13 @@ function readOwnResourceTransitionField(record, field, path) {
  */
 function snapshotResourceTransition(transition) {
   if (transition == null) return transition;
-  if (typeof transition !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition)) {
+  let transitionIsArray;
+  try {
+    transitionIsArray = RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition);
+  } catch (_reflectionError) {
+    invalidResourceTransitionInput('transition', 'reflection_failed');
+  }
+  if (typeof transition !== 'object' || transitionIsArray) {
     throw new TypeError('resourceTransition must be an object');
   }
 
@@ -761,6 +783,55 @@ function applyResourceTransition(unit, transition) {
   return applyAdvancedResourceAction(unit, transition);
 }
 
+/**
+ * Preview an action's deterministic Advanced Resource transition without
+ * mutating the caller-owned combatant. The same own-data snapshotter and
+ * reducer used by Native/StrategicPolicy are reused so training features do
+ * not maintain a second copy of consume-at-cap, gain, or captured-formula
+ * semantics.
+ */
+function previewResourceTransition(unit, transition) {
+  if (transition == null) return null;
+  const safeTransition = snapshotResourceTransition(transition);
+  const formula = safeTransition && safeTransition.formula;
+  const maxOverride = formula && typeof formula === 'object'
+    ? formula.max ?? null
+    : (formula ? null : safeTransition.max ?? null);
+  const before = readAdvancedResource(unit, { max: maxOverride });
+  let alive;
+  let aliveDescriptor;
+  try {
+    aliveDescriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'alive') || null;
+  } catch (_reflectionError) {
+    throw new TypeError('Combatant alive field could not be safely snapshotted for resource preview');
+  }
+  if (aliveDescriptor && resourceTransitionHasOwn(aliveDescriptor, 'value')) {
+    alive = aliveDescriptor.value;
+  }
+  const previewUnit = {
+    resource: before.value,
+    resourceMax: before.max,
+    alive
+  };
+  const transitionResult = applyResourceTransition(previewUnit, safeTransition);
+  const after = readAdvancedResource(previewUnit);
+  return Object.freeze({
+    status: transitionResult?.status ?? 'applied',
+    before: before.value,
+    after: after.value,
+    delta: after.value - before.value,
+    max: after.max,
+    consumedBeforeGain: typeof transitionResult?.consumedBeforeGain === 'boolean'
+      ? transitionResult.consumedBeforeGain : null,
+    gainAllowed: typeof transitionResult?.gainAllowed === 'boolean'
+      ? transitionResult.gainAllowed : null,
+    requestedGain: typeof transitionResult?.requestedGain === 'number'
+      && Number.isFinite(transitionResult.requestedGain) ? transitionResult.requestedGain : null,
+    appliedGain: typeof transitionResult?.appliedGain === 'number'
+      && Number.isFinite(transitionResult.appliedGain) ? transitionResult.appliedGain : null
+  });
+}
+
 module.exports = {
   readAdvancedResource,
   previewInquisitorZealOwnerTurnGain,
@@ -768,6 +839,7 @@ module.exports = {
   applyAdvancedResourceAction,
   applyCapturedAdvancedResourceTransition,
   snapshotResourceTransition,
-  applyResourceTransition
+  applyResourceTransition,
+  previewResourceTransition
 };
 
