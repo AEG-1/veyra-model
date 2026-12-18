@@ -187,11 +187,8 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
     assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       matchId: 7001, turnNo: 4, actorId: 'actor',
       baselineState: proxyBaseline, sourceCursor, hypothesisGroups: tauntGroups
-    }), error => [
-      'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-      'LIVE_HYPOTHESIS_TAUNT_CASTER_LIFE_UNRESOLVED'
-    ].includes(error?.code),
-    'the direct hypothesis builder must reject Proxy source sidecars as typed unknown before treating any tuple tag as absent');
+    }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+    'the direct hypothesis builder must reject uninspectable Proxy source sidecars before life-state validation');
   }
 
   // structuredClone discards custom prototypes. Reject an inherited Taunt
