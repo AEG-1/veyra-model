@@ -249,9 +249,7 @@ function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
     worldProbabilitiesAssigned: false,
     observedOpponentBehaviorClaimed: false
   });
-  const configSha256 = crypto.createHash('sha256')
-    .update(JSON.stringify(identity))
-    .digest('hex');
+  const configSha256 = sha256Hex(JSON.stringify(identity));
 
   function createPolicy() {
     let decisionCount = 0;
