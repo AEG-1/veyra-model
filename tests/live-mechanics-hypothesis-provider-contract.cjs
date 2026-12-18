@@ -1511,6 +1511,96 @@ for (const scenario of tauntOnly.scenarios) {
 }
 assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly === true), true);
 
+// Distinct casters own disjoint Taunt tuples. Their same-response candidate
+// events must become independent hypothesis groups even when the first event
+// is not the response's last log. The existing materializer combines the two
+// groups into all four combinations without treating either logged target as
+// the aura holder.
+{
+  const multiCasterRoster = structuredClone(tauntInput.currentRoster);
+  const paladin = multiCasterRoster.find(unit => unit.id === 'paladin-1');
+  paladin.sourceFieldStates = {
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  };
+  multiCasterRoster.push({
+    id: 'mage-2', side: 'enemy', position: 2, hp: 84, alive: true
+  });
+  const secondCasterEvent = {
+    ...tauntObservation,
+    logId: 49,
+    actor: { key: 'ally:1', side: 'ally' },
+    target: { key: 'enemy:2', side: 'enemy' }
+  };
+  const multiCasterEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 49 },
+    logRows: [
+      { logId: 47, kind: 'passive', hasDetails: true, hasFormula: true },
+      { logId: 49, kind: 'passive', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [tauntObservation, secondCasterEvent]
+  };
+  const multiCasterSet = buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    currentRoster: multiCasterRoster,
+    nativeIdToBattleKey: { ...nativeIdToBattleKey, 'mage-2': 'enemy:2' },
+    eventEvidence: multiCasterEvidence
+  });
+  assert.equal(multiCasterSet.coverage.hypothesisGroupCount, 2);
+  assert.equal(multiCasterSet.coverage.generatedScenarioCount, 4);
+  assert.deepEqual([...new Set(multiCasterSet.scenarios.map(scenario => {
+    const rogue = scenario.initialState.find(unit => unit.id === 'rogue-1');
+    const paladin = scenario.initialState.find(unit => unit.id === 'paladin-1');
+    return rogue.tauntTurnsRemaining + ':' + paladin.tauntTurnsRemaining;
+  }))].sort(), ['0:0', '0:1', '1:0', '1:1']);
+  assert.ok(multiCasterSet.scenarios.every(scenario =>
+    scenario.hypothesisTrace.every(trace => trace.evidenceClass === 'simulator_assumption')));
+  for (const scenario of multiCasterSet.scenarios) {
+    for (const targetId of ['warrior-2', 'mage-2']) {
+      const target = scenario.initialState.find(unit => unit.id === targetId);
+      for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+        assert.equal(Object.hasOwn(target, field), false,
+          'independent Taunt candidate targets must not receive caster-owned patches: ' + targetId + '.' + field);
+      }
+    }
+  }
+}
+
+// Multiple candidates from the same caster remain unresolved. Their response
+// order cannot tell whether the second event refreshed, replaced, or followed
+// consumption of the first aura, so no finite Taunt tuple is fabricated.
+{
+  const secondSameCasterEvent = {
+    ...tauntObservation,
+    logId: 50,
+    target: { key: 'ally:1', side: 'ally' }
+  };
+  const repeatedCasterEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 50 },
+    logRows: [
+      { logId: 47, kind: 'passive', hasDetails: true, hasFormula: true },
+      { logId: 50, kind: 'passive', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [tauntObservation, secondSameCasterEvent]
+  };
+  const repeatedCasterSet = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, eventEvidence: repeatedCasterEvidence
+  });
+  assert.equal(repeatedCasterSet.coverage.hypothesisGroupCount, 0);
+  assert.equal(repeatedCasterSet.coverage.generatedScenarioCount, 1);
+  assert.ok(repeatedCasterSet.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(47)));
+  assert.ok(repeatedCasterSet.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(50)));
+}
+
 // A present source-field ledger is a complete typed-knownness contract.
 // Missing entries do not mean absent tuple state or known caster life.
 for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
