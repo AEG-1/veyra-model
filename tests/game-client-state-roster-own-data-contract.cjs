@@ -157,6 +157,64 @@ function normalize(payload) {
     'own readiness descriptor accessors are rejected without getter execution');
 }
 
+// Descriptor traps can mutate same-realm built-ins. The R422 primitive
+// classifier must use its captured Number and String intrinsics after those
+// callbacks rather than trusting mutable globals/prototypes.
+{
+  const originalStringTrim = String.prototype.trim;
+  const originalNumber = global.Number;
+  const originalNumberIsFinite = originalNumber.isFinite;
+  const originalNumberIsSafeInteger = originalNumber.isSafeInteger;
+  let trapTriggered = false;
+  let poisonedCalls = 0;
+  let result = null;
+  const descriptor = new Proxy({
+    cooldown_remaining: '  ',
+    charges_remaining: '2',
+    available: '1'
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'cooldown_remaining' && !trapTriggered) {
+        trapTriggered = true;
+        String.prototype.trim = function poisonedTrim() {
+          poisonedCalls += 1;
+          throw new Error('mutable String.prototype.trim must not be called');
+        };
+        originalNumber.isFinite = function poisonedIsFinite() {
+          poisonedCalls += 1;
+          throw new Error('mutable Number.isFinite must not be called');
+        };
+        originalNumber.isSafeInteger = function poisonedIsSafeInteger() {
+          poisonedCalls += 1;
+          throw new Error('mutable Number.isSafeInteger must not be called');
+        };
+        global.Number = function poisonedNumber() {
+          poisonedCalls += 1;
+          throw new Error('mutable global Number must not be called');
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    result = normalizeMetadata(descriptor);
+  } finally {
+    String.prototype.trim = originalStringTrim;
+    originalNumber.isFinite = originalNumberIsFinite;
+    originalNumber.isSafeInteger = originalNumberIsSafeInteger;
+    global.Number = originalNumber;
+  }
+  assert.equal(trapTriggered, true);
+  assert.equal(poisonedCalls, 0,
+    'readiness normalization uses captured numeric and trim intrinsics after source descriptor callbacks');
+  assert.equal(result.cooldownRemaining, 0);
+  assert.equal(result.chargesRemaining, 2);
+  assert.equal(result.available, true);
+  assert.equal(result.readinessSourceStates.cooldownRemaining, 'whitespace_string');
+  assert.equal(result.readinessSourceStates.chargesRemaining, 'numeric_string_positive');
+  assert.equal(result.readinessSourceStates.available, 'numeric_string_positive');
+}
+
 // R244 must remain usable after its same-realm caller has poisoned Array
 // iteration. Exercise both the normalized decision snapshot and Native roster
 // projection under a throwing iterator, then verify the exact original is
