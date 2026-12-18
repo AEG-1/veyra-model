@@ -109,6 +109,9 @@ function makeStateScenario(stateIndex, mechanicsId) {
     sourceMatchStartedAtMs: 100,
     sourceMatchFinalAtMs: 3000,
     scenarioStartedAtMs: 110,
+    benchmarkStateIndex: stateIndex,
+    benchmarkHpBand: Math.floor(stateIndex / 8),
+    benchmarkEquipmentLevel: equipment,
     randomSeed: BENCHMARK_MANIFEST.stateSeedBase + stateIndex,
     initialActorId: ACTOR_ID,
     initiativeOrder,
@@ -483,6 +486,19 @@ function buildPairedDecisionStabilityReport({ allCells, selectedWorlds, selected
       assert.ok(baselineCell && policyCell, 'paired stability requires both policies for every world');
       assert.equal(baselineCell.rootCandidateSetSha256, policyCell.rootCandidateSetSha256);
       assert.equal(baselineCell.candidateOutcomes.length, policyCell.candidateOutcomes.length);
+      // A shared candidate digest is not sufficient to establish a paired
+      // comparison: different actor/knownness worlds may expose the same set.
+      assert.equal(baselineCell.worldStateSha256, policyCell.worldStateSha256,
+        'paired policies must consume the exact same root world-state digest');
+      assert.equal(baselineCell.knownnessSha256, policyCell.knownnessSha256,
+        'paired policies must consume the exact same typed-knownness digest');
+      assert.equal(Runner.hashJson(baselineCell.decisionPointIdentity),
+        Runner.hashJson(policyCell.decisionPointIdentity),
+        'paired policies must consume the same decision-point identity');
+      assert.equal(baselineCell.rootCandidateSetBindingSha256,
+        policyCell.rootCandidateSetBindingSha256,
+        'paired policies must use the same world-bound root candidate-set binding');
+      assert.equal(baselineCell.rootCandidateSetSha256, policyCell.rootCandidateSetSha256);
       const baselineChoice = summarizeUniqueTopCandidate(baselineCell);
       const policyChoice = summarizeUniqueTopCandidate(policyCell);
       if (baselineChoice.candidateHandle === null || policyChoice.candidateHandle === null) tieWithheld += 1;
@@ -602,6 +618,10 @@ function runWorkload({
   assert.ok(selectedWorldIdSet.has(worlds[0].worldId),
     'every per-world candidate binding workload must include its baseline world');
 
+  const inputWorldDigests = selectedWorlds.map(world => ({
+    worldId: world.worldId,
+    scenarioSha256: Runner.hashJson(world.scenario)
+  }));
   const expectedCellCount = selectedWorlds.length * selectedPolicies.length;
   const expectedCandidateOutcomes = selectedCandidateSets.reduce(
     (total, row) => total + row.legalActions.length * selectedPolicies.length, 0
@@ -679,6 +699,11 @@ function runWorkload({
   }
 
   const elapsedMs = Date.now() - startedAt;
+  assert.deepEqual(selectedWorlds.map(world => ({
+    worldId: world.worldId,
+    scenarioSha256: Runner.hashJson(world.scenario)
+  })), inputWorldDigests,
+  'the policy ensemble must not mutate any selected paired input world');
   assert.equal(allCells.length, expectedCellCount);
   assert.equal(new Set(allCells.map(cell => JSON.stringify([
     cell.worldId,
@@ -947,11 +972,26 @@ function runHorizonBoundaryProbe() {
 // semantic fingerprint excludes horizon/config identity but retains every
 // branch, terminal result and continuation observation.
 const candidateSetsByWorldId = new Map(verifiedRootCandidateSetsByWorld.map(row => [row.worldId, row]));
-function selectBalancedMechanicsWorlds(stateWorldsPerMechanics) {
+function selectBalancedMechanicsWorlds(stateWorldsPerMechanics, stateWorldIndices = null) {
+  const indices = stateWorldIndices == null
+    ? Array.from({ length: stateWorldsPerMechanics }, (_unused, index) => index)
+    : stateWorldIndices.slice();
+  assert.equal(indices.length, stateWorldsPerMechanics,
+    'the selected benchmark indices must match the requested state count');
+  assert.equal(new Set(indices).size, indices.length,
+    'the selected benchmark indices must be unique');
+  assert.ok(indices.every(index => Number.isSafeInteger(index)
+    && index >= 0 && index < BENCHMARK_MANIFEST.actorStateWorldsPerMechanics),
+  'the selected benchmark indices must be within the pinned actor-state inventory');
+
   return mechanicsWorlds.flatMap(mechanics => {
-    const prefix = 'r824-scale-mechanics-' + mechanics.id + '-';
-    const selected = worlds.filter(world => world.worldId.startsWith(prefix))
-      .slice(0, stateWorldsPerMechanics);
+    const prefix = 'r824-scale-mechanics-' + mechanics.id + '-state-';
+    const selected = indices.map(index => {
+      const suffix = String(index + 1).padStart(2, '0');
+      const world = worlds.find(candidate => candidate.worldId === prefix + suffix);
+      assert.ok(world, mechanics.id + ' must supply every explicitly selected benchmark state');
+      return world;
+    });
     assert.equal(selected.length, stateWorldsPerMechanics,
       mechanics.id + ' must supply the requested paired benchmark state count');
     return selected;
@@ -1005,8 +1045,21 @@ assert.equal(preparedRootReuseOn.terminalSemanticsSha256,
 
 const typicalWorkload = BENCHMARK_MANIFEST.workloads.typical;
 const typicalWorldCount = typicalWorkload.stateWorldsPerMechanics * mechanicsWorlds.length;
-const typicalWorlds = selectBalancedMechanicsWorlds(typicalWorkload.stateWorldsPerMechanics);
+const typicalWorlds = selectBalancedMechanicsWorlds(
+  typicalWorkload.stateWorldsPerMechanics, typicalWorkload.stateWorldIndices
+);
 const typicalCandidateSets = candidateSetsForWorlds(typicalWorlds);
+const typicalStateWorlds = typicalWorlds.filter(world =>
+  world.worldId.includes('-mechanics-baseline-'));
+assert.deepEqual([...new Set(typicalStateWorlds.map(world =>
+  world.scenario.benchmarkHpBand))].sort((left, right) => left - right), [0, 1, 2, 3],
+'typical workload must cover all four intended HP bands');
+assert.deepEqual([...new Set(typicalStateWorlds.map(world =>
+  world.scenario.benchmarkEquipmentLevel))].sort((left, right) => left - right), [0, 350],
+'typical workload must cover both equipment extremes in every HP band');
+assert.deepEqual(typicalStateWorlds.map(world => world.scenario.benchmarkStateIndex),
+  typicalWorkload.stateWorldIndices,
+'typical workload must use the exact manifest-pinned stratified indices');
 assert.equal(new Set(typicalWorlds.map(world =>
   world.worldId.includes('-mechanics-baseline-') ? 'baseline' : 'power-slash')).size,
   mechanicsWorlds.length,
@@ -1034,8 +1087,15 @@ assert.ok(typical.pairedDecisionStability.policyComparisons.some(row=>row.policy
 const typicalFullHorizonWorkload = BENCHMARK_MANIFEST.workloads.typicalFullHorizon;
 assert.equal(typicalFullHorizonWorkload.stateWorldsPerMechanics, typicalWorkload.stateWorldsPerMechanics);
 assert.equal(typicalFullHorizonWorkload.policyCount, typicalWorkload.policyCount);
+const typicalFullHorizonWorlds = selectBalancedMechanicsWorlds(
+  typicalFullHorizonWorkload.stateWorldsPerMechanics, typicalFullHorizonWorkload.stateWorldIndices
+);
+assert.deepEqual(typicalFullHorizonWorlds.map(world => world.worldId),
+  typicalWorlds.map(world => world.worldId),
+  'typical and full-horizon comparisons must use identical state/mechanics worlds');
 const typicalFullHorizon = runWorkload({
-  label: 'typical-full-horizon', selectedWorlds: typicalWorlds, selectedCandidateSets: typicalCandidateSets,
+  label: 'typical-full-horizon', selectedWorlds: typicalFullHorizonWorlds,
+  selectedCandidateSets: candidateSetsForWorlds(typicalFullHorizonWorlds),
   selectedPolicies: typicalPolicies, maxCells: typicalFullHorizonWorkload.maxCells,
   horizonPlies: typicalFullHorizonWorkload.horizonPlies,
   maxTotalBranches: typicalFullHorizonWorkload.maxTotalBranches
