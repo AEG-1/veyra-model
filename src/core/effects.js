@@ -8829,6 +8829,27 @@ function applyVarkhorynCurse(target, options = {}) {
   }
   return { applied: true, curse, turns, source };
 }
+function assertEngineOwnedBlackSkyRainParticipant(participant, label) {
+  // Engine-only identity capability prevents Proxy wrappers from intercepting
+  // the post-damage queue publication or the participant preflight.
+  if (!participant || typeof participant !== 'object'
+      || EFFECTS_ARRAY_IS_ARRAY(participant)
+      || !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, participant)) {
+    blackSkyRainQueueFailure('participant_untrusted',
+      'Black Sky rain ' + label + ' must be an Engine-owned combatant');
+  }
+  let prototype;
+  try {
+    prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(participant);
+  } catch (_reflectionError) {
+    blackSkyRainQueueFailure('participant_reflection_failure',
+      'Black Sky rain ' + label + ' prototype could not be inspected');
+  }
+  if (prototype !== EFFECTS_OBJECT_PROTOTYPE && prototype !== null) {
+    blackSkyRainQueueFailure('participant_prototype_invalid',
+      'Black Sky rain ' + label + ' must retain its Engine-owned ordinary prototype');
+  }
+}
 function blackSkyRainQueueFailure(reason, message) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(message);
   error.code = 'STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID';
@@ -8842,7 +8863,7 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
   // Queue publication happens after immediate damage, so the only possible
   // post-damage write is to this exact Engine-owned, non-Proxy combatant.
   // A Proxy wrapper is not admitted by the private WeakSet capability.
-  assertEngineOwnedAegisParticipant(owner, 'Black Sky rain owner');
+  assertEngineOwnedBlackSkyRainParticipant(owner, 'owner');
 
   const field = 'blackSkyRainQueue';
   let ownerDescriptor;
@@ -9056,7 +9077,7 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   if (!owner || !target) {
     throw new TypeError('Black Sky rain requires an owner and a target');
   }
-  assertEngineOwnedAegisParticipant(target, 'Black Sky rain target');
+  assertEngineOwnedBlackSkyRainParticipant(target, 'target');
   const targetIdDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'id');
   if (!targetIdDescriptor || !effectsHasOwnProperty(targetIdDescriptor, 'value')
       || (typeof targetIdDescriptor.value !== 'string'
