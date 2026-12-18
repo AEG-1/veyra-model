@@ -544,7 +544,7 @@ function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIn
   return { valid: true, value: snapshot };
 }
 
-function snapshotMaterialCombatant(unit, index) {
+function snapshotMaterialCombatant(unit, index, snapshotRecord = null) {
   if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
     throw new TypeError('state.combatants[' + index + '] must be a combatant record');
   }
@@ -552,7 +552,7 @@ function snapshotMaterialCombatant(unit, index) {
   // Engine resolvers and structuredClone must never receive a caller Proxy.
   // If enumeration is hostile, switch to bounded descriptor reads and record
   // that the resulting detached row is only a partial view.
-  const snapshot = {};
+  const snapshot = snapshotRecord || {};
   let keys;
   let enumerationFailed = false;
   try {
@@ -628,10 +628,13 @@ function snapshotRosterReferences(roster) {
     throw new TypeError('state.combatants must contain between 2 and 100 combatants');
   }
 
-  // Copy the roster container and each combatant into plain own-data
-  // records. This prevents later Engine structuredClone/resolver paths from
-  // receiving a Proxy after the source descriptor trap has already run.
-  const snapshot = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
+  // A detached policy snapshot normally strips module-private Effects
+  // identity. For a roster containing previously Engine-issued combatants,
+  // first use the Effects descriptor validator to clone those exact rows and
+  // preserve only their existing ownership markers. Caller-owned/Proxy input
+  // still falls back to the bounded material snapshot below.
+  const engineSnapshot = cloneCombatantsPreservingExistingOwnership(roster);
+  const snapshot = engineSnapshot || new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
   for (let index = 0; index < length; index += 1) {
     let descriptor;
     try {
@@ -651,12 +654,20 @@ function snapshotRosterReferences(roster) {
         'STRATEGY_MATERIAL_STATE_INVALID',
         'each combatant must be an own-data roster entry');
     }
-    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
-      configurable: true,
-      enumerable: true,
-      writable: true,
-      value: snapshotMaterialCombatant(descriptor.value, index)
-    });
+    if (engineSnapshot) {
+      // Mutate the detached, already-branded row in place. Besides sanitizing
+      // nested sourceFieldStates, this attaches the policy's WeakMap field-
+      // uncertainty metadata to the same object without losing Effects
+      // ownership on the exact clone.
+      snapshotMaterialCombatant(snapshot[index], index, snapshot[index]);
+    } else {
+      MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: snapshotMaterialCombatant(descriptor.value, index)
+      });
+    }
   }
   return snapshot;
 }
