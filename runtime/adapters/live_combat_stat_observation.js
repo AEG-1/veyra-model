@@ -18,6 +18,32 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
 const SOURCE = 'pvp_battle_state.php';
 const SIDES = Object.freeze(['ally', 'enemy']);
 const issuedObservationBatches = new WeakMap();
+const LIVE_OBSERVATION_SET_CONSTRUCTOR = Set;
+const LIVE_OBSERVATION_SET_ADD = Set.prototype.add;
+const LIVE_OBSERVATION_SET_HAS = Set.prototype.has;
+const LIVE_OBSERVATION_REFLECT_APPLY = Reflect.apply;
+
+function liveObservationSetAdd(set, value) {
+  LIVE_OBSERVATION_REFLECT_APPLY(LIVE_OBSERVATION_SET_ADD, set, [value]);
+}
+
+function liveObservationSetHas(set, value) {
+  return LIVE_OBSERVATION_REFLECT_APPLY(LIVE_OBSERVATION_SET_HAS, set, [value]);
+}
+
+function liveObservationSetFromIndexedValues(values) {
+  const result = new LIVE_OBSERVATION_SET_CONSTRUCTOR();
+  for (let index = 0; index < values.length; index += 1) {
+    liveObservationSetAdd(result, values[index]);
+  }
+  return result;
+}
+
+function appendOwnArrayValue(array, value) {
+  Object.defineProperty(array, String(array.length), {
+    value, writable: true, enumerable: true, configurable: true
+  });
+}
 
 function freezeObservationSnapshot(value, seen = new WeakSet()) {
   if (value === null || typeof value !== 'object' || seen.has(value)) return value;
@@ -555,7 +581,7 @@ const MECHANIC_STATE_FIELDS = Object.freeze([
   { field: 'tauntSkipNextOwnerEnd', valueType: 'boolean' },
   { field: 'tauntSource', valueType: 'nullable_taunt_source' }
 ]);
-const TAUNT_SOURCE_VALUES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+const TAUNT_SOURCE_VALUES = liveObservationSetFromIndexedValues(['Taunt', 'Rampage Howl', 'Observed']);
 
 const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   username: 'username',
@@ -574,15 +600,32 @@ const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
   effects: 'effects'
 });
 
-const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
-  ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
-  ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
-  ...MECHANIC_STATE_FIELDS.map(spec => spec.field),
-  ...CURRENT_COMBAT_STAT_FIELDS,
+const ROSTER_ROW_SOURCE_FIELDS = (() => {
+  const result = [];
+  const seen = new LIVE_OBSERVATION_SET_CONSTRUCTOR();
+  function appendUnique(value) {
+    if (liveObservationSetHas(seen, value)) return;
+    liveObservationSetAdd(seen, value);
+    appendOwnArrayValue(result, value);
+  }
+  const publicFieldNames = Object.keys(PUBLIC_ROSTER_FIELD_MAP);
+  for (let index = 0; index < publicFieldNames.length; index += 1) {
+    appendUnique(PUBLIC_ROSTER_FIELD_MAP[publicFieldNames[index]]);
+  }
+  for (let index = 0; index < CURRENT_STATUS_FIELDS.length; index += 1) {
+    appendUnique(CURRENT_STATUS_FIELDS[index].field);
+  }
+  for (let index = 0; index < MECHANIC_STATE_FIELDS.length; index += 1) {
+    appendUnique(MECHANIC_STATE_FIELDS[index].field);
+  }
+  for (let index = 0; index < CURRENT_COMBAT_STAT_FIELDS.length; index += 1) {
+    appendUnique(CURRENT_COMBAT_STAT_FIELDS[index]);
+  }
   // Actor identity is intentionally captured last. A hostile key descriptor
   // trap cannot mutate any public/status/combat field that remains to be read.
-  'key'
-])]);
+  appendUnique('key');
+  return Object.freeze(result);
+})();
 
 // Capture the row's own descriptors once, before deriving any actor, public,
 // status, token or combat-stat projection. Proxy descriptor/prototype traps may
@@ -683,7 +726,8 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
       prototypeFailure = true;
       break;
     }
-    for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+    for (let fieldIndex = 0; fieldIndex < ROSTER_ROW_SOURCE_FIELDS.length; fieldIndex += 1) {
+      const field = ROSTER_ROW_SOURCE_FIELDS[fieldIndex];
       if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)
           && !inheritedFields.has(field)
           && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field)) {
@@ -698,7 +742,8 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
   }
 
   const snapshots = {};
-  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+  for (let fieldIndex = 0; fieldIndex < ROSTER_ROW_SOURCE_FIELDS.length; fieldIndex += 1) {
+    const field = ROSTER_ROW_SOURCE_FIELDS[fieldIndex];
     const descriptor = ownDescriptors[field];
     if (!descriptor) {
       snapshots[field] = {
