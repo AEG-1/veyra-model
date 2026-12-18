@@ -910,6 +910,39 @@ function makeBelief(source, options = {}) {
   assert.equal(conflict.sourceWireState, 'multiple_aliases');
   assert.equal(conflict.evidenceClass, 'unknown');
   assert.equal(conflict.decisionEligible, false);
+
+  // Two distinct inherited aliases are visible to R420's descriptor-chain
+  // knownness scan but intentionally absent from Object.keys/rawDescriptor.
+  // R824 must retain the conflict as unknown, non-decision-eligible state.
+  const inheritedAliasParent = Object.create(null);
+  Object.defineProperty(inheritedAliasParent, 'cooldownRemaining', {
+    value: 4, enumerable: true
+  });
+  const inheritedAliasChild = Object.create(inheritedAliasParent);
+  Object.defineProperty(inheritedAliasChild, 'cooldown_remaining', {
+    value: 3, enumerable: true
+  });
+  const inheritedAliasSkill = Object.create(inheritedAliasChild);
+  Object.defineProperties(inheritedAliasSkill, {
+    id: { value: 'inherited-alias-skill-1', enumerable: true },
+    name: { value: 'Inherited Alias Probe', enumerable: true },
+    target: { value: 'enemy', enumerable: true },
+    cost: { value: 0, enumerable: true },
+    resource_cost: { value: 0, enumerable: true },
+    requires_full_resource: { value: false, enumerable: true },
+    advanced_skill_id: { value: 0, enumerable: true }
+  });
+  const inheritedAliasBelief = makeBelief(payload({ skillInventory: [inheritedAliasSkill] }));
+  const inheritedAliasFeature = projectOpponentRuntimeStateFeatures(inheritedAliasBelief)
+    .features.find(item => item.actorRef === 'ally:1'
+      && item.field === 'actor_skill.0.descriptor.cooldownRemaining');
+  assert.equal(inheritedAliasFeature.value, null);
+  assert.equal(inheritedAliasFeature.knownness, 'conflicting_source_aliases');
+  assert.equal(inheritedAliasFeature.sourceWireState, 'multiple_aliases');
+  assert.equal(inheritedAliasFeature.evidenceClass, 'unknown');
+  assert.equal(inheritedAliasFeature.decisionEligible, false);
+  assert.equal(inheritedAliasBelief.controlledActor.actorSkillInventory.skills[0]
+    .descriptorMetadata.fields.cooldownRemaining.sourceWireState, 'multiple_aliases');
 }
 
 
