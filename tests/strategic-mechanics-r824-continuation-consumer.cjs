@@ -536,6 +536,169 @@ assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
   nonEmptyNativeIssued, nativeIssuedMetadata
 ), true, 'the genuine non-empty issuer proof remains valid after rejected mutations');
 
+// Availability callbacks run before Native builds its issuer-branded disposition
+// report. Poison the page's collection methods at that exact callback boundary.
+// Validation must still classify an explicit blocked gate and issue a complete,
+// immutable report from the captured helpers.
+{
+  const catalog = structuredClone(SkillRules.skillBook());
+  catalog.kits.Paladin = [rootSkill];
+  const evidence = 'synthetic Native availability poison fixture';
+  const methodNames = ['map', 'filter', 'includes', 'sort', 'join'];
+  const originalMethods = [];
+  const poisonCalls = { map: 0, filter: 0, includes: 0, sort: 0, join: 0, entries: 0 };
+  for (let index = 0; index < methodNames.length; index += 1) {
+    const name = methodNames[index];
+    originalMethods[index] = Object.getOwnPropertyDescriptor(Array.prototype, name);
+  }
+  const originalEntries = Object.getOwnPropertyDescriptor(Object, 'entries');
+  const poison = () => {
+    for (let index = 0; index < methodNames.length; index += 1) {
+      const name = methodNames[index];
+      Object.defineProperty(Array.prototype, name, {
+        ...originalMethods[index],
+        value() {
+          poisonCalls[name] += 1;
+          throw new Error('mutable Array.prototype.' + name + ' must not run after availability callbacks');
+        }
+      });
+    }
+    Object.defineProperty(Object, 'entries', {
+      ...originalEntries,
+      value() {
+        poisonCalls.entries += 1;
+        throw new Error('mutable Object.entries must not run after availability callbacks');
+      }
+    });
+  };
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog,
+    availabilityProvider() {
+      poison();
+      return {
+        status: 'unavailable',
+        evidence,
+        gates: {
+          cooldown: { status: 'satisfied', evidence },
+          charges: { status: 'satisfied', evidence },
+          ultimateReadiness: { status: 'not_applicable', evidence },
+          resourceReadiness: { status: 'satisfied', evidence },
+          statusRestrictions: { status: 'satisfied', evidence },
+          modeRestrictions: {
+            status: 'blocked', evidence, reason: 'synthetic mode block'
+          },
+          skillSpecificRestrictions: { status: 'satisfied', evidence }
+        }
+      };
+    },
+    targetProvider() { throw new Error('blocked skill must not enumerate targets'); },
+    actionEnvelopeProvider() { throw new Error('blocked skill must not request an action envelope'); }
+  });
+  let actions;
+  let failure = null;
+  try {
+    actions = provider(baseScenario.initialState, actorId);
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < methodNames.length; index += 1) {
+      Object.defineProperty(Array.prototype, methodNames[index], originalMethods[index]);
+    }
+    Object.defineProperty(Object, 'entries', originalEntries);
+  }
+  assert.equal(failure, null, 'Native validation/reporting must complete after hostile availability callbacks');
+  for (let index = 0; index < methodNames.length; index += 1) {
+    assert.equal(poisonCalls[methodNames[index]], 0,
+      'post-callback validation must use captured Array.prototype.' + methodNames[index]);
+  }
+  assert.equal(poisonCalls.entries, 0,
+    'post-callback blocked-gate projection must use captured Object.entries');
+  assert.equal(actions.length, 0, 'the source-blocked candidate remains excluded');
+  const metadata = Object.getOwnPropertyDescriptor(actions, '_nativeDecisionMetadata')?.value;
+  assert.ok(metadata && NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata),
+    'the exact empty candidate array retains a valid Native issuer proof');
+  assert.equal(metadata.skillDispositionReport.length, 1,
+    'the Native sidecar retains one disposition for every class-kit skill');
+  const disposition = metadata.skillDispositionReport[0];
+  assert.equal(disposition.skillName, rootSkill);
+  assert.equal(disposition.status, 'excluded');
+  assert.equal(disposition.reasonCode, 'availability_gate_blocked');
+  assert.equal(disposition.evidence.blockedGates.length, 1);
+  assert.equal(disposition.evidence.blockedGates[0].gateName, 'modeRestrictions');
+  assert.equal(disposition.evidence.blockedGates[0].reason, 'synthetic mode block');
+}
+
+// Poisoned filter/sort helpers must not suppress malformed provider fields.
+for (const malformed of [
+  {
+    expectedCode: 'STRATEGY_SKILL_AVAILABILITY_FIELDS_INVALID',
+    mutate(result) { result.unexpectedNativeField = true; }
+  },
+  {
+    expectedCode: 'STRATEGY_SKILL_AVAILABILITY_GATES_INVALID',
+    mutate(result) { result.gates.modeRestrictions.unexpectedGateField = true; }
+  }
+]) {
+  const catalog = structuredClone(SkillRules.skillBook());
+  catalog.kits.Paladin = [rootSkill];
+  const evidence = 'synthetic Native malformed availability fixture';
+  const originalFilter = Object.getOwnPropertyDescriptor(Array.prototype, 'filter');
+  const originalSort = Object.getOwnPropertyDescriptor(Array.prototype, 'sort');
+  let poisonedFilterCalls = 0;
+  let poisonedSortCalls = 0;
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog,
+    availabilityProvider() {
+      Object.defineProperty(Array.prototype, 'filter', {
+        ...originalFilter,
+        value() {
+          poisonedFilterCalls += 1;
+          throw new Error('mutable Array.prototype.filter must not suppress malformed Native fields');
+        }
+      });
+      Object.defineProperty(Array.prototype, 'sort', {
+        ...originalSort,
+        value() {
+          poisonedSortCalls += 1;
+          throw new Error('mutable Array.prototype.sort must not suppress malformed Native fields');
+        }
+      });
+      const result = {
+        status: 'available',
+        evidence,
+        gates: {
+          cooldown: { status: 'satisfied', evidence },
+          charges: { status: 'satisfied', evidence },
+          ultimateReadiness: { status: 'not_applicable', evidence },
+          resourceReadiness: { status: 'satisfied', evidence },
+          statusRestrictions: { status: 'satisfied', evidence },
+          modeRestrictions: { status: 'satisfied', evidence },
+          skillSpecificRestrictions: { status: 'satisfied', evidence }
+        }
+      };
+      malformed.mutate(result);
+      return result;
+    },
+    targetProvider() { throw new Error('invalid availability must fail before target enumeration'); },
+    actionEnvelopeProvider() { throw new Error('invalid availability must fail before envelope construction'); }
+  });
+  let failure = null;
+  try {
+    provider(baseScenario.initialState, actorId);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Array.prototype, 'filter', originalFilter);
+    Object.defineProperty(Array.prototype, 'sort', originalSort);
+  }
+  assert.ok(failure, 'malformed Native provider output must remain rejected');
+  assert.equal(failure.code, malformed.expectedCode);
+  assert.equal(poisonedFilterCalls, 0,
+    'strict Native field validation must use captured Array.prototype.filter');
+  assert.equal(poisonedSortCalls, 0,
+    'strict Native error reporting must use captured Array.prototype.sort');
+}
+
 const standardProvider = createLegalActionsProvider();
 const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   scenario: baseScenario,
