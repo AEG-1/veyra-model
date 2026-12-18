@@ -1265,6 +1265,23 @@ const seenAegisLogIds = new Set();
     }
   }
 
+  // Multiple current-response Taunt candidates cannot establish whether the
+  // caster refresh was consumed or remains active. Reassert the grouped
+  // unmodeled blocker here as well as at event projection; recordUnmodeledMechanic
+  // deduplicates by mechanic/source/recipient and retains both exact log IDs.
+  if (tauntCandidateEvents.length > 1) {
+    for (const event of tauntCandidateEvents) {
+      recordUnmodeledMechanic(
+        'Taunt',
+        event.recipientId,
+        event.logId,
+        'Multiple same-response Taunt candidate events may represent refreshes or a consumed caster-owner action; their sequence does not establish one current caster tuple.',
+        event.sourceActorId,
+        'application_and_taunt_lifecycle_unresolved'
+      );
+    }
+  }
+
   const tauntHypothesisGroups = [];
   if (tauntCandidateEvents.length === 1) {
     const event = tauntCandidateEvents[0];
