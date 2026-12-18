@@ -36,8 +36,10 @@ function shieldDefineErrorField(error, key, value) {
 function shieldError(message, code, fields = {}) {
   const error = new SHIELD_ERROR(message);
   shieldDefineErrorField(error, 'code', code);
-  for (const key of ['unitId', 'field', 'reason', 'cause', 'aggregateShield', 'trackedTotal',
-    'componentTotal', 'grantedTotal', 'layers', 'reviveShieldAmount', 'reviveShieldTurns', 'value']) {
+  const fieldKeys = ['unitId', 'field', 'reason', 'cause', 'aggregateShield', 'trackedTotal',
+    'componentTotal', 'grantedTotal', 'layers', 'reviveShieldAmount', 'reviveShieldTurns', 'value'];
+  for (let index = 0; index < fieldKeys.length; index += 1) {
+    const key = fieldKeys[index];
     if (SHIELD_REFLECT_APPLY(SHIELD_OBJECT_HAS_OWN_PROPERTY, fields, [key])) {
       shieldDefineErrorField(error, key, fields[key]);
     }
@@ -148,7 +150,8 @@ function addLayer(layers, key, recordValue, metadataKeys, unitId, fieldPath = ke
     unitId
   );
   const layer = { key, remaining, active: remaining > SHIELD_EPSILON };
-  for (const metadataKey of metadataKeys) {
+  for (let index = 0; index < metadataKeys.length; index += 1) {
+    const metadataKey = metadataKeys[index];
     layer[metadataKey] = readOwnData(record, metadataKey, fieldPath + '.' + metadataKey, unitId);
   }
   shieldArrayPush(layers, layer);
@@ -172,7 +175,9 @@ function readBundleComponents(value, field, unitId, errorCode, expected) {
     const source = readOwnData(component, 'source', componentField + '.source', unitId);
     const rate = readOwnData(component, 'rate', componentField + '.rate', unitId);
     const granted = readOwnData(component, 'granted', componentField + '.granted', unitId);
-    const [expectedSource, expectedRate] = expected[index];
+    const expectedComponent = expected[index];
+    const expectedSource = expectedComponent[0];
+    const expectedRate = expectedComponent[1];
     if (source !== expectedSource || rate !== expectedRate
         || typeof granted !== 'number' || !SHIELD_NUMBER_IS_FINITE(granted) || granted <= 0) {
       rejectShieldBundle(errorCode, unitId, componentField,
@@ -304,7 +309,11 @@ function inspectShieldLedger(unit) {
     ['sacredOathShieldLayer', 'sacred_oath',
       ['grantedTotal', 'rate', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']]
   ];
-  for (const [field, key, metadataKeys] of layerFields) {
+  for (let index = 0; index < layerFields.length; index += 1) {
+    const layerField = layerFields[index];
+    const field = layerField[0];
+    const key = layerField[1];
+    const metadataKeys = layerField[2];
     const value = readOwnData(unit, field, field, unitId);
     if (value != null) addLayer(layers, key, value, metadataKeys, unitId, field);
   }
@@ -341,13 +350,17 @@ function inspectShieldLedger(unit) {
 
   let trackedTotal = 0;
   const activeLayers = [];
-  for (const layer of layers) {
+  for (let index = 0; index < layers.length; index += 1) {
+    const layer = layers[index];
     trackedTotal += layer.remaining;
     if (layer.active) shieldArrayPush(activeLayers, layer);
   }
   if (trackedTotal - aggregate > SHIELD_EPSILON) {
     const layerSummary = [];
-    for (const layer of layers) shieldArrayPush(layerSummary, { key: layer.key, remaining: layer.remaining });
+    for (let index = 0; index < layers.length; index += 1) {
+      const layer = layers[index];
+      shieldArrayPush(layerSummary, { key: layer.key, remaining: layer.remaining });
+    }
     throw shieldError((unitId || 'unit') + ' tracked shield layers exceed the aggregate shield',
       'STRATEGY_SHIELD_LEDGER_AGGREGATE_MISMATCH',
       { unitId, aggregateShield: aggregate, trackedTotal, layers: layerSummary });

@@ -281,6 +281,32 @@ async function main() {
       'bundle reconciliation reuses the original aggregate snapshot');
   }
 
+  {
+    const iteratorUnit = makeCombatant('shield-ledger-poisoned-array-iterator', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+    let iteratorCalls = 0;
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      configurable: true,
+      enumerable: originalIterator.enumerable,
+      writable: true,
+      value() {
+        iteratorCalls += 1;
+        throw new Error('poisoned page Array iterator');
+      }
+    });
+    let iteratorLedger;
+    try {
+      iteratorLedger = api.shieldLedger.inspectShieldLedger(iteratorUnit);
+    } finally {
+      Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
+    }
+    assert.equal(iteratorCalls, 0, 'shield inspection must not dispatch through the page Array iterator');
+    assert.equal(iteratorLedger.aggregate, 20);
+    assert.equal(iteratorLedger.genericRemaining, 20);
+  }
+
   // With exactly one active Oathshield source, a known damage transaction
   // consumes only that layer and reports shield-blocked vs HP-removed amounts.
   const oath = makeCombatant('oath-shield', {
