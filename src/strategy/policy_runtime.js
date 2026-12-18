@@ -161,6 +161,7 @@ function runtimeUniqueStrings(values) {
   return output;
 }
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
+const { snapshotCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
@@ -588,7 +589,11 @@ function capturePolicyDecisionRequest(input) {
     if (stateSnapshot.status !== 'data') {
       unknownInputs.push({ field: stateSnapshot.field || 'state', state: stateSnapshot.status });
     } else {
-      const combatantsField = policyReadOwnDataField(stateField.value, 'combatants');
+      // Read from the detached state record, then take one descriptor-backed
+      // deep snapshot of its combatants before R455 knownness and StrategicPolicy
+      // both inspect the roster. This closes the nested-row descriptor TOCTOU
+      // gap while preserving Effects identity only for already-issued rows.
+      const combatantsField = policyReadOwnDataField(stateSnapshot.value, 'combatants');
       if (combatantsField.status !== 'data') {
         unknownInputs.push({ field: 'combatants', state: combatantsField.status });
       } else {
@@ -596,7 +601,17 @@ function capturePolicyDecisionRequest(input) {
         if (rosterSnapshot.status !== 'data') {
           unknownInputs.push({ field: 'combatants', state: rosterSnapshot.status });
         } else {
-          policyDefineDataField(stateSnapshot.value, 'combatants', rosterSnapshot.value);
+          let detachedRoster = null;
+          try {
+            detachedRoster = snapshotCombatantsPreservingExistingOwnership(rosterSnapshot.value);
+          } catch (_snapshotError) {
+            detachedRoster = null;
+          }
+          if (!detachedRoster) {
+            unknownInputs.push({ field: 'combatants', state: 'snapshot_failure' });
+          } else {
+            policyDefineDataField(stateSnapshot.value, 'combatants', detachedRoster);
+          }
         }
       }
       policyDefineDataField(request, 'state', stateSnapshot.value);
