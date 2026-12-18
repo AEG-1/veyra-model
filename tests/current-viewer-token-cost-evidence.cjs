@@ -1841,9 +1841,23 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     }
   }, 'the real legal candidate provenance and exact token delta reach the default Native outcome event');
 
+  // R244 bridge rows also carry source-only sidecars that are not Engine
+  // combatant state and are intentionally outside the Runner's strict schema.
+  // Keep the same combat values/IDs while detaching those transport diagnostics.
+  const counterfactualRoster = bridge.roster.map(unit => {
+    const {
+      advancedClassName,
+      currentCombatProfile,
+      effectsFieldPresent,
+      effectsFieldState,
+      sourceFieldStates,
+      ...combatant
+    } = unit;
+    return combatant;
+  });
   const counterfactualTrace = [];
   const counterfactualResult = StrategicCounterfactualRunner.resolveAction(
-    bridge.roster,
+    counterfactualRoster,
     { ...candidate, skill: candidate.skill.name },
     'r244-revive-token-settlement-counterfactual',
     counterfactualTrace
