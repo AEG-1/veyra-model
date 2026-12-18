@@ -848,6 +848,12 @@ for (const malformed of [
         }
       });
       return { status: 'unavailable', evidence, gates };
+    },
+    targetProvider() {
+      throw new Error('a blocked Native skill must not enumerate targets');
+    },
+    actionEnvelopeProvider() {
+      throw new Error('a blocked Native skill must not request an action envelope');
     }
   });
   let issued;
@@ -898,6 +904,12 @@ for (const malformed of [
         }
       });
       return { status: 'available', evidence, gates, unauthorizedField: true };
+    },
+    targetProvider() {
+      throw new Error('malformed Native availability must fail before target enumeration');
+    },
+    actionEnvelopeProvider() {
+      throw new Error('malformed Native availability must fail before action-envelope construction');
     }
   });
   let failure;
