@@ -1337,6 +1337,8 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
     key: 'synthetic-actor'
   };
   source.viewer = { can_act: false, is_spectator: false };
+  source.teams.ally.players_by_num['1'].alive = true;
+  source.teams.enemy.players_by_num['1'].alive = true;
   source.last_log_id = 8;
   source.new_logs = [
     {
