@@ -3665,4 +3665,128 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
 
 
 
-console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability and no probability/live-action authorization.');
+// StrategicPolicy must apply the explicit Advanced Resource transition after a
+// successful non-attack resolver, matching NativeTransition's maintained path.
+// The resource ledger is applied once, on the detached world, before token gain.
+{
+  const actor = SourceEffects.makeCombatant({
+    id: 'strategic-resource-actor', side: 'ally', class: 'Saint',
+    hp: 80, maxHP: 100, shield: 0, tokens: 10, tokensMax: 40,
+    resource: 0, resourceMax: 100, advancedResourceName: 'Grace',
+    attackCore: 10, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const ally = SourceEffects.makeCombatant({
+    id: 'strategic-resource-ally', side: 'ally', class: 'Warrior',
+    hp: 100, maxHP: 100, shield: 0, tokens: 0, tokensMax: 40,
+    resource: 0, resourceMax: 100, advancedResourceName: 'Grace',
+    attackCore: 5, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const enemy = SourceEffects.makeCombatant({
+    id: 'strategic-resource-enemy', side: 'enemy', class: 'Rogue',
+    hp: 100, maxHP: 100, shield: 0, tokens: 0, tokensMax: 40,
+    resource: 0, resourceMax: 100, advancedResourceName: 'Grace',
+    attackCore: 5, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
+    petAttackContribution: 0, petDefenseContribution: 0,
+    critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
+    retaliationCritMultiplier: 2, evadeChance: 0,
+    poisonTurns: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  });
+  const baseline = [actor, ally, enemy];
+  const baselineBefore = structuredClone(baseline);
+  const supportSkill = getSkill('Sanctified Breach');
+  assert.equal(supportSkill.kind, 'support');
+  assert.equal(supportSkill.cost, 3);
+  const supportAction = {
+    actionId: 'strategic-resource-sanctified-breach',
+    actorId: actor.id,
+    targetId: null,
+    targetIds: [],
+    skill: supportSkill,
+    kind: supportSkill.kind,
+    turnBonus: 1,
+    resourceTransition: {
+      gain: 25,
+      max: 100,
+      consumeAtMax: false,
+      gainOnlyIfAlive: true
+    },
+    tokenTransition: {
+      cost: supportSkill.cost,
+      gain: 0,
+      max: actor.tokensMax,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  let resolverCalls = 0;
+  const decision = StrategicPolicy.chooseStrategicMove({
+    state: { combatants: baseline },
+    actorId: actor.id,
+    legalActions: [supportAction],
+    actionResolvers: {
+      'Sanctified Breach'({ state }) {
+        resolverCalls += 1;
+        return { afterState: structuredClone(state), events: [], uncertainty: [] };
+      }
+    },
+    luckSamples: 0
+  });
+  assert.equal(resolverCalls, 1,
+    'the support action reaches its single resolver boundary before resource settlement');
+  assert.equal(decision.rankedActions[0].deterministic.resourceTransition.status, 'applied');
+  assert.equal(decision.rankedActions[0].deterministic.resourceTransition.beforeAction, 0);
+  assert.equal(decision.rankedActions[0].deterministic.resourceTransition.appliedGain, 25);
+  assert.equal(decision.rankedActions[0]._afterState.find(unit => unit.id === actor.id).resource, 25,
+    'the per-world StrategicPolicy state receives the action-declared +25 resource gain');
+  assert.equal(decision.rankedActions[0]._afterState.find(unit => unit.id === actor.id).tokens, 7,
+    'the resource transition is committed before canonical token debit settlement');
+  assert.deepEqual(baseline, baselineBefore,
+    'resource and token settlement occur only on the detached simulator state');
+
+  const unsafeTransition = {};
+  let unsafeGainReads = 0;
+  Object.defineProperty(unsafeTransition, 'gain', {
+    enumerable: true,
+    get() {
+      unsafeGainReads += 1;
+      throw new Error('resource-transition gain getter must not execute');
+    }
+  });
+  let unsafeResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: baseline },
+    actorId: actor.id,
+    legalActions: [{
+      ...supportAction,
+      resourceTransition: unsafeTransition
+    }],
+    actionResolvers: {
+      'Sanctified Breach'({ state }) {
+        unsafeResolverCalls += 1;
+        return { afterState: structuredClone(state), events: [], uncertainty: [] };
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+    && error.field === 'gain',
+  'unsafe nested resource operands are rejected at the policy snapshot boundary');
+  assert.equal(unsafeGainReads, 0);
+  assert.equal(unsafeResolverCalls, 0,
+    'invalid resource inputs are rejected before the action resolver can mutate a world');
+  assert.deepEqual(baseline, baselineBefore,
+    'invalid resource transition data cannot mutate the caller-owned state');
+}
+
+console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability, advanced-resource parity and no probability/live-action authorization.');

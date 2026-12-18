@@ -10,6 +10,11 @@ const { resolveDeterministicAttackPreview } = __require("src/strategy/determinis
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
+const {
+  readAdvancedResource,
+  applyResourceTransition,
+  snapshotResourceTransition
+} = __require("src/core/advanced_resource.js");
 const { resolveCombatClass, cloneCombatantsPreservingExistingOwnership } =
   __require("src/core/effects.js");
 const { buildPublicStateValueObservation, terminalWinProbability, validateObservableOutcomeEvaluator } = __require("src/strategy/strategic_value_observation.js");
@@ -1328,6 +1333,32 @@ function normalizeAction(action, expectedActorId = null) {
   const procConfig = action.procConfig == null ? [] : action.procConfig;
   if (!MATERIAL_STATE_INTRINSICS.isArray(procConfig)) throw new TypeError('action.procConfig must be an array');
 
+  // Capture the transition slot as own data before the object spread below.
+  // The shared AdvancedResource snapshotter then copies only operands that the
+  // Engine reducer actually consumes and rejects nested accessors before any
+  // action resolver can execute.
+  let resourceTransitionDescriptor;
+  try {
+    resourceTransitionDescriptor =
+      MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(action, 'resourceTransition');
+  } catch (_resourceDescriptorError) {
+    const error = new TypeError('action.resourceTransition must be an own data property');
+    error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
+    error.field = 'resourceTransition';
+    throw error;
+  }
+  if (resourceTransitionDescriptor
+      && !materialHasOwn(resourceTransitionDescriptor, 'value')) {
+    const error = new TypeError('action.resourceTransition must be an own data property');
+    error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
+    error.field = 'resourceTransition';
+    throw error;
+  }
+  const resourceTransitionDeclared = resourceTransitionDescriptor !== undefined;
+  const resourceTransition = resourceTransitionDeclared
+    ? snapshotResourceTransition(resourceTransitionDescriptor.value)
+    : null;
+
   let outcomeUnresolvedInputs = action.outcomeUnresolvedInputs;
   if (action.outcomeStatus != null) {
     let validUnresolvedInputs = false;
@@ -1377,8 +1408,9 @@ function normalizeAction(action, expectedActorId = null) {
     modifiers: action.modifiers || {},
     procConfig,
     // A resource transition is explicit: not every action is assumed to emit +25.
-    resourceTransitionDeclared: materialHasOwn(action, 'resourceTransition'),
-    resourceTransition: materialHasOwn(action, 'resourceTransition') ? action.resourceTransition : null,
+    // The nested operands above are already snapshotted and descriptor-checked.
+    resourceTransitionDeclared,
+    resourceTransition,
     eventKey: action.eventKey || `strategic-policy:${actorId}:${skill.name}:${targetId ?? 'self'}`
   };
 }
@@ -1836,6 +1868,13 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     return { action, preview, afterState, kind: 'attack', tokenTransition, procResolutionUncertainty };
   }
 
+  // NativeTransition applies a non-attack action resource transition only
+  // after a successful resolver. Capture the prior ledger now, on the detached
+  // execution roster, so resolver-owned resource changes cannot be counted a
+  // second time by the declared Engine transition.
+  const resourceBefore = action.resourceTransition == null
+    ? null
+    : readAdvancedResource(attacker);
   const resolver = actionResolvers[action.skill.name] || actionResolvers[action.skill.kind];
   if (typeof resolver !== 'function') {
     const error = new TypeError(`no validated action resolver supplied for ${action.skill.kind} skill ${action.skill.name}`);
@@ -1857,6 +1896,23 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     throw new TypeError(`resolver for ${action.skill.name} must return { afterState: fullCombatantRoster }`);
   }
   const afterState = validateResolverState(executionRoster, output.afterState, action);
+  let resourceTransition = null;
+  if (resourceBefore !== null) {
+    const afterActor = findUnit(afterState, action.actorId, 'post-action resource actor');
+    const resolverResource = readAdvancedResource(afterActor);
+    if (resolverResource.value !== resourceBefore.value
+        || resolverResource.max !== resourceBefore.max) {
+      const error = new Error(action.skill.name
+        + ' resolver changed advanced resource outside its declared resourceTransition');
+      error.code = 'STRATEGY_DETERMINISTIC_RESOURCE_LEDGER_CONFLICT';
+      error.expected = { value: resourceBefore.value, max: resourceBefore.max };
+      error.actual = { value: resolverResource.value, max: resolverResource.max };
+      throw error;
+    }
+    // Match NativeTransition's non-attack order: action resolution succeeds,
+    // AdvancedResource is committed once, then Native token gain is settled.
+    resourceTransition = applyResourceTransition(afterActor, action.resourceTransition);
+  }
   const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
   const resolverOutput = { events: output.events ?? null, uncertainty: output.uncertainty ?? [] };
   if (!MATERIAL_STATE_INTRINSICS.isArray(resolverOutput.uncertainty)) throw new TypeError(`resolver for ${action.skill.name} uncertainty must be an array`);
@@ -1866,6 +1922,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     afterState,
     kind: action.skill.kind,
     resolverOutput,
+    resourceTransition,
     tokenTransition,
     procResolutionUncertainty: []
   };
@@ -2231,6 +2288,7 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
         unitDeltas,
         resolverEvents: resolved.resolverOutput?.events ?? null
       },
+      resourceTransition: resolved.resourceTransition ?? null,
       tokenTransition: resolved.tokenTransition ?? null,
       unpricedFutureEffects: resolved.resolverOutput?.uncertainty || []
     },
