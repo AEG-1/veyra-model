@@ -16,7 +16,6 @@ const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js'
 const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 const CurrentViewerNativeLegalActionProvider =
   __require('src/actions/current_viewer_native_legal_action_provider.js');
-
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
