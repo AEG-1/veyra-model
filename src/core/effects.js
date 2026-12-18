@@ -1874,6 +1874,29 @@ function applyDamage(target, amount, options = {}) {
   return applyDamageInternal(target, amount, options, null);
 }
 
+// Reuse the complete damage transaction's read-side validation without
+// committing shield, HP, Revive or Miracle Thread writes. The internal guard
+// runs only after all destinations and conditional lethal-state inputs have
+// been captured, immediately before the first mutation. A private sentinel
+// turns that boundary into a reusable preflight for multi-effect owner-start.
+function preflightOwnerStartDamage(target, amount, options = {}) {
+  if (!(amount > 0)) return;
+  const preflightComplete = {};
+  let reachedCommitBoundary = false;
+  try {
+    applyDamageInternal(target, amount, options, () => {
+      reachedCommitBoundary = true;
+      throw preflightComplete;
+    });
+  } catch (error) {
+    if (error === preflightComplete && reachedCommitBoundary) return;
+    throw error;
+  }
+  if (!reachedCommitBoundary) {
+    damageCommitStateFailure('alive', 'preflight_did_not_reach_commit_boundary');
+  }
+}
+
 /**
  * Apply one explicitly identified Aegis Intervention damage-share transaction.
  *
@@ -4269,7 +4292,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   }
 }
 
-function tickFrostfireWhenDue(unit) {
+function tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage = 0) {
   if (!unit.alive) return [];
 
   let effectsDescriptor;
@@ -4397,7 +4420,26 @@ function tickFrostfireWhenDue(unit) {
   for (let index = 0; index < pendingTicks.length; index += 1) {
     if (pendingTicks[index].amount > 0) { hasPositivePendingTick = true; break; }
   }
-  if (hasPositivePendingTick) assertShieldDamageResolvable(unit);
+  let pendingDamage = 0;
+  for (let index = 0; index < pendingTicks.length; index += 1) {
+    pendingDamage += pendingTicks[index].amount;
+  }
+  if (typeof subsequentOwnerStartDamage !== 'number'
+      || !EFFECTS_NUMBER_IS_FINITE(subsequentOwnerStartDamage)
+      || subsequentOwnerStartDamage < 0) {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'subsequent owner-start damage must be finite and nonnegative'
+    );
+  }
+  if (hasPositivePendingTick) {
+    // Include the later Poison/Burn/Bleed ticks in the lethal-state preflight.
+    // If their cumulative total will require Saint/Revive cleanup, validate
+    // those destinations before this earlier Frostfire parent is consumed.
+    preflightOwnerStartDamage(unit, pendingDamage + subsequentOwnerStartDamage, {
+      source: 'Frostfire Bite',
+      tag: 'frostfire_tick'
+    });
+  }
 
   // Build and verify the retained parent replacement before the first HP
   // write. A caller-owned unit Proxy may reject or swallow [[Set]] even when
@@ -4411,6 +4453,57 @@ function tickFrostfireWhenDue(unit) {
   }
   replaceFrostfireParent(unit, effectsDescriptor, retainedEffects);
 
+  // Parent replacement itself may invoke a caller Proxy defineProperty trap.
+  // Re-run the damage preflight after that callback and roll the parent back
+  // if it invalidated an HP/alive/shield/Miracle Thread destination. This
+  // keeps the scheduled Frostfire tick retryable without applying damage.
+  if (hasPositivePendingTick) {
+    try {
+      preflightOwnerStartDamage(unit, pendingDamage + subsequentOwnerStartDamage, {
+        source: 'Frostfire Bite',
+        tag: 'frostfire_tick'
+      });
+    } catch (preflightError) {
+      const committedParentDescriptor = {
+        ...effectsDescriptor,
+        value: retainedEffects
+      };
+      let currentParentDescriptor;
+      try {
+        currentParentDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          unit, 'frostfireEffects'
+        );
+      } catch (_reflectionError) {
+        currentParentDescriptor = null;
+      }
+      if (sameOwnerTurnOwnDataDescriptor(currentParentDescriptor, committedParentDescriptor)) {
+        try {
+          EFFECTS_REFLECT_DEFINE_PROPERTY(unit, 'frostfireEffects', effectsDescriptor);
+        } catch (_rollbackError) {
+          // The descriptor postcondition below is authoritative.
+        }
+      }
+      let restoredParentDescriptor;
+      try {
+        restoredParentDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          unit, 'frostfireEffects'
+        );
+      } catch (_reflectionError) {
+        restoredParentDescriptor = null;
+      }
+      if (!sameOwnerTurnOwnDataDescriptor(restoredParentDescriptor, effectsDescriptor)) {
+        const rollbackError = new EFFECTS_ERROR_CONSTRUCTOR(
+          'Frostfire parent rollback failed after owner-start damage preflight was invalidated'
+        );
+        rollbackError.code = 'STRATEGY_OWNER_START_ROLLBACK_FAILED';
+        rollbackError.field = 'frostfireEffects';
+        rollbackError.cause = preflightError;
+        throw rollbackError;
+      }
+      throw preflightError;
+    }
+  }
+
   const events = [];
   for (let tickIndex = 0; tickIndex < pendingTicks.length; tickIndex += 1) {
     const tick = pendingTicks[tickIndex];
@@ -4419,6 +4512,10 @@ function tickFrostfireWhenDue(unit) {
       totalDamage: tick.totalDamage, tickTurnsRemaining: tick.turnsRemaining });
   }
   return events;
+}
+
+function tickFrostfireWhenDue(unit) {
+  return tickFrostfireWhenDueInternal(unit, 0);
 }
 
 function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {}) {
@@ -4449,11 +4546,19 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
     ? jsRound(unit.maxHP * 0.01) : 0;
   const bleedTickAmount = bleedStatus.stacks > 0 && bleedStatus.turns > 0
     ? jsRound(unit.maxHP * 0.01 * bleedStatus.stacks) : 0;
-  if (poisonTickAmount > 0 || burnTickAmount > 0 || bleedTickAmount > 0) {
-    assertShieldDamageResolvable(unit);
+  const subsequentOwnerStartDamage = poisonTickAmount + burnTickAmount + bleedTickAmount;
+  if (subsequentOwnerStartDamage > 0) {
+    // Preflight the later status damage before Frostfire can replace its
+    // parent. The Frostfire path adds its own exact pending tick to this
+    // amount so cumulative lethal cleanup is validated against the same
+    // initial target/shield snapshot.
+    preflightOwnerStartDamage(unit, subsequentOwnerStartDamage, {
+      source: 'owner-start DoT sequence',
+      tag: 'owner_start_dot_preflight'
+    });
   }
 
-  events.push(...tickFrostfireWhenDue(unit));
+  events.push(...tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage));
   unit.dotOwnerStartTicksApplied = true;
   // Captured target-owned DOT order: Frostfire → Poison → Burn → Bleed.
   // Black Sky rain is caster-owned and is resolved separately by
