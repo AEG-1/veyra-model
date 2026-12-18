@@ -1759,11 +1759,11 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
   const targetSpec = readOwnDataTargetRecord(
     spec, skill.name + ' target spec', 'STRATEGY_TARGET_SPEC_FIELDS_INVALID');
   const allowedFields = tokenBoundarySetFromArray(['targetId', 'targetIds', 'targetCount', 'metadata']);
-  const unknownFields = TOKEN_BOUNDARY_OBJECT_KEYS(targetSpec).filter(key => !tokenBoundarySetHas(allowedFields, key));
+  const unknownFields = tokenBoundaryArrayFilter(TOKEN_BOUNDARY_OBJECT_KEYS(targetSpec), key => !tokenBoundarySetHas(allowedFields, key));
   if (unknownFields.length) {
     fail('STRATEGY_TARGET_SPEC_FIELDS_INVALID',
-      `${skill.name} target spec contains unsupported fields: ${unknownFields.sort().join(', ')}`,
-      { fields: unknownFields.sort() });
+      `${skill.name} target spec contains unsupported fields: ${tokenBoundaryArrayJoin(tokenBoundaryArraySort(unknownFields), ', ')}`,
+      { fields: tokenBoundaryArraySort(unknownFields) });
   }
 
   const hasTargetId = tokenBoundaryHasOwn(targetSpec, 'targetId') && targetSpec.targetId != null;
@@ -1780,12 +1780,12 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
     ? readOwnDataTargetArray(targetSpec.targetIds, skill.name + ' targetIds',
       'STRATEGY_TARGET_SPEC_ID_INVALID', byId.size, true)
     : [];
-  const targetIds = rawTargetIds.map((id, index) =>
+  const targetIds = tokenBoundaryArrayMap(rawTargetIds, (id, index) =>
     normalizeNativeTargetIdentity(id, skill.name + ' targetIds[' + index + ']'));
   if (hasTargetIds && targetIds.length === 0) {
     fail('STRATEGY_TARGET_SPEC_IDS_EMPTY', `${skill.name} targetIds must not be empty; omit it for an untargeted candidate`);
   }
-  if (targetIds.some(id => !id.trim())) {
+  if (tokenBoundaryArraySome(targetIds, id => !id.trim())) {
     fail('STRATEGY_TARGET_SPEC_ID_INVALID', `${skill.name} targetIds must contain only nonempty identifiers`);
   }
   if (tokenBoundarySetFromArray(targetIds).size !== targetIds.length) {
@@ -1830,13 +1830,13 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
     }
-    const supplied = metadataData.aegisRecipientIds.map((id, index) => normalizeNativeTargetIdentity(
+    const supplied = tokenBoundaryArrayMap(metadataData.aegisRecipientIds, (id, index) => normalizeNativeTargetIdentity(
       id, 'Aegis Intervention metadata.aegisRecipientIds[' + index + ']',
       'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'));
     const expected = listAegisRecipientSets([...byId.values()], actor);
-    const expectedKeys = tokenBoundarySetFromArray(expected.map(aegisRecipientSetKey));
+    const expectedKeys = tokenBoundarySetFromArray(tokenBoundaryArrayMap(expected, aegisRecipientSetKey));
     if (supplied.length < 1 || supplied.length > 2
-        || supplied.some(id => id === normalizeNativeTargetIdentity(
+        || tokenBoundaryArraySome(supplied, id => id === normalizeNativeTargetIdentity(
           actor.id, 'Aegis actor ID', 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID'))
         || tokenBoundarySetFromArray(supplied).size !== supplied.length
         || !tokenBoundarySetHas(expectedKeys, aegisRecipientSetKey(supplied))) {
@@ -1845,7 +1845,7 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
           actorId: String(actor.id), suppliedRecipientIds: supplied, expectedRecipientSets: expected
         });
     }
-    normalizedAegisRecipients = tokenBoundaryArraySlice(supplied).sort();
+    normalizedAegisRecipients = tokenBoundaryArraySort(tokenBoundaryArraySlice(supplied));
   }
   if (targetId != null && !byId.has(targetId)) throw new RangeError(`${skill.name} target ${targetId} is not in roster`);
   for (const id of targetIds) if (!byId.has(id)) throw new RangeError(`${skill.name} target ${id} is not in roster`);
@@ -1854,10 +1854,10 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
   // characters. Reject them before kind-specific life/side checks so Revive
   // cannot mistake a vacant slot for an actual dead ally.
   const declaredTargetIds = [...(targetId == null ? [] : [targetId]), ...targetIds];
-  const vacantTargetIds = declaredTargetIds.filter(id => byId.get(id)?.slotVacant === true);
+  const vacantTargetIds = tokenBoundaryArrayFilter(declaredTargetIds, id => byId.get(id)?.slotVacant === true);
   if (vacantTargetIds.length) {
     fail('STRATEGY_TARGET_VACANT_SLOT_INVALID',
-      `${skill.name} cannot target vacant initiative slot(s): ${vacantTargetIds.join(', ')}`,
+      `${skill.name} cannot target vacant initiative slot(s): ${tokenBoundaryArrayJoin(vacantTargetIds, ', ')}`,
       { skillName: skill.name, vacantTargetIds });
   }
 
@@ -1925,12 +1925,12 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   const coverageData = readOwnDataTargetRecord(
     coverage, skill.name + ' target coverage', 'STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID');
   const allowedFields = ['evaluatedUnitIds', 'eligibleUnitIds', 'excludedUnits'];
-  const unknownFields = TOKEN_BOUNDARY_OBJECT_KEYS(coverageData).filter(key => !allowedFields.includes(key));
-  const missingFields = allowedFields.filter(key => !tokenBoundaryHasOwn(coverageData, key));
+  const unknownFields = tokenBoundaryArrayFilter(TOKEN_BOUNDARY_OBJECT_KEYS(coverageData), key => !tokenBoundaryArrayIncludes(allowedFields, key));
+  const missingFields = tokenBoundaryArrayFilter(allowedFields, key => !tokenBoundaryHasOwn(coverageData, key));
   if (unknownFields.length || missingFields.length) {
     fail('STRATEGY_TARGET_COVERAGE_SCHEMA_INVALID',
       `${skill.name} target coverage must contain exactly evaluatedUnitIds, eligibleUnitIds and excludedUnits`,
-      { missingFields, unknownFields: unknownFields.sort() });
+      { missingFields, unknownFields: tokenBoundaryArraySort(unknownFields) });
   }
   const evaluatedRaw = readOwnDataTargetArray(
     coverageData.evaluatedUnitIds, skill.name + ' evaluatedUnitIds', 'STRATEGY_TARGET_COVERAGE_ID_INVALID', roster.length, true);
@@ -1939,10 +1939,10 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   const excludedRaw = readOwnDataTargetArray(
     coverageData.excludedUnits, skill.name + ' excludedUnits', 'STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID', roster.length);
 
-  const rosterIds = roster.map((unit, index) => normalizeNativeTargetIdentity(
+  const rosterIds = tokenBoundaryArrayMap(roster, (unit, index) => normalizeNativeTargetIdentity(
     unit.id, skill.name + ' roster[' + index + '].id', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   const rosterSet = tokenBoundarySetFromArray(rosterIds);
-  const evaluated = evaluatedRaw.map((id, index) => normalizeNativeTargetIdentity(
+  const evaluated = tokenBoundaryArrayMap(evaluatedRaw, (id, index) => normalizeNativeTargetIdentity(
     id, skill.name + ' evaluatedUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   if (evaluated.some(id => !id.trim()) || tokenBoundarySetFromArray(evaluated).size !== evaluated.length
       || evaluated.length !== rosterIds.length || evaluated.some(id => !tokenBoundarySetHas(rosterSet, id))
@@ -1952,7 +1952,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { rosterIds, evaluatedUnitIds: evaluated });
   }
 
-  const eligible = eligibleRaw.map((id, index) => normalizeNativeTargetIdentity(
+  const eligible = tokenBoundaryArrayMap(eligibleRaw, (id, index) => normalizeNativeTargetIdentity(
     id, skill.name + ' eligibleUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
   if (eligible.some(id => !id.trim()) || tokenBoundarySetFromArray(eligible).size !== eligible.length
       || eligible.some(id => !tokenBoundarySetHas(rosterSet, id))) {
@@ -1961,10 +1961,9 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { eligibleUnitIds: eligible });
   }
   const eligibleSet = tokenBoundarySetFromArray(eligible);
-  const vacantIds = roster.filter(unit => unit.slotVacant === true)
-    .map(unit => normalizeNativeTargetIdentity(
+  const vacantIds = tokenBoundaryArrayMap(tokenBoundaryArrayFilter(roster, unit => unit.slotVacant === true), unit => normalizeNativeTargetIdentity(
       unit.id, skill.name + ' vacant roster ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
-  const wronglyEligibleVacancies = vacantIds.filter(id => tokenBoundarySetHas(eligibleSet, id));
+  const wronglyEligibleVacancies = tokenBoundaryArrayFilter(vacantIds, id => tokenBoundarySetHas(eligibleSet, id));
   if (wronglyEligibleVacancies.length) {
     fail('STRATEGY_TARGET_VACANT_SLOT_INVALID',
       `${skill.name} target coverage cannot classify vacant initiative slots as eligible`,
@@ -1996,36 +1995,35 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     excluded.set(id, { reason: row.reason, evidence: row.evidence });
   }
 
-  const incorrectlyClassifiedVacancies = vacantIds.filter(id => excluded.get(id)?.reason !== 'vacant_slot');
-  const realCombatantsMarkedVacant = roster.filter(unit => unit.slotVacant !== true)
-    .map(unit => normalizeNativeTargetIdentity(
-      unit.id, skill.name + ' roster unit ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'))
-    .filter(id => excluded.get(id)?.reason === 'vacant_slot');
+  const incorrectlyClassifiedVacancies = tokenBoundaryArrayFilter(vacantIds, id => excluded.get(id)?.reason !== 'vacant_slot');
+  const realCombatantsMarkedVacant = tokenBoundaryArrayFilter(tokenBoundaryArrayMap(tokenBoundaryArrayFilter(roster, unit => unit.slotVacant !== true), unit => normalizeNativeTargetIdentity(
+      unit.id, skill.name + ' roster unit ID', 'STRATEGY_TARGET_COVERAGE_ID_INVALID')),
+    id => excluded.get(id)?.reason === 'vacant_slot');
   if (incorrectlyClassifiedVacancies.length || realCombatantsMarkedVacant.length) {
     fail('STRATEGY_TARGET_VACANCY_EXCLUSION_INVALID',
       `${skill.name} target coverage must exclude every vacancy as vacant_slot and must not label a real combatant vacant`,
       { incorrectlyClassifiedVacancies, realCombatantsMarkedVacant });
   }
 
-  const uncovered = rosterIds.filter(id => !tokenBoundarySetHas(eligibleSet, id) && !excluded.has(id));
-  const overclassified = [...excluded.keys()].filter(id => !tokenBoundarySetHas(rosterSet, id));
+  const uncovered = tokenBoundaryArrayFilter(rosterIds, id => !tokenBoundarySetHas(eligibleSet, id) && !excluded.has(id));
+  const overclassified = tokenBoundaryArrayFilter(Array.from(excluded.keys()), id => !tokenBoundarySetHas(rosterSet, id));
   if (uncovered.length || overclassified.length || eligible.length + excluded.size !== rosterIds.length) {
     fail('STRATEGY_TARGET_COVERAGE_PARTITION_INCOMPLETE',
       `${skill.name} coverage must classify each roster member as eligible or explicitly excluded`,
       { uncovered, overclassified, rosterCount: rosterIds.length, eligibleCount: eligible.length, excludedCount: excluded.size });
   }
 
-  const candidateIds = validatedSpecs.flatMap(spec => [
+  const candidateIds = tokenBoundaryArrayFlatMap(validatedSpecs, spec => [
     ...(spec.targetId == null ? [] : [spec.targetId]),
     ...spec.targetIds
   ]);
   if (skill.kind === 'support') {
-    if (candidateIds.some(id => !tokenBoundarySetHas(eligibleSet, id))) {
+    if (tokenBoundaryArraySome(candidateIds, id => !tokenBoundarySetHas(eligibleSet, id))) {
       fail('STRATEGY_TARGET_COVERAGE_CANDIDATE_NOT_ELIGIBLE',
         `${skill.name} target candidates include a unit not declared eligible`,
         { candidateIds, eligibleUnitIds: eligible });
     }
-    const countOnly = validatedSpecs.filter(spec => spec.targetId == null && spec.targetIds.length === 0
+    const countOnly = tokenBoundaryArrayFilter(validatedSpecs, spec => spec.targetId == null && spec.targetIds.length === 0
       && spec.targetCount != null);
     if (countOnly.length) {
       if (validatedSpecs.length !== 1 || countOnly.length !== 1 || countOnly[0].targetCount !== eligible.length) {
@@ -2050,7 +2048,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     }
   } else if (skill.name === 'Aegis Intervention') {
     const expectedRecipientSets = listAegisRecipientSets(roster, actor);
-    const expectedSetKeys = expectedRecipientSets.map(aegisRecipientSetKey);
+    const expectedSetKeys = tokenBoundaryArrayMap(expectedRecipientSets, aegisRecipientSetKey);
     const expectedPairs = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
     const expectedPairsList = [];
     for (const targetId of eligible) for (const recipientKey of expectedSetKeys) {
@@ -2080,12 +2078,12 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_COVERAGE_INCOMPLETE',
         'Aegis target provider must enumerate every legal one- or two-recipient combination for every eligible enemy', {
           expectedCount: expectedPairs.size, actualCount: seenPairs.size,
-          missing: tokenBoundaryArraySlice(expectedPairsList.filter(key => !tokenBoundarySetHas(seenPairs, key)), 0, 50)
+          missing: tokenBoundaryArraySlice(tokenBoundaryArrayFilter(expectedPairsList, key => !tokenBoundarySetHas(seenPairs, key)), 0, 50)
         });
     }
   } else {
     if (candidateIds.length !== eligible.length || tokenBoundarySetFromArray(candidateIds).size !== candidateIds.length
-        || candidateIds.some(id => !tokenBoundarySetHas(eligibleSet, id)) || eligible.some(id => !candidateIds.includes(id))) {
+        || tokenBoundaryArraySome(candidateIds, id => !tokenBoundarySetHas(eligibleSet, id)) || tokenBoundaryArraySome(eligible, id => !tokenBoundaryArrayIncludes(candidateIds, id))) {
       fail('STRATEGY_TARGET_COVERAGE_CANDIDATES_MISMATCH',
         `${skill.name} target candidates must enumerate every eligible unit exactly once`,
         { candidateIds, eligibleUnitIds: eligible });
@@ -2095,7 +2093,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   return {
     evaluatedUnitIds: evaluated,
     eligibleUnitIds: eligible,
-    excludedUnits: rosterIds.filter(id => excluded.has(id)).map(unitId => ({ unitId, ...excluded.get(unitId) }))
+    excludedUnits: tokenBoundaryArrayMap(tokenBoundaryArrayFilter(rosterIds, id => excluded.has(id)), unitId => ({ unitId, ...excluded.get(unitId) }))
   };
 }
 
