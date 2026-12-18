@@ -2005,10 +2005,10 @@ function scoreLiveCandidatesAcrossHypotheses({
     error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
     throw error;
   }
-  if (!Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
     throw new TypeError('hypothesisSet must contain at least one live decision world');
   }
-  if (!Array.isArray(legalActions) || (legalActions.length === 0 && candidateSetProvider == null)) {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(legalActions) || (legalActions.length === 0 && candidateSetProvider == null)) {
     throw new TypeError('legalActions must be the baseline current-viewer candidate array; an empty baseline is allowed only with a per-world provider');
   }
   if (candidateSetProvider != null && typeof candidateSetProvider !== 'function') {
@@ -2263,7 +2263,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     if (result && typeof result.then === 'function') {
       fail('LIVE_HYPOTHESIS_SCORE_ASYNC_UNSUPPORTED', 'live hypothesis scoreScenario must be synchronous');
     }
-    if (!result || !Array.isArray(result.rankedActions)
+    if (!result || !LIVE_EMPTY_ARRAY_IS_ARRAY(result.rankedActions)
         || result.rankedActions.length !== scoreableRows.length) {
       fail('LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE', 'live hypothesis world did not score its complete outcome-resolvable candidate set');
     }
@@ -2296,9 +2296,9 @@ function scoreLiveCandidatesAcrossHypotheses({
         const reasonCode = inputValidationCode
           || (typeof row.deterministic?.reasonCode === 'string' ? row.deterministic.reasonCode : null)
           || decisionBasis || 'engine_outcome_not_rankable';
-        const unresolvedSource = Array.isArray(row.procResolutionUncertainty)
+        const unresolvedSource = LIVE_EMPTY_ARRAY_IS_ARRAY(row.procResolutionUncertainty)
           ? row.procResolutionUncertainty
-          : (Array.isArray(row.deterministic?.unresolvedInputs)
+          : (LIVE_EMPTY_ARRAY_IS_ARRAY(row.deterministic?.unresolvedInputs)
               ? row.deterministic.unresolvedInputs : []);
         const unresolvedInputSet = new LIVE_PROVIDER_SET();
         const unresolvedInputs = [];
@@ -2326,7 +2326,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         anyUnresolvedOutcome = true;
         continue;
       }
-      if (!Number.isFinite(row.decisionScore)) {
+      if (!LIVE_PROVIDER_NUMBER_IS_FINITE(row.decisionScore)) {
         fail('LIVE_HYPOTHESIS_SCORE_VALUE_INVALID', 'live hypothesis world returned an invalid candidate score');
       }
       liveProviderArrayPush(scoredRows, { executionKey, score: row.decisionScore });
@@ -2368,10 +2368,20 @@ function scoreLiveCandidatesAcrossHypotheses({
     const scoredEveryAvailableWorld = presentWorldCount > 0
       && row.scores.length === presentWorldCount
       && row.unresolvedWorlds.length === 0;
-    const scoreMin = row.scores.length ? Math.min(...row.scores) : null;
-    const scoreMax = row.scores.length ? Math.max(...row.scores) : null;
-    const rankMin = row.ranks.length ? Math.min(...row.ranks) : null;
-    const rankMax = row.ranks.length ? Math.max(...row.ranks) : null;
+    let scoreMin = null;
+    let scoreMax = null;
+    let rankMin = null;
+    let rankMax = null;
+    for (let index = 0; index < row.scores.length; index += 1) {
+      const value = row.scores[index];
+      if (scoreMin === null || value < scoreMin) scoreMin = value;
+      if (scoreMax === null || value > scoreMax) scoreMax = value;
+    }
+    for (let index = 0; index < row.ranks.length; index += 1) {
+      const value = row.ranks[index];
+      if (rankMin === null || value < rankMin) rankMin = value;
+      if (rankMax === null || value > rankMax) rankMax = value;
+    }
     let uniquelyBestInEveryAvailableWorld = presentWorldCount > 0;
     for (let index = 0; index < row.presentWorldIndexes.length; index += 1) {
       if (worldBestHandles[row.presentWorldIndexes[index]] !== row.handle) {
