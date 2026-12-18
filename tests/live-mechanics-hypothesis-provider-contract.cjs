@@ -1478,17 +1478,19 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
   const repeatedTauntEvidence = {
     ...tauntEvidence,
     cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
-    logRows: [
-      ...tauntEvidence.logRows,
-      ...Array.from({ length: 7 }, (_, index) => ({
-        logId: 42 + index,
-        kind: index >= 5 ? 'passive' : 'other',
-        hasDetails: true,
-        hasFormula: true
-      }))
-    ],
+    // Unique, ordered, contiguous source rows are required for the event join.
+    // The two Taunt observations must not duplicate log 47 in the indexed batch.
+    logRows: Array.from({ length: 8 }, (_, index) => ({
+      logId: 41 + index,
+      kind: index >= 6 ? 'passive' : 'other',
+      hasDetails: true,
+      hasFormula: true
+    })),
     effectObservations: [tauntObservation, { ...tauntObservation, logId: 48 }]
   };
+  assert.deepEqual(repeatedTauntEvidence.logRows.map(row => row.logId),
+    [41, 42, 43, 44, 45, 46, 47, 48],
+    'repeated Taunt rows must join unique contiguous source identities in order');
   const repeated = buildLiveMechanicsHypothesisSet({ ...tauntInput, eventEvidence: repeatedTauntEvidence });
   assert.equal(repeated.coverage.hypothesisGroupCount, 0);
   assert.equal(repeated.coverage.generatedScenarioCount, 1);
