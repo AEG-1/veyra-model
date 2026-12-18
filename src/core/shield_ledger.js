@@ -1,199 +1,366 @@
-
 'use strict';
 
-// Canonical projection over the engine's source-specific shield ledgers.
+// Canonical projection over the Engine's source-specific shield ledgers.
 // This module deliberately does not choose an absorption order. A damage or
 // strip transaction may proceed only when exactly one positive source can be
 // identified (including the unclassified aggregate remainder).
 const SHIELD_EPSILON = 1e-9;
-// Shield inspection can run after caller-owned Proxy descriptor traps. Capture
-// the intrinsic reducer before those traps so generic remainder projection
-// does not resolve a replaced Math.max dynamically.
-const SHIELD_MATH_MAX = Math.max;
-const SHIELD_STRING = String;
 
-function numericAmount(value, field, unitId) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    const error = new Error(`${unitId || 'unit'} shield field ${field} must be finite and nonnegative`);
-    error.code = 'STRATEGY_SHIELD_LEDGER_STATE_INVALID';
-    error.unitId = unitId == null ? null : SHIELD_STRING(unitId);
-    error.field = field;
-    error.value = value;
-    throw error;
+// Capture reflection and collection primitives before inspecting caller-owned
+// records. Inspection is read-only: it never invokes page-supplied getters,
+// spreads caller objects, or re-reads a field after taking its snapshot.
+const SHIELD_MATH_MAX = Math.max;
+const SHIELD_MATH_ABS = Math.abs;
+const SHIELD_STRING = String;
+const SHIELD_NUMBER_IS_FINITE = Number.isFinite;
+const SHIELD_NUMBER_IS_INTEGER = Number.isInteger;
+const SHIELD_ARRAY_IS_ARRAY = Array.isArray;
+const SHIELD_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const SHIELD_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const SHIELD_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const SHIELD_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const SHIELD_REFLECT_APPLY = Reflect.apply;
+const SHIELD_ARRAY_PUSH = Array.prototype.push;
+const SHIELD_ERROR = Error;
+const SHIELD_MAX_PROTOTYPE_DEPTH = 64;
+
+function shieldDefineErrorField(error, key, value) {
+  SHIELD_OBJECT_DEFINE_PROPERTY(error, key, {
+    value,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+}
+
+function shieldError(message, code, fields = {}) {
+  const error = new SHIELD_ERROR(message);
+  shieldDefineErrorField(error, 'code', code);
+  for (const key of ['unitId', 'field', 'reason', 'cause', 'aggregateShield', 'trackedTotal',
+    'componentTotal', 'grantedTotal', 'layers', 'reviveShieldAmount', 'reviveShieldTurns']) {
+    if (SHIELD_REFLECT_APPLY(SHIELD_OBJECT_HAS_OWN_PROPERTY, fields, [key])) {
+      shieldDefineErrorField(error, key, fields[key]);
+    }
+  }
+  return error;
+}
+
+function rejectShieldInput(unitId, field, reason, cause) {
+  throw shieldError(
+    'Shield ledger input ' + field + ' is not a trusted own-data observation (' + reason + ')',
+    'STRATEGY_SHIELD_LEDGER_INPUT_INVALID',
+    { unitId, field, reason, cause }
+  );
+}
+
+function rejectShieldBundle(code, unitId, field, message, fields = {}) {
+  throw shieldError(message, code, { unitId, field, ...fields });
+}
+
+function shieldArrayPush(array, value) {
+  SHIELD_REFLECT_APPLY(SHIELD_ARRAY_PUSH, array, [value]);
+}
+
+function shieldIsArray(value, field, unitId) {
+  try {
+    return SHIELD_ARRAY_IS_ARRAY(value);
+  } catch (cause) {
+    rejectShieldInput(unitId, field, 'reflection_failure', cause);
+  }
+}
+
+function shieldRecord(value, field, unitId) {
+  if (!value || typeof value !== 'object' || shieldIsArray(value, field, unitId)) {
+    rejectShieldInput(unitId, field, 'expected_record');
   }
   return value;
 }
 
+// Missing optional fields remain undefined, but inherited values are not
+// treated as observations. Descriptor failures and accessors fail closed.
+function readOwnData(value, key, field, unitId) {
+  let descriptor;
+  try {
+    descriptor = SHIELD_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+  } catch (cause) {
+    rejectShieldInput(unitId, field, 'reflection_failure', cause);
+  }
+
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = SHIELD_OBJECT_GET_PROTOTYPE_OF(value);
+    } catch (cause) {
+      rejectShieldInput(unitId, field, 'reflection_failure', cause);
+    }
+    for (let depth = 0; prototype !== null; depth += 1) {
+      if (depth >= SHIELD_MAX_PROTOTYPE_DEPTH) {
+        rejectShieldInput(unitId, field, 'prototype_chain_unbounded');
+      }
+      let inherited;
+      try {
+        inherited = SHIELD_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, key);
+      } catch (cause) {
+        rejectShieldInput(unitId, field, 'reflection_failure', cause);
+      }
+      if (inherited) rejectShieldInput(unitId, field, 'inherited_property');
+      try {
+        prototype = SHIELD_OBJECT_GET_PROTOTYPE_OF(prototype);
+      } catch (cause) {
+        rejectShieldInput(unitId, field, 'reflection_failure', cause);
+      }
+    }
+    return undefined;
+  }
+
+  if (!SHIELD_REFLECT_APPLY(SHIELD_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+    rejectShieldInput(unitId, field, 'own_accessor');
+  }
+  return descriptor.value;
+}
+
+function normalizeUnitId(value) {
+  if (value == null) return null;
+  const kind = typeof value;
+  if (kind !== 'string' && kind !== 'number' && kind !== 'boolean'
+      && kind !== 'bigint' && kind !== 'symbol') {
+    rejectShieldInput(null, 'id', 'unsupported_identity_type');
+  }
+  return SHIELD_STRING(value);
+}
+
+function numericAmount(value, field, unitId) {
+  if (typeof value !== 'number' || !SHIELD_NUMBER_IS_FINITE(value) || value < 0) {
+    throw shieldError(
+      (unitId || 'unit') + ' shield field ' + field + ' must be finite and nonnegative',
+      'STRATEGY_SHIELD_LEDGER_STATE_INVALID',
+      { unitId, field, value }
+    );
+  }
+  return value;
+}
+
+function addLayer(layers, key, recordValue, metadataKeys, unitId) {
+  const record = shieldRecord(recordValue, key, unitId);
+  const remaining = numericAmount(
+    readOwnData(record, 'remaining', key + '.remaining', unitId),
+    key + '.remaining',
+    unitId
+  );
+  const layer = { key, remaining, active: remaining > SHIELD_EPSILON };
+  for (const metadataKey of metadataKeys) {
+    layer[metadataKey] = readOwnData(record, metadataKey, key + '.' + metadataKey, unitId);
+  }
+  shieldArrayPush(layers, layer);
+}
+
+function readBundleComponents(value, field, unitId, errorCode, expected) {
+  if (!shieldIsArray(value, field + '.components', unitId)) {
+    rejectShieldBundle(errorCode, unitId, field, field + ' components must be an array');
+  }
+  const length = readOwnData(value, 'length', field + '.components.length', unitId);
+  if (length !== 2) {
+    rejectShieldBundle(errorCode, unitId, field, field + ' must contain exactly two components');
+  }
+
+  const components = [];
+  let componentTotal = 0;
+  for (let index = 0; index < 2; index += 1) {
+    const componentField = field + '.components[' + index + ']';
+    const componentValue = readOwnData(value, String(index), componentField, unitId);
+    const component = shieldRecord(componentValue, componentField, unitId);
+    const source = readOwnData(component, 'source', componentField + '.source', unitId);
+    const rate = readOwnData(component, 'rate', componentField + '.rate', unitId);
+    const granted = readOwnData(component, 'granted', componentField + '.granted', unitId);
+    const [expectedSource, expectedRate] = expected[index];
+    if (source !== expectedSource || rate !== expectedRate
+        || typeof granted !== 'number' || !SHIELD_NUMBER_IS_FINITE(granted) || granted <= 0) {
+      rejectShieldBundle(errorCode, unitId, componentField,
+        componentField + ' does not match its canonical shield component');
+    }
+    componentTotal += granted;
+    shieldArrayPush(components, { source, rate, granted });
+  }
+  return { components, componentTotal };
+}
+
+function validPositiveNumber(value) {
+  return typeof value === 'number' && SHIELD_NUMBER_IS_FINITE(value) && value > 0;
+}
+
+function inspectRadiantGuardSacredOathBundle(value, aggregateRaw, unitId, unitIdText, layers) {
+  const field = 'radiantGuardSacredOathBundle';
+  const code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_BUNDLE_INVALID';
+  const bundle = shieldRecord(value, field, unitId);
+  const remaining = readOwnData(bundle, 'remaining', field + '.remaining', unitId);
+  const grantedTotal = readOwnData(bundle, 'grantedTotal', field + '.grantedTotal', unitId);
+  const applierId = readOwnData(bundle, 'applierId', field + '.applierId', unitId);
+  const expiryClock = readOwnData(bundle, 'expiryClock', field + '.expiryClock', unitId);
+  const componentAllocation = readOwnData(bundle, 'componentAllocation', field + '.componentAllocation', unitId);
+  const rawComponents = readOwnData(bundle, 'components', field + '.components', unitId);
+
+  if (!validPositiveNumber(remaining) || !validPositiveNumber(grantedTotal)
+      || remaining - grantedTotal > SHIELD_EPSILON
+      || typeof applierId !== 'string' || applierId !== unitIdText
+      || (expiryClock !== 'unresolved_at_recipient_owner_turn_start'
+        && expiryClock !== 'recipient_owner_turn_start')
+      || componentAllocation !== 'unresolved') {
+    rejectShieldBundle(code, unitId, field, (unitId || 'unit') + ' radiantGuardSacredOathBundle is malformed');
+  }
+
+  const expected = [['radiant_guard', 0.12], ['sacred_oath', 0.18]];
+  const snapshot = readBundleComponents(rawComponents, field, unitId, code, expected);
+  if (SHIELD_MATH_ABS(snapshot.componentTotal - grantedTotal) > SHIELD_EPSILON
+      || typeof aggregateRaw !== 'number' || !SHIELD_NUMBER_IS_FINITE(aggregateRaw)
+      || aggregateRaw + SHIELD_EPSILON < remaining) {
+    rejectShieldBundle(code, unitId, field,
+      (unitId || 'unit') + ' support shield bundle does not reconcile to component grants/aggregate shield',
+      { aggregateShield: aggregateRaw, componentTotal: snapshot.componentTotal, grantedTotal });
+  }
+
+  addLayer(layers, 'radiant_guard_sacred_oath_bundle', {
+    remaining,
+    grantedTotal,
+    applierId,
+    components: snapshot.components,
+    componentAllocation,
+    expiryClock
+  }, ['grantedTotal', 'applierId', 'components', 'componentAllocation', 'expiryClock'], unitId);
+}
+
+function inspectRunicSkillCoGrantBundle(value, aggregateRaw, unitId, unitIdText, layers) {
+  const field = 'coGrantShieldBundle';
+  const code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_INVALID';
+  const bundle = shieldRecord(value, field, unitId);
+  const kind = readOwnData(bundle, 'kind', field + '.kind', unitId);
+  const remaining = readOwnData(bundle, 'remaining', field + '.remaining', unitId);
+  const grantedTotal = readOwnData(bundle, 'grantedTotal', field + '.grantedTotal', unitId);
+  const applierId = readOwnData(bundle, 'applierId', field + '.applierId', unitId);
+  const expiryClock = readOwnData(bundle, 'expiryClock', field + '.expiryClock', unitId);
+  const componentAllocation = readOwnData(bundle, 'componentAllocation', field + '.componentAllocation', unitId);
+  const rawComponents = readOwnData(bundle, 'components', field + '.components', unitId);
+
+  let expected;
+  if (kind === 'runic_eclipse_sever') {
+    expected = [['runic_momentum', 0.30], ['eclipse_sever', 0.30]];
+  } else if (kind === 'runic_runebound_slash') {
+    expected = [['runic_momentum', 0.30], ['runebound_slash', 0.25]];
+  } else {
+    rejectShieldBundle(code, unitId, field + '.kind',
+      (unitId || 'unit') + ' coGrantShieldBundle has an unsupported kind');
+  }
+
+  if (!validPositiveNumber(remaining) || !validPositiveNumber(grantedTotal)
+      || remaining - grantedTotal > SHIELD_EPSILON
+      || typeof applierId !== 'string' || applierId !== unitIdText
+      || expiryClock !== 'unresolved_at_recipient_owner_turn_start'
+      || componentAllocation !== 'unresolved') {
+    rejectShieldBundle(code, unitId, field, (unitId || 'unit') + ' coGrantShieldBundle is malformed');
+  }
+
+  const snapshot = readBundleComponents(rawComponents, field, unitId, code, expected);
+  if (SHIELD_MATH_ABS(snapshot.componentTotal - grantedTotal) > SHIELD_EPSILON
+      || typeof aggregateRaw !== 'number' || !SHIELD_NUMBER_IS_FINITE(aggregateRaw)
+      || aggregateRaw + SHIELD_EPSILON < remaining) {
+    rejectShieldBundle(code, unitId, field,
+      (unitId || 'unit') + ' coGrantShieldBundle does not reconcile to component grants/aggregate shield',
+      { aggregateShield: aggregateRaw, componentTotal: snapshot.componentTotal, grantedTotal });
+  }
+
+  addLayer(layers, 'runic_skill_cogrant_bundle', {
+    remaining,
+    grantedTotal,
+    applierId,
+    kind,
+    components: snapshot.components,
+    componentAllocation,
+    expiryClock
+  }, ['grantedTotal', 'applierId', 'kind', 'components', 'componentAllocation', 'expiryClock'], unitId);
+}
+
 function inspectShieldLedger(unit) {
-  if (!unit || typeof unit !== 'object') throw new TypeError('Shield ledger inspection requires a combatant');
-  const aggregate = numericAmount(unit.shield == null ? 0 : unit.shield, 'shield', unit.id);
+  if (!unit || typeof unit !== 'object' || shieldIsArray(unit, 'unit', null)) {
+    throw new SHIELD_ERROR('Shield ledger inspection requires a combatant record');
+  }
+
+  const idValue = readOwnData(unit, 'id', 'id', null);
+  const unitId = normalizeUnitId(idValue);
+  const shieldValue = readOwnData(unit, 'shield', 'shield', unitId);
+  const aggregate = numericAmount(shieldValue == null ? 0 : shieldValue, 'shield', unitId);
   const layers = [];
-  const add = (key, remaining, metadata = {}) => {
-    remaining = numericAmount(remaining, `${key}.remaining`, unit.id);
-    layers.push({ key, remaining, active: remaining > SHIELD_EPSILON, ...metadata });
-  };
 
-  if (unit.oathShieldLayer != null) add('oathshield', unit.oathShieldLayer.remaining, {
-    turnsRemaining: unit.oathShieldLayer.turnsRemaining,
-    capacity: unit.oathShieldLayer.capacity
-  });
-  if (unit.manaShieldLayer != null) add('mana_shield', unit.manaShieldLayer.remaining, {
-    turnsRemaining: unit.manaShieldLayer.turnsRemaining,
-    grantedTotal: unit.manaShieldLayer.grantedTotal
-  });
-  if (unit.divineBarrierLayer != null) add('divine_barrier', unit.divineBarrierLayer.remaining, {
-    recipientOwnerTurnsRemaining: unit.divineBarrierLayer.recipientOwnerTurnsRemaining,
-    applierId: unit.divineBarrierLayer.applierId,
-    expiryClock: unit.divineBarrierLayer.expiryClock
-  });
-  if (unit.runicMomentumLayer != null) add('runic_momentum', unit.runicMomentumLayer.remaining, {
-    grantedTotal: unit.runicMomentumLayer.grantedTotal,
-    applierId: unit.runicMomentumLayer.applierId,
-    expiryClock: unit.runicMomentumLayer.expiryClock
-  });
-  if (unit.runeboundSlashLayer != null) add('runebound_slash', unit.runeboundSlashLayer.remaining, {
-    grantedTotal: unit.runeboundSlashLayer.grantedTotal,
-    applierId: unit.runeboundSlashLayer.applierId,
-    expiryClock: unit.runeboundSlashLayer.expiryClock
-  });
-  if (unit.radiantGuardShieldLayer != null) add('radiant_guard', unit.radiantGuardShieldLayer.remaining, {
-    grantedTotal: unit.radiantGuardShieldLayer.grantedTotal,
-    rate: unit.radiantGuardShieldLayer.rate,
-    applierId: unit.radiantGuardShieldLayer.applierId,
-    expiryClock: unit.radiantGuardShieldLayer.expiryClock
-  });
-  if (unit.sacredOathShieldLayer != null) add('sacred_oath', unit.sacredOathShieldLayer.remaining, {
-    grantedTotal: unit.sacredOathShieldLayer.grantedTotal,
-    rate: unit.sacredOathShieldLayer.rate,
-    applierId: unit.sacredOathShieldLayer.applierId,
-    recipientOwnerTurnsRemaining: unit.sacredOathShieldLayer.recipientOwnerTurnsRemaining,
-    expiryClock: unit.sacredOathShieldLayer.expiryClock
-  });
-  if (unit.radiantGuardSacredOathBundle != null) {
-    const bundle = unit.radiantGuardSacredOathBundle;
-    if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)
-        || typeof bundle.remaining !== 'number' || !Number.isFinite(bundle.remaining) || bundle.remaining <= 0
-        || typeof bundle.grantedTotal !== 'number' || !Number.isFinite(bundle.grantedTotal) || bundle.grantedTotal <= 0
-        || bundle.remaining - bundle.grantedTotal > SHIELD_EPSILON
-        || typeof bundle.applierId !== 'string' || SHIELD_STRING(bundle.applierId) !== SHIELD_STRING(unit.id)
-        || !['unresolved_at_recipient_owner_turn_start', 'recipient_owner_turn_start'].includes(bundle.expiryClock)
-        || bundle.componentAllocation !== 'unresolved'
-        || !Array.isArray(bundle.components) || bundle.components.length !== 2) {
-      const error = new Error(`${unit.id || 'unit'} radiantGuardSacredOathBundle is malformed`);
-      error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_BUNDLE_INVALID'; error.unitId = unit.id; error.field = 'radiantGuardSacredOathBundle';
-      throw error;
-    }
-    const expected = [['radiant_guard', 0.12], ['sacred_oath', 0.18]];
-    let componentTotal = 0;
-    for (let index = 0; index < 2; index++) {
-      const component = bundle.components[index];
-      const [source, rate] = expected[index];
-      if (!component || component.source !== source || component.rate !== rate
-          || typeof component.granted !== 'number' || !Number.isFinite(component.granted) || component.granted <= 0) {
-        const error = new Error(`${unit.id || 'unit'} radiantGuardSacredOathBundle component ${index} is invalid`);
-        error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_BUNDLE_INVALID'; error.unitId = unit.id;
-        error.field = `radiantGuardSacredOathBundle.components[${index}]`; throw error;
-      }
-      componentTotal += component.granted;
-    }
-    if (Math.abs(componentTotal - bundle.grantedTotal) > SHIELD_EPSILON
-        || typeof unit.shield !== 'number' || unit.shield + SHIELD_EPSILON < bundle.remaining) {
-      const error = new Error(`${unit.id || 'unit'} support shield bundle does not reconcile to component grants/aggregate shield`);
-      error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_BUNDLE_INVALID'; error.unitId = unit.id; error.field = 'radiantGuardSacredOathBundle';
-      error.aggregateShield = unit.shield; error.componentTotal = componentTotal; error.grantedTotal = bundle.grantedTotal;
-      throw error;
-    }
-    add('radiant_guard_sacred_oath_bundle', bundle.remaining, {
-      grantedTotal: bundle.grantedTotal, applierId: bundle.applierId,
-      components: bundle.components.map(component => ({ ...component })),
-      componentAllocation: bundle.componentAllocation, expiryClock: bundle.expiryClock
-    });
+  const layerFields = [
+    ['oathShieldLayer', 'oathshield', ['turnsRemaining', 'capacity']],
+    ['manaShieldLayer', 'mana_shield', ['turnsRemaining', 'grantedTotal']],
+    ['divineBarrierLayer', 'divine_barrier',
+      ['recipientOwnerTurnsRemaining', 'applierId', 'expiryClock']],
+    ['runicMomentumLayer', 'runic_momentum',
+      ['grantedTotal', 'applierId', 'expiryClock']],
+    ['runeboundSlashLayer', 'runebound_slash',
+      ['grantedTotal', 'applierId', 'expiryClock']],
+    ['radiantGuardShieldLayer', 'radiant_guard',
+      ['grantedTotal', 'rate', 'applierId', 'expiryClock']],
+    ['sacredOathShieldLayer', 'sacred_oath',
+      ['grantedTotal', 'rate', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']]
+  ];
+  for (const [field, key, metadataKeys] of layerFields) {
+    const value = readOwnData(unit, field, field, unitId);
+    if (value != null) addLayer(layers, key, value, metadataKeys, unitId);
   }
 
-  if (unit.coGrantShieldBundle != null) {
-    const bundle = unit.coGrantShieldBundle;
-    if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)
-        || typeof bundle.remaining !== 'number' || !Number.isFinite(bundle.remaining) || bundle.remaining <= 0
-        || typeof bundle.grantedTotal !== 'number' || !Number.isFinite(bundle.grantedTotal) || bundle.grantedTotal <= 0
-        || bundle.remaining - bundle.grantedTotal > SHIELD_EPSILON
-        || typeof bundle.applierId !== 'string' || SHIELD_STRING(bundle.applierId) !== SHIELD_STRING(unit.id)
-        || bundle.expiryClock !== 'unresolved_at_recipient_owner_turn_start'
-        || bundle.componentAllocation !== 'unresolved'
-        || !Array.isArray(bundle.components) || bundle.components.length !== 2) {
-      const error = new Error(`${unit.id || 'unit'} coGrantShieldBundle is malformed`);
-      error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_INVALID'; error.unitId = unit.id; error.field = 'coGrantShieldBundle';
-      throw error;
-    }
-    const allowed = {
-      'runic_eclipse_sever': [['runic_momentum', 0.30], ['eclipse_sever', 0.30]],
-      'runic_runebound_slash': [['runic_momentum', 0.30], ['runebound_slash', 0.25]]
-    };
-    const expected = allowed[bundle.kind];
-    if (!expected) {
-      const error = new Error(`${unit.id || 'unit'} coGrantShieldBundle has an unsupported kind`);
-      error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_INVALID'; error.unitId = unit.id; error.field = 'coGrantShieldBundle.kind';
-      throw error;
-    }
-    let componentTotal = 0;
-    for (let index = 0; index < 2; index++) {
-      const component = bundle.components[index];
-      const [source, rate] = expected[index];
-      if (!component || component.source !== source || component.rate !== rate
-          || typeof component.granted !== 'number' || !Number.isFinite(component.granted) || component.granted <= 0) {
-        const error = new Error(`${unit.id || 'unit'} coGrantShieldBundle component ${index} is invalid`);
-        error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_INVALID'; error.unitId = unit.id; error.field = `coGrantShieldBundle.components[${index}]`;
-        throw error;
-      }
-      componentTotal += component.granted;
-    }
-    if (Math.abs(componentTotal - bundle.grantedTotal) > SHIELD_EPSILON
-        || typeof unit.shield !== 'number' || unit.shield + SHIELD_EPSILON < bundle.remaining) {
-      const error = new Error(`${unit.id || 'unit'} coGrantShieldBundle does not reconcile to its component grants/aggregate shield`);
-      error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_INVALID'; error.unitId = unit.id; error.field = 'coGrantShieldBundle';
-      error.aggregateShield = unit.shield; error.componentTotal = componentTotal; error.grantedTotal = bundle.grantedTotal;
-      throw error;
-    }
-    add('runic_skill_cogrant_bundle', bundle.remaining, {
-      grantedTotal: bundle.grantedTotal, applierId: bundle.applierId, kind: bundle.kind,
-      components: bundle.components.map(component => ({ ...component })),
-      componentAllocation: bundle.componentAllocation, expiryClock: bundle.expiryClock
-    });
+  const radiantBundle = readOwnData(
+    unit, 'radiantGuardSacredOathBundle', 'radiantGuardSacredOathBundle', unitId);
+  if (radiantBundle != null) {
+    inspectRadiantGuardSacredOathBundle(radiantBundle, shieldValue, unitId, unitIdText, layers);
   }
-  const reviveTurns = unit.reviveShieldTurns == null ? 0 : unit.reviveShieldTurns;
-  const reviveAmount = unit.reviveShieldAmount == null ? 0 : unit.reviveShieldAmount;
-  if (!Number.isInteger(reviveTurns) || reviveTurns < 0) {
-    const error = new Error(`${unit.id || 'unit'} reviveShieldTurns must be a nonnegative integer`);
-    error.code = 'STRATEGY_SHIELD_LEDGER_STATE_INVALID'; error.unitId = unit.id; error.field = 'reviveShieldTurns'; throw error;
+
+  const runicBundle = readOwnData(unit, 'coGrantShieldBundle', 'coGrantShieldBundle', unitId);
+  if (runicBundle != null) {
+    inspectRunicSkillCoGrantBundle(runicBundle, shieldValue, unitId, unitIdText, layers);
   }
-  numericAmount(reviveAmount, 'reviveShieldAmount', unit.id);
+
+  const reviveTurnsRaw = readOwnData(unit, 'reviveShieldTurns', 'reviveShieldTurns', unitId);
+  const reviveAmountRaw = readOwnData(unit, 'reviveShieldAmount', 'reviveShieldAmount', unitId);
+  const reviveTurns = reviveTurnsRaw == null ? 0 : reviveTurnsRaw;
+  const reviveAmount = reviveAmountRaw == null ? 0 : reviveAmountRaw;
+  if (!SHIELD_NUMBER_IS_INTEGER(reviveTurns) || reviveTurns < 0) {
+    throw shieldError((unitId || 'unit') + ' reviveShieldTurns must be a nonnegative integer',
+      'STRATEGY_SHIELD_LEDGER_STATE_INVALID', { unitId, field: 'reviveShieldTurns' });
+  }
+  numericAmount(reviveAmount, 'reviveShieldAmount', unitId);
   if (reviveAmount > SHIELD_EPSILON && reviveTurns < 1) {
-    const error = new Error(`${unit.id || 'unit'} has Revive shield remaining without an active duration clock`);
-    error.code = 'STRATEGY_SHIELD_LEDGER_REVIVE_CLOCK_INVALID'; error.unitId = unit.id;
-    error.reviveShieldAmount = reviveAmount; error.reviveShieldTurns = reviveTurns; throw error;
+    throw shieldError((unitId || 'unit') + ' has Revive shield remaining without an active duration clock',
+      'STRATEGY_SHIELD_LEDGER_REVIVE_CLOCK_INVALID',
+      { unitId, reviveShieldAmount: reviveAmount, reviveShieldTurns: reviveTurns });
   }
-  if (reviveTurns > 0 || reviveAmount > 0) add('revive', reviveAmount, { turnsRemaining: reviveTurns });
+  if (reviveTurns > 0 || reviveAmount > 0) {
+    addLayer(layers, 'revive', { remaining: reviveAmount, turnsRemaining: reviveTurns },
+      ['turnsRemaining'], unitId);
+  }
 
-  const trackedTotal = layers.reduce((sum, layer) => sum + layer.remaining, 0);
+  let trackedTotal = 0;
+  const activeLayers = [];
+  for (const layer of layers) {
+    trackedTotal += layer.remaining;
+    if (layer.active) shieldArrayPush(activeLayers, layer);
+  }
   if (trackedTotal - aggregate > SHIELD_EPSILON) {
-    const error = new Error(`${unit.id || 'unit'} tracked shield layers exceed the aggregate shield`);
-    error.code = 'STRATEGY_SHIELD_LEDGER_AGGREGATE_MISMATCH';
-    error.unitId = unit.id == null ? null : SHIELD_STRING(unit.id);
-    error.aggregateShield = aggregate;
-    error.trackedTotal = trackedTotal;
-    error.layers = layers.map(({ key, remaining }) => ({ key, remaining }));
-    throw error;
+    const layerSummary = [];
+    for (const layer of layers) shieldArrayPush(layerSummary, { key: layer.key, remaining: layer.remaining });
+    throw shieldError((unitId || 'unit') + ' tracked shield layers exceed the aggregate shield',
+      'STRATEGY_SHIELD_LEDGER_AGGREGATE_MISMATCH',
+      { unitId, aggregateShield: aggregate, trackedTotal, layers: layerSummary });
   }
   const genericRemaining = SHIELD_MATH_MAX(0, aggregate - trackedTotal);
   return {
-    unitId: unit.id == null ? null : SHIELD_STRING(unit.id),
+    unitId,
     aggregate,
     trackedTotal,
     genericRemaining,
     layers,
-    activeLayers: layers.filter(layer => layer.active),
-    reconciled: Math.abs(aggregate - trackedTotal - genericRemaining) <= SHIELD_EPSILON
+    activeLayers,
+    reconciled: SHIELD_MATH_ABS(aggregate - trackedTotal - genericRemaining) <= SHIELD_EPSILON
   };
 }
 
 module.exports = { SHIELD_EPSILON, inspectShieldLedger };
-
