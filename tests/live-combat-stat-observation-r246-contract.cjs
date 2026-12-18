@@ -1609,6 +1609,15 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
 // effect ownership, recipient, duration or an expiry clock.
 {
   const source = makePayload({});
+  // Bind the optional R244 viewer snapshot to the exact same response object.
+  source.me = {
+    user_id: 'controlled-user', in_match: true, alive: true, skills: [],
+    tokens: 0, advanced_resource: 0, advanced_resource_max: 100
+  };
+  source.turn = { user_id: 'controlled-user', side: 'ally', key: 'synthetic-actor' };
+  source.viewer = { can_act: false, is_spectator: false };
+  source.teams.ally.players_by_num['1'].alive = true;
+  source.teams.enemy.players_by_num['1'].alive = true;
   source.new_logs[0].details.skill.name = 'Taunt';
   const ally = source.teams.ally.players_by_num['1'];
   Object.defineProperties(ally, {
@@ -1623,7 +1632,11 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
     tauntSource: { value: null, enumerable: true }
   });
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 0 });
-  const context = projectTauntLifecycleContextR246(batch);
+  const normalizedR244 = GameClientState.normalizeGameClientBattleState(source, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user'
+  });
+  const context = projectTauntLifecycleContextR246(batch, normalizedR244);
   assert.equal(context.schema, 'veyra.taunt_lifecycle_context.r246.v1');
   assert.deepEqual(context.sourceResponse, {
     identityKnownness: 'r246_issued_response_batch',
@@ -1753,6 +1766,16 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
   const batch = extractLiveCombatStatObservationsResearch246(source);
   assert.throws(() => projectTauntLifecycleContextR246(structuredClone(batch)),
     error => error && error.code === 'R246_TAUNT_LIFECYCLE_CONTEXT_BATCH_NOT_ISSUED');
+  const differentSource = structuredClone(source);
+  differentSource.last_log_id = 2;
+  differentSource.new_logs[0].id = 2;
+  const differentR244 = GameClientState.normalizeGameClientBattleState(differentSource, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user'
+  });
+  assert.throws(() => projectTauntLifecycleContextR246(batch, differentR244),
+    error => error && error.code === 'R246_TAUNT_LIFECYCLE_CONTEXT_BATCH_NOT_ISSUED',
+    'a normalized state from a different response object cannot be paired with the R246 batch');
   assert.deepEqual(StrategicObservation.projectTauntLifecycleContextR246(batch),
     projectTauntLifecycleContextR246(batch),
     'the maintained strategic-observation facade exposes the exact R246 context projection');
