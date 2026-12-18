@@ -9081,23 +9081,22 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
       if (!matchedPrior && rowTargetId === targetId) {
         matchedPrior = true;
         // Preserve reference identity only for rows this module issued. A
-        // restored/caller-owned row may be a Proxy; never define properties on
-        // it. Replace that slot in the staged queue with the new row instead.
-        if (effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, row)) {
-          for (let fieldIndex = 0; fieldIndex < BLACK_SKY_RAIN_ROW_FIELDS.length; fieldIndex += 1) {
-            const rowField = BLACK_SKY_RAIN_ROW_FIELDS[fieldIndex];
-            if (rowDescriptors[rowField].writable !== true) {
-              blackSkyRainQueueFailure('queue_row_not_writable',
-                'A matching Engine-issued Black Sky rain row must be writable before target damage');
-            }
-          }
-          prior = row;
-          priorDescriptors = rowDescriptors;
-          effectsAppendArrayValue(stagedQueue, row);
-        } else {
-          effectsAppendArrayValue(stagedQueue, effect);
-          effectStaged = true;
+        // restored/caller-owned row may be a Proxy; reject its refresh before
+        // immediate damage instead of invoking any in-place defineProperty trap.
+        if (!effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, row)) {
+          blackSkyRainQueueFailure('queue_row_untrusted',
+            'A matching Black Sky rain row must be privately Engine-issued before refresh');
         }
+        for (let fieldIndex = 0; fieldIndex < BLACK_SKY_RAIN_ROW_FIELDS.length; fieldIndex += 1) {
+          const rowField = BLACK_SKY_RAIN_ROW_FIELDS[fieldIndex];
+          if (rowDescriptors[rowField].writable !== true) {
+            blackSkyRainQueueFailure('queue_row_not_writable',
+              'A matching Engine-issued Black Sky rain row must be writable before target damage');
+          }
+        }
+        prior = row;
+        priorDescriptors = rowDescriptors;
+        effectsAppendArrayValue(stagedQueue, row);
       } else {
         effectsAppendArrayValue(stagedQueue, row);
       }
