@@ -1904,7 +1904,23 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
   let resourceTransition = null;
   if (resourceBefore !== null) {
     const afterActor = findUnit(afterState, action.actorId, 'post-action resource actor');
-    const resolverResource = readAdvancedResource(afterActor, { max: resourceMaximumOverride });
+    let resolverResource;
+    try {
+      resolverResource = readAdvancedResource(afterActor, { max: resourceMaximumOverride });
+    } catch (readError) {
+      // The pre-resolver ledger was valid. An invalid or contradictory
+      // resource projection returned by the resolver is a resolver-side
+      // ledger mutation, so expose the same conflict contract as a changed
+      // but otherwise-valid resource value/maximum.
+      const error = new Error(action.skill.name
+        + ' resolver returned an invalid advanced resource ledger');
+      error.code = 'STRATEGY_DETERMINISTIC_RESOURCE_LEDGER_CONFLICT';
+      error.expected = { value: resourceBefore.value, max: resourceBefore.max };
+      error.actual = null;
+      error.resourceReadErrorCode = readError && typeof readError.code === 'string'
+        ? readError.code : 'RESOURCE_STATE_INVALID';
+      throw error;
+    }
     if (resolverResource.value !== resourceBefore.value
         || resolverResource.max !== resourceBefore.max) {
       const error = new Error(action.skill.name
