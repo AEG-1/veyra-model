@@ -2607,12 +2607,20 @@ function scoreLiveCandidatesAcrossHypotheses({
     }
     const worldActions = candidateSetProvider
       ? providerResult.legalActions : providerResult;
-    const metadataDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
-      worldActions, '_nativeDecisionMetadata');
-    const worldMetadata = (candidateSetProvider ? providerResult.metadata : null)
-      || (metadataDescriptor
+    let worldMetadata = null;
+    if (candidateSetProvider) {
+      // A per-world provider's metadata is trusted only after its caller has
+      // validated and detached the exact Native-issued candidate set. Never
+      // fall back to a sidecar copied onto a replacement array: the sidecar
+      // alone is not issuer proof.
+      worldMetadata = providerResult.metadata;
+    } else {
+      const metadataDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+        worldActions, '_nativeDecisionMetadata');
+      worldMetadata = metadataDescriptor
         && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, metadataDescriptor, ['value'])
-        ? metadataDescriptor.value : null);
+        ? metadataDescriptor.value : null;
+    }
     if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
       throw new TypeError('each mechanics world must provide a current-viewer candidate array');
     }
