@@ -2006,6 +2006,16 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       mutate(binding) { delete binding.decisionKey; }
     },
     {
+      field: 'runtimeDecisionBinding.decisionKey',
+      reason: 'missing_or_invalid',
+      mutate(binding) { binding.decisionKey = '   '; }
+    },
+    {
+      field: 'runtimeDecisionBinding.providerId',
+      reason: 'missing_or_invalid',
+      mutate(binding) { binding.providerId = '   '; }
+    },
+    {
       field: 'runtimeDecisionBinding.decisionStateSha256',
       reason: 'not_sha256_hex',
       mutate(binding) { binding.decisionStateSha256 = 'not-a-digest'; }
