@@ -188,9 +188,14 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
     const sourceRow = { key: row.key, side: row.side, hp: row.hp, alive: row.alive };
     if (row.side === 'ally') allyRows[allyRows.length] = sourceRow;
     else enemyRows[enemyRows.length] = sourceRow;
-    roster[roster.length] = {
-      id: row.id, side: row.side, hp: row.hp, alive: row.alive
+    const nativeUnit = {
+      id: row.id, side: row.side, hp: row.hp, alive: row.alive,
+      slotVacant: false
     };
+    if (Object.prototype.hasOwnProperty.call(row, 'aegisProtections')) {
+      nativeUnit.aegisProtections = row.aegisProtections;
+    }
+    roster[roster.length] = nativeUnit;
     nativeIdToBattleKey[row.id] = row.key;
   }
   const normalized = {
@@ -351,6 +356,60 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
     callbackKind: 'targetProvider',
     decisionId: 'r423-page-intrinsic-canary'
   });
+}
+
+
+{
+  const result = runPoisonedR423Fixture({
+    skillName: 'Aegis Intervention',
+    skillKind: 'atk',
+    targetType: 'enemy',
+    rows: [
+      { id: 'r423-native-actor', key: 'r423-source-actor', side: 'ally', hp: 100, alive: true, aegisProtections: [] },
+      { id: 'r423-native-recipient', key: 'r423-source-recipient', side: 'ally', hp: 80, alive: true, aegisProtections: [] },
+      { id: 'r423-native-enemy', key: 'r423-source-enemy', side: 'enemy', hp: 100, alive: true, aegisProtections: [] }
+    ]
+  });
+  assert.equal(result.complete, true,
+    'Aegis target coverage is complete when the living ally recipient ledger is explicit');
+  assert.deepEqual(result.targets, [{
+    targetId: 'r423-native-enemy',
+    metadata: { aegisRecipientIds: ['r423-native-recipient'] }
+  }]);
+  assert.deepEqual(result.coverage.eligibleUnitIds, ['r423-native-enemy']);
+}
+
+{
+  const result = runPoisonedR423Fixture({
+    skillName: 'Aegis Intervention',
+    skillKind: 'atk',
+    targetType: 'enemy',
+    rows: [
+      { id: 'r423-native-actor', key: 'r423-source-actor', side: 'ally', hp: 100, alive: true, aegisProtections: [] },
+      { id: 'r423-native-recipient', key: 'r423-source-recipient', side: 'ally', hp: 80, alive: true },
+      { id: 'r423-native-enemy', key: 'r423-source-enemy', side: 'enemy', hp: 100, alive: true, aegisProtections: [] }
+    ]
+  });
+  assert.equal(result.status, 'unresolved',
+    'a living same-side ally without an explicit Aegis ledger must not be assumed unprotected');
+  assert.deepEqual(result.unresolvedInputs, ['sameSideRoster.aegisProtections']);
+}
+
+{
+  const result = runPoisonedR423Fixture({
+    skillName: 'Aegis Intervention',
+    skillKind: 'atk',
+    targetType: 'enemy',
+    rows: [
+      { id: 'r423-native-actor', key: 'r423-source-actor', side: 'ally', hp: 100, alive: true, aegisProtections: [] },
+      { id: 'r423-native-defeated-ally', key: 'r423-source-defeated-ally', side: 'ally', hp: 0, alive: false, aegisProtections: [] },
+      { id: 'r423-native-enemy', key: 'r423-source-enemy', side: 'enemy', hp: 100, alive: true, aegisProtections: [] }
+    ]
+  });
+  assert.equal(result.complete, true,
+    'no living same-side non-actor recipient proves an exhaustive empty Aegis target set');
+  assert.deepEqual(result.targets, []);
+  assert.deepEqual(result.coverage.eligibleUnitIds, ['r423-native-enemy']);
 }
 
 console.log('R423 target-provider error metadata boundary passed');
