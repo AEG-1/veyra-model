@@ -28,6 +28,7 @@ const { createNativeTurnLifecycle } = __require("src/core/native_turn_preparatio
 const { inspectShieldLedger, assertShieldDamageResolvable, validateAegisProtectionState, validateTauntState } = __require("src/core/effects.js");
 const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
 const { createNativeActionTransition, createCaptureBackedActionResolvers } = __require("src/core/native_transition.js");
+const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v1';
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { vacantSlotId } = __require("src/core/roster_slots.js");
 
@@ -2238,15 +2239,60 @@ function resolveAction(roster, action, eventId, traceEvents,
     if (actorAfter.tokens !== expectedTokensAfter) {
       throw new Error(`native action ${skill.name} token ledger does not reconcile: expected ${expectedTokensAfter}, got ${actorAfter.tokens}`);
     }
-    const tokenTransition = {
-      before: actorBefore.tokens, cost: tokenLedger.cost, costPhase: tokenLedger.costPhase,
-      gainPhase: tokenLedger.gainPhase, afterCost,
-      requestedGain: tokenLedger.gain, gainAllowed,
+
+    // Native owns the canonical settlement record. Reconcile that record
+    // against the resulting actor state and candidate ledger before projecting
+    // it into the counterfactual trace; do not independently rebuild a second
+    // token-transition record with different gain semantics.
+    const nativeEvents = clone(output.events || []);
+    const settlementEvents = nativeEvents.filter(item =>
+      item?.tokenSettlement?.schema === NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA);
+    if (settlementEvents.length !== 1) {
+      throw new Error(`native action ${skill.name} must emit exactly one versioned token settlement event`);
+    }
+    const tokenSettlement = settlementEvents[0].tokenSettlement;
+    const expectedSettlement = {
+      before: actorBefore.tokens,
+      cost: tokenLedger.cost,
+      costPhase: tokenLedger.costPhase,
+      afterCost,
+      gainPhase: tokenLedger.gainPhase,
+      declaredGain: tokenLedger.gain,
+      requestedGain,
       gainOnlyIfActorAlive: tokenLedger.gainOnlyIfActorAlive,
+      gainAllowed,
       appliedGain: actorAfter.tokens - afterCost,
       overflow: Math.max(0, afterCost + requestedGain - tokenLedger.max),
-      after: actorAfter.tokens, max: tokenLedger.max,
-      transitionEvidence: action.tokenTransitionEvidence
+      after: actorAfter.tokens,
+      max: tokenLedger.max
+    };
+    for (const [field, expected] of Object.entries(expectedSettlement)) {
+      if (tokenSettlement[field] !== expected) {
+        throw new Error(`native action ${skill.name} token settlement ${field} does not reconcile with the Engine state`);
+      }
+    }
+
+    const tokenTransition = {
+      before: tokenSettlement.before,
+      cost: tokenSettlement.cost,
+      costPhase: tokenSettlement.costPhase,
+      gainPhase: tokenSettlement.gainPhase,
+      afterCost: tokenSettlement.afterCost,
+      // Keep the legacy requestedGain alias as the declared gain. eligibleGain
+      // explicitly records the request after the Native survival gate.
+      requestedGain: tokenSettlement.declaredGain,
+      declaredGain: tokenSettlement.declaredGain,
+      eligibleGain: tokenSettlement.requestedGain,
+      gainAllowed: tokenSettlement.gainAllowed,
+      gainOnlyIfActorAlive: tokenSettlement.gainOnlyIfActorAlive,
+      appliedGain: tokenSettlement.appliedGain,
+      overflow: tokenSettlement.overflow,
+      after: tokenSettlement.after,
+      max: tokenSettlement.max,
+      transitionEvidence: typeof tokenSettlement.provenance?.transitionEvidence === 'string'
+        ? tokenSettlement.provenance.transitionEvidence : action.tokenTransitionEvidence,
+      settlementSchema: tokenSettlement.schema,
+      provenance: clone(tokenSettlement.provenance)
     };
     const targetBefore = action.targetId == null ? null : clone(findUnit(before, action.targetId));
     const targetAfter = action.targetId == null ? null : clone(findUnit(afterState, action.targetId));
@@ -2264,7 +2310,6 @@ function resolveAction(roster, action, eventId, traceEvents,
           partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
           partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd
         })) : [];
-    const nativeEvents = clone(output.events || []);
     const event = {
       eventId, type: 'native_action', actorId: String(action.actorId),
       targetId: action.targetId == null ? null : String(action.targetId),
@@ -2272,6 +2317,7 @@ function resolveAction(roster, action, eventId, traceEvents,
       beforeStateHash: beforeHash, afterStateHash: hashJson(afterState),
       stateBeforeSnapshot: before, stateAfterSnapshot: clone(afterState),
       nativeEvents,
+      tokenSettlement: clone(tokenSettlement),
       supportEffect: nativeEvents.find(item => item?.supportEffect)?.supportEffect ?? null,
       resourceTransition: nativeEvents.find(item => item?.resourceTransition)?.resourceTransition ?? null,
       lifecycleUncertainty: nativeEvents.flatMap(item => Array.isArray(item?.lifecycleUncertainty) ? item.lifecycleUncertainty : []),
