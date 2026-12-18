@@ -2364,14 +2364,15 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     // Preserve the catalog's established caller-facing TypeError contract
     // while the shared helper owns the underlying schema validation.
     if (error instanceof TypeError && typeof error.message === 'string') {
-      const numericField = /^tokenTransition\\.(cost|gain|max) must be a nonnegative safe integer$/.exec(error.message);
-      if (numericField) {
-        throw new TypeError(skill.name + ' tokenTransition.' + numericField[1]
-          + ' must be a nonnegative safe integer');
-      }
-      const missingFields = /^tokenTransition for .+ missing (.+)$/.exec(error.message);
-      if (missingFields) {
-        throw new TypeError(skill.name + ' tokenTransition missing ' + missingFields[1]);
+      const numericPrefix = 'tokenTransition.';
+      const numericSuffix = ' must be a nonnegative safe integer';
+      if (error.message.startsWith(numericPrefix) && error.message.endsWith(numericSuffix)) {
+        const field = error.message.slice(
+          numericPrefix.length, error.message.length - numericSuffix.length);
+        if (field === 'cost' || field === 'gain' || field === 'max') {
+          throw new TypeError(skill.name + ' tokenTransition.' + field
+            + ' must be a nonnegative safe integer');
+        }
       }
       if (error.message === 'tokenTransition.max must be greater than zero'
           || error.message.startsWith('tokenTransition.costPhase must be ')
