@@ -1388,7 +1388,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
   // any already-observed caster tuple keep the event unmodeled only.
   function hasOwnDataDescriptorValue(descriptor) {
     return descriptor != null
-      && LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, descriptor, 'value');
+      && LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, descriptor, ['value']);
   }
 
   function ownEnumerableDataValue(unit, field) {
