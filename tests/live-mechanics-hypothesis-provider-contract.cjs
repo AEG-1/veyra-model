@@ -4306,6 +4306,20 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   });
   assert.equal(result.coverage.hypothesisGroupCount, 0,
     'a source-present or ambiguous Frostfire ledger is never overwritten');
+
+  const nonEnumerableStateRoster = structuredClone(roster);
+  const nonEnumerableStateRecipient = nonEnumerableStateRoster.find(unit => unit.id === 'warrior-2');
+  delete nonEnumerableStateRecipient.frostfireEffectsFieldState;
+  Object.defineProperty(nonEnumerableStateRecipient, 'frostfireEffectsFieldState', {
+    value: 'absent', enumerable: false, configurable: true
+  });
+  const nonEnumerableStateResult = buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: nonEnumerableStateRoster, eventEvidence: frostfireEvidence
+  });
+  assert.equal(nonEnumerableStateResult.coverage.hypothesisGroupCount, 0,
+    'a non-enumerable Frostfire absence sidecar cannot authorize sensitivity worlds');
+  assert.equal(nonEnumerableStateResult.coverage.generatedScenarioCount, 1,
+    'a non-enumerable sidecar leaves only the unchanged baseline world');
 }
 
 // The formula descriptor callback is caller-controlled and can poison page
