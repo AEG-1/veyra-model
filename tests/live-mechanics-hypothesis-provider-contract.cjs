@@ -4196,12 +4196,13 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   };
   const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
   assert.equal(result.coverage.hypothesisGroupCount, 1);
-  assert.equal(result.coverage.generatedScenarioCount, 6,
-    'one expired world plus five distinct historical per-unit rates are emitted');
+  assert.equal(result.coverage.generatedScenarioCount, 11,
+    'one expired world plus five rates at both possible active owner-turn clocks are emitted');
   assert.equal(result.coverage.mechanicCoverageComplete, false,
-    'historical-rate sensitivities do not close current-loadout or remaining-clock evidence');
+    'historical-rate sensitivities do not close current-loadout or source-chronology evidence');
   assert.equal(result.hiddenStateSet.probabilitiesAssigned, false);
-  const totals = [];
+  const fullClockTotals = [];
+  const oneTickRemainingDamage = [];
   let expiredCount = 0;
   for (const scenario of result.scenarios) {
     const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
@@ -4210,12 +4211,21 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       continue;
     }
     assert.equal(recipient.frostfireEffects.length, 1);
-    assert.equal(recipient.frostfireEffects[0].turns, 2);
-    assert.equal(recipient.frostfireEffects[0].turnsRemaining, 2);
-    totals.push(recipient.frostfireEffects[0].totalDamage);
+    const effect = recipient.frostfireEffects[0];
+    assert.equal(effect.turns, 2);
+    if (effect.turnsRemaining === 2) {
+      assert.equal(effect.remainingDamage, effect.totalDamage);
+      fullClockTotals.push(effect.totalDamage);
+    } else {
+      assert.equal(effect.turnsRemaining, 1);
+      assert.equal(effect.remainingDamage, effect.totalDamage - Math.round(effect.totalDamage / 2),
+        'one remaining tick carries the exact Engine Math.round remainder');
+      oneTickRemainingDamage.push(effect.remainingDamage);
+    }
   }
   assert.equal(expiredCount, 1);
-  assert.deepEqual(totals.sort((a, b) => a - b), [60, 80, 100, 120, 150]);
+  assert.deepEqual(fullClockTotals.sort((a, b) => a - b), [60, 80, 100, 120, 150]);
+  assert.deepEqual(oneTickRemainingDamage.sort((a, b) => a - b), [30, 40, 50, 60, 75]);
   assert.ok(result.coverage.unmodeledMechanics.some(row =>
     row.mechanic === 'Frostfire'
       && row.disposition === 'application_total_damage_and_current_loadout_unresolved'));
@@ -4239,12 +4249,19 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     effectObservations: [frostfireObservation]
   };
   const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
-  const totals = result.scenarios.map(scenario => {
+  const fullClockTotals = [];
+  const oneTickRemainingDamage = [];
+  for (const scenario of result.scenarios) {
     const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
-    return recipient.frostfireEffects?.[0]?.totalDamage;
-  }).filter(Number.isSafeInteger).sort((a, b) => a - b);
-  assert.deepEqual(totals, [45, 60, 75, 90, 112],
+    const effect = recipient.frostfireEffects?.[0];
+    if (!effect) continue;
+    if (effect.turnsRemaining === 2) fullClockTotals.push(effect.totalDamage);
+    else oneTickRemainingDamage.push(effect.remainingDamage);
+  }
+  assert.deepEqual(fullClockTotals.sort((a, b) => a - b), [45, 60, 75, 90, 112],
     'Aegis Frostfire uses the captured recipient-side post-redirect damage denominator');
+  assert.deepEqual(oneTickRemainingDamage.sort((a, b) => a - b), [22, 30, 37, 45, 56],
+    'Aegis one-tick alternatives use the Engine rounded remainder after redirect');
 }
 
 {

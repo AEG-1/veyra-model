@@ -24,6 +24,7 @@ const LIVE_MECHANICS_NUMBER = Number;
 const LIVE_MECHANICS_NUMBER_IS_FINITE = Number.isFinite;
 const LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const LIVE_MECHANICS_MATH_FLOOR = Math.floor;
+const LIVE_MECHANICS_MATH_ROUND = Math.round;
 const LIVE_MECHANICS_SET = Set;
 const LIVE_MECHANICS_SET_ADD = LIVE_MECHANICS_SET.prototype.add;
 const LIVE_MECHANICS_SET_HAS = LIVE_MECHANICS_SET.prototype.has;
@@ -1348,10 +1349,12 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       const rate = historicalFrostfireRates[rateIndex];
       const totalDamage = LIVE_MECHANICS_MATH_FLOOR(event.damageBasisAmount * rate);
       if (!Number.isSafeInteger(totalDamage) || totalDamage < 1) continue;
-      const rateLabel = String(Math.round(rate * 10000));
+      const rateLabel = String(LIVE_MECHANICS_MATH_ROUND(rate * 10000));
+      const firstTickDamage = LIVE_MECHANICS_MATH_ROUND(totalDamage / 2);
+      const remainingAfterFirstTick = totalDamage - firstTickDamage;
       liveMechanicsArrayAppend(options, {
         id: 'active-historical-rate-' + rateLabel,
-        assumption: 'Simulator alternative: one two-owner-turn Frostfire ledger remains active at historical corpus rate '
+        assumption: 'Simulator alternative: no recipient owner-start tick has yet consumed this two-owner-turn Frostfire ledger at historical corpus rate '
           + String(rate) + ' over the captured ' + String(event.damageBasisAmount)
           + ' HP-damage denominator. The rate is not this actor current-loadout fact and no probability is assigned.',
         evidenceClass: 'simulator_assumption',
@@ -1369,6 +1372,30 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
           }]
         }]
       });
+      // One elapsed recipient owner-start tick leaves the exact residual
+      // under Effects' captured Math.round split; this is distinct from both
+      // the untouched two-turn world and the expired baseline.
+      if (remainingAfterFirstTick > 0) {
+        liveMechanicsArrayAppend(options, {
+          id: 'active-historical-rate-' + rateLabel + '-one-turn-remaining',
+          assumption: 'Simulator alternative: exactly one recipient owner-start Frostfire tick has elapsed. The Engine tick consumes Math.round(totalDamage / 2) and leaves '
+            + String(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: sensitivity.recipientId,
+            path: ['frostfireEffects'],
+            op: 'set',
+            value: [{
+              remainingDamage: remainingAfterFirstTick,
+              totalDamage,
+              turns: 2,
+              turnsRemaining: 1
+            }]
+          }]
+        });
+      }
     }
     if (options.length > 1) {
       liveMechanicsArrayAppend(frostfireHypothesisGroups, {

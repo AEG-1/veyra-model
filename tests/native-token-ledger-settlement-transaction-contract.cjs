@@ -3857,9 +3857,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 
 
 //
-// R244 may carry Frostfire ledger knownness alongside the R246 Stun/Burn
-// sidecar. It is optional provenance, not another required mechanic tuple and
-// must not be rejected by the NativeTransition's bounded producer schema.
+// R244 carries Frostfire ledger knownness as a separate own-data field,
+// not as an extension of the strict R246 Stun/Burn sourceFieldStates tuple.
 //
 {
   const roster = makeRoster();
@@ -3869,17 +3868,17 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     stunTurns: 'number_zero',
     burnTurns: 'number_zero',
     burnDamagePenaltyActive: 'boolean_false',
-    burnActionPending: 'boolean_false',
-    frostfireEffects: 'absent'
+    burnActionPending: 'boolean_false'
   };
+  target.frostfireEffectsFieldState = 'absent';
   const result = transitionWith(noMutationResolver)(roster, action(), {
     rng: new RandomStream(772),
-    eventKey: 'native-token-ledger-frostfire-source-knownness'
+    eventKey: 'native-token-ledger-frostfire-field-state'
   });
-  assert.equal(result.afterState[1].sourceFieldStates.frostfireEffects, 'absent',
-    'Native snapshots must preserve the optional R244 Frostfire ledger knownness tag');
+  assert.equal(result.afterState[1].frostfireEffectsFieldState, 'absent',
+    'Native snapshots preserve the separate optional Frostfire ledger-knownness field');
   assert.equal(result.afterState[0].tokens, 5,
-    'the additional optional source tag must not change the independent token settlement');
+    'the additional optional field does not change the independent token settlement');
 }
 
 {
@@ -3890,7 +3889,6 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     burnTurns: 'number_zero',
     burnDamagePenaltyActive: 'boolean_false',
     burnActionPending: 'boolean_false',
-    frostfireEffects: 'absent',
     unexpectedMechanicLedger: 'nonempty_array'
   };
   let resolverCalls = 0;
