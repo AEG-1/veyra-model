@@ -2544,7 +2544,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       scenarioCoverage: {
         complete: scenarioCoverageComplete,
         truncated: coverage.truncated === true,
-        theoreticalScenarioCount: Number.isSafeInteger(coverage.theoreticalScenarioCount)
+        theoreticalScenarioCount: LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(coverage.theoreticalScenarioCount)
           ? coverage.theoreticalScenarioCount : worldCount,
         generatedScenarioCount: worldCount,
         optionCoverageComplete: coverage.optionCoverageComplete !== false,
@@ -2556,11 +2556,25 @@ function scoreLiveCandidatesAcrossHypotheses({
           ? 'all_enumerated_mechanics' : 'enumerated_mechanics_only_unmodeled_states_remain',
         unmodeledMechanics: coverage.unmodeledMechanics || []
       },
-      assumptions: [...new Map(hypothesisSet.scenarios.flatMap(scenario =>
-        (scenario.hypothesisTrace || []).map(row => [row.groupId + ':' + row.optionId, {
-          assumption: String(row.assumption),
-          evidenceClass: String(row.evidenceClass)
-        }]))).values()]
+      assumptions: (() => {
+        const seenAssumptionKeys = new LIVE_PROVIDER_SET();
+        const assumptions = [];
+        for (let scenarioIndex = 0; scenarioIndex < hypothesisSet.scenarios.length; scenarioIndex += 1) {
+          const trace = hypothesisSet.scenarios[scenarioIndex].hypothesisTrace || [];
+          for (let traceIndex = 0; traceIndex < trace.length; traceIndex += 1) {
+            const row = trace[traceIndex];
+            const key = row.groupId + ':' + row.optionId;
+            if (!liveProviderSetHas(seenAssumptionKeys, key)) {
+              liveProviderSetAdd(seenAssumptionKeys, key);
+              liveProviderArrayPush(assumptions, {
+                assumption: String(row.assumption),
+                evidenceClass: String(row.evidenceClass)
+              });
+            }
+          }
+        }
+        return assumptions;
+      })()
     },
     worldCount,
     worldRecommendations: liveProviderArrayMap(worldBestHandles, (handle, worldIndex) => ({
