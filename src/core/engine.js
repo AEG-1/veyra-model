@@ -755,7 +755,7 @@ function snapshotSkillOverrides(skill) {
       };
     }
   }
-  return Object.defineProperties({}, descriptors);
+  return RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTIES({}, descriptors);
 }
 
 const ATTACK_MODIFIER_FIELDS = Object.freeze([
@@ -3161,6 +3161,7 @@ function riderSnapshotHasAncestor(ancestors, value) {
 }
 
 const RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTIES = Object.defineProperties;
 const RIDER_SNAPSHOT_OBJECT_IS = Object.is;
 const RIDER_SNAPSHOT_TYPE_ERROR_CONSTRUCTOR = TypeError;
 const RIDER_SNAPSHOT_INTRINSIC_GLOBAL = globalThis;
