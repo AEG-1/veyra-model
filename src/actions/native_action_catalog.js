@@ -27,6 +27,7 @@ const TOKEN_BOUNDARY_OBJECT_PROTOTYPE = Object.prototype;
 const TOKEN_BOUNDARY_DEFINE_PROPERTY = Object.defineProperty;
 const TOKEN_BOUNDARY_OBJECT_KEYS = Object.keys;
 const TOKEN_BOUNDARY_ERROR = Error;
+const TOKEN_BOUNDARY_TYPE_ERROR = TypeError;
 const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
 const TOKEN_BOUNDARY_ARRAY_MAP = Array.prototype.map;
 const TOKEN_BOUNDARY_ARRAY_FILTER = Array.prototype.filter;
@@ -2364,22 +2365,26 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
     }
     // Preserve the catalog's established caller-facing TypeError contract
     // while the shared helper owns the underlying schema validation.
-    if (error instanceof TypeError && typeof error.message === 'string') {
+    if (error instanceof TOKEN_BOUNDARY_TYPE_ERROR && typeof error.message === 'string') {
+      const message = error.message;
       const numericPrefix = 'tokenTransition.';
       const numericSuffix = ' must be a nonnegative safe integer';
-      if (error.message.startsWith(numericPrefix) && error.message.endsWith(numericSuffix)) {
-        const field = error.message.slice(
-          numericPrefix.length, error.message.length - numericSuffix.length);
+      if (tokenBoundaryStringSlice(message, 0, numericPrefix.length) === numericPrefix
+          && tokenBoundaryStringEndsWith(message, numericSuffix)) {
+        const field = tokenBoundaryStringSlice(
+          message, numericPrefix.length, message.length - numericSuffix.length);
         if (field === 'cost' || field === 'gain' || field === 'max') {
-          throw new TypeError(skill.name + ' tokenTransition.' + field
+          throw new TOKEN_BOUNDARY_TYPE_ERROR(skill.name + ' tokenTransition.' + field
             + ' must be a nonnegative safe integer');
         }
       }
-      if (error.message === 'tokenTransition.max must be greater than zero'
-          || error.message.startsWith('tokenTransition.costPhase must be ')
-          || error.message.startsWith('tokenTransition.gainPhase must be ')
-          || error.message === 'tokenTransition.gainOnlyIfActorAlive must be boolean') {
-        throw new TypeError(skill.name + ' tokenTransition phases/cap/survival policy are invalid');
+      const costPhasePrefix = 'tokenTransition.costPhase must be ';
+      const gainPhasePrefix = 'tokenTransition.gainPhase must be ';
+      if (message === 'tokenTransition.max must be greater than zero'
+          || tokenBoundaryStringSlice(message, 0, costPhasePrefix.length) === costPhasePrefix
+          || tokenBoundaryStringSlice(message, 0, gainPhasePrefix.length) === gainPhasePrefix
+          || message === 'tokenTransition.gainOnlyIfActorAlive must be boolean') {
+        throw new TOKEN_BOUNDARY_TYPE_ERROR(skill.name + ' tokenTransition phases/cap/survival policy are invalid');
       }
     }
     throw error;
