@@ -1317,11 +1317,16 @@ function cloneActorObservableLegalAction(action) {
   actorObservationAssertIntrinsicsIntact();
 
   const cloneSource = ACTOR_OBSERVATION_OBJECT_CREATE(null);
-  const keys = ACTOR_OBSERVATION_OBJECT_KEYS(action);
+  // Object.keys() invokes [[GetOwnProperty]] for every own key and would call a
+  // reflection-failing resourceTransition Proxy trap a second time. The
+  // transition slot has already been classified above, so enumerate keys
+  // without re-reading its descriptor and skip it before descriptor access.
+  const keys = ACTOR_OBSERVATION_REFLECT_OWN_KEYS(action);
   actorObservationAssertIntrinsicsIntact();
   for (let index = 0; index < keys.length; index += 1) {
     const key = keys[index];
-    if (key === 'resourceTransition' || key === 'resourceTransitionState') continue;
+    if (typeof key !== 'string'
+        || key === 'resourceTransition' || key === 'resourceTransitionState') continue;
     const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
     actorObservationAssertIntrinsicsIntact();
     if (!descriptor || !descriptor.enumerable) continue;

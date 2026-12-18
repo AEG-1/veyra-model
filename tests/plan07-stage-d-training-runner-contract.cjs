@@ -1364,11 +1364,15 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
   assert.equal(semanticallyInvalid.features.candidate_resource_transition_present, 1);
   assert.equal(semanticallyInvalid.features.candidate_resource_transition_delta_known, 0);
 
+  let reflectionDescriptorCalls = 0;
   const reflectionFailureAction = new Proxy({
     ...baseAction(), resourceTransition: validTransition
   }, {
     getOwnPropertyDescriptor(target, key) {
-      if (key === 'resourceTransition') throw new Error('descriptor failure');
+      if (key === 'resourceTransition') {
+        reflectionDescriptorCalls += 1;
+        throw new Error('descriptor failure');
+      }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
@@ -1377,6 +1381,8 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     candidate_resource_transition_present: 0,
     candidate_resource_transition_delta_known: 0
   });
+  assert.equal(reflectionDescriptorCalls, 1,
+    'the captured reflection-failure disposition must not re-enter the transition descriptor trap while cloning');
 
   const nestedReflectionFailure = new Proxy({ gain: 25, max: 100 }, {
     getOwnPropertyDescriptor(target, key) {
