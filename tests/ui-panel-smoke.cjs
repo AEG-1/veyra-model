@@ -313,7 +313,7 @@ for (const expected of [
   'Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.',
   'Modeled candidate summaries (rank and score ranges across the analyzed set):',
   'Candidate 1 (preview selection): rank 1–2; score -0.25 to 0.75; availability 3/3 modeled worlds.',
-  'Candidate 1 action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
+  'Candidate 1 (preview selection) action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
   'Candidate 1 readiness gates: cooldown=satisfied, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
   'Candidate 1 world 1: available; baseline candidate; legality verified by current-viewer provider; target eligible.',
   'Candidate 1 assumption (simulator assumption): Poison may be active in this mechanics world.',
