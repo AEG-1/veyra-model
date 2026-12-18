@@ -254,6 +254,40 @@ expectIntrinsicPoisonRejection('global TypeError constructor', globalThis, 'Type
 expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty',
   onCall => function () { onCall(); return {}; });
 
+// Caller-owned Proxy traps can add inherited numeric-index setters before
+// the snapshotter builds its temporary arrays. Materialization must define
+// each own slot explicitly rather than dispatching through Array.prototype.
+{
+  let poisonCalls = 0;
+  const originalZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const outcomes = new Proxy({ unsupportedOutcome: { observed: true } }, {
+    ownKeys(target) {
+      testObjectDefineProperty(Array.prototype, '0', {
+        configurable: true,
+        enumerable: false,
+        set(_value) { poisonCalls += 1; }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  let result;
+  try {
+    result = runAttack(outcomes);
+  } finally {
+    if (originalZeroDescriptor) {
+      testObjectDefineProperty(Array.prototype, '0', originalZeroDescriptor);
+    } else {
+      delete Array.prototype[0];
+    }
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'a caller trap that installs an Array.prototype index setter must fail closed');
+  assert.equal(poisonCalls, 0,
+    'rider snapshot temporary arrays must not dispatch through inherited numeric-index setters');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'an inherited index setter must not mutate combatants during rider snapshotting');
+}
+
 // The top-level attack boundary must establish its intrinsic baseline
 // before any caller-owned skill/proc callback can run. snapshotSkillOverrides()
 // executes before riderOutcomes is snapshotted; a skill Proxy that poisons an
