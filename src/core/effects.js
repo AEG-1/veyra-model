@@ -4596,6 +4596,56 @@ function assertDotOwnerStartSnapshotUnchanged(snapshot) {
   }
 }
 
+// Owner-start tick amounts are derived from these immutable source fields.
+// They are a read set, not part of the transaction write set: if a caller Proxy
+// publishes a newer input during preflight, preserve that input and abort the
+// stale owner-start rather than restoring it with our own HP/shield rollback.
+function captureDotOwnerStartReadSet(unit, poisonStatus, burnStatus, bleedStatus) {
+  const entries = [
+    { owner: unit, key: 'poisonTurns', field: 'poisonTurns', descriptor: poisonStatus.turnsDescriptor || null },
+    { owner: unit, key: 'poisoned', field: 'poisoned', descriptor: poisonStatus.poisonedDescriptor || null },
+    { owner: unit, key: 'burnTurns', field: 'burnTurns', descriptor: burnStatus.descriptors.burnTurns },
+    { owner: unit, key: 'burnDamagePenaltyActive', field: 'burnDamagePenaltyActive', descriptor: burnStatus.descriptors.burnDamagePenaltyActive },
+    { owner: unit, key: 'burnActionPending', field: 'burnActionPending', descriptor: burnStatus.descriptors.burnActionPending },
+    { owner: unit, key: 'bleedStacks', field: 'bleedStacks', descriptor: bleedStatus.stacksDescriptor },
+    { owner: unit, key: 'bleedTurns', field: 'bleedTurns', descriptor: bleedStatus.turnsDescriptor }
+  ];
+  const maxHPDescriptor = readDotOwnerStartDescriptor(unit, 'maxHP', 'maxHP');
+  if (!maxHPDescriptor || !effectsHasOwnProperty(maxHPDescriptor, 'value')
+      || typeof maxHPDescriptor.value !== 'number'
+      || !EFFECTS_NUMBER_IS_FINITE(maxHPDescriptor.value) || maxHPDescriptor.value <= 0) {
+    dotOwnerStartStateFailure('maxHP', 'invalid_read_set_value',
+      'Owner-start DoT damage requires a finite positive own-data maxHP snapshot');
+  }
+  effectsAppendArrayValue(entries, {
+    owner: unit, key: 'maxHP', field: 'maxHP', descriptor: maxHPDescriptor
+  });
+  const snapshot = { entries, maxHP: maxHPDescriptor.value };
+  assertDotOwnerStartReadSetUnchanged(snapshot);
+  return snapshot;
+}
+
+function assertDotOwnerStartReadSetUnchanged(snapshot, ignoredFields = []) {
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < snapshot.entries.length; index += 1) {
+      const entry = snapshot.entries[index];
+      let ignored = false;
+      for (let ignoredIndex = 0; ignoredIndex < ignoredFields.length; ignoredIndex += 1) {
+        if (ignoredFields[ignoredIndex] === entry.field) {
+          ignored = true;
+          break;
+        }
+      }
+      if (ignored) continue;
+      const actual = readDotOwnerStartDescriptor(entry.owner, entry.key, entry.field);
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) {
+        dotOwnerStartStateFailure(entry.field, 'read_set_changed_after_preflight',
+          'Owner-start DoT input changed after its tick snapshot: ' + entry.field);
+      }
+    }
+  }
+}
+
 function captureDotOwnerStartTransaction(unit) {
   const rootEntries = [];
   const layerEntries = [];
@@ -4734,13 +4784,16 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   const burnStatus = inspectBurnStatus(unit);
   const bleedStatus = inspectBleedStatus(unit);
   inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
+  const ownerStartReadSet = captureDotOwnerStartReadSet(
+    unit, poisonStatus, burnStatus, bleedStatus
+  );
 
   const poisonTickAmount = poisonStatus.hasTurnCounter && poisonStatus.turns > 0
-    ? jsRound(unit.maxHP * 0.01) : 0;
+    ? jsRound(ownerStartReadSet.maxHP * 0.01) : 0;
   const burnTickAmount = burnStatus.turns > 0
-    ? jsRound(unit.maxHP * 0.01) : 0;
+    ? jsRound(ownerStartReadSet.maxHP * 0.01) : 0;
   const bleedTickAmount = bleedStatus.stacks > 0 && bleedStatus.turns > 0
-    ? jsRound(unit.maxHP * 0.01 * bleedStatus.stacks) : 0;
+    ? jsRound(ownerStartReadSet.maxHP * 0.01 * bleedStatus.stacks) : 0;
   const subsequentOwnerStartDamage = poisonTickAmount + burnTickAmount + bleedTickAmount;
 
   // Snapshot before the no-commit preflight as well as the first tick. Besides
@@ -4748,20 +4801,30 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   // hostile descriptor callback that mutates a sibling destination mid-check.
   const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
   try {
+    // The transaction snapshot and its verification invoke Proxy descriptor
+    // traps. Revalidate the input read set before using the captured amounts.
+    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
     if (subsequentOwnerStartDamage > 0) {
       preflightOwnerStartDamage(unit, subsequentOwnerStartDamage, {
         source: 'owner-start DoT sequence',
         tag: 'owner_start_dot_preflight'
       });
+      // Damage destination preflight is callback-capable. Do not let a changed
+      // status clock or maxHP silently reuse the earlier tick amount.
+      assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
     }
 
-    // Include the later Poison/Burn/Bleed damage in Frostfire's own preflight,
+    // Include later Poison/Burn/Bleed damage in Frostfire's own preflight,
     // then keep every committed tick inside the same rollback boundary.
     const frostfireEvents = tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage);
+    // Frostfire row/parent publication may execute Proxy traps. Any changed
+    // DoT source input aborts before the next ordered tick is committed.
+    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
     for (let index = 0; index < frostfireEvents.length; index += 1) {
       effectsAppendArrayValue(events, frostfireEvents[index]);
     }
     unit.dotOwnerStartTicksApplied = true;
+    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
 
     // Captured target-owned DoT order: Frostfire → Poison → Burn → Bleed.
     // Black Sky rain is caster-owned and resolved separately.
@@ -4769,12 +4832,19 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
       effectsAppendArrayValue(events,
         applyDamage(unit, poisonTickAmount, { source: 'poison', tag: 'poison_tick' }));
     }
+    // Poison damage callbacks cannot rebind the later Burn/Bleed source clocks.
+    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
     if (unit.alive && burnStatus.turns > 0) {
       effectsAppendArrayValue(events, tickBurnWhenDueWithSnapshot(unit, {
         outgoingPenaltyForAction: burnOutgoingPenaltyForAction,
         statusSnapshot: burnStatus
       }));
     }
+    // Burn's own lifecycle is expected to write only its three clock fields.
+    // Keep every still-pending input (including Bleed and maxHP) protected.
+    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet, [
+      'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+    ]);
     if (unit.alive && bleedStatus.stacks > 0 && bleedStatus.turns > 0) {
       effectsAppendArrayValue(events,
         applyDamage(unit, bleedTickAmount, { source: 'bleed', tag: 'bleed_tick' }));
