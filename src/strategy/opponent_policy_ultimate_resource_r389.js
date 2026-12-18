@@ -29,7 +29,7 @@ function r389HasOwn(value, key) {
 }
 
 function r389OwnEnumerableDataValue(record, key) {
-  if (!record || typeof record !== 'object' || R389_ARRAY_IS_ARRAY(record)) {
+  if (!record || typeof record !== 'object') {
     return { known: false, value: undefined };
   }
   let descriptor;
@@ -85,6 +85,13 @@ function r389SnapshotCandidates(input) {
       );
     }
     const candidate = candidateEntry.value;
+    if (!candidate || typeof candidate !== 'object' || R389_ARRAY_IS_ARRAY(candidate)) {
+      throw r389PolicyError(
+        'R389_CANDIDATE_SET_INVALID',
+        'R389 candidates must be own-data records',
+        { candidateIndex: index }
+      );
+    }
     const handle = r389OwnEnumerableDataValue(candidate, 'handle');
     const skillName = r389OwnEnumerableDataValue(candidate, 'skill');
     if (!handle.known || handle.value !== 'candidate:' + String(index)
@@ -130,10 +137,12 @@ function r389ActorHasFullResource(input) {
   if (!observationEntry.known || !observationEntry.value) return false;
 
   const observation = observationEntry.value;
+  if (typeof observation !== 'object' || R389_ARRAY_IS_ARRAY(observation)) return false;
   const perspectiveEntry = r389OwnEnumerableDataValue(observation, 'perspective');
   const unitsEntry = r389OwnEnumerableDataValue(observation, 'units');
-  if (!perspectiveEntry.known || !unitsEntry.known
-      || !R389_ARRAY_IS_ARRAY(unitsEntry.value)) return false;
+  if (!perspectiveEntry.known || !perspectiveEntry.value
+      || typeof perspectiveEntry.value !== 'object' || R389_ARRAY_IS_ARRAY(perspectiveEntry.value)
+      || !unitsEntry.known || !R389_ARRAY_IS_ARRAY(unitsEntry.value)) return false;
 
   const actorRefEntry = r389OwnEnumerableDataValue(perspectiveEntry.value, 'actorRef');
   if (!actorRefEntry.known || typeof actorRefEntry.value !== 'string'
@@ -144,12 +153,14 @@ function r389ActorHasFullResource(input) {
     const unitEntry = r389OwnEnumerableDataValue(units, String(index));
     if (!unitEntry.known) return false;
     const unit = unitEntry.value;
+    if (!unit || typeof unit !== 'object' || R389_ARRAY_IS_ARRAY(unit)) return false;
     const refEntry = r389OwnEnumerableDataValue(unit, 'ref');
     if (!refEntry.known) return false;
     if (refEntry.value !== actorRefEntry.value) continue;
 
     const publicEntry = r389OwnEnumerableDataValue(unit, 'public');
-    if (!publicEntry.known || !publicEntry.value) return false;
+    if (!publicEntry.known || !publicEntry.value
+        || typeof publicEntry.value !== 'object' || R389_ARRAY_IS_ARRAY(publicEntry.value)) return false;
     const resource = r389OwnEnumerableDataValue(publicEntry.value, 'resource');
     const resourceMax = r389OwnEnumerableDataValue(publicEntry.value, 'resourceMax');
     return resource.known && resourceMax.known
@@ -164,6 +175,9 @@ function r389ActorHasFullResource(input) {
 }
 
 function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
+  if (!options || typeof options !== 'object' || R389_ARRAY_IS_ARRAY(options)) {
+    throw new TypeError('R389 descriptor options must be an own-data record');
+  }
   const idEntry = r389OwnEnumerableDataValue(options, 'id');
   if (!idEntry.known || typeof idEntry.value !== 'string'
       || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(idEntry.value)) {
@@ -217,6 +231,12 @@ function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
         return { decisionCount };
       },
       restoreState(snapshot) {
+        if (!snapshot || typeof snapshot !== 'object' || R389_ARRAY_IS_ARRAY(snapshot)) {
+          throw r389PolicyError(
+            'R389_POLICY_STATE_INVALID',
+            'R389 snapshot must be an own-data record'
+          );
+        }
         const count = r389OwnEnumerableDataValue(snapshot, 'decisionCount');
         if (!count.known || !R389_NUMBER_IS_SAFE_INTEGER(count.value) || count.value < 0) {
           throw r389PolicyError(
