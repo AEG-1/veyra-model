@@ -2426,10 +2426,10 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assertUnsafeTokenField('cost', Number.MAX_SAFE_INTEGER + 1);
   assertUnsafeTokenField('gain', 0.5);
   assertUnsafeTokenField('gain', Number.MAX_SAFE_INTEGER + 1);
-  // Match the actor's declared cap to the bad ledger value so the existing
-  // cap-mismatch guard cannot mask the safe-integer boundary under test.
-  assertUnsafeTokenField('max', 100.5, 100.5);
-  assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 1);
+  // Keep the actor's own cap valid so these assertions isolate the
+  // candidate envelope's tokenTransition.max safe-integer validator.
+  assertUnsafeTokenField('max', 100.5);
+  assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1);
 
   const fractionalActor = baseRoster();
   fractionalActor.roster[0].tokens = 0.5;
