@@ -74,6 +74,7 @@ for (const file of [
   'tests/live-hypothesis-decision-contract.cjs',
   'tests/live-mechanics-hypothesis-provider-contract.cjs',
   'tests/opponent-runtime-state-belief-contract.cjs',
+  'tests/opponent-policy-engine-shield-synergy-r824.cjs',
   'tests/strategic-mechanics-r824-continuation-consumer.cjs',
   'tests/opponent-policy-engine-poison-synergy-r824.cjs',
 ]) {
