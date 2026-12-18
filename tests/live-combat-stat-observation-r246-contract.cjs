@@ -8,6 +8,7 @@ const StrategicObservation = require('../src/strategy/strategic_observation.js')
 const {
   extractLiveCombatStatObservationsResearch246,
   projectResponseEventSequenceR246,
+  projectTauntLifecycleContextR246,
   ACTOR_ATTACK_FIELDS,
   TARGET_DEFENSE_FIELDS,
   EXCHANGE_FIELDS
@@ -1601,3 +1602,150 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
   assert.equal(poisonedStringCalls, 0);
   assert.equal(poisonedHasOwnCalls, 0);
 }
+
+
+// Taunt/Rampage event signals are joined only to the event actor/target's
+// current same-response Taunt tuple. The projection never assigns causality,
+// effect ownership, recipient, duration or an expiry clock.
+{
+  const source = makePayload({});
+  source.new_logs[0].details.skill.name = 'Taunt';
+  const ally = source.teams.ally.players_by_num['1'];
+  Object.defineProperties(ally, {
+    tauntTurnsRemaining: { value: 1, enumerable: true },
+    tauntSkipNextOwnerEnd: { value: false, enumerable: true },
+    tauntSource: { value: 'Taunt', enumerable: true }
+  });
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 0 });
+  const context = projectTauntLifecycleContextR246(batch);
+  assert.equal(context.schema, 'veyra.taunt_lifecycle_context.r246.v1');
+  assert.deepEqual(context.sourceResponse, {
+    identityKnownness: 'r246_issued_response_batch',
+    matchId: 90210,
+    turnNo: 17,
+    lastLogId: 1
+  });
+  assert.equal(context.events.length, 1);
+  const event = context.events[0];
+  assert.equal(event.eventRef, 'live-response:90210:log:1');
+  assert.equal(event.responseOrdinal, 0);
+  assert.deepEqual(event.signals, [{
+    signal: 'Taunt',
+    signalKind: 'skill_name',
+    sourcePath: 'new_logs[id=1].details.skill.name'
+  }]);
+  assert.equal(event.eventActor.ref, 'ally:1');
+  assert.equal(event.eventTarget.ref, 'enemy:1');
+  assert.deepEqual(event.eventActor.fields.map(row => [row.field, row.value, row.knownness]), [
+    ['tauntTurnsRemaining', 1, 'observed_numeric_positive'],
+    ['tauntSkipNextOwnerEnd', false, 'observed_boolean_false'],
+    ['tauntSource', 'Taunt', 'observed_enum_value']
+  ]);
+  assert.deepEqual(event.eventTarget.fields.map(row => [row.field, row.value, row.knownness]), [
+    ['tauntTurnsRemaining', null, 'absent'],
+    ['tauntSkipNextOwnerEnd', null, 'absent'],
+    ['tauntSource', null, 'absent']
+  ]);
+  assert.equal(event.eventActor.temporalScope, 'current_same_response_roster_not_event_time');
+  assert.equal(event.temporalScope, 'same_response_event_and_current_roster_cooccurrence_only');
+  assert.deepEqual(event.lifecycle, {
+    application: 'not_established',
+    applier: 'not_established',
+    recipient: 'not_established',
+    effectOwner: 'not_established',
+    duration: 'not_established',
+    refresh: 'not_established',
+    ownerClock: 'not_established',
+    expiry: 'not_established',
+    cleanse: 'not_established',
+    targetRedirection: 'not_established'
+  });
+  assert.equal(event.decisionEligible, false);
+  assert.equal(event.likelihood, null);
+  assert.deepEqual(context.readiness, {
+    decisionPointReady: false,
+    wprReady: false,
+    likelihoodsAssigned: false,
+    reason: 'same_response_event_and_roster_cooccurrence_does_not_establish_effect_application_or_owner_action_chronology'
+  });
+  assert.deepEqual(context.coverage, {
+    responseEventCount: 1,
+    tauntSignalEventCount: 1,
+    actorStateBoundCount: 1,
+    targetStateBoundCount: 1,
+    unresolvedActorStateCount: 0,
+    unresolvedTargetStateCount: 0
+  });
+  assert.equal(Object.isFrozen(context), true);
+  assert.equal(Object.isFrozen(event), true);
+  assert.equal(Object.isFrozen(event.eventActor.fields), true);
+  assert.equal(JSON.stringify(context).includes('synthetic-actor'), false);
+}
+
+// A status/passive effect discriminator is useful only when the source has
+// exactly one effect/curse/status alias. Competing aliases stay ambiguous.
+{
+  const source = makePayload({ status: 'Rampage Howl' }, 'status');
+  source.new_logs[0].details.skill.name = 'Unrelated Display Skill';
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const context = projectTauntLifecycleContextR246(batch);
+  assert.equal(context.events.length, 1);
+  assert.deepEqual(context.events[0].signals, [{
+    signal: 'Rampage Howl',
+    signalKind: 'effect_discriminator',
+    sourcePath: 'new_logs[id=1].details.formula.status'
+  }]);
+
+  const ambiguous = makePayload({
+    effect: 'Taunt',
+    curse: 'Rampage Howl'
+  }, 'status');
+  ambiguous.new_logs[0].details.skill.name = 'Unrelated Display Skill';
+  const ambiguousContext = projectTauntLifecycleContextR246(
+    extractLiveCombatStatObservationsResearch246(ambiguous));
+  assert.equal(ambiguousContext.events.length, 0,
+    'multiple effect aliases are ambiguous even when each is a recognized label');
+}
+
+// The actor and target fields are not rewritten as applier/recipient. If the
+// same-response roster was not projected, the context preserves that gap.
+{
+  const source = makePayload({});
+  source.new_logs[0].details.skill.name = 'Rampage Howl';
+  const batch = extractLiveCombatStatObservationsResearch246(source, {
+    includeRosterState: false
+  });
+  const context = projectTauntLifecycleContextR246(batch);
+  const event = context.events[0];
+  assert.equal(event.eventActor.ref, null);
+  assert.equal(event.eventActor.stateKnownness, 'same_response_roster_not_included');
+  assert.ok(event.eventActor.fields.every(row =>
+    row.knownness === 'same_response_roster_not_included' && row.value === null));
+  assert.equal(event.eventTarget.ref, null);
+  assert.equal(event.eventTarget.stateKnownness, 'same_response_roster_not_included');
+  assert.equal(context.coverage.unresolvedActorStateCount, 1);
+  assert.equal(context.coverage.unresolvedTargetStateCount, 1);
+}
+
+// Only the exact R246-issued batch may be projected, and a distinct R244
+// response snapshot cannot be paired with it.
+{
+  const source = makePayload({});
+  source.new_logs[0].details.skill.name = 'Taunt';
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  assert.throws(() => projectTauntLifecycleContextR246(structuredClone(batch)),
+    error => error && error.code === 'R246_TAUNT_LIFECYCLE_CONTEXT_BATCH_NOT_ISSUED');
+  const otherSource = makePayload({});
+  otherSource.last_log_id = 2;
+  otherSource.new_logs[0].id = 2;
+  const otherNormalized = GameClientState.normalizeGameClientBattleState(otherSource, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user'
+  });
+  assert.throws(() => projectTauntLifecycleContextR246(batch, otherNormalized),
+    error => error && error.code === 'R246_TAUNT_LIFECYCLE_CONTEXT_BATCH_NOT_ISSUED');
+  assert.deepEqual(StrategicObservation.projectTauntLifecycleContextR246(batch),
+    projectTauntLifecycleContextR246(batch),
+    'the maintained strategic-observation facade exposes the exact R246 context projection');
+}
+
