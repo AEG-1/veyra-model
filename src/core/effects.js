@@ -7655,6 +7655,7 @@ function applyRadiantGuardShield(owner, { applierId, connectedHit = false } = {}
     const error = new RangeError('Radiant Guard 12% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
+  assertShieldGrantWriteDestinations(owner, ['shield', 'radiantGuardShieldLayer']);
   owner.shield = amount;
   owner.radiantGuardShieldLayer = { remaining: amount, grantedTotal: amount, rate: 0.12,
     applierId: identity.applierId, expiryClock: 'recipient_owner_turn_start' };
@@ -7713,6 +7714,7 @@ function applySacredOathShield(owner, { applierId, connectedHit = false } = {}) 
     const error = new RangeError('Sacred Oath 18% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
+  assertShieldGrantWriteDestinations(owner, ['shield', 'sacredOathShieldLayer']);
   owner.shield = amount;
   owner.sacredOathShieldLayer = { remaining: amount, grantedTotal: amount, rate: 0.18,
     applierId: identity.applierId, recipientOwnerTurnsRemaining: 1,
@@ -7749,6 +7751,7 @@ function applyRadiantGuardSacredOathBundle(owner, { applierId, connectedHit = fa
     { source: 'sacred_oath', rate: 0.18, granted: sacred }
   ];
   const amount = radiant + sacred;
+  assertShieldGrantWriteDestinations(owner, ['shield', 'radiantGuardSacredOathBundle']);
   owner.shield = amount;
   owner.radiantGuardSacredOathBundle = { remaining: amount, grantedTotal: amount,
     applierId: identity.applierId, components, componentAllocation: 'unresolved',
