@@ -1139,12 +1139,14 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     const setMethodNames = ['has','add'];
     for (let index = 0; index < setMethodNames.length; index += 1) {
       const name = setMethodNames[index];
-      Object.defineProperty(Set.prototype, name, originals.set[name]);
+      // global Set is still poisoned until the captured binding is restored below.
+      Object.defineProperty(originals.globalSet.value.prototype, name, originals.set[name]);
     }
     const mapMethodNames = ['has','get','set'];
     for (let index = 0; index < mapMethodNames.length; index += 1) {
       const name = mapMethodNames[index];
-      Object.defineProperty(Map.prototype, name, originals.map[name]);
+      // global Map is still poisoned until the captured binding is restored below.
+      Object.defineProperty(originals.globalMap.value.prototype, name, originals.map[name]);
     }
     Object.defineProperty(String.prototype, 'trim', originals.trim);
     Object.defineProperty(String.prototype, 'startsWith', originals.startsWith);
