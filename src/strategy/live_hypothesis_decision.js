@@ -1134,11 +1134,10 @@ function preflightSourceFieldStatesForClone(roster) {
       tauntUnknown = true;
     }
 
+    // Any own Taunt tuple field is source-present, including zero/false.
+    // Never discard it and re-label that field as source-absent.
     for (let index = 0; index < tauntFields.length; index += 1) {
-      const descriptor = rowDescriptors[tauntFields[index]];
-      if (descriptor && (!hasValueDescriptor(descriptor) || descriptor.enumerable !== true)) {
-        tauntUnknown = true;
-      }
+      if (rowDescriptors[tauntFields[index]]) tauntUnknown = true;
     }
 
     const sidecarDescriptor = rowDescriptors.sourceFieldStates;
@@ -1161,9 +1160,19 @@ function preflightSourceFieldStatesForClone(roster) {
           // caller-owned prototype.
           sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
           if (inheritedTauntState(sidecarPrototype)) tauntUnknown = true;
+          // A present accessor/non-enumerable tuple tag is unknown, not absent.
+          for (let index = 0; index < tauntFields.length; index += 1) {
+            const descriptor = sidecarDescriptors[tauntFields[index]];
+            if (descriptor && (!hasValueDescriptor(descriptor) || descriptor.enumerable !== true)) {
+              tauntUnknown = true;
+            }
+          }
         } catch (_sidecarReflectionError) {
-          tauntUnknown = true;
-          sidecarDescriptors = null;
+          // The direct materializer API rejects an uninspectable sidecar before
+          // clone. The higher-level provider owns sanitization and omits such
+          // a sidecar before it reaches this strict boundary.
+          fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+            'sourceFieldStates descriptors must be safely readable before snapshotting');
         }
       }
     } else {
