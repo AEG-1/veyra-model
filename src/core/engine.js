@@ -418,7 +418,7 @@ function snapshotStatusProcConfig(procConfig) {
     // this result prevents repeated Proxy getPrototypeOf/descriptor traps from
     // presenting inconsistent inheritance between the discriminator/payload.
     const prototypeInfo = inspectStatusProcPrototype(proc, index, fields);
-    if (!effectDescriptor && prototypeInfo.engineSetHas(inheritedFields, 'effect')) {
+    if (!effectDescriptor && engineSetHas(prototypeInfo.inheritedFields, 'effect')) {
       const error = new TypeError('procConfig[' + index + '].effect must not be inherited');
       error.code = 'STRATEGY_PROC_CONFIG_INVALID';
       error.index = index;
