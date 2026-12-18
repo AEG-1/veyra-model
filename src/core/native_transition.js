@@ -1484,12 +1484,11 @@ const NATIVE_MECHANIC_STATE_FIELD_NAMES = Object.freeze([
 const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
 ]);
-// The maintained R244 Native producer emits at most 33 source tags:
+// The maintained R244 Native producer emits at most 32 strict source tags:
 // 10 core Engine fields + 4 Poison/Bleed fields + 2 Revive fields +
-// 5 R246 Stun/Burn fields + 3 Taunt fields + 1 Frostfire knownness tag +
-// 7 current combat-profile fields + alive. Keep this bounded consumer ceiling
-// aligned with the exact producer projection; roster rows with fewer
-// role-applicable profile fields naturally emit fewer tags.
+// 5 R246 Stun/Burn fields + 3 Taunt fields + 7 current combat-profile
+// fields + alive. Frostfire ledger knownness is a separate top-level
+// `frostfireEffectsFieldState` sidecar, not an R246 source-map member.
 const NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS = Object.freeze([
   // R244 core combatant fields (role is present only when it supplies class).
   'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
@@ -1500,8 +1499,6 @@ const NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS = Object.freeze([
   'reviveShieldAmount', 'reviveShieldTurns',
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
-  // Frostfire source knownness is diagnostic provenance, not an active Engine ledger.
-  'frostfireEffects',
   // The controlled actor contributes three attack and four defense channels;
   // non-actor rows contribute only their applicable defense channels.
   'attack_core_effective', 'equipment_attack', 'pet_attack_contribution',
