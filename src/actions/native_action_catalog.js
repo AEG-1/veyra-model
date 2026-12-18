@@ -19,6 +19,7 @@ const TOKEN_BOUNDARY_DEFINE_PROPERTY = Object.defineProperty;
 const TOKEN_BOUNDARY_OBJECT_KEYS = Object.keys;
 const TOKEN_BOUNDARY_ERROR = Error;
 const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
+const TOKEN_BOUNDARY_ARRAY_MAP = Array.prototype.map;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
 const TOKEN_BOUNDARY_OBJECT_IS_FROZEN = Object.isFrozen;
 const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
@@ -37,6 +38,10 @@ function tokenBoundaryWeakMapGet(map, key) {
 
 function tokenBoundaryWeakMapSet(map, key, value) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_WEAK_MAP_SET, map, [key, value]);
+}
+
+function tokenBoundaryArrayMap(array, callback) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_MAP, array, [callback]);
 }
 
 function tokenBoundarySetAdd(set, value) {
@@ -4041,7 +4046,7 @@ function createNativeLegalActionProvider({
         evidence: runtimeInventory.evidence ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(runtimeInventory.evidence)) : null,
         mode: runtimeInventory.mode
       }),
-      skillDispositionReport: TOKEN_BOUNDARY_OBJECT_FREEZE(classKitSkillNames.map(skillName => {
+      skillDispositionReport: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArrayMap(classKitSkillNames, skillName => {
         const entry = skillDispositionByName.get(skillName);
         if (!entry) {
           return TOKEN_BOUNDARY_OBJECT_FREEZE({
