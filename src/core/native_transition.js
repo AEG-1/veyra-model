@@ -1302,6 +1302,99 @@ function applyTokenGain(actor, token) {
   };
 }
 
+const NATIVE_CURRENT_VIEWER_TOKEN_DESCRIPTOR_OBSERVATION_SCHEMA =
+  'veyra.current_viewer_token_descriptor_observations.v1';
+const NATIVE_CURRENT_VIEWER_TOKEN_DESCRIPTOR_FIELDS = Object.freeze([
+  'cost',
+  'cost_base',
+  'cost_scaled',
+  'cost_multiplier',
+  'free_token_chance',
+  'free_token_chance_mode'
+]);
+
+// Preserve only the bounded token-related fields in the current-viewer
+// descriptor snapshot. These are source observations, not token rules:
+// canonical cost, gain, refund and proc semantics remain independently owned.
+function currentViewerTokenDescriptorObservations(currentViewerSkillDescriptor) {
+  if (!currentViewerSkillDescriptor || typeof currentViewerSkillDescriptor !== 'object'
+      || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(currentViewerSkillDescriptor)) return null;
+  const descriptor = currentViewerSkillDescriptor.descriptor;
+  const metadata = descriptor && typeof descriptor === 'object'
+    ? descriptor.descriptorMetadata : null;
+  if (!metadata || typeof metadata !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(metadata)
+      || !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(metadata.sourceFieldsPresent)) return null;
+  const rawDescriptor = metadata.rawDescriptor;
+  if (!rawDescriptor || typeof rawDescriptor !== 'object'
+      || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(rawDescriptor)) return null;
+
+  const fields = [];
+  for (let fieldIndex = 0;
+    fieldIndex < NATIVE_CURRENT_VIEWER_TOKEN_DESCRIPTOR_FIELDS.length;
+    fieldIndex += 1) {
+    const field = NATIVE_CURRENT_VIEWER_TOKEN_DESCRIPTOR_FIELDS[fieldIndex];
+    const sourcePresent = nativeSnapshotArrayIncludes(metadata.sourceFieldsPresent, field);
+    let ownDescriptor = null;
+    let reflectionFailed = false;
+    try {
+      ownDescriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptor, field) || null;
+    } catch (_reflectionError) {
+      reflectionFailed = true;
+    }
+    const rawOwnPropertyPresent = reflectionFailed ? null : ownDescriptor !== null;
+    const rawOwnDataPresent = Boolean(ownDescriptor
+      && nativeSnapshotHasOwn(ownDescriptor, 'value'));
+    let valueType = 'absent';
+    let value = null;
+    if (reflectionFailed) {
+      valueType = 'reflection_failure';
+    } else if (ownDescriptor && !rawOwnDataPresent) {
+      valueType = 'accessor';
+    } else if (rawOwnDataPresent) {
+      const rawValue = ownDescriptor.value;
+      if (rawValue === null) {
+        valueType = 'null';
+      } else if (typeof rawValue === 'number') {
+        valueType = NATIVE_SNAPSHOT_NUMBER_IS_FINITE(rawValue)
+          ? 'number' : 'non_finite_number';
+        if (valueType === 'number') value = rawValue;
+      } else if (typeof rawValue === 'string') {
+        valueType = 'string';
+        value = rawValue;
+      } else if (typeof rawValue === 'boolean') {
+        valueType = 'boolean';
+        value = rawValue;
+      } else if (typeof rawValue === 'undefined') {
+        valueType = 'undefined';
+      } else if (typeof rawValue === 'object') {
+        try {
+          valueType = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(rawValue) ? 'array' : 'object';
+        } catch (_arrayTypeError) {
+          valueType = 'reflection_failure';
+        }
+      } else {
+        valueType = 'unsupported';
+      }
+    }
+    nativeSnapshotAppendArrayValue(fields, {
+      field,
+      sourcePresent,
+      rawOwnPropertyPresent,
+      rawOwnDataPresent,
+      sourcePresenceMatchesSnapshot: rawOwnPropertyPresent === null
+        ? null : sourcePresent === rawOwnPropertyPresent,
+      valueType,
+      value
+    });
+  }
+  return {
+    schema: NATIVE_CURRENT_VIEWER_TOKEN_DESCRIPTOR_OBSERVATION_SCHEMA,
+    descriptorSchema: typeof metadata.descriptorSchema === 'string'
+      ? metadata.descriptorSchema : null,
+    fields
+  };
+}
+
 function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterState }) {
   const actorBefore = byId(beforeState, action.actorId, 'pre-action actor');
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
@@ -1350,6 +1443,8 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
           ? currentViewerSkillEvidence.source : null,
         currentViewerCostFieldPresent: NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(currentViewerSkillEvidence?.sourceFieldsPresent)
           ? nativeSnapshotArrayIncludes(currentViewerSkillEvidence.sourceFieldsPresent, 'cost') : null,
+        currentViewerTokenDescriptorObservations:
+          currentViewerTokenDescriptorObservations(action.currentViewerSkillDescriptor),
         transitionEvidence: typeof tokenTransitionEvidence === 'string'
           ? tokenTransitionEvidence : null
       }
