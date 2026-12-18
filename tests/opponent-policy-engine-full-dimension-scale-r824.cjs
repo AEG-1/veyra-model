@@ -186,6 +186,7 @@ function createLegalActionsProvider() {
           skill: skillName,
           kind: 'atk',
           targetId,
+          cost,
           turnBonus: 1,
           ...(cost > 0 ? {
             tokenTransition: {
@@ -337,10 +338,11 @@ function createResponsePolicy(definition) {
   }
 
   if (definition.family === 'r377_engine_plus_game_managed') {
-    const engine = Ensemble.createR376OpponentPolicyDescriptor({
-      id: definition.engineComponent.id, version: definition.engineComponent.version,
-      seed: definition.engineComponent.seed, defaultProfile: definition.engineComponent.defaultProfile
+    const engine = Ensemble.createR381TokenConservationPolicyDescriptor({
+      id: definition.engineComponent.id
     });
+    assert.equal(engine.version, definition.engineComponent.version,
+      'the R377 Engine-controlled actor must use the manifest-pinned R381 engine policy version');
     const gameManaged = Ensemble.createR376OpponentPolicyDescriptor({
       id: definition.gameManagedComponent.id, version: definition.gameManagedComponent.version,
       seed: definition.gameManagedComponent.seed, defaultProfile: definition.gameManagedComponent.defaultProfile
@@ -355,8 +357,15 @@ function createResponsePolicy(definition) {
       descriptor,
       metadata: {
         family: definition.family, sourceClass: 'simulator_assumption',
-        engineComponent: { id: engine.id, version: engine.version, configSha256: engine.configSha256 },
-        gameManagedComponent: { id: gameManaged.id, version: gameManaged.version, configSha256: gameManaged.configSha256 }
+        engineComponent: {
+          family: 'r381_token_conservation_engine_strategy',
+          selectionRule: 'minimum_canonical_nonnegative_skill_book_token_cost',
+          id: engine.id, version: engine.version, configSha256: engine.configSha256
+        },
+        gameManagedComponent: {
+          family: 'r376_game_managed_rotation',
+          id: gameManaged.id, version: gameManaged.version, configSha256: gameManaged.configSha256
+        }
       }
     };
   }

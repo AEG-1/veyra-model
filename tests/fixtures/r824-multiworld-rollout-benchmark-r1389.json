@@ -50,15 +50,9 @@
       "engineActorRef": "self:1",
       "rosterSize": 5,
       "engineComponent": {
-        "id": "r824-full-dimension-r377-engine-component",
-        "version": "r376-full-dimension-capacity-v1",
-        "seed": 82601,
-        "defaultProfile": {
-          "rotationSlots": [
-            "Judgment Bash"
-          ],
-          "targetType": "st_high"
-        }
+        "id": "r824-full-dimension-r381-engine-component",
+        "version": "r381-token-conservation-v1",
+        "selectionRule": "minimum_canonical_nonnegative_skill_book_token_cost"
       },
       "gameManagedComponent": {
         "id": "r824-full-dimension-r377-game-managed-component",
@@ -69,8 +63,10 @@
             "Slash"
           ],
           "targetType": "st_low"
-        }
-      }
+        },
+        "family": "r376_game_managed_rotation"
+      },
+      "familyDescription": "R381 Engine-controlled actor self:1 plus R376 managed responses for the remaining same-side actors"
     },
     {
       "family": "r378_synthetic_timeout_trace_hypothesis",
