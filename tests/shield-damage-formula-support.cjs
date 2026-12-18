@@ -530,6 +530,72 @@ async function main() {
     assert.equal(target.oathShieldLayer.remaining, 10);
   }
 
+  // The same post-snapshot boundary also protects Saint's Miracle Thread.
+  // A shield-layer descriptor trap may replace ambient Math.round before the
+  // lethal HP branch, but the captured Engine intrinsic must still complete the
+  // full damage/revival result.
+  {
+    const originalRoundDescriptor = Object.getOwnPropertyDescriptor(Math, 'round');
+    let poisonInstalled = false;
+    let poisonedRoundCalls = 0;
+    const sourceLayer = new Proxy({
+      remaining: 20,
+      capacity: 30,
+      turnsRemaining: 1
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'remaining' && !poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(Math, 'round', {
+            value() {
+              poisonedRoundCalls += 1;
+              throw new Error('ambient Math.round must not run after shield snapshot callbacks');
+            },
+            writable: originalRoundDescriptor.writable,
+            enumerable: originalRoundDescriptor.enumerable,
+            configurable: originalRoundDescriptor.configurable
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const saint = makeCombatant('apply-damage-poisoned-round-miracle-thread', {
+      className: 'Saint',
+      hp: 5,
+      maxHP: 100,
+      shield: 20
+    });
+    // Retain the caller-owned Proxy; makeCombatant normally clones its ledgers.
+    saint.oathShieldLayer = sourceLayer;
+    let result = null;
+    let failure = null;
+    try {
+      result = api.effects.applyDamage(saint, 30);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(Math, 'round', originalRoundDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Math, 'round'), originalRoundDescriptor,
+      'the exact original Math.round descriptor is restored');
+    assert.equal(poisonInstalled, true,
+      'the shield snapshot invokes the hostile nested descriptor trap');
+    assert.equal(poisonedRoundCalls, 0,
+      'Miracle Thread uses the captured Math.round after shield inspection');
+    assert.equal(failure, null,
+      'a poisoned ambient rounding helper does not interrupt the completed damage transition');
+    assert.equal(result.blocked, 20);
+    assert.equal(result.dealt, 5);
+    assert.equal(result.revived, true);
+    assert.equal(result.revivedHP, 20);
+    assert.equal(result.hpAfter, 20);
+    assert.equal(saint.hp, 20);
+    assert.equal(saint.alive, true);
+    assert.equal(saint.shield, 0);
+    assert.equal(saint.oathShieldLayer, null);
+    assert.equal(saint.miracleThreadUsed, true);
+  }
+
   // With exactly one active Oathshield source, a known damage transaction
   // consumes only that layer and reports shield-blocked vs HP-removed amounts.
   const oath = makeCombatant('oath-shield', {
