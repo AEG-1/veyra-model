@@ -48,7 +48,7 @@ function branchHistoryFreeze(value) {
   return BRANCH_HISTORY_INTRINSICS.objectFreeze(value);
 }
 function branchHistoryClone(value) {
-  return BRANCH_HISTORY_INTRINSICS.branchHistoryClone(value);
+  return BRANCH_HISTORY_INTRINSICS.structuredClone(value);
 }
 function branchHistoryKeys(value) {
   return BRANCH_HISTORY_INTRINSICS.objectKeys(value);
