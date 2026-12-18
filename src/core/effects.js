@@ -7291,7 +7291,7 @@ function inspectDotOwnerStartTicksApplied(unit, {
   if ((requireWritable || (requireWritableWhenTrue && value === true)) && !writable) {
     fail('not_writable');
   }
-  return { value, writable, descriptor };
+  return { value, writable };
 }
 function inspectMiracleThreadHealCut(unit, {
   required = true,
@@ -7362,59 +7362,27 @@ function inspectMiracleThreadHealCut(unit, {
 // trap can change the Party AP source). Keep those earlier lifecycle writes
 // inside the same failure boundary: if the following ledger commit rejects,
 // restore both tuples to their exact pre-owner-end descriptors.
-function sameOwnerTurnOwnDataDescriptor(actual, expected) {
-  if (actual == null || expected == null) return actual == null && expected == null;
-  return effectsHasOwnProperty(actual, 'value')
-    && effectsHasOwnProperty(expected, 'value')
-    && EFFECTS_OBJECT_IS(actual.value, expected.value)
-    && actual.writable === expected.writable
-    && actual.enumerable === expected.enumerable
-    && actual.configurable === expected.configurable;
-}
-
-function restoreOwnerTurnStatusDescriptors(
-  unit, tauntState, bleedStatus, poisonStatus, burnStatus, dotOwnerPhase, cause
-) {
+function restoreOwnerTurnStatusDescriptors(unit, tauntState, bleedStatus, cause) {
   let rollbackFailureField = null;
-  const originalDescriptors = [
-    ['tauntTurnsRemaining', tauntState.descriptors.tauntTurnsRemaining],
-    ['tauntSkipNextOwnerEnd', tauntState.descriptors.tauntSkipNextOwnerEnd],
-    ['tauntSource', tauntState.descriptors.tauntSource],
-    ['bleedStacks', bleedStatus.stacksDescriptor],
-    ['bleedTurns', bleedStatus.turnsDescriptor],
-    ['poisonTurns', poisonStatus.turnsDescriptor],
-    ['poisoned', poisonStatus.poisonedDescriptor],
-    ['burnTurns', burnStatus.descriptors.burnTurns],
-    ['burnDamagePenaltyActive', burnStatus.descriptors.burnDamagePenaltyActive],
-    ['burnActionPending', burnStatus.descriptors.burnActionPending],
-    ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor]
-  ];
   const restore = (field, descriptor) => {
     try {
-      if (descriptor === null) {
-        EFFECTS_REFLECT_DELETE_PROPERTY(unit, field);
-      } else {
-        EFFECTS_REFLECT_DEFINE_PROPERTY(unit, field, descriptor);
-      }
+      EFFECTS_REFLECT_DEFINE_PROPERTY(unit, field, descriptor);
     } catch (_rollbackError) {
-      // The two complete descriptor sweeps below decide whether restoration
+      // The two complete descriptor sweeps below decide whether rollback
       // actually succeeded; a Proxy's Boolean acknowledgement is insufficient.
     }
   };
 
-  for (let fieldIndex = 0; fieldIndex < originalDescriptors.length; fieldIndex += 1) {
-    const entry = originalDescriptors[fieldIndex];
-    restore(entry[0], entry[1]);
+  for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+    const field = TAUNT_STATUS_FIELDS[fieldIndex];
+    restore(field, tauntState.descriptors[field]);
   }
+  restore('bleedStacks', bleedStatus.stacksDescriptor);
+  restore('bleedTurns', bleedStatus.turnsDescriptor);
 
-  // Restore traps can mutate fields which have already passed an individual
-  // postcondition. Verify every DoT, Taunt and Bleed descriptor only after all
-  // restoration traps have returned, and repeat the complete sweep to catch
-  // one-shot re-entrant mutations.
   for (let pass = 0; pass < 2; pass += 1) {
-    for (let fieldIndex = 0; fieldIndex < originalDescriptors.length; fieldIndex += 1) {
-      const field = originalDescriptors[fieldIndex][0];
-      const expected = originalDescriptors[fieldIndex][1];
+    for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+      const field = TAUNT_STATUS_FIELDS[fieldIndex];
       let actual;
       try {
         actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
@@ -7422,7 +7390,26 @@ function restoreOwnerTurnStatusDescriptors(
         if (rollbackFailureField === null) rollbackFailureField = field;
         continue;
       }
-      if (!sameOwnerTurnOwnDataDescriptor(actual, expected)
+      if (!sameTauntOwnDataDescriptor(actual, tauntState.descriptors[field])
+          && rollbackFailureField === null) {
+        rollbackFailureField = field;
+      }
+    }
+
+    const bleedFields = ['bleedStacks', 'bleedTurns'];
+    const bleedDescriptors = [
+      bleedStatus.stacksDescriptor, bleedStatus.turnsDescriptor
+    ];
+    for (let fieldIndex = 0; fieldIndex < bleedFields.length; fieldIndex += 1) {
+      const field = bleedFields[fieldIndex];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+      } catch (_reflectionError) {
+        if (rollbackFailureField === null) rollbackFailureField = field;
+        continue;
+      }
+      if (!sameBleedOwnDataDescriptor(actual, bleedDescriptors[fieldIndex])
           && rollbackFailureField === null) {
         rollbackFailureField = field;
       }
@@ -7431,7 +7418,7 @@ function restoreOwnerTurnStatusDescriptors(
 
   if (rollbackFailureField !== null) {
     const error = new EFFECTS_ERROR_CONSTRUCTOR(
-      'Owner-turn status rollback failed after a later lifecycle commit rejected'
+      'Owner-turn lifecycle rollback failed after a later ledger commit rejected'
     );
     error.code = 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED';
     error.field = rollbackFailureField;
@@ -7440,43 +7427,6 @@ function restoreOwnerTurnStatusDescriptors(
   }
 }
 
-function writeDotOwnerStartPhaseMarker(unit, status) {
-  if (!status.value) return;
-  const before = status.descriptor;
-  const expected = { ...before, value: false };
-  const fail = reason => {
-    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
-      'DoT owner-start phase marker could not be committed as part of the owner-turn prelude'
-    );
-    error.code = 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID';
-    error.field = 'dotOwnerStartTicksApplied';
-    error.reason = reason;
-    throw error;
-  };
-  const verify = (expectedDescriptor, reason) => {
-    let actual;
-    try {
-      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'dotOwnerStartTicksApplied');
-    } catch (_reflectionError) {
-      fail('reflection_failure');
-    }
-    if (!sameOwnerTurnOwnDataDescriptor(actual, expectedDescriptor)) fail(reason);
-  };
-
-  // The phase marker participates in the same DoT transaction as its clocks.
-  // Recheck before and after the write because descriptor traps may re-enter.
-  verify(before, 'destination_changed_after_preflight');
-  verify(before, 'destination_changed_after_preflight');
-  let accepted = false;
-  try {
-    accepted = EFFECTS_REFLECT_SET(unit, 'dotOwnerStartTicksApplied', false);
-  } catch (_writeError) {
-    fail('write_failure');
-  }
-  if (!accepted) fail('write_failure');
-  verify(expected, 'postcondition_mismatch');
-  verify(expected, 'postcondition_mismatch');
-}
 function advanceOwnerTurn(unit) {
   const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
@@ -7567,18 +7517,12 @@ function advanceOwnerTurn(unit) {
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
-  // The owner-turn DoT / Taunt / Bleed / Party AP prelude is one failure
-  // boundary. Each existing writer keeps its own source validation and timing;
-  // if a later tuple or Party AP reflection pass rejects, restore every exact
-  // pre-prelude descriptor so no subset of these clocks consumes the turn.
-  const burnUpdates = BURN_STATUS_CREATE(null);
-  burnUpdates.burnActionPending = false;
-  if (dotOwnerTurnWasPrepared && burnTurnsBefore > 0) {
-    burnUpdates.burnTurns = burnTurnsAfter;
-  }
-  if (burnTurnsAfter === 0) {
-    burnUpdates.burnDamagePenaltyActive = false;
-  }
+  // These three writes form one owner-end prelude. Taunt and Bleed each
+  // verify their own tuple, while Party AP performs a final source/destination
+  // reflection pass after those writes. If that later pass rejects, restore the
+  // already-written Taunt and Bleed tuples before returning the error; a failed
+  // owner-end must not consume one effect clock while leaving the other ledger
+  // unadvanced.
   try {
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
@@ -7598,21 +7542,23 @@ function advanceOwnerTurn(unit) {
       }
       writeBleedDataFields(unit, bleedWrites);
     }
-    if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
-      writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
-    }
-    writeBurnStatusFields(unit, burnUpdates, burnStatus);
-    if (dotOwnerTurnWasPrepared) {
-      writeDotOwnerStartPhaseMarker(unit, dotOwnerPhase);
-    }
     partyArmorPenOwnerTurnPlan.commit();
   } catch (ownerTurnCommitError) {
     restoreOwnerTurnStatusDescriptors(
-      unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
-      dotOwnerPhase, ownerTurnCommitError
+      unit, tauntStateBefore, bleedStatus, ownerTurnCommitError
     );
     throw ownerTurnCommitError;
   }
+  if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
+    writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
+  }
+  unit.burnActionPending = false;
+
+  if (dotOwnerTurnWasPrepared) {
+    if (burnTurnsBefore > 0) unit.burnTurns = burnTurnsAfter;
+    unit.dotOwnerStartTicksApplied = false;
+  }
+  if (burnTurnsAfter === 0) unit.burnDamagePenaltyActive = false;
   const dotDurationAfter = {
     poisonTurns: poisonStatus.hasTurnCounter ? unit.poisonTurns : 0,
     burnTurns: burnTurnsAfter,
