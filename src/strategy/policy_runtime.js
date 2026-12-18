@@ -2,6 +2,7 @@
 const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   reflectApply: Reflect.apply,
   arrayIsArray: Array.isArray,
+  arrayConstructor: Array,
   arrayMap: Array.prototype.map,
   arrayFilter: Array.prototype.filter,
   arrayFlatMap: Array.prototype.flatMap,
@@ -11,13 +12,106 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   setHas: Set.prototype.has,
   setAdd: Set.prototype.add,
   stringTrim: String.prototype.trim,
+  stringMatch: String.prototype.match,
   stringStartsWith: String.prototype.startsWith,
-  numberIsSafeInteger: Number.isSafeInteger
+  numberIsSafeInteger: Number.isSafeInteger,
+  numberIsFinite: Number.isFinite,
+  objectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  objectGetPrototypeOf: Object.getPrototypeOf,
+  objectDefineProperty: Object.defineProperty,
+  reflectOwnKeys: Reflect.ownKeys,
+  objectHasOwnProperty: Object.prototype.hasOwnProperty,
+  weakMapConstructor: WeakMap,
+  weakMapGet: WeakMap.prototype.get,
+  weakMapSet: WeakMap.prototype.set
 });
+const POLICY_SNAPSHOT_INHERITED_FIELDS = new POLICY_RUNTIME_INTRINSICS.weakMapConstructor();
 function runtimeArrayIsArray(value) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(
-    POLICY_RUNTIME_INTRINSICS.arrayIsArray, Array, [value]);
+    POLICY_RUNTIME_INTRINSICS.arrayIsArray, null, [value]);
 }
+function policyIsArray(value) {
+  try {
+    return {
+      status: 'data',
+      value: POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.arrayIsArray, Array, [value])
+    };
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: false };
+  }
+}
+
+function policyInheritedFieldStatus(record, field) {
+  const seen = [];
+  let current = record;
+  for (let depth = 0; depth < 32; depth += 1) {
+    let prototype;
+    try {
+      prototype = POLICY_RUNTIME_INTRINSICS.objectGetPrototypeOf(current);
+    } catch (_reflectionError) {
+      return 'reflection_failure';
+    }
+    if (prototype === null) return 'absent';
+    for (let index = 0; index < seen.length; index += 1) {
+      if (seen[index] === prototype) return 'reflection_failure';
+    }
+    seen[seen.length] = prototype;
+    let descriptor;
+    try {
+      descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(prototype, field);
+    } catch (_reflectionError) {
+      return 'reflection_failure';
+    }
+    if (descriptor) return 'inherited';
+    current = prototype;
+  }
+  return 'reflection_failure';
+}
+
+function policySnapshotDenseArray(value, maximumLength = 64) {
+  const arrayCheck = policyIsArray(value);
+  if (arrayCheck.status !== 'data') {
+    return { status: arrayCheck.status, value: [] };
+  }
+  if (arrayCheck.value !== true) return { status: 'malformed', value: [] };
+
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, 'length');
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: [] };
+  }
+  if (!lengthDescriptor
+      || !POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, lengthDescriptor, ['value'])
+      || lengthDescriptor.enumerable !== false
+      || !POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > maximumLength) {
+    return { status: 'invalid_length', value: [] };
+  }
+
+  const snapshot = new POLICY_RUNTIME_INTRINSICS.arrayConstructor(lengthDescriptor.value);
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let descriptor;
+    try {
+      descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, `${index}`);
+    } catch (_reflectionError) {
+      return { status: 'reflection_failure', value: [] };
+    }
+    if (!descriptor) return { status: 'sparse', value: [] };
+    if (descriptor.enumerable !== true) return { status: 'non_enumerable', value: [] };
+    if (!POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value']
+    )) {
+      return { status: 'accessor', value: [] };
+    }
+    snapshot[index] = descriptor.value;
+  }
+  return { status: 'data', value: snapshot };
+}
+
 function runtimeArrayMap(value, callback) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayMap, value, [callback]);
 }
@@ -71,6 +165,7 @@ function runtimeUniqueStrings(values) {
   return output;
 }
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
+const { snapshotCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
@@ -87,23 +182,87 @@ const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
 ]);
 const POSITIVE_ACTOR_FEATURE_MAXIMA = runtimeBuildSet(['maxHP', 'resourceMax', 'tokensMax']);
 
-function collectUnknownActorFeatureInputs(actor) {
+function policyReadOwnDataField(record, field) {
+  if (!record || typeof record !== 'object') {
+    return { status: 'invalid_record', value: undefined };
+  }
+  const arrayCheck = policyIsArray(record);
+  if (arrayCheck.status !== 'data') {
+    return { status: arrayCheck.status, value: undefined };
+  }
+  if (arrayCheck.value) return { status: 'invalid_record', value: undefined };
+
+  let descriptor;
+  try {
+    descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(record, field);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: undefined };
+  }
+  if (!descriptor) {
+    // The shared Effects row snapshot removes caller prototypes before Engine
+    // materialization. Restore the original inherited-vs-missing distinction
+    // only in this private knownness channel; never reattach the caller chain.
+    if (POLICY_SNAPSHOT_INHERITED_FIELDS) {
+      const inheritedFields = POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.weakMapGet,
+        POLICY_SNAPSHOT_INHERITED_FIELDS,
+        [record]
+      );
+      if (inheritedFields) {
+        for (let index = 0; index < inheritedFields.length; index += 1) {
+          if (inheritedFields[index] === field) {
+            return { status: 'inherited', value: undefined };
+          }
+        }
+      }
+    }
+    const inherited = policyInheritedFieldStatus(record, field);
+    return {
+      status: inherited === 'absent' ? 'missing' : inherited,
+      value: undefined
+    };
+  }
+  if (!POLICY_RUNTIME_INTRINSICS.reflectApply(
+    POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value']
+  )) {
+    return { status: 'accessor', value: undefined };
+  }
+  return { status: 'data', value: descriptor.value };
+}
+
+function captureActorFeatureProfile(actor) {
   const unknownInputs = [];
-  if (!actor || typeof actor !== 'object' || runtimeArrayIsArray(actor)) {
-    return [{ field: 'actor', state: 'missing_actor_profile' }];
+  const profile = {};
+  if (!actor || typeof actor !== 'object') {
+    return {
+      profile,
+      unknownInputs: [{ field: 'actor', state: 'missing_actor_profile' }]
+    };
+  }
+  const actorArrayCheck = policyIsArray(actor);
+  if (actorArrayCheck.status !== 'data' || actorArrayCheck.value) {
+    return {
+      profile,
+      unknownInputs: [{
+        field: 'actor',
+        state: actorArrayCheck.status === 'data' ? 'invalid_record' : actorArrayCheck.status
+      }]
+    };
   }
   for (let fieldIndex = 0; fieldIndex < REQUIRED_ACTOR_FEATURE_FIELDS.length; fieldIndex += 1) {
     const field = REQUIRED_ACTOR_FEATURE_FIELDS[fieldIndex];
-    if (!Object.prototype.hasOwnProperty.call(actor, field)) {
-      unknownInputs.push({ field, state: 'missing' });
+    const captured = policyReadOwnDataField(actor, field);
+    if (captured.status !== 'data') {
+      unknownInputs.push({ field, state: captured.status });
       continue;
     }
-    const value = actor[field];
+    const value = captured.value;
+    profile[field] = value;
     if (value === null) {
       unknownInputs.push({ field, state: 'explicit_null' });
       continue;
     }
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    if (typeof value !== 'number' || !POLICY_RUNTIME_INTRINSICS.numberIsFinite(value) || value < 0) {
       unknownInputs.push({ field, state: 'malformed' });
       continue;
     }
@@ -111,17 +270,27 @@ function collectUnknownActorFeatureInputs(actor) {
       unknownInputs.push({ field, state: 'nonpositive_maximum' });
     }
   }
-  if (typeof actor.tokens === 'number' && Number.isFinite(actor.tokens)
-      && typeof actor.tokensMax === 'number' && Number.isFinite(actor.tokensMax)
-      && actor.tokens > actor.tokensMax) {
+  if (typeof profile.tokens === 'number' && POLICY_RUNTIME_INTRINSICS.numberIsFinite(profile.tokens)
+      && typeof profile.tokensMax === 'number' && POLICY_RUNTIME_INTRINSICS.numberIsFinite(profile.tokensMax)
+      && profile.tokens > profile.tokensMax) {
     unknownInputs.push({ field: 'tokens', state: 'exceeds_maximum' });
   }
-  if (typeof actor.class !== 'string' || !runtimeStringTrim(actor.class)) {
-    unknownInputs.push({ field: 'class', state: 'missing_or_malformed' });
-  } else if (!runtimeArrayIncludes(actorClassFeatures, 'actorClass_' + slug(actor.class))) {
-    unknownInputs.push({ field: 'class', state: 'not_in_model_vocabulary' });
+  const classField = policyReadOwnDataField(actor, 'class');
+  if (classField.status !== 'data') {
+    unknownInputs.push({ field: 'class', state: classField.status });
+  } else {
+    profile.class = classField.value;
+    if (typeof classField.value !== 'string' || !runtimeStringTrim(classField.value)) {
+      unknownInputs.push({ field: 'class', state: 'missing_or_malformed' });
+    } else if (!runtimeArrayIncludes(actorClassFeatures, 'actorClass_' + slug(classField.value))) {
+      unknownInputs.push({ field: 'class', state: 'not_in_model_vocabulary' });
+    }
   }
-  return unknownInputs;
+  return { profile, unknownInputs };
+}
+
+function collectUnknownActorFeatureInputs(actor) {
+  return captureActorFeatureProfile(actor).unknownInputs;
 }
 
 function throwActorFeatureKnownnessError(unknownInputs) {
@@ -133,70 +302,228 @@ function throwActorFeatureKnownnessError(unknownInputs) {
 }
 
 function buildActionValueFeatures(observation, candidate) {
-  const units = runtimeArrayIsArray(observation?.units) ? observation.units : [];
-  const actorRef = observation?.perspective?.actorRef;
+  const unknownInputs = [];
+  const unitsField = policyReadOwnDataField(observation, 'units');
+  const unitsSnapshot = unitsField.status === 'data'
+    ? policySnapshotDenseArray(unitsField.value)
+    : { status: unitsField.status, value: [] };
+  const units = unitsSnapshot.value;
+  if (unitsSnapshot.status !== 'data') {
+    unknownInputs.push({ field: 'units', state: unitsSnapshot.status });
+  }
+  const perspectiveField = policyReadOwnDataField(observation, 'perspective');
+  const actorRefField = perspectiveField.status === 'data'
+    ? policyReadOwnDataField(perspectiveField.value, 'actorRef')
+    : { status: perspectiveField.status, value: undefined };
+  const actorRef = actorRefField.status === 'data' ? actorRefField.value : undefined;
   const hasActorRef = typeof actorRef === 'string' && runtimeStringTrim(actorRef).length > 0;
-  const actorMatches = hasActorRef
-    ? runtimeArrayFilter(units, unit => unit && typeof unit.ref === 'string' && unit.ref === actorRef)
-    : [];
+  const actorMatches = [];
+  if (hasActorRef) {
+    for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+      const unit = units[unitIndex];
+      const refField = policyReadOwnDataField(unit, 'ref');
+      if (refField.status === 'data'
+          && typeof refField.value === 'string' && refField.value === actorRef) {
+        actorMatches[actorMatches.length] = unit;
+      }
+    }
+  }
   const actor = actorMatches.length === 1 ? actorMatches[0] : null;
-  const actorPublic = actor?.public;
-  const unknownInputs = collectUnknownActorFeatureInputs(actorPublic);
+  const actorPublicField = actor
+    ? policyReadOwnDataField(actor, 'public')
+    : { status: 'missing', value: undefined };
+  const actorProfile = actorPublicField.status === 'data'
+    ? captureActorFeatureProfile(actorPublicField.value)
+    : {
+      profile: {},
+      unknownInputs: [{
+        field: 'public',
+        state: actorPublicField.status === 'missing' ? 'missing' : actorPublicField.status
+      }]
+    };
+  const actorPublic = actorProfile.profile;
+  for (let index = 0; index < actorProfile.unknownInputs.length; index += 1) {
+    unknownInputs.push(actorProfile.unknownInputs[index]);
+  }
   if (actorMatches.length !== 1) {
-    unknownInputs.push({ field: 'actorRef', state: actorMatches.length ? 'ambiguous_actor_reference' : 'missing_actor_reference' });
+    unknownInputs.push({
+      field: 'actorRef',
+      state: actorMatches.length ? 'ambiguous_actor_reference' : 'missing_actor_reference'
+    });
   }
   // Living fractions are learned features, so unknown life state must not be
-  // collapsed into "dead". Every observed unit needs an explicit boolean;
-  // false is a known defeated state and true is a known living state.
+  // collapsed into "dead". Read each row and public alive flag from own data
+  // descriptors; the feature boundary must not execute source accessors.
+  const unitFacts = [];
   for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
     const unit = units[unitIndex];
-    if (!unit || typeof unit !== 'object' || runtimeArrayIsArray(unit)) {
-      unknownInputs.push({ field: 'alive', state: 'malformed_unit' });
+    const unitArrayCheck = policyIsArray(unit);
+    if (!unit || typeof unit !== 'object'
+        || unitArrayCheck.status !== 'data' || unitArrayCheck.value) {
+      unknownInputs.push({
+        field: 'alive',
+        state: unitArrayCheck.status === 'data' ? 'malformed_unit' : unitArrayCheck.status
+      });
       continue;
     }
-    const publicState = unit.public;
-    if (!publicState || typeof publicState !== 'object' || runtimeArrayIsArray(publicState)) {
-      unknownInputs.push({ field: 'alive', state: 'missing' });
+    const sideField = policyReadOwnDataField(unit, 'side');
+    let side = null;
+    if (sideField.status !== 'data') {
+      unknownInputs.push({
+        field: 'side',
+        state: sideField.status
+      });
+    } else if (sideField.value !== 'self' && sideField.value !== 'opponent') {
+      unknownInputs.push({ field: 'side', state: 'malformed' });
+    } else {
+      side = sideField.value;
+    }
+    const publicField = policyReadOwnDataField(unit, 'public');
+    const publicArrayCheck = publicField.status === 'data'
+      ? policyIsArray(publicField.value) : { status: 'data', value: false };
+    if (publicField.status !== 'data' || !publicField.value
+        || typeof publicField.value !== 'object'
+        || publicArrayCheck.status !== 'data' || publicArrayCheck.value) {
+      unknownInputs.push({
+        field: 'alive',
+        state: publicField.status !== 'data' ? publicField.status
+          : publicArrayCheck.status !== 'data' ? publicArrayCheck.status
+            : 'missing'
+      });
+      unitFacts.push({ side, alive: false });
       continue;
     }
-    if (!Object.prototype.hasOwnProperty.call(publicState, 'alive')) {
-      unknownInputs.push({ field: 'alive', state: 'missing' });
-    } else if (publicState.alive === null) {
+    const aliveField = policyReadOwnDataField(publicField.value, 'alive');
+    if (aliveField.status !== 'data') {
+      unknownInputs.push({
+        field: 'alive',
+        state: aliveField.status
+      });
+      unitFacts.push({ side, alive: false });
+    } else if (aliveField.value === null) {
       unknownInputs.push({ field: 'alive', state: 'explicit_null' });
-    } else if (typeof publicState.alive !== 'boolean') {
+      unitFacts.push({ side, alive: false });
+    } else if (typeof aliveField.value !== 'boolean') {
       unknownInputs.push({ field: 'alive', state: 'malformed' });
+      unitFacts.push({ side, alive: false });
+    } else {
+      unitFacts.push({ side, alive: aliveField.value });
     }
   }
-  const opponents = runtimeArrayFilter(units, unit => unit?.side === 'opponent' && unit.public?.alive === true);
-  const own = runtimeArrayFilter(units, unit => unit?.side === 'self' && unit.public?.alive === true);
-  const skill = typeof candidate?.skill === 'string' ? candidate.skill : (candidate?.skill?.name || candidate?.skillName || '');
+  const ownRoster = runtimeArrayFilter(unitFacts, unit => unit.side === 'self');
+  const opponentRoster = runtimeArrayFilter(unitFacts, unit => unit.side === 'opponent');
+  const own = runtimeArrayFilter(ownRoster, unit => unit.alive);
+  const opponents = runtimeArrayFilter(opponentRoster, unit => unit.alive);
+  const skillField = policyReadOwnDataField(candidate, 'skill');
+  let skill = '';
+  let skillState = 'missing';
+  if (skillField.status === 'data') {
+    if (typeof skillField.value === 'string') {
+      skill = skillField.value;
+      skillState = 'data';
+    } else if (skillField.value && typeof skillField.value === 'object') {
+      const nameField = policyReadOwnDataField(skillField.value, 'name');
+      if (nameField.status === 'data' && typeof nameField.value === 'string') {
+        skill = nameField.value;
+        skillState = 'data';
+      } else {
+        const aliasField = policyReadOwnDataField(candidate, 'skillName');
+        if (aliasField.status === 'data' && typeof aliasField.value === 'string') {
+          skill = aliasField.value;
+          skillState = 'data';
+        } else {
+          skillState = nameField.status === 'missing' ? aliasField.status : nameField.status;
+        }
+      }
+    } else {
+      const aliasField = policyReadOwnDataField(candidate, 'skillName');
+      if (aliasField.status === 'data' && typeof aliasField.value === 'string') {
+        skill = aliasField.value;
+        skillState = 'data';
+      } else {
+        skillState = aliasField.status === 'missing' ? 'malformed' : aliasField.status;
+      }
+    }
+  } else if (skillField.status === 'missing') {
+    const aliasField = policyReadOwnDataField(candidate, 'skillName');
+    if (aliasField.status === 'data' && typeof aliasField.value === 'string') {
+      skill = aliasField.value;
+      skillState = 'data';
+    } else {
+      skillState = aliasField.status;
+    }
+  } else {
+    skillState = skillField.status;
+  }
   const skillFeature = 'skill_' + slug(skill);
-  if (typeof skill !== 'string' || !runtimeStringTrim(skill)) {
-    unknownInputs.push({ field: 'skill', state: 'missing_or_malformed' });
+  if (skillState !== 'data' || !runtimeStringTrim(skill)) {
+    unknownInputs.push({ field: 'skill', state: skillState === 'data' ? 'missing_or_malformed' : skillState });
   } else if (!runtimeArrayIncludes(skillFeatures, skillFeature)) {
     unknownInputs.push({ field: 'skill', state: 'not_in_model_vocabulary' });
   }
+
+  const kindField = policyReadOwnDataField(candidate, 'kind');
+  const kind = kindField.status === 'data' ? kindField.value : undefined;
+  if (kindField.status !== 'data') {
+    unknownInputs.push({ field: 'kind', state: kindField.status });
+  } else if (typeof kind !== 'string' || !runtimeStringTrim(kind)) {
+    unknownInputs.push({ field: 'kind', state: 'malformed' });
+  }
+
+  const targetField = policyReadOwnDataField(candidate, 'target');
+  let target = '';
+  if (targetField.status === 'data') {
+    if (typeof targetField.value === 'string') target = targetField.value;
+    else if (typeof targetField.value === 'number'
+        && POLICY_RUNTIME_INTRINSICS.numberIsFinite(targetField.value)) target = `${targetField.value}`;
+    else if (targetField.value != null) unknownInputs.push({ field: 'target', state: 'malformed' });
+  } else if (targetField.status !== 'missing') {
+    unknownInputs.push({ field: 'target', state: targetField.status });
+  }
+
+  const targetsField = policyReadOwnDataField(candidate, 'targets');
+  let targetArrayCount = 0;
+  if (targetsField.status === 'data' && targetsField.value != null) {
+    const targetsSnapshot = policySnapshotDenseArray(targetsField.value);
+    if (targetsSnapshot.status === 'data') targetArrayCount = targetsSnapshot.value.length;
+    else unknownInputs.push({ field: 'targets', state: targetsSnapshot.status });
+  } else if (targetsField.status !== 'data' && targetsField.status !== 'missing') {
+    unknownInputs.push({ field: 'targets', state: targetsField.status });
+  }
+
+  const targetCountField = policyReadOwnDataField(candidate, 'targetCount');
+  let declaredTargetCount = null;
+  if (targetCountField.status === 'data') {
+    if (POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(targetCountField.value)
+        && targetCountField.value >= 0) {
+      declaredTargetCount = targetCountField.value;
+    } else {
+      unknownInputs.push({ field: 'targetCount', state: 'malformed' });
+    }
+  } else if (targetCountField.status !== 'missing') {
+    unknownInputs.push({ field: 'targetCount', state: targetCountField.status });
+  }
+  const targetCount = targetArrayCount > 0
+    ? targetArrayCount
+    : declaredTargetCount !== null ? declaredTargetCount : target.length > 0 ? 1 : 0;
   throwActorFeatureKnownnessError(unknownInputs);
 
-  const target = String(candidate?.target || '');
-  const targetCount = runtimeArrayIsArray(candidate?.targets) && candidate.targets.length > 0
-    ? candidate.targets.length
-    : POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0
-      ? candidate.targetCount
-      : typeof candidate?.target === 'string' && candidate.target.length > 0 ? 1 : 0;
+  const targetIndexMatch = POLICY_RUNTIME_INTRINSICS.reflectApply(
+    POLICY_RUNTIME_INTRINSICS.stringMatch, target, [/:([0-9]+)$/]
+  );
   const features = {
     // The canonical native action catalog encodes attack skills as "atk".
     // Keep the R455 feature vocabulary's attack/native distinction aligned
     // with both the strategic observation projection and public catalog.
-    isAttack: candidate?.kind === 'attack' || candidate?.kind === 'atk' ? 1 : 0,
-    isNative: candidate?.kind === 'attack' || candidate?.kind === 'atk' ? 0 : 1,
+    isAttack: kind === 'attack' || kind === 'atk' ? 1 : 0,
+    isNative: kind === 'attack' || kind === 'atk' ? 0 : 1,
     actorHpFraction: actorPublic.hp / actorPublic.maxHP,
     actorShieldFraction: actorPublic.shield / actorPublic.maxHP,
     actorResourceFraction: actorPublic.resource / actorPublic.resourceMax,
     actorTokenFraction: actorPublic.tokens / actorPublic.tokensMax,
-    ownLivingFraction: own.length / Math.max(1, runtimeArrayFilter(units, unit => unit.side === 'self').length),
-    opponentLivingFraction: opponents.length / Math.max(1, runtimeArrayFilter(units, unit => unit.side === 'opponent').length),
-    targetIndex: Number((target.match(/:(\d+)$/) || [])[1] || 0),
+    ownLivingFraction: own.length / Math.max(1, ownRoster.length),
+    opponentLivingFraction: opponents.length / Math.max(1, opponentRoster.length),
+    targetIndex: Number((targetIndexMatch || [])[1] || 0),
     targetCount,
     is5v5: units.length === 10 ? 1 : 0
   };
@@ -210,17 +537,255 @@ function buildActionValueFeatures(observation, candidate) {
   }
   return features;
 }
-function assertActorFeatureKnownness(input) {
-  const roster = input.state?.combatants;
-  const actorId = input.actorId == null ? '' : String(input.actorId);
-  const matches = runtimeArrayIsArray(roster) ? runtimeArrayFilter(roster, unit => unit && String(unit.id) === actorId) : [];
+
+function policyDefineDataField(record, field, value, enumerable = true) {
+  POLICY_RUNTIME_INTRINSICS.reflectApply(
+    POLICY_RUNTIME_INTRINSICS.objectDefineProperty, Object, [record, field, {
+      value,
+      enumerable,
+      writable: true,
+      configurable: true
+    }]
+  );
+}
+
+function policySnapshotOwnEnumerableRecord(value) {
+  if (!value || typeof value !== 'object') {
+    return { status: 'invalid_record', value: {} };
+  }
+  const arrayCheck = policyIsArray(value);
+  if (arrayCheck.status !== 'data') return { status: arrayCheck.status, value: {} };
+  if (arrayCheck.value) return { status: 'invalid_record', value: {} };
+
+  let keys;
+  try {
+    keys = POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.reflectOwnKeys, Reflect, [value]);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: {} };
+  }
+  if (!keys || keys.length > 128) return { status: 'invalid_key_count', value: {} };
+
+  const snapshot = {};
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    let descriptor;
+    try {
+      descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, key);
+    } catch (_reflectionError) {
+      return { status: 'reflection_failure', value: {} };
+    }
+    if (!descriptor) return { status: 'reflection_failure', value: {} };
+    if (descriptor.enumerable !== true) continue;
+    if (!POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value']
+    )) {
+      return {
+        status: 'accessor',
+        field: typeof key === 'string' ? key : 'symbol',
+        value: {}
+      };
+    }
+    policyDefineDataField(snapshot, key, descriptor.value);
+  }
+  return { status: 'data', value: snapshot };
+}
+
+function capturePolicyDecisionRequest(input) {
+  const unknownInputs = [];
+  const inputSnapshot = policySnapshotOwnEnumerableRecord(input);
+  if (inputSnapshot.status !== 'data') {
+    unknownInputs.push({
+      field: inputSnapshot.field || 'input',
+      state: inputSnapshot.status
+    });
+  }
+  const request = inputSnapshot.value;
+
+  const stateField = policyReadOwnDataField(request, 'state');
+  if (stateField.status !== 'data') {
+    unknownInputs.push({ field: 'state', state: stateField.status });
+    policyDefineDataField(request, 'state', { combatants: [] });
+  } else {
+    const stateSnapshot = policySnapshotOwnEnumerableRecord(stateField.value);
+    if (stateSnapshot.status !== 'data') {
+      unknownInputs.push({ field: stateSnapshot.field || 'state', state: stateSnapshot.status });
+      policyDefineDataField(request, 'state', { combatants: [] });
+    } else {
+      // Read from the detached state record, then take one descriptor-backed
+      // deep snapshot of its combatants before R455 knownness and StrategicPolicy
+      // both inspect the roster. This closes the nested-row descriptor TOCTOU
+      // gap while preserving Effects identity only for already-issued rows.
+      const combatantsField = policyReadOwnDataField(stateSnapshot.value, 'combatants');
+      if (combatantsField.status !== 'data') {
+        unknownInputs.push({ field: 'combatants', state: combatantsField.status });
+        policyDefineDataField(stateSnapshot.value, 'combatants', []);
+      } else {
+        const rosterSnapshot = policySnapshotDenseArray(combatantsField.value);
+        if (rosterSnapshot.status !== 'data') {
+          unknownInputs.push({ field: 'combatants', state: rosterSnapshot.status });
+          policyDefineDataField(stateSnapshot.value, 'combatants', []);
+        } else {
+          let detachedSnapshot = null;
+          try {
+            detachedSnapshot = snapshotCombatantsPreservingExistingOwnership(rosterSnapshot.value);
+          } catch (_snapshotError) {
+            detachedSnapshot = null;
+          }
+          const detachedRoster = detachedSnapshot && detachedSnapshot.combatants;
+          const inheritedFields = detachedSnapshot && detachedSnapshot.inheritedFields;
+          const detachedArrayCheck = policyIsArray(detachedRoster);
+          const inheritedArrayCheck = policyIsArray(inheritedFields);
+          if (!detachedSnapshot
+              || detachedArrayCheck.status !== 'data' || detachedArrayCheck.value !== true
+              || inheritedArrayCheck.status !== 'data' || inheritedArrayCheck.value !== true
+              || detachedRoster.length !== rosterSnapshot.value.length
+              || inheritedFields.length !== detachedRoster.length) {
+            unknownInputs.push({ field: 'combatants', state: 'snapshot_failure' });
+            policyDefineDataField(stateSnapshot.value, 'combatants', []);
+          } else {
+            for (let index = 0; index < detachedRoster.length; index += 1) {
+              const row = detachedRoster[index];
+              const names = inheritedFields[index];
+              const namesArrayCheck = policyIsArray(names);
+              if (!row || typeof row !== 'object'
+                  || namesArrayCheck.status !== 'data' || namesArrayCheck.value !== true) {
+                unknownInputs.push({ field: 'combatants', state: 'snapshot_failure' });
+                continue;
+              }
+              POLICY_RUNTIME_INTRINSICS.reflectApply(
+                POLICY_RUNTIME_INTRINSICS.weakMapSet,
+                POLICY_SNAPSHOT_INHERITED_FIELDS,
+                [row, names]
+              );
+            }
+            policyDefineDataField(stateSnapshot.value, 'combatants', detachedRoster);
+          }
+        }
+      }
+      policyDefineDataField(request, 'state', stateSnapshot.value);
+    }
+  }
+
+  const actorIdField = policyReadOwnDataField(request, 'actorId');
+  if (actorIdField.status !== 'data') {
+    unknownInputs.push({ field: 'actorId', state: actorIdField.status });
+  } else if (typeof actorIdField.value !== 'string'
+      && !(typeof actorIdField.value === 'number'
+        && POLICY_RUNTIME_INTRINSICS.numberIsFinite(actorIdField.value))) {
+    unknownInputs.push({ field: 'actorId', state: 'malformed' });
+  }
+
+  const legalActionsField = policyReadOwnDataField(request, 'legalActions');
+  if (legalActionsField.status === 'data') {
+    const legalActionsSnapshot = policySnapshotDenseArray(legalActionsField.value, 256);
+    if (legalActionsSnapshot.status !== 'data') {
+      unknownInputs.push({ field: 'legalActions', state: legalActionsSnapshot.status });
+    } else {
+      policyDefineDataField(request, 'legalActions', legalActionsSnapshot.value);
+    }
+  } else if (legalActionsField.status !== 'missing') {
+    unknownInputs.push({ field: 'legalActions', state: legalActionsField.status });
+  }
+
+  const replyActorIdsField = policyReadOwnDataField(request, 'replyActorIds');
+  if (replyActorIdsField.status === 'data' && replyActorIdsField.value != null) {
+    const replyActorIdsSnapshot = policySnapshotDenseArray(replyActorIdsField.value);
+    if (replyActorIdsSnapshot.status !== 'data') {
+      unknownInputs.push({ field: 'replyActorIds', state: replyActorIdsSnapshot.status });
+    } else {
+      policyDefineDataField(request, 'replyActorIds', replyActorIdsSnapshot.value);
+    }
+  } else if (replyActorIdsField.status !== 'data' && replyActorIdsField.status !== 'missing') {
+    unknownInputs.push({ field: 'replyActorIds', state: replyActorIdsField.status });
+  }
+
+  const nestedSnapshotFields = ['actionResolvers', 'weights'];
+  for (let fieldIndex = 0; fieldIndex < nestedSnapshotFields.length; fieldIndex += 1) {
+    const field = nestedSnapshotFields[fieldIndex];
+    const captured = policyReadOwnDataField(request, field);
+    if (captured.status === 'data' && captured.value != null
+        && typeof captured.value === 'object') {
+      const recordSnapshot = policySnapshotOwnEnumerableRecord(captured.value);
+      if (recordSnapshot.status !== 'data') {
+        unknownInputs.push({ field, state: recordSnapshot.status });
+      } else {
+        policyDefineDataField(request, field, recordSnapshot.value);
+      }
+    } else if (captured.status !== 'data' && captured.status !== 'missing') {
+      unknownInputs.push({ field, state: captured.status });
+    }
+  }
+  // hypothesisScenario is an exact capability issued by the maintained
+  // LiveHypothesis scorer and checked by identity in StrategicPolicy. Preserve
+  // the descriptor-captured reference; cloning it would destroy that brand.
+  // The outer request record is already detached, so no caller get trap can
+  // substitute a different scenario between knownness and Engine handoff.
+
+  return { request, unknownInputs };
+}
+
+function captureActorFeatureKnownnessRequest(input) {
+  const captured = capturePolicyDecisionRequest(input);
+  const request = captured.request;
+  const unknownInputs = captured.unknownInputs.slice();
+  // A failed state/roster snapshot is already decisive. Do not revisit the
+  // original nested object after its first descriptor failure.
+  for (let index = 0; index < unknownInputs.length; index += 1) {
+    if (unknownInputs[index].field === 'state'
+        || unknownInputs[index].field === 'combatants') {
+      throwActorFeatureKnownnessError(unknownInputs);
+    }
+  }
+  const stateField = policyReadOwnDataField(request, 'state');
+  const rosterField = stateField.status === 'data'
+    ? policyReadOwnDataField(stateField.value, 'combatants')
+    : { status: stateField.status, value: undefined };
+  const actorIdField = policyReadOwnDataField(request, 'actorId');
+  const actorId = actorIdField.status === 'data'
+    ? (typeof actorIdField.value === 'string'
+      ? actorIdField.value
+      : typeof actorIdField.value === 'number'
+        && POLICY_RUNTIME_INTRINSICS.numberIsFinite(actorIdField.value)
+        ? `${actorIdField.value}` : null)
+    : null;
+  const rosterSnapshot = rosterField.status === 'data'
+    ? policySnapshotDenseArray(rosterField.value)
+    : { status: rosterField.status, value: [] };
+  const roster = rosterSnapshot.value;
+  const matches = [];
+  if (actorId !== null && rosterSnapshot.status === 'data') {
+    for (let index = 0; index < roster.length; index += 1) {
+      const idField = policyReadOwnDataField(roster[index], 'id');
+      const id = idField.status === 'data'
+        ? (typeof idField.value === 'string'
+          ? idField.value
+          : typeof idField.value === 'number'
+            && POLICY_RUNTIME_INTRINSICS.numberIsFinite(idField.value)
+            ? `${idField.value}` : null)
+        : null;
+      if (id === actorId) matches[matches.length] = roster[index];
+    }
+  }
   const actor = matches.length === 1 ? matches[0] : null;
-  const unknownInputs = collectUnknownActorFeatureInputs(actor);
+  const actorUnknownInputs = collectUnknownActorFeatureInputs(actor);
+  for (let index = 0; index < actorUnknownInputs.length; index += 1) {
+    unknownInputs.push(actorUnknownInputs[index]);
+  }
   if (matches.length !== 1) {
-    unknownInputs.push({ field: 'actor', state: matches.length ? 'ambiguous_actor_id' : 'missing_actor' });
+    unknownInputs.push({
+      field: 'actor',
+      state: matches.length ? 'ambiguous_actor_id' : 'missing_actor'
+    });
   }
   throwActorFeatureKnownnessError(unknownInputs);
+  return request;
 }
+
+function assertActorFeatureKnownness(input) {
+  captureActorFeatureKnownnessRequest(input);
+}
+
 function ownDataValue(object, field) {
   if (object == null || (typeof object !== 'object' && typeof object !== 'function')) return undefined;
   let descriptor;
@@ -359,17 +924,17 @@ function isIncompleteEngineStateError(error) {
 }
 
 function chooseStrategicMove(input = {}) {
-  assertActorFeatureKnownness(input);
+  const request = captureActorFeatureKnownnessRequest(input);
   try {
     return strategicPolicy.chooseStrategicMove({
-      ...input,
+      ...request,
       actionValueModel: model,
       actionFeatureProvider: ({ observation, candidate } = {}) =>
         buildActionValueFeatures(observation, candidate)
     });
   } catch (error) {
     if (!isIncompleteEngineStateError(error)) throw error;
-    return incompleteEngineStateDecision(input, error);
+    return incompleteEngineStateDecision(request, error);
   }
 }
 // Hypothesis worlds need to be ranked by mechanics that actually consume
@@ -379,40 +944,45 @@ function chooseStrategicMove(input = {}) {
 // unchanged and expose the deterministic Engine utility as a separate,
 // explicitly heuristic hypothesis scorer.
 function chooseMechanicsMove(input = {}) {
-  if (!input || typeof input !== 'object' || runtimeArrayIsArray(input)) {
-    throw new TypeError('mechanics hypothesis move input must be an object');
-  }
-  if (!runtimeArrayIsArray(input.legalActions) || input.legalActions.length === 0) {
+  const captured = capturePolicyDecisionRequest(input);
+  throwActorFeatureKnownnessError(captured.unknownInputs);
+  const request = captured.request;
+  const actions = request.legalActions;
+  const actionArrayCheck = policyIsArray(actions);
+  if (actionArrayCheck.status !== 'data' || !actionArrayCheck.value || actions.length === 0) {
     throw new TypeError('mechanics hypothesis chooser requires the caller-verified legal candidate array');
   }
   let result;
   try {
     result = strategicPolicy.chooseStrategicMove({
-      ...input,
+      ...request,
       actionValueModel: null,
       actionFeatureProvider: null
     });
   } catch (error) {
     if (!isIncompleteEngineStateError(error)) throw error;
-    result = incompleteEngineStateDecision(input, error);
+    result = incompleteEngineStateDecision(request, error);
   }
-  if (!runtimeArrayIsArray(result.rankedActions) || result.rankedActions.length !== input.legalActions.length) {
+  const rankedArrayCheck = policyIsArray(result.rankedActions);
+  if (rankedArrayCheck.status !== 'data' || !rankedArrayCheck.value
+      || result.rankedActions.length !== actions.length) {
     throw new TypeError('mechanics hypothesis chooser must score the complete caller-verified candidate array');
   }
   const seen = new POLICY_RUNTIME_INTRINSICS.setConstructor();
   let seenCandidateCount = 0;
   const rankedActions = runtimeArrayMap(result.rankedActions, row => {
     const index = row?._sourceCandidateIndex;
-    if (!POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(index) || index < 0 || index >= input.legalActions.length || runtimeSetHas(seen, index)) {
+    if (!POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(index)
+        || index < 0 || index >= actions.length || runtimeSetHas(seen, index)) {
       throw new TypeError('mechanics hypothesis chooser returned an invalid source candidate index');
     }
     runtimeSetAdd(seen, index);
     seenCandidateCount += 1;
     // The policy evaluates its normalized copy, but hypothesis aggregation
     // must see the exact object from the independent current-viewer provider.
-    return { ...row, action: input.legalActions[index] };
+    return { ...row, action: actions[index] };
   });
-  if (seenCandidateCount !== input.legalActions.length) {
+  if (seenCandidateCount !== actions.length) {
     throw new TypeError('mechanics hypothesis chooser omitted a caller-verified candidate');
   }
   return {
@@ -423,6 +993,7 @@ function chooseMechanicsMove(input = {}) {
     chosenAction: result.chosenAction == null ? null : rankedActions[0].action
   };
 }
+
 function withPolicySelector(options = {}) {
   if (!options || typeof options !== 'object' || runtimeArrayIsArray(options)) {
     throw new TypeError('runtime factory options must be an object');

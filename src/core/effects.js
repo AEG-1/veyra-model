@@ -540,7 +540,7 @@ function cloneNativeSnapshotCombatants(value) {
 // Preserve the private ownership marker only for exact source identities that
 // already belong to this Engine module. A Proxy wrapper or caller-created
 // record never inherits that trust merely because it is included in a roster.
-function cloneCombatantsPreservingExistingOwnership(value) {
+function cloneCombatantsWithExistingOwnership(value, requireOwnedParticipant) {
   let isArray;
   try {
     isArray = EFFECTS_ARRAY_IS_ARRAY(value);
@@ -658,7 +658,7 @@ function cloneCombatantsPreservingExistingOwnership(value) {
     effectsWriteArrayIndex(rainQueueOwnership, index, ownedRainQueue);
     if (owned) hasOwnedParticipant = true;
   }
-  if (!hasOwnedParticipant) return null;
+  if (requireOwnedParticipant && !hasOwnedParticipant) return null;
   let cloned;
   try {
     cloned = cloneAegisEngineSnapshotValue(cloneInput, {
@@ -752,6 +752,250 @@ function cloneCombatantsPreservingExistingOwnership(value) {
   }
   return cloned;
 }
+function cloneCombatantsPreservingExistingOwnership(value) {
+  return cloneCombatantsWithExistingOwnership(value, true);
+}
+
+// Snapshot the combatant graph before feature-knownness checks and the
+// strategic Engine inspect it. The snapshot is bounded and own-data-only,
+// and carries private Effects capabilities only for exact source combatants
+// already issued by this module. Caller-owned rows are detached but never
+// branded as Engine-owned.
+function snapshotInheritedPolicyFields(prototype, field) {
+  const fields = [];
+  const visited = new EFFECTS_WEAKSET_CONSTRUCTOR();
+  let current = prototype;
+  let basePrototype = null;
+  for (let depth = 0; current !== null; depth += 1) {
+    if (current === EFFECTS_OBJECT_PROTOTYPE) {
+      basePrototype = EFFECTS_OBJECT_PROTOTYPE;
+      break;
+    }
+    if (depth >= 64 || effectsWeakSetHas(visited, current)) {
+      aegisEngineSnapshotFailure(field, 'prototype_chain_unbounded');
+    }
+    effectsWeakSetAdd(visited, current);
+    let keys;
+    try {
+      keys = EFFECTS_REFLECT_OWN_KEYS(current);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+    }
+    if (keys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+      aegisEngineSnapshotFailure(field, 'too_many_prototype_members');
+    }
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      let descriptor;
+      try {
+        descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, key);
+      } catch (_reflectionError) {
+        aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+      }
+      if (!descriptor) aegisEngineSnapshotFailure(field, 'prototype_descriptor_missing');
+      let alreadyCaptured = false;
+      for (let previousIndex = 0; previousIndex < fields.length; previousIndex += 1) {
+        if (fields[previousIndex] === key) {
+          alreadyCaptured = true;
+          break;
+        }
+      }
+      if (!alreadyCaptured) effectsWriteArrayIndex(fields, fields.length, key);
+    }
+    try {
+      current = EFFECTS_OBJECT_GET_PROTOTYPE_OF(current);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+    }
+  }
+  if (fields.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+    aegisEngineSnapshotFailure(field, 'too_many_prototype_members');
+  }
+  return { fields, basePrototype };
+}
+
+function snapshotCombatantInheritedFieldNames(value, field) {
+  let current;
+  try {
+    current = EFFECTS_OBJECT_GET_PROTOTYPE_OF(value);
+  } catch (_reflectionError) {
+    aegisEngineSnapshotFailure(field, 'row_prototype_reflection_failed');
+  }
+  const visited = [];
+  const names = [];
+  for (let depth = 0; current !== null; depth += 1) {
+    if (depth >= 32) aegisEngineSnapshotFailure(field, 'row_prototype_depth_exceeded');
+    for (let index = 0; index < visited.length; index += 1) {
+      if (visited[index] === current) aegisEngineSnapshotFailure(field, 'row_prototype_cycle');
+    }
+    visited[visited.length] = current;
+    let keys;
+    try {
+      keys = EFFECTS_REFLECT_OWN_KEYS(current);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'row_prototype_keys_reflection_failed');
+    }
+    if (!keys || keys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+      aegisEngineSnapshotFailure(field, 'row_prototype_too_many_members');
+    }
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      let descriptor;
+      try {
+        descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, key);
+      } catch (_reflectionError) {
+        aegisEngineSnapshotFailure(field, 'row_prototype_descriptor_reflection_failed');
+      }
+      if (!descriptor) aegisEngineSnapshotFailure(field, 'row_prototype_descriptor_missing');
+      if (typeof key !== 'string') continue;
+      let seen = false;
+      for (let nameIndex = 0; nameIndex < names.length; nameIndex += 1) {
+        if (names[nameIndex] === key) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) names[names.length] = key;
+    }
+    try {
+      current = EFFECTS_OBJECT_GET_PROTOTYPE_OF(current);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'row_prototype_reflection_failed');
+    }
+  }
+  return names;
+}
+
+function snapshotCombatantRowForPolicy(value, field, cloneState) {
+  let isArray;
+  let keys;
+  try {
+    isArray = EFFECTS_ARRAY_IS_ARRAY(value);
+    keys = EFFECTS_REFLECT_OWN_KEYS(value);
+  } catch (_reflectionError) {
+    aegisEngineSnapshotFailure(field, 'row_reflection_failed');
+  }
+  if (!value || typeof value !== 'object' || isArray) {
+    aegisEngineSnapshotFailure(field, 'row_shape_invalid');
+  }
+  if (!keys || keys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+    aegisEngineSnapshotFailure(field, 'too_many_members');
+  }
+
+  const inheritedFields = snapshotCombatantInheritedFieldNames(value, field);
+  const record = EFFECTS_OBJECT_CREATE(EFFECTS_OBJECT_PROTOTYPE);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'row_descriptor_reflection_failed');
+    }
+    if (!descriptor) aegisEngineSnapshotFailure(field, 'row_descriptor_missing');
+    if (typeof key !== 'string') {
+      if (descriptor.enumerable) aegisEngineSnapshotFailure(field, 'symbol_member');
+      continue;
+    }
+    if (key.length > EFFECTS_NATIVE_SNAPSHOT_MAX_KEY_LENGTH) {
+      aegisEngineSnapshotFailure(field, 'member_key_too_long');
+    }
+    if (!aegisEngineSnapshotHasOwn(descriptor, 'value')) {
+      EFFECTS_OBJECT_DEFINE_PROPERTY(record, key, {
+        get: policySnapshotAccessorSentinel,
+        set: policySnapshotAccessorSentinel,
+        enumerable: descriptor.enumerable === true,
+        configurable: true
+      });
+      continue;
+    }
+    const nested = cloneAegisEngineSnapshotValue(
+      descriptor.value, cloneState, field + '.' + key, 1, true
+    );
+    EFFECTS_OBJECT_DEFINE_PROPERTY(record, key, {
+      value: nested,
+      writable: true,
+      enumerable: descriptor.enumerable === true,
+      configurable: true
+    });
+  }
+  return { record, inheritedFields };
+}
+
+function policySnapshotAccessorSentinel() {
+  throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'A caller-owned combatant accessor cannot be read from a detached Engine snapshot'
+  );
+}
+
+function snapshotCombatantsPreservingExistingOwnership(value) {
+  let isArray;
+  try {
+    isArray = EFFECTS_ARRAY_IS_ARRAY(value);
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (!isArray) return null;
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+  } catch (_reflectionError) {
+    return null;
+  }
+  const length = lengthDescriptor && aegisEngineSnapshotHasOwn(lengthDescriptor, 'value')
+    ? lengthDescriptor.value : null;
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(length) || length < 1
+      || length > EFFECTS_NATIVE_SNAPSHOT_MAX_NODES) return null;
+
+  const snapshot = new EFFECTS_ARRAY_CONSTRUCTOR(length);
+  const inheritedFields = new EFFECTS_ARRAY_CONSTRUCTOR(length);
+  const ownedRows = [];
+  const ownedIndices = [];
+  const cloneState = {
+    active: new EFFECTS_WEAKSET_CONSTRUCTOR(),
+    nodes: 0,
+    stringUnits: 0
+  };
+  for (let index = 0; index < length; index += 1) {
+    let slot;
+    try {
+      slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    } catch (_reflectionError) {
+      return null;
+    }
+    if (!slot || !aegisEngineSnapshotHasOwn(slot, 'value')) return null;
+    const row = slot.value;
+    if (row && typeof row === 'object'
+        && effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, row)) {
+      ownedRows[ownedRows.length] = row;
+      ownedIndices[ownedIndices.length] = index;
+      inheritedFields[index] = [];
+      continue;
+    }
+    let rowSnapshot;
+    try {
+      rowSnapshot = snapshotCombatantRowForPolicy(
+        row, 'enginePolicyCombatants[' + String(index) + ']', cloneState
+      );
+    } catch (_snapshotError) {
+      return null;
+    }
+    effectsWriteArrayIndex(snapshot, index, rowSnapshot.record);
+    effectsWriteArrayIndex(inheritedFields, index, rowSnapshot.inheritedFields);
+  }
+
+  if (ownedRows.length > 0) {
+    const ownedSnapshot = cloneCombatantsWithExistingOwnership(ownedRows, true);
+    if (!ownedSnapshot) return null;
+    for (let index = 0; index < ownedIndices.length; index += 1) {
+      const clonedRow = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ownedSnapshot, String(index));
+      if (!clonedRow || !aegisEngineSnapshotHasOwn(clonedRow, 'value')) return null;
+      effectsWriteArrayIndex(snapshot, ownedIndices[index], clonedRow.value);
+    }
+  }
+  return { combatants: snapshot, inheritedFields };
+}
+
 const TAUNT_STATUS_FIELDS = Object.freeze([
   'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
 ]);
@@ -9664,7 +9908,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
-module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, isEngineOwnedAegisProtectionLedger, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
+module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, snapshotCombatantsPreservingExistingOwnership, isEngineOwnedAegisProtectionLedger, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
