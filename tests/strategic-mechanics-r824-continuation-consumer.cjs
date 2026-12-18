@@ -96,6 +96,8 @@ assert.ok(baseScenario.initialState.every(unit =>
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'ally').length, 5);
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').length, 5);
 
+const nativeEmptyActionDescriptorReadCounts = [];
+
 function createNativeEmptyIssuedActionSet(roster, actorId, decisionContext = {}) {
   const catalog = structuredClone(SkillRules.skillBook());
   // The fixture exposes one complete Paladin skill inventory. NativeActionCatalog
@@ -158,7 +160,8 @@ function createLegalActionsProvider({
   markUnresolvedTargetId = null,
   emptyRootCandidateSet = false,
   omitNativeEmptyMetadata = false,
-  forgeNativeEmptyMetadata = false
+  forgeNativeEmptyMetadata = false,
+  swapNativeEmptyActionsOnSecondDescriptorRead = false
 } = {}) {
   const declaredSkillNames = Runner.listCatalogAttackSkills('Paladin');
   const declaredNativeActionNames = Runner.listCatalogNativeActionSkills('Paladin');
@@ -275,6 +278,37 @@ function createLegalActionsProvider({
     if (isRootActor && emptyRootCandidateSet === true) {
       if (omitNativeEmptyMetadata === true) {
         provided.actions = [];
+      } else if (swapNativeEmptyActionsOnSecondDescriptorRead === true) {
+        const issuedActions = createNativeEmptyIssuedActionSet(
+          roster, currentActorId, decisionContext
+        );
+        const copiedMetadataDescriptor =
+          Object.getOwnPropertyDescriptor(issuedActions, '_nativeDecisionMetadata');
+        const copiedMetadata = copiedMetadataDescriptor && copiedMetadataDescriptor.value;
+        const forgedArray = [];
+        Object.defineProperty(forgedArray, '_nativeDecisionMetadata', {
+          value: copiedMetadata,
+          enumerable: false,
+          configurable: false,
+          writable: false
+        });
+        const readState = { count: 0 };
+        nativeEmptyActionDescriptorReadCounts.push(readState);
+        const originalActionsDescriptor = Object.getOwnPropertyDescriptor(provided, 'actions');
+        Object.defineProperty(provided, 'actions', {
+          ...originalActionsDescriptor,
+          value: issuedActions
+        });
+        return new Proxy(provided, {
+          getOwnPropertyDescriptor(target, key) {
+            const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+            if (key === 'actions' && descriptor) {
+              readState.count += 1;
+              if (readState.count === 2) return { ...descriptor, value: forgedArray };
+            }
+            return descriptor;
+          }
+        });
       } else if (forgeNativeEmptyMetadata === true) {
         const issuedActions = createNativeEmptyIssuedActionSet(
           roster, currentActorId, decisionContext
@@ -411,6 +445,7 @@ function createRolloutContextProvider({
   emptyRootCandidateWorldIndex = null,
   omitNativeEmptyMetadata = false,
   forgeNativeEmptyMetadata = false,
+  swapNativeEmptyActionsOnSecondDescriptorRead = false,
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderIdentity = null
@@ -426,7 +461,8 @@ function createRolloutContextProvider({
       excludeRootTargetId,
       emptyRootCandidateSet: emptyRootCandidateWorldIndex === worldIndex,
       omitNativeEmptyMetadata,
-      forgeNativeEmptyMetadata
+      forgeNativeEmptyMetadata,
+      swapNativeEmptyActionsOnSecondDescriptorRead
     });
     const stateWorlds = [];
     for (let stateIndex = 0; stateIndex < stateWorldCount; stateIndex += 1) {
@@ -617,6 +653,28 @@ assert.deepEqual(nativeEmptyCandidateDisposition.targetDisposition, { status: 'e
   'the scorer must use R824\'s separate target-disposition report without replacing the issuer proof report');
 assert.equal(nativeEmptyWorldResult.ranking.probabilitiesAssigned, false);
 assert.equal(nativeEmptyWorldResult.ranking.liveSubmissionAuthorized, false);
+
+// A provider-result Proxy must not be able to return one genuine actions array
+// for issuer verification and a different array during the later snapshot.
+nativeEmptyActionDescriptorReadCounts.length = 0;
+const descriptorSwapWorldResult =
+  MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider: createRolloutContextProvider({
+      emptyRootCandidateWorldIndex: 0,
+      swapNativeEmptyActionsOnSecondDescriptorRead: true
+    })
+  });
+assert.equal(descriptorSwapWorldResult.ranking.candidateSetCoverage.complete, true,
+  'the single descriptor snapshot retains the genuine Native empty-set proof');
+assert.ok(nativeEmptyActionDescriptorReadCounts.length > 0,
+  'the result Proxy must exercise the actions descriptor boundary');
+for (let index = 0; index < nativeEmptyActionDescriptorReadCounts.length; index += 1) {
+  assert.equal(nativeEmptyActionDescriptorReadCounts[index].count, 1,
+    'the caller result actions descriptor must be observed exactly once');
+}
 
 // A caller can copy the exact metadata object from a genuine Native array,
 // but attaching it to a different array does not reproduce issuer identity.
