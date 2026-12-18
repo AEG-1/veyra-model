@@ -10089,10 +10089,10 @@ function commitTimedModifierPlans(plans) {
     sourceFirst = false
   ) => {
     // Both reflection surfaces are caller-controlled callbacks. Alternate the
-    // order, then perform a third confirmation sweep: the second sweep ends
-    // with destination descriptors, so a destination trap that publishes a
-    // source-array change must be followed by another source scan before this
-    // phase can proceed. This bounded confirmation is used before writes,
+    // order, then perform four bounded confirmation sweeps. The fourth
+    // begins with source descriptors and follows them with destination checks,
+    // so a final source callback cannot publish a stale timer row or parent.
+    // This schedule is used before writes, after commit and after rollback.
     // after commit and after rollback.
     if (sourceFirst) {
       const sourceFailure = inspectTimedModifierSourceArrays(plans, sourceMismatchReason);

@@ -761,11 +761,11 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     getOwnPropertyDescriptor(target, key) {
       if (key === 'effects') {
         effectsDescriptorReads += 1;
-        // One initial snapshot + three preflight destination sweeps + one
+        // One initial snapshot + four preflight destination sweeps + one
         // per-write parent postcondition + two post-commit destination sweeps.
         // Mutate on the final destination read of post-commit sweep 2, after
         // its source scan has completed.
-        if (effectsDescriptorReads === 7 && !published) {
+        if (effectsDescriptorReads === 8 && !published) {
           published = true;
           publishedAtRead = effectsDescriptorReads;
           firstRows.push(appended);
@@ -789,8 +789,8 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'the final post-commit destination callback must publish the source update');
   assert.equal(publishedAtRead, 7,
     'the one-shot mutation must occur on the second post-commit destination sweep');
-  assert.equal(effectsDescriptorReads, 8,
-    'the third confirmation sweep re-reads the destination after the mutation');
+  assert.equal(effectsDescriptorReads, 9,
+    'the third write→source confirmation sweep re-reads the destination after the mutation');
   assert.strictEqual(first.effects, firstParent,
     'rollback restores the original source parent pointer');
   assert.strictEqual(first.effects[1], appended,
