@@ -519,8 +519,12 @@ function currentViewerReadinessObservation(candidate) {
   for (let index = 0; index < worlds.length; index += 1) {
     const world = worlds[index];
     if (!world || world.status !== 'available') return null;
-    const observation = world.candidatePresentation
-      && world.candidatePresentation.currentViewerDescriptorObservation;
+    const presentation = world.candidatePresentation;
+    const actorProfileObservation = presentation && presentation.actorCombatProfileObservation;
+    if (actorProfileObservation
+        && actorProfileObservation.status !== 'complete'
+        && actorProfileObservation.status !== 'incomplete') return null;
+    const observation = presentation && presentation.currentViewerDescriptorObservation;
     if (!observation
         || observation.source !== 'same_response_current_viewer_me_skills'
         || observation.authority !== CURRENT_VIEWER_READINESS_AUTHORITY) return null;
