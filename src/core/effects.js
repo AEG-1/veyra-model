@@ -4256,7 +4256,12 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   }
 
   const snapshotParentArray = (field, label, sparsePolicy) => {
-    const parent = ownData(recipient, field, 'recipient', true, false);
+    // The destination parent is part of the same transaction read set as the
+    // source rows/array slots. The validator alternates forward and reverse
+    // sweeps so a source Proxy callback cannot replace this parent after it
+    // was checked, nor can a parent Proxy callback mutate an earlier source
+    // after the last source check.
+    const parent = ownData(recipient, field, 'recipient', true, true);
     const array = parent.value;
     let isArray;
     try {

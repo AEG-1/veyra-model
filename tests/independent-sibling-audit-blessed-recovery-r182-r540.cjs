@@ -961,6 +961,57 @@ for (const lateMutation of [
     lateMutation.effectName + ' must preserve the caller-published row update');
 }
 
+// A source-array Proxy may publish a replacement destination parent during
+// a later read-set validation pass. Because destination and source descriptors
+// share one alternating read set, the next reverse sweep must detect it before
+// any stale cleanse replacement is written.
+{
+  const owner = fighter({
+    id: 'cleanse-destination-readset-owner',
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-destination-readset-recipient',
+    side: 'ally', className: 'Paladin'
+  });
+  const originalRow = {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  };
+  const rawRows = [originalRow];
+  const callerPublishedParent = [{
+    remainingDamage: 0, turnsRemaining: 0, totalDamage: 100, turns: 2
+  }];
+  let slotDescriptorCalls = 0;
+  let published = false;
+  const sourceRows = new Proxy(rawRows, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0') {
+        slotDescriptorCalls += 1;
+        if (slotDescriptorCalls === 2 && !published) {
+          published = true;
+          Object.defineProperty(recipient, 'frostfireEffects', {
+            value: callerPublishedParent,
+            writable: true, enumerable: true, configurable: true
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  recipient.frostfireEffects = sourceRows;
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.reason === 'read_set_changed');
+  assert.equal(published, true,
+    'a source slot callback must publish the replacement parent during read-set validation');
+  assert.strictEqual(recipient.frostfireEffects, callerPublishedParent,
+    'the caller-published destination parent must survive the aborted cleanse');
+  assert.strictEqual(sourceRows[0], originalRow,
+    'the original source array and row remain intact');
+  assert.equal(originalRow.remainingDamage, 100);
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
