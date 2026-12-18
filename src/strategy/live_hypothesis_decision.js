@@ -508,7 +508,7 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
 }
 
  function aegisOverkillPolicyFromTrustedTrace(trace) {
-   if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
+   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(trace)) throw new TypeError('trusted hypothesis trace must be an array');
    const assumptions = [];
    for (let index = 0; index < trace.length; index += 1) {
      if (!Object.hasOwn(trace, index)) {
@@ -525,7 +525,7 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
    }
    const row = assumptions[0];
    const engineAssumptions = row.engineAssumptions;
-   if (!engineAssumptions || typeof engineAssumptions !== 'object' || Array.isArray(engineAssumptions)
+   if (!engineAssumptions || typeof engineAssumptions !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(engineAssumptions)
        || Object.keys(engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
        || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
          .includes(engineAssumptions.aegisOverkillPolicy)
@@ -551,7 +551,7 @@ function fail(code, message) {
   throw error;
 }
 function record(value, label) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(label + ' must be an object');
+  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) throw new TypeError(label + ' must be an object');
   return value;
 }
 function clone(value) {
@@ -672,12 +672,12 @@ function rosterIdentity(roster) {
   return identity;
 }
 function validateAegisPatch({ roster, unitId, path, op, value }) {
-  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'aegisProtections' || op !== 'set') {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'aegisProtections' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Aegis hypothesis patches may only set the modeled aegisProtections ledger');
   }
   const recipient = roster.find(unit => String(unit.id) === String(unitId));
-  if (!recipient || !Array.isArray(value)) {
+  if (!recipient || !LIVE_EMPTY_ARRAY_IS_ARRAY(value)) {
     throw new TypeError('Aegis hypothesis patch requires an existing recipient and an explicit ledger array');
   }
   if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
@@ -689,7 +689,7 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
     record(link, 'aegisProtections[' + index + ']');
     const protector = ids.get(String(link.protectorId ?? ''));
     if (!protector || protector.side !== recipient.side || String(protector.id) === String(recipient.id)
-        || !Number.isSafeInteger(link.actionsRemaining) || link.actionsRemaining < 1
+        || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(link.actionsRemaining) || link.actionsRemaining < 1
         || typeof link.sacredOathExtended !== 'boolean'
         || typeof link.source !== 'string' || !liveProviderStringTrim(link.source)) {
       throw new TypeError('Aegis hypothesis link must bind a distinct same-side protector and bounded action clock');
@@ -698,7 +698,7 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
 }
 
 function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
-  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'poisonTurns' || op !== 'set') {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'poisonTurns' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Poison hypothesis patches may only set the missing poisonTurns counter');
   }
@@ -713,13 +713,13 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
       'a Poison hypothesis may not overwrite any source-present poisonTurns or legacy poisoned field');
   }
-  if (!Number.isSafeInteger(value) || value < 0) {
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
     throw new TypeError('Poison hypothesis poisonTurns must be a nonnegative safe integer');
   }
 }
 
 function validateBleedStatePatch({ roster, unitId, path, op, value }) {
-  if (!Array.isArray(path) || path.length !== 2
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 2
       || path[0] !== 'bleedStacks' || path[1] !== 'bleedTurns' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Bleed hypothesis patches must set bleedStacks and bleedTurns together');
@@ -738,7 +738,7 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
   let descriptors;
   let isArray;
   try {
-    isArray = Array.isArray(value);
+    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(value);
     if (value && typeof value === 'object' && !isArray) {
       descriptors = Object.getOwnPropertyDescriptors(value);
     }
@@ -760,8 +760,8 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
   }
   const stacks = descriptors.bleedStacks.value;
   const turns = descriptors.bleedTurns.value;
-  if (!Number.isSafeInteger(stacks) || stacks < 0 || stacks > 3
-      || !Number.isSafeInteger(turns) || turns < 0 || turns > 20
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(stacks) || stacks < 0 || stacks > 3
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0 || turns > 20
       || !((stacks === 0 && turns === 0) || (stacks > 0 && turns > 0))) {
     throw new TypeError('Bleed hypothesis state must be expired (0,0) or active with 1-3 stacks and 1-20 turns');
   }
@@ -769,7 +769,7 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
 
 function validateBurnStatePatch({ roster, unitId, path, op, value }) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
-  if (!Array.isArray(path) || path.length !== fields.length
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== fields.length
       || fields.some((field, index) => path[index] !== field) || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Burn hypothesis patches must set burnTurns and both penalty latches atomically');
@@ -795,7 +795,7 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
       'Burn hypotheses require the normalizer-issued own-data source-field ledger');
   }
   const sourceStates = sourceStatesDescriptor.value;
-  if (!sourceStates || typeof sourceStates !== 'object' || Array.isArray(sourceStates)) {
+  if (!sourceStates || typeof sourceStates !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStates)) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_UNKNOWN',
       'Burn hypotheses require a complete own-data source-field ledger');
   }
@@ -818,7 +818,7 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
   let isArray;
   let prototype;
   try {
-    isArray = Array.isArray(value);
+    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(value);
     prototype = value && typeof value === 'object' ? Object.getPrototypeOf(value) : null;
     if (value && typeof value === 'object' && !isArray) {
       valueDescriptors = Object.getOwnPropertyDescriptors(value);
@@ -845,7 +845,7 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
   const turns = valueDescriptors.burnTurns.value;
   const penaltyActive = valueDescriptors.burnDamagePenaltyActive.value;
   const actionPending = valueDescriptors.burnActionPending.value;
-  if (!Number.isSafeInteger(turns) || turns < 0
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0
       || typeof penaltyActive !== 'boolean' || typeof actionPending !== 'boolean'
       || (turns === 0 && penaltyActive)
       || (actionPending
@@ -856,7 +856,7 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
 }
 
 function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
-  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'frostfireEffects' || op !== 'set') {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'frostfireEffects' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Frostfire hypothesis patches may only set the atomic top-level frostfireEffects record');
   }
@@ -878,7 +878,7 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   let recordKeys;
   let recordDescriptors;
   try {
-    if (!Array.isArray(value)) throw new TypeError('Frostfire patch value must be an array');
+    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(value)) throw new TypeError('Frostfire patch value must be an array');
     arrayKeys = Reflect.ownKeys(value);
     lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
     slotDescriptor = Object.getOwnPropertyDescriptor(value, '0');
@@ -889,7 +889,7 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
       throw new TypeError('Frostfire patch must contain exactly one dense own-data effect record');
     }
     effectRecord = slotDescriptor.value;
-    if (!effectRecord || typeof effectRecord !== 'object' || Array.isArray(effectRecord)) {
+    if (!effectRecord || typeof effectRecord !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(effectRecord)) {
       throw new TypeError('Frostfire effect must be an own-data record');
     }
     recordKeys = Reflect.ownKeys(effectRecord);
@@ -912,10 +912,10 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
     }
     effect[key] = descriptor.value;
   }
-  if (!Number.isSafeInteger(effect.remainingDamage) || effect.remainingDamage < 1
-      || !Number.isSafeInteger(effect.totalDamage) || effect.totalDamage < 1
-      || !Number.isSafeInteger(effect.turns) || effect.turns < 1
-      || !Number.isSafeInteger(effect.turnsRemaining) || effect.turnsRemaining < 1
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.remainingDamage) || effect.remainingDamage < 1
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.totalDamage) || effect.totalDamage < 1
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.turns) || effect.turns < 1
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.turnsRemaining) || effect.turnsRemaining < 1
       || effect.remainingDamage !== effect.totalDamage
       || effect.turnsRemaining !== effect.turns) {
     throw new TypeError('Frostfire application state requires matching positive safe-integer damage and duration counters');
@@ -933,13 +933,13 @@ function hasSourceBoundDeadLifeState(unit) {
       return { valid: false };
     }
   };
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return false;
+  if (!unit || typeof unit !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(unit)) return false;
   const alive = readOwnData(unit, 'alive');
   const hp = readOwnData(unit, 'hp');
   const states = readOwnData(unit, 'sourceFieldStates');
   if (!alive.valid || alive.value !== false || !hp.valid || hp.value !== 0
       || !states.valid || !states.value
-      || typeof states.value !== 'object' || Array.isArray(states.value)) return false;
+      || typeof states.value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(states.value)) return false;
   const aliveState = readOwnData(states.value, 'alive');
   const hpState = readOwnData(states.value, 'hp');
   return aliveState.valid
@@ -948,7 +948,7 @@ function hasSourceBoundDeadLifeState(unit) {
 }
 
 function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
-  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'effects' || op !== 'set') {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(path) || path.length !== 1 || path[0] !== 'effects' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'Judgment Seal hypotheses may only set the complete top-level effects array');
   }
@@ -981,7 +981,7 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   }
   let engineEffectDescriptors;
   try {
-    if (!Array.isArray(engineEffects)) throw new TypeError('Engine effects ledger must be an array');
+    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(engineEffects)) throw new TypeError('Engine effects ledger must be an array');
     engineEffectDescriptors = Object.getOwnPropertyDescriptors(engineEffects);
   } catch (_reflectionError) {
     throw new TypeError('Engine effects ledger must be a safely readable own-data array');
@@ -997,7 +997,7 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
 
   let arrayDescriptors;
   try {
-    if (!Array.isArray(value)) throw new TypeError('effects patch value must be an array');
+    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(value)) throw new TypeError('effects patch value must be an array');
     arrayDescriptors = Object.getOwnPropertyDescriptors(value);
   } catch (_reflectionError) {
     throw new TypeError('Judgment Seal effects patch must be a safely readable own-data array');
@@ -1025,7 +1025,7 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     throw new TypeError('Judgment Seal effect must be an enumerable own-data record');
   }
   const effect = effectDescriptor.value;
-  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+  if (!effect || typeof effect !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(effect)) {
     throw new TypeError('Judgment Seal effect must be an own-data record');
   }
   let effectDescriptors;
@@ -1052,32 +1052,32 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
   }
   const applier = roster.find(unit => String(unit.id) === String(normalized.applierId));
   const applierAlive = applier?.alive === true
-    && Number.isFinite(applier.hp) && applier.hp > 0;
+    && LIVE_PROVIDER_NUMBER_IS_FINITE(applier.hp) && applier.hp > 0;
   const applierDead = hasSourceBoundDeadLifeState(applier);
   if (normalized.key !== 'damage_taken' || normalized.multiplier !== 1.32
       || normalized.turns !== 1 || normalized.source !== 'Judgment Seal'
       || typeof normalized.applierId !== 'string' || !liveProviderStringTrim(normalized.applierId)
       || !applier || String(applier.id) === String(recipient.id)
       || applier.side === recipient.side || (!applierAlive && !applierDead)
-      || recipient.alive !== true || !Number.isFinite(recipient.hp) || recipient.hp <= 0) {
+      || recipient.alive !== true || !LIVE_PROVIDER_NUMBER_IS_FINITE(recipient.hp) || recipient.hp <= 0) {
     throw new TypeError('Judgment Seal effect must bind an opposing applier with a source-valid life state and the maintained 1.32 one-action damage_taken record');
   }
 }
 
 function validateHypothesisPatch(patch) {
-  if (Array.isArray(patch.path) && patch.path.length === 3
+  if (LIVE_EMPTY_ARRAY_IS_ARRAY(patch.path) && patch.path.length === 3
       && patch.path[0] === 'burnTurns'
       && patch.path[1] === 'burnDamagePenaltyActive'
       && patch.path[2] === 'burnActionPending'
       && patch.op === 'set') {
     return validateBurnStatePatch(patch);
   }
-  if (Array.isArray(patch.path) && patch.path.length === 2
+  if (LIVE_EMPTY_ARRAY_IS_ARRAY(patch.path) && patch.path.length === 2
       && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns'
       && patch.op === 'set') {
     return validateBleedStatePatch(patch);
   }
-  if (!Array.isArray(patch.path) || patch.path.length !== 1 || patch.op !== 'set') {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(patch.path) || patch.path.length !== 1 || patch.op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'live hypothesis patches permit only explicitly modeled single-field set operations');
   }
@@ -1099,16 +1099,16 @@ function buildLiveHypothesisSet({
   unmodeledMechanics = [],
   maxScenarioCount = 64
 } = {}) {
-  if (!Number.isSafeInteger(Number(matchId)) || Number(matchId) < 1
-      || !Number.isSafeInteger(Number(turnNo)) || Number(turnNo) < 0
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(Number(matchId)) || Number(matchId) < 1
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(Number(turnNo)) || Number(turnNo) < 0
       || typeof actorId !== 'string' || !liveProviderStringTrim(actorId)) {
     throw new TypeError('live hypothesis identity requires a positive match, nonnegative turn and actor');
   }
-  if (!Number.isSafeInteger(maxScenarioCount) || maxScenarioCount < 2 || maxScenarioCount > 256) {
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(maxScenarioCount) || maxScenarioCount < 2 || maxScenarioCount > 256) {
     throw new RangeError('maxScenarioCount must be an integer in [2,256]');
   }
   if (!sourceCursor || sourceCursor.status !== 'contiguous_response_batch_only'
-      || !Number.isSafeInteger(sourceCursor.sinceLogId) || !Number.isSafeInteger(sourceCursor.lastLogId)
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(sourceCursor.sinceLogId) || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(sourceCursor.lastLogId)
       || sourceCursor.sinceLogId > sourceCursor.lastLogId) {
     throw new TypeError('live hypotheses require a contiguous same-response log cursor');
   }
@@ -1117,7 +1117,7 @@ function buildLiveHypothesisSet({
   if (!baselineIdentity.some(unit => unit.id === actorId)) {
     throw new TypeError('live hypothesis actor must exist in the observed baseline roster');
   }
-  if (!Array.isArray(unmodeledMechanics)) {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(unmodeledMechanics)) {
     throw new TypeError('unmodeledMechanics must be an array');
   }
   const normalizedUnmodeledMechanics = unmodeledMechanics.map((item, index) => {
@@ -1131,9 +1131,9 @@ function buildLiveHypothesisSet({
         || !targetIdentityValid
         || typeof item.disposition !== 'string' || !liveProviderStringTrim(item.disposition)
         || typeof item.rationale !== 'string' || !liveProviderStringTrim(item.rationale)
-        || !Array.isArray(item.eventLogIds) || item.eventLogIds.length === 0
-        || !item.eventLogIds.every(id => Number.isSafeInteger(id) && id > 0)
-        || !Array.isArray(item.evidenceRefs) || item.evidenceRefs.length === 0
+        || !LIVE_EMPTY_ARRAY_IS_ARRAY(item.eventLogIds) || item.eventLogIds.length === 0
+        || !item.eventLogIds.every(id => LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(id) && id > 0)
+        || !LIVE_EMPTY_ARRAY_IS_ARRAY(item.evidenceRefs) || item.evidenceRefs.length === 0
         || !item.evidenceRefs.every(ref => typeof ref === 'string' && liveProviderStringTrim(ref))
         || (item.sourceActorId != null
           && (typeof item.sourceActorId !== 'string' || !liveProviderStringTrim(item.sourceActorId)))) {
@@ -1151,14 +1151,14 @@ function buildLiveHypothesisSet({
       evidenceRefs: [...new Set(item.evidenceRefs)].sort()
     };
   });
-  if (!Array.isArray(hypothesisGroups)
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(hypothesisGroups)
       || (hypothesisGroups.length === 0 && normalizedUnmodeledMechanics.length === 0)) return null;
   const groups = hypothesisGroups.map((group, groupIndex) => {
     record(group, 'hypothesisGroups[' + groupIndex + ']');
     if (typeof group.id !== 'string' || !liveProviderStringTrim(group.id)
         || typeof group.rationale !== 'string' || !liveProviderStringTrim(group.rationale)
-        || !Array.isArray(group.evidenceRefs) || group.evidenceRefs.length === 0
-        || !Array.isArray(group.options) || group.options.length < 2) {
+        || !LIVE_EMPTY_ARRAY_IS_ARRAY(group.evidenceRefs) || group.evidenceRefs.length === 0
+        || !LIVE_EMPTY_ARRAY_IS_ARRAY(group.options) || group.options.length < 2) {
       throw new TypeError('each live hypothesis group requires identity, rationale, evidence refs and at least two options');
     }
     const options = group.options.map((option, optionIndex) => {
@@ -1166,7 +1166,7 @@ function buildLiveHypothesisSet({
       if (typeof option.id !== 'string' || !liveProviderStringTrim(option.id)
           || typeof option.assumption !== 'string' || !liveProviderStringTrim(option.assumption)
           || !EVIDENCE_CLASSES.has(option.evidenceClass)
-          || !Array.isArray(option.patches)) {
+          || !LIVE_EMPTY_ARRAY_IS_ARRAY(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
       for (const patch of option.patches) {
@@ -1180,7 +1180,7 @@ function buildLiveHypothesisSet({
   let theoreticalCount = 1;
   for (const group of groups) {
     theoreticalCount *= group.options.length;
-    if (!Number.isSafeInteger(theoreticalCount)) {
+    if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(theoreticalCount)) {
       theoreticalCount = Number.MAX_SAFE_INTEGER;
       break;
     }
@@ -1586,7 +1586,7 @@ function currentViewerDescriptorObservationForAction(action, hypothesisSet, acto
   if (typeof skillName !== 'string' || !liveProviderStringTrim(skillName)
       || descriptorName !== skillName
       || !((typeof descriptorId === 'string' && liveProviderStringTrim(descriptorId))
-        || (typeof descriptorId === 'number' && Number.isSafeInteger(descriptorId) && descriptorId > 0))) {
+        || (typeof descriptorId === 'number' && LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(descriptorId) && descriptorId > 0))) {
     return null;
   }
 
@@ -1617,8 +1617,8 @@ function candidatePresentationForAction(action, hypothesisSet, actorSide) {
   const skillKind = skillKindValue === 'atk' || skillKindValue === 'heal'
       || skillKindValue === 'revive' || skillKindValue === 'support'
     ? skillKindValue : 'unknown';
-  const targetIds = Array.isArray(action?.targetIds) ? action.targetIds : null;
-  const explicitTargetCount = Number.isSafeInteger(action?.targetCount)
+  const targetIds = LIVE_EMPTY_ARRAY_IS_ARRAY(action?.targetIds) ? action.targetIds : null;
+  const explicitTargetCount = LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(action?.targetCount)
       && action.targetCount >= 0 && action.targetCount <= 512
     ? action.targetCount : null;
   const targetCount = explicitTargetCount !== null ? explicitTargetCount
@@ -1631,7 +1631,7 @@ function candidatePresentationForAction(action, hypothesisSet, actorSide) {
       : targetCount > 0 ? 'count_only'
         : targetCount === 0 ? 'none' : 'not_observed';
   const tokenCostValue = action?.tokenTransition?.cost;
-  const tokenCost = Number.isSafeInteger(tokenCostValue) && tokenCostValue >= 0
+  const tokenCost = LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(tokenCostValue) && tokenCostValue >= 0
       && tokenCostValue <= 100000
     ? tokenCostValue : null;
   const tokenCostEvidence = action?.legalityEvidence?.tokenCost?.authority
@@ -1681,7 +1681,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   baselineAction = null,
   hypothesisTrace = []
 } = {}) {
-  const trace = Array.isArray(hypothesisTrace) ? hypothesisTrace : [];
+  const trace = LIVE_EMPTY_ARRAY_IS_ARRAY(hypothesisTrace) ? hypothesisTrace : [];
   const baselineContractMatches = Boolean(baselineAction
     && candidateExecutionIdentity(action) === candidateExecutionIdentity(baselineAction)
     && candidateContractIdentity(action) === candidateContractIdentity(baselineAction));
@@ -1706,7 +1706,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     optionId: typeof row?.optionId === 'string' ? row.optionId : null,
     assumption: typeof row?.assumption === 'string' ? row.assumption : null,
     evidenceClass: liveProviderSetHas(EVIDENCE_CLASSES, row?.evidenceClass) ? row.evidenceClass : null,
-    evidenceRefs: Array.isArray(row?.evidenceRefs)
+    evidenceRefs: LIVE_EMPTY_ARRAY_IS_ARRAY(row?.evidenceRefs)
       ? (() => {
         const refs = [];
         const seen = new LIVE_PROVIDER_SET();
@@ -1729,7 +1729,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     hypothesisEvidenceClasses,
     ...(trace.length > 0 ? { hypothesisAssumptions } : {})
   };
-  if (!metadata || !Array.isArray(metadata.skillDispositionReport)) {
+  if (!metadata || !LIVE_EMPTY_ARRAY_IS_ARRAY(metadata.skillDispositionReport)) {
     return { status: 'unresolved_provider_disposition', ...provenance };
   }
   const skillName = typeof action?.skill === 'string'
@@ -1744,7 +1744,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   const coverage = row.targetCoverage;
   const eligibleTargets = LIVE_EMPTY_ARRAY_IS_ARRAY(coverage?.eligibleUnitIds)
     ? liveProviderArrayMap(coverage.eligibleUnitIds, value => String(value)) : [];
-  const excludedTargets = Array.isArray(coverage?.excludedUnits)
+  const excludedTargets = LIVE_EMPTY_ARRAY_IS_ARRAY(coverage?.excludedUnits)
     ? coverage.excludedUnits : [];
   const excludedTarget = targetId == null ? null : liveProviderArrayFind(excludedTargets,
     item => String(item?.unitId ?? '') === targetId);
