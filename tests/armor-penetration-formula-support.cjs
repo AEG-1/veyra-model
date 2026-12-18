@@ -185,10 +185,17 @@ for (const [field, value] of [
     field + ' must be rejected before arithmetic'
   );
 }
-assert.throws(
-  () => deterministicDamage({ targetBase: 100, targetShieldPierce: 'false' }),
-  /targetShieldPierce and attackerShieldPierce must be booleans/
-);
+for (const [field, value] of [
+  ['targetShieldPierce', 'false'],
+  ['attackerShieldPierce', 0]
+]) {
+  assert.throws(
+    () => deterministicDamage({ targetBase: 100, [field]: value }),
+    error => error instanceof TypeError
+      && error.message.includes('targetShieldPierce and attackerShieldPierce must be booleans'),
+    field + ' must reject non-boolean values independently'
+  );
+}
 assert.throws(
   () => deterministicDamage({ targetBase: Number.MAX_VALUE, skillMultiplier: Number.MAX_VALUE }),
   /Non-finite value at damage\.stages\.afterSkill/,
