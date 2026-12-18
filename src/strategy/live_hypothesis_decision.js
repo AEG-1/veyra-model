@@ -2,7 +2,6 @@
 
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
-const EVIDENCE_CLASSES = liveProviderSetFromArray(['observed_context', 'cross_source_inference', 'simulator_assumption']);
 
 // The Native empty-set proof is evaluated after caller-supplied provider traps.
 // Capture the minimal descriptor/array/numeric operations it needs up front.
@@ -119,6 +118,7 @@ function liveProviderSetFromArray(values) {
   }
   return result;
 }
+const EVIDENCE_CLASSES = liveProviderSetFromArray(['observed_context', 'cross_source_inference', 'simulator_assumption']);
 function liveProviderMapHas(map, key) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_MAP_HAS, map, [key]);
 }
