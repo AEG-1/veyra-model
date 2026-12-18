@@ -10109,7 +10109,7 @@ function commitTimedModifierPlans(plans) {
   // Reflection traps used during the snapshot phase may have changed an
   // earlier row or parent after it was first inspected. Recheck the complete
   // write set before its first mutation.
-  for (let pass = 0; pass < 3; pass += 1) {
+  for (let pass = 0; pass < 4; pass += 1) {
     const failure = inspectWritesAndSources(
       'beforeDescriptor', 'source_changed_after_preflight', 'source_changed_after_preflight',
       pass % 2 === 1

@@ -803,4 +803,94 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'post-commit read-set failure restores the later timer descriptor exactly');
 }
 
+// A source-array Proxy can publish a timer-row mutation from the final
+// source scan of the third preflight pass. The fourth, source-first pass must
+// follow that callback with a destination check before any Engine write.
+{
+  const row = timedRow(2);
+  const backingRows = [row];
+  let slotReads = 0;
+  let published = false;
+  let publishedAtRead = null;
+  const sourceRows = new Proxy(backingRows, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === '0') {
+        slotReads += 1;
+        if (slotReads === 4 && !published) {
+          published = true;
+          publishedAtRead = slotReads;
+          Object.defineProperty(row, 'turns', {
+            ...Object.getOwnPropertyDescriptor(row, 'turns'),
+            value: 99
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  const target = fighter('timed-applier-terminal-source-destination-preflight', 'ally', sourceRows);
+  const originalParent = target.effects;
+
+  assert.throws(() => api.effects.advanceApplierAction([target], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true);
+  assert.equal(publishedAtRead, 4);
+  assert.ok(slotReads >= 5,
+    'the fourth sweep must finish source reflection before checking the timer destination');
+  assert.strictEqual(target.effects, originalParent);
+  assert.equal(row.turns, 99,
+    'a caller-published turn value must not be overwritten by stale preflight data');
+}
+
+// The same source→destination callback can occur after tentative Engine writes.
+// Mutating the timer back to its transaction-start value forces a failed
+// post-commit descriptor check; rollback must restore the exact original state.
+{
+  const row = timedRow(2);
+  const backingRows = [row];
+  let slotReads = 0;
+  let published = false;
+  let publishedAtRead = null;
+  const sourceRows = new Proxy(backingRows, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === '0') {
+        slotReads += 1;
+        if (slotReads === 8 && !published) {
+          published = true;
+          publishedAtRead = slotReads;
+          Object.defineProperty(row, 'turns', {
+            ...Object.getOwnPropertyDescriptor(row, 'turns'),
+            value: 2
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  const target = fighter('timed-applier-terminal-source-destination-postcommit', 'ally', sourceRows);
+  const originalParent = target.effects;
+  const originalTurns = Object.getOwnPropertyDescriptor(row, 'turns');
+
+  assert.throws(() => api.effects.advanceApplierAction([target], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'write_failure');
+  assert.equal(published, true);
+  assert.equal(publishedAtRead, 8);
+  assert.ok(slotReads >= 9,
+    'the fourth post-commit sweep must check destinations after the source callback');
+  assert.strictEqual(target.effects, originalParent,
+    'rollback restores the exact original effects parent');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTurns,
+    'rollback restores the exact transaction-start timer descriptor');
+}
+
 console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');
