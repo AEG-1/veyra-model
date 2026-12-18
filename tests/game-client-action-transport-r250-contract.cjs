@@ -6431,24 +6431,19 @@ async function main() {
     }));
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
       JSON.stringify(liveResult.decision.liveHypothesisAnalysisStatus));
-    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 480,
-      'the real R250 consumer evaluates the complete 3 × 2 × 2 × 4 × 5 Aegis/status product plus one binary whole-roster ledger envelope');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 240,
+      'the real R250 consumer fully enumerates the 3 × 2 × 2 × 4 × 5 Aegis/status product; every eligible same-side recipient is event-backed here, so no extra unprojected-ledger envelope is needed');
     const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
       .scenarioCoverage.optionCoverageByGroup;
-    assert.equal(Object.keys(liveScenarioGroups).length, 6,
-      'the complete response hypothesis set retains Aegis duration/allocation, the binary whole-roster ledger envelope, and each of Poison, Bleed and Burn');
+    assert.equal(Object.keys(liveScenarioGroups).length, 5,
+      'the complete response hypothesis set retains Aegis duration/allocation and each of Poison, Bleed and Burn');
     const aegisAllocationGroup = Object.entries(liveScenarioGroups).find(([groupId]) =>
       groupId === 'aegis-redirect-overkill-allocation');
     assert.ok(aegisAllocationGroup,
       'the live Engine path must retain its independent Aegis allocation uncertainty');
-    const aegisLedgerEnvelope = Object.entries(liveScenarioGroups).find(([groupId]) =>
-      groupId === 'aegis-unprojected-whole-roster-ledger-envelope');
-    assert.ok(aegisLedgerEnvelope,
-      'the live Engine path must retain the single binary whole-roster foreign-ledger envelope');
-    assert.deepEqual(aegisLedgerEnvelope[1], [
-      'no_unprojected_foreign_protection',
-      'maximal_known_paladin_protection_envelope'
-    ]);
+    assert.equal(Object.keys(liveScenarioGroups).some(groupId =>
+      groupId === 'aegis-unprojected-whole-roster-ledger-envelope'), false,
+    'the whole-roster envelope is reserved for actually unprojected living same-side recipients; this fixture already has event-backed recipient rows');
     assert.deepEqual(aegisAllocationGroup[1], [
       'cap_each_participant_at_available_hp',
       'redistribute_overflow_to_other_participant'
