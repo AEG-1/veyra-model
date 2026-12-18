@@ -1851,8 +1851,13 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     const expectedRecipientSets = listAegisRecipientSets(roster, actor);
     const expectedSetKeys = expectedRecipientSets.map(aegisRecipientSetKey);
     const expectedPairs = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
+    const expectedPairsList = [];
     for (const targetId of eligible) for (const recipientKey of expectedSetKeys) {
-      tokenBoundarySetAdd(expectedPairs, `${targetId}\u0000${recipientKey}`);
+      const pairKey = String(targetId) + '\\u0000' + String(recipientKey);
+      if (!tokenBoundarySetHas(expectedPairs, pairKey)) {
+        tokenBoundarySetAdd(expectedPairs, pairKey);
+        expectedPairsList[expectedPairsList.length] = pairKey;
+      }
     }
     const seenPairs = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
     for (const spec of validatedSpecs) {
@@ -1874,7 +1879,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_COVERAGE_INCOMPLETE',
         'Aegis target provider must enumerate every legal one- or two-recipient combination for every eligible enemy', {
           expectedCount: expectedPairs.size, actualCount: seenPairs.size,
-          missing: [...expectedPairs].filter(key => !tokenBoundarySetHas(seenPairs, key)).slice(0, 50)
+          missing: expectedPairsList.filter(key => !tokenBoundarySetHas(seenPairs, key)).slice(0, 50)
         });
     }
   } else {
@@ -1894,10 +1899,11 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
 }
 
 function createTargetCoverage(roster, eligibleUnitIds, evidence, reason = 'not eligible under supplied target rule') {
-  const eligible = tokenBoundarySetFromArray(eligibleUnitIds.map(String));
+  const eligibleIds = tokenBoundaryUniqueArray(eligibleUnitIds.map(String));
+  const eligible = tokenBoundarySetFromArray(eligibleIds);
   return {
     evaluatedUnitIds: roster.map(unit => String(unit.id)),
-    eligibleUnitIds: [...eligible],
+    eligibleUnitIds: eligibleIds,
     excludedUnits: roster.filter(unit => !tokenBoundarySetHas(eligible, String(unit.id))).map(unit => ({
       unitId: String(unit.id),
       // Vacancy identity is structural and takes precedence over a generic
@@ -2383,7 +2389,7 @@ function snapshotRuntimeSkillInventoryNames(value) {
   }
   const expectedKeys = tokenBoundarySetFromArray(['length']);
   for (let index = 0; index < length; index += 1) tokenBoundarySetAdd(expectedKeys, String(index));
-  const unknownKeys = keys.filter(key => typeof key !== 'string' || !expectedKeys.has(key));
+  const unknownKeys = keys.filter(key => typeof key !== 'string' || !tokenBoundarySetHas(expectedKeys, key));
   const missingIndexes = [];
   for (let index = 0; index < length; index += 1) {
     if (!keys.includes(String(index))) missingIndexes.push(index);
