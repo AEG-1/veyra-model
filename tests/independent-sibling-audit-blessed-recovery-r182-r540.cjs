@@ -747,8 +747,8 @@ for (const unsafe of [
   assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
     owner, recipient, 'Frostfire'
   ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
-    && error.field === '0'
-    && error.reason === 'snapshot_changed');
+    && error.field === 'frostfireEffects'
+    && error.reason === 'read_set_changed');
   assert.equal(published, true);
   assert.strictEqual(recipient.frostfireEffects, rows);
   assert.strictEqual(rawRows[0], replacementRow,
