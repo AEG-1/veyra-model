@@ -402,7 +402,6 @@ function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context =
   return null;
 }
 
-const REQUIRED_TOKEN_FIELDS = NativeTokenTransitionContract.FIELDS;
 const AVAILABILITY_GATES = TOKEN_BOUNDARY_OBJECT_FREEZE([
   'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
   'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
