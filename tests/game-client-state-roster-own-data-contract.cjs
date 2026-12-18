@@ -74,13 +74,12 @@ function normalize(payload) {
   });
 }
 
+const normalizeMetadata = descriptor =>
+  currentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(descriptor, 0);
 
 // R422 preserves exact readiness descriptor wire states on the normalized
 // same-response skill metadata. These values are informational, not legality.
 {
-  const normalizeMetadata = descriptor =>
-    currentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(descriptor, 0);
-
   const explicitStates = normalizeMetadata({
     cooldown_remaining: null,
     charges_remaining: undefined,
