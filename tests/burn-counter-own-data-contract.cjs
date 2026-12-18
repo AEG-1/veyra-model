@@ -1173,4 +1173,41 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     'Burn tick damage uses the descriptor-backed two-turn state, not the Proxy get result');
 }
 
+// The exported Burn tick helper must not accept a caller-forged validated
+// snapshot. The owner-start transaction has a private snapshot entry point;
+// public direct calls re-inspect the target tuple before applying damage.
+{
+  const target = makeTarget('burn-public-forged-snapshot', {
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'burnTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('public Burn helper must not execute the forged snapshot path');
+    }
+  });
+  const beforeHp = target.hp;
+  const forgedStatusSnapshot = {
+    turns: 1,
+    outgoingDamagePenaltyActive: false,
+    descriptors: {}
+  };
+
+  assert.throws(() => effects.tickBurnWhenDue(target, {
+    outgoingPenaltyForAction: false,
+    statusSnapshot: forgedStatusSnapshot
+  }), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0,
+    'the public helper must reject the own accessor from descriptors without invoking it');
+  assert.equal(target.hp, beforeHp,
+    'a forged public snapshot cannot apply Burn damage to an invalid target tuple');
+  assert.equal(target.dotOwnerStartTicksApplied, false);
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
