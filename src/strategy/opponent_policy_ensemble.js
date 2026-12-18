@@ -25,8 +25,47 @@ const WORLD_INVENTORY_INTRINSICS = Object.freeze({
   getOwnPropertyDescriptors: Object.getOwnPropertyDescriptors,
   getOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor,
   ownKeys: Reflect.ownKeys,
+  reflectApply: Reflect.apply,
+  objectCreate: Object.create,
+  defineProperty: Object.defineProperty,
+  hasOwnProperty: Object.prototype.hasOwnProperty,
   objectPrototype: Object.prototype
 });
+function controlledSideGameplayStateDigest(initialState, side) {
+  if (!WORLD_INVENTORY_INTRINSICS.isArray(initialState)) {
+    throw new TypeError('controlled-side initial state must be an array');
+  }
+  const ownSide = [];
+  for (let index = 0; index < initialState.length; index += 1) {
+    const unit = initialState[index];
+    if (!unit || unit.side !== side) continue;
+    const row = WORLD_INVENTORY_INTRINSICS.objectCreate(null);
+    const keys = WORLD_INVENTORY_INTRINSICS.ownKeys(unit);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      // R244 Frostfire knownness is provenance metadata, not combat state.
+      // Retain the actual Frostfire ledger and every other gameplay field.
+      if (key === 'frostfireEffectsFieldState' || typeof key !== 'string') continue;
+      const descriptor = WORLD_INVENTORY_INTRINSICS.getOwnPropertyDescriptor(unit, key);
+      if (!descriptor || descriptor.enumerable !== true) continue;
+      if (!WORLD_INVENTORY_INTRINSICS.reflectApply(
+        WORLD_INVENTORY_INTRINSICS.hasOwnProperty, descriptor, ['value'])) {
+        const error = new Error('controlled-side combat state must use enumerable own-data fields');
+        error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+        throw error;
+      }
+      WORLD_INVENTORY_INTRINSICS.defineProperty(row, key, {
+        value: descriptor.value,
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+    }
+    ownSide[ownSide.length] = row;
+  }
+  return R173.hashJson(ownSide);
+}
+
 function isRecord(value) {
   return value !== null && typeof value === 'object' && ! Array.isArray(value);
 }
@@ -3186,10 +3225,13 @@ function runOpponentPolicyEnsemble({
     error.code = 'R824_ROOT_ACTOR_SIDE_MISMATCH';
     throw error;
   }
-  const ownSideRosterDigest = R173.hashJson(normalizedWorlds[0].scenario.initialState.filter(unit => unit.side === point.side));
+  const ownSideRosterDigest = controlledSideGameplayStateDigest(
+    normalizedWorlds[0].scenario.initialState, point.side);
   const initiativeOrderDigest = R173.hashJson(normalizedWorlds[0].scenario.initiativeOrder);
   for (const world of normalizedWorlds.slice(1)) {
-    if (R173.hashJson(world.scenario.initialState.filter(unit => unit.side === point.side)) !== ownSideRosterDigest || R173.hashJson(world.scenario.initiativeOrder) !== initiativeOrderDigest) {
+    if (controlledSideGameplayStateDigest(world.scenario.initialState, point.side)
+        !== ownSideRosterDigest
+        || R173.hashJson(world.scenario.initiativeOrder) !== initiativeOrderDigest) {
       const error = new Error('opponent-state worlds changed the controlled-side roster or initiative order');
       error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
       throw error;
