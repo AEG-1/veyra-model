@@ -393,9 +393,19 @@ assert.equal(directNativeEmptySummary.status, 'explicit_complete_native_empty_se
 const nonEmptyNativeCatalog = structuredClone(SkillRules.skillBook());
 nonEmptyNativeCatalog.kits.Paladin = [rootSkill];
 const nonEmptyNativeEvidence = 'synthetic Native immutable-candidate fixture only';
+let poisonedNativeObjectFreezeCalls = 0;
+const originalNativeObjectFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
   catalog: nonEmptyNativeCatalog,
   availabilityProvider() {
+    const originalFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
+    Object.defineProperty(Object, 'freeze', {
+      ...originalFreezeDescriptor,
+      value() {
+        poisonedNativeObjectFreezeCalls += 1;
+        throw new Error('Native issuance must use the captured Object.freeze intrinsic');
+      }
+    });
     return {
       status: 'available',
       evidence: nonEmptyNativeEvidence,
@@ -449,7 +459,14 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
     };
   }
 });
-const nonEmptyNativeIssued = nonEmptyNativeProvider(baseScenario.initialState, actorId);
+let nonEmptyNativeIssued;
+try {
+  nonEmptyNativeIssued = nonEmptyNativeProvider(baseScenario.initialState, actorId);
+} finally {
+  Object.defineProperty(Object, 'freeze', originalNativeObjectFreezeDescriptor);
+}
+assert.equal(poisonedNativeObjectFreezeCalls, 0,
+  'Native metadata and issued action freezing must not dispatch through mutable Object.freeze');
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];
