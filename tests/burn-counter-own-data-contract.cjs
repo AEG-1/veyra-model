@@ -1085,4 +1085,92 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     'the fixture retains its exact inherited vacancy source');
 }
 
+// Owner-start preflights every target-owned DoT tuple before the first tick.
+// A malformed later Burn row must not be discovered after Poison has damaged
+// the recipient or the phase marker has been consumed.
+{
+  const target = makeTarget('owner-start-preflight-burn-accessor', {
+    poisonTurns: 2,
+    poisoned: true
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'burnTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('Burn getter must not execute during owner-start preflight');
+    }
+  });
+
+  assert.throws(() => effects.tickStartOfOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.hp, 1000,
+    'Poison must not tick before the malformed later Burn tuple is rejected');
+  assert.equal(target.poisonTurns, 2);
+  assert.equal(target.poisoned, true);
+  assert.equal(target.dotOwnerStartTicksApplied, false,
+    'failed full-status preflight must leave the owner-start phase retryable');
+}
+
+// Shield absorption ambiguity is a predictable failure of every positive
+// damage tick. Preflight it before the DoT phase marker or any earlier tick.
+{
+  const target = makeTarget('owner-start-preflight-shield-ambiguity', {
+    poisonTurns: 1,
+    poisoned: true,
+    shield: 35,
+    oathShieldLayer: { remaining: 20, capacity: 20, turnsRemaining: 1 }
+  });
+  const before = {
+    hp: target.hp,
+    shield: target.shield,
+    oathShieldLayer: structuredClone(target.oathShieldLayer),
+    poisonTurns: target.poisonTurns,
+    poisoned: target.poisoned,
+    dotOwnerStartTicksApplied: target.dotOwnerStartTicksApplied
+  };
+  assert.throws(() => effects.tickStartOfOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'
+      && error.layers.includes('oathshield')
+      && error.layers.includes('generic'));
+  assert.deepEqual({
+    hp: target.hp,
+    shield: target.shield,
+    oathShieldLayer: target.oathShieldLayer,
+    poisonTurns: target.poisonTurns,
+    poisoned: target.poisoned,
+    dotOwnerStartTicksApplied: target.dotOwnerStartTicksApplied
+  }, before, 'ambiguous shield allocation must not consume or partially apply the DoT phase');
+}
+
+// The Burn tick uses the already captured own-data tuple instead of rereading
+// the caller Proxy's mutable properties after a prior descriptor callback.
+{
+  const target = makeTarget('owner-start-burn-descriptor-snapshot', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  let burnGetCalls = 0;
+  const proxy = new Proxy(target, {
+    get(inner, field, receiver) {
+      if (field === 'burnTurns' || field === 'burnDamagePenaltyActive') {
+        burnGetCalls += 1;
+        return field === 'burnTurns' ? 0 : false;
+      }
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+  const events = effects.tickStartOfOwnerTurn(proxy);
+  const burnTick = events.find(event => event && event.tag === 'burn_tick');
+  assert.ok(burnTick);
+  assert.equal(burnTick.dealt, 10);
+  assert.equal(burnGetCalls, 0);
+  assert.equal(target.hp, 990,
+    'Burn tick damage uses the descriptor-backed two-turn state, not the Proxy get result');
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
