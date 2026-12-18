@@ -65,8 +65,8 @@ export function mountVeyraStatusPanel({
   for (let optionIndex = 0; optionIndex < sideOptions.length; optionIndex += 1) {
     const optionSpec = sideOptions[optionIndex];
     const option = doc.createElement('option');
-    option.value = value;
-    option.textContent = label;
+    option.value = optionSpec[0];
+    option.textContent = optionSpec[1];
     sideSelect.appendChild(option);
   }
   sideLabel.appendChild(sideSelect);
