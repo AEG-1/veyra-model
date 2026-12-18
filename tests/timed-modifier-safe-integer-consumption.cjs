@@ -530,4 +530,21 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'the counter decrement is rolled back when its containing parent cannot commit');
 }
 
+
+// Resolver actors may legitimately have no own effects parent. The transaction
+// normalizes descriptor API undefined to the planned absent state, creates the
+// empty destination, and verifies that exact new own-data array.
+{
+  const actor = { id: 'timed-applier-absent-effects-parent' };
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'effects'), false);
+  assert.deepEqual(api.effects.advanceApplierAction([actor], 'caster'), []);
+  assert.deepEqual(actor.effects, []);
+  const descriptor = Object.getOwnPropertyDescriptor(actor, 'effects');
+  assert.equal(Object.prototype.hasOwnProperty.call(descriptor, 'value'), true);
+  assert.deepEqual(descriptor.value, []);
+  assert.equal(descriptor.writable, true);
+  assert.equal(descriptor.enumerable, true);
+  assert.equal(descriptor.configurable, true);
+}
+
 console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');
