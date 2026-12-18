@@ -663,7 +663,16 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
     const descriptor = descriptors[field];
     if (!descriptor || !descriptor.enumerable || !actorObservationHasOwn(descriptor, 'value')) continue;
     const value = cloneActorObservableDataGraph(descriptor.value);
-    if (value === OMIT_ACTOR_OBSERVABLE_VALUE) continue;
+    if (value === OMIT_ACTOR_OBSERVABLE_VALUE) {
+      if (actorObservationSetHas(ADVANCED_RESOURCE_OBSERVATION_FIELDS, field)) {
+        // Do not let a non-cloneable own alias disappear and expose a
+        // contradictory valid sibling alias as the sole resource observation.
+        ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, field, {
+          configurable: true, enumerable: true, writable: true, value: undefined
+        });
+      }
+      continue;
+    }
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, field, {
       configurable: true, enumerable: true, writable: true, value
     });

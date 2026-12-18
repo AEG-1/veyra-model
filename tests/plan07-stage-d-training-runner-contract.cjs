@@ -1454,6 +1454,40 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     assert.equal(accessorFeatures.actor_resource_fraction, 0);
   }
 
+  // Uncloneable own resource aliases must also survive as explicit unknowns.
+  // Otherwise sanitization could drop a function/symbol and promote a valid
+  // canonical sibling into a falsely complete AdvancedResource ledger.
+  {
+    for (const unsafeValue of [() => 60, Symbol('opaque-resource-alias')]) {
+      const actor = {
+        id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+        resource: 40, resourceMax: 100
+      };
+      Object.defineProperty(actor, 'advanced_resource', {
+        value: unsafeValue, enumerable: true, configurable: true, writable: true
+      });
+      const input = StrategicObservation.buildActorObservableSelectorInput({
+        roster: [actor, {
+          id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+          hp: 100, maxHP: 100, alive: true, shield: 0
+        }],
+        actorId: 'actor-1', perspectiveSide: 'ally',
+        legalActions: [baseAction()], ply: 0
+      });
+      const actorRow = input.observation.units.find(unit => unit.side === 'self');
+      const features = Runner.buildActionFeatures(
+        input.observation, input.candidates[0], '1v1', featureNames, skillNames
+      );
+      assert.equal(Object.prototype.hasOwnProperty.call(actorRow.public, 'advanced_resource'), true,
+        'an uncloneable own resource alias must remain an explicit unknown source');
+      assert.equal(actorRow.public.advanced_resource, undefined);
+      assert.equal(features.actor_resource_known, 0,
+        'a valid canonical alias cannot mask a non-cloneable alternate alias');
+      assert.equal(features.actor_resource_fraction, 0);
+    }
+  }
+
   // Non-enumerable own data is retained as an Engine alias and must still
   // participate in conflict detection after the bounded selector projection.
   {
