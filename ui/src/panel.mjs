@@ -1,3 +1,15 @@
+const PANEL_SET = Set;
+const PANEL_SET_ADD = PANEL_SET.prototype.add;
+const PANEL_REFLECT_APPLY = Reflect.apply;
+
+function panelSetFromArray(values) {
+  const result = new PANEL_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    PANEL_REFLECT_APPLY(PANEL_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
 export function mountVeyraStatusPanel({
   root,
   client,
@@ -49,10 +61,12 @@ export function mountVeyraStatusPanel({
   const sideSelect = doc.createElement('select');
   sideSelect.setAttribute('aria-label', 'Your battle side');
   sideSelect.setAttribute('data-veyra-side-pin', 'true');
-  for (const [value, label] of [['', 'Choose your side'], ['ally', 'Ally'], ['enemy', 'Enemy']]) {
+  const sideOptions = [['', 'Choose your side'], ['ally', 'Ally'], ['enemy', 'Enemy']];
+  for (let optionIndex = 0; optionIndex < sideOptions.length; optionIndex += 1) {
+    const optionSpec = sideOptions[optionIndex];
     const option = doc.createElement('option');
-    option.value = value;
-    option.textContent = label;
+    option.value = optionSpec[0];
+    option.textContent = optionSpec[1];
     sideSelect.appendChild(option);
   }
   sideLabel.appendChild(sideSelect);
@@ -335,23 +349,29 @@ export function mountVeyraStatusPanel({
       'not_required', 'verified', 'not_verified', 'unresolved'
     ]);
     if (partyLeadershipStatus !== null) result.partyLeadershipStatus = partyLeadershipStatus;
-    for (const [key, min, max] of [
+    const numericDisplayFields = [
       ['turnNo', 0, 1000000000],
       ['stateReadTurnNo', 0, 1000000000],
       ['localStateReadAgeMs', 0, 86400000],
       ['legalActionCount', 0, 100000]
-    ]) {
-      const number = boundedDisplayInteger(ownDataValue(value, key), min, max);
+    ];
+    for (let fieldIndex = 0; fieldIndex < numericDisplayFields.length; fieldIndex += 1) {
+      const fieldSpec = numericDisplayFields[fieldIndex];
+      const key = fieldSpec[0];
+      const number = boundedDisplayInteger(ownDataValue(value, key), fieldSpec[1], fieldSpec[2]);
       if (number !== null) result[key] = number;
     }
-    for (const [key, allowed] of [
+    const enumDisplayFields = [
       ['candidateAvailability', ['available', 'unavailable', 'unresolved']],
       ['candidateSetStatus', [
         'complete_for_current_viewer_inventory', 'completeness_unverified',
         'incomplete', 'unresolved'
       ]]
-    ]) {
-      const item = displayEnum(value, key, allowed);
+    ];
+    for (let fieldIndex = 0; fieldIndex < enumDisplayFields.length; fieldIndex += 1) {
+      const fieldSpec = enumDisplayFields[fieldIndex];
+      const key = fieldSpec[0];
+      const item = displayEnum(value, key, fieldSpec[1]);
       if (item !== null) result[key] = item;
     }
 
@@ -870,17 +890,17 @@ export function mountVeyraStatusPanel({
     }
   }
 
-  const MATCHMAKING_STATUSES = new Set([
+  const MATCHMAKING_STATUSES = panelSetFromArray([
     'adapter_unavailable', 'disabled', 'stopped_pending_reconciliation',
     'checking_queue', 'idle', 'joining_queue', 'queued', 'matched',
     'starting_match', 'in_match', 'reconciling',
     'ambiguous_reconciliation_required', 'rejected', 'adapter_error'
   ]);
-  const MATCHMAKING_OUTCOMES = new Set([
+  const MATCHMAKING_OUTCOMES = panelSetFromArray([
     'not_sent', 'pending', 'ambiguous', 'accepted', 'rejected',
     'not_applied', 'reconciled'
   ]);
-  const MATCHMAKING_ERRORS = new Set([
+  const MATCHMAKING_ERRORS = panelSetFromArray([
     'MATCHMAKING_SCHEDULER_UNAVAILABLE',
     'MATCHMAKING_ADAPTER_CALL_FAILED',
     'MATCHMAKING_ADAPTER_RESULT_INVALID',
@@ -918,7 +938,11 @@ export function mountVeyraStatusPanel({
     ['tick', 'Run one decision', 'tickNow']
   ];
   const controls = doc.createElement('div');
-  for (const [key, label, method] of actions) {
+  for (let actionIndex = 0; actionIndex < actions.length; actionIndex += 1) {
+    const actionSpec = actions[actionIndex];
+    const key = actionSpec[0];
+    const label = actionSpec[1];
+    const method = actionSpec[2];
     const button = doc.createElement('button');
     button.type = 'button';
     button.textContent = label;

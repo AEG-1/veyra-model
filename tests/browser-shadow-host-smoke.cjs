@@ -955,6 +955,7 @@ async function main() {
 
   let receivedStartOptions = null;
   const pollerErrorCodes = [];
+  const pollerErrorStacks = [];
   const providerBoundaryEngineApi = Object.assign({},engineApi,{
     createGameClientAutoPlayer(options) {
       return engineApi.createGameClientAutoPlayer({
@@ -963,6 +964,7 @@ async function main() {
           const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code)
             ? error.code : 'UNCLASSIFIED_RUNTIME_ERROR';
           pollerErrorCodes.push(code);
+          pollerErrorStacks.push(error?.stack || error?.message || String(error));
           options.onError(error);
         }
       });
@@ -1006,7 +1008,8 @@ async function main() {
   assert.equal(providerCalls,1,
     'the poller reaches the page-owned Engine input provider after a valid state read; result='
       + JSON.stringify(results.at(-1) ?? null) + '; hostErrors=' + JSON.stringify(errors)
-      + '; pollerErrorCodes=' + JSON.stringify(pollerErrorCodes));
+      + '; pollerErrorCodes=' + JSON.stringify(pollerErrorCodes)
+      + '; pollerErrorStacks=' + JSON.stringify(pollerErrorStacks));
   assert.equal(errors[0]?.code,'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED',
     'known maintained Engine error codes remain useful after diagnostic sanitization');
   clock=1350;

@@ -14,8 +14,26 @@
 
 const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 const CaptureTickReconciler = __require('research/capture/capture_tick_reconciler.js');
+const CAPTURE_TURN_SET = Set;
+const CAPTURE_TURN_SET_ADD = CAPTURE_TURN_SET.prototype.add;
+const CAPTURE_TURN_SET_HAS = CAPTURE_TURN_SET.prototype.has;
+const CAPTURE_TURN_REFLECT_APPLY = Reflect.apply;
 
-const ACTION_KINDS = new Set(['attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage']);
+function captureTurnSetAdd(set, value) {
+  CAPTURE_TURN_REFLECT_APPLY(CAPTURE_TURN_SET_ADD, set, [value]);
+}
+
+function captureTurnSetHas(set, value) {
+  return CAPTURE_TURN_REFLECT_APPLY(CAPTURE_TURN_SET_HAS, set, [value]);
+}
+
+function captureTurnSetFromArray(values) {
+  const result = new CAPTURE_TURN_SET();
+  for (let index = 0; index < values.length; index += 1) captureTurnSetAdd(result, values[index]);
+  return result;
+}
+
+const ACTION_KINDS = captureTurnSetFromArray(['attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage']);
 const MAX_ROTATION_PERIOD = 8;
 const MAX_ORDER_PERIOD = 10;
 
@@ -67,13 +85,13 @@ function manifestLoadoutEvidence(member, manifest) {
   const observerSide = ['ally', 'enemy'].includes(context.mySide) ? context.mySide : null;
   const observerKey = typeof context.myKey === 'string' && context.myKey.trim()
     ? context.myKey : null;
-  const allowedPerspectiveStatuses = new Set([
+  const allowedPerspectiveStatuses = captureTurnSetFromArray([
     'manifest_observer_mapping_present',
     'manifest_observer_mapping_incomplete',
     'manifest_observer_mapping_invalid',
     'manifest_observer_mapping_unresolved'
   ]);
-  const observerPerspectiveStatus = allowedPerspectiveStatuses.has(context.perspectiveStatus)
+  const observerPerspectiveStatus = captureTurnSetHas(allowedPerspectiveStatuses, context.perspectiveStatus)
     ? context.perspectiveStatus : 'manifest_observer_mapping_unresolved';
   const observerKeySeparator = observerKey == null ? -1 : observerKey.indexOf(':');
   const observerKeySide = observerKeySeparator > 0

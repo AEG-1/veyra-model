@@ -13,7 +13,10 @@ let CACHE, RIDERS, COST_EVIDENCE;
 function deepFreeze(value, seen = new WeakSet()) {
   if (value === null || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
-  for (const child of Object.values(value)) deepFreeze(child, seen);
+  const children = Object.values(value);
+  for (let childIndex = 0; childIndex < children.length; childIndex += 1) {
+    deepFreeze(children[childIndex], seen);
+  }
   return Object.freeze(value);
 }
 

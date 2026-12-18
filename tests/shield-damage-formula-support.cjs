@@ -1050,7 +1050,68 @@ async function main() {
   assert.equal(explicitFalseBypass.hp, 100);
   assert.equal(explicitFalseBypass.shield, 0);
 
-  // The logged raw-input wrapper must not turn a malformed or inherited flag
+    // Options are caller-controlled too: a descriptor trap can poison a
+  // global used by the lethal Revive cleanup after HP/alive have changed.
+  // Captured numeric/math intrinsics must still finish the existing cleanup.
+  {
+    const target = makeCombatant('apply-damage-ignore-shield-revive-death-cleanup', {
+      hp: 100, maxHP: 100, shield: 20,
+      reviveShieldAmount: 20, reviveShieldTurns: 1
+    });
+    const originalAbsDescriptor = Object.getOwnPropertyDescriptor(Math, 'abs');
+    let descriptorTrapCalls = 0;
+    let poisonedAbsCalls = 0;
+    const optionTarget = { ignoreShield: true };
+    const options = new Proxy(optionTarget, {
+      getOwnPropertyDescriptor(inner, key) {
+        if (key === 'ignoreShield') {
+          descriptorTrapCalls += 1;
+          Object.defineProperty(Math, 'abs', {
+            value() {
+              poisonedAbsCalls += 1;
+              throw new Error('ambient Math.abs must not run during Revive death cleanup');
+            },
+            writable: originalAbsDescriptor.writable,
+            enumerable: originalAbsDescriptor.enumerable,
+            configurable: originalAbsDescriptor.configurable
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(inner, key);
+      }
+    });
+    let result = null;
+    let failure = null;
+    try {
+      result = api.effects.applyDamage(target, 150, options);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(Math, 'abs', originalAbsDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Math, 'abs'), originalAbsDescriptor,
+      'the exact original Math.abs descriptor is restored');
+    assert.ok(descriptorTrapCalls > 0, 'the options own-descriptor trap was exercised');
+    assert.equal(poisonedAbsCalls, 0,
+      'Revive death cleanup uses the module-captured Math.abs after the options callback');
+    assert.equal(failure, null,
+      'a poisoned ambient Math.abs does not interrupt lethal shield-ignoring damage');
+    assert.equal(result.blocked, 0);
+    assert.equal(result.postShieldDamage, 150);
+    assert.equal(result.dealt, 100);
+    assert.equal(result.hpAfter, 0);
+    assert.equal(result.killed, true);
+    assert.equal(result.reviveShieldClockClearedOnDeath, true);
+    assert.equal(result.reviveShieldLayerClearedOnDeath, true);
+    assert.equal(result.reviveShieldAmountClearedOnDeath, 20);
+    assert.equal(result.reviveShieldDeathCleanupUnresolved, false);
+    assert.equal(target.hp, 0);
+    assert.equal(target.alive, false);
+    assert.equal(target.shield, 0);
+    assert.equal(target.reviveShieldAmount, 0);
+    assert.equal(target.reviveShieldTurns, 0);
+  }
+
+// The logged raw-input wrapper must not turn a malformed or inherited flag
   // into an own truthy value before reaching applyDamage().
   for (const options of [
     { damageInput: 10, ignoreShield: 'false' },
