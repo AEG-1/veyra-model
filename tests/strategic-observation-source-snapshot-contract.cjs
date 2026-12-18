@@ -74,6 +74,68 @@ function projectedOpponent(input) {
   return row;
 }
 
+// Candidate resource transitions are part of the actor's own current legal
+// action, but evidence labels and unrelated action metadata stay private.
+{
+  const observation = projectVeyraDecisionObservation({
+    roster: makeRoster(),
+    actorId: 'ally-1',
+    legalActions: [
+      {
+        actorId: 'ally-1', targetId: 'enemy-1',
+        skill: { name: 'Sanctified Breach', kind: 'support' }, kind: 'support',
+        resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true },
+        resourceTransitionEvidence: 'private-validation-proof'
+      },
+      {
+        actorId: 'ally-1', targetId: 'enemy-1',
+        skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+        resourceTransition: null
+      },
+      {
+        actorId: 'ally-1', targetId: 'enemy-1',
+        skill: { name: 'Piercing Starshot', kind: 'atk' }, kind: 'atk',
+        resourceTransition: {
+          formula: { before: 0, after: 25, max: 100, consumed_before_gain: true }
+        }
+      }
+    ]
+  });
+  const [gain, none, formula] = observation.legalActions;
+  assert.deepEqual({
+    gain: gain.resourceTransition.gain,
+    max: gain.resourceTransition.max,
+    consumeAtMax: gain.resourceTransition.consumeAtMax,
+    gainOnlyIfAlive: gain.resourceTransition.gainOnlyIfAlive
+  }, { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true });
+  assert.equal(Object.prototype.hasOwnProperty.call(none, 'resourceTransition'), true);
+  assert.equal(none.resourceTransition, null, 'explicit null remains known no-transition evidence');
+  assert.equal(formula.resourceTransition.formula.before, 0);
+  assert.equal(formula.resourceTransition.formula.after, 25);
+  assert.equal(formula.resourceTransition.formula.consumed_before_gain, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(gain, 'resourceTransitionEvidence'), false,
+    'resource evidence labels are not exposed as action features');
+
+  let getterCalls = 0;
+  const accessorAction = {
+    actorId: 'ally-1', targetId: 'enemy-1',
+    skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+  };
+  Object.defineProperty(accessorAction, 'resourceTransition', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true };
+    }
+  });
+  const accessorProjection = projectVeyraDecisionObservation({
+    roster: makeRoster(), actorId: 'ally-1', legalActions: [accessorAction]
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(accessorProjection.legalActions[0], 'resourceTransition'), false,
+    'accessor-backed transition is not promoted into a model candidate');
+  assert.equal(getterCalls, 0);
+}
+
 // Public event observations must not expose the private skill that produced
 // a passive/status effect. Action events retain their skill label, and an
 // already-public own skillName field remains distinct from a skill-derived name.

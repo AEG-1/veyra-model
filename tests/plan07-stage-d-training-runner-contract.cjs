@@ -1127,6 +1127,9 @@ assert.equal(zeroFeatures.candidate_cost_known, 1);
 assert.equal(zeroFeatures.candidate_cost, 0);
 assert.equal(zeroFeatures.candidate_resource_cost_known, 1);
 assert.equal(zeroFeatures.candidate_resource_cost, 0);
+assert.equal(zeroFeatures.candidate_resource_transition_known, 0,
+  'missing transition remains unknown rather than being learned as no transition');
+assert.equal(zeroFeatures.candidate_resource_transition_delta_known, 0);
 assert.equal(zeroFeatures.candidate_target_is_opponent, 1);
 assert.equal(zeroFeatures.skill_slash, 1);
 
@@ -1140,9 +1143,72 @@ assert.equal(unknownFeatures.actor_tokens_known, 0, 'missing tokens must remain 
 assert.equal(unknownFeatures.actor_resource_known, 0, 'missing resource must remain unknown');
 assert.equal(unknownFeatures.candidate_cost_known, 0, 'missing cost must remain unknown');
 assert.equal(unknownFeatures.candidate_resource_cost_known, 0, 'missing resource cost must remain unknown');
+assert.equal(unknownFeatures.candidate_resource_transition_known, 0,
+  'missing resource transition remains unknown');
+assert.equal(unknownFeatures.candidate_resource_transition_delta_known, 0);
 assert.equal(unknownFeatures.candidate_kind_known, 0, 'missing kind must remain unknown');
 assert.equal(unknownFeatures.candidate_target_known, 0, 'missing target must remain unknown');
 assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target count must remain unknown');
+
+// The action-value model sees the deterministic resource settlement effect of
+// a current Native candidate, computed by the exact shared Engine reducer.
+{
+  const resourceObservation = {
+    perspective: { actorRef: 'self:1' },
+    units: [{
+      ref: 'self:1', side: 'self',
+      public: {
+        alive: true, hp: 100, maxHP: 100, shield: 0, tokens: 10,
+        resource: 100, resourceMax: 100
+      }
+    }]
+  };
+  const fullMeterCandidate = {
+    skill: 'Sanctified Breach',
+    kind: 'support',
+    tokenCost: 3,
+    resourceCost: 0,
+    resourceTransition: {
+      gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+    }
+  };
+  const fullMeterFeatures = Runner.buildActionFeatures(
+    resourceObservation, fullMeterCandidate, '5v5', featureNames, skillNames
+  );
+  assert.equal(fullMeterFeatures.candidate_resource_transition_known, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_present, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_delta_known, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_delta, -75,
+    'a full meter action is represented as consume-then-gain, not a naive +25');
+  assert.equal(fullMeterFeatures.candidate_resource_transition_consumed_before_gain_known, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_consumed_before_gain, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_gain_allowed, 1);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_requested_gain, 25);
+  assert.equal(fullMeterFeatures.candidate_resource_transition_applied_gain, 25);
+
+  const noTransitionFeatures = Runner.buildActionFeatures(
+    resourceObservation,
+    { skill: 'Slash', kind: 'attack', resourceTransition: null },
+    '5v5', featureNames, skillNames
+  );
+  assert.equal(noTransitionFeatures.candidate_resource_transition_known, 1);
+  assert.equal(noTransitionFeatures.candidate_resource_transition_present, 0);
+  assert.equal(noTransitionFeatures.candidate_resource_transition_delta_known, 1);
+  assert.equal(noTransitionFeatures.candidate_resource_transition_delta, 0);
+
+  const unknownResourceFeatures = Runner.buildActionFeatures(
+    {
+      perspective: { actorRef: 'self:1' },
+      units: [{ ref: 'self:1', side: 'self', public: { alive: true } }]
+    },
+    { skill: 'Support', kind: 'support', resourceTransition: { gain: 25 } },
+    '1v1', featureNames, skillNames
+  );
+  assert.equal(unknownResourceFeatures.candidate_resource_transition_known, 1);
+  assert.equal(unknownResourceFeatures.candidate_resource_transition_present, 1);
+  assert.equal(unknownResourceFeatures.candidate_resource_transition_delta_known, 0,
+    'an incomplete actor ledger must not produce a fabricated resource delta');
+}
 
 // Unknown terminal diagnostics must survive the runner-to-receipt boundary
 // without acquiring an outcome or invoking caller-controlled accessors.
