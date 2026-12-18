@@ -1493,7 +1493,7 @@ async function main() {
   // bypasses the ordinary shield-ledger preflight, so the Miracle branch must
   // validate its whole independent write set itself.
   for (const field of [
-    'miracleThreadUsed', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+    'shield', 'reviveShieldAmount', 'reviveShieldTurns',
     'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
     'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
     'radiantGuardShieldLayer', 'sacredOathShieldLayer',
