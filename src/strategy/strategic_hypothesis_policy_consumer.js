@@ -453,7 +453,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     };
   });
   const firstPolicyWorld = safeArrayFind(worldPolicyEvaluations, row => row.modelVersion) || null;
-  const firstQualifiedWorld = worldPolicyEvaluations.find(row =>
+  const firstQualifiedWorld = safeArrayFind(worldPolicyEvaluations, row =>
     row.evaluatorQualification === POLICY_QUALIFICATION) || null;
   return {
     schema: RESULT_SCHEMA,
