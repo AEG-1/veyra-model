@@ -133,6 +133,7 @@ for (const file of [
   'tests/poison-counter-own-data-contract.cjs',
   'tests/bleed-counter-own-data-contract.cjs',
   'tests/native-token-ledger-settlement-transaction-contract.cjs',
+  'tests/current-viewer-token-cost-evidence.cjs',
   'tests/native-action-target-identity-contract-r817.cjs',
   'tests/engine-skill-riders-own-data-contract.cjs',
   'tests/live-hypothesis-decision-contract.cjs',
