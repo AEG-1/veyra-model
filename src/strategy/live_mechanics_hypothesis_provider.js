@@ -1057,12 +1057,15 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         ? readOwnDataValue(formula, 'aegis_redirected_protector_post_shield_hp_damage')
         : { valid: false, present: false };
       let damageBasisAmount = null;
-      if (formula && targetDamage.valid && targetDamage.present
-          && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(targetDamage.value) && targetDamage.value > 0
-          && (!aegisRedirect.present
-            || (aegisRedirect.valid && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(aegisRedirect.value)
-              && aegisRedirect.value >= 0 && aegisRedirect.value <= targetDamage.value))) {
-        damageBasisAmount = targetDamage.value - (aegisRedirect.present ? aegisRedirect.value : 0);
+      // The shared source/formula contract does not bind target_damage_dealt
+      // to a stage that can be combined with the protector field as a
+      // subtractive partition. Any captured Aegis redirect field therefore
+      // makes the Frostfire denominator unresolved; retain only the supported
+      // non-Aegis sensitivity path instead of assuming aggregate arithmetic.
+      if (formula && !aegisRedirect.present
+          && targetDamage.valid && targetDamage.present
+          && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(targetDamage.value) && targetDamage.value > 0) {
+        damageBasisAmount = targetDamage.value;
       }
 
       // Only an explicitly absent target ledger may be materialized. The
@@ -1078,7 +1081,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       }
 
       recordUnmodeledMechanic('Frostfire', recipientId, row.logId,
-        'A same-response Frostfire application/refresh binds the source actor, recipient, match and log cursor. The historical corpus contributes unweighted 6%–15% per-unit rate sensitivities over the captured damage denominator; it does not establish this actor current loadout, exact rate, remaining owner-turn clock, or whether an Aegis redirect applied.',
+        'A same-response Frostfire application/refresh binds the source actor, recipient, match and log cursor. The historical corpus contributes unweighted 6%–15% per-unit rate sensitivities over the captured damage denominator only for non-Aegis rows; any Aegis redirect remains unmodeled because the source contract does not establish the target/protector formula-stage relationship. This still does not establish this actor's current loadout, exact rate, or remaining owner-turn clock.',
         sourceActorId, 'application_total_damage_and_current_loadout_unresolved');
       continue;
     }
