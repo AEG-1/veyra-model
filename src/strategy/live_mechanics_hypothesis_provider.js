@@ -823,10 +823,12 @@ const aegisObservedLogIds = [];
       const unitIdValue = readOwnNonemptyText(unit, 'id');
       if (!unitIdValue) return null;
       const unitId = LIVE_MECHANICS_STRING(unitIdValue);
-      const ownLedger = (() => {
-        try { return LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections'); }
-        catch (_reflectionError) { return null; }
-      })();
+      let ownLedger;
+      try {
+        ownLedger = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections');
+      } catch (_reflectionError) {
+        return null;
+      }
       if (ownLedger) {
         if (!hasOwnDataDescriptorValue(ownLedger) || ownLedger.enumerable !== true
             || !LIVE_MECHANICS_ARRAY_IS_ARRAY(ownLedger.value)) return null;
@@ -882,7 +884,26 @@ const aegisObservedLogIds = [];
         && LIVE_MECHANICS_NUMBER_IS_FINITE(hp.value) && hp.value > 0);
       liveMechanicsArrayAppend(aegisRosterLedgerUnknownIds, unitId);
 
-      if (liveMechanicsMapHas(eventRecipientIds, unitId)) continue; // The event-duration group owns this row.
+      if (liveMechanicsMapHas(eventRecipientIds, unitId)) {
+        const latest = liveMechanicsMapGet(eventRecipientIds, unitId);
+        const expectedGroupId = 'aegis-recipient-' + unitId + '-' + latest.logId;
+        let hasDurationGroup = false;
+        for (let groupIndex = 0; groupIndex < aegisHypothesisGroups.length; groupIndex += 1) {
+          if (aegisHypothesisGroups[groupIndex].id === expectedGroupId) {
+            hasDurationGroup = true;
+            break;
+          }
+        }
+        if (!hasDurationGroup) {
+          // A fully consumed event has one remaining state (expired). It still
+          // needs an explicit [] ledger in every world so R423 can validate the
+          // entire roster; this is the action-cursor-derived expiry, not a guess.
+          liveMechanicsArrayAppend(aegisRosterLedgerScaffoldPatches, {
+            unitId, path: ['aegisProtections'], op: 'set', value: []
+          });
+        }
+        continue;
+      }
       if (!targetable) {
         // Actor/enemy/defeated rows are not current Aegis recipients, but the
         // strict shared provider still needs an explicit ledger to validate a
