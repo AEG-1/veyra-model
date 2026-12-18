@@ -252,6 +252,13 @@ for (const [label, rows] of [
       'the malformed counter remains withheld from policy values');
     assert.equal(malformedTarget.poisonStatusKnownness.poisonTurns, 'nonempty_string',
       'the projection preserves why the malformed counter was withheld');
+  } else if (label === 'non-enumerable Poison turn counter') {
+    const hiddenTarget = fallback.input.observation.units.find(unit =>
+      unit.ref === fallback.input.candidates[1].target).public;
+    assert.equal(Object.hasOwn(hiddenTarget, 'poisonTurns'), false,
+      'the non-enumerable counter remains withheld from policy values');
+    assert.equal(hiddenTarget.poisonStatusKnownness.poisonTurns, 'non_enumerable',
+      'the projection does not promote a hidden counter into an absent/legacy field');
   }
 }
 {
