@@ -230,6 +230,77 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the exact original String.prototype.trim descriptor must be restored');
 }
 
+// The recipient ID and all shield operands must belong to one stable bounded
+// snapshot. A later descriptor trap cannot change the ID after it was captured
+// and still allow a self-attributed grant to write to that recipient object.
+{
+  const cases = [
+    {
+      label: 'Radiant Guard',
+      grant: (actor, applierId) => effects.applyRadiantGuardShield(actor, {
+        applierId, connectedHit: true
+      })
+    },
+    {
+      label: 'Sacred Oath',
+      grant: (actor, applierId) => effects.applySacredOathShield(actor, {
+        applierId, connectedHit: true
+      })
+    },
+    {
+      label: 'Radiant Guard/Sacred Oath bundle',
+      grant: (actor, applierId) => effects.applyRadiantGuardSacredOathBundle(actor, {
+        applierId, connectedHit: true
+      })
+    }
+  ];
+  for (const row of cases) {
+    const actor = makeActor('r527-shield-id-snapshot-race-' + row.label.replace(/[^a-z]+/gi, '-').toLowerCase());
+    const originalId = actor.id;
+    const beforeWrites = {
+      shield: actor.shield,
+      radiantGuardShieldLayer: structuredClone(actor.radiantGuardShieldLayer),
+      sacredOathShieldLayer: structuredClone(actor.sacredOathShieldLayer),
+      radiantGuardSacredOathBundle: structuredClone(actor.radiantGuardSacredOathBundle)
+    };
+    let identityChanged = false;
+    const proxyActor = new Proxy(actor, {
+      getOwnPropertyDescriptor(target, field) {
+        if (field === 'shield' && !identityChanged) {
+          identityChanged = true;
+          const descriptor = Reflect.getOwnPropertyDescriptor(target, 'id');
+          Reflect.defineProperty(target, 'id', {
+            ...descriptor,
+            value: originalId + '-changed-during-snapshot'
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, field);
+      }
+    });
+    assert.throws(() => row.grant(proxyActor, originalId), error => {
+      assert.equal(error.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+      assert.equal(error.field, 'id');
+      assert.equal(error.reason, 'identity_changed_during_snapshot');
+      return true;
+    }, row.label + ': identity drift during a later descriptor read must fail closed');
+    assert.equal(identityChanged, true,
+      row.label + ': the shield descriptor trap must run after the initial identity snapshot');
+    assert.equal(actor.id, originalId + '-changed-during-snapshot',
+      row.label + ': the test trap must prove that the backing recipient identity changed');
+    assert.equal(actor.shield, beforeWrites.shield,
+      row.label + ': no aggregate shield may be granted after identity drift');
+    assert.deepEqual({
+      radiantGuardShieldLayer: actor.radiantGuardShieldLayer,
+      sacredOathShieldLayer: actor.sacredOathShieldLayer,
+      radiantGuardSacredOathBundle: actor.radiantGuardSacredOathBundle
+    }, {
+      radiantGuardShieldLayer: beforeWrites.radiantGuardShieldLayer,
+      sacredOathShieldLayer: beforeWrites.sacredOathShieldLayer,
+      radiantGuardSacredOathBundle: beforeWrites.radiantGuardSacredOathBundle
+    }, row.label + ': no source layer or bundle may be mutated after identity drift');
+  }
+}
+
 {
   const actor = makeActor('r549-runic-momentum-residual', 'Magic Knight');
   effects.applyRunicMomentumShield(actor, 100, {
