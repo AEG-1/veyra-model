@@ -76,8 +76,10 @@ function freezeObservationSnapshot(value, seen = new WeakSet()) {
       fail('R246_OBSERVATION_SNAPSHOT_SYMBOL_KEY',
         'R246 issued observation snapshots may not contain symbol-keyed data');
     }
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    const descriptor = LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    const descriptorIsData = descriptor && LIVE_OBSERVATION_REFLECT_APPLY(
+      LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']);
+    if (!descriptorIsData) {
       fail('R246_OBSERVATION_SNAPSHOT_ACCESSOR',
         'R246 issued observation snapshots may contain only own data properties');
     }
