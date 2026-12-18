@@ -2067,6 +2067,46 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       'a partial R244 binding must be rejected before token or recipient state mutates');
   }
 
+  assert.ok(candidate.currentViewerSkillDescriptor?.identity,
+    'the maintained R244 candidate retains its top-level descriptor identity alongside the legality-evidence summary');
+  const topLevelDecisionSourceCases = [
+    {
+      label: 'entire legality evidence removed',
+      reason: 'partial_current_viewer_binding',
+      mutate(action) { delete action.legalityEvidence; }
+    },
+    {
+      label: 'nested binding and identity removed',
+      reason: 'partial_current_viewer_binding',
+      mutate(action) {
+        delete action.legalityEvidence.runtimeDecisionBinding;
+        delete action.legalityEvidence.currentViewerSkillDescriptor.identity;
+      }
+    },
+    {
+      label: 'top-level identity disagrees with nested decision',
+      reason: 'current_viewer_identity_mismatch',
+      mutate(action) {
+        action.currentViewerSkillDescriptor.identity.matchId = 'another-match';
+      }
+    }
+  ];
+  for (const testCase of topLevelDecisionSourceCases) {
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate);
+    const beforeRejectedTopLevelBinding = snapshotOwnDescriptorGraph(bridge.roster);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      alteredCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-top-level-' + testCase.label }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === 'decisionSourceBinding'
+      && error.reason === testCase.reason,
+    'Native execution must not downgrade or split top-level current-viewer provenance: ' + testCase.label);
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedTopLevelBinding,
+      'top-level decision-source tampering must reject before the caller-owned roster mutates: ' + testCase.label);
+  }
+
   const result = NativeTransition.createNativeActionTransition()(
     bridge.roster,
     candidate,
