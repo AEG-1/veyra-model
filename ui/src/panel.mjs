@@ -122,6 +122,87 @@ export function mountVeyraStatusPanel({
     }
   }
 
+  const DISPLAY_READINESS_GATES = [
+    'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+    'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+  ];
+
+  function projectDiagnosticReadinessGates(value) {
+    if (!isDisplayRecord(value)) return {};
+    const gates = {};
+    for (const name of DISPLAY_READINESS_GATES) {
+      const gateStatus = displayEnum(value, name, ['satisfied', 'blocked', 'not_applicable', 'unknown']);
+      if (gateStatus !== null) gates[name] = gateStatus;
+    }
+    return gates;
+  }
+
+  function projectDiagnosticCandidatePresentation(value) {
+    if (!isDisplayRecord(value)) return null;
+    return {
+      actionType: displayEnum(value, 'actionType', ['skill', 'other', 'not_observed']),
+      skillKind: displayEnum(value, 'skillKind', ['atk', 'heal', 'revive', 'support', 'unknown']),
+      targetCount: boundedDisplayInteger(ownDataValue(value, 'targetCount'), 0, 512),
+      targetBinding: displayEnum(value, 'targetBinding', [
+        'single_target', 'multiple_targets', 'count_only', 'none', 'not_observed'
+      ]),
+      tokenCost: boundedDisplayInteger(ownDataValue(value, 'tokenCost'), 0, 100000),
+      tokenCostEvidence: displayEnum(value, 'tokenCostEvidence', [
+        'canonical_fixed_game_rule', 'not_observed'
+      ]),
+      readinessStatus: displayEnum(value, 'readinessStatus', [
+        'ready', 'blocked', 'unknown', 'incomplete', 'not_observed'
+      ]),
+      readinessGates: projectDiagnosticReadinessGates(ownDataValue(value, 'readinessGates'))
+    };
+  }
+
+  function projectDiagnosticWorld(value) {
+    if (!isDisplayRecord(value)) return null;
+    const disposition = ownDataValue(value, 'candidateDisposition');
+    const targetStatus = displayEnum(disposition, 'targetStatus', [
+      'eligible', 'excluded', 'not_materialized', 'not_observed'
+    ]);
+    const rawAssumptions = displayArrayRows(
+      ownDataValue(disposition, 'hypothesisAssumptions'), 3
+    );
+    const hypothesisAssumptions = rawAssumptions.map(row => {
+      const assumption = ownDataValue(row, 'assumption');
+      const evidenceClass = displayEnum(row, 'evidenceClass', [
+        'observed_context', 'cross_source_inference', 'simulator_assumption', 'unavailable'
+      ]);
+      if (typeof assumption !== 'string' || assumption.length > 240
+          || /(?:^|[^a-z0-9])(?:actor|target|match|user|request|battle)[_-][a-z0-9_-]{2,}|candidate:[0-9]+|[a-f0-9]{32,}/i.test(assumption)) {
+        return null;
+      }
+      return { assumption, evidenceClass };
+    }).filter(Boolean);
+    return {
+      worldIndex: boundedDisplayInteger(ownDataValue(value, 'worldIndex'), 0, 255),
+      status: displayEnum(value, 'status', ['available', 'not_available', 'outcome_unresolved', 'not_observed']),
+      candidateDisposition: {
+        status: displayEnum(disposition, 'status', [
+          'available', 'not_available', 'outcome_unresolved', 'unresolved_provider_disposition'
+        ]),
+        candidateOrigin: displayEnum(disposition, 'candidateOrigin', [
+          'baseline_current_viewer_candidate', 'hypothesis_modified_candidate',
+          'hypothesis_generated_candidate', 'unattributed_per_world_provider_candidate', 'not_observed'
+        ]),
+        candidateDerivedFromHypothesis: displayBoolean(disposition, 'candidateDerivedFromHypothesis'),
+        legalityStatus: displayEnum(disposition, 'legalityStatus', [
+          'verified_current_viewer_provider', 'conditional_inferred_hypothesis_candidate',
+          'not_available_in_world', 'unattributed_per_world_provider_candidate', 'not_observed'
+        ]),
+        skillStatus: displayEnum(disposition, 'skillStatus', [
+          'available', 'unavailable', 'excluded', 'unresolved', 'not_observed'
+        ]),
+        targetStatus,
+        readinessGates: projectDiagnosticReadinessGates(ownDataValue(disposition, 'readinessGates')),
+        hypothesisAssumptions
+      }
+    };
+  }
+
   function projectDiagnosticCandidate(row) {
     if (!isDisplayRecord(row)) return null;
     const statusValue = displayEnum(row, 'status', [
@@ -138,6 +219,13 @@ export function mountVeyraStatusPanel({
         && presentWorldCount <= totalWorldCount
         ? { presentWorldCount, totalWorldCount } : null
     };
+    const presentation = projectDiagnosticCandidatePresentation(
+      ownDataValue(row, 'candidatePresentation'));
+    if (presentation) result.candidatePresentation = presentation;
+    const rawWorlds = displayArrayRows(ownDataValue(row, 'availabilityByWorld'), 16);
+    result.availabilityByWorldCount = boundedDisplayInteger(
+      ownDataValue(row, 'availabilityByWorldCount'), 0, 256);
+    result.availabilityByWorld = rawWorlds.map(projectDiagnosticWorld).filter(Boolean);
     if (statusValue === 'outcome_unresolved') {
       result.rankRange = null;
       result.scoreRange = null;
@@ -209,11 +297,26 @@ export function mountVeyraStatusPanel({
       if (item !== null) result[key] = item;
     }
 
+    const sourceWatermark = ownDataValue(value, 'sourceWatermark');
+    if (isDisplayRecord(sourceWatermark)) {
+      result.sourceWatermark = {
+        status: displayEnum(sourceWatermark, 'status', [
+          'same_response_bound', 'turn_mismatch', 'unresolved'
+        ]),
+        source: displayEnum(sourceWatermark, 'source', ['same_origin_state_get']),
+        pageMatchBound: displayBoolean(sourceWatermark, 'pageMatchBound'),
+        actorSide: displayEnum(sourceWatermark, 'actorSide', ['ally', 'enemy']),
+        responseTurnNo: boundedDisplayInteger(ownDataValue(sourceWatermark, 'responseTurnNo'), 0, 1000000000),
+        decisionTurnNo: boundedDisplayInteger(ownDataValue(sourceWatermark, 'decisionTurnNo'), 0, 1000000000),
+        localStateReadAgeMs: boundedDisplayInteger(ownDataValue(sourceWatermark, 'localStateReadAgeMs'), 0, 86400000)
+      };
+    }
+
     const selectedAction = ownDataValue(value, 'selectedAction');
     if (isDisplayRecord(selectedAction)) {
       result.selectedAction = {
         status: displayEnum(selectedAction, 'status', [
-          'selected', 'withheld_unresolved_outcome', 'not_selected'
+          'selected', 'withheld_unresolved_outcome', 'withheld_unbound_source', 'not_selected'
         ]),
         actionType: displayEnum(selectedAction, 'actionType', ['skill', 'other', 'not_observed']),
         selectionBasis: displayEnum(selectedAction, 'selectionBasis', [
@@ -261,6 +364,7 @@ export function mountVeyraStatusPanel({
           status: displayEnum(recommendation, 'status', [
             'conditional_live_candidate_in_incomplete_hypothesis_set',
             'withheld_unresolved_action_outcomes',
+            'withheld_unbound_source',
             'no_recommendation',
             'selected'
           ]),
@@ -354,6 +458,30 @@ export function mountVeyraStatusPanel({
       return;
     }
 
+    const sourceWatermark = ownDataValue(result, 'sourceWatermark');
+    const sourceStatus = ownDataValue(sourceWatermark, 'status');
+    const responseTurn = boundedDisplayInteger(ownDataValue(sourceWatermark, 'responseTurnNo'), 0, 1000000000);
+    const decisionTurn = boundedDisplayInteger(ownDataValue(sourceWatermark, 'decisionTurnNo'), 0, 1000000000);
+    const sourceBound = sourceStatus === 'same_response_bound'
+      && ownDataValue(sourceWatermark, 'source') === 'same_origin_state_get'
+      && ownDataValue(sourceWatermark, 'pageMatchBound') === true
+      && ['ally', 'enemy'].includes(ownDataValue(sourceWatermark, 'actorSide'))
+      && responseTurn !== null && decisionTurn !== null && responseTurn === decisionTurn
+      && actorTurnStatus === 'current_viewer_actor_verified';
+    if (sourceBound) {
+      lines.push('Source watermark: same-origin state GET; page match pinned; actor side '
+        + String(ownDataValue(sourceWatermark, 'actorSide')) + '; response turn '
+        + String(responseTurn) + ' = Engine turn ' + String(decisionTurn) + '.');
+    } else {
+      lines.push('Source watermark: not verified for this exact response; ranked candidates and selection withheld.');
+      const unboundRequestOutcome = ownDataValue(result, 'requestOutcome');
+      if (ownDataValue(unboundRequestOutcome, 'requestSent') === false) {
+        lines.push('Gameplay action request: not sent.');
+      }
+      decisionPreviewText.textContent = lines.join('\n');
+      return;
+    }
+
     const candidateCount = boundedDisplayInteger(ownDataValue(result, 'legalActionCount'));
     if (candidateCount !== null) {
       const coverageStatus = ownDataValue(result, 'candidateSetStatus');
@@ -409,6 +537,11 @@ export function mountVeyraStatusPanel({
         lines.push('Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.');
       } else if (hypothesisRecommendationStatus === 'withheld_unresolved_action_outcomes') {
         lines.push('No hypothesis recommendation: modeled action outcomes are unresolved.');
+      } else if (hypothesisRecommendationStatus === 'withheld_unbound_source') {
+        lines.push('No hypothesis recommendation: the source response is not bound to this Engine turn.');
+      }
+      if (hypothesisRecommendationStatus === 'conditional_live_candidate_in_incomplete_hypothesis_set') {
+        lines.push('Recommendation scope: conditional only; gameplay submission is not authorized.');
       }
 
       const rankedCandidates = ownDataValue(hypothesis, 'rankedCandidates');
@@ -448,6 +581,86 @@ export function mountVeyraStatusPanel({
                   + (presentWorldCount < totalWorldCount
                     ? '; ranges cover present worlds only' : '')
                 : 'availability unavailable';
+              const presentation = ownDataValue(row, 'candidatePresentation');
+              if (isDisplayRecord(presentation)) {
+                const skillKind = ownDataValue(presentation, 'skillKind');
+                const kindLabel = skillKind === 'atk' ? 'attack'
+                  : skillKind === 'heal' ? 'heal'
+                    : skillKind === 'revive' ? 'revive'
+                      : skillKind === 'support' ? 'support' : 'unclassified';
+                const actionLabel = ownDataValue(presentation, 'actionType') === 'skill'
+                  ? kindLabel + ' skill' : 'other action';
+                const targetCount = boundedDisplayInteger(ownDataValue(presentation, 'targetCount'), 0, 512);
+                const targetBinding = ownDataValue(presentation, 'targetBinding');
+                const targetLabel = targetBinding === 'multiple_targets'
+                    || targetBinding === 'single_target' || targetBinding === 'count_only'
+                  ? (targetCount === null ? 'target count unavailable'
+                    : String(targetCount) + (targetCount === 1 ? ' target' : ' targets')
+                      + (targetBinding === 'count_only' ? ' (count only)' : ' (target IDs hidden)'))
+                  : targetBinding === 'none' ? 'no target' : 'target binding unavailable';
+                const tokenCost = boundedDisplayInteger(ownDataValue(presentation, 'tokenCost'), 0, 100000);
+                const tokenEvidence = ownDataValue(presentation, 'tokenCostEvidence') === 'canonical_fixed_game_rule'
+                  ? 'canonical fixed rule' : 'evidence unavailable';
+                const readinessStatus = ownDataValue(presentation, 'readinessStatus');
+                const readinessLabel = ['ready', 'blocked', 'unknown', 'incomplete'].includes(readinessStatus)
+                  ? readinessStatus : 'not observed';
+                candidateLines.push(label + ' action: ' + actionLabel + '; ' + targetLabel
+                  + '; token cost ' + (tokenCost === null ? 'not observed' : String(tokenCost))
+                  + ' (' + tokenEvidence + '); readiness ' + readinessLabel + '.');
+                const gates = ownDataValue(presentation, 'readinessGates');
+                const gateDetails = DISPLAY_READINESS_GATES.filter(name =>
+                  ['satisfied', 'blocked', 'not_applicable', 'unknown'].includes(ownDataValue(gates, name))
+                ).map(name => name + '=' + ownDataValue(gates, name));
+                if (gateDetails.length > 0) {
+                  candidateLines.push(label + ' readiness gates: ' + gateDetails.join(', ') + '.');
+                }
+              }
+
+              const worlds = displayArrayRows(ownDataValue(row, 'availabilityByWorld'), 16);
+              let assumptionsRendered = 0;
+              for (let worldIndex = 0; worldIndex < Math.min(worlds.length, 2); worldIndex += 1) {
+                const world = worlds[worldIndex];
+                const disposition = ownDataValue(world, 'candidateDisposition');
+                const worldStatus = ownDataValue(world, 'status');
+                const origin = ownDataValue(disposition, 'candidateOrigin');
+                const originLabel = origin === 'baseline_current_viewer_candidate' ? 'baseline candidate'
+                  : origin === 'hypothesis_modified_candidate' ? 'hypothesis-modified candidate'
+                    : origin === 'hypothesis_generated_candidate' ? 'hypothesis-generated candidate'
+                      : origin === 'unattributed_per_world_provider_candidate' ? 'unattributed provider candidate'
+                        : 'candidate origin not observed';
+                const legality = ownDataValue(disposition, 'legalityStatus');
+                const legalityLabel = legality === 'verified_current_viewer_provider'
+                  ? 'legality verified by current-viewer provider'
+                  : legality === 'conditional_inferred_hypothesis_candidate'
+                    ? 'legality inferred conditionally in this hypothesis world'
+                    : legality === 'not_available_in_world' ? 'not available in this world'
+                      : 'legality not established';
+                const targetStatus = ownDataValue(disposition, 'targetStatus');
+                const targetLabel = targetStatus === 'eligible' ? 'target eligible'
+                  : targetStatus === 'excluded' ? 'target excluded'
+                    : targetStatus === 'not_materialized' ? 'target not materialized'
+                      : 'target disposition unknown';
+                candidateLines.push(label + ' world ' + String(worldIndex + 1) + ': '
+                  + (worldStatus === 'available' ? 'available'
+                    : worldStatus === 'not_available' ? 'not available'
+                      : worldStatus === 'outcome_unresolved' ? 'outcome unresolved' : 'status unknown')
+                  + '; ' + originLabel + '; ' + legalityLabel + '; ' + targetLabel + '.');
+                const assumptions = displayArrayRows(
+                  ownDataValue(disposition, 'hypothesisAssumptions'), 3);
+                for (let assumptionIndex = 0; assumptionIndex < assumptions.length
+                    && assumptionsRendered < 2; assumptionIndex += 1) {
+                  const assumption = ownDataValue(assumptions[assumptionIndex], 'assumption');
+                  const evidenceClass = ownDataValue(assumptions[assumptionIndex], 'evidenceClass');
+                  if (typeof assumption !== 'string' || assumption.length > 240
+                      || /(?:^|[^a-z0-9])(?:actor|target|match|user|request|battle)[_-][a-z0-9_-]{2,}|candidate:[0-9]+|[a-f0-9]{32,}/i.test(assumption)) continue;
+                  const evidenceLabel = evidenceClass === 'simulator_assumption' ? 'simulator assumption'
+                    : evidenceClass === 'cross_source_inference' ? 'cross-source inference'
+                      : evidenceClass === 'observed_context' ? 'observed context' : 'evidence class unavailable';
+                  candidateLines.push(label + ' assumption (' + evidenceLabel + '): ' + assumption);
+                  assumptionsRendered += 1;
+                }
+              }
+
               if (ownDataValue(row, 'status') === 'outcome_unresolved') {
                 candidateLines.push(label + ': ' + availabilityLabel
                   + '; outcome unresolved; score and rank withheld.');

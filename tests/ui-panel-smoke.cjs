@@ -169,6 +169,10 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
     turnNo:4,
     stateReadTurnNo:4,
     localStateReadAgeMs:175,
+    sourceWatermark:{
+      status:'same_response_bound',source:'same_origin_state_get',pageMatchBound:true,
+      actorSide:'ally',responseTurnNo:4,decisionTurnNo:4,localStateReadAgeMs:175
+    },
     candidateAvailability:'available',
     candidateSetStatus:'completeness_unverified',
     legalActionCount:2,
@@ -194,7 +198,33 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
           status:'ranked',
           scoreRange:{min:-0.25,max:0.75},
           rankRange:{best:1,worst:2},
-          availability:{presentWorldCount:3,totalWorldCount:3}
+          availability:{presentWorldCount:3,totalWorldCount:3},
+          candidatePresentation:{
+            actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+            tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+            readinessGates:{
+              cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+            }
+          },
+          availabilityByWorld:[{
+            worldIndex:0,status:'available',
+            candidateDisposition:{
+              status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+              candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+              skillStatus:'available',targetStatus:'eligible',
+              readinessGates:{
+                cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              },
+              hypothesisAssumptions:[{
+                assumption:'Poison may be active in this mechanics world.',
+                evidenceClass:'simulator_assumption'
+              }]
+            }
+          }]
         },
         ...Array.from({length:4},(_,index)=>({
           candidateHandle:'candidate:' + String(index + 1),
@@ -260,13 +290,22 @@ assert.equal(host.children[3].textContent.includes('"requestOutcome"'),true,
   'the panel shows request outcome');
 assert.equal(host.children[3].textContent.includes('"actionType": "skill"'),true,
   'the panel shows only the fixed action category');
+assert.equal(host.children[3].textContent.includes('"sourceWatermark"'),true,
+  'the diagnostic JSON exposes a minimized same-response source watermark');
+assert.equal(host.children[3].textContent.includes('"tokenCost": 4'),true,
+  'the diagnostic JSON retains fixed-rule token cost without exposing action names');
 assert.equal(host.children[3].textContent.includes('"Slash"'),false,
   'the panel does not display a private skill identity');
+assert.equal(decisionPreviewText.textContent.includes('candidate:0'),false,
+  'opaque candidate handles stay out of the visible evidence preview');
+assert.equal(decisionPreviewText.textContent.includes('private-target-id'),false,
+  'private target identities stay out of the visible evidence preview');
 assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),true,
   'the panel shows reconciliation status');
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
   'Actor mapping: verified for turn 4.',
+  'Source watermark: same-origin state GET; page match pinned; actor side ally; response turn 4 = Engine turn 4.',
   'Engine candidates: 2 returned; candidate-set completeness unverified.',
   'Preview selection: skill action to 1 target.',
   'Selection basis: conditional choice across modeled worlds.',
@@ -274,6 +313,10 @@ for (const expected of [
   'Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.',
   'Modeled candidate summaries (rank and score ranges across the analyzed set):',
   'Candidate 1 (preview selection): rank 1–2; score -0.25 to 0.75; availability 3/3 modeled worlds.',
+  'Candidate 1 action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
+  'Candidate 1 readiness gates: cooldown=satisfied, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
+  'Candidate 1 world 1: available; baseline candidate; legality verified by current-viewer provider; target eligible.',
+  'Candidate 1 assumption (simulator assumption): Poison may be active in this mechanics world.',
   'Candidate 2: rank 2–4; score -0.2 to 0.3; availability 2/3 modeled worlds; ranges cover present worlds only.',
   'Continuation grid: 2 state worlds × 3 opponent policies; 6/6 cells completed (complete); 12 candidate outcomes.',
   'Continuation horizon: 4 plies.',
@@ -291,6 +334,31 @@ for (const expected of [
     'the preview renders all five available host-bounded candidates');
   assert.ok(readablePreview.includes('Candidate 5: rank 2–4; score -0.17 to 0.33; availability 2/3 modeled worlds; ranges cover present worlds only.'),
     'the fifth summary remains visible at the end of the five-row display bound');
+
+
+// A stale or unbound source watermark makes the panel withhold all ranked
+// candidates even when a caller supplies candidate rows alongside it.
+{
+  const boundSnapshot = status;
+  status = {
+    ...boundSnapshot,
+    lastResult: {
+      ...boundSnapshot.lastResult,
+      sourceWatermark: {
+        ...boundSnapshot.lastResult.sourceWatermark,
+        status:'turn_mismatch',responseTurnNo:4,decisionTurnNo:5
+      }
+    }
+  };
+  panel.refresh();
+  assert.ok(decisionPreviewText.textContent.includes(
+    'Source watermark: not verified for this exact response; ranked candidates and selection withheld.'));
+  assert.equal(decisionPreviewText.textContent.includes('Candidate 1 ('),false,
+    'a stale source never renders an actionable-looking candidate ranking');
+  assert.equal(decisionPreviewText.textContent.includes('Gameplay action request: not sent.'),true);
+  status = boundSnapshot;
+  panel.refresh();
+}
 
 let largeUnionStatusProjection;
 
