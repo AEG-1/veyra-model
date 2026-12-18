@@ -1406,6 +1406,79 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
   assert.equal(canonical.features.actor_resource_known, 1);
   assert.equal(canonical.features.actor_resource_fraction, alternate.features.actor_resource_fraction);
 
+  // The same bounded selector path must not let a usable canonical alias hide
+  // an accessor-backed alternate alias. The getter remains unexecuted, while
+  // the reducer sees the explicit unknown sentinel and withholds the fraction.
+  {
+    let aliasGetterCalls = 0;
+    const actor = {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100
+    };
+    Object.defineProperty(actor, 'advancedResource', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        aliasGetterCalls += 1;
+        return 60;
+      }
+    });
+    const input = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [actor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1',
+      perspectiveSide: 'ally',
+      legalActions: [baseAction()],
+      ply: 0
+    });
+    const actorRow = input.observation.units.find(unit => unit.side === 'self');
+    const accessorFeatures = Runner.buildActionFeatures(
+      input.observation, input.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.equal(aliasGetterCalls, 0,
+      'the bounded actor projection must not execute alternate resource alias getters');
+    assert.equal(Object.prototype.hasOwnProperty.call(actorRow.public, 'advancedResource'), true);
+    assert.equal(actorRow.public.advancedResource, undefined,
+      'accessor-backed alias must survive as an explicit unknown sentinel, never the getter result');
+    assert.equal(accessorFeatures.actor_resource_known, 0,
+      'a valid canonical resource alias cannot mask an accessor-backed alternate alias');
+    assert.equal(accessorFeatures.actor_resource_fraction, 0);
+  }
+
+  // Non-enumerable own data is retained as an Engine alias and must still
+  // participate in conflict detection after the bounded selector projection.
+  {
+    const actor = {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100
+    };
+    Object.defineProperty(actor, 'advancedResource', {
+      value: 60, enumerable: false, configurable: true, writable: true
+    });
+    const input = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [actor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1',
+      perspectiveSide: 'ally',
+      legalActions: [baseAction()],
+      ply: 0
+    });
+    const actorRow = input.observation.units.find(unit => unit.side === 'self');
+    const conflictFeatures = Runner.buildActionFeatures(
+      input.observation, input.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.equal(actorRow.public.advancedResource, 60,
+      'non-enumerable own-data aliases remain available to the shared reducer');
+    assert.equal(conflictFeatures.actor_resource_known, 0,
+      'non-enumerable conflicting alias cannot be silently discarded');
+  }
+
   // An unknown selector/feature status value must fail closed into the
   // explicit malformed feature class rather than throwing during fallback.
   const originalDispositionReader =
