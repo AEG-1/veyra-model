@@ -316,7 +316,7 @@ function readMaterialOwnValue(unit, field) {
 
 function readMaterialOwnText(unit, field) {
   const observed = inspectMaterialOwnField(unit, field);
-  if (observed.state !== 'value' || typeof observed.value !== 'string' || !observed.materialStringTrim(value)) {
+  if (observed.state !== 'value' || typeof observed.value !== 'string' || !materialStringTrim(observed.value)) {
     return null;
   }
   return observed.value;
