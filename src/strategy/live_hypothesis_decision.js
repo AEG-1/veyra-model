@@ -1049,6 +1049,76 @@ function validateHypothesisPatch(patch) {
     'live hypothesis patches permit only modeled Aegis, status, Taunt, Frostfire and Judgment Seal state transitions');
 }
 
+function preflightSourceFieldStatesForClone(roster) {
+  let isArray;
+  try {
+    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(roster);
+  } catch (_arrayError) {
+    fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+      'source-field sidecars must be inspectable before hypothesis snapshotting');
+  }
+  if (!isArray) return;
+
+  const lengthDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, 'length');
+  if (!lengthDescriptor
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 512) return;
+
+  function hasValueDescriptor(descriptor) {
+    return descriptor != null
+      && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value']);
+  }
+
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let rowDescriptor;
+    try {
+      rowDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_EMPTY_STRING(index));
+    } catch (_rowError) {
+      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+        'source-field sidecars must be inspectable before hypothesis snapshotting');
+    }
+    if (!hasValueDescriptor(rowDescriptor)) continue;
+    const row = rowDescriptor.value;
+    if (!row || typeof row !== 'object') continue;
+
+    let rowDescriptors;
+    try {
+      rowDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(row);
+    } catch (_rowReflectionError) {
+      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+        'source-field sidecars must be inspectable before hypothesis snapshotting');
+    }
+    const sidecarDescriptor = rowDescriptors.sourceFieldStates;
+    if (!sidecarDescriptor) continue;
+    if (!hasValueDescriptor(sidecarDescriptor) || sidecarDescriptor.enumerable !== true) {
+      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+        'sourceFieldStates must be an enumerable own-data property before hypothesis snapshotting');
+    }
+
+    const sidecar = sidecarDescriptor.value;
+    if (!sidecar || typeof sidecar !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(sidecar)) {
+      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+        'sourceFieldStates must be an inspectable own-data record before hypothesis snapshotting');
+    }
+    let sidecarDescriptors;
+    try {
+      sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
+    } catch (_sidecarReflectionError) {
+      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+        'sourceFieldStates descriptors must be safely readable before hypothesis snapshotting');
+    }
+    const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(sidecarDescriptors);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const descriptor = sidecarDescriptors[keys[keyIndex]];
+      if (!hasValueDescriptor(descriptor)) {
+        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+          'sourceFieldStates accessor tags cannot be cloned before source validation');
+      }
+    }
+  }
+}
+
 function buildLiveHypothesisSet({
   matchId,
   turnNo,
@@ -1072,6 +1142,10 @@ function buildLiveHypothesisSet({
       || sourceCursor.sinceLogId > sourceCursor.lastLogId) {
     throw new TypeError('live hypotheses require a contiguous same-response log cursor');
   }
+  // structuredClone reads accessor-backed properties. Inspect every present
+  // sourceFieldStates ledger by captured own descriptors first, so malformed
+  // Native sidecars are rejected without executing caller-owned getters.
+  preflightSourceFieldStatesForClone(baselineState);
   const baseline = clone(baselineState);
   const baselineIdentity = rosterIdentity(baseline);
   if (!baselineIdentity.some(unit => unit.id === actorId)) {
