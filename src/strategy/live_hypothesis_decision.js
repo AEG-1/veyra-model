@@ -1520,6 +1520,11 @@ function buildLiveHypothesisSet({
   ])].sort();
   const hypothesisSet = {
     schema: HYPOTHESIS_SET_SCHEMA,
+    // Keep the response identity inside the trusted set so Browser Shadow's
+    // informational descriptor observation can bind to the exact cursor/side.
+    matchId: String(matchId),
+    turnNo: Number(turnNo),
+    actorSide: baselineIdentity.find(unit => unit.id === actorId)?.side ?? null,
     hypothesisSetId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
     hiddenStateSet: {
       schema: 'veyra.research.hidden_state_completion_set.r267.v1',
