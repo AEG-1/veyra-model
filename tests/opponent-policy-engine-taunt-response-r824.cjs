@@ -690,8 +690,35 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
       label: 'malformed fresh-owner-end latch',
       public: { alive: true, hp: 220000, maxHP: 240000,
         tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: 1, tauntSource: 'Taunt' }
+    },
+    {
+      label: 'timer outside the Engine duration range',
+      public: { alive: true, hp: 220000, maxHP: 240000,
+        tauntTurnsRemaining: 3, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
     }
   ];
+  const nonEnumerableTuple = {
+    alive: true, hp: 220000, maxHP: 240000,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false
+  };
+  Object.defineProperty(nonEnumerableTuple, 'tauntSource', {
+    value: 'Taunt', enumerable: false
+  });
+  malformedRows.push({
+    label: 'non-enumerable source tag',
+    public: nonEnumerableTuple
+  });
+  const inheritedTuple = Object.create({
+    tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt'
+  });
+  Object.assign(inheritedTuple, { alive: true, hp: 220000, maxHP: 240000 });
+  malformedRows.push({
+    label: 'inherited Taunt tuple',
+    public: inheritedTuple
+  });
+
   for (let index = 0; index < malformedRows.length; index += 1) {
     const row = malformedRows[index];
     const input = makeTauntStunCompositionInput(row.public, inactive);
