@@ -13,6 +13,7 @@ const StrategicObservation = global.__require('src/strategy/strategic_observatio
 
 const OWNER_ID = 'r386-shield-synergy-owner';
 const POLICY_SEED = 38601;
+const R388_POLICY_SEED = 38801;
 const BASELINE_VERSION = 'r376-r386-shield-control-v1';
 const SHIELDED_ROWS = [
   { id: 'r386-low-hp-unshielded', hp: 100, shield: 0 },
@@ -90,11 +91,11 @@ function makeInput(skillName, rows, actorClass = 'Grand Mage') {
   });
 }
 
-function makeR376Control(skillName) {
+function makeR376Control(skillName, seed = POLICY_SEED) {
   return GameAI.createGameAiBehaviorPolicy({
     id: 'r386-r376-control-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     version: BASELINE_VERSION,
-    seed: POLICY_SEED,
+    seed,
     defaultProfile: { rotationSlots: [skillName], targetType: 'st_low' }
   });
 }
@@ -113,12 +114,29 @@ function makeR386Policy(skillName) {
 function makeR388Policy(skillName) {
   const descriptor = Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
     id: 'r388-max-hp-rider-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-    seed: 38801,
+    seed: R388_POLICY_SEED,
     defaultProfile: { rotationSlots: [skillName], targetType: 'st_low' }
   });
   assert.equal(descriptor.version, GameAI.R388_MAX_HP_RIDER_VALUE_POLICY_VERSION);
   assert.match(descriptor.configSha256, /^[a-f0-9]{64}$/);
   return descriptor.createPolicy();
+}
+
+function assertR388MatchesR376Baseline(skillName, rows, message, actorClass = 'Assassin') {
+  // R388 and its R376 fallback must consume the same seeded policy stream.
+  // The st_low selector intentionally explores occasionally; comparing two
+  // different seeds makes a fallback test nondeterministic and can report a
+  // false positive even when R388 correctly skips its rider preference.
+  const baselineInput = makeInput(skillName, rows, actorClass);
+  const r388Input = makeInput(skillName, rows, actorClass);
+  const baselineHandle = makeR376Control(skillName, R388_POLICY_SEED).selectAction(baselineInput);
+  const r388Handle = makeR388Policy(skillName).selectAction(r388Input);
+  assert.ok(baselineInput.candidates.some(candidate => candidate.handle === baselineHandle),
+    'R376 matched-seed baseline must return a legal candidate handle');
+  assert.ok(r388Input.candidates.some(candidate => candidate.handle === r388Handle),
+    'R388 must return a legal candidate handle');
+  assert.equal(r388Handle, baselineHandle, message);
+  return { input: r388Input, selectedHandle: r388Handle, baselineHandle };
 }
 
 function assertSelected(policy, input, expectedHandle, message) {
@@ -179,12 +197,10 @@ function assertSelected(policy, input, expectedHandle, message) {
 
 // R388 is restricted to skills with an explicit positive targetMaxHpDamage rate.
 {
-  const input = makeInput('Slash', [
+  const result = assertR388MatchesR376Baseline('Slash', [
     { id: 'r388-no-rider-low-hp', hp: 10, maxHP: 1000, poisonTurns: 0, poisoned: false },
     { id: 'r388-no-rider-high-hp', hp: 800, maxHP: 2000, poisonTurns: 0, poisoned: false }
-  ]);
-  assertSelected(makeR388Policy('Slash'), input, 'candidate:0',
-    'R388 does not apply maxHP ranking to a skill without the Engine rider');
+  ], 'R388 does not apply maxHP ranking to a skill without the Engine rider');
 }
 
 // Every current legal target must have exact own-data maxHP and consistent
@@ -227,17 +243,15 @@ for (const [label, rows] of [
     { id: 'r388-hidden-poison-flag', hp: 800, maxHP: 2000, poisonTurns: 2, poisonedNonEnumerable: true, poisonedValue: true }
   ]]
 ]) {
-  const input = makeInput('Venom Rend', rows, 'Assassin');
-  assertSelected(makeR388Policy('Venom Rend'), input, 'candidate:0',
-    'R388 ' + label + ' preserves baseline targeting');
+  assertR388MatchesR376Baseline('Venom Rend', rows,
+    'R388 ' + label + ' preserves matched-seed baseline targeting');
 }
 {
   const rows = [
     { id: 'r388-accessor-max-hp', hp: 10, maxHPAccessor: true, maxHPValue: 1000, poisonTurns: 0, poisoned: false },
     { id: 'r388-known-max-hp-d', hp: 800, maxHP: 2000, poisonTurns: 0, poisoned: false }
   ];
-  const input = makeInput('Venom Rend', rows, 'Assassin');
-  assertSelected(makeR388Policy('Venom Rend'), input, 'candidate:0',
+  assertR388MatchesR376Baseline('Venom Rend', rows,
     'R388 accessor-backed maxHP cannot establish a rider preference');
   assert.equal(rows[0].maxHPGetterCalls || 0, 0, 'the R388 maxHP getter must never execute');
 }
@@ -258,9 +272,8 @@ for (const [label, rows] of [
     { id: 'r388-known-clear-8', hp: 800, maxHP: 2000, poisonTurns: 0, poisoned: false }
   ]]
 ]) {
-  const input = makeInput('Venom Rend', rows, 'Assassin');
-  assertSelected(makeR388Policy('Venom Rend'), input, 'candidate:0',
-    label + ' must preserve baseline targeting');
+  assertR388MatchesR376Baseline('Venom Rend', rows,
+    label + ' must preserve matched-seed baseline targeting');
   assert.equal(rows[0].poisonTurnsGetterCalls || 0, 0,
     label + ': poisonTurns getter must never execute');
   assert.equal(rows[0].poisonedGetterCalls || 0, 0,
