@@ -64,7 +64,8 @@ const NATIVE_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
 const NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const NATIVE_SNAPSHOT_NUMBER_IS_FINITE = Number.isFinite;
 const NATIVE_SNAPSHOT_OBJECT_IS = Object.is;
-const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v1';
+const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v2';
+const NATIVE_TOKEN_SETTLEMENT_SOURCE_BINDING_SCHEMA = 'veyra.native_token_settlement_source_binding.v1';
 const NATIVE_SNAPSHOT_REFLECT_SET = Reflect.set;
 const NATIVE_SNAPSHOT_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
 const NATIVE_SNAPSHOT_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
@@ -1000,6 +1001,53 @@ function validateTokenTransition(
   };
 }
 
+function validateNativeTokenReadinessEvidence(action, actor, token) {
+  const legalityEvidence = action && action.legalityEvidence;
+  if (!legalityEvidence || typeof legalityEvidence !== 'object'
+      || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(legalityEvidence)
+      || !nativeSnapshotHasOwn(legalityEvidence, 'tokenCost')) return;
+
+  const tokenCostEvidence = legalityEvidence.tokenCost;
+  if (!tokenCostEvidence || typeof tokenCostEvidence !== 'object'
+      || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(tokenCostEvidence)
+      || tokenCostEvidence.source !== 'data/skill_book.json'
+      || tokenCostEvidence.authority !== 'canonical_fixed_game_rule') {
+    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'readiness', 'canonical_cost_source_invalid');
+  }
+  const readiness = tokenCostEvidence.readiness;
+  if (!readiness || typeof readiness !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness)) {
+    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'readiness', 'missing_or_invalid');
+  }
+  if (readiness.status !== 'satisfied') {
+    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'readiness', 'not_satisfied');
+  }
+  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.currentTokens)
+      || readiness.currentTokens !== token.before) {
+    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'readiness.currentTokens', 'decision_balance_mismatch');
+  }
+  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.requiredTokens)
+      || readiness.requiredTokens !== token.cost) {
+    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'readiness.requiredTokens', 'decision_cost_mismatch');
+  }
+  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.remainingAfterCost)
+      || readiness.remainingAfterCost !== token.afterCost) {
+    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'readiness.remainingAfterCost', 'decision_post_cost_balance_mismatch');
+  }
+  const evidence = readiness.evidence;
+  if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(evidence) || evidence.length !== 2
+      || evidence[0] !== 'data/skill_book.json'
+      || evidence[1] !== 'data/skill_cost_reference_2026-11-06.json') {
+    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+      'readiness.evidence', 'canonical_cost_evidence_missing');
+  }
+}
+
 function applyTokenGain(actor, token) {
   const tokensBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokens', { writable: true });
   const tokensMaxBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
@@ -1296,6 +1344,64 @@ function currentViewerTokenDescriptorObservations(currentViewerSkillDescriptor) 
   };
 }
 
+function projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence) {
+  const evidence = legalityEvidence && typeof legalityEvidence === 'object'
+    && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(legalityEvidence) ? legalityEvidence : null;
+  const runtimeBinding = evidence?.runtimeDecisionBinding;
+  const currentViewerIdentity = evidence?.currentViewerSkillDescriptor?.identity;
+  const readiness = evidence?.tokenCost?.readiness;
+
+  const runtimeDecisionBinding = runtimeBinding && typeof runtimeBinding === 'object'
+      && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(runtimeBinding)
+    ? {
+      decisionKey: typeof runtimeBinding.decisionKey === 'string' ? runtimeBinding.decisionKey : null,
+      decisionStateSha256: typeof runtimeBinding.decisionStateSha256 === 'string'
+        ? runtimeBinding.decisionStateSha256 : null,
+      invocation: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(runtimeBinding.invocation)
+        ? runtimeBinding.invocation : null,
+      providerId: typeof runtimeBinding.providerId === 'string' ? runtimeBinding.providerId : null,
+      providerConfigSha256: typeof runtimeBinding.providerConfigSha256 === 'string'
+        ? runtimeBinding.providerConfigSha256 : null
+    } : null;
+
+  const currentViewerDecisionIdentity = currentViewerIdentity && typeof currentViewerIdentity === 'object'
+      && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(currentViewerIdentity)
+    ? {
+      matchId: typeof currentViewerIdentity.matchId === 'string'
+          || NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(currentViewerIdentity.matchId)
+        ? currentViewerIdentity.matchId : null,
+      lastLogId: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(currentViewerIdentity.lastLogId)
+        ? currentViewerIdentity.lastLogId : null,
+      turnNo: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(currentViewerIdentity.turnNo)
+        ? currentViewerIdentity.turnNo : null,
+      actorBattleKey: typeof currentViewerIdentity.actorBattleKey === 'string'
+        ? currentViewerIdentity.actorBattleKey : null,
+      viewerSide: typeof currentViewerIdentity.viewerSide === 'string'
+        ? currentViewerIdentity.viewerSide : null
+    } : null;
+
+  const tokenReadiness = readiness && typeof readiness === 'object'
+      && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness)
+    ? {
+      status: typeof readiness.status === 'string' ? readiness.status : null,
+      currentTokens: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.currentTokens)
+        ? readiness.currentTokens : null,
+      requiredTokens: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.requiredTokens)
+        ? readiness.requiredTokens : null,
+      remainingAfterCost: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.remainingAfterCost)
+        ? readiness.remainingAfterCost : null,
+      evidence: NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness.evidence)
+        ? nativeSnapshotCopyArrayValues(readiness.evidence) : null
+    } : null;
+
+  return {
+    schema: NATIVE_TOKEN_SETTLEMENT_SOURCE_BINDING_SCHEMA,
+    runtimeDecisionBinding,
+    currentViewerDecisionIdentity,
+    tokenReadiness
+  };
+}
+
 function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterState }) {
   const actorBefore = byId(beforeState, action.actorId, 'pre-action actor');
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
@@ -1306,6 +1412,7 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
   const tokenCostEvidence = legalityEvidence?.tokenCost;
   const currentViewerSkillEvidence = legalityEvidence?.currentViewerSkillDescriptor;
   const tokenTransitionEvidence = legalityEvidence?.tokenTransition;
+  const decisionSourceBinding = projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence);
   const event = {
     type: 'action_resolved',
     actorId: action.actorId,
@@ -1336,6 +1443,7 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
       after: tokenResult.after,
       max: tokenResult.max,
       provenance: {
+        decisionSourceBinding,
         costRuleSource: typeof tokenCostEvidence?.source === 'string'
           ? tokenCostEvidence.source : null,
         costRuleAuthority: typeof tokenCostEvidence?.authority === 'string'
@@ -2716,6 +2824,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       action.skill.kind !== 'atk' && Boolean(resolverTable[action.skill.name] || resolverTable[action.skill.kind]),
       nativeSnapshotHasOwn(action.skill, 'cost')
     );
+    validateNativeTokenReadinessEvidence(action, actor, token);
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
@@ -3081,6 +3190,7 @@ module.exports = {
   createNativeActionTransition,
   createNativeStochasticSearchRuntime,
   defaultPublicOutcome,
+  projectNativeTokenSettlementDecisionSourceBinding,
   createCaptureBackedActionResolvers,
   composeCaptureBackedActionResolvers,
   assertCaptureBackedActionResolverTable,
