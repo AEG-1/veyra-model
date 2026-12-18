@@ -3384,7 +3384,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       singleFactorWorldCount: 0,
       factorCount: opponents.length,
       factorCoverage: [],
-      omittedInteractionCount: 0,
+      omittedInteractionCount: null,
+      interactionCoverage: 'not_enumerated',
       omittedCount: theoreticalCount,
       omittedCountSaturated: theoreticalCountSaturated
     };
@@ -3756,7 +3757,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         probability: null,
         probabilityStatus: 'uncalibrated_not_assigned'
       });
-  }
+    }
 
   function visit(index) {
     if (index === opponents.length) {
