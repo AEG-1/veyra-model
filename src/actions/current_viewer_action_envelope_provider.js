@@ -8,32 +8,159 @@
  * module and callable names describe the maintained responsibility.
  */
 const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules.js');
+
+// Capture the operations used by source-field completeness checks before page
+// code can poison same-realm built-ins between bootstrap and lazy provider use.
+const ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const ACTION_ENVELOPE_DEFINE_PROPERTY = Object.defineProperty;
+const ACTION_ENVELOPE_ARRAY_IS_ARRAY = Array.isArray;
+const ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const ACTION_ENVELOPE_STRING_TRIM = String.prototype.trim;
+const ACTION_ENVELOPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const ACTION_ENVELOPE_REFLECT_APPLY = Reflect.apply;
+const ACTION_ENVELOPE_TYPE_ERROR = TypeError;
+const ACTION_ENVELOPE_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
+  ? globalThis.structuredClone : null;
+
+function cloneActionEnvelopeDecisionBinding(binding) {
+  if (typeof ACTION_ENVELOPE_STRUCTURED_CLONE !== 'function') {
+    const error = new ACTION_ENVELOPE_TYPE_ERROR(
+      'current-viewer action envelopes require a captured native structuredClone implementation'
+    );
+    ACTION_ENVELOPE_DEFINE_PROPERTY(error, 'code', {
+      value: 'ACTION_ENVELOPE_CLONE_UNAVAILABLE',
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    throw error;
+  }
+  return ACTION_ENVELOPE_REFLECT_APPLY(
+    ACTION_ENVELOPE_STRUCTURED_CLONE, globalThis, [binding]
+  );
+}
 const Shared = (() => {
 'use strict';
 
+const CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
+
 /** Shared, side-effect-free contracts for the current-viewer action adapters. */
+function sortedUniqueUnresolvedInputs(inputs) {
+  if (!ACTION_ENVELOPE_ARRAY_IS_ARRAY(inputs)) {
+    throw new TypeError('unresolved action-envelope inputs must be an array');
+  }
+  const lengthDescriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(inputs, 'length');
+  if (!lengthDescriptor
+      || !ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 128) {
+    throw new TypeError('unresolved action-envelope inputs must have a bounded own-data length');
+  }
+
+  // Build a detached sorted string list without Set(iterable), spread, sort,
+  // or Array iterators. This short path is reached specifically when a live
+  // descriptor forces an unresolved result, including after page code has
+  // poisoned same-realm Array intrinsics.
+  const output = [];
+  let outputLength = 0;
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const valueDescriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(inputs, `${index}`);
+    if (!valueDescriptor || valueDescriptor.enumerable !== true
+        || !ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
+        || typeof valueDescriptor.value !== 'string' || !ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_STRING_TRIM, valueDescriptor.value, [])) {
+      throw new TypeError('unresolved action-envelope inputs must be dense own nonempty strings');
+    }
+    const value = valueDescriptor.value;
+    let duplicate = false;
+    for (let existing = 0; existing < outputLength; existing += 1) {
+      if (output[existing] === value) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (duplicate) continue;
+
+    let insertionIndex = outputLength;
+    while (insertionIndex > 0 && output[insertionIndex - 1] > value) {
+      ACTION_ENVELOPE_DEFINE_PROPERTY(output, `${insertionIndex}`, {
+        value: output[insertionIndex - 1],
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+      insertionIndex -= 1;
+    }
+    ACTION_ENVELOPE_DEFINE_PROPERTY(output, `${insertionIndex}`, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    outputLength += 1;
+  }
+  return output;
+}
+
 function unresolved(binding, inputs, evidence) {
   return {
-    decisionBinding: structuredClone(binding),
+    decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
     status: 'unresolved',
     reasonCode: 'action_envelope_input_unknown',
-    unresolvedInputs: [...new Set(inputs)].sort(),
+    unresolvedInputs: sortedUniqueUnresolvedInputs(inputs),
     evidence
   };
 }
 
-function hasTokenGainRule(skillRow, riderRow) {
+function actionEnvelopeHasOwn(value, key) {
+  return value !== null && (typeof value === 'object' || typeof value === 'function')
+    && ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, value, [key]);
+}
+
+function hasOwnTokenLifecycleField(value, key) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  let descriptor;
+  try {
+    descriptor = ACTION_ENVELOPE_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+  } catch (_reflectionError) {
+    // Unknown field presence is not evidence that the canonical zero-gain
+    // default is safe; keep the action unresolved on reflection failure.
+    return true;
+  }
+  if (descriptor === undefined) return false;
+  return ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['value'])
+    || ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['get'])
+    || ACTION_ENVELOPE_REFLECT_APPLY(ACTION_ENVELOPE_HAS_OWN_PROPERTY, descriptor, ['set']);
+}
+
+function hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor = null, context = {}) {
   const keys = [
     'tokenGain', 'token_gain', 'freeTokenProc', 'free_token_proc',
-    'freeTokenChance', 'free_token_chance',
+    'freeTokenChance', 'free_token_chance', 'freeTokenChanceMode', 'free_token_chance_mode',
     'tokenRefund', 'token_refund', 'tokenReward', 'token_reward'
   ];
-  return keys.some(key => Object.prototype.hasOwnProperty.call(skillRow || {}, key)
-    || Object.prototype.hasOwnProperty.call(riderRow || {}, key));
+  // R420 binds the exact current-viewer row and preserves every source field in
+  // descriptorMetadata.rawDescriptor. Until proc/refund semantics are modeled,
+  // any such live field must quarantine the action instead of silently using
+  // the canonical book's zero-gain default. A missing/malformed bound raw row
+  // cannot prove that the lifecycle fields were absent.
+  const rawDescriptor = currentViewerSkillDescriptor?.descriptor?.descriptorMetadata?.rawDescriptor;
+  const liveDecisionBinding = context?.runtimeDecisionBinding;
+  const requiresLiveDescriptor = liveDecisionBinding?.providerId === CURRENT_VIEWER_SKILL_PROVIDER_ID;
+  const boundDescriptorUnknown = (requiresLiveDescriptor && currentViewerSkillDescriptor == null)
+    || (currentViewerSkillDescriptor != null
+      && (!rawDescriptor || typeof rawDescriptor !== 'object' || ACTION_ENVELOPE_ARRAY_IS_ARRAY(rawDescriptor)));
+  if (boundDescriptorUnknown) return true;
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (hasOwnTokenLifecycleField(skillRow, key)
+        || hasOwnTokenLifecycleField(riderRow, key)
+        || hasOwnTokenLifecycleField(rawDescriptor, key)) return true;
+  }
+  return false;
 }
 
 function exactNumericTokenLedgerSourceIssues(actor, context = {}) {
-  if (!actor || typeof actor !== 'object' || Array.isArray(actor)) return [];
+  if (!actor || typeof actor !== 'object' || ACTION_ENVELOPE_ARRAY_IS_ARRAY(actor)) return [];
 
   // Offline self-play owns its numeric token ledger inside the simulator; it
   // does not receive a parsed browser JSON row. Permit that distinct source
@@ -50,20 +177,18 @@ function exactNumericTokenLedgerSourceIssues(actor, context = {}) {
     && callbackBinding.decisionStateSha256 === decisionBinding.decisionStateSha256
     && callbackBinding.invocation === decisionBinding.invocation
     && callbackBinding.callbackKind === 'actionEnvelopeProvider'
-    && Number.isSafeInteger(callbackBinding.callbackInvocation)
+    && ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(callbackBinding.callbackInvocation)
     && typeof callbackBinding.requestSha256 === 'string'
     && /^[a-f0-9]{64}$/i.test(callbackBinding.requestSha256);
   if (boundOfflineSelfPlay) return [];
 
-  const sourceFieldStates = Object.prototype.hasOwnProperty.call(actor, 'sourceFieldStates')
+  const sourceFieldStates = actionEnvelopeHasOwn(actor, 'sourceFieldStates')
     && actor.sourceFieldStates && typeof actor.sourceFieldStates === 'object'
-    && !Array.isArray(actor.sourceFieldStates)
+    && !ACTION_ENVELOPE_ARRAY_IS_ARRAY(actor.sourceFieldStates)
     ? actor.sourceFieldStates : null;
-  const tokensState = sourceFieldStates
-    && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'tokens')
+  const tokensState = sourceFieldStates && actionEnvelopeHasOwn(sourceFieldStates, 'tokens')
     ? sourceFieldStates.tokens : null;
-  const tokensMaxState = sourceFieldStates
-    && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'tokens_max')
+  const tokensMaxState = sourceFieldStates && actionEnvelopeHasOwn(sourceFieldStates, 'tokens_max')
     ? sourceFieldStates.tokens_max : null;
   const issues = [];
   if (!['number_zero', 'number_positive'].includes(tokensState)) {
@@ -111,7 +236,7 @@ const REVIVE_EVIDENCE = Object.freeze({
 });
 
 function createReviveOnlyActionEnvelopeProvider() {
-  return function currentViewerReviveEnvelopeProvider({ actor, skill, context = {} } = {}) {
+  return function currentViewerReviveEnvelopeProvider({ actor, skill, currentViewerSkillDescriptor, context = {} } = {}) {
     const binding = context.runtimeProviderCallbackBinding;
     if (!binding || binding.callbackKind !== 'actionEnvelopeProvider') {
       throw Object.assign(new Error('R442 action-envelope provider requires the exact engine-created callback binding'), {
@@ -131,24 +256,30 @@ function createReviveOnlyActionEnvelopeProvider() {
     const canonicalCost = canonical.cost;
     const skillRow = skillBook().skills?.Revive || null;
     const riderRow = canonical.riders || {};
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+      return Shared.unresolved(binding, ['ReviveTokenGainRule'],
+        `${REVIVE_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+    }
     const inputs = [];
     if (skill.kind !== 'revive' || canonical.kind !== 'revive') inputs.push('canonicalReviveKind');
     if (!classesForSkill('Revive').includes(actor.class)) inputs.push('canonicalReviveClassMembership');
     if (canonicalCost !== 10 || skill.cost !== canonicalCost) {
       inputs.push('canonicalReviveTokenCostReference');
     }
-    if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('ReviveTokenGainRule');
-    inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
-    if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
-    if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
-        || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) {
+    const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
+    for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
+      inputs.push(tokenLedgerIssues[index]);
+    }
+    if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
+    if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokensMax) || actor.tokensMax <= 0
+        || (ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) && actor.tokens > actor.tokensMax)) {
       inputs.push('actor.tokensMax');
     }
     if (inputs.length) return Shared.unresolved(binding, inputs,
       `${REVIVE_SCHEMA}: Revive envelope is emitted only when the canonical kind, class membership, fixed cost evidence, no-token-gain rule and current token ledger validate`);
 
     return {
-      decisionBinding: structuredClone(binding),
+      decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
       turnBonus: 1,
       resourceTransition: null,
       tokenTransition: {
@@ -249,7 +380,7 @@ function hasExplicitEmptyPartyArmorPenState(unit) {
 function createSupportActionEnvelopeProvider() {
   const prior = createReviveOnlyActionEnvelopeProvider();
   return function currentViewerSupportEnvelopeProvider(args = {}) {
-    const { roster, actor, skill, targetSpec, context = {} } = args;
+    const { roster, actor, skill, targetSpec, currentViewerSkillDescriptor, context = {} } = args;
     const binding = context.runtimeProviderCallbackBinding;
     if (!binding || binding.callbackKind !== 'actionEnvelopeProvider') {
       throw Object.assign(new Error('R443 action-envelope provider requires the exact engine-created callback binding'), {
@@ -262,6 +393,10 @@ function createSupportActionEnvelopeProvider() {
     const canonicalCost = canonical.cost;
     const skillRow = skillBook().skills?.['Sanctified Breach'] || null;
     const riderRow = canonical.riders || {};
+    if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+      return Shared.unresolved(binding, ['SanctifiedBreachTokenGainRule'],
+        `${BREACH_SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+    }
     const inputs = [];
     if (skill.kind !== 'support' || canonical.kind !== 'support') inputs.push('canonicalSanctifiedBreachKind');
     if (!actor || typeof actor !== 'object' || Array.isArray(actor)) inputs.push('nativeActorState');
@@ -269,11 +404,13 @@ function createSupportActionEnvelopeProvider() {
     if (canonicalCost !== 3 || skill.cost !== canonicalCost) {
       inputs.push('canonicalSanctifiedBreachTokenCostReference');
     }
-    if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('SanctifiedBreachTokenGainRule');
-    inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
-    if (!actor || !Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
-    if (!actor || !Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
-        || (actor && Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
+    const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
+    for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
+      inputs.push(tokenLedgerIssues[index]);
+    }
+    if (!actor || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
+    if (!actor || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokensMax) || actor.tokensMax <= 0
+        || (actor && ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
 
     // The R187 post-action resource grant is not generalized beyond its
     // directly observed 5v5 / Grace-or-Zeal / 0-of-100 scope.
@@ -298,7 +435,7 @@ function createSupportActionEnvelopeProvider() {
       `${BREACH_SCHEMA}: emits only the exact canonical support envelope plus the R187 five-recipient, 5v5 Grace/Zeal 0/100 resource grant`);
 
     return {
-      decisionBinding: structuredClone(binding),
+      decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
       turnBonus: 1,
       resourceTransition: {
         gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
@@ -386,10 +523,13 @@ const FULL_METER_TRANSITION = Object.freeze({ gain: 25, max: 100, consumeAtMax: 
 function exactActorLedger(actor, context = {}) {
   const inputs = [];
   if (!actor || typeof actor !== 'object' || Array.isArray(actor)) return ['nativeActorState'];
-  if (!Number.isSafeInteger(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
-  if (!Number.isSafeInteger(actor.tokensMax) || actor.tokensMax <= 0
-      || (Number.isSafeInteger(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
-  inputs.push(...Shared.exactNumericTokenLedgerSourceIssues(actor, context));
+  if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0) inputs.push('actor.tokens');
+  if (!ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokensMax) || actor.tokensMax <= 0
+      || (ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.tokens) && actor.tokens > actor.tokensMax)) inputs.push('actor.tokensMax');
+  const tokenLedgerIssues = Shared.exactNumericTokenLedgerSourceIssues(actor, context);
+  for (let index = 0; index < tokenLedgerIssues.length; index += 1) {
+    inputs.push(tokenLedgerIssues[index]);
+  }
   return inputs;
 }
 
@@ -405,14 +545,14 @@ function tokenTransition(actor, cost) {
 }
 
 function skillCostIsCanonical(skill, canonical) {
-  return Number.isSafeInteger(canonical.cost) && canonical.cost >= 0
+  return ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(canonical.cost) && canonical.cost >= 0
     && skill.cost === canonical.cost;
 }
 
 function isResourceState(actor) {
   if (typeof actor.advancedResourceName !== 'string' || !actor.advancedResourceName.trim()
-      || !Number.isSafeInteger(actor.resource) || actor.resource < 0 || actor.resource > 100
-      || !Number.isSafeInteger(actor.resourceMax) || actor.resourceMax !== 100) return false;
+      || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.resource) || actor.resource < 0 || actor.resource > 100
+      || !ACTION_ENVELOPE_NUMBER_IS_SAFE_INTEGER(actor.resourceMax) || actor.resourceMax !== 100) return false;
   // R244 actors carry original wire states alongside their normalized numeric
   // projections. Reuse the Engine's canonical reader so an R182 envelope
   // cannot emit a resource transition from a coercible string/Boolean/array.
@@ -489,12 +629,16 @@ function ownHealInput(source, field) {
 }
 
 function buildHealEnvelope(args, binding, canonical) {
-  const { actor, skill, context = {} } = args;
+  const { actor, skill, currentViewerSkillDescriptor, context = {} } = args;
+  if (Shared.hasTokenGainRule(skillBook().skills?.Heal || null, canonical.riders || {},
+    currentViewerSkillDescriptor, context)) {
+    return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
+      `${SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+  }
   const legalityInputs = exactActorLedger(actor, context);
   if (skill.kind !== 'heal' || canonical.kind !== 'heal') legalityInputs.push('canonicalHealKind');
   if (!actor || !classesForSkill('Heal').includes(actor.class)) legalityInputs.push('canonicalHealClassMembership');
   if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) legalityInputs.push('canonicalHealTokenCost');
-
   // Heal target legality, canonical token cost, and action cadence do not
   // depend on the amount healed. Keep those independently validated inputs
   // separate from the event-time multiplier used only by the outcome model.
@@ -529,7 +673,7 @@ function buildHealEnvelope(args, binding, canonical) {
     `${SCHEMA}: Heal candidate legality requires the exact actor ledger, canonical skill/class and token cost; no eligibility defaults are used`);
 
   const baseEnvelope = {
-    decisionBinding: structuredClone(binding),
+    decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
     turnBonus: 1,
     resourceTransition: null,
     tokenTransition: tokenTransition(actor, canonical.cost),
@@ -647,7 +791,13 @@ function validHeavenMercyOutcome(roster, actor, outcome) {
 }
 
 function buildAttackEnvelope(args, binding, canonical) {
-  const { actor, skill, roster, targetSpec, context = {} } = args;
+  const { actor, skill, roster, targetSpec, currentViewerSkillDescriptor, context = {} } = args;
+  const riderRow = canonical.riders || {};
+  const skillRow = skillBook().skills?.[skill.name] || null;
+  if (Shared.hasTokenGainRule(skillRow, riderRow, currentViewerSkillDescriptor, context)) {
+    return Shared.unresolved(binding, ['unintegratedSkillTokenGainRule'],
+      `${SCHEMA}: same-response token gain/refund fields are present or the live descriptor is unavailable; token lifecycle settlement is not integrated`);
+  }
   const inputs = exactActorLedger(actor, context);
   const outcomeInputs = [];
   let outcomeReasonCode = null;
@@ -655,10 +805,6 @@ function buildAttackEnvelope(args, binding, canonical) {
   if (skill.kind !== 'atk' || canonical.kind !== 'atk') inputs.push('canonicalAttackKind');
   if (!actor || !classesForSkill(skill.name).includes(actor.class)) inputs.push('canonicalClassKitMembership');
   if (!skillCostIsCanonical(skill, canonical)) inputs.push('canonicalSkillTokenCost');
-  const riderRow = canonical.riders || {};
-  const skillRow = skillBook().skills?.[skill.name] || null;
-  if (Shared.hasTokenGainRule(skillRow, riderRow)) inputs.push('unintegratedSkillTokenGainRule');
-
   if (UNKNOWN_ATTACK_OUTCOMES[skill.name]) inputs.push(...UNKNOWN_ATTACK_OUTCOMES[skill.name]);
   let riderOutcomes;
   if (skill.name === 'Spellbreaker Cut') {
@@ -740,7 +886,7 @@ function buildAttackEnvelope(args, binding, canonical) {
 
   const resourceEvidence = resource.evidence;
   const envelope = {
-    decisionBinding: structuredClone(binding),
+    decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
     turnBonus: 1,
     resourceTransition: resource.transition,
     tokenTransition: tokenTransition(actor, canonical.cost),
