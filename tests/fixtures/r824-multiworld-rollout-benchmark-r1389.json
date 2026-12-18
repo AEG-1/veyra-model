@@ -1,0 +1,291 @@
+{
+  "schema": "veyra.r824_multiworld_rollout_benchmark_manifest.r1389.v1",
+  "benchmarkId": "r824-multiworld-rollout-capacity-20261218",
+  "qualification": "synthetic_capacity_diagnostic_only",
+  "evidenceBoundary": "Synthetic Engine rollouts only; not observed opponent behavior, calibrated probabilities, R509 source-backed legality, WPR qualification or live-action authority.",
+  "actorStateWorldsPerMechanics": 32,
+  "stateSeedBase": 82401,
+  "mechanicsWorlds": [
+    {
+      "id": "baseline",
+      "enablesPowerSlash": false,
+      "rootCandidateCount": 3,
+      "hypothesisTrace": []
+    },
+    {
+      "id": "power-slash",
+      "enablesPowerSlash": true,
+      "rootCandidateCount": 6,
+      "hypothesisTrace": [
+        {
+          "groupId": "r824-full-dimension-mechanics",
+          "optionId": "power-slash-enabled",
+          "assumption": "The alternate synthetic mechanics world exposes the complete Power Slash attack family to the controlled actor.",
+          "evidenceClass": "simulator_assumption",
+          "evidenceRefs": [
+            "fixture://r824/full-dimension/mechanics/power-slash-enabled"
+          ]
+        }
+      ]
+    }
+  ],
+  "defaultMaxTotalBranches": 800,
+  "responsePolicies": [
+    {
+      "family": "r376_game_managed",
+      "id": "r824-full-dimension-r376-baseline",
+      "version": "r376-full-dimension-capacity-v1",
+      "seed": 82600,
+      "defaultProfile": {
+        "rotationSlots": [
+          "Judgment Bash"
+        ],
+        "targetType": "st_low"
+      }
+    },
+    {
+      "family": "r377_engine_plus_game_managed",
+      "id": "r824-full-dimension-r377-hybrid",
+      "version": "r377-full-dimension-capacity-v1",
+      "engineActorRef": "self:1",
+      "rosterSize": 5,
+      "engineComponent": {
+        "id": "r824-full-dimension-r381-engine-component",
+        "version": "r381-token-conservation-v1",
+        "selectionRule": "minimum_canonical_nonnegative_skill_book_token_cost"
+      },
+      "gameManagedComponent": {
+        "id": "r824-full-dimension-r377-game-managed-component",
+        "version": "r376-full-dimension-capacity-v1",
+        "seed": 82602,
+        "defaultProfile": {
+          "rotationSlots": [
+            "Judgment Bash"
+          ],
+          "targetType": "st_low"
+        },
+        "family": "r376_game_managed_rotation"
+      },
+      "familyDescription": "R381 Engine-controlled actor self:1 plus R376 managed responses for the remaining same-side actors"
+    },
+    {
+      "family": "r378_synthetic_timeout_trace_hypothesis",
+      "idPrefix": "r824-full-dimension-r378-timeout-hypothesis",
+      "actorRef": "self:1",
+      "side": "foe",
+      "sourceEvidenceRef": "fixture://r824/full-dimension/r378-timeout-response-trace",
+      "sourceEvidenceClass": "simulator_assumption",
+      "sourceTraceCutoff": {
+        "exclusiveLogId": 100,
+        "timestamp": 1000,
+        "turnNo": 2
+      },
+      "defaultProfile": {
+        "rotationSlots": [
+          "Judgment Bash"
+        ],
+        "targetType": "st_low"
+      },
+      "traceRows": [
+        {
+          "actionAutoFlag": false,
+          "explicitTimeoutMessage": true,
+          "controllerEvidence": "explicit_same_actor_same_turn_timeout_message",
+          "matchId": "r824-full-dimension-synthetic-match",
+          "actorId": "enemy-paladin-1",
+          "timeoutActorId": "enemy-paladin-1",
+          "turnNo": 1,
+          "timeoutTurnNo": 1,
+          "timeoutLogId": 8,
+          "logId": 9,
+          "timestamp": 110,
+          "actorClass": "Paladin",
+          "mode": "team",
+          "skillName": "Slash",
+          "tokensBefore": 100,
+          "resourceBefore": 100,
+          "resourceMax": 100,
+          "kind": "atk"
+        },
+        {
+          "actionAutoFlag": false,
+          "explicitTimeoutMessage": true,
+          "controllerEvidence": "explicit_same_actor_same_turn_timeout_message",
+          "matchId": "r824-full-dimension-synthetic-match",
+          "actorId": "enemy-paladin-1",
+          "timeoutActorId": "enemy-paladin-1",
+          "turnNo": 2,
+          "timeoutTurnNo": 2,
+          "timeoutLogId": 18,
+          "logId": 19,
+          "timestamp": 220,
+          "actorClass": "Paladin",
+          "mode": "team",
+          "skillName": "Judgment Bash",
+          "tokensBefore": 100,
+          "resourceBefore": 100,
+          "resourceMax": 100,
+          "kind": "atk"
+        }
+      ]
+    },
+    {
+      "family": "r376_game_managed",
+      "id": "r824-full-dimension-r376-profile-03",
+      "version": "r376-full-dimension-capacity-v1",
+      "seed": 82603,
+      "defaultProfile": {
+        "rotationSlots": [
+          "Judgment Bash"
+        ],
+        "targetType": "st_low"
+      }
+    },
+    {
+      "family": "r376_game_managed",
+      "id": "r824-full-dimension-r376-profile-04",
+      "version": "r376-full-dimension-capacity-v1",
+      "seed": 82604,
+      "defaultProfile": {
+        "rotationSlots": [
+          "Judgment Bash"
+        ],
+        "targetType": "st_high"
+      }
+    },
+    {
+      "family": "r376_game_managed",
+      "id": "r824-full-dimension-r376-profile-05",
+      "version": "r376-full-dimension-capacity-v1",
+      "seed": 82605,
+      "defaultProfile": {
+        "rotationSlots": [
+          "Judgment Bash"
+        ],
+        "targetType": "st_low"
+      }
+    },
+    {
+      "family": "r376_game_managed",
+      "id": "r824-full-dimension-r376-profile-06",
+      "version": "r376-full-dimension-capacity-v1",
+      "seed": 82606,
+      "defaultProfile": {
+        "rotationSlots": [
+          "Judgment Bash"
+        ],
+        "targetType": "st_high"
+      }
+    },
+    {
+      "family": "r376_game_managed",
+      "id": "r824-full-dimension-r376-profile-07",
+      "version": "r376-full-dimension-capacity-v1",
+      "seed": 82607,
+      "defaultProfile": {
+        "rotationSlots": [
+          "Judgment Bash"
+        ],
+        "targetType": "st_low"
+      }
+    }
+  ],
+  "workloads": {
+    "typical": {
+      "stateWorldsPerMechanics": 8,
+      "policyCount": 4,
+      "maxCells": 64,
+      "horizonPlies": 16,
+      "maxTotalBranches": 800,
+      "stateWorldIndices": [
+        0,
+        7,
+        8,
+        15,
+        16,
+        23,
+        24,
+        31
+      ],
+      "expectedUnavailableContinuationReceiptCount": 40,
+      "unavailableContinuationReceiptReason": "NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON"
+    },
+    "typicalFullHorizon": {
+      "stateWorldsPerMechanics": 8,
+      "policyCount": 4,
+      "maxCells": 64,
+      "horizonPlies": 32,
+      "maxTotalBranches": 800,
+      "stateWorldIndices": [
+        0,
+        7,
+        8,
+        15,
+        16,
+        23,
+        24,
+        31
+      ],
+      "expectedUnavailableContinuationReceiptCount": 40,
+      "unavailableContinuationReceiptReason": "NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON"
+    },
+    "stress": {
+      "stateWorldsPerMechanics": 32,
+      "policyCount": 8,
+      "maxCells": 128,
+      "horizonPlies": 32,
+      "maxTotalBranches": 800,
+      "expectedUnavailableContinuationReceiptCount": 88,
+      "unavailableContinuationReceiptReason": "NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON"
+    }
+  },
+  "engineIdentity": {
+    "version": "R508",
+    "moduleRegistrySchema": "veyra.module_registry.r508.modular.v2",
+    "moduleRegistryPath": "build/module-registry.json",
+    "identityScope": "generated in the current build workspace; report binds bundle, registry and core Engine module digests"
+  },
+  "controlledActorHpByBand": [
+    120,
+    145,
+    170,
+    195
+  ],
+  "primaryOpponentAttackCore": 30,
+  "preparedRootReuseProbe": {
+    "stateWorldIndices": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "controlledActorHp": 400,
+    "opponentHp": 15000,
+    "purpose": "Isolate receipt-completeness and prepared-root enumeration equivalence from the bounded primary actor-HP population using a distinct elevated 400-HP controlled actor band. Opponents survive one ordinary Slash and the controlled actor remains terminalizable under the pinned 32-ply response horizon, allowing each forced-root branch to reach a later same-actor decision and a terminal outcome."
+  },
+  "decisionChoiceProbe": {
+    "controlledActorHp": 120,
+    "highThreatTargetPosition": 1,
+    "highThreatAttackCore": 10000,
+    "otherOpponentAttackCore": 1,
+    "expectedTerminalUtilities": [
+      0,
+      0,
+      1
+    ],
+    "purpose": "One root candidate removes the only lethal opponent before its first reply; the other candidates leave that opponent alive. Values come only from the maintained known-terminal-outcome utility.",
+    "pairedWorldCount": 2,
+    "responsePolicy": {
+      "family": "r376_game_managed",
+      "id": "r824-full-dimension-r376-slash-choice-probe",
+      "version": "r376-non-tied-terminal-choice-probe-v1",
+      "seed": 82608,
+      "defaultProfile": {
+        "rotationSlots": [
+          "Slash"
+        ],
+        "targetType": "st_low"
+      }
+    }
+  }
+}
