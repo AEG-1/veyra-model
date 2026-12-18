@@ -145,7 +145,8 @@ assert.deepEqual(manifest.sources.map(row => row.path), [
   'src/userscript/entry.js',
   'ui/src/browser-shadow-host.mjs',
   'ui/src/panel.mjs',
-  'ui/src/unattended_matchmaking_controller.mjs'
+  'ui/src/unattended_matchmaking_controller.mjs',
+  '.github/workflows/publish-shadow-userscript.yml'
 ]);
 for (const source of manifest.sources) {
   const bytes = fs.readFileSync(path.join(root, source.path));
