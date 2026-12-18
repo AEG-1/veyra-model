@@ -718,10 +718,10 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
         throw error;
       }
     }
-    if (typeof after.alive !== 'boolean') {
-      // Resolver-owned life state is also the input to the alive-gated token
-      // gain. Preserve missing/malformed as unknown; never let it collapse
-      // into confirmed death or escape through inherited Error setters.
+    if (token?.gainOnlyIfActorAlive === true && typeof after.alive !== 'boolean') {
+      // Only an action whose token gain depends on life needs this typed
+      // settlement preflight. Preserve unknown as distinct from death without
+      // reclassifying unrelated resolver HP/alive validation failures.
       throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
     }
     if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.maxHP) || after.maxHP <= 0
