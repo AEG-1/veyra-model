@@ -2084,6 +2084,58 @@ for (const mutation of [
     'the expected Burn latch write remains valid through final Bleed validation');
 }
 
+// A callback during the final Bleed gate must not rebind the Burn action
+// latch after its expected Engine write was validated. The caller's late latch
+// value is preserved while earlier Burn damage and the phase marker roll back.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-final-burn-latch-reentry',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 0,
+    poisoned: false,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  unit.bleedStacks = 1;
+  unit.bleedTurns = 2;
+  let aliveReadsAfterPhase = 0;
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    get(inner, key, receiver) {
+      if (key === 'alive' && inner.dotOwnerStartTicksApplied === true) {
+        aliveReadsAfterPhase += 1;
+        // Poison gate, Burn gate, Burn helper guard, then final Bleed gate.
+        if (aliveReadsAfterPhase === 4 && !injected) {
+          injected = true;
+          inner.burnActionPending = false;
+        }
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy, {
+    burnOutgoingPenaltyForAction: true
+  }), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'burnActionPending'
+      && error.reason === 'read_set_changed_after_preflight');
+  assert.equal(injected, true);
+  assert.equal(aliveReadsAfterPhase, 4);
+  assert.equal(unit.burnActionPending, false,
+    'the caller-published latch mutation survives transaction rollback');
+  assert.equal(unit.burnTurns, 1);
+  assert.equal(unit.burnDamagePenaltyActive, true);
+  assert.equal(unit.hp, 1000,
+    'the earlier Burn tick rolls back when the final read set is changed');
+  assert.equal(unit.bleedStacks, 1);
+  assert.equal(unit.bleedTurns, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'a final-step Burn latch conflict leaves owner-start retryable');
+}
+
 // A Proxy may lie about maxHP through ordinary property reads while the
 // own-data descriptor remains unchanged. Burn must use the exact maxHP scalar
 // already included in the cumulative damage preflight, never a fresh [[Get]].
