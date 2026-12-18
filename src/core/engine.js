@@ -3410,7 +3410,8 @@ function snapshotRiderOutcomeNode(value, state, depth, path = 'riderOutcomes') {
     const copy = RIDER_SNAPSHOT_OBJECT_CREATE(null);
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       const key = keys[keyIndex];
-      if (typeof key !== 'string' || key.length > 256) {
+      if (typeof key !== 'string' || key === '__proto__'
+          || key === 'prototype' || key === 'constructor' || key.length > 256) {
         rejectRiderOutcomeSnapshot(path + '.entries[' + keyIndex + ']');
       }
       state.stringUnits += key.length;
