@@ -196,14 +196,34 @@
       "policyCount": 4,
       "maxCells": 64,
       "horizonPlies": 16,
-      "maxTotalBranches": 800
+      "maxTotalBranches": 800,
+      "stateWorldIndices": [
+        0,
+        7,
+        8,
+        15,
+        16,
+        23,
+        24,
+        31
+      ]
     },
     "typicalFullHorizon": {
       "stateWorldsPerMechanics": 8,
       "policyCount": 4,
       "maxCells": 64,
       "horizonPlies": 32,
-      "maxTotalBranches": 800
+      "maxTotalBranches": 800,
+      "stateWorldIndices": [
+        0,
+        7,
+        8,
+        15,
+        16,
+        23,
+        24,
+        31
+      ]
     },
     "stress": {
       "stateWorldsPerMechanics": 32,
