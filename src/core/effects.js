@@ -959,15 +959,19 @@ function applyDamage(target, amount, options = {}) {
   if (!target.alive) return { source, tag, input: amount, blocked: 0, postShieldDamage: 0, dealt: 0, hpDelta: 0, killed: false, ignored: true };
   let left = amount, blocked = 0, shieldAllocation = null;
   if (!ignoreShield) {
-    validateOathShieldLayerState(target);
-    validateManaShieldLayerState(target);
-    validateDivineBarrierLayerState(target);
-    validateRunicMomentumLayerState(target);
-    validateRuneboundSlashLayerState(target);
-    validateRadiantGuardShieldLayerState(target);
-    validateSacredOathShieldLayerState(target);
-    validateRadiantGuardSacredOathBundleState(target);
-    if (amount > 0) shieldAllocation = assertShieldDamageResolvable(target);
+    // Public Effects callers may not have passed through the Engine's earlier
+    // combatant projection. Validate the complete ledger from own descriptors
+    // before any shield-sensitive read, and use that detached snapshot for the
+    // allocation decision rather than re-reading caller-owned layer records.
+    const shieldLedger = validateCompleteShieldLedgerState(target, {
+      allowAbsentLayers: true,
+      requireIdentity: false
+    });
+    if (amount > 0) {
+      shieldAllocation = assertShieldDamageResolvableFromLedger(
+        shieldLedger.sourceSnapshot, shieldLedger
+      );
+    }
   }
   if (!ignoreShield && target.shield > 0 && left > 0) {
     const allocation = consumeShieldDamage(target, left, shieldAllocation);
@@ -5092,7 +5096,9 @@ function snapshotCombatantIdentityState(unit) {
   return snapshot;
 }
 
-function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } = {}) {
+function validateCompleteShieldLedgerState(unit, {
+  deferReviveOverlap = false, allowAbsentLayers = false, requireIdentity = true
+} = {}) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
   }
@@ -5105,11 +5111,18 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   } catch (_reflectionError) {
     shieldLedgerInputFailure(unit, 'id', 'reflection_failure');
   }
-  if (!identityDescriptor
-      || !Object.prototype.hasOwnProperty.call(identityDescriptor, 'value')) {
-    shieldGrantIdentityFailure('id');
+  if (!identityDescriptor) {
+    if (requireIdentity) shieldGrantIdentityFailure('id');
+    if (hasInheritedShieldLedgerField(unit, 'id')) {
+      shieldLedgerInputFailure(unit, 'id', 'inherited');
+    }
+  } else {
+    if (!Object.prototype.hasOwnProperty.call(identityDescriptor, 'value')) {
+      if (requireIdentity) shieldGrantIdentityFailure('id');
+      shieldLedgerInputFailure(unit, 'id', 'own_accessor');
+    }
+    normalizeShieldGrantIdentity(identityDescriptor.value, 'id');
   }
-  normalizeShieldGrantIdentity(identityDescriptor.value, 'id');
 
   const snapshot = Object.create(null);
   const ledgerFields = [
@@ -5146,7 +5159,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
       // error. Inherited optional Revive fields are not treated as zero.
       if (['reviveShieldAmount', 'reviveShieldTurns', 'id'].includes(field)) {
         const inherited = hasInheritedShieldLedgerField(unit, field);
-        if (inherited && field !== 'id') {
+        if (inherited && (field !== 'id' || !requireIdentity)) {
           shieldLedgerInputFailure(unit, field, 'inherited');
         }
       }
@@ -5163,13 +5176,14 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
     });
   }
 
-  validateOathShieldLayerState(snapshot, { allowAbsent: false });
-  validateManaShieldLayerState(snapshot, { allowAbsent: false });
-  validateDivineBarrierLayerState(snapshot, { allowAbsent: false });
-  validateRunicMomentumLayerState(snapshot, { allowAbsent: false });
-  validateRuneboundSlashLayerState(snapshot, { allowAbsent: false });
-  validateRadiantGuardShieldLayerState(snapshot, { allowAbsent: false });
-  validateSacredOathShieldLayerState(snapshot, { allowAbsent: false });
+  const layerValidationOptions = { allowAbsent: allowAbsentLayers };
+  validateOathShieldLayerState(snapshot, layerValidationOptions);
+  validateManaShieldLayerState(snapshot, layerValidationOptions);
+  validateDivineBarrierLayerState(snapshot, layerValidationOptions);
+  validateRunicMomentumLayerState(snapshot, layerValidationOptions);
+  validateRuneboundSlashLayerState(snapshot, layerValidationOptions);
+  validateRadiantGuardShieldLayerState(snapshot, layerValidationOptions);
+  validateSacredOathShieldLayerState(snapshot, layerValidationOptions);
 
   const reviveShieldAmount = snapshot.reviveShieldAmount == null ? 0 : snapshot.reviveShieldAmount;
   const reviveShieldTurns = snapshot.reviveShieldTurns == null ? 0 : snapshot.reviveShieldTurns;
@@ -5190,8 +5204,8 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
       });
     }
   }
-  validateRadiantGuardSacredOathBundleState(ledgerSnapshot, { allowAbsent: false });
-  validateRunicSkillCoGrantBundleState(ledgerSnapshot, { allowAbsent: false });
+  validateRadiantGuardSacredOathBundleState(ledgerSnapshot, { allowAbsent: allowAbsentLayers });
+  validateRunicSkillCoGrantBundleState(ledgerSnapshot, { allowAbsent: allowAbsentLayers });
   return {
     ...inspectShieldLedger(ledgerSnapshot),
     reviveShieldAmount,
@@ -6001,16 +6015,7 @@ function expireRadiantGuardSacredOathBundleAtOwnerTurnStart(unit) {
   };
 }
 
-function assertShieldDamageResolvable(unit) {
-  validateOathShieldLayerState(unit);
-  validateManaShieldLayerState(unit);
-  validateDivineBarrierLayerState(unit);
-  validateRunicMomentumLayerState(unit);
-  validateRuneboundSlashLayerState(unit);
-  validateRadiantGuardShieldLayerState(unit);
-  validateSacredOathShieldLayerState(unit);
-  validateRadiantGuardSacredOathBundleState(unit);
-  const ledger = inspectShieldLedger(unit);
+function assertShieldDamageResolvableFromLedger(unit, ledger) {
   const active = ledger.layers.filter(layer => layer.remaining > SHIELD_EPSILON);
   if (ledger.genericRemaining > SHIELD_EPSILON) active.push({ key: 'generic', remaining: ledger.genericRemaining });
   if (active.length > 1) {
@@ -6035,6 +6040,18 @@ function assertShieldDamageResolvable(unit) {
     throw error;
   }
   return { ...ledger, activeSource: active[0]?.key || null };
+}
+
+function assertShieldDamageResolvable(unit) {
+  validateOathShieldLayerState(unit);
+  validateManaShieldLayerState(unit);
+  validateDivineBarrierLayerState(unit);
+  validateRunicMomentumLayerState(unit);
+  validateRuneboundSlashLayerState(unit);
+  validateRadiantGuardShieldLayerState(unit);
+  validateSacredOathShieldLayerState(unit);
+  validateRadiantGuardSacredOathBundleState(unit);
+  return assertShieldDamageResolvableFromLedger(unit, inspectShieldLedger(unit));
 }
 
 function consumeShieldDamage(unit, amount, preflight = null) {

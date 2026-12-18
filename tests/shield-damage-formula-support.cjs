@@ -538,6 +538,105 @@ async function main() {
   assert.equal(explicitFalseBypass.hp, 100);
   assert.equal(explicitFalseBypass.shield, 0);
 
+  // The exported Effects entry point has to establish a detached own-data
+  // shield ledger before its first aggregate or nested-layer read. Direct
+  // callers do not necessarily pass through Engine.resolveAttack().
+  {
+    const target = makeCombatant('direct-apply-damage-root-shield-accessor', {
+      hp: 100, maxHP: 100, shield: 15
+    });
+    let getterCalls = 0;
+    Object.defineProperty(target, 'shield', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 15; }
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(target, 'shield');
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'shield'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'direct applyDamage never invokes the root shield accessor');
+    assert.equal(target.hp, 100, 'root shield rejection happens before HP mutation');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), descriptor,
+      'root shield accessor descriptor remains unchanged');
+  }
+
+  {
+    const target = makeCombatant('direct-apply-damage-nested-layer-accessor', {
+      hp: 100, maxHP: 100, shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 20, turnsRemaining: 1 }
+    });
+    const layer = target.oathShieldLayer;
+    let getterCalls = 0;
+    Object.defineProperty(layer, 'remaining', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 20; }
+    });
+    const rootDescriptor = Object.getOwnPropertyDescriptor(target, 'oathShieldLayer');
+    const layerDescriptor = Object.getOwnPropertyDescriptor(layer, 'remaining');
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'oathShieldLayer.remaining'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'direct applyDamage never invokes a nested layer accessor');
+    assert.equal(target.hp, 100, 'nested layer rejection happens before HP mutation');
+    assert.equal(target.shield, 20, 'nested layer rejection happens before aggregate shield mutation');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'oathShieldLayer'), rootDescriptor,
+      'nested layer root descriptor remains unchanged');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), layerDescriptor,
+      'nested accessor descriptor remains unchanged');
+  }
+
+  // The established piercing option deliberately bypasses shield inspection;
+  // it remains independent of the stricter own-data ledger path.
+  {
+    const target = makeCombatant('direct-apply-damage-ignore-shield-accessor', {
+      hp: 100, maxHP: 100, shield: 15
+    });
+    let getterCalls = 0;
+    Object.defineProperty(target, 'shield', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 15; }
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(target, 'shield');
+    const result = api.effects.applyDamage(target, 10, { ignoreShield: true });
+    assert.equal(result.blocked, 0);
+    assert.equal(result.dealt, 10);
+    assert.equal(target.hp, 90);
+    assert.equal(getterCalls, 0, 'ignoreShield must not inspect or read the shield accessor');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), descriptor,
+      'ignoreShield preserves the caller shield accessor descriptor');
+  }
+
+  // The already-dead disposition is unchanged and short-circuits before any
+  // shield-ledger inspection.
+  {
+    const target = makeCombatant('direct-apply-damage-dead-shield-accessor', {
+      hp: 0, maxHP: 100, shield: 15
+    });
+    let getterCalls = 0;
+    Object.defineProperty(target, 'shield', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 15; }
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(target, 'shield');
+    const result = api.effects.applyDamage(target, 10);
+    assert.equal(result.ignored, true);
+    assert.equal(result.dealt, 0);
+    assert.equal(target.hp, 0);
+    assert.equal(getterCalls, 0, 'dead targets must retain their early return');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), descriptor,
+      'dead-target short circuit preserves shield accessor');
+  }
+
   // The logged raw-input wrapper must not turn a malformed or inherited flag
   // into an own truthy value before reaching applyDamage().
   for (const options of [
