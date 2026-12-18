@@ -28,7 +28,13 @@ assert.equal(BENCHMARK_MANIFEST.mechanicsWorlds.length, 2);
 assert.equal(BENCHMARK_MANIFEST.responsePolicies.length, 8);
 assert.deepEqual(BENCHMARK_MANIFEST.controlledActorHpByBand, [120, 145, 170, 195]);
 assert.equal(BENCHMARK_MANIFEST.primaryOpponentAttackCore, 30);
-assert.equal(BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp, 1000000);
+assert.equal(BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp, 400);
+assert.ok(BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp
+  > BENCHMARK_MANIFEST.controlledActorHpByBand.at(-1),
+'prepared-root reuse must remain outside the bounded primary actor-HP population');
+assert.ok(BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp
+  < (32 / 2) * BENCHMARK_MANIFEST.primaryOpponentAttackCore,
+'prepared-root reuse actor HP must remain terminalizable within the 32-ply horizon even if only one opponent acts per response phase');
 assert.deepEqual(BENCHMARK_MANIFEST.preparedRootReuseProbe.stateWorldIndices, [0, 1, 2, 3]);
 assert.deepEqual(BENCHMARK_MANIFEST.decisionChoiceProbe.expectedTerminalUtilities, [0, 0, 1]);
 assert.equal(BENCHMARK_MANIFEST.decisionChoiceProbe.pairedWorldCount, 2);
