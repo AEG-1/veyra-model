@@ -261,7 +261,7 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
   let poisonCalls = 0;
   const originalZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
   const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
-  const outcomes = new Proxy({ unsupportedOutcome: { observed: true } }, {
+  const outcomes = new Proxy({ nestedArray: [1, { flag: true }], unsupportedOutcome: { observed: true } }, {
     ownKeys(target) {
       testObjectDefineProperty(Array.prototype, '0', {
         configurable: true,
