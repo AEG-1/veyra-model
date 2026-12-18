@@ -518,6 +518,114 @@ function materialScore(units, weights = {}) {
   assert.equal(policyEntryHpGetterCalls, 0,
     'policy entry must not read actor HP before the descriptor-backed material-state check');
 
+  // R455 policy feature knownness is an inference boundary: required actor
+  // inputs must be captured from own data descriptors, never read through
+  // caller getters or inherited class values.
+  function r455ActorFeatureRecord(id = 'r455-knownness-actor') {
+    return {
+      id,
+      hp: 100,
+      maxHP: 100,
+      shield: 0,
+      resource: 0,
+      resourceMax: 100,
+      tokens: 40,
+      tokensMax: 40,
+      class: 'Warrior'
+    };
+  }
+
+  {
+    let hpGetterCalls = 0;
+    const accessorActor = r455ActorFeatureRecord();
+    Object.defineProperty(accessorActor, 'hp', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        hpGetterCalls += 1;
+        throw new Error('R455 actor HP accessor must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [accessorActor] },
+      actorId: accessorActor.id
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'hp' && row.state === 'accessor'));
+    assert.equal(hpGetterCalls, 0,
+      'R455 actor knownness must reject accessor-backed numeric inputs without invoking getters');
+  }
+
+  {
+    const inheritedClassActor = Object.assign(
+      Object.create({ class: 'Warrior' }),
+      r455ActorFeatureRecord('r455-inherited-class-actor')
+    );
+    delete inheritedClassActor.class;
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [inheritedClassActor] },
+      actorId: inheritedClassActor.id
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'class'
+        && row.state === 'missing_or_malformed'),
+    'an inherited class label cannot establish the R455 actor feature vocabulary');
+  }
+
+  {
+    const actorPublic = r455ActorFeatureRecord();
+    let publicHpGetterCalls = 0;
+    Object.defineProperty(actorPublic, 'hp', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        publicHpGetterCalls += 1;
+        throw new Error('R455 observation HP accessor must not execute');
+      }
+    });
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        { ref: 'r455-actor-ref', side: 'self', public: actorPublic },
+        { ref: 'r455-opponent-ref', side: 'opponent', public: { alive: true } }
+      ]
+    };
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'hp' && row.state === 'accessor'));
+    assert.equal(publicHpGetterCalls, 0,
+      'R455 feature extraction must use the same captured actor profile as its knownness check');
+  }
+
+  {
+    let publicGetterCalls = 0;
+    const accessorPublicRow = { ref: 'r455-actor-ref', side: 'self' };
+    Object.defineProperty(accessorPublicRow, 'public', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        publicGetterCalls += 1;
+        throw new Error('R455 unit public accessor must not execute');
+      }
+    });
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        accessorPublicRow,
+        { ref: 'r455-opponent-ref', side: 'opponent', public: { alive: true } }
+      ]
+    };
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'public' && row.state === 'accessor'));
+    assert.equal(publicGetterCalls, 0,
+      'R455 observation feature extraction must not read a unit public accessor');
+  }
+
   let poisonGetterCalls = 0;
   const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
   const poisonProxy = new Proxy(poisonSource, {
