@@ -1105,7 +1105,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
   if (!tokenBoundaryArrayIncludes(['available', 'unavailable', 'unknown'], result.status)) {
     fail('STRATEGY_SKILL_AVAILABILITY_INVALID', `availability for ${actorId}:${skillName} must be available, unavailable, or unknown`);
   }
-  if (typeof result.evidence !== 'string' || !result.tokenBoundaryStringTrim(evidence)) {
+  if (typeof result.evidence !== 'string' || !tokenBoundaryStringTrim(result.evidence)) {
     fail('STRATEGY_SKILL_AVAILABILITY_EVIDENCE_MISSING', `availability for ${actorId}:${skillName} requires top-level evidence`);
   }
   if (!result.gates || typeof result.gates !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result.gates)) {
