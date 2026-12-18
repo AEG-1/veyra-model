@@ -220,7 +220,7 @@ function testBootstrapFailureVisibility() {
   function exercise({
     expectedCode, kernel = {}, hostFactory, panelMount,
     schedulersAvailable = true, abortControllerAvailable = true, abortControllerAccessor = false,
-    fetchAvailable = true, fetchAccessor = false, clockAvailable = true,
+    fetchAvailable = true, fetchAccessor = false,
     reflectApplyAvailable = true, reflectApplyAccessor = false
   }) {
     const body = new Element('body');
@@ -265,10 +265,6 @@ function testBootstrapFailureVisibility() {
           throw new Error('fetch accessor must not execute during bootstrap');
         }
       });
-    }
-    if (!clockAvailable) {
-      sandbox.performance = undefined;
-      sandbox.Date = undefined;
     }
     if (abortControllerAccessor) {
       Object.defineProperty(sandbox, 'AbortController', {
@@ -365,10 +361,6 @@ function testBootstrapFailureVisibility() {
   assert.equal(fetchAccessorFailure.fetchGetterCalls, 0,
     'the fetch accessor is rejected from its descriptor without invoking the getter');
   exercise({
-    expectedCode: 'VEYRA_BOOTSTRAP_CLOCK_UNAVAILABLE',
-    clockAvailable: false
-  });
-  exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE',
     abortControllerAvailable: false
   });
@@ -402,6 +394,76 @@ function testBootstrapFailureVisibility() {
   });
   assert.equal(panelFailure.stopCalls, 1,
     'a host created before panel failure is stopped before the fallback is shown');
+}
+
+function testUnavailableMonotonicClock() {
+  const entrySource = fs.readFileSync(path.join(root, 'src/userscript/entry.js'), 'utf8');
+  const body = new Element('body');
+  const doc = { body, createElement: tag => new Element(tag) };
+  let capturedNowImpl = null;
+  let wallClockCalls = 0;
+  let hostStopCalls = 0;
+  const context = vm.createContext({
+    document: doc,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    Reflect: { apply: Reflect.apply },
+    Date: { now() { wallClockCalls += 1; return 9000; } },
+    performance: undefined,
+    AbortController: TestAbortController,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: async () => { throw new Error('clock-unavailable bootstrap must not fetch before Start'); }
+  });
+  context.VEYRA_DECISION_KERNEL_R508 = {};
+  context.__VEYRA_BROWSER_SHADOW_HOST_R508 = {
+    createVeyraBrowserShadowHost(options) {
+      capturedNowImpl = options.nowImpl;
+      return {
+        getStatus: () => ({
+          shadowAvailable: true,
+          productionSubmissionEnabled: false,
+          modelAccepted: false,
+          requestSent: false
+        }),
+        stop() { hostStopCalls += 1; },
+        startShadow() { return false; },
+        startUnattendedMatchmaking() { return false; },
+        stopUnattendedMatchmaking() { return false; },
+        tickNow() { return false; }
+      };
+    }
+  };
+  context.__VEYRA_STATUS_PANEL_R508 = {
+    mountVeyraStatusPanel() { return { refresh() {}, destroy() {} }; }
+  };
+  context.__VEYRA_MATCHMAKING_CONTROLLER_R508 = {
+    createUnattendedMatchmakingController() {
+      return {
+        start() { return false; },
+        stop() { return false; },
+        getStatus() { return { status: 'adapter_unavailable', adapterAvailable: false, enabled: false }; }
+      };
+    }
+  };
+
+  vm.runInContext(entrySource, context, { timeout: 5000 });
+  assert.equal(body.children.length, 1,
+    'a missing monotonic clock does not block the read-only panel from mounting');
+  assert.equal(typeof capturedNowImpl, 'function',
+    'the browser host always receives a clock callback with an explicit unavailable state');
+  assert.equal(capturedNowImpl(), null,
+    'the userscript reports freshness unavailable instead of substituting wall-clock time');
+  assert.equal(wallClockCalls, 0,
+    'Date.now is never consulted as a freshness source');
+  assert.ok(context.__VEYRA_SHADOW_CONTROLLER_R508__,
+    'the mounted read-only panel retains its normal teardown handle');
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__.destroy(), true);
+  assert.equal(hostStopCalls, 1);
+  assert.equal(body.children.length, 0);
 }
 
 function makeBattlePayload({
@@ -1546,6 +1608,7 @@ async function runScenario({
 
 async function main() {
   testBootstrapFailureVisibility();
+  testUnavailableMonotonicClock();
 
   // The accepted receipt records numeric IDs in me, turn and team rows.
   const numericTurnRosterIdentity = await runScenario({
