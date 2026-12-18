@@ -846,6 +846,127 @@ function materialScore(units, weights = {}) {
     'a sparse observation.units array must fail closed');
   }
 
+  {
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        {
+          ref: 'r455-actor-ref',
+          side: 'self',
+          public: r455ActorFeatureRecord()
+        },
+        {
+          ref: 'r455-opponent-ref',
+          side: 'opponent',
+          public: { alive: true }
+        }
+      ]
+    };
+    const accessorFields = [
+      ['skill', 'Slash'],
+      ['kind', 'atk'],
+      ['target', 'r455-opponent-ref'],
+      ['targets', ['r455-opponent-ref']],
+      ['targetCount', 1]
+    ];
+    for (const [field, value] of accessorFields) {
+      let getterCalls = 0;
+      const candidate = {
+        skill: 'Slash',
+        kind: 'atk',
+        target: 'r455-opponent-ref',
+        targets: ['r455-opponent-ref'],
+        targetCount: 1
+      };
+      Object.defineProperty(candidate, field, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          throw new Error('R455 candidate accessor must not execute: ' + field);
+        }
+      });
+      assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, candidate),
+        error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+          && error.unknownInputs.some(row => row.field === field && row.state === 'accessor'),
+        'candidate ' + field + ' accessor must fail closed');
+      assert.equal(getterCalls, 0,
+        'R455 candidate ' + field + ' descriptor validation must not invoke its getter');
+    }
+  }
+
+  {
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        {
+          ref: 'r455-actor-ref',
+          side: 'self',
+          public: r455ActorFeatureRecord()
+        },
+        {
+          ref: 'r455-opponent-ref',
+          side: 'opponent',
+          public: { alive: true }
+        }
+      ]
+    };
+    let skillNameGetterCalls = 0;
+    const skill = {};
+    Object.defineProperty(skill, 'name', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        skillNameGetterCalls += 1;
+        throw new Error('R455 nested candidate skill name getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures(observation, {
+      skill,
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'skill' && row.state === 'accessor'));
+    assert.equal(skillNameGetterCalls, 0,
+      'R455 nested skill name must be read through its own data descriptor');
+  }
+
+  {
+    let targetArrayGetCalls = 0;
+    const targets = new Proxy(['r455-opponent-ref'], {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          targetArrayGetCalls += 1;
+          throw new Error('R455 candidate targets array get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        {
+          ref: 'r455-actor-ref',
+          side: 'self',
+          public: r455ActorFeatureRecord()
+        },
+        {
+          ref: 'r455-opponent-ref',
+          side: 'opponent',
+          public: { alive: true }
+        }
+      ]
+    };
+    const features = PolicyRuntime.buildActionValueFeatures(observation, {
+      skill: 'Slash',
+      kind: 'atk',
+      targets
+    });
+    assert.equal(features.targetCount, 1);
+    assert.equal(targetArrayGetCalls, 0,
+      'R455 candidate targets must be copied with descriptors before counting');
+  }
+
   let poisonGetterCalls = 0;
   const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
   const poisonProxy = new Proxy(poisonSource, {
