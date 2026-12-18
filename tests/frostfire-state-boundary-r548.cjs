@@ -2001,10 +2001,10 @@ for (const mutation of [
     'an owner-start with a changed read set remains retryable');
 }
 
-// Bleed is the final owner-start tick, so its own alive getter and damage
-// preflight callbacks must still be covered by a terminal read-set check.
-// Without the post-Bleed assertion, a re-entrant getter can replace the stack
-// immediately before the last damage commit and no later tick notices.
+// Bleed is the final owner-start tick. Mutate its captured source from
+// the final damage destination descriptor callback, after Frostfire has
+// committed. The terminal read-set check must roll back all earlier and final
+// damage while preserving the caller-published source value.
 {
   const unit = makeCombatant({
     id: 'frostfire-owner-start-final-bleed-read-set',
@@ -2019,20 +2019,19 @@ for (const mutation of [
   });
   unit.bleedStacks = 1;
   unit.bleedTurns = 2;
-  let aliveReadsAfterPhase = 0;
+  unit.shield = 20;
+  addFrostfire(unit, 100, 2);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
   let injected = false;
   const proxy = new Proxy(unit, {
-    get(inner, key, receiver) {
-      if (key === 'alive' && inner.dotOwnerStartTicksApplied === true) {
-        aliveReadsAfterPhase += 1;
-        // The ordered Poison and Burn gates are the first two post-marker
-        // checks; the third gate is immediately before the final Bleed tick.
-        if (aliveReadsAfterPhase === 3 && !injected) {
-          injected = true;
-          inner.bleedStacks = 2;
-        }
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'hp' && inner.dotOwnerStartTicksApplied === true
+          && inner.hp === 970 && !injected) {
+        injected = true;
+        inner.bleedStacks = 2;
       }
-      return Reflect.get(inner, key, receiver);
+      return Reflect.getOwnPropertyDescriptor(inner, key);
     }
   });
   assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
@@ -2040,15 +2039,49 @@ for (const mutation of [
       && error.field === 'bleedStacks'
       && error.reason === 'read_set_changed_after_preflight');
   assert.equal(injected, true,
-    'the mutation must happen at the final Bleed gate after Poison/Burn gates');
-  assert.equal(aliveReadsAfterPhase, 3);
+    'the Bleed source must change inside the final damage HP descriptor preflight');
   assert.equal(unit.bleedStacks, 2,
     'the caller-published final-tick source mutation is preserved');
   assert.equal(unit.hp, 1000,
-    'the terminal read-set guard rolls back the stale final Bleed damage');
+    'terminal validation rolls back committed Frostfire and final Bleed HP damage');
+  assert.equal(unit.shield, 20,
+    'terminal validation restores aggregate shield consumed by both ticks');
+  assert.strictEqual(unit.frostfireEffects, originalParent,
+    'terminal validation restores the original Frostfire parent');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  });
   assert.equal(unit.dotOwnerStartTicksApplied, false,
     'a final-tick read-set change leaves owner-start retryable');
   assert.equal(unit.bleedTurns, 2);
+}
+
+// Burn's expected one-action latch may change during the same owner-start.
+// The final Bleed guard must validate all other source clocks without
+// mistaking this expected Burn write for a stale read-set mutation.
+{
+  const unit = makeCombatant({
+    id: 'owner-start-burn-latch-and-final-bleed',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 0,
+    poisoned: false,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  unit.bleedStacks = 1;
+  unit.bleedTurns = 2;
+  const events = api.effects.tickStartOfOwnerTurn(unit, {
+    burnOutgoingPenaltyForAction: true
+  });
+  assert.equal(events.find(event => event.source === 'burn' && event.tag === 'burn_tick')?.dealt, 10);
+  assert.equal(events.find(event => event.source === 'bleed' && event.tag === 'bleed_tick')?.dealt, 10);
+  assert.equal(unit.hp, 980);
+  assert.equal(unit.burnActionPending, true,
+    'the expected Burn latch write remains valid through final Bleed validation');
 }
 
 // A Proxy may lie about maxHP through ordinary property reads while the
