@@ -307,6 +307,518 @@ async function main() {
     assert.equal(iteratorLedger.genericRemaining, 20);
   }
 
+  // The public Effects entry point must establish a descriptor-only
+  // aggregate snapshot before any layer validator or shield absorption read.
+  {
+    const rootAccessor = makeCombatant('apply-damage-root-shield-accessor', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    let getterCalls = 0;
+    const originalDescriptor = Object.getOwnPropertyDescriptor(rootAccessor, 'shield');
+    Object.defineProperty(rootAccessor, 'shield', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 20; }
+    });
+    const accessorDescriptor = Object.getOwnPropertyDescriptor(rootAccessor, 'shield');
+    assert.throws(
+      () => api.effects.applyDamage(rootAccessor, 10),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'shield'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'direct applyDamage never invokes the aggregate shield accessor');
+    assert.equal(rootAccessor.hp, 100, 'aggregate accessor rejection precedes HP mutation');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(rootAccessor, 'shield'), accessorDescriptor,
+      'aggregate accessor rejection preserves the original accessor descriptor');
+    assert.notDeepEqual(accessorDescriptor, originalDescriptor);
+  }
+
+  {
+    const nestedAccessor = makeCombatant('apply-damage-nested-shield-accessor', {
+      hp: 100,
+      maxHP: 100,
+      shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+    });
+    let getterCalls = 0;
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(nestedAccessor.oathShieldLayer, 'remaining');
+    Object.defineProperty(nestedAccessor.oathShieldLayer, 'remaining', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 20; }
+    });
+    const accessorDescriptor = Object.getOwnPropertyDescriptor(nestedAccessor.oathShieldLayer, 'remaining');
+    assert.throws(
+      () => api.effects.applyDamage(nestedAccessor, 10),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'oathShieldLayer.remaining'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'direct applyDamage never invokes a nested shield-layer accessor');
+    assert.equal(nestedAccessor.hp, 100, 'nested accessor rejection precedes HP mutation');
+    assert.equal(nestedAccessor.shield, 20, 'nested accessor rejection preserves aggregate shield');
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(nestedAccessor.oathShieldLayer, 'remaining'),
+      accessorDescriptor,
+      'nested accessor rejection preserves the original remaining descriptor'
+    );
+    assert.notDeepEqual(accessorDescriptor, originalLayerDescriptor);
+  }
+
+  // A Proxy that acknowledges a shield-layer write without storing it
+  // must fail the postcondition and leave both the layer and aggregate intact.
+  {
+    const layerTarget = { remaining: 20, capacity: 30, turnsRemaining: 1 };
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(layerTarget, 'remaining');
+    let remainingWriteCalls = 0;
+    const layer = new Proxy(layerTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      defineProperty(target, key, descriptor) {
+        if (key === 'remaining') {
+          remainingWriteCalls += 1;
+          return true; // Deliberately acknowledge without changing the target.
+        }
+        return Reflect.defineProperty(target, key, descriptor);
+      }
+    });
+    const unit = makeCombatant('apply-damage-layer-write-discarded', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    // makeCombatant intentionally detaches supplied ledgers; attach the Proxy
+    // afterward so applyDamage observes the real hostile descriptor boundary.
+    unit.oathShieldLayer = layer;
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(unit, 'shield');
+    assert.throws(
+      () => api.effects.applyDamage(unit, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'postcondition_mismatch'
+        && error.rollbackVerified === true
+    );
+    assert.equal(remainingWriteCalls, 2,
+      'the failed write and defensive restoration both pass through the layer Proxy');
+    assert.equal(unit.hp, 100, 'a failed shield commit must not apply HP damage');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(unit, 'shield'), originalShieldDescriptor,
+      'a failed layer postcondition preserves the aggregate descriptor and value');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), originalLayerDescriptor,
+      'a discarded layer write leaves the captured layer descriptor unchanged');
+  }
+
+  // A nested Proxy trap can mutate a later aggregate destination before
+  // its staged write has run. Rollback must restore the full captured write
+  // set, including that not-yet-attempted root destination.
+  {
+    let unit = null;
+    let aggregateSideEffect = false;
+    const layerTarget = { remaining: 20, capacity: 30, turnsRemaining: 1 };
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(layerTarget, 'remaining');
+    let remainingWriteCalls = 0;
+    const layer = new Proxy(layerTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      defineProperty(target, key, descriptor) {
+        if (key === 'remaining' && descriptor.value === 10) {
+          remainingWriteCalls += 1;
+          const aggregate = Object.getOwnPropertyDescriptor(unit, 'shield');
+          Object.defineProperty(unit, 'shield', { ...aggregate, value: 5 });
+          aggregateSideEffect = true;
+          return true; // Discard the layer write after corrupting the future root write.
+        }
+        return Reflect.defineProperty(target, key, descriptor);
+      }
+    });
+    unit = makeCombatant('apply-damage-proxy-mutates-unattempted-aggregate', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    unit.oathShieldLayer = layer;
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(unit, 'shield');
+    assert.throws(
+      () => api.effects.applyDamage(unit, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'postcondition_mismatch'
+        && error.rollbackVerified === true,
+      'the commit must roll back a later destination changed by an earlier Proxy side effect'
+    );
+    assert.equal(aggregateSideEffect, true);
+    assert.equal(remainingWriteCalls, 1,
+      'the forward layer write is intercepted; rollback restores the unchanged layer descriptor');
+    assert.equal(unit.hp, 100);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(unit, 'shield'), originalShieldDescriptor,
+      'rollback must restore the not-yet-attempted aggregate destination');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), originalLayerDescriptor,
+      'rollback must restore the nested layer descriptor as well');
+  }
+
+  // If a later aggregate write throws after a layer has changed, rollback
+  // restores the earlier layer before returning a typed failure. A rejected
+  // no-op restore of the already-original aggregate is verified by descriptor.
+  {
+    const root = makeCombatant('apply-damage-late-aggregate-write-throws', {
+      hp: 100, maxHP: 100, shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+    });
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(root, 'shield');
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining');
+    let shieldWriteCalls = 0;
+    const target = new Proxy(root, {
+      getOwnPropertyDescriptor(inner, key) {
+        return Reflect.getOwnPropertyDescriptor(inner, key);
+      },
+      defineProperty(inner, key, descriptor) {
+        if (key === 'shield') {
+          shieldWriteCalls += 1;
+          throw new Error('injected aggregate shield commit failure');
+        }
+        return Reflect.defineProperty(inner, key, descriptor);
+      }
+    });
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'write_failed'
+        && error.rollbackVerified === true
+        && error.cause instanceof Error
+    );
+    assert.equal(shieldWriteCalls, 2,
+      'the failing aggregate commit and its no-op restoration are both attempted');
+    assert.equal(root.hp, 100, 'a later shield write failure must precede HP mutation');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(root, 'shield'), originalShieldDescriptor,
+      'the aggregate remains exactly at its original descriptor and value');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining'), originalLayerDescriptor,
+      'an earlier successful layer write is rolled back exactly');
+  }
+
+  // Proxy traps may throw any JavaScript value, not only Error objects.
+  // Preserve falsy throws (including null) without reading them or confusing
+  // their presence with an internally generated postcondition failure.
+  {
+    const thrownValues = [undefined, null, false, 0, ''];
+    for (let index = 0; index < thrownValues.length; index += 1) {
+      const thrownValue = thrownValues[index];
+      const root = makeCombatant('apply-damage-falsy-proxy-throw-' + index, {
+        hp: 100, maxHP: 100, shield: 20,
+        oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+      });
+      const originalShieldDescriptor = Object.getOwnPropertyDescriptor(root, 'shield');
+      const originalLayerDescriptor = Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining');
+      const target = new Proxy(root, {
+        getOwnPropertyDescriptor(inner, key) {
+          return Reflect.getOwnPropertyDescriptor(inner, key);
+        },
+        defineProperty(inner, key, descriptor) {
+          if (key === 'shield' && descriptor.value === 10) throw thrownValue;
+          return Reflect.defineProperty(inner, key, descriptor);
+        }
+      });
+      let translatedFailure = null;
+      try {
+        api.effects.applyDamage(target, 10);
+      } catch (error) {
+        translatedFailure = error;
+      }
+      assert.ok(translatedFailure instanceof TypeError,
+        'every falsy Proxy throw must be translated into a typed commit failure');
+      assert.equal(translatedFailure.code, 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED');
+      assert.equal(translatedFailure.reason, 'write_failed');
+      assert.equal(translatedFailure.rollbackVerified, true);
+      assert.equal(Object.prototype.hasOwnProperty.call(translatedFailure, 'cause'), true,
+        'the translated failure retains cause presence even when the thrown value is undefined');
+      assert.equal(translatedFailure.cause, thrownValue,
+        'the translated failure preserves the exact falsy thrown value');
+      assert.equal(root.hp, 100, 'a falsy Proxy throw must not reach the HP mutation phase');
+      assert.deepEqual(Object.getOwnPropertyDescriptor(root, 'shield'), originalShieldDescriptor);
+      assert.deepEqual(
+        Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining'),
+        originalLayerDescriptor,
+        'the earlier nested write is restored after the falsy root throw'
+      );
+    }
+  }
+
+  // A nested Proxy can throw an arbitrary object with accessor-backed
+  // metadata. Error translation must preserve it as cause without reading it.
+  {
+    const root = makeCombatant('apply-damage-proxy-thrown-error-accessors', {
+      hp: 100, maxHP: 100, shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+    });
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(root, 'shield');
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining');
+    let thrownValueGetterCalls = 0;
+    const thrownValue = new Proxy({}, {
+      get(_target, key) {
+        if (key === 'field' || key === 'reason' || key === 'code') {
+          thrownValueGetterCalls += 1;
+          throw new Error('shield commit inspected a caller-thrown value');
+        }
+        return undefined;
+      }
+    });
+    const layerTarget = root.oathShieldLayer;
+    const layer = new Proxy(layerTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      defineProperty(target, key, descriptor) {
+        if (key === 'remaining' && descriptor.value === 10) throw thrownValue;
+        return Reflect.defineProperty(target, key, descriptor);
+      }
+    });
+    root.oathShieldLayer = layer;
+    assert.throws(
+      () => api.effects.applyDamage(root, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'write_failed'
+        && error.rollbackVerified === true
+        && error.cause === thrownValue
+    );
+    assert.equal(thrownValueGetterCalls, 0,
+      'failure translation does not read accessors on the thrown Proxy');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(root, 'shield'), originalShieldDescriptor);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), originalLayerDescriptor);
+    assert.equal(root.hp, 100);
+  }
+
+  // The options descriptor trap runs before HP/death handling. A trusted
+  // own ignoreShield:true option must not let that callback poison the later
+  // Revive death-cleanup constructor, collection methods or math intrinsics.
+  {
+    const originals = {
+      number: Object.getOwnPropertyDescriptor(globalThis, 'Number'),
+      filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+      find: Object.getOwnPropertyDescriptor(Array.prototype, 'find'),
+      abs: Object.getOwnPropertyDescriptor(Math, 'abs')
+    };
+    let poisonInstalled = false;
+    let poisonedIntrinsicCalls = 0;
+    const poison = name => function poisonedDeathCleanupIntrinsic() {
+      poisonedIntrinsicCalls += 1;
+      throw new Error('ambient ' + name + ' must not run after the options descriptor trap');
+    };
+    const optionsTarget = { ignoreShield: true };
+    const options = new Proxy(optionsTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'ignoreShield' && !poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(globalThis, 'Number', {
+            ...originals.number, value: poison('Number')
+          });
+          Object.defineProperty(Array.prototype, 'filter', {
+            ...originals.filter, value: poison('Array.prototype.filter')
+          });
+          Object.defineProperty(Array.prototype, 'find', {
+            ...originals.find, value: poison('Array.prototype.find')
+          });
+          Object.defineProperty(Math, 'abs', {
+            ...originals.abs, value: poison('Math.abs')
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const target = makeCombatant('apply-damage-poisoned-revive-death-cleanup', {
+      hp: 5, maxHP: 100, shield: 10
+    });
+    target.reviveShieldAmount = 10;
+    target.reviveShieldTurns = 1;
+    let result = null;
+    let failure = null;
+    try {
+      result = api.effects.applyDamage(target, 10, options);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(globalThis, 'Number', originals.number);
+      Object.defineProperty(Array.prototype, 'filter', originals.filter);
+      Object.defineProperty(Array.prototype, 'find', originals.find);
+      Object.defineProperty(Math, 'abs', originals.abs);
+    }
+    assert.equal(poisonInstalled, true,
+      'the own ignoreShield descriptor trap runs before the death cleanup');
+    assert.equal(poisonedIntrinsicCalls, 0,
+      'Revive cleanup uses captured numeric/math intrinsics and indexed traversal');
+    assert.equal(failure, null,
+      'hostile post-descriptor intrinsic replacement does not interrupt death cleanup');
+    assert.equal(result.dealt, 5);
+    assert.equal(result.killed, true);
+    assert.equal(result.reviveShieldClockClearedOnDeath, true);
+    assert.equal(result.reviveShieldLayerClearedOnDeath, true);
+    assert.equal(result.reviveShieldAmountClearedOnDeath, 10);
+    assert.equal(result.reviveShieldDeathCleanupUnresolved, false);
+    assert.equal(target.hp, 0);
+    assert.equal(target.alive, false);
+    assert.equal(target.shield, 0);
+    assert.equal(target.reviveShieldAmount, 0);
+    assert.equal(target.reviveShieldTurns, 0);
+    for (const [key, descriptor] of Object.entries({
+      number: originals.number,
+      filter: originals.filter,
+      find: originals.find,
+      abs: originals.abs
+    })) {
+      const current = key === 'number'
+        ? Object.getOwnPropertyDescriptor(globalThis, 'Number')
+        : key === 'filter' || key === 'find'
+          ? Object.getOwnPropertyDescriptor(Array.prototype, key)
+          : Object.getOwnPropertyDescriptor(Math, 'abs');
+      assert.deepEqual(current, descriptor, 'exact original ' + key + ' descriptor restored');
+    }
+  }
+
+  // A descriptor trap can poison same-realm intrinsics after the live shield
+  // ledger is inspected. The public damage path must use captured predicates
+  // and indexed writes throughout validation and absorption.
+  {
+    let poisonInstalled = false;
+    let poisonedIntrinsicCalls = 0;
+    const intrinsicTargets = [
+      [Array, 'isArray'],
+      [Array.prototype, 'filter'],
+      [Array.prototype, 'map'],
+      [Array.prototype, 'push'],
+      [Array.prototype, Symbol.iterator],
+      [Object.prototype, 'hasOwnProperty'],
+      [Number, 'isFinite'],
+      [Number, 'isInteger'],
+      [Math, 'max'],
+      [Math, 'min']
+    ];
+    const originalDescriptors = [];
+    for (let index = 0; index < intrinsicTargets.length; index += 1) {
+      const owner = intrinsicTargets[index][0];
+      const key = intrinsicTargets[index][1];
+      originalDescriptors[index] = Object.getOwnPropertyDescriptor(owner, key);
+    }
+    const sourceLayer = new Proxy({ remaining: 20, capacity: 30, turnsRemaining: 1 }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'remaining' && !poisonInstalled) {
+          poisonInstalled = true;
+          for (let index = 0; index < intrinsicTargets.length; index += 1) {
+            const owner = intrinsicTargets[index][0];
+            const key = intrinsicTargets[index][1];
+            const descriptor = originalDescriptors[index];
+            Object.defineProperty(owner, key, {
+              value() {
+                poisonedIntrinsicCalls += 1;
+                throw new Error('direct applyDamage invoked a poisoned same-realm intrinsic');
+              },
+              writable: descriptor.writable,
+              enumerable: descriptor.enumerable,
+              configurable: descriptor.configurable
+            });
+          }
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const target = makeCombatant('apply-damage-poisoned-array-intrinsics', {
+      hp: 100,
+      maxHP: 100,
+      shield: 20
+    });
+    // Preserve the Proxy itself; the constructor's normal detached ledger copy
+    // would intentionally remove the caller-controlled descriptor trap.
+    target.oathShieldLayer = sourceLayer;
+    let result = null;
+    let failure = null;
+    try {
+      result = api.effects.applyDamage(target, 10);
+    } catch (error) {
+      failure = error;
+    } finally {
+      for (let index = 0; index < intrinsicTargets.length; index += 1) {
+        Object.defineProperty(intrinsicTargets[index][0], intrinsicTargets[index][1], originalDescriptors[index]);
+      }
+    }
+    for (let index = 0; index < intrinsicTargets.length; index += 1) {
+      assert.deepEqual(
+        Object.getOwnPropertyDescriptor(intrinsicTargets[index][0], intrinsicTargets[index][1]),
+        originalDescriptors[index],
+        'direct applyDamage restores the exact original descriptor for poisoned intrinsic ' + index
+      );
+    }
+    assert.equal(poisonInstalled, true,
+      'the nested layer descriptor trap poisoned intrinsics after module initialization');
+    assert.equal(poisonedIntrinsicCalls, 0,
+      'direct applyDamage never dispatches through the poisoned Array/Object/Number/Math intrinsics');
+    assert.equal(failure, null,
+      'direct applyDamage completes after the nested descriptor trap poisons same-realm intrinsics');
+    assert.equal(result.blocked, 10);
+    assert.equal(result.dealt, 0);
+    assert.equal(result.hpAfter, 100);
+    assert.equal(target.shield, 10);
+    assert.equal(target.oathShieldLayer.remaining, 10);
+  }
+
+  // The same post-snapshot boundary also protects Saint's Miracle Thread.
+  // A shield-layer descriptor trap may replace ambient Math.round before the
+  // lethal HP branch, but the captured Engine intrinsic must still complete the
+  // full damage/revival result.
+  {
+    const originalRoundDescriptor = Object.getOwnPropertyDescriptor(Math, 'round');
+    let poisonInstalled = false;
+    let poisonedRoundCalls = 0;
+    const sourceLayer = new Proxy({
+      remaining: 20,
+      capacity: 30,
+      turnsRemaining: 1
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'remaining' && !poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(Math, 'round', {
+            value() {
+              poisonedRoundCalls += 1;
+              throw new Error('ambient Math.round must not run after shield snapshot callbacks');
+            },
+            writable: originalRoundDescriptor.writable,
+            enumerable: originalRoundDescriptor.enumerable,
+            configurable: originalRoundDescriptor.configurable
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const saint = makeCombatant('apply-damage-poisoned-round-miracle-thread', {
+      className: 'Saint',
+      hp: 5,
+      maxHP: 100,
+      shield: 20
+    });
+    // Retain the caller-owned Proxy; makeCombatant normally clones its ledgers.
+    saint.oathShieldLayer = sourceLayer;
+    let result = null;
+    let failure = null;
+    try {
+      result = api.effects.applyDamage(saint, 30);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(Math, 'round', originalRoundDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Math, 'round'), originalRoundDescriptor,
+      'the exact original Math.round descriptor is restored');
+    assert.equal(poisonInstalled, true,
+      'the shield snapshot invokes the hostile nested descriptor trap');
+    assert.equal(poisonedRoundCalls, 0,
+      'Miracle Thread uses the captured Math.round after shield inspection');
+    assert.equal(failure, null,
+      'a poisoned ambient rounding helper does not interrupt the completed damage transition');
+    assert.equal(result.blocked, 20);
+    assert.equal(result.dealt, 5);
+    assert.equal(result.revived, true);
+    assert.equal(result.revivedHP, 20);
+    assert.equal(result.hpAfter, 20);
+    assert.equal(saint.hp, 20);
+    assert.equal(saint.alive, true);
+    assert.equal(saint.shield, 0);
+    assert.equal(saint.oathShieldLayer, null);
+    assert.equal(saint.miracleThreadUsed, true);
+  }
+
   // With exactly one active Oathshield source, a known damage transaction
   // consumes only that layer and reports shield-blocked vs HP-removed amounts.
   const oath = makeCombatant('oath-shield', {
@@ -538,7 +1050,71 @@ async function main() {
   assert.equal(explicitFalseBypass.hp, 100);
   assert.equal(explicitFalseBypass.shield, 0);
 
-  // The logged raw-input wrapper must not turn a malformed or inherited flag
+    // Options are caller-controlled too: a descriptor trap can poison a
+  // global used by the lethal Revive cleanup after HP/alive have changed.
+  // Captured numeric/math intrinsics must still finish the existing cleanup.
+  {
+    const target = makeCombatant('apply-damage-ignore-shield-revive-death-cleanup', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    // makeCombatant only projects the aggregate and Oathshield fields. Attach
+    // the isolated Revive clock explicitly so the death-cleanup path is real.
+    target.reviveShieldAmount = 20;
+    target.reviveShieldTurns = 1;
+    const originalAbsDescriptor = Object.getOwnPropertyDescriptor(Math, 'abs');
+    let descriptorTrapCalls = 0;
+    let poisonedAbsCalls = 0;
+    const optionTarget = { ignoreShield: true };
+    const options = new Proxy(optionTarget, {
+      getOwnPropertyDescriptor(inner, key) {
+        if (key === 'ignoreShield') {
+          descriptorTrapCalls += 1;
+          Object.defineProperty(Math, 'abs', {
+            value() {
+              poisonedAbsCalls += 1;
+              throw new Error('ambient Math.abs must not run during Revive death cleanup');
+            },
+            writable: originalAbsDescriptor.writable,
+            enumerable: originalAbsDescriptor.enumerable,
+            configurable: originalAbsDescriptor.configurable
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(inner, key);
+      }
+    });
+    let result = null;
+    let failure = null;
+    try {
+      result = api.effects.applyDamage(target, 150, options);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(Math, 'abs', originalAbsDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Math, 'abs'), originalAbsDescriptor,
+      'the exact original Math.abs descriptor is restored');
+    assert.ok(descriptorTrapCalls > 0, 'the options own-descriptor trap was exercised');
+    assert.equal(poisonedAbsCalls, 0,
+      'Revive death cleanup uses the module-captured Math.abs after the options callback');
+    assert.equal(failure, null,
+      'a poisoned ambient Math.abs does not interrupt lethal shield-ignoring damage');
+    assert.equal(result.blocked, 0);
+    assert.equal(result.postShieldDamage, 150);
+    assert.equal(result.dealt, 100);
+    assert.equal(result.hpAfter, 0);
+    assert.equal(result.killed, true);
+    assert.equal(result.reviveShieldClockClearedOnDeath, true);
+    assert.equal(result.reviveShieldLayerClearedOnDeath, true);
+    assert.equal(result.reviveShieldAmountClearedOnDeath, 20);
+    assert.equal(result.reviveShieldDeathCleanupUnresolved, false);
+    assert.equal(target.hp, 0);
+    assert.equal(target.alive, false);
+    assert.equal(target.shield, 0);
+    assert.equal(target.reviveShieldAmount, 0);
+    assert.equal(target.reviveShieldTurns, 0);
+  }
+
+// The logged raw-input wrapper must not turn a malformed or inherited flag
   // into an own truthy value before reaching applyDamage().
   for (const options of [
     { damageInput: 10, ignoreShield: 'false' },
