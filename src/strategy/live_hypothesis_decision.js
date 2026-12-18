@@ -1221,10 +1221,11 @@ function currentViewerDescriptorFieldObservation(metadataDescriptors, sourceFiel
   // The descriptor is read from the detached own-descriptor table. Accessor
   // backed, inherited and non-enumerable normalized values are never invoked.
   const descriptor = metadataDescriptors && metadataDescriptors[normalizedField];
-  if (!descriptor || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
-    return { status: 'present_without_value', value: null };
+  if (!descriptor) return { status: 'present_without_value', value: null };
+  if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
+      || descriptor.enumerable !== true) {
+    return { status: 'invalid_value', value: null };
   }
-  if (descriptor.enumerable !== true) return { status: 'invalid_value', value: null };
   const value = descriptor.value;
   if (value === null || value === undefined) return { status: 'present_without_value', value: null };
   if (valueKind === 'boolean') {
