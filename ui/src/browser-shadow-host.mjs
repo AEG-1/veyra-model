@@ -1331,11 +1331,21 @@ export function createVeyraBrowserShadowHost({
     const scoreRange = ownDataValue(raw, 'scoreRange');
     const rankRange = ownDataValue(raw, 'rankRange');
     const outcomeUnresolved = ownDataValue(raw, 'status') === 'outcome_unresolved';
+    const rawStatus = ownDataValue(raw, 'status');
+    const rawAvailability = ownDataValue(raw, 'availability');
+    const presentWorldCount = boundedDiagnosticInteger(
+      ownDataValue(rawAvailability, 'presentWorldCount'), 0, 512);
+    const totalWorldCount = boundedDiagnosticInteger(
+      ownDataValue(rawAvailability, 'totalWorldCount'), 0, 512);
     const summary = {
       candidateHandle: typeof candidateHandle === 'string'
           && hostRegExpTest(/^candidate:[0-9]+$/, candidateHandle)
         ? candidateHandle : null,
-      ...(outcomeUnresolved ? { status: 'outcome_unresolved' } : {}),
+      ...(rawStatus === 'ranked' || rawStatus === 'conditionally_available_or_unscored'
+          || rawStatus === 'outcome_unresolved' ? { status: rawStatus } : {}),
+      ...(presentWorldCount !== null && totalWorldCount !== null
+          && presentWorldCount <= totalWorldCount
+        ? { availability: HOST_OBJECT_FREEZE({ presentWorldCount, totalWorldCount }) } : {}),
       scoreRange: !outcomeUnresolved && scoreRange
           && hostNumberIsFinite(ownDataValue(scoreRange, 'min'))
           && hostNumberIsFinite(ownDataValue(scoreRange, 'max'))
