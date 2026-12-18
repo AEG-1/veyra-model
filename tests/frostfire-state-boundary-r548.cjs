@@ -360,6 +360,64 @@ assert.deepEqual(zeroTotalExchange.defender.frostfireEffects,[]);
   assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
 }
 
+
+//
+// A first application to an empty target-owned array preserves the original
+// Array#push mutation semantics, but uses the captured native function even
+// if a caller-owned target callback poisons the page's Array.prototype.push.
+//
+{
+  const unit = makeCombatant({
+    id: 'frostfire-fresh-application-after-proxy-poisons-push',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  const existingEffects = unit.frostfireEffects;
+  assert.equal(Array.isArray(existingEffects), true);
+  assert.equal(existingEffects.length, 0);
+  const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+  let poisonInstalled = false;
+  let poisonedCalls = 0;
+  const poisonPush = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    Object.defineProperty(Array.prototype, 'push', {
+      value() {
+        poisonedCalls += 1;
+        throw new Error('Frostfire must not dispatch through poisoned Array.prototype.push');
+      },
+      writable: originalPushDescriptor.writable,
+      enumerable: originalPushDescriptor.enumerable,
+      configurable: originalPushDescriptor.configurable
+    });
+  };
+  const proxy = new Proxy(unit, {
+    get(target, key, receiver) {
+      if (key === 'slotVacant') poisonPush();
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'slotVacant') poisonPush();
+      return Object.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let result;
+  try {
+    result = addFrostfire(proxy, 40, 2);
+  } finally {
+    Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
+  }
+  assert.equal(poisonInstalled, true, 'fresh Frostfire application reaches the caller-owned target callback');
+  assert.equal(poisonedCalls, 0, 'fresh Frostfire application uses captured Array#push after callback');
+  assert.equal(result.applied, true);
+  assert.equal(result.refreshed, false);
+  assert.equal(result.replacedActiveCount, 0);
+  assert.strictEqual(unit.frostfireEffects, existingEffects,
+    'fresh application retains the existing target-owned effects array');
+  assert.equal(existingEffects.length, 1);
+  assert.equal(existingEffects[0].remainingDamage, 40);
+  assert.equal(existingEffects[0].turnsRemaining, 2);
+}
+
 console.log('R548 real resolveAttack Frostfire proc boundary passed: own-data/accessor/inherited/element validation precedes all mutation; explicit totals and nullish two-turn default remain intact without source-formula inference');
 const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
 
