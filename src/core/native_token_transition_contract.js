@@ -317,7 +317,7 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
     }
   }
 
-  const hasCurrentViewerIdentity = currentViewerIdentityDescriptor !== null;
+  const hasCurrentViewerIdentity = currentViewerIdentityDescriptor != null;
   const isCurrentViewerDecision = providerId === CURRENT_VIEWER_TOKEN_PROVIDER_ID
     || hasCurrentViewerIdentity;
   // A separate offline provider binding is not a current-viewer decision.
