@@ -1096,6 +1096,141 @@ function readIgnoreShieldOption(options, fail) {
   return descriptor ? descriptor.value : false;
 }
 
+function reviveShieldDamageStateFailure(field, reason, message) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    message || 'Revive shield state must be an own, typed data tuple before damage can commit'
+  );
+  error.code = 'STRATEGY_REVIVE_SHIELD_DAMAGE_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+function captureReviveShieldDamageState(target) {
+  function readField(field) {
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
+    } catch (_reflectionError) {
+      reviveShieldDamageStateFailure(field, 'reflection_failure');
+    }
+    if (!descriptor) {
+      const inherited = effectsHasInheritedOwnDescriptor(target, field);
+      if (inherited.status !== 'absent') {
+        reviveShieldDamageStateFailure(field,
+          inherited.status === 'reflection_failure' ? 'reflection_failure' : 'inherited');
+      }
+      return { present: false, descriptor: null, value: 0 };
+    }
+    if (!effectsHasOwnProperty(descriptor, 'value') || descriptor.enumerable !== true) {
+      reviveShieldDamageStateFailure(field, 'accessor_or_non_enumerable');
+    }
+    // The shared shield ledger already treats null/undefined as an empty
+    // optional counter. Keep that compatibility while refusing coercive
+    // strings, booleans and object values at the Engine damage boundary.
+    const value = descriptor.value == null ? 0 : descriptor.value;
+    if (field === 'reviveShieldAmount') {
+      if (typeof value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(value) || value < 0) {
+        reviveShieldDamageStateFailure(field, 'invalid_amount');
+      }
+    } else if (typeof value !== 'number'
+        || !EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
+      reviveShieldDamageStateFailure(field, 'invalid_clock');
+    }
+    return { present: true, descriptor, value };
+  }
+
+  const amount = readField('reviveShieldAmount');
+  const turns = readField('reviveShieldTurns');
+  const active = amount.value > SHIELD_EPSILON || turns.value > 0;
+  if (active && !effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, target)) {
+    reviveShieldDamageStateFailure('reviveShieldAmount/reviveShieldTurns',
+      'active_state_untrusted',
+      'An active Revive shield clock must belong to an exact Engine-owned combatant');
+  }
+  if (turns.value > 0) {
+    if (!amount.present || !turns.present) {
+      reviveShieldDamageStateFailure('reviveShieldAmount/reviveShieldTurns',
+        'incomplete_active_tuple');
+    }
+    if (turns.descriptor.writable !== true) {
+      reviveShieldDamageStateFailure('reviveShieldTurns', 'not_writable');
+    }
+    if (amount.value > SHIELD_EPSILON && amount.descriptor.writable !== true) {
+      reviveShieldDamageStateFailure('reviveShieldAmount', 'not_writable');
+    }
+  }
+  return { amount: amount.value, turns: turns.value };
+}
+
+function captureDamageOwnDataField(target, field) {
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', descriptor: null, value: undefined };
+  }
+  if (!descriptor) {
+    const inherited = effectsHasInheritedOwnDescriptor(target, field);
+    return inherited.status === 'absent'
+      ? { status: 'absent', descriptor: null, value: undefined }
+      : { status: inherited.status === 'reflection_failure' ? 'reflection_failure' : 'inherited',
+          descriptor: null, value: undefined };
+  }
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    return { status: 'accessor', descriptor, value: undefined };
+  }
+  return { status: 'data', descriptor, value: descriptor.value };
+}
+
+function miracleThreadDamageStateFailure(field, reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Lethal Saint damage requires safely captured Miracle Thread state: ' + field
+  );
+  error.code = 'STRATEGY_MIRACLE_THREAD_DAMAGE_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function resolveCapturedDamageCombatClass(target) {
+  const fields = ['advanced_class_name', 'advancedClassName', 'class', 'role'];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const snapshot = captureDamageOwnDataField(target, field);
+    if (snapshot.status === 'absent') continue;
+    if (snapshot.status !== 'data') {
+      miracleThreadDamageStateFailure(field, snapshot.status);
+    }
+    if (snapshot.value) return snapshot.value;
+  }
+  return null;
+}
+
+function captureLethalSaintMiracleThreadState(target) {
+  const used = captureDamageOwnDataField(target, 'miracleThreadUsed');
+  if (used.status !== 'data' && used.status !== 'absent') {
+    miracleThreadDamageStateFailure('miracleThreadUsed', used.status);
+  }
+  const miracleThreadUsed = used.value;
+  if (miracleThreadUsed) {
+    return { miracleThreadUsed, maxHP: null };
+  }
+  if (used.status !== 'data' || used.descriptor.writable !== true) {
+    miracleThreadDamageStateFailure('miracleThreadUsed',
+      used.status === 'absent' ? 'missing_own_data' : 'not_writable');
+  }
+  const maxHP = captureDamageOwnDataField(target, 'maxHP');
+  if (maxHP.status !== 'data') {
+    miracleThreadDamageStateFailure('maxHP',
+      maxHP.status === 'absent' ? 'missing_own_data' : maxHP.status);
+  }
+  if (typeof maxHP.value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP.value)
+      || maxHP.value <= 0) {
+    miracleThreadDamageStateFailure('maxHP', 'invalid_value');
+  }
+  return { miracleThreadUsed, maxHP: maxHP.value };
+}
+
 function applyDamage(target, amount, options = {}) {
   const failDamageOptions = (code, message) => {
     const error = new TypeError(message);
@@ -1107,6 +1242,12 @@ function applyDamage(target, amount, options = {}) {
   assertRealCombatantTarget(target, 'damage');
   if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount)) throw new TypeError('Damage must be finite and non-negative');
   if (!target.alive) return { source, tag, input: amount, blocked: 0, postShieldDamage: 0, dealt: 0, hpDelta: 0, killed: false, ignored: true };
+  // Revive's recipient-owned shield clock is consulted again after a lethal
+  // hit. Capture it through descriptors before shield or HP mutation so an
+  // accessor, inherited field or untrusted active-state wrapper cannot throw
+  // after the damage transaction has partially committed.
+  captureReviveShieldDamageState(target);
+  const before = target.hp;
   let left = amount, blocked = 0, shieldAllocation = null;
   let shieldDamageSnapshot = null;
   if (!ignoreShield) {
@@ -1118,17 +1259,71 @@ function applyDamage(target, amount, options = {}) {
     if (amount > 0) shieldAllocation = assertShieldDamageResolvable(validationTarget);
     else validateShieldDamageProjection(validationTarget);
   }
+  // Determine the shield absorption result without mutating the target.
+  // Miracle Thread is relevant only if HP remains lethal after that exact
+  // shield allocation; raw incoming damage alone is not a lethal predicate.
+  let plannedBlocked = 0;
+  if (!ignoreShield && shieldDamageSnapshot.aggregate > 0 && left > 0
+      && shieldAllocation && shieldAllocation.activeSource) {
+    let availableShield = 0;
+    if (shieldAllocation.activeSource === 'generic') {
+      availableShield = shieldAllocation.genericRemaining;
+    } else {
+      for (let index = 0; index < shieldAllocation.layers.length; index += 1) {
+        if (shieldAllocation.layers[index].key === shieldAllocation.activeSource) {
+          availableShield = shieldAllocation.layers[index].remaining;
+          break;
+        }
+      }
+    }
+    plannedBlocked = EFFECTS_MATH_MIN(availableShield, left);
+  }
+  const expectedHpAfter = EFFECTS_MATH_MAX(0, before - (left - plannedBlocked));
+  let targetCombatClass = null;
+  let miracleThreadUsedBeforeDamage = false;
+  let miracleThreadMaxHp = null;
+  if (expectedHpAfter <= 0) {
+    targetCombatClass = resolveCapturedDamageCombatClass(target);
+    if (targetCombatClass === 'Saint') {
+      const miracleState = captureLethalSaintMiracleThreadState(target);
+      miracleThreadUsedBeforeDamage = Boolean(miracleState.miracleThreadUsed);
+      miracleThreadMaxHp = miracleState.maxHP;
+    }
+  }
+  // All lethal Saint inputs are now descriptor-captured before any shield
+  // write. Commit exactly the previously calculated shield allocation next.
   if (!ignoreShield && shieldDamageSnapshot.aggregate > 0 && left > 0) {
     const allocation = consumeShieldDamageFromSnapshot(shieldDamageSnapshot, shieldAllocation, left);
     blocked = allocation.blocked;
     left -= blocked;
   }
-  const before = target.hp;
+  // Shield absorption can reduce the Revive residual before a lethal HP
+  // transition. Re-read only own data descriptors after absorption, then
+  // snapshot the post-absorption ledger before any HP/alive write.
+  const reviveShieldStateAtDamage = captureReviveShieldDamageState(target);
+  const miracleThreadWillTrigger = expectedHpAfter <= 0
+    && targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage;
+  let reviveShieldDeathLedger = null;
+  let reviveShieldDeathAggregate = 0;
+  if (expectedHpAfter <= 0 && !miracleThreadWillTrigger
+      && reviveShieldStateAtDamage.turns > 0
+      && reviveShieldStateAtDamage.amount > SHIELD_EPSILON) {
+    const shieldDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'shield');
+    if (!shieldDescriptor || !effectsHasOwnProperty(shieldDescriptor, 'value')
+        || shieldDescriptor.enumerable !== true || shieldDescriptor.writable !== true
+        || typeof shieldDescriptor.value !== 'number'
+        || !EFFECTS_NUMBER_IS_FINITE(shieldDescriptor.value)
+        || shieldDescriptor.value < 0) {
+      reviveShieldDamageStateFailure('shield', 'death_cleanup_destination_invalid');
+    }
+    reviveShieldDeathAggregate = shieldDescriptor.value;
+    reviveShieldDeathLedger = inspectShieldLedger(target);
+  }
   const hpDamage = EFFECTS_MATH_MIN(before, left);
-  target.hp = EFFECTS_MATH_MAX(0, before - left);
+  target.hp = expectedHpAfter;
   let revived = false, revivedHP = 0;
-  if (target.hp <= 0 && resolveCombatClass(target) === 'Saint' && !target.miracleThreadUsed) {
-    target.miracleThreadUsed = true; revivedHP = EFFECTS_MATH_ROUND(target.maxHP * 0.20);
+  if (target.hp <= 0 && targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage) {
+    target.miracleThreadUsed = true; revivedHP = EFFECTS_MATH_ROUND(miracleThreadMaxHp * 0.20);
     target.hp = revivedHP; target.shield = 0;
     target.reviveShieldAmount = 0; target.reviveShieldTurns = 0;
     target.oathShieldLayer = null;
@@ -1155,14 +1350,18 @@ function applyDamage(target, amount, options = {}) {
   let reviveShieldLayerClearedOnDeath = false;
   let reviveShieldAmountClearedOnDeath = 0;
   let reviveShieldDeathCleanupUnresolved = false;
-  const reviveTurnsAtDeath = EFFECTS_NUMBER_CONSTRUCTOR(target.reviveShieldTurns) || 0;
-  const reviveAmountAtDeath = EFFECTS_NUMBER_CONSTRUCTOR(target.reviveShieldAmount) || 0;
+  const reviveTurnsAtDeath = reviveShieldStateAtDamage.turns;
+  const reviveAmountAtDeath = reviveShieldStateAtDamage.amount;
   if (!target.alive && reviveTurnsAtDeath > 0) {
     if (reviveAmountAtDeath <= SHIELD_EPSILON) {
       target.reviveShieldTurns = 0;
       reviveShieldClockClearedOnDeath = true;
     } else {
-      const deathLedger = inspectShieldLedger(target);
+      const deathLedger = reviveShieldDeathLedger;
+      if (!deathLedger) {
+        reviveShieldDamageStateFailure('reviveShieldAmount/reviveShieldTurns',
+          'death_ledger_missing');
+      }
       let activeOtherLayerCount = 0;
       const activeLayers = deathLedger.activeLayers;
       for (let index = 0; index < activeLayers.length; index += 1) {
@@ -1182,7 +1381,7 @@ function applyDamage(target, amount, options = {}) {
         && reviveLayer !== null
         && EFFECTS_MATH_ABS(reviveLayer.remaining - reviveAmountAtDeath) <= SHIELD_EPSILON;
       if (isolatedReviveLayer) {
-        target.shield = EFFECTS_MATH_MAX(0, EFFECTS_NUMBER_CONSTRUCTOR(target.shield) - reviveAmountAtDeath);
+        target.shield = EFFECTS_MATH_MAX(0, reviveShieldDeathAggregate - reviveAmountAtDeath);
         target.reviveShieldAmount = 0;
         target.reviveShieldTurns = 0;
         reviveShieldClockClearedOnDeath = true;

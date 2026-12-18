@@ -10,7 +10,8 @@ const { resolveDeterministicAttackPreview } = __require("src/strategy/determinis
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
-const { resolveCombatClass } = __require("src/core/effects.js");
+const { resolveCombatClass, cloneCombatantsPreservingExistingOwnership } =
+  __require("src/core/effects.js");
 const { buildPublicStateValueObservation, terminalWinProbability, validateObservableOutcomeEvaluator } = __require("src/strategy/strategic_value_observation.js");
 const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCHEMA } = __require("src/strategy/strategic_value_features.js");
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
@@ -543,7 +544,7 @@ function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIn
   return { valid: true, value: snapshot };
 }
 
-function snapshotMaterialCombatant(unit, index) {
+function snapshotMaterialCombatant(unit, index, snapshotRecord = null) {
   if (!unit || typeof unit !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(unit)) {
     throw new TypeError('state.combatants[' + index + '] must be a combatant record');
   }
@@ -551,7 +552,7 @@ function snapshotMaterialCombatant(unit, index) {
   // Engine resolvers and structuredClone must never receive a caller Proxy.
   // If enumeration is hostile, switch to bounded descriptor reads and record
   // that the resulting detached row is only a partial view.
-  const snapshot = {};
+  const snapshot = snapshotRecord || {};
   let keys;
   let enumerationFailed = false;
   try {
@@ -627,10 +628,13 @@ function snapshotRosterReferences(roster) {
     throw new TypeError('state.combatants must contain between 2 and 100 combatants');
   }
 
-  // Copy the roster container and each combatant into plain own-data
-  // records. This prevents later Engine structuredClone/resolver paths from
-  // receiving a Proxy after the source descriptor trap has already run.
-  const snapshot = new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
+  // A detached policy snapshot normally strips module-private Effects
+  // identity. For a roster containing previously Engine-issued combatants,
+  // first use the Effects descriptor validator to clone those exact rows and
+  // preserve only their existing ownership markers. Caller-owned/Proxy input
+  // still falls back to the bounded material snapshot below.
+  const engineSnapshot = cloneCombatantsPreservingExistingOwnership(roster);
+  const snapshot = engineSnapshot || new MATERIAL_STATE_INTRINSICS.arrayConstructor(length);
   for (let index = 0; index < length; index += 1) {
     let descriptor;
     try {
@@ -650,12 +654,20 @@ function snapshotRosterReferences(roster) {
         'STRATEGY_MATERIAL_STATE_INVALID',
         'each combatant must be an own-data roster entry');
     }
-    MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
-      configurable: true,
-      enumerable: true,
-      writable: true,
-      value: snapshotMaterialCombatant(descriptor.value, index)
-    });
+    if (engineSnapshot) {
+      // Mutate the detached, already-branded row in place. Besides sanitizing
+      // nested sourceFieldStates, this attaches the policy's WeakMap field-
+      // uncertainty metadata to the same object without losing Effects
+      // ownership on the exact clone.
+      snapshotMaterialCombatant(snapshot[index], index, snapshot[index]);
+    } else {
+      MATERIAL_STATE_INTRINSICS.defineProperty(snapshot, String(index), {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: snapshotMaterialCombatant(descriptor.value, index)
+      });
+    }
   }
   return snapshot;
 }
@@ -675,6 +687,15 @@ function appendUniqueMaterialArrayValue(array, value) {
     if (array[index] === value) return;
   }
   appendMaterialArrayValue(array, value);
+}
+
+function cloneCombatantRoster(value) {
+  // Search callbacks receive detached rosters. Preserve private Engine
+  // ownership only through the descriptor-validated Effects snapshot routine
+  // and only for combatants whose source identity was already Engine-issued.
+  // Ordinary caller rows retain the established structuredClone boundary.
+  const engineSnapshot = cloneCombatantsPreservingExistingOwnership(value);
+  return engineSnapshot === null ? structuredClone(value) : engineSnapshot;
 }
 
 function normalizeRoster(roster) {
@@ -1491,7 +1512,7 @@ function prepareDeterministicTokenTransition(roster, action) {
       || beforeActor.tokens > transition.max) {
     throw new RangeError(`actor ${action.actorId} has invalid or unaffordable token state for ${action.skill.name}`);
   }
-  const executionRoster = structuredClone(roster);
+  const executionRoster = cloneCombatantRoster(roster);
   const executionActor = findUnit(executionRoster, action.actorId, 'token-ledger execution actor');
   const afterCost = beforeActor.tokens - transition.cost;
   NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
@@ -1775,7 +1796,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
     error.skillName = action.skill.name;
     throw error;
   }
-  const inputState = tokenContext ? executionRoster : structuredClone(roster);
+  const inputState = tokenContext ? executionRoster : cloneCombatantRoster(roster);
   const output = resolver({
     state: inputState,
     action: structuredClone(action),
@@ -1839,7 +1860,7 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
     // deterministic branch and full-match runner. Otherwise an after_action
     // cost/gain can be absent from the sampled utility even though the report
     // presents it as a comparable counterfactual outcome.
-    const rootScenario = structuredClone(roster);
+    const rootScenario = cloneCombatantRoster(roster);
     const tokenContext = prepareDeterministicTokenTransition(rootScenario, action);
     const scenario = tokenContext ? tokenContext.executionRoster : rootScenario;
     const attacker = findUnit(scenario, action.actorId, 'actor');
@@ -2510,7 +2531,7 @@ async function chooseStrategicMoveStochastic({
   // target to the already-open turn cycle.
   const initialSchedulerState = (maxPlies > 1 && typeof turnProvider === 'function'
       && typeof turnProvider.initializeState === 'function')
-    ? turnProvider.initializeState(structuredClone(roster), {
+    ? turnProvider.initializeState(cloneCombatantRoster(roster), {
       rootActorId: String(actorId), currentTurnActorId: String(actorId),
       state: structuredClone(state), perspectiveSide
     })
@@ -2541,7 +2562,7 @@ async function chooseStrategicMoveStochastic({
     const scenarioStream = new RandomStream(scenarioSeed(randomSeed >>> 0, scenario));
     const rng = scenarioStream.fork(`action:${ply}:${actorKey}`);
     const eventKey = `paired-scenario:${scenario}:ply:${ply}:actor:${actorKey}`;
-    const output = transitionAction(structuredClone(currentRoster), structuredClone(action), {
+    const output = transitionAction(cloneCombatantRoster(currentRoster), structuredClone(action), {
       rng, eventKey, scenarioIndex: scenario, ply,
       lastAction: lastAction ? structuredClone(lastAction) : null
     });
@@ -2555,7 +2576,7 @@ async function chooseStrategicMoveStochastic({
   async function advance(currentRoster, action, resolved, scenario, ply, schedulerState = null) {
     const scenarioStream = new RandomStream(scenarioSeed(randomSeed >>> 0, scenario));
     const rng = scenarioStream.fork(`advance:${ply}:${String(action.actorId)}`);
-    const output = advanceState(structuredClone(currentRoster), {
+    const output = advanceState(cloneCombatantRoster(currentRoster), {
       action: structuredClone(action),
       resolution: { events: resolved.events },
       schedulerState: schedulerState == null ? null : structuredClone(schedulerState),
@@ -2578,7 +2599,7 @@ async function chooseStrategicMoveStochastic({
           resolveBranchValueContext(valueContextProvider, entry.roster, { stage: 'stochastic_leaf', ply, remainingPlies, lastAction: entry.lastAction, schedulerState: entry.schedulerState, scenarioIndex: entry.scenarioIndex, perspectiveSide }, entry.branchHistoryState)).score);
         continue;
       }
-      const turn = turnProvider(structuredClone(entry.roster), {
+      const turn = turnProvider(cloneCombatantRoster(entry.roster), {
         ply, remainingPlies,
         lastAction: entry.lastAction ? structuredClone(entry.lastAction) : null,
         schedulerState: entry.schedulerState == null ? null : structuredClone(entry.schedulerState),
@@ -2982,7 +3003,7 @@ function searchScheduledContinuation({
   const rootLine = [actionLineItem(rootAction)];
 
   function advance(roster, action, resolved, ply, schedulerState = null) {
-    const schedulerInput = structuredClone(roster);
+    const schedulerInput = cloneCombatantRoster(roster);
     const schedulerOutput = advanceState(schedulerInput, {
       action: structuredClone(action),
       schedulerState: schedulerState == null ? null : structuredClone(schedulerState),
@@ -3015,7 +3036,7 @@ function searchScheduledContinuation({
       return { score: currentEval.score, line, leaves: 1, cutoffs: 0 };
     }
 
-    const turn = turnProvider(structuredClone(currentRoster), {
+    const turn = turnProvider(cloneCombatantRoster(currentRoster), {
       ply,
       remainingPlies,
       lastAction: lastAction ? structuredClone(lastAction) : null,
@@ -3106,9 +3127,9 @@ function searchScheduledContinuation({
   // later decision is inside the requested horizon; one-ply evaluation ends
   // immediately after the resolved root action.
   const initialSchedulerState = maxPlies > 1 && typeof turnProvider.initializeState === 'function'
-    ? turnProvider.initializeState(structuredClone(rootRoster), {
+    ? turnProvider.initializeState(cloneCombatantRoster(rootRoster), {
       rootActorId: String(rootAction.actorId), currentTurnActorId: String(rootAction.actorId),
-      state: { combatants: structuredClone(rootRoster) }, perspectiveSide
+      state: { combatants: cloneCombatantRoster(rootRoster) }, perspectiveSide
     })
     : null;
   const rootAdvanced = maxPlies === 1 ? null : advance(rootResolved.afterState, rootAction, rootResolved, 0, initialSchedulerState);

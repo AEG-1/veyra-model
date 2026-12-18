@@ -25,7 +25,8 @@ const TerminalState = __require("src/core/terminal_state.js");
 const { evaluateTerminalState } = TerminalState;
 const { getSkill, classesForSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rules.js");
 const { createNativeTurnLifecycle } = __require("src/core/native_turn_preparation.js");
-const { inspectShieldLedger, assertShieldDamageResolvable, validateAegisProtectionState, validateTauntState } = __require("src/core/effects.js");
+const { inspectShieldLedger, assertShieldDamageResolvable, validateAegisProtectionState,
+  validateTauntState, cloneCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
 const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
 const { createNativeActionTransition, createCaptureBackedActionResolvers,
   projectNativeTokenSettlementDecisionSourceBinding } = __require("src/core/native_transition.js");
@@ -128,7 +129,15 @@ function findUnit(roster, id) {
   if (!unit) throw new RangeError(`unknown combatant ${id}`);
   return unit;
 }
-function clone(value) { return structuredClone(value); }
+function clone(value) {
+  // Engine-owned combatants carry module-private identity used by status
+  // transitions (including the Revive shield death preflight). Preserve that
+  // identity only through the Effects module's descriptor-validated snapshot
+  // routine; ordinary records, untrusted objects and all non-roster values
+  // retain the existing structuredClone boundary.
+  const ownedSnapshot = cloneCombatantsPreservingExistingOwnership(value);
+  return ownedSnapshot === null ? structuredClone(value) : ownedSnapshot;
+}
 
 function shieldLedgerSnapshot(unit) {
   const allocation = assertShieldDamageResolvable(unit);
