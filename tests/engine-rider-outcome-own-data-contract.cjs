@@ -517,18 +517,19 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       'sourceFieldStates', 'invalid_member', () => getterReads);
   }
 
-  // The maintained R244 Native producer can emit exactly 22 tags. The
-  // boundary accepts that maximum but rejects a larger ownKeys report before
-  // fetching any per-key descriptor.
+  // The maintained R244 Native producer can emit exactly 32 tags across the
+  // core ledger, Poison/Bleed, Revive, Stun/Burn, Taunt and role-applicable
+  // combat-profile fields. The boundary accepts that maximum but rejects a
+  // larger ownKeys report before fetching any per-key descriptor.
   {
     const actor = makeNativeCombatant('native-mechanic-max-sidecar-attacker', 'ally');
     const defender = makeNativeCombatant('native-mechanic-max-sidecar-defender', 'enemy');
     const action = makeNativeAttackAction(actor.id, defender.id);
     const sourceFieldStates = makeStatusTags(defender);
-    for (let index = 0; index < 17; index += 1) {
+    for (let index = 0; index < 27; index += 1) {
       sourceFieldStates['native-source-field-' + index] = 'absent';
     }
-    assert.equal(Object.keys(sourceFieldStates).length, 22);
+    assert.equal(Object.keys(sourceFieldStates).length, 32);
     defender.sourceFieldStates = sourceFieldStates;
     const result = nativeTransition([actor, defender], action, {
       rng: new api.triggers.RandomStream(55821),
@@ -544,7 +545,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     const action = makeNativeAttackAction(actor.id, defender.id);
     const roster = [actor, defender];
     const before = snapshotNativeRosterWithoutSourceFieldStates(roster);
-    const oversizedKeys = Array.from({ length: 23 }, (_, index) => 'reported-field-' + index);
+    const oversizedKeys = Array.from({ length: 33 }, (_, index) => 'reported-field-' + index);
     let ownKeysCalls = 0;
     let descriptorReads = 0;
     const sourceFieldStates = new Proxy(Object.create(null), {
@@ -579,7 +580,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   }
 
   // Bound the outer caller-owned combatant reflection before any
-  // per-key descriptor read, independently of the nested 22-key sidecar cap.
+  // per-key descriptor read, independently of the nested 32-key sidecar cap.
   {
     const actor = makeNativeCombatant('native-mechanic-oversized-combatant-attacker', 'ally');
     const defender = makeNativeCombatant('native-mechanic-oversized-combatant-defender', 'enemy');
