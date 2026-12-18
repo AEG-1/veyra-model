@@ -700,8 +700,9 @@ for (const testCase of directShieldIdentityCases) {
   }
 }
 
-// The ID descriptor is a single immutable input to the complete shield
-// snapshot. A changing Proxy descriptor must not be reread after validation.
+// The recipient ID is part of the complete bounded shield-ledger snapshot.
+// A later Proxy callback that changes the descriptor to a coercible object
+// invalidates the whole snapshot before any grant writes or identity coercion.
 {
   const rawSaint = makeEngineUnit('shield-ledger-proxy-id-snapshot', 'ally', 'Saint');
   let idDescriptorReads = 0;
@@ -728,14 +729,20 @@ for (const testCase of directShieldIdentityCases) {
       return Reflect.set(target, key, value);
     }
   });
-  const result = api.effects.applyDivineBarrierShield(proxy, 100);
-  assert.equal(result.shieldAdded, 20);
-  assert.equal(idDescriptorReads, 1,
-    'the complete ledger snapshot must reuse its initially validated own ID descriptor');
+  assert.throws(() => api.effects.applyDivineBarrierShield(proxy, 100), error =>
+    error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.field === 'id'
+      && error.reason === 'source_changed_during_snapshot',
+    'a later non-primitive recipient ID must invalidate the shared shield snapshot');
+  assert.equal(idDescriptorReads, 2,
+    'the final source read-set confirmation must revalidate the initially captured ID');
   assert.equal(coercionCalls, 0,
-    'a later malicious ID descriptor must never be requested or coerced');
-  assert.equal(rawSaint.hp, hpBefore);
-  assert.equal(rawSaint.divineBarrierLayer.applierId, rawSaint.id);
+    'an object returned by the second ID descriptor must never be coerced');
+  assert.equal(rawSaint.hp, hpBefore,
+    'rejected recipient identity must not execute arbitrary coercion side effects');
+  assert.equal(rawSaint.shield, 0);
+  assert.equal(rawSaint.divineBarrierLayer, null,
+    'rejected mixed identity snapshot must not grant a source-owned layer');
 }
 
 // The complete shield-ledger snapshot must detect both absent and inherited
