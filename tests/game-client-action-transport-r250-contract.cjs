@@ -6501,7 +6501,9 @@ async function main() {
             for (let index = 0; index < inventoryNames.length; index += 1) {
               const row = dispositions.find(item => item.skillName === inventoryNames[index]);
               assert.ok(row && row.status === 'excluded' && row.legalActionCount === 0,
-                'every runtime-inventoried skill must have an explicit Native exclusion');
+                'every runtime-inventoried skill must have an explicit Native exclusion: '
+                  + JSON.stringify({ skillName: inventoryNames[index], row: row || null,
+                    inventoryNames, skillDispositionReport: dispositions }));
             }
           }
           return generated;
