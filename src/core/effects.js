@@ -6053,7 +6053,8 @@ function createShieldDamageValidationSnapshot(snapshot) {
     'radiantGuardSacredOathBundle'
   ];
   for (let index = 0; index < rootLayerProperties.length; index += 1) {
-    validation[rootLayerProperties[index]] = null;
+    const property = rootLayerProperties[index];
+    if (rootDescriptors[property]) validation[property] = null;
   }
   for (let index = 0; index < snapshot.layers.length; index += 1) {
     const layer = snapshot.layers[index];
