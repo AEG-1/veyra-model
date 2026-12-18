@@ -3804,7 +3804,6 @@ function createNativeLegalActionProvider({
             unresolvedInputs: tokenBoundaryArraySlice(envelope.unresolvedInputs).sort(),
             evidence: envelope.evidence,
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
-          }) : {})
           });
           unresolvedActionEnvelope = true;
           break;
@@ -3833,7 +3832,6 @@ function createNativeLegalActionProvider({
             actorTokens: actor.tokens,
             evidence: envelope.evidence?.tokenTransition || 'validated native action envelope affordability',
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
-          }) : {})
           });
           continue;
         }
