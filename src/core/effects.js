@@ -6975,6 +6975,25 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
     });
   }
 
+  // Later caller-controlled descriptor traps (for example, the own `shield`
+  // read above) may mutate the recipient's identity after the first read. Bind
+  // the identity to the same bounded source snapshot by re-reading its exact
+  // own-data descriptor after every consumed field has been captured.
+  let finalIdentityDescriptor;
+  try {
+    finalIdentityDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+  } catch (_reflectionError) {
+    shieldLedgerInputFailure(unit, 'id', 'reflection_failure');
+  }
+  if (!finalIdentityDescriptor
+      || !effectsHasOwnProperty(finalIdentityDescriptor, 'value')
+      || !EFFECTS_OBJECT_IS(finalIdentityDescriptor.value, identityDescriptor.value)
+      || finalIdentityDescriptor.enumerable !== identityDescriptor.enumerable
+      || finalIdentityDescriptor.configurable !== identityDescriptor.configurable
+      || finalIdentityDescriptor.writable !== identityDescriptor.writable) {
+    shieldLedgerInputFailure(unit, 'id', 'identity_changed_during_snapshot');
+  }
+
   validateOathShieldLayerState(snapshot, { allowAbsent: false });
   validateManaShieldLayerState(snapshot, { allowAbsent: false });
   validateDivineBarrierLayerState(snapshot, { allowAbsent: false });
