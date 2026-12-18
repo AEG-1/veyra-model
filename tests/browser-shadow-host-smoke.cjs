@@ -1687,8 +1687,7 @@ async function main() {
                 authority:'observational_only_not_legality',
                 cooldownRemaining:{status:'observed',value:0},
                 chargesRemaining:{status:'observed',value:2},
-                available:{status:'observed',value:false},
-                privateSkillName:'Slash',privateActorId:'actor-private-identity'
+                available:{status:'observed',value:false}
               }},
             candidateDisposition:{
               status:'available',candidateOrigin:'baseline_current_viewer_candidate',
@@ -1813,6 +1812,10 @@ async function main() {
     chargesRemaining:{status:'observed',value:2},
     available:{status:'observed',value:false}
   });
+  assert.equal(JSON.stringify(safeCandidate).includes('Slash'),false,
+    'private skill identity is removed from the current-viewer descriptor projection');
+  assert.equal(JSON.stringify(safeCandidate).includes('actor-private-identity'),false,
+    'private actor identity is removed from the current-viewer descriptor projection');
   assert.equal(JSON.stringify(safeCandidate).includes('Slash'),false);
   assert.equal(JSON.stringify(safeCandidate).includes('actor-private-identity'),false);
   assert.equal(safeCandidate.availabilityByWorld[0].candidateDisposition.targetStatus,'eligible');
