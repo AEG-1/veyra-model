@@ -14,6 +14,25 @@
 
 const CaptureObservationAdapter = __require('research/capture/capture_observation_adapter.js');
 
+const CAPTURE_TICK_SET = Set;
+const CAPTURE_TICK_SET_ADD = CAPTURE_TICK_SET.prototype.add;
+const CAPTURE_TICK_SET_HAS = CAPTURE_TICK_SET.prototype.has;
+const CAPTURE_TICK_REFLECT_APPLY = Reflect.apply;
+
+function captureTickSetAdd(set, value) {
+  CAPTURE_TICK_REFLECT_APPLY(CAPTURE_TICK_SET_ADD, set, [value]);
+}
+
+function captureTickSetHas(set, value) {
+  return CAPTURE_TICK_REFLECT_APPLY(CAPTURE_TICK_SET_HAS, set, [value]);
+}
+
+function captureTickSetFromArray(values) {
+  const result = new CAPTURE_TICK_SET();
+  for (let index = 0; index < values.length; index += 1) captureTickSetAdd(result, values[index]);
+  return result;
+}
+
 const PROFILE_FIELDS = Object.freeze({
   attackCoreBase: Object.freeze({ role: 'actor', formulaKey: 'attack_core_base', manifestPath: ['attack', 'base'] }),
   attackEquipmentBase: Object.freeze({ role: 'actor', formulaKey: 'equipment_attack_base', manifestPath: ['attack', 'equipment'] }),
@@ -262,13 +281,13 @@ function getOrCreateProfile(profiles, manifestMembers, unitKey, side) {
   return profiles.get(unitKey);
 }
 
-const TOKEN_ACTION_KINDS = new Set([
+const TOKEN_ACTION_KINDS = captureTickSetFromArray([
   'attack', 'support', 'heal', 'revive', 'npc_support', 'npc_skill_damage'
 ]);
-const TOKEN_VALID_OBSERVATION_STATUSES = new Set([
+const TOKEN_VALID_OBSERVATION_STATUSES = captureTickSetFromArray([
   'numeric_zero', 'numeric_positive', 'numeric_string_zero', 'numeric_string_positive'
 ]);
-const TOKEN_NONVALUE_OBSERVATION_STATUSES = new Set([
+const TOKEN_NONVALUE_OBSERVATION_STATUSES = captureTickSetFromArray([
   'absent', 'accessor', 'reflection_failure', 'explicit_null', 'malformed'
 ]);
 const TOKEN_NONVALUE_RAW_TYPES = Object.freeze({
@@ -277,7 +296,7 @@ const TOKEN_NONVALUE_RAW_TYPES = Object.freeze({
   reflection_failure: 'unreadable',
   explicit_null: 'null'
 });
-const TOKEN_MALFORMED_RAW_TYPES = new Set([
+const TOKEN_MALFORMED_RAW_TYPES = captureTickSetFromArray([
   'number', 'string', 'boolean', 'array', 'object', 'function', 'symbol', 'bigint', 'undefined'
 ]);
 
@@ -378,10 +397,10 @@ function tokenObservationForUnit(unit, sourceFamily, snapshotIndex, unitIndex) {
               && Number.isSafeInteger(Number(rawValue.trim()))
               && Number(rawValue.trim()) > 0 && candidateValue === Number(rawValue.trim())
             : false;
-    const knownNonvalueStatusConsistent = TOKEN_NONVALUE_OBSERVATION_STATUSES.has(status)
+    const knownNonvalueStatusConsistent = captureTickSetHas(TOKEN_NONVALUE_OBSERVATION_STATUSES, status)
       && normalizedIsNull
       && (status === 'malformed'
-        ? TOKEN_MALFORMED_RAW_TYPES.has(rawType)
+        ? captureTickSetHas(TOKEN_MALFORMED_RAW_TYPES, rawType)
         : rawType === TOKEN_NONVALUE_RAW_TYPES[status]
           && rawValue === null);
     const path = pathRead.status === 'present' && typeof pathRead.value === 'string'
@@ -454,7 +473,7 @@ function actionLikeTokenLog(row) {
   const kind = String(detailKind || row?.kind || '');
   const content = typeof row?.content === 'string' ? row.content
     : typeof row?.text === 'string' ? row.text : '';
-  return TOKEN_ACTION_KINDS.has(kind)
+  return captureTickSetHas(TOKEN_ACTION_KINDS, kind)
     || isRecord(details?.skill)
     || /\b(?:used|cast)\b/i.test(content);
 }
@@ -598,7 +617,7 @@ function actionIntervalForTokenTransition(bundle, before, after, actorKey, actor
   const actorSideIdentityMatches = actorSideMismatches.length === 0;
   const allActionActorsResolved = unresolvedActorRows.length === 0;
   const allActionCostsObserved = actionRows.every(row =>
-    TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
+    captureTickSetHas(TOKEN_VALID_OBSERVATION_STATUSES, row.observedTokenCostStatus));
   const actorActionCostsObserved = actorRows.every(row =>
     TOKEN_VALID_OBSERVATION_STATUSES.has(row.observedTokenCostStatus));
   const intervalComplete = intervalStatus === 'cursor_interval_contiguous_and_source_certified';
