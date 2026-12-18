@@ -296,6 +296,10 @@ function makeBelief(source, options = {}) {
   assert.equal(e2.publicState.class.value, 'Ranger');
   assert.equal(e1.currentPrivateProfile.channels.attackCore.value, null,
     'exchange values must not become persistent current stats');
+  assert.equal(e1.exchangeObservations[0].eventRef, 'live-response:7001:log:4');
+  assert.equal(e1.exchangeObservations[0].responseOrdinal, 0);
+  assert.equal(e1.exchangeObservations[0].actionIndex, null);
+  assert.equal(e1.exchangeObservations[0].eventOrder, null);
   assert.equal(e1.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
   assert.equal(e1.exchangeObservations[0].decisionEligibility.reason,
     'source_authenticated_per_event_cursor_producer_unavailable');
@@ -1611,6 +1615,7 @@ function makeBelief(source, options = {}) {
   assert.equal(targetEvent.participantRole, 'target');
   assert.equal(targetEvent.actorRef, null);
   assert.equal(targetEvent.actorIdentityKnownness, 'unmatched_same_response_roster_identity');
+  assert.equal(targetEvent.actorSourceIdentityKnownness, 'not_found_in_same_response_roster');
   assert.equal(targetEvent.loggedTargetRef, 'ally:1');
   assert.equal(targetEvent.loggedTargetIdentityKnownness, 'observed_same_response_roster_identity');
   assert.equal(targetEvent.decisionEligible, false);
