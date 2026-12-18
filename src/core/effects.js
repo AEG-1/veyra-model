@@ -1286,18 +1286,22 @@ function captureLethalSaintMiracleThreadResetDestination(target, field, valueTyp
 
 function captureLethalSaintMiracleThreadState(target) {
   const used = captureDamageOwnDataField(target, 'miracleThreadUsed');
-  if (used.status !== 'data' && used.status !== 'absent') {
-    miracleThreadDamageStateFailure('miracleThreadUsed', used.status);
+  if (used.status !== 'data') {
+    miracleThreadDamageStateFailure('miracleThreadUsed',
+      used.status === 'absent' ? 'missing_own_data' : used.status);
+  }
+  if (used.descriptor.enumerable !== true) {
+    miracleThreadDamageStateFailure('miracleThreadUsed', 'non_enumerable');
   }
   const miracleThreadUsed = used.value;
+  if (typeof miracleThreadUsed !== 'boolean') {
+    miracleThreadDamageStateFailure('miracleThreadUsed', 'invalid_type');
+  }
   if (miracleThreadUsed) {
     return { miracleThreadUsed, maxHP: null };
   }
-  if (used.status !== 'data' || used.descriptor.enumerable !== true
-      || used.descriptor.writable !== true) {
-    miracleThreadDamageStateFailure('miracleThreadUsed',
-      used.status !== 'data' ? used.status
-        : used.descriptor.enumerable !== true ? 'non_enumerable' : 'not_writable');
+  if (used.descriptor.writable !== true) {
+    miracleThreadDamageStateFailure('miracleThreadUsed', 'not_writable');
   }
   const maxHP = captureDamageOwnDataField(target, 'maxHP');
   if (maxHP.status !== 'data') {
