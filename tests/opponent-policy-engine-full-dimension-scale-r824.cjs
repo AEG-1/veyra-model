@@ -1395,7 +1395,7 @@ function createPreparedRootReuseProbeWorlds(primaryWorlds) {
   const probeHp = BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp;
   const probeOpponentHp = BENCHMARK_MANIFEST.preparedRootReuseProbe.opponentHp;
   assert.ok(Number.isSafeInteger(probeOpponentHp) && probeOpponentHp > 0,
-    'prepared-root reuse probe must declare a durable positive opponent HP');
+    'prepared-root reuse probe must declare a positive opponent HP');
   for (const primaryWorld of primaryWorlds) {
     const scenario = structuredClone(primaryWorld.scenario);
     scenario.scenarioId = primaryWorld.worldId + '-prepared-root-reuse';
@@ -1405,10 +1405,14 @@ function createPreparedRootReuseProbeWorlds(primaryWorlds) {
     assert.ok(controlledActor, 'prepared-root reuse probe must retain its controlled actor');
     controlledActor.hp = probeHp;
     controlledActor.maxHP = probeHp;
-    // Keep the independent opponent side durable too. Without this, low-HP
-    // primary opponents can all die before a later controlled-actor decision,
-    // correctly making a continuation receipt unavailable and invalidating
-    // this prepared-root reuse equivalence probe's 72/72 continuation target.
+    // Each opponent must survive one ordinary Slash so the forced-root
+    // branch reaches a later controlled-actor decision, but remain defeatable
+    // before the fixed 32-ply horizon. A probe HP above three base attack
+    // cores can make ordinary Slash branches non-terminal within that horizon.
+    assert.ok(probeOpponentHp > controlledActor.attackCore,
+      'prepared-root reuse opponents must survive one ordinary Slash');
+    assert.ok(probeOpponentHp < controlledActor.attackCore * 3,
+      'prepared-root reuse opponents must remain terminalizable within 32 plies');
     for (let unitIndex = 0; unitIndex < scenario.initialState.length; unitIndex += 1) {
       const unit = scenario.initialState[unitIndex];
       if (unit.side === 'enemy' && unit.hp > 0) {
