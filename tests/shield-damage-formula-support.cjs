@@ -366,6 +366,82 @@ async function main() {
     assert.notDeepEqual(accessorDescriptor, originalLayerDescriptor);
   }
 
+  // A Proxy that acknowledges a shield-layer write without storing it
+  // must fail the postcondition and leave both the layer and aggregate intact.
+  {
+    const layerTarget = { remaining: 20, capacity: 30, turnsRemaining: 1 };
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(layerTarget, 'remaining');
+    let remainingWriteCalls = 0;
+    const layer = new Proxy(layerTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      defineProperty(target, key, descriptor) {
+        if (key === 'remaining') {
+          remainingWriteCalls += 1;
+          return true; // Deliberately acknowledge without changing the target.
+        }
+        return Reflect.defineProperty(target, key, descriptor);
+      }
+    });
+    const unit = makeCombatant('apply-damage-layer-write-discarded', {
+      hp: 100, maxHP: 100, shield: 20, oathShieldLayer: layer
+    });
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(unit, 'shield');
+    assert.throws(
+      () => api.effects.applyDamage(unit, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'postcondition_mismatch'
+        && error.rollbackVerified === true
+    );
+    assert.equal(remainingWriteCalls, 2,
+      'the failed write and defensive restoration both pass through the layer Proxy');
+    assert.equal(unit.hp, 100, 'a failed shield commit must not apply HP damage');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(unit, 'shield'), originalShieldDescriptor,
+      'a failed layer postcondition preserves the aggregate descriptor and value');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), originalLayerDescriptor,
+      'a discarded layer write leaves the captured layer descriptor unchanged');
+  }
+
+  // If a later aggregate write throws after a layer has changed, rollback
+  // restores the earlier layer before returning a typed failure. A rejected
+  // no-op restore of the already-original aggregate is verified by descriptor.
+  {
+    const root = makeCombatant('apply-damage-late-aggregate-write-throws', {
+      hp: 100, maxHP: 100, shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+    });
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(root, 'shield');
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining');
+    let shieldWriteCalls = 0;
+    const target = new Proxy(root, {
+      getOwnPropertyDescriptor(inner, key) {
+        return Reflect.getOwnPropertyDescriptor(inner, key);
+      },
+      defineProperty(inner, key, descriptor) {
+        if (key === 'shield') {
+          shieldWriteCalls += 1;
+          throw new Error('injected aggregate shield commit failure');
+        }
+        return Reflect.defineProperty(inner, key, descriptor);
+      }
+    });
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'write_failed'
+        && error.rollbackVerified === true
+        && error.cause instanceof Error
+    );
+    assert.equal(shieldWriteCalls, 2,
+      'the failing aggregate commit and its no-op restoration are both attempted');
+    assert.equal(root.hp, 100, 'a later shield write failure must precede HP mutation');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(root, 'shield'), originalShieldDescriptor,
+      'the aggregate remains exactly at its original descriptor and value');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining'), originalLayerDescriptor,
+      'an earlier successful layer write is rolled back exactly');
+  }
+
   // A descriptor trap can poison same-realm intrinsics after the live shield
   // ledger is inspected. The public damage path must use captured predicates
   // and indexed writes throughout validation and absorption.
