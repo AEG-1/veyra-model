@@ -413,6 +413,60 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
   assert.deepEqual(result.coverage.eligibleUnitIds, ['r423-native-enemy']);
 }
 
+// A one-shot Proxy can mutate an earlier link field from the final
+// source-field read of the second forward validation sweep. The reverse-order
+// confirmation sweep must revisit actionsRemaining after that callback.
+{
+  const actor = {
+    id: 'late-read-actor', side: 'ally', alive: true, hp: 100,
+    slotVacant: false, aegisProtections: []
+  };
+  const recipient = {
+    id: 'late-read-recipient', side: 'ally', alive: true, hp: 80,
+    slotVacant: false, aegisProtections: []
+  };
+  const enemy = {
+    id: 'late-read-enemy', side: 'enemy', alive: true, hp: 100,
+    slotVacant: false, aegisProtections: []
+  };
+  const rawLink = {
+    protectorId: 'other-protector',
+    actionsRemaining: 0,
+    sacredOathExtended: false,
+    source: null
+  };
+  let sourceReads = 0;
+  let changed = false;
+  const link = new Proxy(rawLink, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = NativeReflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'source') {
+        sourceReads += 1;
+        // One initial snapshot plus two forward readset sweeps. Mutate after
+        // actionsRemaining has already been checked in the second sweep.
+        if (sourceReads === 3 && !changed) {
+          changed = true;
+          NativeReflect.defineProperty(target, 'actionsRemaining', {
+            ...NativeReflect.getOwnPropertyDescriptor(target, 'actionsRemaining'),
+            value: 1
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  recipient.aegisProtections = [link];
+  const roster = [actor, recipient, enemy];
+  assert.throws(() => AegisRecipientSets.listAegisRecipientSets(roster, actor),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.field === 'aegisProtections'
+      && error.reason === 'read_set_changed');
+  assert.equal(sourceReads >= 3, true);
+  assert.equal(changed, true);
+  assert.equal(rawLink.actionsRemaining, 1,
+    'the caller-published protection update remains visible after rejection');
+}
+
 // A detached Aegis link snapshot is not enough: an accessor-free Proxy
 // descriptor trap can mutate a decision-bearing field after that field was
 // copied. The provider must withhold the target set rather than consume stale
