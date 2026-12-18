@@ -1389,10 +1389,13 @@ const NATIVE_MECHANIC_STATE_FIELD_NAMES = Object.freeze([
 const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
 ]);
-// The maintained R244 Native producer emits at most 22 source tags:
-// 10 core Engine fields + 6 additional status fields + 5 R246 mechanic
-// fields + alive. Keep this consumer ceiling aligned with that producer.
-const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = 22;
+// The maintained R244 Native producer emits at most 32 source tags:
+// 10 core Engine fields + 4 Poison/Bleed fields + 2 Revive fields +
+// 5 R246 Stun/Burn fields + 3 Taunt fields + 7 current combat-profile
+// fields + alive. Keep this bounded consumer ceiling aligned with the
+// exact producer projection; roster rows with fewer role-applicable profile
+// fields naturally emit fewer tags.
+const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = 32;
 // Combatant records carry the full Engine simulation state as well as the
 // bounded R246 mechanic sidecar. Keep a wider but finite outer reflection
 // envelope; only the fixed mechanic/source fields below receive descriptors.
