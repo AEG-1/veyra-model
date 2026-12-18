@@ -366,8 +366,8 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 }
 
 // Descriptor-backed aliases are captured during preflight and carried
-// through commit. A Proxy that rejects a second descriptor read must still
-// complete the resource transition without re-entering its reflection traps.
+// through commit. The commit verifies the final descriptor set once without
+// re-reading aliases while individual writes are still in progress.
 {
   const descriptorReads = new Map();
   const backing = { resource: 50, resourceMax: 100 };
@@ -380,7 +380,7 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
       if (aliases.includes(key)) {
         const reads = (descriptorReads.get(key) || 0) + 1;
         descriptorReads.set(key, reads);
-        if (reads > 1) throw new Error('resource alias descriptor was re-read');
+        if (reads > 2) throw new Error('resource alias descriptor was read more than once after preflight');
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
@@ -390,8 +390,101 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   assert.equal(backing.resource, 75);
   assert.equal(backing.resourceMax, 100);
   for (const key of aliases) {
-    assert.equal(descriptorReads.get(key), 1, key + ' descriptor is inspected once across read and commit');
+    assert.equal(descriptorReads.get(key), 2,
+      key + ' descriptor is read once for preflight and once for commit verification');
   }
+}
+
+// A late alias write failure must roll back every earlier resource alias.
+{
+  const backing = { resource: 50, resourceMax: 100 };
+  const aliases = [
+    'resource', 'advancedResource', 'advanced_resource',
+    'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
+  ];
+  const before = {};
+  for (const key of aliases) {
+    Object.defineProperty(before, key, {
+      value: Object.getOwnPropertyDescriptor(backing, key) || null,
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
+  }
+  const writeFailure = new Error('injected late resource alias commit failure');
+  let rejectedWrite = false;
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75 && !rejectedWrite) {
+        rejectedWrite = true;
+        throw writeFailure;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.field === 'advancedResource'
+      && error.cause === writeFailure,
+  'a late Proxy write failure must surface a typed commit error after rollback');
+  assert.equal(rejectedWrite, true, 'the failure must occur after the canonical resource write');
+  for (const key of aliases) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(backing, key) || null, before[key],
+      key + ' descriptor is restored exactly after a later alias write fails');
+  }
+}
+
+// A Proxy may acknowledge a new alias without creating it. The post-commit
+// descriptor sweep must detect that no-op and roll back earlier writes.
+{
+  const backing = { resource: 50, resourceMax: 100 };
+  let noOpAcknowledged = false;
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) {
+        noOpAcknowledged = true;
+        return true;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.field === 'advancedResource',
+  'a successful no-op acknowledgement must not be reported as an applied transition');
+  assert.equal(noOpAcknowledged, true);
+  assert.equal(backing.resource, 50,
+    'the canonical resource write is rolled back after the no-op alias is detected');
+  assert.equal(Object.prototype.hasOwnProperty.call(backing, 'advancedResource'), false,
+    'the acknowledged but absent alias remains absent');
+}
+
+// If the rollback itself is acknowledged without restoring the target, the
+// transition must report that stronger failure and preserve the commit error.
+{
+  const backing = { resource: 50, resourceMax: 100 };
+  const writeFailure = new Error('injected second-alias failure');
+  let restoreAcknowledgedWithoutWrite = false;
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw writeFailure;
+      if (key === 'resource' && descriptor?.value === 50 && target.resource === 75) {
+        restoreAcknowledgedWithoutWrite = true;
+        return true;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_ROLLBACK_FAILED'
+      && error.field === 'resource'
+      && error.cause?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.cause?.field === 'advancedResource'
+      && error.cause?.cause === writeFailure,
+  'an unverifiable resource rollback must be explicit and retain the commit failure as cause');
+  assert.equal(restoreAcknowledgedWithoutWrite, true);
+  assert.equal(backing.resource, 75,
+    'the deliberately failed restore leaves the original descriptor visibly unrecovered');
 }
 
 {
