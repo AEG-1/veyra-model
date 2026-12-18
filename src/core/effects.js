@@ -8993,8 +8993,11 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
     }
   }
 
-  const originalQueue = ownerDescriptor && EFFECTS_ARRAY_IS_ARRAY(ownerDescriptor.value)
-    ? ownerDescriptor.value : null;
+  if (ownerDescriptor && !EFFECTS_ARRAY_IS_ARRAY(ownerDescriptor.value)) {
+    blackSkyRainQueueFailure('queue_shape_invalid',
+      'An existing Black Sky rain queue destination must contain an ordinary array');
+  }
+  const originalQueue = ownerDescriptor ? ownerDescriptor.value : null;
   const stagedQueue = new EFFECTS_ARRAY_CONSTRUCTOR();
   let prior = null;
   let priorDescriptors = null;
