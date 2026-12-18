@@ -566,8 +566,22 @@ function materialScore(units, weights = {}) {
       actorId: inheritedClassActor.id
     }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
       && error.unknownInputs.some(row => row.field === 'class'
-        && row.state === 'missing_or_malformed'),
-    'an inherited class label cannot establish the R455 actor feature vocabulary');
+        && row.state === 'inherited'),
+    'an inherited class label must be diagnosed as inherited and cannot establish the R455 actor feature vocabulary');
+  }
+
+  {
+    const inheritedHpActor = Object.assign(
+      Object.create({ hp: 100 }),
+      r455ActorFeatureRecord('r455-inherited-hp-actor')
+    );
+    delete inheritedHpActor.hp;
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [inheritedHpActor] },
+      actorId: inheritedHpActor.id
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'hp' && row.state === 'inherited'),
+    'an inherited numeric actor feature must be classified as inherited rather than missing');
   }
 
   {
@@ -647,6 +661,27 @@ function materialScore(units, weights = {}) {
   }
 
   {
+    let combatantsGetterCalls = 0;
+    const knownActor = r455ActorFeatureRecord();
+    const state = {};
+    Object.defineProperty(state, 'combatants', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        combatantsGetterCalls += 1;
+        throw new Error('R455 knownness combatants getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state,
+      actorId: knownActor.id
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'combatants' && row.state === 'accessor'));
+    assert.equal(combatantsGetterCalls, 0,
+      'the exported R455 knownness boundary must descriptor-read state.combatants');
+  }
+
+  {
     let actorIdGetterCalls = 0;
     const knownActor = r455ActorFeatureRecord();
     const input = { state: { combatants: [knownActor] } };
@@ -685,6 +720,112 @@ function materialScore(units, weights = {}) {
         && row.state === 'missing_actor'));
     assert.equal(idCoercionCalls, 0,
       'actor identity normalization must reject object IDs without coercion hooks');
+  }
+
+  // Proxy arrays are captured through their own length/index descriptors.
+  // Array#filter, direct indexing and length reads on the input are forbidden:
+  // even a Proxy whose target is a real Array can trap all three operations.
+  {
+    let observationArrayGetCalls = 0;
+    const rows = [
+      {
+        ref: 'r455-actor-ref',
+        side: 'self',
+        public: r455ActorFeatureRecord()
+      },
+      {
+        ref: 'r455-opponent-ref',
+        side: 'opponent',
+        public: { alive: true }
+      }
+    ];
+    const proxyUnits = new Proxy(rows, {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0' || key === '1') {
+          observationArrayGetCalls += 1;
+          throw new Error('R455 observation units array get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const features = PolicyRuntime.buildActionValueFeatures({
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: proxyUnits
+    }, {
+      skill: 'Slash',
+      kind: 'atk',
+      target: 'r455-opponent-ref'
+    });
+    assert.equal(features.is5v5, 0);
+    assert.equal(features.actorHpFraction, 1);
+    assert.equal(observationArrayGetCalls, 0,
+      'R455 observation.units must be copied using descriptors without array get traps');
+  }
+
+  {
+    let rosterArrayGetCalls = 0;
+    const actor = r455ActorFeatureRecord('r455-roster-array-actor');
+    const rows = [actor];
+    const proxyRoster = new Proxy(rows, {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          rosterArrayGetCalls += 1;
+          throw new Error('R455 combatants array get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    assert.doesNotThrow(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: proxyRoster },
+      actorId: actor.id
+    }));
+    assert.equal(rosterArrayGetCalls, 0,
+      'R455 state.combatants must be copied using descriptors without array get traps');
+  }
+
+  {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(revoked.proxy), error =>
+      error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+        && error.unknownInputs.some(row => row.state === 'reflection_failure'),
+    'a revoked Proxy at the exported knownness input boundary must fail closed');
+  }
+
+  {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: revoked.proxy },
+      actorId: 'r455-knownness-actor'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'combatants'
+        && row.state === 'reflection_failure'),
+    'a revoked combatants array must be classified as a reflection failure');
+  }
+
+  {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures({
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: revoked.proxy
+    }, { skill: 'Slash', kind: 'atk', target: 'r455-opponent-ref' }),
+    error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'units'
+        && row.state === 'reflection_failure'),
+    'a revoked observation.units array must be classified as a reflection failure');
+  }
+
+  {
+    const sparseUnits = new Array(1);
+    assert.throws(() => PolicyRuntime.buildActionValueFeatures({
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: sparseUnits
+    }, { skill: 'Slash', kind: 'atk', target: 'r455-opponent-ref' }),
+    error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'units' && row.state === 'sparse'),
+    'a sparse observation.units array must fail closed');
   }
 
   let poisonGetterCalls = 0;
