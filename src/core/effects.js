@@ -4281,6 +4281,28 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         'recipient.' + snapshot.field + ' changed during cleanse preflight',
         { field: snapshot.field, reason: 'destination_changed' });
     }
+    const restoreOriginalDescriptor = () => {
+      try {
+        EFFECTS_REFLECT_DEFINE_PROPERTY(recipient, snapshot.field, snapshot.parentDescriptor);
+      } catch (_rollbackError) {
+        // Verify the destination below; a rejecting Proxy trap may leave the
+        // source untouched, while a mutating trap requires a real restoration.
+      }
+      let restoredDescriptor;
+      try {
+        restoredDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, snapshot.field);
+      } catch (_reflectionError) {
+        restoredDescriptor = null;
+      }
+      if (!sameParentDescriptor(
+        restoredDescriptor, snapshot.parentDescriptor, snapshot.array
+      )) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ROLLBACK_FAILED',
+          'recipient.' + snapshot.field + ' could not be restored after a rejected cleanse commit',
+          { field: snapshot.field, reason: 'rollback_failed' });
+      }
+    };
+
     let committed;
     try {
       committed = EFFECTS_REFLECT_DEFINE_PROPERTY(recipient, snapshot.field, {
@@ -4290,11 +4312,13 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         configurable: snapshot.parentDescriptor.configurable
       });
     } catch (_writeError) {
+      restoreOriginalDescriptor();
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         'recipient.' + snapshot.field + ' could not be replaced safely',
         { field: snapshot.field, reason: 'write_failure' });
     }
     if (!committed) {
+      restoreOriginalDescriptor();
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         'recipient.' + snapshot.field + ' rejected the cleanse replacement',
         { field: snapshot.field, reason: 'write_failure' });
@@ -4307,31 +4331,8 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     }
     if (!sameParentDescriptor(after, snapshot.parentDescriptor, nextArray)) {
       // A Proxy may report a successful defineProperty trap without retaining
-      // the requested value. Restore the original own descriptor when possible.
-      let restored = false;
-      try {
-        // Restore the exact original descriptor even when a Proxy committed
-        // a different value than requested; a successful trap return alone
-        // does not prove that the source parent was left untouched.
-        restored = EFFECTS_REFLECT_DEFINE_PROPERTY(
-          recipient, snapshot.field, snapshot.parentDescriptor
-        );
-      } catch (_rollbackError) {
-        restored = false;
-      }
-      let restoredDescriptor;
-      try {
-        restoredDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, snapshot.field);
-      } catch (_reflectionError) {
-        restoredDescriptor = null;
-      }
-      if (!restored || !sameParentDescriptor(
-        restoredDescriptor, snapshot.parentDescriptor, snapshot.array
-      )) {
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ROLLBACK_FAILED',
-          'recipient.' + snapshot.field + ' could not be restored after a rejected cleanse commit',
-          { field: snapshot.field, reason: 'rollback_failed' });
-      }
+      // the requested value. Restore the exact original descriptor.
+      restoreOriginalDescriptor();
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         'recipient.' + snapshot.field + ' did not retain the requested cleanse replacement',
         { field: snapshot.field, reason: 'commit_mismatch' });
