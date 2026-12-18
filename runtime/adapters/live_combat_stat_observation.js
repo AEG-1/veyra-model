@@ -1153,12 +1153,12 @@ function extractLiveCombatStatObservationsResearch246(payload, {
     recordAt(raw, `new_logs[${index}]`);
     return { raw, id: integerAt(raw.id, `new_logs[${index}].id`, 1) };
   });
-  const seenIds = new Set();
+  const seenIds = new LIVE_OBSERVATION_SET_CONSTRUCTOR();
   let previousId = normalizedSinceLogId;
   for (let logIndex = 0; logIndex < logs.length; logIndex += 1) {
     const log = logs[logIndex];
-    if (seenIds.has(log.id)) fail('R246_DUPLICATE_LOG_ID', `new_logs contains duplicate log id ${log.id}`, { logId: log.id });
-    seenIds.add(log.id);
+    if (liveObservationSetHas(seenIds, log.id)) fail('R246_DUPLICATE_LOG_ID', `new_logs contains duplicate log id ${log.id}`, { logId: log.id });
+    liveObservationSetAdd(seenIds, log.id);
     if (previousId != null && log.id <= previousId) {
       fail('R246_LOG_ORDER_INVALID', `new_logs must be strictly increasing and after sinceLogId; saw ${log.id} after ${previousId}`, {
         logId: log.id, previousId, sinceLogId: normalizedSinceLogId
@@ -1287,8 +1287,13 @@ function createLiveCombatStatObservationLedgerResearch246() {
     // R353 transactional preflight: detect every row/formula/event conflict
     // before mutating any ledger Map. This keeps the prior high-water cursor
     // and all stored evidence intact when an incremental response is rejected.
-    const incomingAttackByLogId = new Map(batch.attackObservations.map(item => [item.logId, item]));
-    for (const row of batch.logRows) {
+    const incomingAttackByLogId = new Map();
+    for (let attackIndex = 0; attackIndex < batch.attackObservations.length; attackIndex += 1) {
+      const attack = batch.attackObservations[attackIndex];
+      incomingAttackByLogId.set(attack.logId, attack);
+    }
+    for (let rowIndex = 0; rowIndex < batch.logRows.length; rowIndex += 1) {
+      const row = batch.logRows[rowIndex];
       const prior = state.logRowsById.get(row.logId);
       const incomingAttack = incomingAttackByLogId.get(row.logId) || null;
       if (prior && JSON.stringify(prior) !== JSON.stringify(row)) {
@@ -1308,7 +1313,8 @@ function createLiveCombatStatObservationLedgerResearch246() {
         });
       }
     }
-    for (const attack of batch.attackObservations) {
+    for (let attackIndex = 0; attackIndex < batch.attackObservations.length; attackIndex += 1) {
+      const attack = batch.attackObservations[attackIndex];
       const prior = state.attacksByLogId.get(attack.logId);
       if (prior && JSON.stringify(prior) !== JSON.stringify(attack)) {
         fail('R246_ATTACK_OBSERVATION_CONFLICT', `attack formula snapshot for log ${attack.logId} changed`, {
@@ -1316,12 +1322,16 @@ function createLiveCombatStatObservationLedgerResearch246() {
         });
       }
     }
-    for (const [collection, observations] of [
+    const settlementCollections = [
       ['effectsByLogId', batch.effectObservations],
       ['resourcesByLogId', batch.resourceObservations],
       ['supportByLogId', batch.supportObservations]
-    ]) {
-      for (const observation of observations) {
+    ];
+    for (let collectionIndex = 0; collectionIndex < settlementCollections.length; collectionIndex += 1) {
+      const collection = settlementCollections[collectionIndex][0];
+      const observations = settlementCollections[collectionIndex][1];
+      for (let observationIndex = 0; observationIndex < observations.length; observationIndex += 1) {
+        const observation = observations[observationIndex];
         const prior = state[collection].get(observation.logId);
         if (prior && JSON.stringify(prior) !== JSON.stringify(observation)) {
           fail('R246_EVENT_OBSERVATION_CONFLICT', `detailed event ${observation.logId} changed`, {
@@ -1331,7 +1341,8 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
     }
 
-    for (const row of batch.logRows) {
+    for (let rowIndex = 0; rowIndex < batch.logRows.length; rowIndex += 1) {
+      const row = batch.logRows[rowIndex];
       const prior = state.logRowsById.get(row.logId);
       if (prior) {
         const existingAttack = state.attacksByLogId.get(row.logId) || null;
@@ -1355,7 +1366,8 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
       state.logRowsById.set(row.logId, row);
     }
-    for (const attack of batch.attackObservations) {
+    for (let attackIndex = 0; attackIndex < batch.attackObservations.length; attackIndex += 1) {
+      const attack = batch.attackObservations[attackIndex];
       const prior = state.attacksByLogId.get(attack.logId);
       if (prior && JSON.stringify(prior) !== JSON.stringify(attack)) {
         fail('R246_ATTACK_OBSERVATION_CONFLICT', `attack formula snapshot for log ${attack.logId} changed`, {
@@ -1380,7 +1392,9 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
     }
     if (replayOfStoredBatch) return batch;
-    state.rosterSnapshots.push(...batch.rosterState);
+    for (let rosterIndex = 0; rosterIndex < batch.rosterState.length; rosterIndex += 1) {
+      state.rosterSnapshots.push(batch.rosterState[rosterIndex]);
+    }
     state.batches.push({
       sinceLogId: batch.cursor.sinceLogId,
       lastLogId: batch.lastLogId,
@@ -1404,8 +1418,11 @@ function createLiveCombatStatObservationLedgerResearch246() {
     const resourceObservations = [...state.resourcesByLogId.values()].sort((a, b) => a.logId - b.logId);
     const supportObservations = [...state.supportByLogId.values()].sort((a, b) => a.logId - b.logId);
     const unitCombatHistory = new Map();
-    for (const observation of attackObservations) {
-      for (const role of ['actor', 'target']) {
+    for (let observationIndex = 0; observationIndex < attackObservations.length; observationIndex += 1) {
+      const observation = attackObservations[observationIndex];
+      const roles = ['actor', 'target'];
+      for (let roleIndex = 0; roleIndex < roles.length; roleIndex += 1) {
+        const role = roles[roleIndex];
         const unitKey = observation[role].unitKey;
         if (!unitCombatHistory.has(unitKey)) unitCombatHistory.set(unitKey, []);
         unitCombatHistory.get(unitKey).push({
