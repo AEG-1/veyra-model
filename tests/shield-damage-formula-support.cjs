@@ -307,6 +307,65 @@ async function main() {
     assert.equal(iteratorLedger.genericRemaining, 20);
   }
 
+  // The public Effects entry point must establish a descriptor-only
+  // aggregate snapshot before any layer validator or shield absorption read.
+  {
+    const rootAccessor = makeCombatant('apply-damage-root-shield-accessor', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    let getterCalls = 0;
+    const originalDescriptor = Object.getOwnPropertyDescriptor(rootAccessor, 'shield');
+    Object.defineProperty(rootAccessor, 'shield', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 20; }
+    });
+    const accessorDescriptor = Object.getOwnPropertyDescriptor(rootAccessor, 'shield');
+    assert.throws(
+      () => api.effects.applyDamage(rootAccessor, 10),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'shield'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'direct applyDamage never invokes the aggregate shield accessor');
+    assert.equal(rootAccessor.hp, 100, 'aggregate accessor rejection precedes HP mutation');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(rootAccessor, 'shield'), accessorDescriptor,
+      'aggregate accessor rejection preserves the original accessor descriptor');
+    assert.notDeepEqual(accessorDescriptor, originalDescriptor);
+  }
+
+  {
+    const nestedAccessor = makeCombatant('apply-damage-nested-shield-accessor', {
+      hp: 100,
+      maxHP: 100,
+      shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+    });
+    let getterCalls = 0;
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(nestedAccessor.oathShieldLayer, 'remaining');
+    Object.defineProperty(nestedAccessor.oathShieldLayer, 'remaining', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 20; }
+    });
+    const accessorDescriptor = Object.getOwnPropertyDescriptor(nestedAccessor.oathShieldLayer, 'remaining');
+    assert.throws(
+      () => api.effects.applyDamage(nestedAccessor, 10),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'oathShieldLayer.remaining'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'direct applyDamage never invokes a nested shield-layer accessor');
+    assert.equal(nestedAccessor.hp, 100, 'nested accessor rejection precedes HP mutation');
+    assert.equal(nestedAccessor.shield, 20, 'nested accessor rejection preserves aggregate shield');
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(nestedAccessor.oathShieldLayer, 'remaining'),
+      accessorDescriptor,
+      'nested accessor rejection preserves the original remaining descriptor'
+    );
+    assert.notDeepEqual(accessorDescriptor, originalLayerDescriptor);
+  }
+
   // With exactly one active Oathshield source, a known damage transaction
   // consumes only that layer and reports shield-blocked vs HP-removed amounts.
   const oath = makeCombatant('oath-shield', {
