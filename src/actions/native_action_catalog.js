@@ -1095,7 +1095,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
       // quarantine this skill only; malformed/conflicting numeric state still
       // remains a hard error.
       if (unresolvedAvailabilityPolicy === 'exclude_skill'
-          && ['STRATEGY_ULTIMATE_RESOURCE_STATE_MISSING', 'STRATEGY_ULTIMATE_RESOURCE_MAX_UNSUPPORTED'].includes(cause?.code)) {
+          && tokenBoundaryArrayIncludes(['STRATEGY_ULTIMATE_RESOURCE_STATE_MISSING', 'STRATEGY_ULTIMATE_RESOURCE_MAX_UNSUPPORTED'], cause?.code)) {
         gates.ultimateReadiness = {
           status: 'unknown', evidence: ULTIMATE_READINESS_EVIDENCE,
           reason: `native ultimate readiness cannot be derived: ${cause.message}`
