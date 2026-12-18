@@ -58,7 +58,19 @@ for (const file of [
   'tests/current-viewer-token-cost-evidence.cjs',
   'tests/native-action-target-identity-contract-r817.cjs',
   'tests/native-token-ledger-settlement-transaction-contract.cjs',
-  'tests/frostfire-state-boundary-r548.cjs'
+  'tests/frostfire-state-boundary-r548.cjs',
+  'data/unit_frostfire_profiles.json',
+  'src/actions/current_viewer_skill_descriptor_metadata.js',
+  'src/core/frostfire_profiles.js',
+  'src/strategy/live_hypothesis_decision.js',
+  'src/strategy/live_mechanics_hypothesis_provider.js',
+  'src/strategy/opponent_runtime_state_belief.js',
+  'tests/frostfire-profile-current-loadout-gate-r549.cjs',
+  'tests/game-client-state-roster-own-data-contract.cjs',
+  'tests/live-hypothesis-decision-contract.cjs',
+  'tests/live-mechanics-hypothesis-provider-contract.cjs',
+  'tests/opponent-runtime-state-belief-contract.cjs',
+  'tests/strategic-mechanics-r824-continuation-consumer.cjs',
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
