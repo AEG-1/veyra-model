@@ -5,14 +5,13 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const effects = require('../src/core/effects.js');
 const NativeTransition = require('../src/core/native_transition.js');
+const NativeTokenTransitionContract = require('../src/core/native_token_transition_contract.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const skillRules = require('../src/core/skill_rules.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { readAdvancedResource } = require('../src/core/advanced_resource.js');
 const { isDeepStrictEqual } = require('../src/core/deep_equal.js');
-const NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST = Object.freeze([
-  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
-]);
+const NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST = NativeTokenTransitionContract.FIELDS;
 
 function makeRoster({ tokensMax = 40 } = {}) {
   return [
@@ -130,6 +129,153 @@ function execute(resolver, options = {}) {
 function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
+
+ // The current-viewer candidate producer and Native Engine share this exact
+ // detached ledger contract. The helper reports affordability without choosing
+ // whether the caller excludes a candidate or rejects an attempted execution.
+{
+  const ledger = {
+    cost: 5,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
+  const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: ledger,
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorId: 'shared-contract-actor',
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  assert.equal(prepared.schema, NativeTokenTransitionContract.SCHEMA);
+  assert.equal(prepared.affordable, true);
+  assert.equal(prepared.status, 'affordable');
+  assert.equal(prepared.before, 10);
+  assert.equal(prepared.afterCost, 5);
+  assert.deepEqual(Object.keys(prepared.tokenTransition), NATIVE_TOKEN_TRANSITION_FIELDS_FOR_TEST);
+  assert.equal(Object.isFrozen(prepared), true);
+  assert.equal(Object.isFrozen(prepared.tokenTransition), true);
+  assert.deepEqual(ledger, {
+    cost: 5,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'shared contract normalization must not mutate its input ledger');
+
+  const unaffordable = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: ledger,
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorId: 'shared-contract-actor',
+    actorTokens: 4,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  assert.equal(unaffordable.affordable, false);
+  assert.equal(unaffordable.status, 'unaffordable');
+  assert.equal(unaffordable.afterCost, null,
+    'an unaffordable action must not expose a negative or settled post-cost balance');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 4 },
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), error => error?.code === 'STRATEGY_SKILL_COST_MISMATCH'
+    && error.expectedCost === 5 && error.actualCost === 4,
+  'shared candidate and Engine validation must bind the ledger to the canonical skill-book cost');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 0.5 },
+    skillName: 'Power Slash',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    tokenTransitionErrorLabel: 'Power Slash tokenTransition',
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), error => error instanceof TypeError
+    && error.message === 'Power Slash tokenTransition.cost must be a nonnegative safe integer',
+  'the shared validator must preserve a catalog consumer-specific malformed-cost diagnostic');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: ledger,
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 39
+  }), error => error?.code === 'STRATEGY_TOKEN_MAX_MISMATCH'
+    && error.expected === 40 && error.actual === 39,
+  'the shared contract must reject a contradictory actor token maximum');
+
+  const custom = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 3 },
+    skillName: 'Registered Custom Token Action',
+    canonicalCost: undefined,
+    suppliedSkillCost: 3,
+    suppliedSkillCostDeclared: true,
+    allowCustomResolver: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  });
+  assert.equal(custom.affordable, true);
+  assert.equal(custom.cost, 3);
+  assert.equal(custom.afterCost, 7,
+    'a registered custom resolver still requires a separately explicit matching cost');
+
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: { ...ledger, cost: 3 },
+    skillName: 'Registered Custom Token Action',
+    canonicalCost: undefined,
+    suppliedSkillCost: 3,
+    suppliedSkillCostDeclared: false,
+    allowCustomResolver: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), error => error?.code === 'STRATEGY_CUSTOM_SKILL_COST_INVALID',
+  'a registered custom resolver cannot self-price without an own declared cost');
+
+  let getterCalls = 0;
+  const accessorLedger = { ...ledger };
+  Object.defineProperty(accessorLedger, 'gain', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  assert.throws(() => NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: accessorLedger,
+    skillName: 'Heal',
+    canonicalCost: 5,
+    suppliedSkillCost: 5,
+    suppliedSkillCostDeclared: true,
+    actorTokens: 10,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: 40
+  }), /tokenTransition.gain must be an own enumerable data property/);
+  assert.equal(getterCalls, 0,
+    'the shared contract must reject accessors from descriptors without invoking them');
+}
+
 
 // NativeTransition is an independent settlement boundary, not a trust pass
 // for the candidate catalog. Reject a forged action cost and a forged ledger

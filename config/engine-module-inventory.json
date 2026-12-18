@@ -207,6 +207,11 @@
       "type": "js"
     },
     {
+      "id": "src/core/native_token_transition_contract.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js"
