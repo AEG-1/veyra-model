@@ -6486,13 +6486,7 @@ async function main() {
           // would not establish issuer provenance.
           const recipient = roster.find(unit =>
             bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
-          const baseAvailability = conditionalBaseAvailability({
-            roster, recipient
-          });
-          const generated = conditionalNativeProvider(roster, actorId, {
-            ...context,
-            __testConditionalAvailability: baseAvailability
-          });
+          const generated = conditionalNativeProvider(roster, actorId, context);
           conditionalProviderCalls += 1;
           const includeCandidate = recipient?.poisonTurns === 1;
           if (includeCandidate) {
