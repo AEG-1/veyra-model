@@ -7,6 +7,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 global.__require = id => require(path.join(__dirname, '..', id));
+global.__nativeRequire = require;
+global.nativeRequire = require;
+const StrategicCounterfactualRunner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const { createGameClientActionTransport } = require('../runtime/adapters/game_client_action_transport.js');
@@ -17,6 +20,8 @@ const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 const CurrentViewerNativeLegalActionProvider =
   __require('src/actions/current_viewer_native_legal_action_provider.js');
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
+const NativeTransition = __require('src/core/native_transition.js');
+const { RandomStream } = require('../src/core/random_triggers.js');
 const { validateR509SkillCostEvidenceTranche } =
   require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
 
@@ -1578,6 +1583,254 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     'data/skill_book.json',
     'data/skill_cost_reference_2026-11-06.json'
   ]);
+}
+
+// End-to-end token-settlement provenance from the real current-viewer
+// candidate provider through the maintained Native Engine transition.
+// Revive is the source-supported fixed-cost / zero-gain subset; this does not
+// infer a general gain, refund or free-token-proc rule.
+{
+  const payload = battlePayload('Revive', 10);
+  payload.me.skills[0].target = 'ally_dead';
+  // Raw current-viewer token fields are carried as observations only. The
+  // canonical Revive cost remains the skill-book value, and no free-token
+  // chance, refund or gain rule is inferred from these fixture fields.
+  payload.me.skills[0].cost_base = 6;
+  payload.me.skills[0].cost_scaled = 10;
+  payload.me.skills[0].cost_multiplier = 1;
+  // Keep the admitted Revive descriptor free of token-lifecycle fields.
+  // The envelope correctly quarantines a live candidate when free-token
+  // proc/chance fields are present but their settlement semantics are unknown.
+  // Their raw observation states are tested independently by the projector
+  // contract in tests/cost-resource-formula-support.cjs.
+  payload.teams.ally.players_by_num['1'].advanced_class_name = 'Cleric';
+  payload.teams.ally.players_by_num['1'].role = 'Cleric';
+  payload.teams.ally.players_by_num['1'].advanced_resource_name = 'Grace';
+  payload.teams.ally.players_by_num['1'].shield = 0;
+  payload.teams.ally.players_by_num['1'].reviveShieldAmount = 0;
+  payload.teams.ally.players_by_num['1'].reviveShieldTurns = 0;
+  // Native models the complete combatant ledger even for non-acting rows;
+  // give the unrelated public enemy row an explicit fixture balance too.
+  payload.teams.enemy.players_by_num['1'].tokens = 20;
+  payload.teams.enemy.players_by_num['1'].tokens_max = 40;
+  payload.teams.enemy.players_by_num['1'].advanced_resource = 0;
+  payload.teams.enemy.players_by_num['1'].advanced_resource_max = 100;
+  payload.teams.enemy.players_by_num['1'].advanced_resource_name = 'Rage';
+  payload.teams.ally.players_by_num['2'] = {
+    key: 'ally:2',
+    username: 'Revive Recipient',
+    alive: false,
+    hp: 0,
+    hp_max: 100,
+    shield: 0,
+    reviveShieldAmount: 0,
+    reviveShieldTurns: 0,
+    role: 'Warrior',
+    advanced_class_name: 'Warrior',
+    tokens: 20,
+    tokens_max: 40,
+    advanced_resource: 0,
+    advanced_resource_max: 100,
+    advanced_resource_name: 'Rage'
+  };
+
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  const recipient = bridge.roster.find(unit => unit.id === 'game-client:ally:2');
+  assert.ok(actor && recipient, 'R244 must bind the controlled Cleric and same-side defeated recipient');
+  assert.equal(actor.class, 'Cleric');
+  assert.equal(actor.tokens, 40);
+  assert.equal(recipient.alive, false);
+  assert.equal(recipient.hp, 0);
+
+  const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorBattleKey: normalized.turn.key,
+    viewerUserId: normalized.me.userId,
+    viewerSide: normalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    skills: payload.me.skills.map((skill, index) => ({
+      id: skill.id,
+      name: skill.name,
+      targetType: skill.target,
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
+    }))
+  });
+  const provider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const context = {
+    rootConstruction: {
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: descriptorBinding,
+    gameClientState: payload,
+    gameClientNormalizedState: normalized,
+    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1'
+  };
+  const legal = provider(bridge.roster, bridge.actorId, context);
+  assert.equal(legal.length, 1,
+    'the real R244/R385/R423/R447 catalog must admit the supported current-viewer Revive candidate');
+  const candidate = legal[0];
+  assert.equal(candidate.actorId, bridge.actorId);
+  assert.equal(candidate.targetId, recipient.id);
+  assert.equal(candidate.skill.name, 'Revive');
+  assert.equal(candidate.tokenTransition.cost, 10);
+  assert.equal(candidate.tokenTransition.gain, 0);
+  assert.equal(candidate.legalityEvidence.tokenCost.source, 'data/skill_book.json');
+  assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
+  assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
+
+  const result = NativeTransition.createNativeActionTransition()(
+    bridge.roster,
+    candidate,
+    {
+      rng: new RandomStream(1801),
+      eventKey: 'r244-revive-token-settlement-provenance'
+    }
+  );
+  const event = result.events[0];
+  const afterActor = result.afterState.find(unit => unit.id === bridge.actorId);
+  const afterRecipient = result.afterState.find(unit => unit.id === recipient.id);
+  assert.equal(afterActor.tokens, 30,
+    'the source-admitted 10-token Revive debit settles exactly once');
+  assert.equal(afterRecipient.alive, true,
+    'the same candidate is executed by the maintained Revive resolver');
+  assert.equal(event.actorId, candidate.actorId,
+    'the emitted settlement event retains the candidate actor identity');
+  assert.equal(event.targetId, candidate.targetId,
+    'the emitted settlement event retains the selected recipient identity');
+  assert.equal(event.skill, candidate.skill.name);
+  assert.deepEqual({
+    before: event.tokenSettlement.before,
+    cost: event.tokenSettlement.cost,
+    costPhase: event.tokenSettlement.costPhase,
+    declaredGain: event.tokenSettlement.declaredGain,
+    requestedGain: event.tokenSettlement.requestedGain,
+    appliedGain: event.tokenSettlement.appliedGain,
+    after: event.tokenSettlement.after,
+    max: event.tokenSettlement.max,
+    costRuleSource: event.tokenSettlement.provenance.costRuleSource,
+    costRuleAuthority: event.tokenSettlement.provenance.costRuleAuthority,
+    currentViewerCostFieldPresent: event.tokenSettlement.provenance.currentViewerCostFieldPresent,
+    currentViewerTokenDescriptorObservations:
+      event.tokenSettlement.provenance.currentViewerTokenDescriptorObservations
+  }, {
+    before: 40,
+    cost: 10,
+    costPhase: 'before_action',
+    declaredGain: 0,
+    requestedGain: 0,
+    appliedGain: 0,
+    after: 30,
+    max: 40,
+    costRuleSource: 'data/skill_book.json',
+    costRuleAuthority: 'canonical_fixed_game_rule',
+    currentViewerCostFieldPresent: true,
+    currentViewerTokenDescriptorObservations: {
+      schema: 'veyra.current_viewer_token_descriptor_observations.v1',
+      descriptorSchema: 'rich_base',
+      fields: [
+        {
+          field: 'cost',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 10
+        },
+        {
+          field: 'cost_base',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 6
+        },
+        {
+          field: 'cost_scaled',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 10
+        },
+        {
+          field: 'cost_multiplier',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 1
+        },
+        {
+          field: 'free_token_chance',
+          sourcePresent: false,
+          rawOwnPropertyPresent: false,
+          rawOwnDataPresent: false,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'absent',
+          value: null
+        },
+        {
+          field: 'free_token_chance_mode',
+          sourcePresent: false,
+          rawOwnPropertyPresent: false,
+          rawOwnDataPresent: false,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'absent',
+          value: null
+        }
+      ]
+    }
+  }, 'the real legal candidate provenance and exact token delta reach the default Native outcome event');
+
+  const counterfactualTrace = [];
+  const counterfactualResult = StrategicCounterfactualRunner.resolveAction(
+    bridge.roster,
+    { ...candidate, skill: candidate.skill.name },
+    'r244-revive-token-settlement-counterfactual',
+    counterfactualTrace
+  );
+  assert.equal(counterfactualTrace.length, 1);
+  const tracedEvent = counterfactualResult.event;
+  assert.deepEqual(tracedEvent.tokenSettlement, event.tokenSettlement,
+    'the paired counterfactual runner must carry the exact Native settlement record');
+  assert.equal(tracedEvent.tokenTransition.cost, event.tokenSettlement.cost);
+  assert.equal(tracedEvent.tokenTransition.requestedGain, event.tokenSettlement.declaredGain,
+    'the legacy summary alias retains its declared-gain semantics');
+  assert.equal(tracedEvent.tokenTransition.eligibleGain, event.tokenSettlement.requestedGain,
+    'the counterfactual summary exposes the post-gate eligible gain separately');
+  assert.equal(tracedEvent.tokenTransition.settlementSchema, 'veyra.native_token_settlement.v1');
+  assert.deepEqual(tracedEvent.tokenTransition.provenance, event.tokenSettlement.provenance,
+    'settlement provenance survives the strategic counterfactual trace boundary');
+  assert.equal(counterfactualResult.afterState.find(unit => unit.id === bridge.actorId).tokens, 30);
 }
 
 (async () => {
