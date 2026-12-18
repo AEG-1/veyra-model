@@ -787,8 +787,14 @@ function runWorkload({
       assert.ok(pageStats[pageStats.length - 1].branchBudgetUsed <= settings.maxTotalBranches);
       assert.equal(pageStats[pageStats.length - 1].branchBudgetDeferredCellCount, 0,
         'each bounded controlled-state page must schedule only whole candidate-complete cells without deferral');
-      assert.ok(groupPage.diagnostics.cells.every(cell => cell.status === 'complete'),
-        'each attempted controlled-state/world-policy page must complete every selected cell');
+      const incompletePageCells = groupPage.diagnostics.cells.filter(cell => cell.status !== 'complete');
+      assert.equal(incompletePageCells.length, 0,
+        'each attempted controlled-state/world-policy page must complete every selected cell; omitted=' +
+        JSON.stringify(incompletePageCells.map(cell => ({
+          cellKey: cell.cellKey,
+          errorCode: cell.errorCode,
+          errorMessage: cell.errorMessage
+        }))));
       groupEvaluation = groupPage.evaluation;
       groupDiagnostics = groupPage.diagnostics;
 
