@@ -73,6 +73,11 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
 // The logged target is provenance, never the recipient of the aura patch.
 {
   const tauntBaseline = structuredClone(baselineState);
+  tauntBaseline[2].sourceFieldStates = {
+    alive: 'boolean_true',
+    hp: 'number_positive'
+  };
+  const tauntBaselineBefore = structuredClone(tauntBaseline);
   const tauntTuple = (turns, skip, source) => ({
     tauntTurnsRemaining: turns,
     tauntSkipNextOwnerEnd: skip,
@@ -138,8 +143,16 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
       evidenceClass: 'simulator_assumption'
     }
   ]);
-  assert.deepEqual(tauntBaseline[2], baselineState[2],
-    'Taunt hypothesis generation must not mutate the observed caster baseline');
+  assert.deepEqual(tauntBaseline[2], tauntBaselineBefore[2],
+    'Taunt hypothesis generation must not mutate the source-bound caster baseline');
+
+  const missingSourceLedger = structuredClone(tauntBaseline);
+  delete missingSourceLedger[2].sourceFieldStates;
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: missingSourceLedger, sourceCursor, hypothesisGroups: tauntGroups
+  }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+  'Taunt hypotheses require the normalizer-bound own-data life-state ledger');
 
   const invalidTauntValues = [
     tauntTuple(1, false, 'Taunt'),
