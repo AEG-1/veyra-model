@@ -613,15 +613,15 @@ function capturePolicyDecisionRequest(input) {
   }
 
   const legalActionsField = policyReadOwnDataField(request, 'legalActions');
-  if (legalActionsField.status !== 'data') {
-    unknownInputs.push({ field: 'legalActions', state: legalActionsField.status });
-  } else {
+  if (legalActionsField.status === 'data') {
     const legalActionsSnapshot = policySnapshotDenseArray(legalActionsField.value);
     if (legalActionsSnapshot.status !== 'data') {
       unknownInputs.push({ field: 'legalActions', state: legalActionsSnapshot.status });
     } else {
       policyDefineDataField(request, 'legalActions', legalActionsSnapshot.value);
     }
+  } else if (legalActionsField.status !== 'missing') {
+    unknownInputs.push({ field: 'legalActions', state: legalActionsField.status });
   }
 
   const replyActorIdsField = policyReadOwnDataField(request, 'replyActorIds');
