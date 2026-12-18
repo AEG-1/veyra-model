@@ -748,8 +748,8 @@ assert.equal(projectedMatrix.probabilityRange.max, matrix.probabilityRange.max);
 assert.equal(projectedMatrix.simulatorTrainingBinding.modelVersion, 6);
 assert.equal(projectedMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
 assert.deepEqual(projectedMatrix.simulatorTrainingBinding.runtimeDescriptorFieldsCompared,
-  ['id', 'version', 'configSha256', 'sourceSha256'],
-  'v6 compares the full runtime descriptor across cells even though training binds only its version');
+  ['version'],
+  'v6 reports only the simulator version actually bound to the training artifact');
 assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
@@ -787,6 +787,9 @@ assert.equal(legacyV6RuntimeMatrix.completedCellCount, 4);
 assert.deepEqual(legacyV6RuntimeMatrix.simulatorIdentity, legacyRuntimeSimulatorIdentity);
 assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.modelVersion, 6);
 assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
+assert.deepEqual(legacyV6RuntimeMatrix.simulatorTrainingBinding.runtimeDescriptorFieldsCompared,
+  ['version'],
+  'same-version legacy v6 runtimes may differ in source/config without a false training-binding claim');
 assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
 
 // R419 v7 must carry the full simulator binding through the multi-policy
