@@ -988,10 +988,15 @@ function validateTokenTransition(actor, transition, skillName) {
     throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
   }
   const actorTokensMaxDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
-  if (actorTokensMaxDescriptor) {
-    // A present null/undefined/malformed maximum is not the same as an absent
-    // maximum. Only a genuinely absent field may inherit the explicit cap in
-    // this action's validated token-transition ledger.
+  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value === undefined) {
+    // Null is the established optional/unmaterialized sentinel. An own
+    // undefined value is different: it is malformed data, not that sentinel
+    // and not the same thing as an absent property.
+    throw tokenLedgerError(
+      'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'undefined_own_data'
+    );
+  }
+  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value !== null) {
     if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actorTokensMaxDescriptor.value)
         || actorTokensMaxDescriptor.value < 0) {
       throw tokenLedgerError(
@@ -1035,7 +1040,8 @@ function applyTokenGain(actor, token) {
     error.actual = tokensBeforeDescriptor.value;
     throw error;
   }
-  if (tokensMaxBeforeDescriptor && tokensMaxBeforeDescriptor.value !== token.max) {
+  if (tokensMaxBeforeDescriptor && tokensMaxBeforeDescriptor.value != null
+      && tokensMaxBeforeDescriptor.value !== token.max) {
     const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
     error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
     error.expected = token.max;
@@ -1060,9 +1066,15 @@ function applyTokenGain(actor, token) {
   const requestedGain = gainAllowed ? token.gain : 0;
   const after = Math.min(token.max, beforeGain + requestedGain);
   const tokensAfterDescriptor = { ...tokensBeforeDescriptor, value: after };
-  const writeTokenMax = !tokensMaxBeforeDescriptor;
+  const writeTokenMax = !tokensMaxBeforeDescriptor || tokensMaxBeforeDescriptor.value == null;
+  if (writeTokenMax && tokensMaxBeforeDescriptor
+      && tokensMaxBeforeDescriptor.writable !== true) {
+    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'not_writable');
+  }
   const tokensMaxAfterDescriptor = writeTokenMax
-    ? { value: token.max, writable: true, enumerable: true, configurable: true }
+    ? (tokensMaxBeforeDescriptor
+      ? { ...tokensMaxBeforeDescriptor, value: token.max }
+      : { value: token.max, writable: true, enumerable: true, configurable: true })
     : tokensMaxBeforeDescriptor;
 
   // The token balance and optional maximum are one bridge-owned ledger write.
