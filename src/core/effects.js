@@ -4130,7 +4130,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   };
 
   const ownData = (record, field, label, required = true) => {
-    if (!record || typeof record !== 'object') {
+    if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         label + ' must be an object with own data fields', { field });
     }
@@ -4167,6 +4167,11 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_INPUT_INVALID',
       'Blessed Recovery requires primitive owner and recipient identities/sides', { field });
   };
+
+  if (!owner || typeof owner !== 'object' || !recipient || typeof recipient !== 'object') {
+    reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_INPUT_INVALID',
+      'Blessed Recovery cleanse requires owner and recipient objects');
+  }
 
   const ownerIdValue = ownData(owner, 'id', 'owner').value;
   const ownerSideValue = ownData(owner, 'side', 'owner').value;
@@ -4339,7 +4344,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   };
 
   const snapshotEnumerableRecord = (record, label) => {
-    if (!record || typeof record !== 'object') {
+    if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         label + ' must be an own-data record', { field: label, reason: 'invalid_record' });
     }
@@ -4526,13 +4531,11 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         const entry = snapshot.entries[index];
         const mark = entry.value;
         if (!mark || (typeof mark !== 'object' && typeof mark !== 'function')) {
-          effectsAppendArrayValue(retained, mark);
           continue;
         }
         const source = readOptionalRowField(mark, 'source',
           recipientId + '.targetMarks[' + entry.index + ']');
         if (!source.present || source.value !== 'Death Mark') {
-          effectsAppendArrayValue(retained, mark);
           continue;
         }
         const label = recipientId + '.targetMarks[' + entry.index + ']';
