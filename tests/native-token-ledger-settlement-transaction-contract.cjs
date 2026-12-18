@@ -310,6 +310,82 @@ function noMutationResolver({ state }) {
       'a rejected life-state gate must leave the caller-owned action root unchanged');
   }
 
+  // The own-data contract distinguishes an absent field, an accessor and
+  // a non-enumerable value. Accessor-backed alive must never execute a getter.
+  {
+    const cases = [
+      {
+        name: 'missing_own_data',
+        makeActor(state) {
+          const actor = { ...state[0] };
+          delete actor.alive;
+          return actor;
+        },
+        expectedReason: 'missing_own_data'
+      },
+      {
+        name: 'accessor',
+        makeActor(state, counters) {
+          const actor = { ...state[0] };
+          delete actor.alive;
+          Object.defineProperty(actor, 'alive', {
+            configurable: true,
+            enumerable: true,
+            get() {
+              counters.getterCalls += 1;
+              throw new Error('alive getter must not execute');
+            }
+          });
+          return actor;
+        },
+        expectedReason: 'accessor'
+      },
+      {
+        name: 'non_enumerable',
+        makeActor(state) {
+          const actor = { ...state[0] };
+          Object.defineProperty(actor, 'alive', {
+            configurable: true,
+            enumerable: false,
+            writable: true,
+            value: true
+          });
+          return actor;
+        },
+        expectedReason: 'non_enumerable'
+      }
+    ];
+    for (const testCase of cases) {
+      const roster = makeRoster();
+      const before = structuredClone(roster);
+      const counters = { getterCalls: 0 };
+      let resolvedActor = null;
+      const resolver = ({ state }) => {
+        const afterState = state.slice();
+        resolvedActor = testCase.makeActor(state, counters);
+        afterState[0] = resolvedActor;
+        return {
+          afterState,
+          mutations: [{ unitId: 'token-ledger-owner', fields: ['alive'] }],
+          uncertainty: []
+        };
+      };
+      assert.throws(() => transitionWith(resolver)(roster, action(), {
+        rng: new RandomStream(763),
+        eventKey: 'native-token-life-descriptor-' + testCase.name
+      }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+        && error.field === 'alive'
+        && error.reason === testCase.expectedReason,
+      testCase.name + ' alive descriptor must fail with its precise knownness reason');
+      assert.equal(counters.getterCalls, 0,
+        testCase.name + ' alive descriptor must not execute an accessor');
+      assert.equal(resolvedActor.tokens, 10,
+        testCase.name + ' alive descriptor must reject before token settlement');
+      assert.deepEqual(roster, before,
+        testCase.name + ' rejection must leave the caller-owned root unchanged');
+    }
+  }
+
   const ungatedAction = action();
   ungatedAction.tokenTransition.gainOnlyIfActorAlive = false;
   const ungatedRoster = makeRoster();
