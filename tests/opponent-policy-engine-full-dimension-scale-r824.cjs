@@ -946,8 +946,27 @@ function runHorizonBoundaryProbe() {
 // root preflight; only duplicate forced-root enumeration is reused. The
 // semantic fingerprint excludes horizon/config identity but retains every
 // branch, terminal result and continuation observation.
-const reuseProbeWorlds = worlds.slice(0, 8);
-const reuseProbeCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, 8);
+const candidateSetsByWorldId = new Map(verifiedRootCandidateSetsByWorld.map(row => [row.worldId, row]));
+function selectBalancedMechanicsWorlds(stateWorldsPerMechanics) {
+  return mechanicsWorlds.flatMap(mechanics => {
+    const prefix = 'r824-scale-mechanics-' + mechanics.id + '-';
+    const selected = worlds.filter(world => world.worldId.startsWith(prefix))
+      .slice(0, stateWorldsPerMechanics);
+    assert.equal(selected.length, stateWorldsPerMechanics,
+      mechanics.id + ' must supply the requested paired benchmark state count');
+    return selected;
+  });
+}
+function candidateSetsForWorlds(selectedWorlds) {
+  return selectedWorlds.map(world => {
+    const candidateSet = candidateSetsByWorldId.get(world.worldId);
+    assert.ok(candidateSet, 'every selected mechanics world must retain its exact root candidate identity');
+    return candidateSet;
+  });
+}
+
+const reuseProbeWorlds = selectBalancedMechanicsWorlds(4);
+const reuseProbeCandidateSets = candidateSetsForWorlds(reuseProbeWorlds);
 const reuseProbePolicies = policies.slice(0, 2);
 const preparedRootReuseOff = runWorkload({
   label: 'prepared-root-reuse-off',
@@ -986,8 +1005,12 @@ assert.equal(preparedRootReuseOn.terminalSemanticsSha256,
 
 const typicalWorkload = BENCHMARK_MANIFEST.workloads.typical;
 const typicalWorldCount = typicalWorkload.stateWorldsPerMechanics * mechanicsWorlds.length;
-const typicalWorlds = worlds.slice(0, typicalWorldCount);
-const typicalCandidateSets = verifiedRootCandidateSetsByWorld.slice(0, typicalWorldCount);
+const typicalWorlds = selectBalancedMechanicsWorlds(typicalWorkload.stateWorldsPerMechanics);
+const typicalCandidateSets = candidateSetsForWorlds(typicalWorlds);
+assert.equal(new Set(typicalWorlds.map(world =>
+  world.worldId.includes('-mechanics-baseline-') ? 'baseline' : 'power-slash')).size,
+  mechanicsWorlds.length,
+  'typical benchmark must cover every manifest mechanics world');
 const typicalPolicies = policies.slice(0, typicalWorkload.policyCount);
 const horizonBoundaryProbe = runHorizonBoundaryProbe();
 const typical = runWorkload({
