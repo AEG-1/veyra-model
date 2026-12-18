@@ -31,6 +31,7 @@ assert.equal(BENCHMARK_MANIFEST.primaryOpponentAttackCore, 30);
 assert.equal(BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp, 1000000);
 assert.deepEqual(BENCHMARK_MANIFEST.preparedRootReuseProbe.stateWorldIndices, [0, 1, 2, 3]);
 assert.deepEqual(BENCHMARK_MANIFEST.decisionChoiceProbe.expectedTerminalUtilities, [0, 0, 1]);
+assert.equal(BENCHMARK_MANIFEST.decisionChoiceProbe.pairedWorldCount, 2);
 assert.deepEqual(Object.keys(BENCHMARK_MANIFEST.workloads).sort(),
   ['stress', 'typical', 'typicalFullHorizon'].sort());
 const ENGINE_MODULE_REGISTRY = JSON.parse(fs.readFileSync(path.join(__dirname,
@@ -1025,37 +1026,53 @@ function runUniqueTopDecisionChoiceProbe() {
     }
   }
 
-  const worldId = scenario.scenarioId;
-  const provided = legalActionsProvider(structuredClone(scenario.initialState), ACTOR_ID, {
-    scenarioId: worldId, phase: 'r824_full_dimension_non_tied_choice_probe'
-  });
-  assert.equal(provided.complete, true);
-  assert.equal(provided.actions.length, 3);
-  const legalActions = Runner.validateActionSet(scenario.initialState, ACTOR_ID, provided);
-  assert.equal(legalActions.length, 3);
-  const candidateSet = {
-    worldId,
-    legalActions,
-    candidateSetSha256: Runner.hashJson(legalActions),
-    hypothesisTrace: []
-  };
-  const world = {
-    worldId,
-    scenario,
-    evidenceClass: 'simulator_assumption',
-    evidenceRef: 'fixture://r824/full-dimension/non-tied-choice-probe',
-    evidenceSha256: Runner.hashJson(scenario.initialState)
-  };
+  function bindProbeWorld(probeScenario, evidenceSuffix) {
+    const worldId = probeScenario.scenarioId;
+    const provided = legalActionsProvider(structuredClone(probeScenario.initialState), ACTOR_ID, {
+      scenarioId: worldId, phase: 'r824_full_dimension_non_tied_choice_probe'
+    });
+    assert.equal(provided.complete, true);
+    assert.equal(provided.actions.length, 3);
+    const legalActions = Runner.validateActionSet(probeScenario.initialState, ACTOR_ID, provided);
+    assert.equal(legalActions.length, 3);
+    const candidateSet = {
+      worldId,
+      legalActions,
+      candidateSetSha256: Runner.hashJson(legalActions),
+      hypothesisTrace: []
+    };
+    const world = {
+      worldId,
+      scenario: probeScenario,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824/full-dimension/non-tied-choice-probe/' + evidenceSuffix,
+      evidenceSha256: Runner.hashJson(probeScenario.initialState)
+    };
+    return { world, candidateSet };
+  }
+  const { world, candidateSet } = bindProbeWorld(scenario, 'primary');
+  const comparisonScenario = structuredClone(scenario);
+  comparisonScenario.scenarioId = scenario.scenarioId + '-paired-replica';
+  comparisonScenario.sourceMatchId = scenario.sourceMatchId + '-paired-replica';
+  const { world: comparisonWorld, candidateSet: comparisonCandidateSet } =
+    bindProbeWorld(comparisonScenario, 'paired-replica');
+  assert.deepEqual(comparisonScenario.initialState, scenario.initialState,
+    'the paired decision-choice replicas must preserve the exact same root state');
+  assert.equal(comparisonScenario.randomSeed, scenario.randomSeed);
+  assert.equal(comparisonCandidateSet.candidateSetSha256, candidateSet.candidateSetSha256,
+    'same-root paired replicas must expose identical ordered candidate payloads');
+  const probeWorlds = [world, comparisonWorld];
+  const probeCandidateSets = [candidateSet, comparisonCandidateSet];
   const probeDecisionPointIdentity = createDecisionPointIdentity(world, candidateSet);
   const probePolicies = policies.slice(0, 2);
   const result = Ensemble.runOpponentPolicyEnsemble({
-    worlds: [world],
+    worlds: probeWorlds,
     opponentPolicies: probePolicies,
     legalActionsProvider,
-    verifiedRootLegalActions: legalActions,
+    verifiedRootLegalActions: candidateSet.legalActions,
     verifiedRootCandidateSetSha256: candidateSet.candidateSetSha256,
-    verifiedRootCandidateSetsByWorld: [candidateSet],
-    baselineWorldId: worldId,
+    verifiedRootCandidateSetsByWorld: probeCandidateSets,
+    baselineWorldId: world.worldId,
     legalActionProviderIdentity,
     beliefProviderIdentity,
     decisionPointIdentity: probeDecisionPointIdentity,
@@ -1063,11 +1080,11 @@ function runUniqueTopDecisionChoiceProbe() {
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
     maxCandidates: 8,
-    maxCells: probePolicies.length,
+    maxCells: probePolicies.length * probeWorlds.length,
     maxTotalBranches: 100,
     enableCellResultCache: false
   });
-  assert.equal(result.evaluation.worldCells.length, probePolicies.length);
+  assert.equal(result.evaluation.worldCells.length, probePolicies.length * probeWorlds.length);
   assert.ok(result.diagnostics.cells.every(cell => cell.status === 'complete'));
   const expectedUtilities = definition.expectedTerminalUtilities.slice().sort((a, b) => a - b);
   const uniqueTopRows = result.evaluation.worldCells.map(cell => {
@@ -1084,6 +1101,7 @@ function runUniqueTopDecisionChoiceProbe() {
       'enemy-paladin-' + definition.highThreatTargetPosition,
       'the unique win must come from removing the lethal opponent before its first reply');
     return {
+      worldId: cell.worldId,
       policyId: cell.opponentPolicyIdentity.id,
       utilities: observedUtilities,
       uniqueTopCandidateHandle: top.candidateHandle,
@@ -1092,12 +1110,15 @@ function runUniqueTopDecisionChoiceProbe() {
   });
   const pairedDecisionStability = buildPairedDecisionStabilityReport({
     allCells: result.evaluation.worldCells,
-    selectedWorlds: [world],
+    selectedWorlds: probeWorlds,
     selectedPolicies: probePolicies
   });
   const comparison = pairedDecisionStability.policyComparisons[0];
-  assert.equal(comparison.decisionChoice.compared, 1,
-    'the unique-top probe must produce one actual paired policy-choice comparison');
+  assert.equal(comparison.decisionChoice.compared, definition.pairedWorldCount,
+    'the unique-top probe must produce one non-tied paired policy-choice comparison per same-root replica');
+  assert.equal(comparison.decisionChoice.agreed, definition.pairedWorldCount,
+    'the two policies must agree on the unique terminal-utility maximum in both replicas');
+  assert.equal(comparison.decisionChoice.disagreed, 0);
   assert.equal(comparison.decisionChoice.tieWithheld, 0,
     'the unique-top probe must not hide its choice behind a tie');
   process.stdout.write('R824 non-tied terminal-utility decision probe: ' + JSON.stringify({
