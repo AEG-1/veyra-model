@@ -1458,6 +1458,62 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
   // retain a sidecar only when its prototype is plain/null. The Taunt reducer
   // has already required exact source tags for rows that may receive a tuple;
   // invalid sidecars remain absent and their effect stays in unmodeled coverage.
+  function inheritedFrostfireMaterializerField(prototype, fields) {
+    let current = prototype;
+    for (let depth = 0; current !== null; depth += 1) {
+      if (depth >= 64) return true;
+      for (let index = 0; index < fields.length; index += 1) {
+        if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(current, fields[index])) return true;
+      }
+      current = LIVE_MECHANICS_GET_PROTOTYPE_OF(current);
+    }
+    return false;
+  }
+
+  function frostfireMaterializerStateIsUncopyable(row, descriptors) {
+    const ledger = descriptors.frostfireEffects;
+    // Never erase an accessor/non-enumerable own ledger: that would turn an
+    // unknown current status into an apparently empty Engine baseline.
+    if (ledger && (!hasOwnDataDescriptorValue(ledger) || ledger.enumerable !== true)) return true;
+
+    let rowPrototype;
+    try {
+      rowPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(row);
+      if (inheritedFrostfireMaterializerField(rowPrototype, [
+        'frostfireEffects', 'frostfireEffectsFieldState', 'sourceFieldStates'
+      ])) return true;
+    } catch (_prototypeError) {
+      return true;
+    }
+
+    const legacyDescriptor = descriptors.sourceFieldStates;
+    if (!legacyDescriptor) return false;
+    if (!hasOwnDataDescriptorValue(legacyDescriptor) || legacyDescriptor.enumerable !== true
+        || !legacyDescriptor.value || typeof legacyDescriptor.value !== 'object'
+        || LIVE_MECHANICS_ARRAY_IS_ARRAY(legacyDescriptor.value)) return true;
+
+    const legacyMap = legacyDescriptor.value;
+    try {
+      const legacyPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(legacyMap);
+      if (inheritedFrostfireMaterializerField(legacyPrototype, [
+        'frostfireEffects', 'frostfireEffectsFieldState', 'sourceFieldStates'
+      ])) return true;
+      const legacyFrostfire = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        legacyMap, 'frostfireEffects'
+      );
+      if (legacyFrostfire) {
+        if (!hasOwnDataDescriptorValue(legacyFrostfire) || legacyFrostfire.enumerable !== true
+            || legacyFrostfire.value !== 'absent') return true;
+      }
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(legacyMap, 'frostfireEffectsFieldState')) {
+        return true;
+      }
+    } catch (_legacyReflectionError) {
+      return true;
+    }
+    return false;
+  }
+
   function snapshotRosterForHypothesisMaterializer(roster) {
     if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(roster)) return null;
     const output = new Array(roster.length);
@@ -1473,6 +1529,12 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       } catch (_rowError) {
         return null;
       }
+      // The later materializer receives a plain descriptor snapshot. Before
+      // discarding the source prototype/map, prove that neither carries a
+      // hidden Frostfire ledger or a contradictory legacy knownness tag.
+      // Otherwise a forged top-level 'absent' sidecar could survive while the
+      // inherited/accessor source member disappears during this projection.
+      if (frostfireMaterializerStateIsUncopyable(row, descriptors)) return null;
       const snapshot = {};
       const keys = LIVE_MECHANICS_REFLECT_OWN_KEYS(descriptors);
       for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
