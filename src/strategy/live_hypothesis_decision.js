@@ -28,6 +28,7 @@ const LIVE_EMPTY_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const LIVE_EMPTY_NUMBER = Number;
 const LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER = LIVE_EMPTY_NUMBER.isSafeInteger;
 const LIVE_EMPTY_NUMBER_MAX_SAFE_INTEGER = LIVE_EMPTY_NUMBER.MAX_SAFE_INTEGER;
+const LIVE_EMPTY_MATH_ROUND = Math.round;
 const LIVE_EMPTY_STRING = String;
 const LIVE_EMPTY_JSON = JSON;
 const LIVE_EMPTY_JSON_STRINGIFY = JSON.stringify;
@@ -911,13 +912,50 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   }
   const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Frostfire hypothesis patch requires an existing recipient');
-  const sourceFieldStates = recipient.sourceFieldStates;
-  const sourcePresent = Object.prototype.hasOwnProperty.call(recipient, 'frostfireEffects')
-    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'frostfireEffects')
-      && sourceFieldStates.frostfireEffects !== 'absent');
+  // A Frostfire patch is permitted only when R244 explicitly proved the
+  // target ledger absent. The top-level sidecar is authoritative; do not
+  // infer absence from a missing ledger value or the bounded R246 map.
+  let sourcePresent = true;
+  try {
+    const ledgerDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'frostfireEffects');
+    const knownnessDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+      recipient, 'frostfireEffectsFieldState'
+    );
+    if (knownnessDescriptor
+        && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, knownnessDescriptor, ['value'])
+        && knownnessDescriptor.enumerable === true
+        && knownnessDescriptor.value === 'absent'
+        && !ledgerDescriptor) {
+      sourcePresent = false;
+      const sourceStatesDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+        recipient, 'sourceFieldStates'
+      );
+      if (sourceStatesDescriptor) {
+        if (!LIVE_EMPTY_REFLECT_APPLY(
+          LIVE_EMPTY_HAS_OWN_PROPERTY, sourceStatesDescriptor, ['value'])
+            || !sourceStatesDescriptor.value
+            || typeof sourceStatesDescriptor.value !== 'object'
+            || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
+          sourcePresent = true;
+        } else {
+          const legacyStateDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+            sourceStatesDescriptor.value, 'frostfireEffects'
+          );
+          if (legacyStateDescriptor
+              && (!LIVE_EMPTY_REFLECT_APPLY(
+                LIVE_EMPTY_HAS_OWN_PROPERTY, legacyStateDescriptor, ['value'])
+                || legacyStateDescriptor.value !== 'absent')) {
+            sourcePresent = true;
+          }
+        }
+      }
+    }
+  } catch (_) {
+    sourcePresent = true;
+  }
   if (sourcePresent) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
-      'a Frostfire hypothesis may not overwrite a source-present frostfireEffects field');
+      'a Frostfire hypothesis requires an own-data R244 frostfireEffectsFieldState of absent and may not overwrite a present or unknown target ledger');
   }
 
   let arrayKeys;
@@ -964,11 +1002,15 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   }
   if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.remainingDamage) || effect.remainingDamage < 1
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.totalDamage) || effect.totalDamage < 1
-      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.turns) || effect.turns < 1
-      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.turnsRemaining) || effect.turnsRemaining < 1
-      || effect.remainingDamage !== effect.totalDamage
-      || effect.turnsRemaining !== effect.turns) {
-    throw new TypeError('Frostfire application state requires matching positive safe-integer damage and duration counters');
+      || effect.turns !== 2
+      || (effect.turnsRemaining !== 1 && effect.turnsRemaining !== 2)) {
+    throw new TypeError('Frostfire application state requires positive safe-integer damage and a supported two-turn clock');
+  }
+  const expectedRemainingDamage = effect.turnsRemaining === 2
+    ? effect.totalDamage
+    : effect.totalDamage - LIVE_EMPTY_MATH_ROUND(effect.totalDamage / 2);
+  if (expectedRemainingDamage < 1 || effect.remainingDamage !== expectedRemainingDamage) {
+    throw new TypeError('Frostfire remainingDamage must match the Engine rounded owner-start tick remainder');
   }
 }
 
@@ -1348,6 +1390,17 @@ function preflightSourceFieldStatesForClone(roster) {
     }
     return false;
   }
+  function inheritedFrostfireSourceState(prototype) {
+    let current = prototype;
+    for (let depth = 0; current !== null; depth += 1) {
+      if (depth >= 64) return true;
+      if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffectsFieldState')
+          || LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffects')
+          || LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'sourceFieldStates')) return true;
+      current = LIVE_EMPTY_GET_PROTOTYPE_OF(current);
+    }
+    return false;
+  }
 
   for (let rowIndex = 0; rowIndex < lengthDescriptor.value; rowIndex += 1) {
     const rowDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_EMPTY_STRING(rowIndex));
@@ -1382,11 +1435,43 @@ function preflightSourceFieldStatesForClone(roster) {
 
     let tauntUnknown = false;
     let rowPrototype = null;
+    let rowPrototypeInspectable = true;
     try {
       rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(row);
       tauntUnknown = inheritedTauntState(rowPrototype);
     } catch (_rowPrototypeError) {
       tauntUnknown = true;
+      rowPrototypeInspectable = false;
+    }
+
+    // Frostfire's R244 knownness is a separate top-level sidecar, not part of
+    // sourceFieldStates. Detach accessor/non-enumerable/inherited forms before
+    // structuredClone so an untrusted baseline getter can never become a
+    // forged data property whose value is then mistaken for explicit absence.
+    // Frostfire's ledger is also an ordinary simulator-owned state field
+    // (makeCombatant creates an empty ledger). Do not mistake that own data
+    // ledger for raw R244 source evidence. Hidden own ledgers are ambiguous
+    // only when an explicit absent sidecar would otherwise authorize a patch.
+    let frostfireKnownnessUnknown = !rowPrototypeInspectable;
+    const frostfireKnownnessDescriptor = rowDescriptors.frostfireEffectsFieldState;
+    if (frostfireKnownnessDescriptor
+        && (!hasValueDescriptor(frostfireKnownnessDescriptor)
+          || frostfireKnownnessDescriptor.enumerable !== true)) {
+      frostfireKnownnessUnknown = true;
+    } else if (frostfireKnownnessDescriptor
+        && frostfireKnownnessDescriptor.value === 'absent') {
+      const ownLedgerDescriptor = rowDescriptors.frostfireEffects;
+      if (ownLedgerDescriptor
+          && (!hasValueDescriptor(ownLedgerDescriptor) || ownLedgerDescriptor.enumerable !== true)) {
+        frostfireKnownnessUnknown = true;
+      }
+    }
+    // Check the prototype chain independently of an own sidecar. A forged
+    // own "absent" marker must not mask an inherited Frostfire ledger.
+    try {
+      if (inheritedFrostfireSourceState(rowPrototype)) frostfireKnownnessUnknown = true;
+    } catch (_frostfirePrototypeError) {
+      frostfireKnownnessUnknown = true;
     }
 
     // A safely inspectable own data tuple is source-present, including
@@ -1411,6 +1496,7 @@ function preflightSourceFieldStatesForClone(roster) {
           || !sidecarDescriptor.value || typeof sidecarDescriptor.value !== 'object'
           || LIVE_EMPTY_ARRAY_IS_ARRAY(sidecarDescriptor.value)) {
         tauntUnknown = true;
+        frostfireKnownnessUnknown = true;
       } else {
         const sidecar = sidecarDescriptor.value;
         try {
@@ -1423,6 +1509,17 @@ function preflightSourceFieldStatesForClone(roster) {
           // caller-owned prototype.
           sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
           if (inheritedTauntState(sidecarPrototype)) tauntUnknown = true;
+          if (inheritedFrostfireSourceState(sidecarPrototype)) {
+            frostfireKnownnessUnknown = true;
+          }
+          const legacyFrostfireDescriptor = sidecarDescriptors.frostfireEffects;
+          const misplacedFrostfireStateDescriptor = sidecarDescriptors.frostfireEffectsFieldState;
+          if ((legacyFrostfireDescriptor
+              && (!hasValueDescriptor(legacyFrostfireDescriptor)
+                || legacyFrostfireDescriptor.enumerable !== true))
+              || misplacedFrostfireStateDescriptor) {
+            frostfireKnownnessUnknown = true;
+          }
           // A present accessor/non-enumerable tuple tag is unknown, not absent.
           for (let index = 0; index < tauntFields.length; index += 1) {
             const descriptor = sidecarDescriptors[tauntFields[index]];
@@ -1493,7 +1590,7 @@ function preflightSourceFieldStatesForClone(roster) {
     // If no sidecar or inherited Taunt state needs detaching, keep the original
     // row. Otherwise build a plain own-data row so clone cannot erase inherited
     // Taunt state before the explicit 'unverified' tags are materialized.
-    if (!safeSidecar) {
+    if (!safeSidecar && !frostfireKnownnessUnknown) {
       detachedRoster[rowIndex] = row;
       continue;
     }
@@ -1503,6 +1600,7 @@ function preflightSourceFieldStatesForClone(roster) {
     for (let keyIndex = 0; keyIndex < rowKeys.length; keyIndex += 1) {
       const key = rowKeys[keyIndex];
       if (typeof key !== 'string' || key === 'sourceFieldStates'
+          || (frostfireKnownnessUnknown && key === 'frostfireEffectsFieldState')
           || (isTauntField(key) && (!sourceTuplePresent || tauntUnknown))) continue;
       const descriptor = rowDescriptors[key];
       if (!descriptor || descriptor.enumerable !== true) continue;
@@ -1515,9 +1613,16 @@ function preflightSourceFieldStatesForClone(roster) {
         value: descriptor.value, enumerable: true, configurable: true, writable: true
       });
     }
-    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
-      value: safeSidecar, enumerable: true, configurable: true, writable: true
-    });
+    if (safeSidecar) {
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
+        value: safeSidecar, enumerable: true, configurable: true, writable: true
+      });
+    }
+    if (frostfireKnownnessUnknown) {
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'frostfireEffectsFieldState', {
+        value: 'uninspectable', enumerable: true, configurable: true, writable: true
+      });
+    }
     detachedRoster[rowIndex] = safeRow;
     changed = true;
   }
@@ -1614,7 +1719,11 @@ function buildLiveHypothesisSet({
         record(patch, 'hypothesis patch');
         validateHypothesisPatch({ ...patch, roster: baseline });
       }
-      return clone(option);
+      return snapshotLiveProviderData(
+        option,
+        'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']',
+        { nodes: 0, active: [], activeCount: 0 }
+      );
     });
     return { id: group.id, rationale: group.rationale, evidenceRefs: liveProviderArraySlice(group.evidenceRefs, 0), options };
   });

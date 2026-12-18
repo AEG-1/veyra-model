@@ -4159,4 +4159,64 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'deleteProperty'), original.reflectDelete);
 }
 
+
+//
+// R244 carries Frostfire ledger knownness as a separate own-data field,
+// not as an extension of the strict R246 Stun/Burn sourceFieldStates tuple.
+//
+{
+  const baseline = transitionWith(noMutationResolver)(makeRoster(), action(), {
+    rng: new RandomStream(772),
+    eventKey: 'native-token-ledger-frostfire-field-state'
+  });
+  const roster = makeRoster();
+  const target = roster[1];
+  target.sourceFieldStates = {
+    chaosMarks: 'number_zero',
+    stunTurns: 'number_zero',
+    burnTurns: 'number_zero',
+    burnDamagePenaltyActive: 'boolean_false',
+    burnActionPending: 'boolean_false'
+  };
+  target.frostfireEffectsFieldState = 'absent';
+  const result = transitionWith(noMutationResolver)(roster, action(), {
+    rng: new RandomStream(772),
+    eventKey: 'native-token-ledger-frostfire-field-state'
+  });
+  assert.equal(result.afterState[1].frostfireEffectsFieldState, 'absent',
+    'Native snapshots preserve the separate optional Frostfire ledger-knownness field');
+  assert.equal(result.afterState[0].tokens, baseline.afterState[0].tokens,
+    'the additional optional field must not change the same transaction token settlement');
+  assert.equal(result.afterState[0].tokens, 9,
+    'the independent 5-cost / 4-gain contract settles the owner from 10 to 9 tokens');
+}
+
+{
+  const roster = makeRoster();
+  roster[1].sourceFieldStates = {
+    chaosMarks: 'number_zero',
+    stunTurns: 'number_zero',
+    burnTurns: 'number_zero',
+    burnDamagePenaltyActive: 'boolean_false',
+    burnActionPending: 'boolean_false',
+    unexpectedMechanicLedger: 'nonempty_array'
+  };
+  let resolverCalls = 0;
+  const transition = transitionWith(({ state }) => {
+    resolverCalls += 1;
+    return noMutationResolver({ state });
+  });
+  assert.throws(() => transition(roster, action(), {
+    rng: new RandomStream(773),
+    eventKey: 'native-token-ledger-unknown-source-tag'
+  }), error => error?.code === 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID'
+    && error.field === 'sourceFieldStates'
+    && error.reason === 'unknown_member',
+  'the Native source-field schema must continue rejecting unregistered provenance tags');
+  assert.equal(resolverCalls, 0,
+    'unknown source-field tags fail before resolver invocation or token settlement');
+  assert.equal(roster[0].tokens, 10,
+    'a rejected unknown source-field tag leaves the caller-owned roster unchanged');
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');

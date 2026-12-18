@@ -1451,12 +1451,11 @@ const NATIVE_MECHANIC_STATE_FIELD_NAMES = Object.freeze([
 const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
   'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
 ]);
-// The maintained R244 Native producer emits at most 32 source tags:
+// The maintained R244 Native producer emits at most 32 strict source tags:
 // 10 core Engine fields + 4 Poison/Bleed fields + 2 Revive fields +
 // 5 R246 Stun/Burn fields + 3 Taunt fields + 7 current combat-profile
-// fields + alive. Keep this bounded consumer ceiling aligned with the
-// exact producer projection; roster rows with fewer role-applicable profile
-// fields naturally emit fewer tags.
+// fields + alive. Frostfire ledger knownness is a separate top-level
+// `frostfireEffectsFieldState` sidecar, not an R246 source-map member.
 const NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS = Object.freeze([
   // R244 core combatant fields (role is present only when it supplies class).
   'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',

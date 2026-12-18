@@ -1915,6 +1915,96 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
 
+  function assertR244FrostfireVariant(variant, configureRow, expectedState) {
+      const variantPayload = structuredClone(payload);
+      const variantRecipientRow = variantPayload.teams.ally.players_by_num['2'];
+      configureRow(variantRecipientRow);
+      const variantNormalized = gameClientState.normalizeGameClientBattleState(variantPayload, {
+        pageUserId: 'u-1',
+        myBattleSide: 'ally'
+      });
+      const variantBridge = gameClientState.buildGameClientNativeEngineInput({
+        payload: variantPayload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally'
+      });
+      const variantRecipient = variantBridge.roster.find(unit => unit.id === 'game-client:ally:2');
+      assert.equal(variantRecipient.frostfireEffectsFieldState, expectedState);
+      assert.equal(Object.hasOwn(variantRecipient, 'frostfireEffects'), false);
+      assert.equal(Object.hasOwn(variantRecipient.sourceFieldStates, 'frostfireEffects'), false,
+        'Frostfire stays outside the strict Stun/Burn sourceFieldStates map');
+  
+      const variantDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+        matchId: variantNormalized.match.matchId,
+        lastLogId: variantNormalized.stream.lastLogId,
+        turnNo: variantNormalized.match.turnNo,
+        actorBattleKey: variantNormalized.turn.key,
+        viewerUserId: variantNormalized.me.userId,
+        viewerSide: variantNormalized.turn.side,
+        pageUserId: 'u-1',
+        pageUserIdType: variantNormalized.decision.pageUserIdType,
+        skills: variantPayload.me.skills.map((skill, index) => ({
+          id: skill.id,
+          name: skill.name,
+          targetType: skill.target,
+          tokenCost: null,
+          resourceCost: null,
+          requiresFullResource: false,
+          descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
+        }))
+      });
+      const variantProvider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
+      const variantContext = {
+        ...context,
+        rootConstruction: {
+          matchId: variantNormalized.match.matchId,
+          lastLogId: variantNormalized.stream.lastLogId,
+          turnNo: variantNormalized.match.turnNo,
+          actorBattleKey: variantNormalized.turn.key,
+          viewerUserId: variantNormalized.me.userId,
+          viewerSide: variantNormalized.turn.side
+        },
+        currentViewerSkillDescriptorBinding: variantDescriptorBinding,
+        gameClientState: variantPayload,
+        gameClientNormalizedState: variantNormalized,
+        gameClientNativeIdToBattleKey: variantBridge.nativeIdToBattleKey,
+        gameClientActorBattleKey: variantBridge.actorBattleKey,
+        gameClientActorId: variantBridge.actorId
+      };
+      const variantLegal = variantProvider(variantBridge.roster, variantBridge.actorId, variantContext);
+      assert.equal(variantLegal.length, 1,
+        'the same source-backed Revive candidate remains admissible for each Frostfire state');
+      const variantResult = NativeTransition.createNativeActionTransition()(
+        variantBridge.roster, variantLegal[0], {
+          rng: new RandomStream(1801),
+          eventKey: 'r244-revive-frostfire-' + variant
+        }
+      );
+      assert.equal(variantResult.events[0].skill, 'Revive',
+        'maintained NativeTransition consumes the R244 roster without widening sourceFieldStates');
+    }
+  
+    assertR244FrostfireVariant('present', row => {
+      row.frostfireEffects = [{
+        remainingDamage: 20, totalDamage: 20, turns: 2, turnsRemaining: 2
+      }];
+    }, 'nonempty_array');
+  
+    let frostfireGetterCalls = 0;
+    assertR244FrostfireVariant('accessor', row => {
+      Object.defineProperty(row, 'frostfireEffects', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          frostfireGetterCalls += 1;
+          throw new Error('Frostfire source accessor must not be invoked');
+        }
+      });
+    }, 'accessor');
+    assert.equal(frostfireGetterCalls, 0,
+      'accessor knownness stays diagnostic and never executes the caller getter');
+
+
   // The Engine must revalidate the exact token-readiness receipt that admitted
   // this same-response candidate. Balance, skill cost, post-cost balance and
   // the canonical evidence pair are separate invariants; none can be edited
