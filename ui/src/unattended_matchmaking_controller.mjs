@@ -499,6 +499,13 @@ export function createUnattendedMatchmakingController({
         return;
       }
       if (result.status === 'queued') {
+        if (pending?.operation === 'start') {
+          // A queue/match observation is not proof that the exact start request
+          // was not applied. Only an explicit not_applied result permits retry.
+          status = 'ambiguous_reconciliation_required';
+          lastRequestOutcome = 'ambiguous';
+          return;
+        }
         pending = null;
         matchedMatchId = null;
         status = 'queued';
@@ -514,6 +521,14 @@ export function createUnattendedMatchmakingController({
         if (expectedMatchId !== null && result.matchId !== expectedMatchId) {
           status = 'ambiguous_reconciliation_required';
           lastErrorCode = 'MATCHMAKING_ADAPTER_RESULT_INVALID';
+          lastRequestOutcome = 'ambiguous';
+          return;
+        }
+        if (expectedMatchId !== null) {
+          // Seeing the same match still marked "matched" does not prove that
+          // the previous start request was not processed. Keep its identity
+          // pending until reconciliation says not_applied or confirms start.
+          status = 'ambiguous_reconciliation_required';
           lastRequestOutcome = 'ambiguous';
           return;
         }
