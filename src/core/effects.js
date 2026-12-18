@@ -234,11 +234,12 @@ const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
 // Only exact row objects emitted by addRain may be refreshed in place. Queue
 // rows restored from snapshots or supplied by callers are staged as new rows.
 const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS = new EFFECTS_WEAKSET_CONSTRUCTOR();
-// Rain queue/row identities are separate capabilities. Only rows created by
-// this module may be refreshed in place; caller wrappers and Proxy rows fail
-// closed before an attacker-controlled defineProperty trap can run.
-const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES = new WeakSet();
-const ENGINE_OWNED_BLACK_SKY_RAIN_ROWS = new WeakSet();
+// Compatibility alias for clone helpers: both names refer to the same private
+// capability so an Engine preview clone and live refresh apply one trust rule.
+const ENGINE_OWNED_BLACK_SKY_RAIN_ROWS = ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS;
+// Queue arrays are separate capabilities: only arrays created or committed by
+// this module may be treated as replaceable Engine-owned queue containers.
+const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES = new EFFECTS_WEAKSET_CONSTRUCTOR();
 const TAUNT_SOURCES = effectsSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
 function assertEngineOwnedAegisParticipant(participant, label) {
