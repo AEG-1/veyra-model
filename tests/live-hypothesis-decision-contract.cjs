@@ -228,6 +228,7 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
 // Browser presentation receives a reduced action descriptor: no actor/target
 // identifiers or private skill names, but enough identity, target, cost and
 // readiness evidence to distinguish candidates within this response.
+let presentationAction;
 {
   const readinessGates = {
     cooldown: { status: 'satisfied' },
@@ -238,7 +239,7 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
     modeRestrictions: { status: 'satisfied' },
     skillSpecificRestrictions: { status: 'satisfied' }
   };
-  const presentationAction = {
+  presentationAction = {
     ...legalActions[0],
     kind: 'atk',
     targetId: 'private-target-identity',
