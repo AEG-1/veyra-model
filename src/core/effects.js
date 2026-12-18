@@ -4421,6 +4421,190 @@ function tickFrostfireWhenDue(unit) {
   return events;
 }
 
+const DOT_OWNER_START_ROOT_FIELDS = [
+  'hp', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+  'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+  'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle',
+  'miracleThreadUsed', 'miracleThreadHealCut', 'frostfireEffects',
+  'dotOwnerStartTicksApplied', 'burnActionPending'
+];
+const DOT_OWNER_START_LAYER_FIELDS = [
+  'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+  'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
+];
+
+function dotOwnerStartStateFailure(field, reason, message) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    message || 'Owner-start DoT transaction could not safely snapshot target state: ' + field
+  );
+  error.code = 'STRATEGY_DOT_OWNER_START_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function sameDotOwnerStartDescriptor(actual, expected) {
+  if (actual === null || expected === null) return actual === expected;
+  if (!actual || !expected) return false;
+  const actualData = effectsHasOwnProperty(actual, 'value');
+  const expectedData = effectsHasOwnProperty(expected, 'value');
+  if (actualData !== expectedData
+      || actual.enumerable !== expected.enumerable
+      || actual.configurable !== expected.configurable) return false;
+  if (actualData) {
+    return EFFECTS_OBJECT_IS(actual.value, expected.value)
+      && actual.writable === expected.writable;
+  }
+  return EFFECTS_OBJECT_IS(actual.get, expected.get)
+    && EFFECTS_OBJECT_IS(actual.set, expected.set);
+}
+
+function readDotOwnerStartDescriptor(owner, key, field) {
+  try {
+    return EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(owner, key) || null;
+  } catch (_reflectionError) {
+    dotOwnerStartStateFailure(field, 'reflection_failure');
+  }
+}
+
+function readDotOwnerStartEntry(entry) {
+  return readDotOwnerStartDescriptor(entry.owner, entry.key, entry.field);
+}
+
+function assertDotOwnerStartSnapshotUnchanged(snapshot) {
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
+      const entry = snapshot.rootEntries[index];
+      const actual = readDotOwnerStartEntry(entry);
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) {
+        dotOwnerStartStateFailure(entry.field, 'destination_changed_after_preflight');
+      }
+    }
+    for (let index = 0; index < snapshot.layerEntries.length; index += 1) {
+      const entry = snapshot.layerEntries[index];
+      const actual = readDotOwnerStartEntry(entry);
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) {
+        dotOwnerStartStateFailure(entry.field, 'destination_changed_after_preflight');
+      }
+    }
+  }
+}
+
+function captureDotOwnerStartTransaction(unit) {
+  const rootEntries = [];
+  const layerEntries = [];
+  for (let index = 0; index < DOT_OWNER_START_ROOT_FIELDS.length; index += 1) {
+    const key = DOT_OWNER_START_ROOT_FIELDS[index];
+    const descriptor = readDotOwnerStartDescriptor(unit, key, key);
+    effectsAppendArrayValue(rootEntries, { owner: unit, key, field: key, descriptor });
+  }
+  for (let index = 0; index < DOT_OWNER_START_LAYER_FIELDS.length; index += 1) {
+    const key = DOT_OWNER_START_LAYER_FIELDS[index];
+    const parent = rootEntries.find(entry => entry.key === key);
+    if (!parent || !parent.descriptor
+        || !effectsHasOwnProperty(parent.descriptor, 'value')
+        || !parent.descriptor.value || typeof parent.descriptor.value !== 'object') continue;
+    const record = parent.descriptor.value;
+    const descriptor = readDotOwnerStartDescriptor(record, 'remaining', key + '.remaining');
+    effectsAppendArrayValue(layerEntries, {
+      owner: record, key: 'remaining', field: key + '.remaining', descriptor
+    });
+  }
+  const snapshot = { rootEntries, layerEntries };
+  assertDotOwnerStartSnapshotUnchanged(snapshot);
+  return snapshot;
+}
+
+function dotOwnerStartSnapshotMatches(snapshot) {
+  let matches = true;
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
+      const entry = snapshot.rootEntries[index];
+      let actual;
+      try { actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null; }
+      catch (_reflectionError) { matches = false; continue; }
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) matches = false;
+    }
+    for (let index = 0; index < snapshot.layerEntries.length; index += 1) {
+      const entry = snapshot.layerEntries[index];
+      let actual;
+      try { actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null; }
+      catch (_reflectionError) { matches = false; continue; }
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)) matches = false;
+    }
+  }
+  return matches;
+}
+
+function restoreDotOwnerStartEntry(entry) {
+  try {
+    return entry.descriptor === null
+      ? EFFECTS_REFLECT_DELETE_PROPERTY(entry.owner, entry.key)
+      : EFFECTS_REFLECT_DEFINE_PROPERTY(entry.owner, entry.key, entry.descriptor);
+  } catch (_restoreError) {
+    return false;
+  }
+}
+
+function rollbackDotOwnerStartTransaction(unit, snapshot, cause) {
+  if (dotOwnerStartSnapshotMatches(snapshot)) return;
+  let rollbackFailureField = null;
+
+  // Restore nested layer balances before restoring their parent references.
+  for (let index = snapshot.layerEntries.length - 1; index >= 0; index -= 1) {
+    const entry = snapshot.layerEntries[index];
+    if (!restoreDotOwnerStartEntry(entry) && rollbackFailureField === null) {
+      rollbackFailureField = entry.field;
+    }
+  }
+  for (let index = snapshot.rootEntries.length - 1; index >= 0; index -= 1) {
+    const entry = snapshot.rootEntries[index];
+    if (!restoreDotOwnerStartEntry(entry) && rollbackFailureField === null) {
+      rollbackFailureField = entry.field;
+    }
+  }
+
+  // Proxy restoration traps may mutate a sibling already restored. Verify the
+  // complete root and nested write set only after every trap has returned.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < snapshot.rootEntries.length; index += 1) {
+      const entry = snapshot.rootEntries[index];
+      let actual;
+      try { actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null; }
+      catch (_reflectionError) {
+        if (rollbackFailureField === null) rollbackFailureField = entry.field;
+        continue;
+      }
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)
+          && rollbackFailureField === null) rollbackFailureField = entry.field;
+    }
+    for (let index = 0; index < snapshot.layerEntries.length; index += 1) {
+      const entry = snapshot.layerEntries[index];
+      let actual;
+      try { actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.owner, entry.key) || null; }
+      catch (_reflectionError) {
+        if (rollbackFailureField === null) rollbackFailureField = entry.field;
+        continue;
+      }
+      if (!sameDotOwnerStartDescriptor(actual, entry.descriptor)
+          && rollbackFailureField === null) rollbackFailureField = entry.field;
+    }
+  }
+
+  if (rollbackFailureField !== null) {
+    const error = new EFFECTS_ERROR_CONSTRUCTOR(
+      'Owner-start DoT transaction failed and rollback could not be verified'
+    );
+    error.code = 'STRATEGY_DOT_OWNER_START_ROLLBACK_FAILED';
+    error.field = rollbackFailureField;
+    error.rollbackVerified = false;
+    error.cause = cause;
+    throw error;
+  }
+}
+
 function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {}) {
   const events = [];
   if (!unit.alive) return events;
@@ -4453,31 +4637,46 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
     assertShieldDamageResolvable(unit);
   }
 
-  events.push(...tickFrostfireWhenDue(unit));
-  unit.dotOwnerStartTicksApplied = true;
-  // Captured target-owned DOT order: Frostfire → Poison → Burn → Bleed.
-  // Black Sky rain is caster-owned and is resolved separately by
-  // tickBlackSkyRainWhenDue(owner, combatants), not on this target's turn.
-  if (unit.alive && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
-    // R338: damage resolves at owner-start; duration is consumed at owner-end.
-    events.push(applyDamage(unit, poisonTickAmount, { source: 'poison', tag: 'poison_tick' }));
+  // Each individual damage call is transactional, but the ordered owner-start
+  // sequence spans several calls. Snapshot the complete target-owned write set
+  // before the first tick so a later descriptor/commit failure cannot leave
+  // Frostfire or Poison consumed while Burn/Bleed remains unapplied.
+  const ownerStartSnapshot = captureDotOwnerStartTransaction(unit);
+  try {
+    const frostfireEvents = tickFrostfireWhenDue(unit);
+    for (let index = 0; index < frostfireEvents.length; index += 1) {
+      effectsAppendArrayValue(events, frostfireEvents[index]);
+    }
+    unit.dotOwnerStartTicksApplied = true;
+    // Captured target-owned DOT order: Frostfire → Poison → Burn → Bleed.
+    // Black Sky rain is caster-owned and is resolved separately by
+    // tickBlackSkyRainWhenDue(owner, combatants), not on this target's turn.
+    if (unit.alive && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
+      // R338: damage resolves at owner-start; duration is consumed at owner-end.
+      effectsAppendArrayValue(events,
+        applyDamage(unit, poisonTickAmount, { source: 'poison', tag: 'poison_tick' }));
+    }
+    // Captured turn groups place Burn after Poison and before Bleed when they
+    // overlap. The outgoing-damage penalty has its own state clock: a final
+    // tick carries it through the upcoming action unless a captured cleanse has
+    // already cleared burnDamagePenaltyActive. The Native lifecycle sets the
+    // one-action latch only after confirming the actor survives all owner-start DOT.
+    if (unit.alive && burnStatus.turns > 0) {
+      effectsAppendArrayValue(events, tickBurnWhenDueWithSnapshot(unit, {
+        outgoingPenaltyForAction: burnOutgoingPenaltyForAction,
+        statusSnapshot: burnStatus
+      }));
+    }
+    if (unit.alive && bleedStatus.stacks > 0 && bleedStatus.turns > 0) {
+      // R338: retain the captured stacks/duration through the recipient's action.
+      effectsAppendArrayValue(events,
+        applyDamage(unit, bleedTickAmount, { source: 'bleed', tag: 'bleed_tick' }));
+    }
+    return events;
+  } catch (ownerStartError) {
+    rollbackDotOwnerStartTransaction(unit, ownerStartSnapshot, ownerStartError);
+    throw ownerStartError;
   }
-  // Captured turn groups place Burn after Poison and before Bleed when they
-  // overlap. The outgoing-damage penalty has its own state clock: a final
-  // tick carries it through the upcoming action unless a captured cleanse has
-  // already cleared burnDamagePenaltyActive. The native lifecycle sets the
-  // one-action latch only after confirming the actor survives all owner-start DOT.
-  if (unit.alive && burnStatus.turns > 0) {
-    events.push(tickBurnWhenDueWithSnapshot(unit, {
-      outgoingPenaltyForAction: burnOutgoingPenaltyForAction,
-      statusSnapshot: burnStatus
-    }));
-  }
-  if (unit.alive && bleedStatus.stacks > 0 && bleedStatus.turns > 0) {
-    // R338: retain the captured stacks/duration through the recipient's action.
-    events.push(applyDamage(unit, bleedTickAmount, { source: 'bleed', tag: 'bleed_tick' }));
-  }
-  return events;
 }
 function tickBurnWhenDueWithSnapshot(unit, {
   outgoingPenaltyForAction = false,

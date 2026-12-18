@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const skillRiders = require('../data/skill_riders.json');
 
-const { makeCombatant, addFrostfire, tickFrostfireWhenDue } = api.effects;
+const { makeCombatant, addFrostfire, tickFrostfireWhenDue, tickStartOfOwnerTurn } = api.effects;
 
 function makeStatusProcExchange() {
   const attacker=makeCombatant({
@@ -1559,5 +1559,60 @@ assert.throws(
   () => tickFrostfireWhenDue(duplicate),
   error => error.code === 'FROSTFIRE_ACTIVE_STACK_STATE_UNSUPPORTED'
 );
+
+
+// Owner-start spans several individually transactional damage calls. If a
+// later Poison/Burn/Bleed destination fails after an earlier Frostfire tick
+// and Poison tick have committed, the complete owner-start write set rolls back.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-cross-tick-rollback',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 2,
+    poisoned: true,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  addFrostfire(unit, 100, 2);
+  const originalEffects = unit.frostfireEffects;
+  const originalRow = originalEffects[0];
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(inner, key) {
+      // Frostfire (50) and Poison (10) have already committed when HP reaches
+      // 940. Fail the subsequent Burn HP preflight exactly once.
+      if (key === 'hp' && inner.hp === 940 && !injected) {
+        injected = true;
+        throw new Error('opaque later Burn HP descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'reflection_failure');
+  assert.equal(injected, true,
+    'the injected later-tick failure must occur after Frostfire and Poison damage');
+  assert.equal(unit.hp, 1000,
+    'the prior Frostfire and Poison HP commits must be rolled back');
+  assert.strictEqual(unit.frostfireEffects, originalEffects,
+    'the original target-scoped Frostfire parent must be restored');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow,
+    'the original Frostfire row identity must be restored');
+  assert.deepEqual(originalRow, {
+    remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2
+  }, 'the earlier Frostfire tick must not consume its row');
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'the failed owner-start phase must remain retryable');
+  assert.equal(unit.poisonTurns, 2);
+  assert.equal(unit.poisoned, true);
+  assert.equal(unit.burnTurns, 2);
+  assert.equal(unit.burnDamagePenaltyActive, true);
+  assert.equal(unit.burnActionPending, false);
+}
 
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');
