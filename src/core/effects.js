@@ -4554,7 +4554,7 @@ function restoreDotOwnerStartEntry(entry) {
   }
 }
 
-function rollbackDotOwnerStartTransaction(unit, snapshot, cause) {
+function rollbackDotOwnerStartTransaction(snapshot, cause) {
   if (dotOwnerStartSnapshotMatches(snapshot)) return;
   let rollbackFailureField = null;
 
@@ -4680,7 +4680,7 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
     }
     return events;
   } catch (ownerStartError) {
-    rollbackDotOwnerStartTransaction(unit, ownerStartSnapshot, ownerStartError);
+    rollbackDotOwnerStartTransaction(ownerStartSnapshot, ownerStartError);
     throw ownerStartError;
   }
 }
