@@ -2,6 +2,20 @@
 
 const Effects = __require('src/core/effects.js');
 
+// Capture page-realm reflection primitives before any source-owned descriptor
+// or Proxy trap is inspected in the Taunt hypothesis path.
+const LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const LIVE_MECHANICS_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS = Object.getOwnPropertyDescriptors;
+const LIVE_MECHANICS_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const LIVE_MECHANICS_DEFINE_PROPERTY = Object.defineProperty;
+const LIVE_MECHANICS_ARRAY_IS_ARRAY = Array.isArray;
+const LIVE_MECHANICS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const LIVE_MECHANICS_REFLECT_APPLY = Reflect.apply;
+const LIVE_MECHANICS_OBJECT_PROTOTYPE = Object.prototype;
+const LIVE_MECHANICS_NUMBER_IS_FINITE = Number.isFinite;
+
+
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
@@ -409,6 +423,7 @@ function buildLiveMechanicsHypothesisSet({
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = new Set();
   const statusSensitivityByMechanicRecipient = new Map();
+  const tauntCandidateEvents = [];
   const incompleteStatusRecipients = new Set();
   let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new Map();
@@ -840,8 +855,14 @@ const seenAegisLogIds = new Set();
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
       recordUnmodeledMechanic('Taunt', recipientId, row.logId,
-        'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder; the row does not prove application outcome, caster/source-owned duration, taunt skip latch, target-priority behavior or expiry. No Taunt state patch, finite lifecycle hypothesis or action recommendation is emitted.',
+        'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder. The maintained Engine models Taunt as a one-owner-action caster-owned tuple; bounded active/inactive worlds are simulator assumptions only and do not establish that the event applied.',
         sourceActorId, 'application_and_taunt_lifecycle_unresolved');
+      tauntCandidateEvents.push({
+        sourceActorId,
+        recipientId,
+        logId: row.logId,
+        isFinalResponseEvent: row.logId === eventEvidence.cursor.lastLogId
+      });
       continue;
     }
     if (row.effect === 'Frostfire') {
@@ -1107,6 +1128,229 @@ const seenAegisLogIds = new Set();
         options
       });
     }
+  // A Taunt event is useful for conditional target reasoning even though
+  // it does not prove application. The Engine's known rule is caster-owned:
+  // compare the explicit inactive tuple with the one-owner-action active
+  // tuple, and never move the aura to the logged target. Multiple events or
+  // any already-observed caster tuple keep the event unmodeled only.
+  function hasOwnDataDescriptorValue(descriptor) {
+    return descriptor != null
+      && LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, descriptor, ['value']);
+  }
+
+  function ownEnumerableDataValue(unit, field) {
+    try {
+      const descriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+      if (!descriptor || !hasOwnDataDescriptorValue(descriptor)
+          || descriptor.enumerable !== true) return null;
+      return { value: descriptor.value };
+    } catch (_reflectionError) {
+      return null;
+    }
+  }
+
+  function inspectPlainSourceStateMap(sourceActor) {
+    try {
+      const states = ownEnumerableDataValue(sourceActor, 'sourceFieldStates');
+      if (!states || !states.value || typeof states.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(states.value)) return null;
+      const prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(states.value);
+      if (prototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE && prototype !== null) return null;
+      return states.value;
+    } catch (_sidecarReflectionError) {
+      // An uninspectable sidecar is unknown, never evidence of source absence.
+      return null;
+    }
+  }
+
+  // The hypothesis materializer takes a structuredClone snapshot. Never pass
+  // caller-owned row prototypes, source-sidecar accessors or inherited tags
+  // through that boundary: copy only own enumerable data descriptors, and
+  // retain a sidecar only when its prototype is plain/null. The Taunt reducer
+  // has already required exact source tags for rows that may receive a tuple;
+  // invalid sidecars remain absent and their effect stays in unmodeled coverage.
+  function snapshotRosterForHypothesisMaterializer(roster) {
+    if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(roster)) return null;
+    const output = new Array(roster.length);
+    for (let rowIndex = 0; rowIndex < roster.length; rowIndex += 1) {
+      const rowDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(roster, String(rowIndex));
+      if (!rowDescriptor || !hasOwnDataDescriptorValue(rowDescriptor)
+          || !rowDescriptor.value || typeof rowDescriptor.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(rowDescriptor.value)) return null;
+      const row = rowDescriptor.value;
+      let descriptors;
+      try {
+        descriptors = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS(row);
+      } catch (_rowError) {
+        return null;
+      }
+      const snapshot = {};
+      const keys = LIVE_MECHANICS_REFLECT_OWN_KEYS(descriptors);
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
+        const descriptor = descriptors[key];
+        if (key === 'sourceFieldStates') {
+          if (!descriptor || !hasOwnDataDescriptorValue(descriptor)
+              || descriptor.enumerable !== true
+              || !descriptor.value || typeof descriptor.value !== 'object'
+              || LIVE_MECHANICS_ARRAY_IS_ARRAY(descriptor.value)) continue;
+          let sidecarPrototype;
+          let sidecarDescriptors;
+          try {
+            sidecarPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(descriptor.value);
+            if (sidecarPrototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE && sidecarPrototype !== null) {
+              continue;
+            }
+            sidecarDescriptors = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS(descriptor.value);
+          } catch (_sidecarError) {
+            continue;
+          }
+          const sidecarSnapshot = {};
+          const sidecarKeys = LIVE_MECHANICS_REFLECT_OWN_KEYS(sidecarDescriptors);
+          for (let sidecarIndex = 0; sidecarIndex < sidecarKeys.length; sidecarIndex += 1) {
+            const sidecarKey = sidecarKeys[sidecarIndex];
+            const sidecarField = sidecarDescriptors[sidecarKey];
+            if (!sidecarField || !hasOwnDataDescriptorValue(sidecarField)
+                || sidecarField.enumerable !== true) continue;
+            LIVE_MECHANICS_DEFINE_PROPERTY(sidecarSnapshot, sidecarKey, {
+              value: sidecarField.value, enumerable: true, configurable: true, writable: true
+            });
+          }
+          LIVE_MECHANICS_DEFINE_PROPERTY(snapshot, key, {
+            value: sidecarSnapshot, enumerable: true, configurable: true, writable: true
+          });
+          continue;
+        }
+        if (!descriptor || !hasOwnDataDescriptorValue(descriptor) || !descriptor.enumerable) continue;
+        LIVE_MECHANICS_DEFINE_PROPERTY(snapshot, key, {
+          value: descriptor.value, enumerable: true, configurable: true, writable: true
+        });
+      }
+      output[rowIndex] = snapshot;
+    }
+    return output;
+  }
+
+  function hasExactSourceStateTag(stateMap, field, expected) {
+    try {
+      const tag = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(stateMap, field);
+      return Boolean(tag && hasOwnDataDescriptorValue(tag)
+        && tag.enumerable === true && tag.value === expected);
+    } catch (_reflectionError) {
+      return false;
+    }
+  }
+
+  function casterLifeIsKnown(sourceActor) {
+    const viewer = unitsById.get(String(actorId));
+    if (!viewer || !sourceActor || viewer.side === sourceActor.side) return false;
+    const alive = ownEnumerableDataValue(sourceActor, 'alive');
+    const hp = ownEnumerableDataValue(sourceActor, 'hp');
+    if (!alive || alive.value !== true || !hp
+        || typeof hp.value !== 'number' || !LIVE_MECHANICS_NUMBER_IS_FINITE(hp.value) || hp.value <= 0) return false;
+    const stateMap = inspectPlainSourceStateMap(sourceActor);
+    return stateMap !== null
+      && hasExactSourceStateTag(stateMap, 'alive', 'boolean_true')
+      && hasExactSourceStateTag(stateMap, 'hp', 'number_positive');
+  }
+
+  function casterTauntTupleIsUnobserved(sourceActor) {
+    const fields = ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'];
+    try {
+      for (let index = 0; index < fields.length; index += 1) {
+        if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(sourceActor, fields[index])) return false;
+      }
+      const stateMap = inspectPlainSourceStateMap(sourceActor);
+      if (stateMap === null) return false;
+      for (let index = 0; index < fields.length; index += 1) {
+        if (!hasExactSourceStateTag(stateMap, fields[index], 'absent')) return false;
+      }
+      let prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(sourceActor);
+      for (let depth = 0; prototype !== null; depth += 1) {
+        if (depth >= 64) return false;
+        for (let index = 0; index < fields.length; index += 1) {
+          if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(prototype, fields[index])) return false;
+        }
+        prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(prototype);
+      }
+      return true;
+    } catch (_reflectionError) {
+      return false;
+    }
+  }
+
+  // Multiple current-response Taunt candidates cannot establish whether the
+  // caster refresh was consumed or remains active. Reassert the grouped
+  // unmodeled blocker here as well as at event projection; recordUnmodeledMechanic
+  // deduplicates by mechanic/source/recipient and retains both exact log IDs.
+  if (tauntCandidateEvents.length > 1) {
+    for (let eventIndex = 0; eventIndex < tauntCandidateEvents.length; eventIndex += 1) {
+      const event = tauntCandidateEvents[eventIndex];
+      recordUnmodeledMechanic(
+        'Taunt',
+        event.recipientId,
+        event.logId,
+        'Multiple same-response Taunt candidate events may represent refreshes or a consumed caster-owner action; their sequence does not establish one current caster tuple.',
+        event.sourceActorId,
+        'application_and_taunt_lifecycle_unresolved'
+      );
+    }
+  }
+
+  const tauntHypothesisGroups = [];
+  if (tauntCandidateEvents.length === 1) {
+    const event = tauntCandidateEvents[0];
+    const sourceActor = unitsById.get(String(event.sourceActorId));
+    const recipient = unitsById.get(String(event.recipientId));
+    if (event.isFinalResponseEvent && sourceActor && recipient
+        && casterLifeIsKnown(sourceActor) && casterTauntTupleIsUnobserved(sourceActor)) {
+      const evidenceRefs = [liveRef(matchId, event.logId)];
+      const inactive = {
+        tauntTurnsRemaining: 0,
+        tauntSkipNextOwnerEnd: false,
+        tauntSource: null
+      };
+      const active = {
+        tauntTurnsRemaining: 1,
+        tauntSkipNextOwnerEnd: false,
+        tauntSource: 'Taunt'
+      };
+      tauntHypothesisGroups.push({
+        id: 'taunt-caster-' + event.sourceActorId + '-log-' + event.logId,
+        rationale: 'A final same-response Taunt candidate event binds the source actor and logged target, but does not prove application. The maintained Engine represents Taunt on the caster with a one-owner-action clock and a post-cast owner-end state with the fresh latch already consumed. Compare inactive/expired with an Engine-shaped active caster tuple; both are unweighted simulator assumptions. The logged target is never treated as the aura holder.',
+        evidenceRefs,
+        options: [
+          {
+            id: 'not-applied-or-expired-before-decision',
+            assumption: 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [{
+              unitId: event.sourceActorId,
+              path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+              op: 'set',
+              value: inactive
+            }]
+          },
+          {
+            id: 'active-caster-owned-one-action-taunt',
+            assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [{
+              unitId: event.sourceActorId,
+              path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+              op: 'set',
+              value: active
+            }]
+          }
+        ]
+      });
+    }
+  }
+
   // Runic Momentum is a Magic Knight passive and Runebound Slash is a
   // skill rider. An attack row identifies only a candidate event: it does
   // not prove a connected outcome, full Runic Energy consumption, shield
@@ -1329,17 +1573,19 @@ const seenAegisLogIds = new Set();
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
   const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups,
-    ...statusHypothesisGroups, ...judgmentSealHypothesisGroups];
+    ...statusHypothesisGroups, ...judgmentSealHypothesisGroups, ...tauntHypothesisGroups];
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
   }
+  const materializerBaseline = snapshotRosterForHypothesisMaterializer(currentRoster);
+  if (!materializerBaseline) return null;
   return decisionModule.buildLiveHypothesisSet({
     matchId,
     turnNo,
     actorId,
-    baselineState: currentRoster,
+    baselineState: materializerBaseline,
     sourceCursor: eventEvidence.cursor,
     hypothesisGroups,
     unmodeledMechanics,
