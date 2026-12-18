@@ -641,8 +641,8 @@ assert.equal(evaluation.evaluation.continuationReceiptCoverage.expectedReceiptCo
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 12);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
-// R376 only applies its historical Taunt target preference when the
-// current public counter is own, enumerable, numeric and nonnegative.
+// R376 applies its Taunt target preference only when the complete Engine
+// tuple is own, enumerable, correctly typed and internally consistent.
 function makeR376TauntTargetInput(targetOnePublic) {
   return {
     ply: 1,
@@ -680,17 +680,21 @@ function selectR376TauntTarget(targetOnePublic) {
 {
   const active = selectR376TauntTarget({
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
-    tauntTurnsRemaining: 2
+    tauntTurnsRemaining: 2,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt'
   });
   assert.equal(active, 'r376-taunt:candidate-0',
-    'an own numeric active Taunt counter keeps the current preference');
+    'a complete own-data active Taunt tuple keeps the current preference');
 
   const inactive = selectR376TauntTarget({
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
-    tauntTurnsRemaining: 0
+    tauntTurnsRemaining: 0,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: null
   });
   assert.equal(inactive, 'r376-taunt:candidate-1',
-    'a known zero Taunt counter does not narrow the legal target set');
+    'the complete inactive Taunt tuple does not narrow the legal target set');
 
   for (const [label, value] of [
     ['numeric string', '2'],
@@ -701,14 +705,17 @@ function selectR376TauntTarget(targetOnePublic) {
   ]) {
     assert.equal(selectR376TauntTarget({
       alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
-      tauntTurnsRemaining: value
+      tauntTurnsRemaining: value,
+      tauntSkipNextOwnerEnd: false,
+      tauntSource: 'Taunt'
     }), 'r376-taunt:candidate-1',
     label + ' Taunt data must remain unknown instead of activating the preference');
   }
 
   let getterCalls = 0;
   const accessorPublic = {
-    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
   };
   Object.defineProperty(accessorPublic, 'tauntTurnsRemaining', {
     enumerable: true,
@@ -724,7 +731,8 @@ function selectR376TauntTarget(targetOnePublic) {
     'the R376 selector must inspect the Taunt counter without invoking a getter');
 
   const throwingDescriptorPublic = new Proxy({
-    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
+    alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
+    tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
   }, {
     getOwnPropertyDescriptor(target, key) {
       if (key === 'tauntTurnsRemaining') {
@@ -736,7 +744,11 @@ function selectR376TauntTarget(targetOnePublic) {
   assert.equal(selectR376TauntTarget(throwingDescriptorPublic), 'r376-taunt:candidate-1',
     'a throwing Taunt descriptor trap must fail closed to the existing legal target policy');
 
-  const inheritedPublic = Object.create({ tauntTurnsRemaining: 2 });
+  const inheritedPublic = Object.create({
+    tauntTurnsRemaining: 2,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt'
+  });
   Object.assign(inheritedPublic, {
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
   });
@@ -746,8 +758,10 @@ function selectR376TauntTarget(targetOnePublic) {
   const hiddenPublic = {
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior'
   };
-  Object.defineProperty(hiddenPublic, 'tauntTurnsRemaining', {
-    value: 2, enumerable: false, configurable: true
+  Object.defineProperties(hiddenPublic, {
+    tauntTurnsRemaining: { value: 2, enumerable: false, configurable: true },
+    tauntSkipNextOwnerEnd: { value: false, enumerable: true },
+    tauntSource: { value: 'Taunt', enumerable: true }
   });
   assert.equal(selectR376TauntTarget(hiddenPublic), 'r376-taunt:candidate-1',
     'a non-enumerable Taunt counter must remain unknown');
@@ -759,13 +773,15 @@ function selectR376TauntTarget(targetOnePublic) {
 {
   const input = makeR376TauntTargetInput({
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
-    stunTurns: 0, tauntTurnsRemaining: 2
+    stunTurns: 0, tauntTurnsRemaining: 2,
+    tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
   });
   const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'opponent:1');
   const originalUnit = input.observation.units[targetIndex];
   const divergentPublic = {
     alive: false, hp: 0, maxHP: 100, role: 'Mage', class: 'Mage',
-    stunTurns: 0, tauntTurnsRemaining: 0
+    stunTurns: 0, tauntTurnsRemaining: 0,
+    tauntSkipNextOwnerEnd: false, tauntSource: null
   };
   const descriptorReads = Object.create(null);
   let wrapperGetCalls = 0;
@@ -773,7 +789,8 @@ function selectR376TauntTarget(targetOnePublic) {
   let wrapperDescriptorCalls = 0;
   const detachedPublicSource = new Proxy({
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
-    stunTurns: 0, tauntTurnsRemaining: 2
+    stunTurns: 0, tauntTurnsRemaining: 2,
+    tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
   }, {
     get(target, key, receiver) {
       nestedGetCalls += 1;
@@ -820,7 +837,8 @@ function selectR376TauntTarget(targetOnePublic) {
   assert.equal(nestedGetCalls, 0,
     'nested public fields must be read only through own property descriptors');
   for (const field of [
-    'alive', 'hp', 'maxHP', 'role', 'class', 'stunTurns', 'tauntTurnsRemaining'
+    'alive', 'hp', 'maxHP', 'role', 'class', 'stunTurns',
+    'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
   ]) {
     assert.equal(descriptorReads[field], 1,
       'each consumed public field descriptor must be captured exactly once: ' + field);
@@ -857,7 +875,9 @@ function selectR376TauntTarget(targetOnePublic) {
 
   const throwingPublic = new Proxy({
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
-    tauntTurnsRemaining: 2
+    tauntTurnsRemaining: 2,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt'
   }, {
     getOwnPropertyDescriptor(target, key) {
       if (key === 'tauntTurnsRemaining') {
@@ -875,7 +895,9 @@ function selectR376TauntTarget(targetOnePublic) {
 {
   const input = makeR376TauntTargetInput({
     alive: true, hp: 80, maxHP: 100, role: 'Warrior', class: 'Warrior',
-    tauntTurnsRemaining: 2
+    tauntTurnsRemaining: 2,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt'
   });
   const targetIndex = input.observation.units.findIndex(unit => unit.ref === 'opponent:1');
   const target = input.observation.units[targetIndex];
