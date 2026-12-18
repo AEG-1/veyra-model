@@ -184,6 +184,33 @@ function noMutationResolver({ state }) {
     'a stale decision-time token receipt must not invoke the deterministic policy resolver');
   assert.equal(roster[0].tokens, 10,
     'rejected policy readiness must leave the input roster untouched');
+
+  // A null token ledger must not short-circuit partial-pair validation. This
+  // regression isolates the identity-only half after the Engine binding has
+  // been stripped: StrategicPolicy must reject before invoking a resolver.
+  const identityOnlyWithoutLedger = structuredClone(supplied);
+  identityOnlyWithoutLedger.tokenTransition = null;
+  delete identityOnlyWithoutLedger.legalityEvidence.runtimeDecisionBinding;
+  let partialResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [identityOnlyWithoutLedger],
+    actionResolvers: {
+      Heal(args) {
+        partialResolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'a null-ledger action retaining only the current-viewer identity must fail closed');
+  assert.equal(partialResolverCalls, 0,
+    'identity-only partial binding must be rejected before any deterministic policy resolver runs');
+  assert.equal(roster[0].tokens, 10,
+    'identity-only partial binding must leave the policy input roster unchanged');
 }
 
 // The current-viewer candidate producer and Native Engine share this exact
