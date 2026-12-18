@@ -2296,6 +2296,72 @@ function addCombatProfile(row, values = {}) {
     'prototype validation and fail-closed snapshotting must never invoke inherited getters');
 }
 
+// An ordinary record is not safe when Object.prototype itself has been
+// extended: inherited source-state tags would disappear in the detached
+// null-prototype copy and could be mistaken for observed absence.
+{
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num['1'].shield = 0;
+  payload.teams.enemy.players_by_num['1'].shield = 0;
+  addCombatProfile(payload.teams.ally.players_by_num['1']);
+  addCombatProfile(payload.teams.enemy.players_by_num['1']);
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  const target = bridge.roster.find(unit => unit.side === 'enemy');
+  delete actor.sourceFieldStates.attack_core_effective;
+
+  const request = {
+    state: { combatants: bridge.roster },
+    actorId: bridge.actorId,
+    legalActions: [{
+      actorId: bridge.actorId,
+      targetId: target.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  };
+  const originalObjectPrototypeParent = Object.getPrototypeOf(Object.prototype);
+  assert.equal(originalObjectPrototypeParent, null,
+    'the source-knownness test starts from the normal intrinsic prototype chain');
+  const inheritedPrototypeTags = Object.create(null);
+  Object.defineProperty(inheritedPrototypeTags, 'attack_core_effective', {
+    configurable: true, enumerable: true, writable: false, value: 'number_positive'
+  });
+  let inheritedGetterCalls = 0;
+  Object.defineProperty(inheritedPrototypeTags, 'source_state_probe', {
+    configurable: true, enumerable: true,
+    get() {
+      inheritedGetterCalls += 1;
+      throw new Error('extended Object.prototype getter must never execute');
+    }
+  });
+
+  let decision;
+  try {
+    Object.setPrototypeOf(Object.prototype, inheritedPrototypeTags);
+    decision = strategicPolicy.chooseStrategicMove(request);
+  } finally {
+    Object.setPrototypeOf(Object.prototype, originalObjectPrototypeParent);
+  }
+
+  assert.equal(decision.chosenAction, null,
+    'extended Object.prototype makes ordinary source-state sidecars unresolved');
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.rankedActions.length, 1,
+    'the legal candidate remains visible when the intrinsic prototype chain is extended');
+  assert.equal(decision.rankedActions[0].rankingEligible, false,
+    'no action can be ranked from a source sidecar with a hostile intrinsic parent');
+  assert.ok(decision.rankedActions[0].deterministic.unresolvedInputs.includes(
+    'attacker.sourceFieldStates'));
+  assert.equal(inheritedGetterCalls, 0,
+    'extended prototype data/accessors are rejected without property reads');
+  assert.equal(Object.getPrototypeOf(Object.prototype), originalObjectPrototypeParent,
+    'the test restores the intrinsic Object.prototype parent exactly');
+}
+
 // A one-sided R244 receipt is mixed provenance, not the offline legacy
 // path. Exercise both directions: attacker missing / defender inherited, and
 // attacker inherited / defender missing. Own numeric Engine values must never
