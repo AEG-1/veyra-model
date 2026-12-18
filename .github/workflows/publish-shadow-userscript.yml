@@ -65,6 +65,15 @@ jobs:
         run: |
           set -euo pipefail
 
+          # The run is pinned to the main SHA at dispatch. Do not let a slow
+          # or queued publish replace shadow-latest after main has advanced.
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          CURRENT_MAIN_SHA="$(git rev-parse refs/remotes/origin/main)"
+          if [ "$CURRENT_MAIN_SHA" != "$GITHUB_SHA" ]; then
+            echo "Refusing stale Shadow publication: main is $CURRENT_MAIN_SHA, run is $GITHUB_SHA."
+            exit 1
+          fi
+
           TAG="shadow-latest"
           STABLE_ASSET="veyra-shadow-controller-r508-shadow.user.js"
           STABLE_MANIFEST="$STABLE_ASSET.manifest.json"
