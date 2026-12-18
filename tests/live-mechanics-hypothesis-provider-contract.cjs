@@ -1247,8 +1247,8 @@ const tauntEvidence = {
   effectObservations: [tauntObservation]
 };
 const tauntOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: tauntEvidence });
-assert.equal(tauntOnly.coverage.hypothesisGroupCount, 0);
-assert.equal(tauntOnly.coverage.generatedScenarioCount, 1);
+assert.equal(tauntOnly.coverage.hypothesisGroupCount, 1);
+assert.equal(tauntOnly.coverage.generatedScenarioCount, 2);
 assert.equal(tauntOnly.coverage.mechanicCoverageComplete, false);
 assert.equal(tauntOnly.hiddenStateSet.probabilitiesAssigned, false);
 assert.deepEqual(tauntOnly.coverage.unmodeledMechanics.map(row => [
@@ -1257,13 +1257,81 @@ assert.deepEqual(tauntOnly.coverage.unmodeledMechanics.map(row => [
 ]), [[
   'Taunt', 'rogue-1', 'warrior-2', 'application_and_taunt_lifecycle_unresolved',
   [47], ['live-response:7001:log:47']
-]], 'Taunt remains an actor/logged-target/cursor-bound unresolved effect, not a proven aura or state transition');
-assert.equal(tauntOnly.scenarios[0].hypothesisTrace.length, 0,
-  'Taunt evidence must not emit a finite lifecycle patch or action recommendation');
-const tauntLoggedTarget = tauntOnly.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
-for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
-  assert.equal(Object.hasOwn(tauntLoggedTarget, field), false,
-    'the logged target must not be assigned inferred Taunt aura state: ' + field);
+]], 'Taunt application remains unresolved alongside bounded Engine-shaped alternatives');
+assert.deepEqual(tauntOnly.scenarios.map(scenario => ({
+  option: scenario.hypothesisTrace[0].optionId,
+  evidenceClass: scenario.hypothesisTrace[0].evidenceClass,
+  casterTuple: [
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]
+})), [
+  {
+    option: 'not-applied-or-expired-before-decision',
+    evidenceClass: 'simulator_assumption',
+    casterTuple: [0, false, null]
+  },
+  {
+    option: 'active-caster-owned-one-action-taunt',
+    evidenceClass: 'simulator_assumption',
+    casterTuple: [1, true, 'Taunt']
+  }
+]);
+for (const scenario of tauntOnly.scenarios) {
+  const tauntLoggedTarget = scenario.initialState.find(unit => unit.id === 'warrior-2');
+  for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+    assert.equal(Object.hasOwn(tauntLoggedTarget, field), false,
+      'the logged target must not be assigned inferred Taunt aura state: ' + field);
+  }
+}
+assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly === true), true);
+
+// Multiple Taunt events can represent refreshes or a consumed owner-action
+// boundary. Do not invent one current clock from that sequence.
+{
+  const repeatedTauntEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
+    logRows: [
+      { logId: 47, kind: 'passive', hasDetails: true, hasFormula: true },
+      { logId: 48, kind: 'passive', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [tauntObservation, { ...tauntObservation, logId: 48 }]
+  };
+  const repeated = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: repeatedTauntEvidence });
+  assert.equal(repeated.coverage.hypothesisGroupCount, 0);
+  assert.equal(repeated.coverage.generatedScenarioCount, 1);
+  assert.equal(repeated.coverage.unmodeledMechanics[0].eventLogIds.length, 2);
+}
+
+// A Taunt event before the final response cursor does not establish its
+// application/expiry state at the current decision boundary.
+{
+  const staleTauntEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
+    logRows: [
+      { logId: 47, kind: 'passive', hasDetails: true, hasFormula: true },
+      { logId: 48, kind: 'other', hasDetails: true, hasFormula: true }
+    ]
+  };
+  const stale = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: staleTauntEvidence });
+  assert.equal(stale.coverage.hypothesisGroupCount, 0);
+  assert.equal(stale.coverage.generatedScenarioCount, 1);
+}
+
+// Unknown/dead caster life state is not repaired by the Taunt hypothesis.
+{
+  const deadCasterRoster = structuredClone(roster);
+  const deadCaster = deadCasterRoster.find(unit => unit.id === 'rogue-1');
+  deadCaster.alive = false;
+  deadCaster.hp = 0;
+  const deadCasterSet = buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: deadCasterRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(deadCasterSet.coverage.hypothesisGroupCount, 0);
+  assert.equal(deadCasterSet.coverage.generatedScenarioCount, 1);
 }
 
 const observedTauntRoster = structuredClone(roster);
