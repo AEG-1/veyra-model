@@ -14,6 +14,59 @@ function makeActor(id, overrides = {}) {
   });
 }
 
+// The shared Effects target preflight is also used by Taunt. Ensure its
+// own/inherited vacancy descriptor guard rejects accessors before writing the
+// three-field owner-turn Taunt state, without invoking either getter.
+for (const probe of [
+  {
+    label: 'own',
+    expectedReason: 'own_accessor',
+    install(actor, getter) {
+      Object.defineProperty(actor, 'slotVacant', {
+        configurable: true, enumerable: true, get: getter
+      });
+    }
+  },
+  {
+    label: 'inherited',
+    expectedReason: 'inherited_accessor',
+    install(actor, getter) {
+      delete actor.slotVacant;
+      const prototype = Object.create(Object.getPrototypeOf(actor));
+      Object.defineProperty(prototype, 'slotVacant', {
+        configurable: true, enumerable: true, get: getter
+      });
+      Object.setPrototypeOf(actor, prototype);
+    }
+  }
+]) {
+  const actor = makeActor('native-taunt-slot-vacancy-' + probe.label);
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  let getterCalls = 0;
+  probe.install(actor, () => {
+    getterCalls += 1;
+    return false;
+  });
+
+  assert.throws(
+    () => effects.applyTaunt(actor, { source: 'Taunt', turns: 1 }),
+    error => error.code === 'STRATEGY_VACANT_SLOT_STATE_INVALID'
+      && error.field === 'slotVacant'
+      && error.reason === probe.expectedReason,
+    probe.label + ' vacancy accessor must fail before Taunt application'
+  );
+  assert.equal(getterCalls, 0, probe.label + ' vacancy getter must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, probe.label + ' vacancy accessor must preserve the full Taunt tuple');
+}
+
 function prepare(actor) {
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
   return lifecycle.prepareActorTurn([actor], actor.id);
@@ -343,15 +396,266 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   }, { turns: 0, skip: false, source: null });
 }
 
+// The successful Taunt result must not reread the combatant identifier
+// through Proxy [[Get]] or the page's mutable String constructor after its
+// three-field status tuple has committed.
+{
+  const actor = makeActor('native-taunt-safe-recipient-id');
+  const originalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
+  let poisonInstalled = false;
+  let stringPoisonCalls = 0;
+  let idGetCalls = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'slotVacant' && !poisonInstalled) {
+        poisonInstalled = true;
+        Object.defineProperty(globalThis, 'String', {
+          value() {
+            stringPoisonCalls += 1;
+            throw new Error('Taunt result metadata must use the captured String constructor');
+          },
+          writable: originalStringDescriptor.writable,
+          enumerable: originalStringDescriptor.enumerable,
+          configurable: originalStringDescriptor.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'id') {
+        idGetCalls += 1;
+        throw new Error('Taunt result metadata must not reread combatant.id');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  let result;
+  try {
+    result = effects.applyTaunt(proxy, { source: 'Taunt', turns: 1 });
+  } finally {
+    Object.defineProperty(globalThis, 'String', originalStringDescriptor);
+  }
+  assert.equal(poisonInstalled, true,
+    'the slotVacant target-descriptor callback installed the poisoned String constructor');
+  assert.equal(stringPoisonCalls, 0,
+    'successful Taunt result metadata never invokes the page-installed String constructor');
+  assert.equal(idGetCalls, 0,
+    'successful Taunt result metadata uses the pre-write own-data identifier snapshot');
+  assert.equal(result.recipientId, actor.id);
+  assert.equal(actor.tauntTurnsRemaining, 1,
+    'the Taunt tuple commits exactly once before the captured result is returned');
+  assert.equal(actor.tauntSkipNextOwnerEnd, true);
+  assert.equal(actor.tauntSource, 'Taunt');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'String'), originalStringDescriptor);
+}
+
+// Data-backed recipient ids retain the public API's prior property-lookup
+// compatibility, including inherited and non-enumerable values. Snapshot them
+// through descriptors rather than invoking ordinary [[Get]].
+{
+  const actor = makeActor('native-taunt-inherited-recipient-id');
+  const idDescriptor = Object.getOwnPropertyDescriptor(actor, 'id');
+  delete actor.id;
+  const prototype = Object.create(Object.getPrototypeOf(actor));
+  Object.defineProperty(prototype, 'id', {
+    value: idDescriptor.value,
+    writable: true,
+    configurable: true,
+    enumerable: true
+  });
+  Object.setPrototypeOf(actor, prototype);
+  const result = effects.applyTaunt(actor, { source: 'Taunt', turns: 1 });
+  assert.equal(result.recipientId, idDescriptor.value);
+  assert.equal(actor.tauntTurnsRemaining, 1);
+}
+
+{
+  const actor = makeActor('native-taunt-nonenumerable-recipient-id');
+  const idDescriptor = Object.getOwnPropertyDescriptor(actor, 'id');
+  Object.defineProperty(actor, 'id', { ...idDescriptor, enumerable: false });
+  const result = effects.applyTaunt(actor, { source: 'Taunt', turns: 1 });
+  assert.equal(result.recipientId, idDescriptor.value);
+  assert.equal(actor.tauntTurnsRemaining, 1);
+}
+
+{
+  const actor = makeActor('native-taunt-inherited-accessor-recipient-id');
+  const idDescriptor = Object.getOwnPropertyDescriptor(actor, 'id');
+  delete actor.id;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(actor));
+  Object.defineProperty(prototype, 'id', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return idDescriptor.value;
+    }
+  });
+  Object.setPrototypeOf(actor, prototype);
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  assert.throws(
+    () => effects.applyTaunt(actor, { source: 'Taunt', turns: 1 }),
+    error => error.code === 'STRATEGY_TAUNT_STATE_INVALID'
+      && error.field === 'id'
+      && error.reason === 'inherited_accessor',
+    'an inherited accessor-backed recipient id must reject before Taunt writes'
+  );
+  assert.equal(getterCalls, 0, 'inherited recipient id getter must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, 'inherited recipient id accessor preserves the full Taunt tuple');
+}
+
+// An accessor-backed identifier is rejected before the Taunt tuple is changed.
+{
+  const actor = makeActor('native-taunt-accessor-recipient-id');
+  let idGetterCalls = 0;
+  const originalIdDescriptor = Object.getOwnPropertyDescriptor(actor, 'id');
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  Object.defineProperty(actor, 'id', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      idGetterCalls += 1;
+      return originalIdDescriptor.value;
+    }
+  });
+  assert.throws(
+    () => effects.applyTaunt(actor, { source: 'Taunt', turns: 1 }),
+    error => error.code === 'STRATEGY_TAUNT_STATE_INVALID'
+      && error.field === 'id'
+      && error.reason === 'accessor',
+    'an accessor-backed recipient id must fail before Taunt status writes'
+  );
+  assert.equal(idGetterCalls, 0, 'recipient id accessor must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, 'recipient id accessor rejection preserves the complete Taunt tuple');
+}
+
+// Taunt option extraction happens after target preflight and uses data
+// descriptors only. Own/inherited getters must not execute before the tuple
+// transaction, while inherited data-backed options retain ordinary semantics.
+{
+  const actor = makeActor('native-taunt-options-own-source-accessor');
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  let getterCalls = 0;
+  const options = { turns: 1 };
+  Object.defineProperty(options, 'source', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 'Taunt';
+    }
+  });
+  assert.throws(
+    () => effects.applyTaunt(actor, options),
+    error => error.code === 'STRATEGY_TAUNT_OPTIONS_INVALID'
+      && error.field === 'source'
+      && error.reason === 'own_accessor',
+    'an own source accessor must be rejected by descriptor inspection'
+  );
+  assert.equal(getterCalls, 0, 'own source getter must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, 'own source accessor must preserve the full Taunt tuple');
+}
+
+{
+  const actor = makeActor('native-taunt-options-inherited-turns-accessor');
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  let getterCalls = 0;
+  const prototype = { source: 'Taunt' };
+  Object.defineProperty(prototype, 'turns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  const options = Object.create(prototype);
+  assert.throws(
+    () => effects.applyTaunt(actor, options),
+    error => error.code === 'STRATEGY_TAUNT_OPTIONS_INVALID'
+      && error.field === 'turns'
+      && error.reason === 'inherited_accessor',
+    'an inherited turns accessor must be rejected by descriptor inspection'
+  );
+  assert.equal(getterCalls, 0, 'inherited turns getter must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, 'inherited turns accessor must preserve the full Taunt tuple');
+}
+
+{
+  const actor = makeActor('native-taunt-inherited-data-options');
+  const options = Object.create({ source: 'Rampage Howl', turns: 2 });
+  const result = effects.applyTaunt(actor, options);
+  assert.equal(result.source, 'Rampage Howl');
+  assert.equal(result.turns, 2);
+  assert.equal(actor.tauntTurnsRemaining, 2);
+  assert.equal(actor.tauntSkipNextOwnerEnd, true);
+  assert.equal(actor.tauntSource, 'Rampage Howl',
+    'inherited data-backed source and duration remain compatible');
+}
+
+{
+  const actor = makeActor('native-taunt-options-proxy-no-get');
+  const before = Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining');
+  let optionGetCalls = 0;
+  const options = new Proxy({ source: 'Taunt', turns: 1 }, {
+    get(target, key, receiver) {
+      if (key === 'source' || key === 'turns') {
+        optionGetCalls += 1;
+        throw new Error('Taunt option snapshot must not invoke Proxy [[Get]]');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const result = effects.applyTaunt(actor, options);
+  assert.equal(optionGetCalls, 0);
+  assert.equal(result.source, 'Taunt');
+  assert.equal(result.turns, 1);
+  assert.equal(actor.tauntTurnsRemaining, 1);
+  assert.notDeepEqual(Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'), before);
+}
+
 // applyTaunt performs a target check before validating duration. A Proxy
-// getter in that target check can poison the ambient Number predicate, so the
+// descriptor trap in that target check can poison the ambient Number predicate, so the
 // duration check must use the module-captured safe-integer intrinsic as well.
 {
   const actor = makeActor('native-taunt-apply-poisons-safe-integer');
   const originalSafeIntegerDescriptor = Object.getOwnPropertyDescriptor(Number, 'isSafeInteger');
   let predicatePoisoned = false;
   const proxy = new Proxy(actor, {
-    get(target, key, receiver) {
+    getOwnPropertyDescriptor(target, key) {
       if (key === 'slotVacant' && !predicatePoisoned) {
         predicatePoisoned = true;
         Object.defineProperty(Number, 'isSafeInteger', {
@@ -361,7 +665,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
           configurable: originalSafeIntegerDescriptor.configurable
         });
       }
-      return Reflect.get(target, key, receiver);
+      return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
   try {
@@ -383,7 +687,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   assert.equal(actor.tauntSource, null);
 }
 
-// The target check may execute a caller Proxy getter. Taunt validation
+// The target check may execute a caller Proxy descriptor trap. Taunt validation
 // must not then consult page-replaced Array.isArray or Array.prototype.includes.
 {
   const actor = makeActor('native-taunt-apply-poisons-array-intrinsics');
@@ -401,7 +705,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   let arrayIsArrayCalls = 0;
   let poisonedTypeErrorCalls = 0;
   const proxy = new Proxy(actor, {
-    get(target, key, receiver) {
+    getOwnPropertyDescriptor(target, key) {
       if (key === 'slotVacant' && !poisonInstalled) {
         poisonInstalled = true;
         Object.defineProperty(Array.prototype, 'includes', {
@@ -426,7 +730,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
           configurable: originalTypeError.configurable
         });
       }
-      return Reflect.get(target, key, receiver);
+      return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
   try {
@@ -445,7 +749,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
     Object.defineProperty(globalThis, 'TypeError', originalTypeError);
   }
   assert.equal(poisonInstalled, true,
-    'the target preflight reached the caller-controlled getter');
+    'the target preflight reached the caller-controlled descriptor trap');
   assert.equal(includesCalls, 0,
     'Taunt source validation never dispatches through the page-installed includes');
   assert.equal(arrayIsArrayCalls, 0,

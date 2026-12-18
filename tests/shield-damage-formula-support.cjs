@@ -366,6 +366,139 @@ async function main() {
     assert.notDeepEqual(accessorDescriptor, originalLayerDescriptor);
   }
 
+  // The generic public Effects target guard must not evaluate an own or
+  // inherited slotVacant accessor before a damage operation. Data descriptors
+  // remain compatible, including a false value inherited from a trusted base.
+  for (const probe of [
+    {
+      label: 'own slotVacant accessor',
+      expectedReason: 'own_accessor',
+      install(target, getter) {
+        Object.defineProperty(target, 'slotVacant', {
+          configurable: true, enumerable: true, get: getter
+        });
+      }
+    },
+    {
+      label: 'inherited slotVacant accessor',
+      expectedReason: 'inherited_accessor',
+      install(target, getter) {
+        delete target.slotVacant;
+        const prototype = Object.create(Object.getPrototypeOf(target));
+        Object.defineProperty(prototype, 'slotVacant', {
+          configurable: true, enumerable: true, get: getter
+        });
+        Object.setPrototypeOf(target, prototype);
+      }
+    }
+  ]) {
+    const target = makeCombatant('apply-damage-' + probe.label.replace(/ /g, '-'), {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    const beforeHP = target.hp;
+    const beforeShield = target.shield;
+    let getterCalls = 0;
+    const getter = () => { getterCalls += 1; return false; };
+    probe.install(target, getter);
+
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_VACANT_SLOT_STATE_INVALID'
+        && error.field === 'slotVacant'
+        && error.reason === probe.expectedReason,
+      probe.label + ' must be rejected before target mutation'
+    );
+    assert.equal(getterCalls, 0, probe.label + ' must never be invoked');
+    assert.equal(target.hp, beforeHP, probe.label + ' must not mutate HP');
+    assert.equal(target.shield, beforeShield, probe.label + ' must not mutate aggregate shield');
+  }
+
+  {
+    const prototype = { slotVacant: false };
+    const target = makeCombatant('apply-damage-inherited-vacancy-data', {
+      hp: 100, maxHP: 100, shield: 0
+    });
+    delete target.slotVacant;
+    Object.setPrototypeOf(target, Object.assign(Object.create(Object.getPrototypeOf(target)), prototype));
+    const result = api.effects.applyDamage(target, 10);
+    assert.equal(result.dealt, 10,
+      'a non-accessor inherited false vacancy flag remains compatible');
+    assert.equal(target.hp, 90);
+  }
+
+  {
+    const target = makeCombatant('apply-damage-inherited-vacant-data', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    delete target.slotVacant;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'slotVacant', {
+      value: true, writable: true, configurable: true, enumerable: true
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_VACANT_SLOT_NOT_COMBATANT'
+        && error.unitId === target.id,
+      'an inherited data-backed vacant-slot marker retains the established rejection'
+    );
+    assert.equal(target.hp, 100, 'inherited vacancy rejection must precede HP mutation');
+    assert.equal(target.shield, 20, 'inherited vacancy rejection must preserve shield');
+  }
+
+  {
+    const target = makeCombatant('apply-damage-slot-vacant-get-trap', {
+      hp: 100, maxHP: 100, shield: 0
+    });
+    let slotVacantGetCalls = 0;
+    const proxy = new Proxy(target, {
+      get(record, key, receiver) {
+        if (key === 'slotVacant') {
+          slotVacantGetCalls += 1;
+          return true;
+        }
+        return Reflect.get(record, key, receiver);
+      }
+    });
+    const result = api.effects.applyDamage(proxy, 10);
+    assert.equal(slotVacantGetCalls, 0,
+      'the generic Effects target guard must not dispatch through Proxy [[Get]] for slotVacant');
+    assert.equal(result.dealt, 10,
+      'descriptor-backed slot vacancy remains authoritative when a Proxy get trap fabricates a value');
+    assert.equal(target.hp, 90);
+  }
+
+  {
+    const target = makeCombatant('apply-damage-slot-vacant-reflection-failure', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    let slotVacantGetCalls = 0;
+    const proxy = new Proxy(target, {
+      getOwnPropertyDescriptor(record, key) {
+        if (key === 'slotVacant') throw new Error('synthetic vacancy reflection failure');
+        return Reflect.getOwnPropertyDescriptor(record, key);
+      },
+      get(record, key, receiver) {
+        if (key === 'slotVacant') {
+          slotVacantGetCalls += 1;
+          return false;
+        }
+        return Reflect.get(record, key, receiver);
+      }
+    });
+    assert.throws(
+      () => api.effects.applyDamage(proxy, 10),
+      error => error.code === 'STRATEGY_VACANT_SLOT_STATE_INVALID'
+        && error.field === 'slotVacant'
+        && error.reason === 'reflection_failure',
+      'a failed vacancy descriptor read must fail closed before damage mutation'
+    );
+    assert.equal(slotVacantGetCalls, 0,
+      'a failed vacancy descriptor read must not fall back to Proxy [[Get]]');
+    assert.equal(target.hp, 100, 'vacancy reflection failure must not mutate HP');
+    assert.equal(target.shield, 20, 'vacancy reflection failure must not mutate aggregate shield');
+  }
+
   // A Proxy that acknowledges a shield-layer write without storing it
   // must fail the postcondition and leave both the layer and aggregate intact.
   {

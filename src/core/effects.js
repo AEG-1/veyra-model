@@ -15,6 +15,7 @@ const EFFECTS_ARRAY_CONSTRUCTOR = Array;
 const EFFECTS_ARRAY_IS_ARRAY = Array.isArray;
 const EFFECTS_ARRAY_FROM = Array.from;
 const EFFECTS_OBJECT_CREATE = Object.create;
+const EFFECTS_OBJECT_CONSTRUCTOR = Object;
 const EFFECTS_OBJECT_PROTOTYPE = Object.prototype;
 const EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const EFFECTS_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -103,7 +104,7 @@ function effectsHasInheritedOwnDescriptor(target, key) {
     } catch (_reflectionError) {
       return { status: 'reflection_failure', present: false };
     }
-    if (descriptor) return { status: 'present', present: true };
+    if (descriptor) return { status: 'present', present: true, descriptor };
     try {
       prototype = EFFECTS_OBJECT_GET_PROTOTYPE_OF(prototype);
     } catch (_reflectionError) {
@@ -157,11 +158,61 @@ function assertRealCombatantTarget(target, operation = 'effect') {
     }
     return;
   }
-  if (target && typeof target === 'object' && target.slotVacant === true) {
-    const error = new EFFECTS_ERROR_CONSTRUCTOR(`${operation} cannot target a vacant initiative slot`);
-    error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
-    error.unitId = target.id == null ? null : String(target.id);
-    throw error;
+  if (target && typeof target === 'object') {
+    const invalidVacancyState = reason => {
+      const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+        `${operation} requires a descriptor-safe slotVacant state`);
+      error.code = 'STRATEGY_VACANT_SLOT_STATE_INVALID';
+      error.field = 'slotVacant';
+      error.reason = reason;
+      throw error;
+    };
+    let vacancyDescriptor;
+    try {
+      vacancyDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'slotVacant');
+    } catch (_reflectionError) {
+      invalidVacancyState('reflection_failure');
+    }
+
+    let slotVacantValue;
+    if (vacancyDescriptor) {
+      if (!effectsHasOwnProperty(vacancyDescriptor, 'value')) {
+        invalidVacancyState('own_accessor');
+      }
+      slotVacantValue = vacancyDescriptor.value;
+    } else {
+      const inherited = effectsHasInheritedOwnDescriptor(target, 'slotVacant');
+      if (inherited.status === 'reflection_failure') {
+        invalidVacancyState('reflection_failure');
+      }
+      if (inherited.present) {
+        if (!inherited.descriptor
+            || !effectsHasOwnProperty(inherited.descriptor, 'value')) {
+          invalidVacancyState('inherited_accessor');
+        }
+        slotVacantValue = inherited.descriptor.value;
+      }
+    }
+
+    if (slotVacantValue === true) {
+      const error = new EFFECTS_ERROR_CONSTRUCTOR(`${operation} cannot target a vacant initiative slot`);
+      error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
+      let unitId = null;
+      try {
+        const idDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'id');
+        if (idDescriptor && effectsHasOwnProperty(idDescriptor, 'value')) {
+          const idValue = idDescriptor.value;
+          if (typeof idValue === 'string') unitId = idValue;
+          else if (typeof idValue === 'number' && EFFECTS_NUMBER_IS_FINITE(idValue)) {
+            unitId = EFFECTS_STRING_CONSTRUCTOR(idValue);
+          }
+        }
+      } catch (_reflectionError) {
+        // A diagnostic identifier is optional; never invoke a target accessor.
+      }
+      error.unitId = unitId;
+      throw error;
+    }
   }
 }
 
@@ -822,26 +873,108 @@ function validateTauntState(unit, label = 'combatant') {
   // Engine transitions and are never exposed as model/runtime state.
   return { turns: state.turns, skip: state.skip, source: state.source };
 }
-function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
+function inspectTauntRecipientId(unit) {
+  let descriptor;
+  let inheritedProperty = false;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+  } catch (_reflectionError) {
+    tauntStatusFailure('id', 'reflection_failure',
+      'combatant.id descriptor inspection failed before Taunt application');
+  }
+  if (!descriptor) {
+    const inherited = effectsHasInheritedOwnDescriptor(unit, 'id');
+    if (inherited.status === 'reflection_failure') {
+      tauntStatusFailure('id', 'reflection_failure',
+        'combatant.id prototype descriptor inspection failed before Taunt application');
+    }
+    if (inherited.present) {
+      descriptor = inherited.descriptor;
+      inheritedProperty = true;
+    }
+  }
+  if (!descriptor) {
+    tauntStatusFailure('id', 'missing_data',
+      'combatant.id must be a data property before Taunt application');
+  }
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    tauntStatusFailure('id', inheritedProperty ? 'inherited_accessor' : 'accessor',
+      'combatant.id must be a data property before Taunt application');
+  }
+  const value = descriptor.value;
+  if (typeof value !== 'string' && !(typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value))) {
+    tauntStatusFailure('id', 'invalid_value',
+      'combatant.id must be a string or finite number before Taunt application');
+  }
+  // Convert the captured primitive before any Taunt tuple write. The result
+  // must not reread a Proxy [[Get]] or consult a page-replaced String global
+  // after the status transaction has committed.
+  return EFFECTS_STRING_CONSTRUCTOR(value);
+}
+function inspectTauntOption(options, field, defaultValue) {
+  const fail = reason => {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Taunt option ' + field + ' must be a data property'
+    );
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: 'STRATEGY_TAUNT_OPTIONS_INVALID', writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+      value: field, writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+      value: reason, writable: true, enumerable: true, configurable: true
+    });
+    throw error;
+  };
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(options, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (descriptor) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) fail('own_accessor');
+    return descriptor.value;
+  }
+  const inherited = effectsHasInheritedOwnDescriptor(options, field);
+  if (inherited.status === 'reflection_failure') fail('reflection_failure');
+  if (inherited.present) {
+    if (!inherited.descriptor || !effectsHasOwnProperty(inherited.descriptor, 'value')) {
+      fail('inherited_accessor');
+    }
+    return inherited.descriptor.value;
+  }
+  return defaultValue;
+}
+
+function applyTaunt(unit, options = {}) {
   assertRealCombatantTarget(unit, 'Taunt');
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt requires a combatant object');
   }
-  // The target preflight may execute a caller Proxy getter. Do not consult
-  // mutable Array statics or prototype methods after that boundary.
+  // The target preflight may execute a caller Proxy descriptor trap. Read the
+  // options only afterward and only through own/inherited data descriptors.
+  if (options === null) {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt options must be an object');
+  }
+  const optionRecord = EFFECTS_OBJECT_CONSTRUCTOR(options);
+  const source = inspectTauntOption(optionRecord, 'source', 'Taunt');
+  const turns = inspectTauntOption(optionRecord, 'turns', 1);
   if (source !== 'Taunt' && source !== 'Rampage Howl') {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt source must be Taunt or Rampage Howl');
   }
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1 || turns > 2) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt duration must be one or two owner actions');
   }
+  const recipientId = inspectTauntRecipientId(unit);
   const before = inspectTauntState(unit);
   writeTauntStatusFields(unit, {
     tauntTurnsRemaining: turns,
     tauntSkipNextOwnerEnd: true,
     tauntSource: source
   }, before);
-  return { recipientId: String(unit.id), source, turns, expiryClock: 'caster_owner_action_end_after_full_opposing_turn' };
+  return { recipientId, source, turns, expiryClock: 'caster_owner_action_end_after_full_opposing_turn' };
 }
 
 function makeCombatant(options = {}) {
