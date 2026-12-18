@@ -517,6 +517,27 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       'sourceFieldStates', 'invalid_member', () => getterReads);
   }
 
+  {
+    const actor = makeNativeCombatant('native-mechanic-unknown-sidecar-attacker', 'ally');
+    const defender = makeNativeCombatant('native-mechanic-unknown-sidecar-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let descriptorReads = 0;
+    const sourceFieldStates = {
+      ...makeStatusTags(defender),
+      unregisteredSourceTag: 'absent'
+    };
+    defender.sourceFieldStates = new Proxy(sourceFieldStates, {
+      getOwnPropertyDescriptor(target, key) {
+        descriptorReads += 1;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assertNativeMechanicRejected('unregistered source tag', [actor, defender], action,
+      'sourceFieldStates', 'unknown_member');
+    assert.equal(descriptorReads, 0,
+      'Native must reject an unregistered tag before per-key descriptor reads');
+  }
+
   // The maintained R244 Native producer can emit exactly 32 tags across the
   // core ledger, Poison/Bleed, Revive, Stun/Burn, Taunt and role-applicable
   // combat-profile fields. The boundary accepts that maximum but rejects a

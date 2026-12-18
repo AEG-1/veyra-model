@@ -1395,7 +1395,24 @@ const NATIVE_R246_MECHANIC_FIELDS = Object.freeze([
 // fields + alive. Keep this bounded consumer ceiling aligned with the
 // exact producer projection; roster rows with fewer role-applicable profile
 // fields naturally emit fewer tags.
-const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = 32;
+const NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS = Object.freeze([
+  // R244 core combatant fields (role is present only when it supplies class).
+  'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
+  'advanced_resource', 'advanced_resource_max', 'advanced_resource_name',
+  'advanced_class_name', 'role',
+  // R244 Poison/Bleed, Revive, Stun/Burn and Taunt status observations.
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns',
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+  // The controlled actor contributes three attack and four defense channels;
+  // non-actor rows contribute only their applicable defense channels.
+  'attack_core_effective', 'equipment_attack', 'pet_attack_contribution',
+  'defense_core_effective', 'equipment_defense',
+  'pet_defense_contribution', 'pet_defense_raw_total',
+  'alive'
+]);
+const NATIVE_SOURCE_FIELD_STATES_MAX_KEYS = NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS.length;
 // Combatant records carry the full Engine simulation state as well as the
 // bounded R246 mechanic sidecar. Keep a wider but finite outer reflection
 // envelope; only the fixed mechanic/source fields below receive descriptors.
@@ -1896,6 +1913,14 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
     if (typeof key !== 'string' || key.length > 128) {
       nativeMechanicStateFailure('sourceFieldStates', 'invalid_member');
     }
+    let allowedField = false;
+    for (let allowedIndex = 0; allowedIndex < NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS.length; allowedIndex += 1) {
+      if (NATIVE_SOURCE_FIELD_STATE_ALLOWED_FIELDS[allowedIndex] === key) {
+        allowedField = true;
+        break;
+      }
+    }
+    if (!allowedField) nativeMechanicStateFailure('sourceFieldStates', 'unknown_member');
     let descriptor;
     try {
       descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
