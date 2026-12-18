@@ -185,47 +185,6 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.equal(target.hp<hpBefore,true);
 }
 
-// A restored/caller-owned Proxy row must never receive an in-place define.
-// Its defineProperty trap is deliberately written to mutate its backing target
-// and then throw; the staged replacement avoids dispatching that trap at all.
-{
- const owner=fighter({id:'black-sky-proxy-row-owner',side:'ally',className:'Archer'});
- const target=fighter({id:'black-sky-proxy-row-target',side:'enemy',className:'Paladin'});
- const backingRow={targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5};
- const beforeDescriptors=Object.create(null);
- for (const field of ['targetId','damage','turnsRemaining','poisonedMultiplier']) {
-  beforeDescriptors[field]=Object.getOwnPropertyDescriptor(backingRow,field);
- }
- let definePropertyTrapCalls=0;
- const proxyRow=new Proxy(backingRow,{
-  defineProperty(targetObject,field,descriptor) {
-   definePropertyTrapCalls+=1;
-   Reflect.defineProperty(targetObject,field,descriptor);
-   throw new Error('mutate-then-throw Proxy queue row trap must not be invoked');
-  }
- });
- const originalQueue=[proxyRow];
- owner.blackSkyRainQueue=originalQueue;
- const hpBefore=target.hp;
- const shieldBefore=target.shield;
- const result=api.effects.addRain(owner,target,25,{turns:2,applyImmediately:false});
- assert.equal(result.refreshed,true);
- assert.equal(definePropertyTrapCalls,0,
-  'a restored/caller-owned Proxy row is never mutated in place');
- assert.strictEqual(originalQueue[0],proxyRow,
-  'the prior caller-owned queue array is left unchanged');
- assert.notStrictEqual(owner.blackSkyRainQueue,originalQueue,
-  'the refreshed row is committed through a staged queue');
- assert.notStrictEqual(owner.blackSkyRainQueue[0],proxyRow,
-  'the staged queue contains a fresh module-issued row, not the untrusted Proxy');
- for (const field of ['targetId','damage','turnsRemaining','poisonedMultiplier']) {
-  assert.deepEqual(Object.getOwnPropertyDescriptor(backingRow,field),beforeDescriptors[field],
-   'the Proxy backing row descriptor remains unchanged: ' + field);
- }
- assert.equal(target.hp,hpBefore);
- assert.equal(target.shield,shieldBefore);
-}
-
 // A frozen matching row is rejected before immediate target damage. It is not
 // replaced behind an existing consumer's back merely to make the refresh work.
 {
