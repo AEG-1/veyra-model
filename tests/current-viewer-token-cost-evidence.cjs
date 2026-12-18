@@ -68,7 +68,7 @@ function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   }));
 }
 
-function assess(skillName, descriptorCost, options = {}) {
+function buildAssessmentRequest(skillName, descriptorCost, options = {}) {
   const payload = battlePayload(skillName, descriptorCost, options);
   // The normal fixture models native Response.json() output. preparePayload is
   // used only by negative tests to inject malformed/out-of-contract source shapes.
@@ -131,21 +131,32 @@ function assess(skillName, descriptorCost, options = {}) {
   const context = {
     ...(bridge.context || {}),
     gameClientState: payload,
+    // Production supplies the normalizer-issued pre-callback snapshot. Direct
+    // compatibility tests with R420 disabled must instead exercise R385's
+    // own-data fallback against the post-bridge descriptor fixture.
+    ...(options.useBoundDescriptorSnapshot === false ? {} : {
+      gameClientNormalizedState: normalized
+    }),
     gameClientBattleSide: 'ally',
     gameClientActorBattleKey: bridge.actorBattleKey,
     gameClientActorId: bridge.actorId,
     gameClientActorUserId: 'u-1',
     gameClientPageUserId: 'u-1',
     runtimeDecisionBinding: decisionBinding,
-    runtimeProviderCallbackBinding: callbackBinding
+    runtimeProviderCallbackBinding: callbackBinding,
+    ...(options.mode != null ? { mode: options.mode } : {})
   };
-  return R385.assessSkillAvailabilityR385({
+  return {
     roster: bridge.roster,
     actor,
     skill: getSkill(skillName),
     ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor } : {}),
     context
-  });
+  };
+}
+
+function assess(skillName, descriptorCost, options = {}) {
+  return R385.assessSkillAvailabilityR385(buildAssessmentRequest(skillName, descriptorCost, options));
 }
 
 function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor cost') {
@@ -533,6 +544,93 @@ for (const [name, cost] of [['Slash', 0], ['Fireball', 6]]) {
     name + ' resource cost remains a separate descriptor fact');
   assert.equal(result.status, 'available');
 }
+
+ 
+// The real R385 consumer must preserve typed alias-conflict diagnostics after
+// the same-realm page has poisoned Array iteration. Build and bind the exact
+// response first; poison only while the maintained provider evaluates it.
+{
+  const cases = [
+    {
+      label: 'numeric aliases',
+      preparePayload(payload) { payload.me.skills[0].resCost = 1; },
+      expectedFields: { resource_cost: 0, resCost: 1 }
+    },
+    {
+      label: 'boolean-like aliases',
+      preparePayload(payload) { payload.me.skills[0].full = 1; },
+      expectedFields: { requires_full_resource: 0, full: 1 }
+    }
+  ];
+
+  for (let caseIndex = 0; caseIndex < cases.length; caseIndex += 1) {
+    const item = cases[caseIndex];
+    const request = buildAssessmentRequest('Slash', 0, {
+      preparePayload: item.preparePayload
+    });
+    const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+    let iteratorCalls = 0;
+    let failure = null;
+    try {
+      Object.defineProperty(Array.prototype, Symbol.iterator, {
+        ...originalIterator,
+        value() {
+          iteratorCalls += 1;
+          throw new Error('R385 consumed the poisoned page Array iterator');
+        }
+      });
+      R385.assessSkillAvailabilityR385(request);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
+    }
+
+    assert.equal(iteratorCalls, 0,
+      item.label + ': the actual R385 consumer must not invoke the page Array iterator');
+    assert.equal(failure?.code, 'R385_AVAILABILITY_ALIAS_CONFLICT',
+      item.label + ': alias conflict retains its typed availability error');
+    assert.deepEqual(failure?.fields, item.expectedFields,
+      item.label + ': diagnostics preserve the exact conflicting source aliases');
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+      originalIterator,
+      item.label + ': the exact page Array iterator descriptor is restored'
+    );
+  }
+}
+
+// Judgment Bash exercises the R385 mode/roster projection. Keep that public
+// consumer path independent of the poisoned Array iterator as well.
+{
+  const skill = getSkill('Judgment Bash');
+  assert.ok(skill && Number.isSafeInteger(skill.cost) && skill.cost >= 0,
+    'Judgment Bash must retain its canonical fixed token cost');
+  const request = buildAssessmentRequest('Judgment Bash', skill.cost, { mode: 'solo' });
+  const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+  let iteratorCalls = 0;
+  let result = null;
+  let failure = null;
+  try {
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...originalIterator,
+      value() {
+        iteratorCalls += 1;
+        throw new Error('Judgment Bash R385 roster evaluation consumed the page Array iterator');
+      }
+    });
+    result = R385.assessSkillAvailabilityR385(request);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
+  }
+  assert.equal(failure, null, 'solo Judgment Bash remains evaluable under a poisoned page iterator');
+  assert.equal(iteratorCalls, 0, 'Judgment Bash roster evaluation uses indexed traversal');
+  assert.equal(result?.gates.modeRestrictions.status, 'satisfied',
+    'the observed 1v1 roster retains its existing solo mode scope');
+}
+
 
 assertUnknownCost('Slash', '0', {}, 'numeric-string zero');
 assertUnknownCost('Fireball', '6', {}, 'numeric-string nonzero');

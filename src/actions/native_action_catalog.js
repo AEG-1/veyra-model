@@ -33,6 +33,21 @@ function tokenBoundaryCopyArray(values) {
 
 const { sha256Hex } = __require("src/core/sha256.js");
 
+// The decision kernel imports this catalog during lazy same-realm startup.
+// Set(iterable) would consume a page-poisoned Array iterator, so build the
+// module-scope evidence/status sets through captured native Set.add and
+// bounded indexed reads.
+const NATIVE_CATALOG_SET = Set;
+const NATIVE_CATALOG_SET_ADD = Set.prototype.add;
+const NATIVE_CATALOG_REFLECT_APPLY = Reflect.apply;
+function nativeCatalogSetFromArray(values) {
+  const result = new NATIVE_CATALOG_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    NATIVE_CATALOG_REFLECT_APPLY(NATIVE_CATALOG_SET_ADD, result, [values[index]]);
+  }
+  return result;
+}
+
 // Catalog-driven V4 legal-action assembly. Ultimate full-meter readiness and
 // the evidenced non-ultimate zero-meter exceptions are derived natively. Other
 // cooldown/charge/status/mode/target gates remain explicit provider responsibilities.
@@ -56,15 +71,24 @@ const NON_ULTIMATE_RESOURCE_SKILLS = new Map();
 // skill rows list exact resource names but omit a per-skill mode field; do not
 // widen those observed pairs into solo 1v1 readiness waivers. R188/R190 carry
 // their own explicit, distinct solo/team scopes and are not changed here.
-const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = new Set([
+const FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE = nativeCatalogSetFromArray([
   'NONULTIMATE-ZERO-ADVANCED-RESOURCE-ACTION-PAIRING-R182',
   'SANCTIFIED-BREACH-POST-ACTION-ZERO-METER-READINESS-R187'
 ]);
-for (const ruleSet of NON_ULTIMATE_RESOURCE_RULE_SETS) {
+// This module-level registration runs during browser kernel import, so every
+// array traversal must remain independent of a page-poisoned iterator.
+for (let ruleSetIndex = 0; ruleSetIndex < NON_ULTIMATE_RESOURCE_RULE_SETS.length; ruleSetIndex += 1) {
+  const ruleSet = NON_ULTIMATE_RESOURCE_RULE_SETS[ruleSetIndex];
   const defaultFiveVFiveScope = FIVE_V_FIVE_ONLY_RESOURCE_EVIDENCE.has(ruleSet.researchId);
-  for (const [skillName, rule] of Object.entries(ruleSet.skills || {})) {
+  const skillEntries = Object.entries(ruleSet.skills || {});
+  for (let skillIndex = 0; skillIndex < skillEntries.length; skillIndex += 1) {
+    const skillEntry = skillEntries[skillIndex];
+    const skillName = skillEntry[0];
+    const rule = skillEntry[1];
     const current = NON_ULTIMATE_RESOURCE_SKILLS.get(skillName) || { scopesByResource: new Map() };
-    for (const resourceName of rule.resourceNames || []) {
+    const resourceNames = rule.resourceNames || [];
+    for (let resourceIndex = 0; resourceIndex < resourceNames.length; resourceIndex += 1) {
+      const resourceName = resourceNames[resourceIndex];
       const scopes = current.scopesByResource.get(resourceName) || [];
       scopes.push({
         evidence: ruleSet.evidence,
@@ -178,8 +202,8 @@ const AVAILABILITY_GATES = Object.freeze([
   'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
   'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
 ]);
-const AVAILABILITY_GATE_STATUSES = new Set(['satisfied', 'blocked', 'not_applicable', 'unknown']);
-const RESERVED_ENVELOPE_FIELDS = new Set([
+const AVAILABILITY_GATE_STATUSES = nativeCatalogSetFromArray(['satisfied', 'blocked', 'not_applicable', 'unknown']);
+const RESERVED_ENVELOPE_FIELDS = nativeCatalogSetFromArray([
   'actorId', 'targetId', 'targetIds', 'targetCount', 'skill', 'legalityEvidence', 'catalogSource'
 ]);
 

@@ -144,7 +144,7 @@ function makeProjectionInputs({ sourceDescriptorTrapControl = null } = {}) {
                 sourceDescriptorTrapControl.providerMethodCalls += 1;
                 if (!sourceDescriptorTrapControl.providerMethodCallDetail) {
                   sourceDescriptorTrapControl.providerMethodCallDetail =
-                    method + '\\n' + new Error('Array method invoked after R246 snapshot').stack;
+                    method + '\n' + new Error('Array method invoked after R246 snapshot').stack;
                 }
                 if (method === 'includes' || method === 'some') return true;
                 if (method === 'every') return false;
@@ -282,7 +282,7 @@ try {
 }
 assert.equal(poisonedBuildIteratorCalls, 0,
   'the complete opponent-belief build, R173 projection and feature projection do not use the page Array iterator'
-    + (firstPoisonedIteratorStack ? '\\nFirst iterator consumer:\\n' + firstPoisonedIteratorStack : ''));
+    + (firstPoisonedIteratorStack ? '\nFirst iterator consumer:\n' + firstPoisonedIteratorStack : ''));
 const poisonedEnemy = poisonedBelief.opponents.find(actor => actor.ref === 'enemy:1');
 assert.deepEqual(poisonedEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations,
   'poisoned build preserves ordered mechanic-state values and knownness');
@@ -396,6 +396,705 @@ assert.ok(methodPoisonedEnemy.engineRosterProjection.missingRequiredFields.inclu
 assert.deepEqual(methodPoisonedFeatures, expectedProjection,
   'the full ordered public feature projection is unchanged under Array-method poisoning');
 
+
+
+{
+  const observationModule = 'runtime/adapters/live_combat_stat_observation.js';
+  const observationSource = fs.readFileSync(path.join(ROOT, observationModule), 'utf8');
+  const observationContext = vm.createContext({});
+  const observationFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + observationSource + '\n})',
+    observationContext,
+    { timeout: 30000 }
+  );
+  const observationFactories = Object.create(null);
+  observationFactories[observationModule] = observationFactory;
+  const observationCache = Object.create(null);
+  observationCache['runtime/adapters/source_field_state.js'] = {
+    exports: { classifySourceFieldState() { return 'absent'; } }
+  };
+  observationCache['runtime/adapters/source_response_identity.js'] = { exports: {} };
+  observationContext.__VEYRA_TEST_FACTORIES__ = observationFactories;
+  observationContext.__VEYRA_TEST_CACHE__ = observationCache;
+
+  const observationLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during R246 observation adapter lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_R246_ADAPTER__ = __require('" + observationModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(observationLoadSource, observationContext, { timeout: 30000 });
+  assert.equal(observationContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual R246 observation adapter must initialize while the page iterator is poisoned');
+  assert.equal(observationContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'R246 module-scope flattening and roster allowlists must not consume the page Array iterator');
+  const observationAdapter = observationContext.__VEYRA_TEST_R246_ADAPTER__;
+  assert.ok(observationAdapter && typeof observationAdapter === 'object');
+  assert.equal(typeof observationAdapter.extractLiveCombatStatObservationsResearch246, 'function');
+}
+
+{
+  // Follow the real R508 player-decision kernel dependency chain. Only
+  // unrelated Engine/action/policy leaves are stubbed; the browser observation
+  // transport, R248 frame, R246 ledger, R439 observer, R430 reconciler and R247
+  // capture adapter are the actual source factories.
+  const modulePaths = [
+    'src/entry/player_decision_kernel.js',
+    'runtime/adapters/game_client_observation_transport.js',
+    'runtime/adapters/live_decision_observation.js',
+    'runtime/adapters/live_combat_stat_observation.js',
+    'research/capture/capture_turn_cycle_observer.js',
+    'research/capture/capture_tick_reconciler.js',
+    'research/capture/capture_observation_adapter.js'
+  ];
+  const kernelContext = vm.createContext({});
+  const kernelFactories = Object.create(null);
+  for (let index = 0; index < modulePaths.length; index += 1) {
+    const modulePath = modulePaths[index];
+    const moduleSource = fs.readFileSync(path.join(ROOT, modulePath), 'utf8');
+    kernelFactories[modulePath] = vm.runInContext(
+      '(function(module, exports, __require) {\n' + moduleSource + '\n})',
+      kernelContext,
+      { timeout: 30000 }
+    );
+  }
+  const kernelCache = Object.create(null);
+  const kernelStubPaths = [
+    'src/core/engine.js',
+    'src/actions/native_action_catalog.js',
+    'src/actions/native_availability_evidence_adapter.js',
+    'src/actions/current_viewer_target_provider.js',
+    'src/actions/current_viewer_action_envelope_provider.js',
+    'runtime/adapters/game_client_action_transport.js',
+    'runtime/adapters/game_client_state_adapter.js',
+    'src/actions/current_viewer_native_legal_action_provider.js',
+    'src/strategy/live_mechanics_hypothesis_provider.js',
+    'src/strategy/live_hypothesis_decision.js',
+    'src/strategy/wpr_model_inference.js',
+    'src/strategy/model_inference.js',
+    'src/core/sha256.js'
+  ];
+  for (let index = 0; index < kernelStubPaths.length; index += 1) {
+    kernelCache[kernelStubPaths[index]] = { exports: {} };
+  }
+  kernelCache['src/strategy/policy_runtime.js'] = {
+    exports: {
+      getCompactPolicyInfo() { return { policyVersion: 'lazy-loader-test' }; },
+      withPolicySelector(options) { return options; },
+      buildActionValueFeatures() { return []; },
+      chooseStrategicMove() { return null; },
+      assertActorFeatureKnownness() { return true; },
+      model: null
+    }
+  };
+  kernelCache['runtime/adapters/source_field_state.js'] = {
+    exports: { classifySourceFieldState() { return 'unknown'; } }
+  };
+  kernelCache['runtime/adapters/source_response_identity.js'] = { exports: {} };
+  kernelCache['runtime/adapters/game_client_log_observation.js'] = {
+    exports: {
+      extractGameClientLogObservationsResearch246() {
+        return { attackObservations: [], effectObservations: [], resourceObservations: [] };
+      }
+    }
+  };
+  kernelContext.__VEYRA_TEST_FACTORIES__ = kernelFactories;
+  kernelContext.__VEYRA_TEST_CACHE__ = kernelCache;
+  kernelContext.__VEYRA_TEST_LIVE_PAYLOAD_JSON__ = JSON.stringify({
+    ok: true,
+    season_match: { id: 90210 },
+    match: { turn_no: 17, ended: false },
+    last_log_id: 1,
+    new_logs: [{
+      id: 1, datetime: 'synthetic-clock-unverified',
+      content: 'synthetic status observation', details: { kind: 'status' }
+    }]
+  });
+  kernelContext.__VEYRA_TEST_CAPTURE_MATCH_JSON__ = JSON.stringify({
+    s: 'matches',
+    d: {
+      matchId: 'r508-player-kernel-capture',
+      firstSeen: 1730000000123,
+      sessionId: 'synthetic-session',
+      mode: 'pvp',
+      mySide: 'ally',
+      myKey: 'ally:1',
+      roster: {
+        'ally:1': {
+          side: 'ally', slot: 1, name: 'Alpha', cls: 'Mage',
+          raw: { role: 'Mage', hp_max: 1000 },
+          loadout: {
+            atkBase: 120, eqAtk: 24, petAtk: 0,
+            defBase: 90, eqDef: 12, petDef: 6, critChance: 0
+          }
+        }
+      }
+    },
+    _source: { archiveMember: 'synthetic/matches.ndjson' }
+  });
+  const kernelLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));',
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during player-decision lazy dependency chain');",
+    '};',
+    'try {',
+    '  globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));',
+    "  globalThis.__VEYRA_TEST_KERNEL__ = __require('src/entry/player_decision_kernel.js');",
+    "  globalThis.__VEYRA_TEST_R246_RESULT__ = cache['runtime/adapters/live_combat_stat_observation.js'].exports.extractLiveCombatStatObservationsResearch246(JSON.parse(globalThis.__VEYRA_TEST_LIVE_PAYLOAD_JSON__), { includeRosterState: false });",
+    "  globalThis.__VEYRA_TEST_R247_RESULT__ = cache['research/capture/capture_observation_adapter.js'].exports.normalizeCaptureMatchResearch247(JSON.parse(globalThis.__VEYRA_TEST_CAPTURE_MATCH_JSON__));",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(kernelLoadSource, kernelContext, { timeout: 30000 });
+  assert.equal(kernelContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual player-decision kernel and its observation dependency chain must load under page iterator poison');
+  assert.equal(kernelContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'player-decision observation, R246 and R247 lazy imports must not consume the page iterator');
+  const kernel = kernelContext.__VEYRA_TEST_KERNEL__;
+  assert.ok(kernel && typeof kernel === 'object');
+  assert.equal(typeof kernel.createGameClientObservationTransportResearch249, 'function');
+  assert.equal(kernelContext.__VEYRA_TEST_R246_RESULT__.logRows.length, 1,
+    'R246 must project a real page-realm log through the player-kernel lazy dependency graph while the iterator is poisoned');
+  assert.equal(kernelContext.__VEYRA_TEST_R247_RESULT__.roster[0].loadout.attack.base, 120,
+    'R247 must normalize a real manifest through the player-kernel lazy dependency graph while the iterator is poisoned');
+  assert.equal(kernelContext.__VEYRA_TEST_R247_RESULT__.roster[0].loadout.defense.pet, 6);
+  const loadedCapture = kernelContext.__VEYRA_TEST_CACHE__[
+    'research/capture/capture_observation_adapter.js'
+  ];
+  const loadedR246 = kernelContext.__VEYRA_TEST_CACHE__[
+    'runtime/adapters/live_combat_stat_observation.js'
+  ];
+  const loadedR439 = kernelContext.__VEYRA_TEST_CACHE__[
+    'research/capture/capture_turn_cycle_observer.js'
+  ];
+  const loadedR430 = kernelContext.__VEYRA_TEST_CACHE__[
+    'research/capture/capture_tick_reconciler.js'
+  ];
+  assert.ok(loadedCapture && typeof loadedCapture.exports.normalizeCaptureMatchResearch247 === 'function',
+    'the R508 player kernel must resolve the real R247 capture adapter through R439');
+  assert.ok(loadedR246 && typeof loadedR246.exports.extractLiveCombatStatObservationsResearch246 === 'function',
+    'the R508 player kernel must resolve the real R246 live observer through R248');
+  assert.ok(loadedR439 && typeof loadedR439.exports.createLiveTurnCycleObservationLedgerResearch439 === 'function',
+    'the R508 player kernel must resolve the real R439 turn-cycle observer');
+  assert.ok(loadedR430 && typeof loadedR430.exports.buildCaptureTickLedgerResearch430 === 'function',
+    'the R508 player kernel must resolve the real R430 capture tick reconciler');
+}
+
+{
+  const featureModule = 'src/strategy/strategic_value_features.js';
+  const featureSource = fs.readFileSync(path.join(ROOT, featureModule), 'utf8');
+  const featureContext = vm.createContext({});
+  const featureFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + featureSource + '\n})',
+    featureContext,
+    { timeout: 30000 }
+  );
+  const featureFactories = Object.create(null);
+  featureFactories[featureModule] = featureFactory;
+  featureContext.__VEYRA_TEST_FACTORIES__ = featureFactories;
+  featureContext.__VEYRA_TEST_CACHE__ = Object.create(null);
+  const featureLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during strategic value feature lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_FEATURES__ = __require('" + featureModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(featureLoadSource, featureContext, { timeout: 30000 });
+  assert.equal(featureContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual strategic value feature module must initialize while the page iterator is poisoned');
+  assert.equal(featureContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'strategic event/result/phase lookup sets must not consume the page Array iterator');
+  const strategicFeatures = featureContext.__VEYRA_TEST_FEATURES__;
+  assert.ok(strategicFeatures && typeof strategicFeatures === 'object');
+  assert.equal(typeof strategicFeatures.buildStrategicValueFeatures, 'function');
+  assert.equal(strategicFeatures.FEATURE_SCHEMA, 'veyra_strategic_value_features_v5');
+}
+
+
+{
+  const policyModule = 'src/strategy/policy_runtime.js';
+  const policySource = fs.readFileSync(path.join(ROOT, policyModule), 'utf8');
+  const policyContext = vm.createContext({});
+  const policyFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + policySource + '\n})',
+    policyContext,
+    { timeout: 30000 }
+  );
+  const policyFactories = Object.create(null);
+  policyFactories[policyModule] = policyFactory;
+  const policyCache = Object.create(null);
+  policyCache['src/strategy/strategic_policy.js'] = {
+    exports: { chooseStrategicMove() { return null; } }
+  };
+  policyCache['training/models/r455/model.json'] = {
+    exports: {
+      modelSha256: 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9',
+      policyVersion: 'R455-lazy-import-test',
+      featureNames: Array.from({ length: 66 }, (_, index) => 'feature_' + index)
+    }
+  };
+  policyContext.__VEYRA_TEST_FACTORIES__ = policyFactories;
+  policyContext.__VEYRA_TEST_CACHE__ = policyCache;
+  const policyLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during policy runtime lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_POLICY_RUNTIME__ = __require('" + policyModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(policyLoadSource, policyContext, { timeout: 30000 });
+  assert.equal(policyContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual policy runtime module must initialize while the page iterator is poisoned');
+  assert.equal(policyContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'policy runtime positive actor maxima must not consume the page Array iterator');
+  const policyRuntime = policyContext.__VEYRA_TEST_POLICY_RUNTIME__;
+  assert.ok(policyRuntime && typeof policyRuntime === 'object');
+  assert.equal(typeof policyRuntime.buildActionValueFeatures, 'function');
+  assert.equal(typeof policyRuntime.chooseMechanicsMove, 'function');
+}
+
+{
+  const transportModule = 'runtime/adapters/game_client_action_transport.js';
+  const transportSource = fs.readFileSync(path.join(ROOT, transportModule), 'utf8');
+  const transportContext = vm.createContext({});
+  const transportFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + transportSource + '\n})',
+    transportContext,
+    { timeout: 30000 }
+  );
+  const transportFactories = Object.create(null);
+  transportFactories[transportModule] = transportFactory;
+  const transportCache = Object.create(null);
+  const transportDependencies = [
+    'src/strategy/strategic_policy.js',
+    'src/core/native_transition.js',
+    'runtime/adapters/game_client_state_adapter.js',
+    'runtime/adapters/source_response_identity.js',
+    'src/actions/current_viewer_skill_descriptor_metadata.js',
+    'runtime/adapters/live_combat_stat_observation.js',
+    'src/strategy/live_hypothesis_decision.js',
+    'runtime/safety/production_runtime_controls.js'
+  ];
+  for (let index = 0; index < transportDependencies.length; index += 1) {
+    transportCache[transportDependencies[index]] = { exports: {} };
+  }
+  transportContext.__VEYRA_TEST_FACTORIES__ = transportFactories;
+  transportContext.__VEYRA_TEST_CACHE__ = transportCache;
+  const transportLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during action transport lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_ACTION_TRANSPORT__ = __require('" + transportModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(transportLoadSource, transportContext, { timeout: 30000 });
+  assert.equal(transportContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual game-client action transport must initialize while the page iterator is poisoned');
+  assert.equal(transportContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'the action transport static status/kind sets must not consume the page Array iterator');
+  const actionTransport = transportContext.__VEYRA_TEST_ACTION_TRANSPORT__;
+  assert.ok(actionTransport && typeof actionTransport === 'object');
+  assert.equal(typeof actionTransport.createGameClientActionTransport, 'function');
+  assert.equal(typeof actionTransport.createGameClientAutoPlayer, 'function');
+}
+
+{
+  const tickModule = 'research/capture/capture_tick_reconciler.js';
+  const tickSource = fs.readFileSync(path.join(ROOT, tickModule), 'utf8');
+  const tickContext = vm.createContext({});
+  const tickFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + tickSource + '\n})',
+    tickContext,
+    { timeout: 30000 }
+  );
+  const tickFactories = Object.create(null);
+  tickFactories[tickModule] = tickFactory;
+  const tickCache = Object.create(null);
+  tickCache['research/capture/capture_observation_adapter.js'] = { exports: {} };
+  tickContext.__VEYRA_TEST_FACTORIES__ = tickFactories;
+  tickContext.__VEYRA_TEST_CACHE__ = tickCache;
+  const tickLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during capture tick reconciler lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_CAPTURE_TICK__ = __require('" + tickModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(tickLoadSource, tickContext, { timeout: 30000 });
+  assert.equal(tickContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual capture tick reconciler must initialize while the page iterator is poisoned');
+  assert.equal(tickContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'capture tick token action/status allowlists must not consume the page Array iterator');
+  const tick = tickContext.__VEYRA_TEST_CAPTURE_TICK__;
+  assert.ok(tick && typeof tick === 'object');
+  assert.equal(typeof tick.buildCaptureTickLedgerResearch430, 'function');
+  assert.equal(typeof tick.buildCaptureObservationTickBundleResearch430, 'function');
+}
+
+{
+  const turnModule = 'research/capture/capture_turn_cycle_observer.js';
+  const turnSource = fs.readFileSync(path.join(ROOT, turnModule), 'utf8');
+  const turnContext = vm.createContext({});
+  const turnFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + turnSource + '\n})',
+    turnContext,
+    { timeout: 30000 }
+  );
+  const turnFactories = Object.create(null);
+  turnFactories[turnModule] = turnFactory;
+  const turnCache = Object.create(null);
+  turnCache['research/capture/capture_observation_adapter.js'] = { exports: {} };
+  turnCache['research/capture/capture_tick_reconciler.js'] = { exports: {} };
+  turnContext.__VEYRA_TEST_FACTORIES__ = turnFactories;
+  turnContext.__VEYRA_TEST_CACHE__ = turnCache;
+  const turnLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during capture turn-cycle observer lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_CAPTURE_TURN__ = __require('" + turnModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(turnLoadSource, turnContext, { timeout: 30000 });
+  assert.equal(turnContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual capture turn-cycle observer must initialize while the page iterator is poisoned');
+  assert.equal(turnContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'the R439 action-kind allowlist must not consume the page Array iterator');
+  const turnObserver = turnContext.__VEYRA_TEST_CAPTURE_TURN__;
+  assert.ok(turnObserver && typeof turnObserver === 'object');
+  assert.equal(typeof turnObserver.buildTurnCycleLedgerFromRowsResearch439, 'function');
+  assert.equal(typeof turnObserver.createLiveTurnCycleObservationLedgerResearch439, 'function');
+}
+
+{
+  const currentViewerModule = 'src/actions/current_viewer_native_legal_action_provider.js';
+  const currentViewerSource = fs.readFileSync(path.join(ROOT, currentViewerModule), 'utf8');
+  const currentViewerContext = vm.createContext({});
+  const currentViewerFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + currentViewerSource + '\n})',
+    currentViewerContext,
+    { timeout: 30000 }
+  );
+  const currentViewerFactories = Object.create(null);
+  currentViewerFactories[currentViewerModule] = currentViewerFactory;
+  const currentViewerCache = Object.create(null);
+  const currentViewerDependencies = [
+    'src/actions/native_action_catalog.js',
+    'src/actions/native_availability_evidence_adapter.js',
+    'runtime/adapters/game_client_state_adapter.js',
+    'src/actions/current_viewer_skill_descriptor_metadata.js',
+    'src/actions/current_viewer_target_provider.js',
+    'src/actions/current_viewer_action_envelope_provider.js'
+  ];
+  for (let index = 0; index < currentViewerDependencies.length; index += 1) {
+    currentViewerCache[currentViewerDependencies[index]] = { exports: {} };
+  }
+  currentViewerContext.__VEYRA_TEST_FACTORIES__ = currentViewerFactories;
+  currentViewerContext.__VEYRA_TEST_CACHE__ = currentViewerCache;
+  const currentViewerLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during current-viewer provider lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_CURRENT_VIEWER__ = __require('" + currentViewerModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(currentViewerLoadSource, currentViewerContext, { timeout: 30000 });
+  assert.equal(currentViewerContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual current-viewer legal-action provider must initialize while the page iterator is poisoned');
+  assert.equal(currentViewerContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'the current-viewer provider configuration allowlist must not consume the page Array iterator');
+  const currentViewer = currentViewerContext.__VEYRA_TEST_CURRENT_VIEWER__;
+  assert.ok(currentViewer && typeof currentViewer === 'object');
+  assert.equal(typeof currentViewer.createCurrentViewerNativeLegalActionProvider, 'function');
+}
+
+{
+  const hypothesisModule = 'src/strategy/live_mechanics_hypothesis_provider.js';
+  const hypothesisSource = fs.readFileSync(path.join(ROOT, hypothesisModule), 'utf8');
+  const hypothesisContext = vm.createContext({});
+  const hypothesisFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + hypothesisSource + '\n})',
+    hypothesisContext,
+    { timeout: 30000 }
+  );
+  const hypothesisFactories = Object.create(null);
+  hypothesisFactories[hypothesisModule] = hypothesisFactory;
+  const hypothesisCache = Object.create(null);
+  hypothesisCache['src/core/effects.js'] = { exports: {} };
+  hypothesisContext.__VEYRA_TEST_FACTORIES__ = hypothesisFactories;
+  hypothesisContext.__VEYRA_TEST_CACHE__ = hypothesisCache;
+  const hypothesisLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during live mechanics hypothesis lazy import');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_LIVE_HYPOTHESIS__ = __require('" + hypothesisModule + "');",
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(hypothesisLoadSource, hypothesisContext, { timeout: 30000 });
+  assert.equal(hypothesisContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the actual live mechanics hypothesis module must initialize while the page iterator is poisoned');
+  assert.equal(hypothesisContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'the projected-source-state allowlist must not consume the page Array iterator');
+  const hypothesis = hypothesisContext.__VEYRA_TEST_LIVE_HYPOTHESIS__;
+  assert.ok(hypothesis && typeof hypothesis === 'object');
+  assert.equal(typeof hypothesis.buildLiveMechanicsHypothesisSet, 'function');
+  assert.equal(typeof hypothesis.createLiveMechanicsHypothesisSession, 'function');
+}
+
+
+{
+  const policyModule = 'src/strategy/policy_runtime.js';
+  const policySource = fs.readFileSync(path.join(ROOT, policyModule), 'utf8');
+  const policyContext = vm.createContext({});
+  vm.runInContext(
+    "globalThis.__VEYRA_TEST_MODEL__ = { modelSha256: 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9',"
+      + " policyVersion: 'R455-test', featureNames: Array.from({ length: 66 }, (_, index) => 'feature_' + index) };",
+    policyContext,
+    { timeout: 30000 }
+  );
+  const policyFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + policySource + '\n})',
+    policyContext,
+    { timeout: 30000 }
+  );
+  const policyFactories = Object.create(null);
+  policyFactories[policyModule] = policyFactory;
+  const policyCache = Object.create(null);
+  policyCache['src/strategy/strategic_policy.js'] = { exports: {} };
+  policyCache['training/models/r455/model.json'] = {
+    exports: policyContext.__VEYRA_TEST_MODEL__
+  };
+  policyContext.__VEYRA_TEST_FACTORIES__ = policyFactories;
+  policyContext.__VEYRA_TEST_CACHE__ = policyCache;
+  const policyLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during compact policy projection');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_POLICY_RUNTIME__ = __require('" + policyModule + "');",
+    '  globalThis.__VEYRA_TEST_POLICY_INFO__ = globalThis.__VEYRA_TEST_POLICY_RUNTIME__.getCompactPolicyInfo();',
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(policyLoadSource, policyContext, { timeout: 30000 });
+  assert.equal(policyContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the policy runtime and compact policy info must work while the page iterator is poisoned');
+  assert.equal(policyContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'compact policy feature-name projection must not consume the page Array iterator');
+  const policyInfo = policyContext.__VEYRA_TEST_POLICY_INFO__;
+  assert.ok(policyInfo && typeof policyInfo === 'object');
+  assert.equal(policyInfo.featureCount, 66);
+  assert.equal(policyInfo.featureNames.length, 66);
+  assert.equal(policyInfo.featureNames[0], 'feature_0');
+  assert.equal(policyInfo.featureNames[65], 'feature_65');
+  assert.notStrictEqual(policyInfo.featureNames, policyContext.__VEYRA_TEST_MODEL__.featureNames,
+    'compact policy info must retain its detached feature-name array');
+}
+
+{
+  const captureModule = 'research/capture/capture_observation_adapter.js';
+  const captureSource = fs.readFileSync(path.join(ROOT, captureModule), 'utf8');
+  const captureContext = vm.createContext({});
+  const captureFactory = vm.runInContext(
+    '(function(module, exports, __require) {\n' + captureSource + '\n})',
+    captureContext,
+    { timeout: 30000 }
+  );
+  const captureFactories = Object.create(null);
+  captureFactories[captureModule] = captureFactory;
+  const captureCache = Object.create(null);
+  captureCache['runtime/adapters/game_client_log_observation.js'] = {
+    exports: {
+      extractGameClientLogObservationsResearch246() { return []; }
+    }
+  };
+  captureContext.__VEYRA_TEST_FACTORIES__ = captureFactories;
+  captureContext.__VEYRA_TEST_CACHE__ = captureCache;
+  captureContext.__VEYRA_TEST_CAPTURE_INPUT__ = {
+    s: 'matches',
+    d: {
+      matchId: 'r247-page-iterator',
+      firstSeen: 1730000000123,
+      sessionId: 'synthetic-session',
+      mode: 'pvp',
+      mySide: 'ally',
+      myKey: 'ally:1',
+      roster: {
+        'ally:1': {
+          side: 'ally',
+          slot: 1,
+          name: 'Alpha',
+          cls: 'Mage',
+          raw: { role: 'Mage', hp_max: 1000 },
+          loadout: {
+            atkBase: 120,
+            eqAtk: 24,
+            petAtk: 0,
+            defBase: 90,
+            eqDef: 12,
+            petDef: 6,
+            critChance: 0
+          }
+        }
+      }
+    },
+    _source: { archiveMember: 'synthetic/matches.ndjson' }
+  };
+  const captureLoadSource = [
+    'var factories = globalThis.__VEYRA_TEST_FACTORIES__;',
+    'var cache = globalThis.__VEYRA_TEST_CACHE__;',
+    productionLoader,
+    'globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__ = Array.prototype[Symbol.iterator];',
+    'globalThis.__VEYRA_TEST_ITERATOR_CALLS__ = 0;',
+    'Array.prototype[Symbol.iterator] = function () {',
+    '  globalThis.__VEYRA_TEST_ITERATOR_CALLS__ += 1;',
+    "  throw new Error('page Array iterator consumed during R247 capture manifest normalization');",
+    '};',
+    'try {',
+    "  globalThis.__VEYRA_TEST_CAPTURE_ADAPTER__ = __require('" + captureModule + "');",
+    '  globalThis.__VEYRA_TEST_CAPTURE_RESULT__ =',
+    '    globalThis.__VEYRA_TEST_CAPTURE_ADAPTER__.normalizeCaptureMatchResearch247(',
+    '      globalThis.__VEYRA_TEST_CAPTURE_INPUT__',
+    '    );',
+    '} catch (error) {',
+    '  globalThis.__VEYRA_TEST_LOAD_ERROR__ = error;',
+    '} finally {',
+    '  Array.prototype[Symbol.iterator] = globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '  delete globalThis.__VEYRA_TEST_ORIGINAL_ITERATOR__;',
+    '}'
+  ].join('\n');
+  vm.runInContext(captureLoadSource, captureContext, { timeout: 30000 });
+  assert.equal(captureContext.__VEYRA_TEST_LOAD_ERROR__, undefined,
+    'the real R247 capture adapter and manifest normalizer must run while the page iterator is poisoned');
+  assert.equal(captureContext.__VEYRA_TEST_ITERATOR_CALLS__, 0,
+    'R247 LOADOUT_FIELD_SPECS and collector-summary projection must not consume the page Array iterator');
+  const captureAdapter = captureContext.__VEYRA_TEST_CAPTURE_ADAPTER__;
+  assert.ok(captureAdapter && typeof captureAdapter === 'object');
+  assert.equal(typeof captureAdapter.normalizeCaptureMatchResearch247, 'function');
+  const captureResult = captureContext.__VEYRA_TEST_CAPTURE_RESULT__;
+  assert.equal(captureResult.roster.length, 1);
+  assert.equal(captureResult.roster[0].unitKey, 'ally:1');
+  assert.equal(captureResult.roster[0].loadout.attack.base, 120);
+  assert.equal(captureResult.roster[0].loadout.defense.pet, 6);
+  assert.equal(captureResult.roster[0].loadoutCoverage.complete, true);
+}
 
 process.stdout.write(
   'Opponent belief lazy-load contract passed: actual module factory initializes through the R508 cache after iterator poisoning.\n'

@@ -21,6 +21,22 @@ const {
 } = __require("runtime/adapters/game_client_log_observation.js");
 
 const SCHEMA_VERSION = '1.0.0';
+
+function objectFromIndexedEntries(entries) {
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    result[entry[0]] = entry[1];
+  }
+  return result;
+}
+
+function setFromIndexedValues(values) {
+  const result = new Set();
+  for (let index = 0; index < values.length; index += 1) result.add(values[index]);
+  return result;
+}
+
 const LOADOUT_FIELDS = Object.freeze({
   attack: {
     base: 'atkBase',
@@ -34,15 +50,26 @@ const LOADOUT_FIELDS = Object.freeze({
   },
   criticalChance: 'critChance'
 });
-const LOADOUT_FIELD_SPECS = Object.freeze([
-  ...Object.entries(LOADOUT_FIELDS.attack).map(([property, sourceField]) => ({
-    group: 'attack', property, sourceField
-  })),
-  ...Object.entries(LOADOUT_FIELDS.defense).map(([property, sourceField]) => ({
-    group: 'defense', property, sourceField
-  })),
-  { group: 'criticalChance', property: 'value', sourceField: LOADOUT_FIELDS.criticalChance }
-]);
+const LOADOUT_FIELD_SPECS = (() => {
+  // This module is imported during same-realm lazy kernel initialization.
+  // Avoid Array.map, tuple destructuring and spread here: each can dispatch
+  // through a page-owned Array iterator before the research adapter is used.
+  const specs = [];
+  const attackEntries = Object.entries(LOADOUT_FIELDS.attack);
+  for (let index = 0; index < attackEntries.length; index += 1) {
+    const entry = attackEntries[index];
+    specs[specs.length] = { group: 'attack', property: entry[0], sourceField: entry[1] };
+  }
+  const defenseEntries = Object.entries(LOADOUT_FIELDS.defense);
+  for (let index = 0; index < defenseEntries.length; index += 1) {
+    const entry = defenseEntries[index];
+    specs[specs.length] = { group: 'defense', property: entry[0], sourceField: entry[1] };
+  }
+  specs[specs.length] = {
+    group: 'criticalChance', property: 'value', sourceField: LOADOUT_FIELDS.criticalChance
+  };
+  return Object.freeze(specs);
+})();
 
 function inspectManifestLoadoutContainer(member, unitKey) {
   let descriptor;
@@ -193,7 +220,8 @@ function normalizeTokenBalanceObservation(source, field, sourcePath) {
 
 function present(source, keys) {
   const out = {};
-  for (const key of keys) {
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
     if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined && source[key] !== null) {
       out[key] = source[key];
     }
@@ -249,7 +277,11 @@ function normalizeManifestMember(unitKey, value) {
   let presentFieldCount = 0;
   let validNumericFieldCount = 0;
   let invalidFieldCount = 0;
-  for (const { group, property, sourceField } of LOADOUT_FIELD_SPECS) {
+  for (let specIndex = 0; specIndex < LOADOUT_FIELD_SPECS.length; specIndex += 1) {
+    const spec = LOADOUT_FIELD_SPECS[specIndex];
+    const group = spec.group;
+    const property = spec.property;
+    const sourceField = spec.sourceField;
     const field = inspectManifestLoadoutField(
       loadout, loadoutContainer.state, sourceField, unitKey
     );
@@ -337,7 +369,12 @@ function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {
   const matchId = requireId(data.matchId, 'matches.d.matchId');
   const observerContext = normalizeManifestObserverContext(data);
   const roster = requireRecord(data.roster, 'matches.d.roster');
-  const members = Object.entries(roster).map(([key, value]) => normalizeManifestMember(key, value));
+  const rosterEntries = Object.entries(roster);
+  const members = [];
+  for (let index = 0; index < rosterEntries.length; index += 1) {
+    const entry = rosterEntries[index];
+    members[members.length] = normalizeManifestMember(entry[0], entry[1]);
+  }
   const sides = {
     ally: members.filter(member => member.side === 'ally'),
     enemy: members.filter(member => member.side === 'enemy')
@@ -407,7 +444,7 @@ function normalizeCaptureTurnResearch247(envelope, { archiveMember = null } = {}
   if (!Array.isArray(data.units)) fail('R247_TURN_UNITS_REQUIRED', 'turns.d.units must be an array');
   const units = data.units.map((unit, index) => normalizeTurnUnit(unit, index, matchId));
   const unitKeys = units.map(unit => unit.unitKey);
-  if (new Set(unitKeys).size !== unitKeys.length) {
+  if (setFromIndexedValues(unitKeys).size !== unitKeys.length) {
     fail('R247_TURN_DUPLICATE_UNIT', 'a turn snapshot contains duplicate unit keys', { matchId, turnNo: data.turnNo });
   }
   return {
@@ -445,7 +482,7 @@ function normalizeRawSnapshotResearch247(envelope, { archiveMember = null } = {}
   const viewer = isRecord(state.viewer) ? state.viewer : {};
   const me = isRecord(state.me) ? state.me : {};
   const teams = isRecord(state.teams) ? state.teams : {};
-  const observedFields = (record, fieldNames) => Object.fromEntries(fieldNames.map(fieldName => {
+  const observedFields = (record, fieldNames) => objectFromIndexedEntries(fieldNames.map(fieldName => {
     const present = Object.prototype.hasOwnProperty.call(record, fieldName);
     return [fieldName, { present, value: present ? record[fieldName] : null }];
   }));
@@ -466,10 +503,15 @@ function normalizeRawSnapshotResearch247(envelope, { archiveMember = null } = {}
     authority: 'preserved_raw_client_or_spectator_observation_not_server_authority'
   };
   const units = [];
-  for (const side of ['ally', 'enemy']) {
+  const sides = ['ally', 'enemy'];
+  for (let sideIndex = 0; sideIndex < sides.length; sideIndex += 1) {
+    const side = sides[sideIndex];
     const sideData = isRecord(teams[side]) ? teams[side] : {};
     const players = isRecord(sideData.players_by_num) ? sideData.players_by_num : {};
-    for (const [slot, unitValue] of Object.entries(players)) {
+    const playerEntries = Object.entries(players);
+    for (let playerIndex = 0; playerIndex < playerEntries.length; playerIndex += 1) {
+      const slot = playerEntries[playerIndex][0];
+      const unitValue = playerEntries[playerIndex][1];
       const unit = requireRecord(unitValue, `raw.d.state.teams.${side}.players_by_num.${slot}`);
       const tokenBalanceObservation = normalizeTokenBalanceObservation(
         unit, 'tokens', `raw.d.state.teams.${side}.players_by_num.${slot}.tokens`);
@@ -571,7 +613,10 @@ function sidePerspectiveOnlyConflict(left, right) {
     if (Array.isArray(value)) return value.map(stripParticipantSides);
     if (!isRecord(value)) return value;
     const out = {};
-    for (const [key, child] of Object.entries(value)) {
+    const entries = Object.entries(value);
+    for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+      const key = entries[entryIndex][0];
+      const child = entries[entryIndex][1];
       if ((value === a.actor || value === a.target || value === b.actor || value === b.target) && key === 'side') continue;
       out[key] = stripParticipantSides(child);
     }
@@ -582,7 +627,8 @@ function sidePerspectiveOnlyConflict(left, right) {
 
 function resolveLogCandidates(candidates) {
   const byLogId = new Map();
-  for (const candidate of candidates) {
+  for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+    const candidate = candidates[candidateIndex];
     const list = byLogId.get(candidate.logId) || [];
     list.push(candidate);
     byLogId.set(candidate.logId, list);
@@ -590,11 +636,15 @@ function resolveLogCandidates(candidates) {
   const resolved = [];
   const conflicts = [];
   let duplicateSourceRowsCollapsed = 0;
-  for (const [logId, list] of [...byLogId.entries()].sort((a, b) => a[0] - b[0])) {
-    const sorted = [...list].sort((a, b) => candidateScore(b) - candidateScore(a));
-    const selected = { ...sorted[0], provenance: [...sorted[0].provenance] };
+  const sortedLogGroups = Array.from(byLogId.entries()).sort((a, b) => a[0] - b[0]);
+  for (let groupIndex = 0; groupIndex < sortedLogGroups.length; groupIndex += 1) {
+    const logId = sortedLogGroups[groupIndex][0];
+    const list = sortedLogGroups[groupIndex][1];
+    const sorted = list.slice().sort((a, b) => candidateScore(b) - candidateScore(a));
+    const selected = { ...sorted[0], provenance: sorted[0].provenance.slice() };
     let conflict = false;
-    for (const other of sorted.slice(1)) {
+    for (let otherIndex = 1; otherIndex < sorted.length; otherIndex += 1) {
+      const other = sorted[otherIndex];
       const left = candidateSemantic(selected);
       const right = candidateSemantic(other);
       const contentConflict = left.content && right.content && left.content !== right.content;
@@ -644,7 +694,7 @@ function buildCaptureObservationBundleResearch247(records, {
     return id != null && (wanted == null || String(id) === wanted);
   });
   if (!selected.length) fail('R247_MATCH_RECORDS_NOT_FOUND', 'no capture records matched the requested match', { matchId: wanted });
-  const ids = new Set(selected.map(envelope => String(envelope.d.matchId)));
+  const ids = setFromIndexedValues(selected.map(envelope => String(envelope.d.matchId)));
   if (ids.size !== 1) fail('R247_MULTIPLE_MATCHES', 'one bundle may contain records for exactly one match', { matchIds: [...ids] });
   const matchId = [...ids][0];
 
@@ -670,7 +720,9 @@ function buildCaptureObservationBundleResearch247(records, {
   const finalSnapshot = finalSnapshots[finalSnapshots.length - 1] ?? null;
 
   const candidates = [];
-  for (const envelope of selected.filter(item => item.s === 'logs')) {
+  const logEnvelopes = selected.filter(item => item.s === 'logs');
+  for (let envelopeIndex = 0; envelopeIndex < logEnvelopes.length; envelopeIndex += 1) {
+    const envelope = logEnvelopes[envelopeIndex];
     const data = envelope.d;
     candidates.push(normalizeLogCandidate(matchId, data, {
       stream: 'logs',
@@ -680,9 +732,13 @@ function buildCaptureObservationBundleResearch247(records, {
       collectorSource: data.src == null ? null : String(data.src)
     }));
   }
-  for (const envelope of selected.filter(item => item.s === 'raw' && item.d.kind === 'first')) {
+  const firstRawEnvelopes = selected.filter(item => item.s === 'raw' && item.d.kind === 'first');
+  for (let envelopeIndex = 0; envelopeIndex < firstRawEnvelopes.length; envelopeIndex += 1) {
+    const envelope = firstRawEnvelopes[envelopeIndex];
     const state = envelope.d.state || {};
-    for (const embedded of (Array.isArray(state.new_logs) ? state.new_logs : [])) {
+    const embeddedLogs = Array.isArray(state.new_logs) ? state.new_logs : [];
+    for (let embeddedIndex = 0; embeddedIndex < embeddedLogs.length; embeddedIndex += 1) {
+      const embedded = embeddedLogs[embeddedIndex];
       candidates.push(normalizeLogCandidate(matchId, embedded, {
         stream: 'raw.first.new_logs',
         archiveMember: envelope._source?.archiveMember ?? null,
