@@ -1121,7 +1121,7 @@ const seenAegisLogIds = new Set();
     }
   }
 
-  function casterLifeIsKnown() {
+  function casterLifeIsKnown(sourceActor) {
     const viewer = unitsById.get(String(actorId));
     if (!viewer || !sourceActor || viewer.side === sourceActor.side) return false;
     const alive = ownEnumerableDataValue(sourceActor, 'alive');
@@ -1147,7 +1147,7 @@ const seenAegisLogIds = new Set();
     return true;
   }
 
-  function casterTauntTupleIsUnobserved() {
+  function casterTauntTupleIsUnobserved(sourceActor) {
     const fields = ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'];
     try {
       for (const field of fields) {
@@ -1185,7 +1185,7 @@ const seenAegisLogIds = new Set();
     const sourceActor = unitsById.get(String(event.sourceActorId));
     const recipient = unitsById.get(String(event.recipientId));
     if (event.isFinalResponseEvent && sourceActor && recipient
-        && casterLifeIsKnown() && casterTauntTupleIsUnobserved()) {
+        && casterLifeIsKnown(sourceActor) && casterTauntTupleIsUnobserved(sourceActor)) {
       const evidenceRefs = [liveRef(matchId, event.logId)];
       const inactive = {
         tauntTurnsRemaining: 0,
