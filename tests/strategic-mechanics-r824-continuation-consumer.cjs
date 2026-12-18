@@ -387,6 +387,102 @@ assert.equal(directNativeEmptySummary.status, 'explicit_complete_native_empty_se
       providerId: directNativeDecisionBinding?.providerId
     }));
 
+// A non-empty Native-issued set must be immutable just like the explicit empty
+// proof. The private WeakMap issuer brand binds array identity; recursively
+// frozen action contents bind the actual target/resource/legality values too.
+const nonEmptyNativeCatalog = structuredClone(SkillRules.skillBook());
+nonEmptyNativeCatalog.kits.Paladin = [rootSkill];
+const nonEmptyNativeEvidence = 'synthetic Native immutable-candidate fixture only';
+const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
+  catalog: nonEmptyNativeCatalog,
+  availabilityProvider() {
+    return {
+      status: 'available',
+      evidence: nonEmptyNativeEvidence,
+      gates: {
+        cooldown: { status: 'satisfied', evidence: nonEmptyNativeEvidence },
+        charges: { status: 'satisfied', evidence: nonEmptyNativeEvidence },
+        ultimateReadiness: { status: 'not_applicable', evidence: nonEmptyNativeEvidence },
+        resourceReadiness: { status: 'satisfied', evidence: nonEmptyNativeEvidence },
+        statusRestrictions: { status: 'satisfied', evidence: nonEmptyNativeEvidence },
+        modeRestrictions: { status: 'satisfied', evidence: nonEmptyNativeEvidence },
+        skillSpecificRestrictions: { status: 'satisfied', evidence: nonEmptyNativeEvidence }
+      }
+    };
+  },
+  targetProvider({ roster }) {
+    const targetId = 'enemy-paladin-1';
+    return {
+      complete: true,
+      evidence: nonEmptyNativeEvidence,
+      targets: [{ targetId }],
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => unit.id),
+        eligibleUnitIds: [targetId],
+        excludedUnits: roster.filter(unit => String(unit.id) !== targetId).map(unit => ({
+          unitId: unit.id,
+          reason: 'not the selected synthetic opponent target',
+          evidence: nonEmptyNativeEvidence
+        }))
+      }
+    };
+  },
+  actionEnvelopeProvider({ actor, skill }) {
+    return {
+      turnBonus: 0,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: skill.cost,
+        gain: 0,
+        max: actor.tokensMax,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      procConfig: [],
+      procCatalogComplete: true,
+      evidence: {
+        turnBonus: nonEmptyNativeEvidence,
+        resourceTransition: nonEmptyNativeEvidence,
+        tokenTransition: nonEmptyNativeEvidence
+      }
+    };
+  }
+});
+const nonEmptyNativeIssued = nonEmptyNativeProvider(baseScenario.initialState, actorId);
+assert.equal(nonEmptyNativeIssued.length, 1,
+  'the Native immutability fixture must issue one real candidate');
+const originalNativeAction = nonEmptyNativeIssued[0];
+const originalNativeActionSnapshot = structuredClone(originalNativeAction);
+const nativeIssuedMetadata = Object.getOwnPropertyDescriptor(
+  nonEmptyNativeIssued, '_nativeDecisionMetadata'
+)?.value;
+assert.equal(Object.isFrozen(nonEmptyNativeIssued), true,
+  'the complete Native candidate array must be immutable after issuance');
+assert.equal(Object.isFrozen(originalNativeAction), true,
+  'each Native action row must be immutable after issuance');
+assert.equal(Object.isFrozen(originalNativeAction.skill), true,
+  'nested skill descriptors must be immutable after issuance');
+assert.equal(Object.isFrozen(originalNativeAction.tokenTransition), true,
+  'nested resource/token transition values must be immutable after issuance');
+assert.equal(Object.isFrozen(originalNativeAction.legalityEvidence), true,
+  'nested legality evidence must be immutable after issuance');
+assert.throws(() => { nonEmptyNativeIssued[0] = {}; }, TypeError,
+  'a caller cannot replace a candidate while retaining the branded array identity');
+assert.throws(() => { originalNativeAction.targetId = 'enemy-paladin-2'; }, TypeError,
+  'a caller cannot retarget an issued action');
+assert.throws(() => { originalNativeAction.tokenTransition.cost = 0; }, TypeError,
+  'a caller cannot change the issued token/resource transition');
+assert.throws(() => { originalNativeAction.legalityEvidence.targets = 'forged'; }, TypeError,
+  'a caller cannot mutate nested legality evidence');
+assert.strictEqual(nonEmptyNativeIssued[0], originalNativeAction,
+  'the same issued action identity remains after rejected mutations');
+assert.deepEqual(nonEmptyNativeIssued[0], originalNativeActionSnapshot,
+  'all decision-bearing action values remain unchanged after rejected mutations');
+assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
+  nonEmptyNativeIssued, nativeIssuedMetadata
+), true, 'the genuine non-empty issuer proof remains valid after rejected mutations');
+
 const standardProvider = createLegalActionsProvider();
 const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   scenario: baseScenario,
