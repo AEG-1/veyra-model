@@ -410,6 +410,8 @@ let poisonedNativeNumberIsFiniteCalls = 0;
 let poisonedNativeStringCalls = 0;
 let poisonedNativeStringTrimCalls = 0;
 let poisonedNativeRegExpTestCalls = 0;
+let poisonedNativeRegExpExecCalls = 0;
+let poisonedNativeRegExpReplaceCalls = 0;
 const poisonedNativeStringMethodCalls = Object.create(null);
 const nativeStringMethods = ['includes', 'endsWith', 'replace', 'localeCompare', 'slice', 'toLowerCase'];
 const originalNativeStringMethodDescriptors = Object.create(null);
@@ -454,6 +456,8 @@ const originalNativeGlobalNumberDescriptor = Object.getOwnPropertyDescriptor(glo
 const originalNativeGlobalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
 const originalNativeStringTrimDescriptor = Object.getOwnPropertyDescriptor(String.prototype, 'trim');
 const originalNativeRegExpTestDescriptor = Object.getOwnPropertyDescriptor(RegExp.prototype, 'test');
+const originalNativeRegExpExecDescriptor = Object.getOwnPropertyDescriptor(RegExp.prototype, 'exec');
+const originalNativeRegExpReplaceDescriptor = Object.getOwnPropertyDescriptor(RegExp.prototype, Symbol.replace);
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
   catalog: nonEmptyNativeCatalog,
   availabilityProvider() {
@@ -603,7 +607,21 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
       ...originalNativeRegExpTestDescriptor,
       value() {
         poisonedNativeRegExpTestCalls += 1;
-        throw new Error('Native post-target validation must use captured RegExp.prototype.test');
+        throw new Error('Native post-target validation must not dispatch RegExp.prototype.test');
+      }
+    });
+    Object.defineProperty(RegExp.prototype, 'exec', {
+      ...originalNativeRegExpExecDescriptor,
+      value() {
+        poisonedNativeRegExpExecCalls += 1;
+        throw new Error('Native post-target validation must not dispatch RegExp.prototype.exec');
+      }
+    });
+    Object.defineProperty(RegExp.prototype, Symbol.replace, {
+      ...originalNativeRegExpReplaceDescriptor,
+      value() {
+        poisonedNativeRegExpReplaceCalls += 1;
+        throw new Error('Native post-target validation must not dispatch RegExp.prototype[Symbol.replace]');
       }
     });
     return { complete: true, evidence: nonEmptyNativeEvidence,
@@ -652,6 +670,8 @@ try {
     Object.defineProperty(String.prototype, method, originalNativeStringMethodDescriptors[method]);
   }
   Object.defineProperty(RegExp.prototype, 'test', originalNativeRegExpTestDescriptor);
+  Object.defineProperty(RegExp.prototype, 'exec', originalNativeRegExpExecDescriptor);
+  Object.defineProperty(RegExp.prototype, Symbol.replace, originalNativeRegExpReplaceDescriptor);
   for (const method of nativeCollectionMethods) {
     Object.defineProperty(Array.prototype, method, originalNativeCollectionDescriptors[method]);
   }
@@ -695,7 +715,11 @@ for (const method of nativeStringMethods) {
     'Native post-target validation must use captured String.prototype.' + method);
 }
 assert.equal(poisonedNativeRegExpTestCalls, 0,
-  'Native post-target validation must use captured RegExp.prototype.test');
+  'Native post-target validation must avoid RegExp.prototype.test dispatch');
+assert.equal(poisonedNativeRegExpExecCalls, 0,
+  'Native post-target validation must avoid RegExp.prototype.exec dispatch inside captured matchers');
+assert.equal(poisonedNativeRegExpReplaceCalls, 0,
+  'Native post-target path normalization must not dispatch RegExp.prototype[Symbol.replace]');
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];
@@ -845,6 +869,75 @@ assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
   assert.equal(disposition.evidence.blockedGates.length, 1);
   assert.equal(disposition.evidence.blockedGates[0].gateName, 'modeRestrictions');
   assert.equal(disposition.evidence.blockedGates[0].reason, 'synthetic mode block');
+}
+
+// Native own-data array validation accepts only canonical decimal indexes.
+// Keep the own-key count equal to length + 1 and leave the last dense slot
+// represented by a noncanonical key so this exercises index parsing itself.
+for (const malformedKey of ['00', '1e0', '-1']) {
+  const evidence = 'synthetic Native noncanonical array-index fixture';
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: nonEmptyNativeCatalog,
+    availabilityProvider() {
+      return {
+        status: 'available',
+        evidence,
+        gates: {
+          cooldown: { status: 'satisfied', evidence },
+          charges: { status: 'satisfied', evidence },
+          ultimateReadiness: { status: 'not_applicable', evidence },
+          resourceReadiness: { status: 'satisfied', evidence },
+          statusRestrictions: { status: 'satisfied', evidence },
+          modeRestrictions: { status: 'satisfied', evidence },
+          skillSpecificRestrictions: { status: 'satisfied', evidence }
+        }
+      };
+    },
+    targetProvider({ roster }) {
+      const targetId = 'enemy-paladin-1';
+      const evaluatedUnitIds = new Array(roster.length);
+      const excludedUnits = [];
+      for (let index = 0; index < roster.length; index += 1) {
+        const unit = roster[index];
+        if (index < roster.length - 1) {
+          evaluatedUnitIds[index] = String(unit.id);
+        } else {
+          Object.defineProperty(evaluatedUnitIds, malformedKey, {
+            value: String(unit.id), enumerable: true, configurable: true, writable: true
+          });
+        }
+        if (String(unit.id) !== targetId) {
+          excludedUnits[excludedUnits.length] = {
+            unitId: String(unit.id),
+            reason: 'not the selected synthetic opponent target',
+            evidence
+          };
+        }
+      }
+      return {
+        complete: true,
+        evidence,
+        targets: [{ targetId, targetCount: 1 }],
+        coverage: {
+          evaluatedUnitIds,
+          eligibleUnitIds: [targetId],
+          excludedUnits
+        }
+      };
+    },
+    actionEnvelopeProvider() {
+      throw new Error('invalid coverage index must fail before envelope construction');
+    }
+  });
+
+  let failure = null;
+  try {
+    provider(baseScenario.initialState, actorId);
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(failure?.code, 'STRATEGY_TARGET_COVERAGE_ID_INVALID',
+    'noncanonical evaluatedUnitIds key ' + malformedKey + ' must fail closed');
 }
 
 // Poisoned filter/sort helpers must not suppress malformed provider fields.
