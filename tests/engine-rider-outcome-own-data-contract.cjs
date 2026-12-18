@@ -260,6 +260,7 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
 {
   let poisonCalls = 0;
   const originalZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   const outcomes = new Proxy({ unsupportedOutcome: { observed: true } }, {
     ownKeys(target) {
       testObjectDefineProperty(Array.prototype, '0', {
@@ -279,6 +280,7 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
     } else {
       delete Array.prototype[0];
     }
+    testObjectDefineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
   }
   assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
     'a caller trap that installs an Array.prototype index setter must fail closed');
