@@ -636,7 +636,7 @@ function capturePolicyDecisionRequest(input) {
     unknownInputs.push({ field: 'replyActorIds', state: replyActorIdsField.status });
   }
 
-  for (const field of ['actionResolvers', 'weights', 'hypothesisScenario']) {
+  for (const field of ['actionResolvers', 'weights']) {
     const captured = policyReadOwnDataField(request, field);
     if (captured.status === 'data' && captured.value != null
         && typeof captured.value === 'object') {
@@ -650,6 +650,11 @@ function capturePolicyDecisionRequest(input) {
       unknownInputs.push({ field, state: captured.status });
     }
   }
+  // hypothesisScenario is an exact capability issued by the maintained
+  // LiveHypothesis scorer and checked by identity in StrategicPolicy. Preserve
+  // the descriptor-captured reference; cloning it would destroy that brand.
+  // The outer request record is already detached, so no caller get trap can
+  // substitute a different scenario between knownness and Engine handoff.
 
   return { request, unknownInputs };
 }
