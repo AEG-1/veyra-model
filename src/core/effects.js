@@ -4310,9 +4310,12 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       // the requested value. Restore the original own descriptor when possible.
       let restored = false;
       try {
-        if (after && effectsHasOwnProperty(after, 'value') && after.value === nextArray) {
-          restored = EFFECTS_REFLECT_DEFINE_PROPERTY(recipient, snapshot.field, snapshot.parentDescriptor);
-        }
+        // Restore the exact original descriptor even when a Proxy committed
+        // a different value than requested; a successful trap return alone
+        // does not prove that the source parent was left untouched.
+        restored = EFFECTS_REFLECT_DEFINE_PROPERTY(
+          recipient, snapshot.field, snapshot.parentDescriptor
+        );
       } catch (_rollbackError) {
         restored = false;
       }
