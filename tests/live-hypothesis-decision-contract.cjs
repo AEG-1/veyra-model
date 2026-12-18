@@ -1585,6 +1585,39 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
 {
   const frostfireBaseline = structuredClone(baselineState);
   frostfireBaseline.find(unit => unit.id === 'recipient').frostfireEffectsFieldState = 'absent';
+  // The maintained Engine model may already carry its own empty
+  // Frostfire ledger (makeCombatant creates this array). R244's explicit
+  // source-absence sidecar is provenance metadata and must not be rewritten
+  // to "uninspectable" merely because the simulator owns an empty ledger.
+  {
+    const simulatorBaseline = structuredClone(frostfireBaseline);
+    const simulatorRecipient = simulatorBaseline.find(unit => unit.id === 'recipient');
+    simulatorRecipient.frostfireEffects = [];
+    const provenanceOnlyGroup = {
+      id: 'frostfire-simulator-ledger-provenance',
+      rationale: 'The simulator-owned empty Frostfire ledger is independent from source-knownness metadata.',
+      evidenceRefs: ['src/core/effects.js#makeCombatant'],
+      options: [
+        { id: 'simulator-ledger-world-a', assumption: 'Preserve the empty model ledger.', evidenceClass: 'observed_context', patches: [] },
+        { id: 'simulator-ledger-world-b', assumption: 'Preserve the same empty model ledger.', evidenceClass: 'simulator_assumption', patches: [] }
+      ]
+    };
+    const simulatorSet = LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: simulatorBaseline,
+      sourceCursor,
+      hypothesisGroups: [provenanceOnlyGroup]
+    });
+    for (const scenario of simulatorSet.scenarios) {
+      const recipient = scenario.initialState.find(unit => unit.id === 'recipient');
+      assert.equal(recipient.frostfireEffectsFieldState, 'absent');
+      assert.deepEqual(recipient.frostfireEffects, [],
+        'the simulator-owned empty ledger remains independent from observed source-knownness');
+    }
+  }
+
   const frostfireGroups = [{
     id: 'frostfire-application-state',
     rationale: 'Historical rates support bounded application alternatives, but the current actor/loadout remains unauthenticated.',
