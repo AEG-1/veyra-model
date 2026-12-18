@@ -50,6 +50,9 @@ function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
     petDefenseRaw: 0
   });
   unit.position = position;
+  // R244 sidecar is observation metadata, independent of the simulator-owned
+  // Frostfire ledger. This synthetic row explicitly supplies no source field.
+  unit.frostfireEffectsFieldState = 'absent';
   return unit;
 }
 
@@ -95,6 +98,74 @@ assert.ok(baseScenario.initialState.every(unit =>
   'all ten combatants must start alive with bounded HP and durable test-only defense');
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'ally').length, 5);
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').length, 5);
+
+// R244 Frostfire knownness is a separate observational sidecar. It must be
+// preserved and validated independently of the strict timed-effect ledger.
+{
+  const explicitEmpty = structuredClone(baseScenario);
+  explicitEmpty.initialState[0].frostfireEffectsFieldState = 'empty_array';
+  assert.doesNotThrow(() => Runner.validateScenario(explicitEmpty, 0),
+    'an explicit source empty-array state agrees with the simulator-owned empty Frostfire ledger');
+
+  const absentWithLedger = structuredClone(baseScenario);
+  absentWithLedger.initialState[0].frostfireEffects = [{
+    remainingDamage: 10, turnsRemaining: 1, totalDamage: 10, turns: 2
+  }];
+  assert.doesNotThrow(() => Runner.validateScenario(absentWithLedger, 0),
+    'an R244 absent source label is retained while a simulator hypothesis adds an active Frostfire ledger');
+
+  const presentWithoutLedger = structuredClone(baseScenario);
+  presentWithoutLedger.initialState[0].frostfireEffectsFieldState = 'nonempty_array';
+  assert.doesNotThrow(() => Runner.validateScenario(presentWithoutLedger, 0),
+    'R244 source-knownness remains provenance metadata even when a simulator world chooses a different ledger');
+
+  const uninspectableSource = structuredClone(baseScenario);
+  uninspectableSource.initialState[0].frostfireEffectsFieldState = 'uninspectable';
+  assert.doesNotThrow(() => Runner.validateScenario(uninspectableSource, 0),
+    'uninspectable source knownness is preserved without becoming a deterministic ledger gate');
+
+  const malformedSource = structuredClone(baseScenario);
+  malformedSource.initialState[0].frostfireEffectsFieldState = 'not-a-source-state';
+  assert.throws(() => Runner.validateScenario(malformedSource, 0),
+    /is not a recognized R244 source state/,
+    'unknown metadata labels remain invalid rather than being silently accepted');
+
+  let getterCalls = 0;
+  const accessorSidecar = structuredClone(baseScenario);
+  delete accessorSidecar.initialState[0].frostfireEffectsFieldState;
+  Object.defineProperty(accessorSidecar.initialState[0], 'frostfireEffectsFieldState', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 'absent';
+    }
+  });
+  assert.throws(() => Runner.validateScenario(accessorSidecar, 0),
+    /frostfireEffectsFieldState must be an own enumerable data property/,
+  'R824 must reject accessor-backed Frostfire source-state metadata');
+  assert.equal(getterCalls, 0,
+    'R824 must inspect the Frostfire sidecar descriptor without invoking its getter');
+
+  const nonEnumerableSidecar = structuredClone(baseScenario);
+  Object.defineProperty(nonEnumerableSidecar.initialState[0], 'frostfireEffectsFieldState', {
+    value: 'absent', enumerable: false, configurable: true
+  });
+  assert.throws(() => Runner.validateScenario(nonEnumerableSidecar, 0),
+    /frostfireEffectsFieldState must be an own enumerable data property/,
+  'R824 must reject non-enumerable Frostfire absence metadata');
+
+  const inheritedSidecar = structuredClone(baseScenario);
+  const inheritedRow = inheritedSidecar.initialState[0];
+  delete inheritedRow.frostfireEffectsFieldState;
+  Object.setPrototypeOf(inheritedRow, Object.create(Object.prototype, {
+    frostfireEffectsFieldState: {
+      value: 'absent', enumerable: true, configurable: true
+    }
+  }));
+  assert.throws(() => Runner.validateScenario(inheritedSidecar, 0),
+    /frostfireEffectsFieldState must be an own enumerable data property/,
+  'R824 must not accept an inherited Frostfire absence marker');
+}
 
 const nativeEmptyActionDescriptorReadCounts = [];
 
@@ -2922,6 +2993,41 @@ function makeR824IntrinsicGuardContext(overrides = {}) {
       ...(overrides.rolloutOptions ?? {})
     }
   };
+}
+
+// R244 Frostfire knownness is observational provenance, not part of the
+// controlled-side Engine state. Hypothesis snapshotting may safely normalize a
+// contradictory simulator/source sidecar to uninspectable; that metadata delta
+// must not hide a real same-side gameplay-state mutation such as HP.
+{
+  const metadataOnlyContext = makeR824IntrinsicGuardContext();
+  const controlled = metadataOnlyContext.worlds[1].scenario.initialState.find(
+    unit => String(unit.id) === actorId
+  );
+  controlled.frostfireEffectsFieldState = 'uninspectable';
+  const metadataOnlyResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() { return metadataOnlyContext; }
+  });
+  assert.equal(metadataOnlyResult.schema, MechanicsR824.RESULT_SCHEMA,
+    'a Frostfire provenance-only sidecar difference must not change controlled-side Engine state identity');
+}
+
+{
+  const changedGameStateContext = makeR824IntrinsicGuardContext();
+  const controlled = changedGameStateContext.worlds[1].scenario.initialState.find(
+    unit => String(unit.id) === actorId
+  );
+  controlled.hp -= 1;
+  assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() { return changedGameStateContext; }
+  }), error => error && error.code === 'STRATEGIC_R824_CONTROLLED_SIDE_STATE_MISMATCH',
+  'a real controlled-side HP change must still be rejected after provenance fields are excluded');
 }
 
 function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes') {
