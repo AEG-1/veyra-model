@@ -302,20 +302,20 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   if (value > max) throw new RangeError(`resource ${value} exceeds its maximum ${max}`);
   const state = { value, max, sourceKey: present[0]?.key || 'resource' };
   Object.defineProperty(state, RESOURCE_ALIAS_KEYS, {
-    value: Object.freeze({
-      resource: Object.freeze((() => {
+    value: RESOURCE_TRANSITION_FREEZE({
+      resource: RESOURCE_TRANSITION_FREEZE((() => {
         const rows = [];
         for (let index = 0; index < present.length; index += 1) {
           const entry = present[index];
-          resourceArrayAppend(rows, Object.freeze({ key: entry.key, descriptor: entry.descriptor }));
+          resourceArrayAppend(rows, RESOURCE_TRANSITION_FREEZE({ key: entry.key, descriptor: entry.descriptor }));
         }
         return rows;
       })()),
-      max: Object.freeze((() => {
+      max: RESOURCE_TRANSITION_FREEZE((() => {
         const rows = [];
         for (let index = 0; index < maxPresent.length; index += 1) {
           const entry = maxPresent[index];
-          resourceArrayAppend(rows, Object.freeze({ key: entry.key, descriptor: entry.descriptor }));
+          resourceArrayAppend(rows, RESOURCE_TRANSITION_FREEZE({ key: entry.key, descriptor: entry.descriptor }));
         }
         return rows;
       })())
