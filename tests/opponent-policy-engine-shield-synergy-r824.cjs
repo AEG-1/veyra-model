@@ -636,6 +636,13 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
     defaultProfile: { rotationSlots: ['Mana Collapse'], targetType: 'st_low' }
   });
 
+  // Frostfire's R244 knownness marker is provenance metadata, not a
+  // controlled-side gameplay mutation. Paired worlds may disagree on this
+  // quarantine tag while retaining identical ally combat state.
+  const frostfireMetadataOnlyUnit = scenarios[1].initialState.find(unit => unit.side === 'ally');
+  assert.ok(frostfireMetadataOnlyUnit, 'the Frostfire metadata regression requires a controlled-side combatant');
+  frostfireMetadataOnlyUnit.frostfireEffectsFieldState = 'uninspectable';
+
   const comparisons = [];
   const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
   let evaluation;
@@ -677,6 +684,32 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
   } finally {
     runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
   }
+
+  const alteredGameplayWorlds = scenarios.map(scenario => ({
+    worldId: scenario.scenarioId,
+    scenario: structuredClone(scenario),
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824-r386/controlled-side-gameplay-change',
+    evidenceSha256: DIGEST('g')
+  }));
+  alteredGameplayWorlds[1].scenario.initialState.find(unit => unit.side === 'ally').hp += 1;
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: alteredGameplayWorlds,
+    opponentPolicies: [baseline, synergy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 1,
+    maxCells: 4,
+    maxTotalBranches: 4
+  }), error => error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH',
+  'the digest must still reject actual controlled-side combat-state changes');
 
   assert.deepEqual(evaluation.evaluation.coverage, {
     expectedCellCount: 4,

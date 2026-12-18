@@ -807,6 +807,20 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
             resourceReadiness:'satisfied',statusRestrictions:'satisfied',
             modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
           },
+          actorCombatProfileObservation:{
+            schema:'veyra.current_viewer_combat_profile_preview.r244.v1',
+            source:'pvp_battle_state.php',authority:'observational_only_not_legality',
+            status:'incomplete',knownFieldCount:6,fieldCount:7,
+            fields:[
+              {engineField:'attackCore',sourceField:'attack_core_effective',sourceState:'number_zero',value:0},
+              {engineField:'attackEquipment',sourceField:'equipment_attack',sourceState:'number_positive',value:12},
+              {engineField:'petAttackContribution',sourceField:'pet_attack_contribution',sourceState:'number_positive',value:3},
+              {engineField:'defenseCore',sourceField:'defense_core_effective',sourceState:'number_positive',value:25},
+              {engineField:'defenseEquipment',sourceField:'equipment_defense',sourceState:'number_zero',value:0},
+              {engineField:'petDefenseContribution',sourceField:'pet_defense_contribution',sourceState:'number_positive',value:8},
+              {engineField:'petDefenseRaw',sourceField:'pet_defense_raw_total',sourceState:'absent'}
+            ]
+          },
           currentViewerDescriptorObservation:{
             source:'same_response_current_viewer_me_skills',
             authority:'observational_only_not_legality',
