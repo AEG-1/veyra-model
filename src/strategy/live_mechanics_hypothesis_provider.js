@@ -516,9 +516,22 @@ function buildLiveMechanicsHypothesisSet({
     liveMechanicsMapSet(nativeByBattleKey, battleKey, LIVE_MECHANICS_STRING(nativeId));
   }
   const unitsById = new Map();
+  const frostfireKnownnessUninspectableIds = new Set();
   for (let rosterIndex = 0; rosterIndex < currentRoster.length; rosterIndex += 1) {
     const unit = currentRoster[rosterIndex];
-    liveMechanicsMapSet(unitsById, LIVE_MECHANICS_STRING(unit?.id ?? ''), unit);
+    const unitId = LIVE_MECHANICS_STRING(unit?.id ?? '');
+    liveMechanicsMapSet(unitsById, unitId, unit);
+    if (!unit || typeof unit !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(unit)) continue;
+    let unitDescriptors;
+    try {
+      unitDescriptors = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS(unit);
+    } catch (_reflectionError) {
+      liveMechanicsSetAdd(frostfireKnownnessUninspectableIds, unitId);
+      continue;
+    }
+    if (frostfireMaterializerStateIsUncopyable(unit, unitDescriptors)) {
+      liveMechanicsSetAdd(frostfireKnownnessUninspectableIds, unitId);
+    }
   }
   const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
   const historicalFrostfireRates = FrostfireProfiles.historicalFrostfireRateCandidates().rates;
@@ -1039,7 +1052,8 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       const frostfireState = inspectProjectedOwnFieldWithStateField(
         recipient, 'frostfireEffects', 'frostfireEffectsFieldState'
       );
-      const frostfireSourceState = frostfireState.valid
+      const frostfireSourceState = !liveMechanicsSetHas(frostfireKnownnessUninspectableIds, recipientId)
+        && frostfireState.valid
         ? (frostfireState.present ? 'source_present' : 'absent') : 'unknown';
       const durationIsSupported = durationSource?.status === 'single_field'
         && ['duration_full_turns', 'duration_turns'].includes(durationSource.field)
