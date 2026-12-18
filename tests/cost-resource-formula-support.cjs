@@ -78,7 +78,8 @@ function runTokenAction({
   gain = 25,
   costPhase = 'before_action',
   killActor = false,
-  resourceFormula = null
+  resourceFormula = null,
+  legalityEvidence = null
 } = {}) {
   const actor = makeActor({ tokens, tokensMax, resource: resourceFormula ? 100 : 0 });
   const transition = api.nativeTransition.createNativeActionTransition({
@@ -111,6 +112,7 @@ function runTokenAction({
     },
     resourceTransition: resourceFormula ? { formula: resourceFormula } : null,
     resourceTransitionDeclared: true,
+    ...(legalityEvidence ? { legalityEvidence } : {}),
     turnBonus: 0,
     turnBonusDeclared: true
   };
@@ -288,13 +290,101 @@ async function main() {
   assert.deepEqual(invalidReplayActor, invalidReplayBefore,
     'invalid captured resource flags must fail before mutation');
 
+  // These are explicit fixture labels to exercise event projection only; they
+  // are not a live game receipt. The production catalog attaches the same
+  // fields only after its same-response and canonical-cost checks pass.
+  const tokenSettlementEvidence = {
+    tokenCost: {
+      source: 'test-fixture/custom-token-rule',
+      authority: 'test_fixture_contract'
+    },
+    currentViewerSkillDescriptor: {
+      source: 'test-fixture/current-viewer-descriptor',
+      sourceFieldsPresent: ['cost']
+    },
+    tokenTransition: 'test fixture declares a cost and after-action gain in its action envelope'
+  };
   // The native action ledger separates before-action and after-action cost
   // phases, then applies the +25 gain. Historical skill_cost_* path names do
   // not replace this explicit ledger.
-  const beforeActionCost = runTokenAction({ tokens: 40, cost: 10, costPhase: 'before_action' });
+  const beforeActionCost = runTokenAction({
+    tokens: 40, cost: 10, costPhase: 'before_action',
+    legalityEvidence: tokenSettlementEvidence
+  });
   assert.equal(beforeActionCost.afterState[0].tokens, 55);
   assert.equal(beforeActionCost.events[0].tokenCost, 10);
   assert.equal(beforeActionCost.events[0].tokenGain, 25);
+  assert.deepEqual(beforeActionCost.events[0].tokenSettlement, {
+    schema: 'veyra.native_token_settlement.v1',
+    before: 40,
+    cost: 10,
+    costPhase: 'before_action',
+    afterCost: 30,
+    gainPhase: 'after_action',
+    declaredGain: 25,
+    requestedGain: 25,
+    gainOnlyIfActorAlive: true,
+    gainAllowed: true,
+    appliedGain: 25,
+    overflow: 0,
+    after: 55,
+    max: 100,
+    provenance: {
+      costRuleSource: 'test-fixture/custom-token-rule',
+      costRuleAuthority: 'test_fixture_contract',
+      currentViewerDescriptorSource: 'test-fixture/current-viewer-descriptor',
+      currentViewerCostFieldPresent: true,
+      transitionEvidence: 'test fixture declares a cost and after-action gain in its action envelope'
+    }
+  }, 'the default Native consumer preserves the full settlement and decision-time source provenance');
+
+  // The event projector is public and can be exercised independently of the
+  // resolver/Effects lifecycle. Its same-realm descriptor-array predicate must
+  // remain module-captured after caller code has replaced Array.isArray.
+  {
+    // Resolve the exported projector before poisoning so a lazy API getter or
+    // module load cannot capture the already-poisoned Array.isArray function.
+    const defaultPublicOutcome = api.nativeTransition.defaultPublicOutcome;
+    assert.equal(typeof defaultPublicOutcome, 'function');
+    const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+    let events;
+    try {
+      Object.defineProperty(Array, 'isArray', {
+        ...originalArrayIsArray,
+        value() { throw new Error('ambient Array.isArray must not control Native event projection'); }
+      });
+      events = defaultPublicOutcome({
+        action: {
+          actorId: 'token-event-projection-actor',
+          skill: { name: 'TokenProbe' },
+          legalityEvidence: tokenSettlementEvidence
+        },
+        result: null,
+        tokenResult: {
+          before: 40,
+          cost: 10,
+          costPhase: 'before_action',
+          afterCost: 30,
+          gainPhase: 'after_action',
+          requestedGain: 25,
+          eligibleGain: 25,
+          gainOnlyIfActorAlive: true,
+          gainAllowed: true,
+          appliedGain: 25,
+          overflow: 0,
+          after: 55,
+          max: 100
+        },
+        beforeState: [{ id: 'token-event-projection-actor', alive: true, hp: 100, shield: 0 }],
+        afterState: [{ id: 'token-event-projection-actor', alive: true, hp: 100, shield: 0 }]
+      });
+    } finally {
+      Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+    }
+    assert.equal(events[0].tokenSettlement.provenance.currentViewerCostFieldPresent, true,
+      'the isolated default outcome projection must use the captured array predicate');
+    assert.equal(events[0].tokenSettlement.requestedGain, 25);
+  }
 
   // The owner-reported match-start policy is 40/40. This test exercises only
   // the maintained generic token ledger at that explicit maximum; it does not
@@ -308,6 +398,16 @@ async function main() {
   assert.equal(fortyTokenCap.afterState[0].tokensMax, 40);
   assert.equal(fortyTokenCap.events[0].tokenGain, 15,
     'only the 15 tokens below the cap are applied after a requested +25 gain');
+  assert.deepEqual({
+    declaredGain: fortyTokenCap.events[0].tokenSettlement.declaredGain,
+    requestedGain: fortyTokenCap.events[0].tokenSettlement.requestedGain,
+    appliedGain: fortyTokenCap.events[0].tokenSettlement.appliedGain,
+    overflow: fortyTokenCap.events[0].tokenSettlement.overflow,
+    after: fortyTokenCap.events[0].tokenSettlement.after,
+    max: fortyTokenCap.events[0].tokenSettlement.max
+  }, {
+    declaredGain: 25, requestedGain: 25, appliedGain: 15, overflow: 10, after: 40, max: 40
+  }, 'the settlement record distinguishes declared gain, applied headroom and capped overflow');
 
   const alreadyCapped = runTokenAction({
     tokens: 40, tokensMax: 40, ledgerMax: 40, cost: 0, gain: 25,
@@ -352,12 +452,41 @@ async function main() {
   assert.equal(deadActorAtFortyCap.afterState[0].tokens, 30);
   assert.equal(deadActorAtFortyCap.events[0].tokenGain, 0,
     'a dead actor receives no post-action gain at the 40-token cap');
+  assert.deepEqual({
+    declaredGain: deadActorAtFortyCap.events[0].tokenSettlement.declaredGain,
+    requestedGain: deadActorAtFortyCap.events[0].tokenSettlement.requestedGain,
+    gainOnlyIfActorAlive: deadActorAtFortyCap.events[0].tokenSettlement.gainOnlyIfActorAlive,
+    gainAllowed: deadActorAtFortyCap.events[0].tokenSettlement.gainAllowed,
+    appliedGain: deadActorAtFortyCap.events[0].tokenSettlement.appliedGain,
+    overflow: deadActorAtFortyCap.events[0].tokenSettlement.overflow,
+    after: deadActorAtFortyCap.events[0].tokenSettlement.after
+  }, {
+    declaredGain: 25, requestedGain: 0, gainOnlyIfActorAlive: true,
+    gainAllowed: false, appliedGain: 0, overflow: 0, after: 30
+  }, 'death suppresses the eligible gain request without misreporting it as a token debit or cap overflow');
 
 
   const afterActionCost = runTokenAction({ tokens: 40, cost: 10, costPhase: 'after_action' });
   assert.equal(afterActionCost.afterState[0].tokens, 55);
   assert.equal(afterActionCost.events[0].tokenCost, 10);
   assert.equal(afterActionCost.events[0].tokenGain, 25);
+  assert.deepEqual({
+    before: afterActionCost.events[0].tokenSettlement.before,
+    afterCost: afterActionCost.events[0].tokenSettlement.afterCost,
+    costPhase: afterActionCost.events[0].tokenSettlement.costPhase,
+    gainPhase: afterActionCost.events[0].tokenSettlement.gainPhase,
+    after: afterActionCost.events[0].tokenSettlement.after,
+    provenance: afterActionCost.events[0].tokenSettlement.provenance
+  }, {
+    before: 40, afterCost: 30, costPhase: 'after_action', gainPhase: 'after_action', after: 55,
+    provenance: {
+      costRuleSource: null,
+      costRuleAuthority: null,
+      currentViewerDescriptorSource: null,
+      currentViewerCostFieldPresent: null,
+      transitionEvidence: null
+    }
+  }, 'after-action debit chronology remains explicit and unbound direct actions do not fabricate provenance');
 
   const deadActorCost = runTokenAction({
     tokens: 40,
