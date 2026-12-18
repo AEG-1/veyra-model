@@ -1872,9 +1872,14 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
   // after a successful resolver. Capture the prior ledger now, on the detached
   // execution roster, so resolver-owned resource changes cannot be counted a
   // second time by the declared Engine transition.
+  const resourceMaximumOverride = action.resourceTransition == null
+    ? null
+    : (action.resourceTransition.formula
+      ? action.resourceTransition.formula.max ?? null
+      : action.resourceTransition.max ?? null);
   const resourceBefore = action.resourceTransition == null
     ? null
-    : readAdvancedResource(attacker);
+    : readAdvancedResource(attacker, { max: resourceMaximumOverride });
   const resolver = actionResolvers[action.skill.name] || actionResolvers[action.skill.kind];
   if (typeof resolver !== 'function') {
     const error = new TypeError(`no validated action resolver supplied for ${action.skill.kind} skill ${action.skill.name}`);
@@ -1899,7 +1904,7 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
   let resourceTransition = null;
   if (resourceBefore !== null) {
     const afterActor = findUnit(afterState, action.actorId, 'post-action resource actor');
-    const resolverResource = readAdvancedResource(afterActor);
+    const resolverResource = readAdvancedResource(afterActor, { max: resourceMaximumOverride });
     if (resolverResource.value !== resourceBefore.value
         || resolverResource.max !== resourceBefore.max) {
       const error = new Error(action.skill.name
