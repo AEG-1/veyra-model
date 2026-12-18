@@ -1032,7 +1032,7 @@ assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383AllStunnedI
   'R383 must fall back to the existing legal candidate set rather than return no action when all targets are known stunned');
 const r383TauntPriorityInput = makeR382Input({
   targetRows: [
-    { id: 'r383-taunt-stunned', position: 1, hp: 100, maxHP: 100, stunTurns: 3, tauntTurnsRemaining: 2 },
+    { id: 'r383-taunt-stunned', position: 1, hp: 100, maxHP: 100, stunTurns: 3, tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' },
     { id: 'r383-clear', position: 2, hp: 80, maxHP: 100, stunTurns: 0 }
   ]
 });
@@ -1040,14 +1040,21 @@ assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383TauntPriori
   'R383 must preserve the configured taunt-target preference when its preferred target subset is entirely known stunned');
 
 const r376TauntRangeRows = [
-  { id: 'r376-taunt-range-priority', position: 1, hp: 100, maxHP: 100, tauntTurnsRemaining: 2 },
+  { id: 'r376-taunt-range-priority', position: 1, hp: 100, maxHP: 100, tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' },
   { id: 'r376-taunt-range-low-hp', position: 2, hp: 20, maxHP: 100 }
 ];
 function makeR376TauntRangeInput(priorityTauntClock) {
   // The actor-observation selector returns a deeply frozen snapshot. Build a
   // fresh source fixture per case instead of mutating that trusted projection.
+  const activeTuple = Number.isSafeInteger(priorityTauntClock)
+    && priorityTauntClock > 0 && priorityTauntClock <= 2;
   const targetRows = r376TauntRangeRows.map((row, index) => index === 0
-    ? { ...row, tauntTurnsRemaining: priorityTauntClock }
+    ? {
+      ...row,
+      tauntTurnsRemaining: priorityTauntClock,
+      tauntSkipNextOwnerEnd: false,
+      tauntSource: activeTuple ? 'Taunt' : null
+    }
     : { ...row });
   return makeR382Input({ targetRows });
 }
@@ -1061,7 +1068,7 @@ function makeR376TauntRangePolicy(id) {
 const r376ValidTauntRangeInput = makeR376TauntRangeInput(2);
 assert.equal(makeR376TauntRangePolicy('r824-r376-taunt-clock-valid')
   .selectAction(r376ValidTauntRangeInput), 'candidate:0',
-'R376 may prefer a same-response own-data Taunt counter of one or two turns');
+'R376 may prefer only a complete same-response Taunt tuple with a one- or two-action clock');
 const r376ExpiredTauntRangeInput = makeR376TauntRangeInput(0);
 assert.equal(makeR376TauntRangePolicy('r824-r376-taunt-clock-expired')
   .selectAction(r376ExpiredTauntRangeInput), 'candidate:1',
