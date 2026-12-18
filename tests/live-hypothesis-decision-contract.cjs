@@ -3762,12 +3762,19 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     .find(unit => unit.id === 'recipient').hp === 70), true,
   'typed token/Aegis assumptions must not modify the observed baseline roster');
 
+  const tokenPolicyCandidates = [{
+    actionId: 'native-token-settlement-contract-slash',
+    actorId: 'actor',
+    skill: { name: 'Slash' },
+    kind: 'atk',
+    targetId: 'enemy'
+  }];
   const received = [];
   let issuedScenario = null;
   LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: combinedSet,
     actorId: 'actor',
-    legalActions: policyCandidates,
+    legalActions: tokenPolicyCandidates,
     scoreScenario({ scenario, legalActions: candidates }) {
       if (issuedScenario === null) issuedScenario = scenario;
       received.push({
