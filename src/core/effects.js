@@ -6919,6 +6919,25 @@ function shieldSourceDescriptorMatches(current, expected) {
     && EFFECTS_OBJECT_IS(current.set, expected.set);
 }
 
+function assertShieldLedgerSourceStable(unit, sourceReadSet) {
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < sourceReadSet.length; offset += 1) {
+      const index = reverse ? sourceReadSet.length - 1 - offset : offset;
+      const entry = sourceReadSet[index];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, entry.field);
+      } catch (_reflectionError) {
+        shieldLedgerInputFailure(unit, entry.field, 'source_revalidation_failed');
+      }
+      if (!shieldSourceDescriptorMatches(current, entry.descriptor)) {
+        shieldLedgerInputFailure(unit, entry.field, 'source_changed_during_snapshot');
+      }
+    }
+  }
+}
+
 function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } = {}) {
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
@@ -7026,36 +7045,19 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   validateRunicSkillCoGrantBundleState(ledgerSnapshot, { allowAbsent: false });
   const inspectedLedger = inspectShieldLedger(ledgerSnapshot);
 
-  // Nested layer snapshots and all scalar fields must still describe one
-  // coherent recipient. In particular, a later shield descriptor trap must
-  // not change the live recipient ID after the earlier ID was bound to the
-  // detached snapshot. Revalidate the bounded top-level read set in forward,
-  // reverse and final forward order before returning any grant-ready state.
-  for (let pass = 0; pass < 3; pass += 1) {
-    const reverse = pass === 1;
-    for (let offset = 0; offset < sourceReadSet.length; offset += 1) {
-      const index = reverse ? sourceReadSet.length - 1 - offset : offset;
-      const entry = sourceReadSet[index];
-      let current;
-      try {
-        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, entry.field);
-      } catch (_reflectionError) {
-        shieldLedgerInputFailure(unit, entry.field, 'source_revalidation_failed');
-      }
-      if (!shieldSourceDescriptorMatches(current, entry.descriptor)) {
-        shieldLedgerInputFailure(unit, entry.field, 'source_changed_during_snapshot');
-      }
-    }
-  }
+  // Nested layer snapshots and scalar fields must remain one coherent
+  // recipient snapshot before the detached ledger is used for a grant.
+  assertShieldLedgerSourceStable(unit, sourceReadSet);
   return {
     ...inspectedLedger,
     reviveShieldAmount,
     reviveShieldTurns,
-    sourceSnapshot: ledgerSnapshot
+    sourceSnapshot: ledgerSnapshot,
+    sourceReadSet
   };
 }
 
-function assertShieldGrantWriteDestinations(owner, fields) {
+function assertShieldGrantWriteDestinations(owner, fields, shieldLedger = null) {
   for (const field of fields) {
     let descriptor;
     try {
@@ -7070,6 +7072,11 @@ function assertShieldGrantWriteDestinations(owner, fields) {
     if (descriptor.writable !== true) {
       shieldLedgerInputFailure(owner, field, 'write_target_not_writable');
     }
+  }
+  // Destination descriptor traps run after the readiness snapshot. Reconfirm
+  // the complete source read set after those callbacks and before any writes.
+  if (shieldLedger && shieldLedger.sourceReadSet) {
+    assertShieldLedgerSourceStable(owner, shieldLedger.sourceReadSet);
   }
   return true;
 }
@@ -7128,7 +7135,7 @@ function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId } = 
     recipientOwnerTurnsRemaining: 1,
     expiryClock: 'recipient_owner_turn_start'
   };
-  assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer']);
+  assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer'], shieldLedger);
   recipient.shield = amount;
   recipient.divineBarrierLayer = layer;
   return { shieldAdded: amount, shieldAfter: amount,
@@ -7211,6 +7218,7 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   }
   const plans = recipients.map((recipient, index) => ({
     recipient,
+    shieldLedger: recipientStates[index],
     snapshot: snapshots[index],
     ownerTurns: recipientIds[index] === applierId ? 1 : 2,
     layer: {
@@ -7221,8 +7229,19 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
       expiryClock: 'recipient_owner_turn_start'
     }
   }));
-  for (const { recipient } of plans) {
-    assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer']);
+  for (const { recipient, shieldLedger } of plans) {
+    assertShieldGrantWriteDestinations(recipient, ['shield', 'divineBarrierLayer'], shieldLedger);
+  }
+  // A later recipient's Proxy descriptor callback can mutate an earlier row
+  // after that row's individual destination preflight. Reconfirm all rows as
+  // a batch after every destination has been inspected and before any writes.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < plans.length; offset += 1) {
+      const index = reverse ? plans.length - 1 - offset : offset;
+      const plan = plans[index];
+      assertShieldLedgerSourceStable(plan.recipient, plan.shieldLedger.sourceReadSet);
+    }
   }
   for (const { recipient, layer } of plans) {
     recipient.shield = amount;
@@ -7357,7 +7376,7 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
   const amount = runicMomentumShieldAmount(targetDamageDealt);
   const layer = { remaining: amount, grantedTotal: amount, applierId: identity.applierId,
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
-  assertShieldGrantWriteDestinations(owner, ['shield', 'runicMomentumLayer']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'runicMomentumLayer'], shieldLedger);
   owner.shield = amount;
   owner.runicMomentumLayer = layer;
   return { status: 'granted', shieldAdded: amount, shieldAfter: amount,
@@ -7463,7 +7482,7 @@ function applyRuneboundSlashShield(owner, targetDamageDealt, {
   const amount = runeboundSlashShieldAmount(targetDamageDealt);
   const layer = { remaining: amount, grantedTotal: amount, applierId: identity.applierId,
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
-  assertShieldGrantWriteDestinations(owner, ['shield', 'runeboundSlashLayer']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'runeboundSlashLayer'], shieldLedger);
   owner.shield = amount;
   owner.runeboundSlashLayer = layer;
   return { status: 'granted', shieldAdded: amount, shieldAfter: amount, targetDamageDealt,
@@ -7531,7 +7550,7 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
   // A composite grant updates two coupled destinations. Validate both
   // before the aggregate write so a rejected source-layer destination cannot
   // leave the owner with a shield that has no matching source ledger.
-  assertShieldGrantWriteDestinations(owner, ['shield', 'coGrantShieldBundle']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'coGrantShieldBundle'], existing);
   owner.shield = total;
   owner.coGrantShieldBundle = bundle;
   return {
@@ -7698,7 +7717,7 @@ function applyRadiantGuardShield(owner, { applierId, connectedHit = false } = {}
     const error = new RangeError('Radiant Guard 12% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
-  assertShieldGrantWriteDestinations(owner, ['shield', 'radiantGuardShieldLayer']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'radiantGuardShieldLayer'], shieldLedger);
   owner.shield = amount;
   owner.radiantGuardShieldLayer = { remaining: amount, grantedTotal: amount, rate: 0.12,
     applierId: identity.applierId, expiryClock: 'recipient_owner_turn_start' };
@@ -7757,7 +7776,7 @@ function applySacredOathShield(owner, { applierId, connectedHit = false } = {}) 
     const error = new RangeError('Sacred Oath 18% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
-  assertShieldGrantWriteDestinations(owner, ['shield', 'sacredOathShieldLayer']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'sacredOathShieldLayer'], shieldLedger);
   owner.shield = amount;
   owner.sacredOathShieldLayer = { remaining: amount, grantedTotal: amount, rate: 0.18,
     applierId: identity.applierId, recipientOwnerTurnsRemaining: 1,
@@ -7794,7 +7813,7 @@ function applyRadiantGuardSacredOathBundle(owner, { applierId, connectedHit = fa
     { source: 'sacred_oath', rate: 0.18, granted: sacred }
   ];
   const amount = radiant + sacred;
-  assertShieldGrantWriteDestinations(owner, ['shield', 'radiantGuardSacredOathBundle']);
+  assertShieldGrantWriteDestinations(owner, ['shield', 'radiantGuardSacredOathBundle'], shieldLedger);
   owner.shield = amount;
   owner.radiantGuardSacredOathBundle = { remaining: amount, grantedTotal: amount,
     applierId: identity.applierId, components, componentAllocation: 'unresolved',
