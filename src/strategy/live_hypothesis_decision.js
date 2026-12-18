@@ -1390,11 +1390,12 @@ function preflightSourceFieldStatesForClone(roster) {
     }
     return false;
   }
-  function inheritedFrostfireKnownness(prototype) {
+  function inheritedFrostfireSourceState(prototype) {
     let current = prototype;
     for (let depth = 0; current !== null; depth += 1) {
       if (depth >= 64) return true;
-      if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffectsFieldState')) return true;
+      if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffectsFieldState')
+          || LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffects')) return true;
       current = LIVE_EMPTY_GET_PROTOTYPE_OF(current);
     }
     return false;
@@ -1452,7 +1453,7 @@ function preflightSourceFieldStatesForClone(roster) {
       frostfireKnownnessUnknown = true;
     } else if (!frostfireKnownnessDescriptor) {
       try {
-        frostfireKnownnessUnknown = inheritedFrostfireKnownness(rowPrototype);
+        frostfireKnownnessUnknown = inheritedFrostfireSourceState(rowPrototype);
       } catch (_frostfirePrototypeError) {
         frostfireKnownnessUnknown = true;
       }
