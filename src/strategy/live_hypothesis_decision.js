@@ -1317,7 +1317,9 @@ function preflightSourceFieldStatesForClone(roster) {
         'source-field row descriptors must be safely readable before hypothesis snapshotting');
     }
 
-    for (const field of ['id', 'alive', 'hp']) {
+    const requiredSourceFields = ['id', 'alive', 'hp'];
+    for (let fieldIndex = 0; fieldIndex < requiredSourceFields.length; fieldIndex += 1) {
+      const field = requiredSourceFields[fieldIndex];
       const descriptor = rowDescriptors[field];
       if (descriptor && !hasValueDescriptor(descriptor)) {
         fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
