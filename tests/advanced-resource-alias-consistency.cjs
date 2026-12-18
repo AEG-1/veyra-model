@@ -366,11 +366,19 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 }
 
 // Descriptor-backed aliases are captured during preflight and carried
-// through commit. The commit verifies the final descriptor set once without
-// re-reading aliases while individual writes are still in progress.
+// through commit. A present alias is inspected once for preflight and once
+// after the full alias write set has committed.
 {
   const descriptorReads = new Map();
-  const backing = { resource: 50, resourceMax: 100 };
+  const backing = {
+    resource: 50,
+    advancedResource: 50,
+    advanced_resource: 50,
+    resourceMax: 100,
+    resource_max: 100,
+    advancedResourceMax: 100,
+    advanced_resource_max: 100
+  };
   const aliases = [
     'resource', 'advancedResource', 'advanced_resource',
     'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
@@ -380,16 +388,15 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
       if (aliases.includes(key)) {
         const reads = (descriptorReads.get(key) || 0) + 1;
         descriptorReads.set(key, reads);
-        if (reads > 2) throw new Error('resource alias descriptor was read more than once after preflight');
+        if (reads > 2) throw new Error('resource alias descriptor was read more than twice');
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
   const transition = applyAdvancedResourceAction(unit);
   assert.equal(transition.after, 75);
-  assert.equal(backing.resource, 75);
-  assert.equal(backing.resourceMax, 100);
   for (const key of aliases) {
+    assert.equal(backing[key], key.toLowerCase().includes('max') ? 100 : 75);
     assert.equal(descriptorReads.get(key), 2,
       key + ' descriptor is read once for preflight and once for commit verification');
   }
@@ -397,7 +404,15 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 
 // A late alias write failure must roll back every earlier resource alias.
 {
-  const backing = { resource: 50, resourceMax: 100 };
+  const backing = {
+    resource: 50,
+    advancedResource: 50,
+    advanced_resource: 50,
+    resourceMax: 100,
+    resource_max: 100,
+    advancedResourceMax: 100,
+    advanced_resource_max: 100
+  };
   const aliases = [
     'resource', 'advancedResource', 'advanced_resource',
     'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
@@ -405,7 +420,7 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   const before = {};
   for (const key of aliases) {
     Object.defineProperty(before, key, {
-      value: Object.getOwnPropertyDescriptor(backing, key) || null,
+      value: Object.getOwnPropertyDescriptor(backing, key),
       enumerable: true,
       writable: true,
       configurable: true
@@ -429,15 +444,15 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   'a late Proxy write failure must surface a typed commit error after rollback');
   assert.equal(rejectedWrite, true, 'the failure must occur after the canonical resource write');
   for (const key of aliases) {
-    assert.deepEqual(Object.getOwnPropertyDescriptor(backing, key) || null, before[key],
+    assert.deepEqual(Object.getOwnPropertyDescriptor(backing, key), before[key].value,
       key + ' descriptor is restored exactly after a later alias write fails');
   }
 }
 
-// A Proxy may acknowledge a new alias without creating it. The post-commit
-// descriptor sweep must detect that no-op and roll back earlier writes.
+// A Proxy may acknowledge an alias update without applying it. The
+// post-commit descriptor sweep must detect that no-op and roll back earlier writes.
 {
-  const backing = { resource: 50, resourceMax: 100 };
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
   let noOpAcknowledged = false;
   const unit = new Proxy(backing, {
     defineProperty(target, key, descriptor) {
@@ -455,14 +470,14 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   assert.equal(noOpAcknowledged, true);
   assert.equal(backing.resource, 50,
     'the canonical resource write is rolled back after the no-op alias is detected');
-  assert.equal(Object.prototype.hasOwnProperty.call(backing, 'advancedResource'), false,
-    'the acknowledged but absent alias remains absent');
+  assert.equal(backing.advancedResource, 50,
+    'the acknowledged alias retains its original value');
 }
 
 // If the rollback itself is acknowledged without restoring the target, the
 // transition must report that stronger failure and preserve the commit error.
 {
-  const backing = { resource: 50, resourceMax: 100 };
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
   const writeFailure = new Error('injected second-alias failure');
   let restoreAcknowledgedWithoutWrite = false;
   const unit = new Proxy(backing, {
