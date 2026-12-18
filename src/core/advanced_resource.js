@@ -310,7 +310,7 @@ function assertNumericResourceSourceState(statesEntry, sourceField, allowedState
 }
 
 /** Read one canonical resource value without guessing when aliases conflict. */
-function readAdvancedResource(unit, options = {}, sourceReadSet = null) {
+function readAdvancedResourceWithReadSet(unit, options, sourceReadSet) {
   if (!unit || typeof unit !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(unit)) {
     throw new RESOURCE_TRANSITION_TYPE_ERROR('unit must be a combatant object');
   }
@@ -459,6 +459,12 @@ function readAdvancedResource(unit, options = {}, sourceReadSet = null) {
     })
   });
   return state;
+}
+
+// Public reads always own and validate their complete source read set. The
+// shared-set form remains private to previewResourceTransition().
+function readAdvancedResource(unit, options = {}) {
+  return readAdvancedResourceWithReadSet(unit, options, null);
 }
 
 function resourceCommitError(message, code, details = {}) {
@@ -847,7 +853,7 @@ function readOwnResourceTransitionField(record, field, path, sourceReadSet = nul
  * caller-owned accessor or nested formula record would let those two reads
  * disagree after the exchange has mutated participants.
  */
-function snapshotResourceTransition(transition, sourceReadSet = null) {
+function snapshotResourceTransitionWithReadSet(transition, sourceReadSet) {
   if (transition == null) return transition;
   let transitionIsArray;
   try {
@@ -925,6 +931,12 @@ function snapshotResourceTransition(transition, sourceReadSet = null) {
   return RESOURCE_TRANSITION_FREEZE(snapshot);
 }
 
+// Public snapshots always validate their own consumed source descriptors.
+// The shared-set variant is private and is used only by preview below.
+function snapshotResourceTransition(transition) {
+  return snapshotResourceTransitionWithReadSet(transition, null);
+}
+
 function applyResourceTransition(unit, transition) {
   if (transition == null) return null;
   if (!transition || typeof transition !== 'object' || RESOURCE_TRANSITION_ARRAY_IS_ARRAY(transition)) {
@@ -944,12 +956,12 @@ function applyResourceTransition(unit, transition) {
 function previewResourceTransition(unit, transition) {
   if (transition == null) return null;
   const sourceReadSet = [];
-  const safeTransition = snapshotResourceTransition(transition, sourceReadSet);
+  const safeTransition = snapshotResourceTransitionWithReadSet(transition, sourceReadSet);
   const formula = safeTransition && safeTransition.formula;
   const maxOverride = formula && typeof formula === 'object'
     ? formula.max ?? null
     : (formula ? null : safeTransition.max ?? null);
-  const before = readAdvancedResource(unit, { max: maxOverride }, sourceReadSet);
+  const before = readAdvancedResourceWithReadSet(unit, { max: maxOverride }, sourceReadSet);
   let alive;
   let aliveDescriptor;
   try {
