@@ -27,6 +27,29 @@ assert.equal(BENCHMARK_MANIFEST.mechanicsWorlds.length, 2);
 assert.equal(BENCHMARK_MANIFEST.responsePolicies.length, 8);
 assert.deepEqual(Object.keys(BENCHMARK_MANIFEST.workloads).sort(),
   ['stress', 'typical', 'typicalFullHorizon'].sort());
+const ENGINE_MODULE_REGISTRY = JSON.parse(fs.readFileSync(path.join(__dirname,
+  '..', 'build', 'module-registry.json'), 'utf8'));
+assert.equal(ENGINE_MODULE_REGISTRY.schema, BENCHMARK_MANIFEST.engineIdentity.moduleRegistrySchema);
+assert.equal(ENGINE_MODULE_REGISTRY.engine.version, BENCHMARK_MANIFEST.engineIdentity.version);
+assert.ok(Array.isArray(ENGINE_MODULE_REGISTRY.modules));
+const coreEngineModule = ENGINE_MODULE_REGISTRY.modules.find(module => module.id === 'src/core/engine.js');
+assert.ok(coreEngineModule && Number.isSafeInteger(coreEngineModule.bytes)
+  && typeof coreEngineModule.sha256 === 'string',
+  'generated R508 registry must identify the maintained core Engine module');
+const ENGINE_BUILD_IDENTITY = {
+  version: ENGINE_MODULE_REGISTRY.engine.version,
+  bundleBytes: ENGINE_MODULE_REGISTRY.engine.bytes,
+  bundleSha256: ENGINE_MODULE_REGISTRY.engine.sha256,
+  parentSha256: ENGINE_MODULE_REGISTRY.engine.parentSha256,
+  moduleRegistrySchema: ENGINE_MODULE_REGISTRY.schema,
+  moduleRegistrySha256: Runner.hashJson(ENGINE_MODULE_REGISTRY),
+  moduleCount: ENGINE_MODULE_REGISTRY.modules.length,
+  coreEngineModule: {
+    id: coreEngineModule.id,
+    bytes: coreEngineModule.bytes,
+    sha256: coreEngineModule.sha256
+  }
+};
 const BENCHMARK_MANIFEST_SHA256 = Runner.hashJson(BENCHMARK_MANIFEST);
 
 function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
@@ -719,6 +742,7 @@ function runWorkload({
     qualification: 'synthetic_capacity_evidence_not_product_or_wpr_qualification',
     environment: { nodeVersion: process.version, platform: process.platform, architecture: process.arch },
     runIdentity: {
+      engineBuildIdentity: ENGINE_BUILD_IDENTITY,
       scheduleSha256: finalDiagnostics.performance.schedule.scheduleSha256,
       rolloutConfigurationSha256: finalDiagnostics.rolloutConfigurationSha256,
       rolloutConfiguration: finalDiagnostics.rolloutConfiguration,

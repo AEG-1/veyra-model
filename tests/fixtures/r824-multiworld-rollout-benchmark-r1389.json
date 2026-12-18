@@ -216,5 +216,11 @@
       "horizonPlies": 32,
       "maxTotalBranches": 800
     }
+  },
+  "engineIdentity": {
+    "version": "R508",
+    "moduleRegistrySchema": "veyra.module_registry.r508.modular.v2",
+    "moduleRegistryPath": "build/module-registry.json",
+    "identityScope": "generated in the current build workspace; report binds bundle, registry and core Engine module digests"
   }
 }
