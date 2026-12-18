@@ -568,12 +568,17 @@ function stableValue(value) {
   if (value && typeof value === 'object') {
     const keys = Object.keys(value);
     liveProviderArraySort(keys, (left, right) => left.localeCompare(right));
-    const entries = new LIVE_PROVIDER_ARRAY(keys.length);
+    const stableRecord = {};
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index];
-      entries[index] = [key, stableValue(value[key])];
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(stableRecord, key, {
+        value: stableValue(value[key]),
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
     }
-    return Object.fromEntries(entries);
+    return stableRecord;
   }
   return value;
 }
