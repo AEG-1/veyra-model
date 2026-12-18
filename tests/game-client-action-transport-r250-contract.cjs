@@ -6416,7 +6416,10 @@ async function main() {
       payload: livePayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
-      matchId: 7001,
+      // This is a separate, fully specified synthetic model-state case. It
+      // must use its own match/response identity rather than registering a
+      // different pre-callback roster under the raw-R244 missing-ledger key.
+      matchId: 7002,
       lastLogId: 16,
       sinceLogId: 12,
       expectedTurnNo: 4,
