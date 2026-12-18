@@ -21,7 +21,7 @@ function timedRow(turns, applierId = 'caster') {
 // Applier-owned timer identity is a primitive actor key, never an arbitrary
 // coercible object. Invalid grants reject before the destination is touched.
 {
-  const invalidIds = ['', false, {}, NaN, Infinity, 2 ** 53, Symbol('caster')];
+  const invalidIds = ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 2 ** 53, Symbol('caster')];
   let coercionCalls = 0;
   const coercibleId = {
     toString() { coercionCalls += 1; return 'caster'; },
@@ -51,7 +51,7 @@ function timedRow(turns, applierId = 'caster') {
   assert.equal(target.effects[0].turns, 1);
 
   let coercionCalls = 0;
-  const invalidActorIds = ['', false, {}, NaN, Infinity, 2 ** 53, Symbol('caster')];
+  const invalidActorIds = ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 2 ** 53, Symbol('caster')];
   const coercibleActorId = {
     toString() { coercionCalls += 1; return 'caster'; },
     valueOf() { coercionCalls += 1; return 'caster'; }
@@ -71,7 +71,7 @@ function timedRow(turns, applierId = 'caster') {
 
 // Malformed imported owner identities are rejected by both owner-end and
 // applier-action consumers; they cannot become immortal non-null owner rows.
-for (const invalidOwnerId of ['', false, {}, NaN, Infinity, 2 ** 53]) {
+for (const invalidOwnerId of ['', '   ', '\t\n', '\u00a0', false, {}, NaN, Infinity, 2 ** 53]) {
   const ownerEndTarget = fighter('timed-invalid-owner-end', 'ally', [timedRow(2, invalidOwnerId)]);
   ownerEndTarget.burnTurns = 2;
   ownerEndTarget.burnDamagePenaltyActive = true;
