@@ -515,7 +515,10 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'src/strategy/strategic_value_observation.js',
   'training/wpr/policy_win_features_r557_v2.js',
   'tests/public-state-win-features-r557-v2-contract.cjs',
-  'tests/strategic-observation-source-snapshot-contract.cjs'
+  'tests/strategic-observation-source-snapshot-contract.cjs',
+  // This regression is the contract for the shared AdvancedResource reducer
+  // used when projecting action resource transitions into R557 features.
+  'tests/advanced-resource-alias-consistency.cjs'
 ]);
 function lockedSourcePathsForProtocol() {
   return IS_R557_V4 ? LOCKED_SOURCE_PATHS_V4 : LOCKED_SOURCE_PATHS;
