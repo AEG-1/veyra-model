@@ -485,6 +485,7 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'tests/native-token-ledger-settlement-transaction-contract.cjs',
   'tests/engine-rider-outcome-own-data-contract.cjs',
   'tests/frostfire-state-boundary-r548.cjs',
+  'tests/timed-modifier-safe-integer-consumption.cjs',
   'tests/opponent-policy-engine-shield-synergy-r824.cjs',
   'data/unit_frostfire_profiles.json',
   'src/actions/current_viewer_skill_descriptor_metadata.js',
