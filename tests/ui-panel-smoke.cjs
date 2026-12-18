@@ -224,6 +224,31 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
                 evidenceClass:'simulator_assumption'
               }]
             }
+          }, {
+            worldIndex:1,status:'available',
+            candidatePresentation:{
+              actionType:'skill',skillKind:'atk',targetCount:1,targetBinding:'single_target',
+              tokenCost:0,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'unknown',
+              readinessGates:{
+                cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              }
+            },
+            candidateDisposition:{
+              status:'available',candidateOrigin:'hypothesis_modified_candidate',
+              candidateDerivedFromHypothesis:true,legalityStatus:'conditional_inferred_hypothesis_candidate',
+              skillStatus:'available',targetStatus:'eligible',
+              readinessGates:{
+                cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              },
+              hypothesisAssumptions:[{
+                assumption:'A second mechanics world modifies target and readiness conditions.',
+                evidenceClass:'simulator_assumption'
+              }]
+            }
           }]
         },
         ...Array.from({length:4},(_,index)=>({
@@ -316,6 +341,9 @@ for (const expected of [
   'Candidate 1 world 1 action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
   'Candidate 1 world 1 readiness gates: cooldown=satisfied, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
   'Candidate 1 world 1: available; baseline candidate; legality verified by current-viewer provider; target eligible.',
+  'Candidate 1 world 2: available; hypothesis-modified candidate; legality inferred conditionally in this hypothesis world; target eligible.',
+  'Candidate 1 world 2 action: attack skill; 1 target (target IDs hidden); token cost 0 (canonical fixed rule); readiness unknown.',
+  'Candidate 1 world 2 readiness gates: cooldown=unknown, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
   'Candidate 1 assumption (simulator assumption): Poison may be active in this mechanics world.',
   'Candidate 2: rank 2–4; score -0.2 to 0.3; availability 2/3 modeled worlds; ranges cover present worlds only.',
   'Continuation grid: 2 state worlds × 3 opponent policies; 6/6 cells completed (complete); 12 candidate outcomes.',
