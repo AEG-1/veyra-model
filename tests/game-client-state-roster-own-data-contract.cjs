@@ -2311,7 +2311,18 @@ function addCombatProfile(row, values = {}) {
   });
   const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
   const target = bridge.roster.find(unit => unit.side === 'enemy');
-  delete actor.sourceFieldStates.attack_core_effective;
+  // The normalizer emits its trusted sidecar in a null-prototype container.
+  // Convert both records to ordinary objects to exercise the reachable
+  // Object.prototype inheritance path requested by review.
+  const actorSourceStates = { ...actor.sourceFieldStates };
+  delete actorSourceStates.attack_core_effective;
+  Object.defineProperty(actor, 'sourceFieldStates', {
+    value: actorSourceStates, enumerable: true, configurable: true, writable: true
+  });
+  Object.defineProperty(target, 'sourceFieldStates', {
+    value: { ...target.sourceFieldStates },
+    enumerable: true, configurable: true, writable: true
+  });
   const request = {
     state: { combatants: bridge.roster },
     actorId: bridge.actorId,
