@@ -983,8 +983,12 @@ function validateTokenTransition(actor, transition, skillName, suppliedSkillCost
   const canonicalSkill = getSkill(skillName);
   const canonicalCost = canonicalSkill && canonicalSkill.cost;
   if (NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(canonicalCost) && canonicalCost >= 0) {
-    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
-        || suppliedSkillCost !== canonicalCost) {
+    // The canonical transition ledger is authoritative even when a direct
+    // Native caller omits the redundant skill.cost metadata. If metadata is
+    // supplied, it must agree; the ledger must always match the skill book.
+    if (suppliedSkillCost !== undefined
+        && (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
+          || suppliedSkillCost !== canonicalCost)) {
       const error = new Error(`action ${skillName} skill cost conflicts with the canonical skill book`);
       error.code = 'STRATEGY_SKILL_COST_RULE_MISMATCH';
       error.expectedCost = canonicalCost;
