@@ -702,14 +702,14 @@ for (const row of [
   let report = null;
   let failure = null;
   const proxy = new Proxy({ id: 'shield-max-intrinsic', shield: 100 }, {
-    get(target, field, receiver) {
+    getOwnPropertyDescriptor(target, field) {
       if (field === 'oathShieldLayer' && !poisoned) {
         poisoned = true;
         Math.max = function () {
           throw new Error('poisoned Math.max during shield ledger inspection');
         };
       }
-      return Reflect.get(target, field, receiver);
+      return Reflect.getOwnPropertyDescriptor(target, field);
     }
   });
   try {
@@ -720,7 +720,7 @@ for (const row of [
     Math.max = originalMax;
   }
   assert.equal(poisoned, true,
-    'a shield-layer property trap must replace ambient Math.max during inspection');
+    'a shield-layer descriptor trap must replace ambient Math.max during inspection');
   assert.equal(failure, null,
     'shield ledger inspection must use its module-captured Math.max after the proxy trap');
   assert.equal(report.aggregate, 100);
