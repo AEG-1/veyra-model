@@ -536,6 +536,44 @@ for (const unsafe of [
     unsafe.effectName + ' must leave the original parent array untouched on invalid input');
 }
 
+// A successful Proxy defineProperty return is not commit proof. If the
+// destination trap installs a different parent array, the reducer restores
+// the exact original own descriptor before returning its typed failure.
+{
+  const owner = fighter({
+    id: 'cleanse-rollback-owner', side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-rollback-recipient', side: 'ally', className: 'Paladin'
+  });
+  recipient.frostfireEffects = [
+    { remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2 }
+  ];
+  const originalParent = recipient.frostfireEffects;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects');
+  let hijacked = false;
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects' && !hijacked) {
+        hijacked = true;
+        return Reflect.defineProperty(target, key, {
+          ...descriptor,
+          value: [{ remainingDamage: 999, turnsRemaining: 9, totalDamage: 999, turns: 9 }]
+        });
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, proxy, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID');
+  assert.equal(hijacked, true);
+  assert.strictEqual(recipient.frostfireEffects, originalParent,
+    'the failed mismatched commit must restore the exact original array identity');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects'),
+    originalDescriptor, 'the failed mismatched commit must restore the original property descriptor');
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
