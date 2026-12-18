@@ -400,17 +400,19 @@ function chooseMechanicsMove(input = {}) {
     throw new TypeError('mechanics hypothesis chooser must score the complete caller-verified candidate array');
   }
   const seen = new POLICY_RUNTIME_INTRINSICS.setConstructor();
+  let seenCandidateCount = 0;
   const rankedActions = runtimeArrayMap(result.rankedActions, row => {
     const index = row?._sourceCandidateIndex;
     if (!POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(index) || index < 0 || index >= input.legalActions.length || runtimeSetHas(seen, index)) {
       throw new TypeError('mechanics hypothesis chooser returned an invalid source candidate index');
     }
     runtimeSetAdd(seen, index);
+    seenCandidateCount += 1;
     // The policy evaluates its normalized copy, but hypothesis aggregation
     // must see the exact object from the independent current-viewer provider.
     return { ...row, action: input.legalActions[index] };
   });
-  if (seen.size !== input.legalActions.length) {
+  if (seenCandidateCount !== input.legalActions.length) {
     throw new TypeError('mechanics hypothesis chooser omitted a caller-verified candidate');
   }
   return {
