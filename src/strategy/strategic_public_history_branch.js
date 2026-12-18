@@ -20,7 +20,7 @@ const BRANCH_HISTORY_INTRINSICS = Object.freeze({
   objectHasOwn: Object.hasOwn,
   reflectApply: Reflect.apply,
   stringTrim: String.prototype.trim,
-  structuredClone
+  structuredClone: typeof globalThis.structuredClone === 'function' ? globalThis.structuredClone : null
 });
 
 function branchHistoryApply(method, receiver, args) {
@@ -48,6 +48,11 @@ function branchHistoryFreeze(value) {
   return BRANCH_HISTORY_INTRINSICS.objectFreeze(value);
 }
 function branchHistoryClone(value) {
+  if (typeof BRANCH_HISTORY_INTRINSICS.structuredClone !== 'function') {
+    const error = new TypeError('branch public history snapshot requires structuredClone');
+    error.code = 'STRATEGIC_BRANCH_HISTORY_CLONE_UNAVAILABLE';
+    throw error;
+  }
   return BRANCH_HISTORY_INTRINSICS.structuredClone(value);
 }
 function branchHistoryKeys(value) {
