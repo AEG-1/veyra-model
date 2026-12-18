@@ -718,10 +718,11 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
         throw error;
       }
     }
+    let afterAlive;
     if (token?.gainOnlyIfActorAlive === true) {
-      // Inspect the resolver's life result without invoking an own accessor.
-      // Missing, inherited, accessor-backed and non-enumerable values remain
-      // distinct from an explicit boolean false (confirmed death).
+      // Inspect the resolver's life result without invoking an own accessor
+      // or a Proxy get trap. Missing, inherited, accessor-backed and
+      // non-enumerable values remain distinct from an explicit boolean false.
       const aliveDescriptor = readTokenLedgerDescriptor(after, 'alive');
       if (aliveDescriptor.enumerable !== true) {
         throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'non_enumerable');
@@ -729,10 +730,13 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
       if (typeof aliveDescriptor.value !== 'boolean') {
         throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
       }
+      afterAlive = aliveDescriptor.value;
+    } else {
+      afterAlive = after.alive;
     }
     if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.maxHP) || after.maxHP <= 0
         || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.hp) || after.hp < 0 || after.hp > after.maxHP
-        || after.alive !== (after.hp > 0)) {
+        || afterAlive !== (after.hp > 0)) {
       const error = new Error(`resolver for ${action.skill.name} returned invalid HP/alive state for ${id}`);
       error.code = 'STRATEGY_RESOLVER_HP_STATE_INVALID';
       error.unitId = id;
