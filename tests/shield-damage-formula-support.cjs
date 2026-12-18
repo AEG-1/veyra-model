@@ -1484,6 +1484,65 @@ async function main() {
     }
   }
 
+  // The acting combatant uses the same descriptor-only boundary as the
+  // defender before the exchange's first shield-sensitive projection.
+  for (const scenario of [
+    {
+      field: 'shield',
+      makeAttacker() {
+        const actor = makeEngineAttackCombatant('engine-shield-root-accessor-attacker', 'ally', { shield: 20 });
+        let getterCalls = 0;
+        Object.defineProperty(actor, 'shield', {
+          configurable: true, enumerable: true,
+          get() { getterCalls += 1; throw new Error('attacker aggregate shield getter must not run'); }
+        });
+        return { actor, getterCalls: () => getterCalls, expectedField: 'shield' };
+      }
+    },
+    {
+      field: 'oathShieldLayer.remaining',
+      makeAttacker() {
+        const actor = makeEngineAttackCombatant('engine-shield-nested-accessor-attacker', 'ally', {
+          shield: 20,
+          oathShieldLayer: { remaining: 20, capacity: 20, turnsRemaining: 1 }
+        });
+        const layer = actor.oathShieldLayer;
+        let getterCalls = 0;
+        Object.defineProperty(layer, 'remaining', {
+          configurable: true, enumerable: true,
+          get() { getterCalls += 1; throw new Error('attacker nested shield getter must not run'); }
+        });
+        return {
+          actor, layer, getterCalls: () => getterCalls,
+          expectedField: 'oathShieldLayer.remaining'
+        };
+      }
+    }
+  ]) {
+    const { actor, layer, getterCalls, expectedField } = scenario.makeAttacker();
+    const defender = makeEngineAttackCombatant('engine-shield-accessor-attacker-target', 'enemy');
+    const actorHpBefore = actor.hp;
+    const defenderHpBefore = defender.hp;
+    const shieldDescriptor = Object.getOwnPropertyDescriptor(actor, 'shield');
+    const nestedDescriptor = layer
+      ? Object.getOwnPropertyDescriptor(layer, 'remaining') : null;
+    assert.throws(() => resolveEngineShieldAccessorProbe(actor, defender), error =>
+      error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === expectedField
+        && error.reason === 'own_accessor',
+      'direct Engine attack must reject acting-combatant ' + scenario.field + ' before projection'
+    );
+    assert.equal(getterCalls(), 0, scenario.field + ' attacker getter must not execute');
+    assert.equal(actor.hp, actorHpBefore, 'acting combatant must remain unchanged on shield preflight failure');
+    assert.equal(defender.hp, defenderHpBefore, 'defender must remain unchanged on attacker shield preflight failure');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'shield'), shieldDescriptor,
+      'attacker aggregate accessor descriptor remains unchanged');
+    if (layer) {
+      assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), nestedDescriptor,
+        'attacker nested accessor descriptor remains unchanged');
+    }
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 
