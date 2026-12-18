@@ -574,6 +574,53 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 }
 
 
+// The value thrown by a Proxy-backed write is untrusted too. Reading its
+// `code` property through [[Get]] or a hostile descriptor trap must not skip
+// rollback or replace the original thrown value in the commit diagnostic.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const writeFailure = new Error('injected failure with hostile diagnostic proxy');
+  let codeGetterCalls = 0;
+  let codeDescriptorCalls = 0;
+  const hostileCause = new Proxy(writeFailure, {
+    get(target, key, receiver) {
+      if (key === 'code') {
+        codeGetterCalls += 1;
+        throw new Error('hostile cause code getter');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'code') {
+        codeDescriptorCalls += 1;
+        throw new Error('hostile cause code descriptor');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw hostileCause;
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.field === 'advancedResource'
+      && error.cause === hostileCause
+      && error.causeCode === null,
+  'hostile thrown-value diagnostics must not interrupt resource rollback');
+  assert.equal(codeGetterCalls, 0,
+    'commit and rollback diagnostics never invoke a thrown value code getter');
+  assert.equal(codeDescriptorCalls, 1,
+    'commit diagnostics inspect an own data code descriptor once and tolerate reflection failure');
+  assert.equal(backing.resource, 50,
+    'the canonical resource alias is restored after a hostile thrown value');
+  assert.equal(backing.advancedResource, 50,
+    'the failing resource alias retains its original descriptor');
+}
+
 // A source descriptor trap can mutate the shared page realm before the
 // resource reader finishes. Alias normalization must not dispatch through
 // Array methods or inherited numeric setters after that boundary.
