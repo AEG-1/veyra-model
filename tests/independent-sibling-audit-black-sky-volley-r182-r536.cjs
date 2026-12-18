@@ -163,6 +163,62 @@ function assertRainQueueUnchangedOnRejectedImmediateDamage({ refresh }) {
 assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:false});
 assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
 
+// Queue rows are replaced in a staged ordinary array, so frozen queue
+// containers and frozen matching entries cannot throw after immediate HP loss.
+{
+ const owner=fighter({id:'black-sky-frozen-queue-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-frozen-queue-target',side:'enemy',className:'Paladin'});
+ const originalRow=Object.freeze({
+  targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5
+ });
+ const originalQueue=Object.freeze([originalRow]);
+ owner.blackSkyRainQueue=originalQueue;
+ const hpBefore=target.hp;
+ const result=api.effects.addRain(owner,target,25,{turns:2});
+ assert.equal(result.refreshed,true);
+ assert.notStrictEqual(owner.blackSkyRainQueue,originalQueue,
+  'Rain refresh commits a staged replacement rather than mutating a frozen queue');
+ assert.deepEqual(owner.blackSkyRainQueue,[{
+  targetId:target.id,damage:25,turnsRemaining:2,poisonedMultiplier:1.5
+ }]);
+ assert.strictEqual(originalQueue[0],originalRow);
+ assert.equal(target.hp<hpBefore,true,
+  'the queue replacement succeeds after the immediate damage has been applied');
+}
+
+// A queue destination that cannot be committed is rejected before damage.
+{
+ const owner=fighter({id:'black-sky-nonwritable-queue-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-nonwritable-queue-target',side:'enemy',className:'Paladin'});
+ Object.defineProperty(owner,'blackSkyRainQueue',{
+  value:undefined,writable:false,enumerable:true,configurable:false
+ });
+ const hpBefore=target.hp;
+ assert.throws(()=>api.effects.addRain(owner,target,25),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='owner_not_writable');
+ assert.equal(target.hp,hpBefore,
+  'a non-writable queue destination must be rejected before target HP mutation');
+ assert.equal(owner.blackSkyRainQueue,undefined);
+}
+
+// An inherited queue setter/value is never invoked or shadowed after damage.
+{
+ const owner=fighter({id:'black-sky-inherited-queue-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-inherited-queue-target',side:'enemy',className:'Paladin'});
+ let inheritedGetterCalls=0;
+ Object.setPrototypeOf(owner,{
+  get blackSkyRainQueue(){inheritedGetterCalls+=1;return [];}
+ });
+ const hpBefore=target.hp;
+ assert.throws(()=>api.effects.addRain(owner,target,25),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='owner_inherited_or_uninspectable');
+ assert.equal(inheritedGetterCalls,0);
+ assert.equal(target.hp,hpBefore,
+  'an inherited queue destination must be rejected before target HP mutation');
+}
+
 function cast(rig,seed){
  const [owner,...enemies]=rig;
  const result=api.engine.resolveAttack({attacker:owner,defender:enemies[0],skill:{name:SKILL},
