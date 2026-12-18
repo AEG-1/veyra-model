@@ -1511,6 +1511,102 @@ for (const scenario of tauntOnly.scenarios) {
 }
 assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly === true), true);
 
+// Distinct casters own disjoint Taunt tuples. Their same-response candidate
+// events must become independent hypothesis groups even when the first event
+// is not the response's last log. The existing materializer combines the two
+// groups into all four combinations without treating either logged target as
+// the aura holder.
+{
+  const multiCasterRoster = structuredClone(tauntInput.currentRoster);
+  multiCasterRoster.push({
+    id: 'mage-2', side: 'enemy', position: 2, hp: 84, alive: true,
+    sourceFieldStates: {
+      alive: 'boolean_true',
+      hp: 'number_positive',
+      tauntTurnsRemaining: 'absent',
+      tauntSkipNextOwnerEnd: 'absent',
+      tauntSource: 'absent'
+    }
+  });
+  multiCasterRoster.push({
+    id: 'healer-3', side: 'ally', position: 3, hp: 91, alive: true
+  });
+  const secondCasterEvent = {
+    ...tauntObservation,
+    logId: 49,
+    actor: { key: 'enemy:2', side: 'enemy' },
+    target: { key: 'ally:3', side: 'ally' }
+  };
+  const multiCasterEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 49 },
+    logRows: [
+      { logId: 47, kind: 'passive', hasDetails: true, hasFormula: true },
+      { logId: 49, kind: 'passive', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [tauntObservation, secondCasterEvent]
+  };
+  const multiCasterSet = buildLiveMechanicsHypothesisSet({
+    ...tauntInput,
+    currentRoster: multiCasterRoster,
+    nativeIdToBattleKey: {
+      ...nativeIdToBattleKey,
+      'mage-2': 'enemy:2',
+      'healer-3': 'ally:3'
+    },
+    eventEvidence: multiCasterEvidence
+  });
+  assert.equal(multiCasterSet.coverage.hypothesisGroupCount, 2);
+  assert.equal(multiCasterSet.coverage.generatedScenarioCount, 4);
+  assert.deepEqual([...new Set(multiCasterSet.scenarios.map(scenario => {
+    const rogue = scenario.initialState.find(unit => unit.id === 'rogue-1');
+    const mage = scenario.initialState.find(unit => unit.id === 'mage-2');
+    return rogue.tauntTurnsRemaining + ':' + mage.tauntTurnsRemaining;
+  }))].sort(), ['0:0', '0:1', '1:0', '1:1']);
+  assert.ok(multiCasterSet.scenarios.every(scenario =>
+    scenario.hypothesisTrace.every(trace => trace.evidenceClass === 'simulator_assumption')));
+  for (const scenario of multiCasterSet.scenarios) {
+    for (const targetId of ['warrior-2', 'healer-3']) {
+      const target = scenario.initialState.find(unit => unit.id === targetId);
+      for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
+        assert.equal(Object.hasOwn(target, field), false,
+          'independent Taunt candidate targets must not receive caster-owned patches: ' + targetId + '.' + field);
+      }
+    }
+  }
+}
+
+// Multiple candidates from the same caster remain unresolved. Their response
+// order cannot tell whether the second event refreshed, replaced, or followed
+// consumption of the first aura, so no finite Taunt tuple is fabricated.
+{
+  const secondSameCasterEvent = {
+    ...tauntObservation,
+    logId: 50,
+    target: { key: 'ally:1', side: 'ally' }
+  };
+  const repeatedCasterEvidence = {
+    ...tauntEvidence,
+    cursor: { ...tauntEvidence.cursor, lastLogId: 50 },
+    logRows: [
+      { logId: 47, kind: 'passive', hasDetails: true, hasFormula: true },
+      { logId: 50, kind: 'passive', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [tauntObservation, secondSameCasterEvent]
+  };
+  const repeatedCasterSet = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, eventEvidence: repeatedCasterEvidence
+  });
+  assert.equal(repeatedCasterSet.coverage.hypothesisGroupCount, 0);
+  assert.equal(repeatedCasterSet.coverage.generatedScenarioCount, 1);
+  assert.ok(repeatedCasterSet.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(47)));
+  assert.ok(repeatedCasterSet.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1'
+      && row.eventLogIds.includes(50)));
+}
+
 // A present source-field ledger is a complete typed-knownness contract.
 // Missing entries do not mean absent tuple state or known caster life.
 for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
@@ -1907,8 +2003,10 @@ assert.deepEqual(rampageHowlOnly.coverage.unmodeledMechanics.map(row => [
   [48], ['live-response:7001:log:48']
 ]], 'the skill candidate remains attached to its source actor and logged target without proving application');
 
-// A same-response attack row before the response's final cursor is retained
-// only as an unmodeled event; its duration cannot be projected to this decision.
+// A same-response Rampage Howl candidate before a later unrelated log
+// remains a bounded hypothesis. Response-array position cannot prove that a
+// caster action consumed the aura; inactive/expired, base and empowered
+// remaining-clock alternatives stay explicit rather than choosing one duration.
 const staleRampageHowl = buildLiveMechanicsHypothesisSet({
   ...tauntInput,
   eventEvidence: {
@@ -1920,9 +2018,18 @@ const staleRampageHowl = buildLiveMechanicsHypothesisSet({
     ]
   }
 });
-assert.equal(staleRampageHowl.coverage.hypothesisGroupCount, 0);
-assert.equal(staleRampageHowl.coverage.generatedScenarioCount, 1);
-assert.equal(staleRampageHowl.coverage.unmodeledMechanics[0].eventLogIds[0], 48);
+assert.equal(staleRampageHowl.coverage.hypothesisGroupCount, 1);
+assert.equal(staleRampageHowl.coverage.generatedScenarioCount, 3);
+assert.deepEqual(staleRampageHowl.scenarios.map(scenario => [
+  scenario.hypothesisTrace[0].optionId,
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+  scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+]), [
+  ['not-applied-or-expired-before-decision', 0, null],
+  ['active-caster-owned-base-rampage-howl', 1, 'Rampage Howl'],
+  ['active-caster-owned-empowered-rampage-howl', 2, 'Rampage Howl']
+]);
+assert.deepEqual(staleRampageHowl.coverage.unmodeledMechanics[0].eventLogIds, [48]);
 
 // Repeated candidate skills cannot collapse into one guessed refresh/resource
 // phase or choose one event's source-owned owner-action clock.
@@ -2130,14 +2237,13 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(repeated.coverage.unmodeledMechanics[0].eventLogIds.length, 2);
 }
 
-// A Taunt event before the final response cursor does not establish its
-// application/expiry state at the current decision boundary.
+// A Taunt event before the final response cursor retains inactive/expired
+// and active caster-owned alternatives. The later response row does not prove
+// that this caster took another owner action or consumed the Taunt clock.
 {
   const staleTauntEvidence = {
     ...tauntEvidence,
     cursor: { ...tauntEvidence.cursor, lastLogId: 48 },
-    // Keep one unique contiguous response interval. Taunt remains at 47, but
-    // the final cursor is a different event and must not create a lifecycle world.
     logRows: Array.from({ length: 8 }, (_, index) => ({
       logId: 41 + index,
       kind: index === 6 ? 'passive' : 'other',
@@ -2150,9 +2256,17 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   const stale = buildLiveMechanicsHypothesisSet({
     ...tauntInput, eventEvidence: staleTauntEvidence
   });
-  assert.ok(stale, 'a valid stale event remains visible as an unmodeled diagnostic');
-  assert.equal(stale.coverage.hypothesisGroupCount, 0);
-  assert.equal(stale.coverage.generatedScenarioCount, 1);
+  assert.ok(stale, 'a valid earlier Taunt event remains visible as bounded alternatives');
+  assert.equal(stale.coverage.hypothesisGroupCount, 1);
+  assert.equal(stale.coverage.generatedScenarioCount, 2);
+  assert.deepEqual(stale.scenarios.map(scenario => [
+    scenario.hypothesisTrace[0].optionId,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
+    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
+  ]), [
+    ['not-applied-or-expired-before-decision', 0, null],
+    ['active-caster-owned-one-action-taunt', 1, 'Taunt']
+  ]);
   assert.deepEqual(stale.coverage.unmodeledMechanics[0].eventLogIds, [47]);
 }
 
