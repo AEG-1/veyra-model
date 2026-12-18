@@ -655,12 +655,48 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
     failChaosEruptionPreflight('chaosRecoveryRate', 'invalid_numeric_result');
   }
 
+  // Establish the shield own-data boundary for every living Chaos recipient
+  // before the caller-owned provider receives a clone of the roster. A clone
+  // reads enumerable accessors, so placing this check after provider() is too
+  // late. Dead recipients remain excluded: their unused HP/shield ledgers are
+  // not inspected and the provider snapshot retains its established shape.
+  let enemies;
+  try {
+    enemies = roster.filter(unit => unit && String(unit.side) !== actorSide);
+  } catch (_) {
+    failChaosEruptionPreflight('recipientRoster', 'reflection_error');
+  }
+  for (let targetIndex = 0; targetIndex < enemies.length; targetIndex += 1) {
+    const target = enemies[targetIndex];
+    let targetId;
+    let alive;
+    try {
+      targetId = target.id;
+      alive = target.alive;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientState', 'reflection_error', targetIndex);
+    }
+    let targetIdKey = '';
+    try {
+      targetIdKey = targetId == null ? '' : String(targetId).trim();
+    } catch (_) {
+      failChaosEruptionPreflight('side/id', 'reflection_error', targetIndex);
+    }
+    if (!targetIdKey) failChaosEruptionPreflight('side/id', 'invalid_identity', targetIndex);
+    if (typeof alive !== 'boolean') {
+      failChaosEruptionPreflight('alive', chaosEruptionValueType(alive), targetIndex);
+    }
+    if (!alive) continue;
+    preflightTargetShieldLedger(
+      actor, target, 'Chaos Eruption', String(actor.id), targetIdKey, targetIndex);
+  }
+
   let supplied;
   try {
     supplied = provider({
       roster: structuredClone(roster),
       actor: structuredClone(actor),
-      enemies: structuredClone(roster.filter(unit => unit && unit.side !== actorSide)),
+      enemies: structuredClone(enemies),
       context: structuredClone(context)
     });
   } catch (_) {
@@ -693,13 +729,6 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
   const rawDamage = 10 * slashBase * turnBonus * 0.5;
   if (!Number.isFinite(rawDamage) || rawDamage <= 0) {
     failChaosEruptionPreflight('rawDamage', 'invalid_numeric_result');
-  }
-
-  let enemies;
-  try {
-    enemies = roster.filter(unit => unit && String(unit.side) !== actorSide);
-  } catch (_) {
-    failChaosEruptionPreflight('recipientRoster', 'reflection_error');
   }
 
   // Pass only the own-data evasion outcomes required by living Assassins.
@@ -740,7 +769,6 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
 
     // Dead recipients are excluded before any HP/shield ledger is inspected.
     // These fields are irrelevant to this action for a non-living target.
-    preflightTargetShieldLedger(actor, target, 'Chaos Eruption', String(actor.id), targetIdKey, targetIndex);
     try {
       hp = target.hp;
       maxHP = target.maxHP;
