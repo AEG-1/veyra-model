@@ -1381,6 +1381,7 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const originalGetPrototypeOf = Object.getOwnPropertyDescriptor(Object, 'getPrototypeOf');
   const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const originalNumberIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
   const nativeReflectGetOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
   let poisonedCalls = 0;
   let poisoned = false;
@@ -1407,6 +1408,9 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
         Object.defineProperty(Array, 'isArray', {
           configurable: true, writable: true, value: poison
         });
+        Object.defineProperty(Number, 'isFinite', {
+          configurable: true, writable: true, value: poison
+        });
       }
       return Object.prototype;
     },
@@ -1420,6 +1424,9 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
           configurable: true, writable: true, value: poison
         });
         Object.defineProperty(Array, 'isArray', {
+          configurable: true, writable: true, value: poison
+        });
+        Object.defineProperty(Number, 'isFinite', {
           configurable: true, writable: true, value: poison
         });
       }
@@ -1436,6 +1443,7 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
     Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalGetOwnPropertyDescriptor);
     Object.defineProperty(Object, 'getPrototypeOf', originalGetPrototypeOf);
     Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+    Object.defineProperty(Number, 'isFinite', originalNumberIsFinite);
   }
   assert.equal(poisoned, true);
   assert.equal(poisonedCalls, 0);
