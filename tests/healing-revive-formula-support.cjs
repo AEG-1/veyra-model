@@ -1399,6 +1399,46 @@ async function main() {
   assert.equal(reviveClockGetterCalls, 0,
     'descriptor preflight must never invoke an imported Revive clock accessor');
 
+  // HP/alive are part of the same incoming-damage transaction as shield
+  // absorption. Reject non-writable destinations before either the generic
+  // shield aggregate or the active Revive layer can be consumed.
+  for (const field of ['hp', 'alive']) {
+    const target = makeCombatant('r402-damage-destination-' + field, 'ally', {
+      hp: 0, maxHP: 1000, className: 'Paladin'
+    });
+    assert.equal(api.effects.reviveUnit(target).revived, true);
+    assert.equal(target.hp, 100);
+    assert.equal(target.shield, 100);
+    assert.equal(target.reviveShieldAmount, 100);
+    assert.equal(target.reviveShieldTurns, 1);
+
+    const original = Object.getOwnPropertyDescriptor(target, field);
+    Object.defineProperty(target, field, { ...original, writable: false });
+    const descriptorsBefore = Object.getOwnPropertyDescriptors(target);
+    const stateBefore = {
+      hp: target.hp, alive: target.alive, shield: target.shield,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns
+    };
+    assert.throws(
+      () => api.effects.applyDamage(target, 125, {
+        source: 'r402-damage-destination-preflight',
+        tag: 'death_test'
+      }),
+      error => error.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+        && error.field === field && error.reason === 'not_writable',
+      field + ' must be rejected before partial shield/HP damage'
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptors(target), descriptorsBefore,
+      field + ' destination rejection must preserve the complete own descriptor graph');
+    assert.deepEqual({
+      hp: target.hp, alive: target.alive, shield: target.shield,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns
+    }, stateBefore,
+    field + ' destination rejection must preserve HP, alive, aggregate shield and Revive ledger');
+  }
+
   // An active Revive tuple on a Proxy wrapper is not Engine-owned identity.
   // Reject it before any property get trap can run or damage can be applied.
   const proxiedReviveDeathTarget = makeCombatant('proxied-revive-death-cleanup', 'ally', {
