@@ -1639,7 +1639,7 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
   const context = projectTauntLifecycleContextR246(batch, normalizedR244);
   assert.equal(context.schema, 'veyra.taunt_lifecycle_context.r246.v1');
   assert.deepEqual(context.sourceResponse, {
-    identityKnownness: 'r246_issued_response_batch',
+    identityKnownness: 'same_exact_response_as_r244_snapshot',
     matchId: 90210,
     turnNo: 17,
     lastLogId: 1
