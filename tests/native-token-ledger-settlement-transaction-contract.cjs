@@ -140,6 +140,17 @@ function noMutationResolver({ state }) {
 {
   const roster = makeRoster();
   const supplied = action();
+  // This synthetic decision-bound action represents the real R244 provider
+  // envelope; keep the generic offline action() fixture's gain/phase variants
+  // intact for the separate Native simulator transaction tests below.
+  supplied.tokenTransition = {
+    cost: 5,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
   supplied.legalityEvidence = {
     runtimeDecisionBinding: {
       decisionKey: 'policy-token-readiness:decision:1:token-ledger-owner:aaaaaaaaaaaaaaaaaaaaaaaa',

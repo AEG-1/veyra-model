@@ -527,16 +527,38 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   // generic Native simulator contract intentionally supports other ledgers
   // for offline experiments; do not let a caller rewrite an R244-bound action
   // into one of those simulator-only transitions after candidate admission.
-  if (transition.gain !== 0) {
+  // The StrategicPolicy caller intentionally passes only a {before,cost,
+  // afterCost} projection here, so read the full ledger from the candidate
+  // action's own-data tokenTransition record, not from that reduced argument.
+  const sourceTokenTransition = ownEnumerableDataValue(
+    action, 'tokenTransition', 'action.tokenTransition'
+  );
+  if (!sourceTokenTransition || typeof sourceTokenTransition !== 'object'
+      || ARRAY_IS_ARRAY(sourceTokenTransition)) {
+    tokenReadinessFailure('tokenTransition', 'missing_or_invalid');
+  }
+  const sourceGain = ownEnumerableDataValue(
+    sourceTokenTransition, 'gain', 'action.tokenTransition.gain'
+  );
+  const sourceCostPhase = ownEnumerableDataValue(
+    sourceTokenTransition, 'costPhase', 'action.tokenTransition.costPhase'
+  );
+  const sourceGainPhase = ownEnumerableDataValue(
+    sourceTokenTransition, 'gainPhase', 'action.tokenTransition.gainPhase'
+  );
+  const sourceAliveGate = ownEnumerableDataValue(
+    sourceTokenTransition, 'gainOnlyIfActorAlive', 'action.tokenTransition.gainOnlyIfActorAlive'
+  );
+  if (sourceGain !== 0) {
     tokenReadinessFailure('tokenTransition.gain', 'unsupported_current_viewer_gain');
   }
-  if (transition.costPhase !== 'before_action') {
+  if (sourceCostPhase !== 'before_action') {
     tokenReadinessFailure('tokenTransition.costPhase', 'unsupported_current_viewer_cost_phase');
   }
-  if (transition.gainPhase !== 'after_action') {
+  if (sourceGainPhase !== 'after_action') {
     tokenReadinessFailure('tokenTransition.gainPhase', 'unsupported_current_viewer_gain_phase');
   }
-  if (transition.gainOnlyIfActorAlive !== true) {
+  if (sourceAliveGate !== true) {
     tokenReadinessFailure('tokenTransition.gainOnlyIfActorAlive', 'unsupported_current_viewer_alive_gate');
   }
   return true;
