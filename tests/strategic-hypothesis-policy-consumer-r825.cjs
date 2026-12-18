@@ -1176,6 +1176,123 @@ function materialScore(units, weights = {}) {
       'chooseMechanicsMove must not spread or read the original caller request');
   }
 
+  // Both the normal chooser and its incomplete-state fallback must receive
+  // the same detached request snapshot. A Proxy whose own descriptors carry
+  // state/actor/actions A but whose [[Get]] returns B must not change the
+  // request between knownness and the StrategicPolicy handoff.
+  {
+    const actorA = r455ActorFeatureRecord('r455-handoff-actor-a');
+    const actorB = r455ActorFeatureRecord('r455-handoff-actor-b');
+    const candidateA = { skill: { name: 'Slash' }, target: 'enemy-a' };
+    const candidateB = { skill: { name: 'Piercing Starshot' }, target: 'enemy-b' };
+    const stateA = { combatants: [actorA], marker: 'state-A' };
+    const stateB = { combatants: [actorB], marker: 'state-B' };
+    let outerGetCalls = 0;
+    let stateGetCalls = 0;
+    let actionArrayGetCalls = 0;
+    const stateProxy = new Proxy(stateA, {
+      get(target, key, receiver) {
+        stateGetCalls += 1;
+        if (key === 'combatants') return stateB.combatants;
+        if (key === 'marker') return stateB.marker;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const legalActionsProxy = new Proxy([candidateA], {
+      get(target, key, receiver) {
+        if (key === 'length' || key === '0') {
+          actionArrayGetCalls += 1;
+          throw new Error('R455 downstream legalActions get trap must not execute');
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const inputProxy = new Proxy({
+      state: stateProxy,
+      actorId: actorA.id,
+      legalActions: legalActionsProxy
+    }, {
+      get(target, key, receiver) {
+        outerGetCalls += 1;
+        if (key === 'state') return stateB;
+        if (key === 'actorId') return actorB.id;
+        if (key === 'legalActions') return [candidateB];
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const originalChoose = StrategicPolicy.chooseStrategicMove;
+    let handedOffRequest = null;
+    try {
+      StrategicPolicy.chooseStrategicMove = request => {
+        handedOffRequest = request;
+        return { rankedActions: [], chosenAction: null, observedRequest: true };
+      };
+      const result = PolicyRuntime.chooseStrategicMove(inputProxy);
+      assert.equal(result.observedRequest, true);
+    } finally {
+      StrategicPolicy.chooseStrategicMove = originalChoose;
+    }
+    assert.equal(handedOffRequest.actorId, actorA.id);
+    assert.equal(handedOffRequest.state.marker, 'state-A');
+    assert.strictEqual(handedOffRequest.state.combatants[0], actorA);
+    assert.strictEqual(handedOffRequest.legalActions[0], candidateA);
+    assert.equal(outerGetCalls, 0,
+      'the normal R455 chooser must not spread or read the original request Proxy');
+    assert.equal(stateGetCalls, 0,
+      'the normal R455 chooser must not re-read the original state Proxy');
+    assert.equal(actionArrayGetCalls, 0,
+      'the normal R455 chooser must not read caller legalActions array indices or length');
+  }
+
+  {
+    const actorA = r455ActorFeatureRecord('r455-fallback-actor-a');
+    const actorB = r455ActorFeatureRecord('r455-fallback-actor-b');
+    const candidateA = { skill: { name: 'Slash' }, target: 'enemy-a' };
+    const candidateB = { skill: { name: 'Piercing Starshot' }, target: 'enemy-b' };
+    const stateA = { combatants: [actorA], marker: 'fallback-A' };
+    const stateB = { combatants: [actorB], marker: 'fallback-B' };
+    let outerGetCalls = 0;
+    let stateGetCalls = 0;
+    const inputProxy = new Proxy({
+      state: new Proxy(stateA, {
+        get(target, key, receiver) {
+          stateGetCalls += 1;
+          if (key === 'combatants') return stateB.combatants;
+          return Reflect.get(target, key, receiver);
+        }
+      }),
+      actorId: actorA.id,
+      legalActions: [candidateA]
+    }, {
+      get(target, key, receiver) {
+        outerGetCalls += 1;
+        if (key === 'state') return stateB;
+        if (key === 'actorId') return actorB.id;
+        if (key === 'legalActions') return [candidateB];
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const originalChoose = StrategicPolicy.chooseStrategicMove;
+    try {
+      StrategicPolicy.chooseStrategicMove = () => {
+        const error = new TypeError('synthetic incomplete mechanic state');
+        error.code = 'STRATEGY_MECHANIC_STATE_INVALID';
+        error.field = 'hp';
+        throw error;
+      };
+      const result = PolicyRuntime.chooseStrategicMove(inputProxy);
+      assert.equal(result.selectionStatus, 'abstain_incomplete_mechanic_state');
+      assert.equal(result.perspective.actorId, actorA.id);
+      assert.strictEqual(result.rankedActions[0].action, candidateA);
+    } finally {
+      StrategicPolicy.chooseStrategicMove = originalChoose;
+    }
+    assert.equal(outerGetCalls, 0,
+      'the incomplete-state fallback must not read its original request Proxy');
+    assert.equal(stateGetCalls, 0,
+      'the incomplete-state fallback must use the captured state/roster snapshot');
+  }
+
   let poisonGetterCalls = 0;
   const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
   const poisonProxy = new Proxy(poisonSource, {
