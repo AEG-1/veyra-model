@@ -67,13 +67,16 @@ function observe(payload) {
   const before = structuredClone(payload);
   const frame = observe(payload);
 
-  assert.equal(frame.schemaVersion, '1.1.0');
+  assert.equal(frame.schemaVersion, '1.2.0');
   assert.equal(frame.matchId, 7001);
   assert.equal(frame.currentObservation.turnNo, 4);
   assert.equal(frame.currentObservation.lastLogId, 12);
   assert.equal(frame.qualification.nativeCurrentStateComplete, false);
   assert.equal(frame.qualification.strategicDecisionReady, false);
   assert.equal(frame.qualification.canSubmitStrategicActionFromThisFrame, false);
+  assert.equal(frame.controlledActorProfile.status, 'no_source_channel_values_observed');
+  assert.equal(frame.controlledActorProfile.completeness.observedChannelCount, 0);
+  assert.equal(frame.controlledActorProfile.readiness.nativeEngineBaseInputsReady, false);
 
   const actor = frame.units.find(unit => unit.unitKey === 'ally:1');
   assert.ok(actor);
@@ -165,4 +168,142 @@ function observe(payload) {
   assert.equal(enemy.effectMemberObservations, null);
 }
 
-console.log('R248 actor-bound current-roster effect-member observation contract passed.');
+
+ // A complete source row is projected only for the exact current viewer actor.
+ // The seven values retain their source-field identity, same-response watermark,
+ // and zero/positive distinction; they are not native Engine base-stat inputs.
+{
+  const payload = battlePayload();
+  const actor = payload.teams.ally.players_by_num['1'];
+  Object.assign(actor, {
+    attack_core_effective: 0,
+    equipment_attack: 24,
+    pet_attack_contribution: 3,
+    defense_core_effective: 17,
+    equipment_defense: 12,
+    pet_defense_contribution: 2,
+    pet_defense_raw_total: 4
+  });
+  payload.teams.enemy.players_by_num['1'].attack_core_effective = 999999;
+  const before = structuredClone(payload);
+  const frame = observe(payload);
+  const profile = frame.controlledActorProfile;
+
+  assert.equal(profile.schemaVersion, '1.0.0');
+  assert.equal(profile.observationKind, 'controlled_actor_combat_profile_channels');
+  assert.equal(profile.status, 'all_required_source_channels_observed');
+  assert.equal(profile.matchId, frame.matchId);
+  assert.equal(profile.turnNo, frame.currentObservation.turnNo);
+  assert.equal(profile.observedAtLogId, frame.currentObservation.lastLogId);
+  assert.deepEqual(profile.actor, { unitKey: 'ally:1', side: 'ally', slot: '1' });
+  assert.equal(profile.completeness.requiredChannelCount, 7);
+  assert.equal(profile.completeness.observedChannelCount, 7);
+  assert.equal(profile.completeness.allRequiredSourceChannelsObserved, true);
+  assert.deepEqual(profile.completeness.unavailableChannels, []);
+
+  assert.deepEqual(profile.channels.attackCore, {
+    sourceField: 'attack_core_effective',
+    sourceFieldState: 'number_zero',
+    sourcePath: 'teams.ally.players_by_num.1.attack_core_effective',
+    knownness: 'observed_numeric_zero',
+    value: 0,
+    evidenceClass: 'observed_context',
+    temporalScope: 'same_response_roster_snapshot',
+    semantics: 'current_roster_profile_value_not_native_engine_base_stat_input'
+  });
+  assert.equal(profile.channels.attackEquipment.value, 24);
+  assert.equal(profile.channels.petAttackContribution.value, 3);
+  assert.equal(profile.channels.defenseCore.value, 17);
+  assert.equal(profile.channels.defenseEquipment.value, 12);
+  assert.equal(profile.channels.petDefenseContribution.value, 2);
+  assert.equal(profile.channels.petDefenseRaw.value, 4);
+  assert.equal(profile.channels.attackEquipment.knownness, 'observed_numeric_positive');
+
+  assert.equal(profile.readiness.currentViewerTurnBound, true);
+  assert.equal(profile.readiness.sourceChannelsReadyForObservation, true);
+  assert.equal(profile.readiness.nativeEngineBaseInputsReady, false);
+  assert.equal(profile.readiness.nativeCandidateEligibilityGateReady, false);
+  assert.equal(frame.qualification.controlledActorProfileSourceChannelsObserved, 7);
+  assert.equal(frame.qualification.controlledActorProfileSourceChannelsComplete, true);
+  assert.equal(frame.qualification.currentCombatantBaseStatsComplete, false);
+  assert.equal(frame.qualification.nativeCurrentStateComplete, false);
+  assert.equal(frame.qualification.serverLegalActionSetVerified, false);
+  assert.equal(frame.qualification.strategicDecisionReady, false);
+  assert.equal(frame.qualification.canSubmitStrategicActionFromThisFrame, false);
+  assert.ok(frame.units.every(unit =>
+    unit.combatStats.status === 'unknown_not_reconstructed_from_current_state_response'
+      && unit.combatStats.attack === null
+      && unit.combatStats.defense === null
+  ), 'profile channels must not silently populate the per-unit Engine combat-stat projection');
+  assert.deepEqual(payload, before, 'profile projection must not mutate its same-response source');
+}
+
+// Explicit null, undefined, absent, inherited and malformed values remain
+// distinct. A malformed/partial profile never reports readiness or fills an
+// unavailable channel with a default.
+{
+  const payload = battlePayload();
+  const actor = payload.teams.ally.players_by_num['1'];
+  actor.attack_core_effective = null;
+  actor.equipment_attack = 0;
+  actor.pet_attack_contribution = '5';
+  actor.defense_core_effective = 11;
+  actor.equipment_defense = undefined;
+  actor.pet_defense_contribution = -1;
+  Object.setPrototypeOf(actor, { pet_defense_raw_total: 88 });
+  const frame = observe(payload);
+  const profile = frame.controlledActorProfile;
+
+  assert.equal(profile.status, 'partial_source_channels_observed');
+  assert.equal(profile.completeness.observedChannelCount, 2);
+  assert.equal(profile.completeness.allRequiredSourceChannelsObserved, false);
+  assert.equal(profile.channels.attackCore.knownness, 'explicit_null');
+  assert.equal(profile.channels.attackCore.value, null);
+  assert.equal(profile.channels.attackEquipment.knownness, 'observed_numeric_zero');
+  assert.equal(profile.channels.attackEquipment.value, 0);
+  assert.equal(profile.channels.petAttackContribution.knownness, 'malformed_non_numeric_value');
+  assert.equal(profile.channels.petAttackContribution.value, null);
+  assert.equal(profile.channels.defenseCore.knownness, 'observed_numeric_positive');
+  assert.equal(profile.channels.defenseCore.value, 11);
+  assert.equal(profile.channels.defenseEquipment.knownness, 'explicit_undefined');
+  assert.equal(profile.channels.defenseEquipment.value, null);
+  assert.equal(profile.channels.petDefenseContribution.knownness, 'malformed_nonnegative_numeric_value');
+  assert.equal(profile.channels.petDefenseContribution.value, null);
+  assert.equal(profile.channels.petDefenseRaw.knownness, 'inherited_not_own_data');
+  assert.equal(profile.channels.petDefenseRaw.value, null);
+  assert.deepEqual(profile.completeness.unavailableChannels, [
+    'attackCore', 'petAttackContribution', 'defenseEquipment',
+    'petDefenseContribution', 'petDefenseRaw'
+  ]);
+  assert.equal(profile.readiness.sourceChannelsReadyForObservation, false);
+  assert.equal(profile.readiness.nativeEngineBaseInputsReady, false);
+  assert.equal(frame.qualification.controlledActorProfileSourceChannelsComplete, false);
+  assert.equal(frame.qualification.currentCombatantBaseStatsComplete, false);
+  assert.equal(frame.qualification.strategicDecisionReady, false);
+}
+
+// On an opponent turn, even an explicit opponent profile stays private. The
+// R248 decision frame exposes no roster profile values without viewer binding.
+{
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num['1'].attack_core_effective = 222;
+  payload.teams.enemy.players_by_num['1'].attack_core_effective = 987654;
+  payload.turn = { user_id: 'enemy-1', side: 'enemy', key: 'enemy:1' };
+  const frame = observe(payload);
+  const profile = frame.controlledActorProfile;
+
+  assert.equal(frame.observer.isViewerTurn, false);
+  assert.equal(profile.status, 'not_current_viewer_turn');
+  assert.equal(profile.actor, null);
+  assert.equal(profile.channels, null);
+  assert.equal(profile.completeness.observedChannelCount, 0);
+  assert.equal(profile.readiness.currentViewerTurnBound, false);
+  assert.equal(profile.readiness.nativeEngineBaseInputsReady, false);
+  assert.equal(frame.qualification.controlledActorProfileSourceChannelsObserved, 0);
+  assert.equal(frame.qualification.controlledActorProfileSourceChannelsComplete, false);
+  assert.ok(frame.units.every(unit =>
+    unit.combatStats.status === 'unknown_not_reconstructed_from_current_state_response'
+  ));
+}
+
+console.log('R248 actor-bound current-roster effect-member and controlled-profile observation contract passed.');
