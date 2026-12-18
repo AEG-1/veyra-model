@@ -667,66 +667,221 @@ function runWorkload({
     else if (context.phase === 'simulation') providerCalls.otherSimulation += 1;
     return legalActionsProvider(roster, currentActorId, context);
   };
-  const settings = {
-    worlds: selectedWorlds,
-    opponentPolicies: selectedPolicies,
-    legalActionsProvider: workloadLegalActionsProvider,
-    verifiedRootLegalActions: rootCandidateSet.legalActions,
-    verifiedRootCandidateSetSha256: workloadDecisionPointIdentity.candidateSetSha256,
-    verifiedRootCandidateSetsByWorld: selectedCandidateSets,
-    baselineWorldId: rootWorld.worldId,
-    legalActionProviderIdentity,
-    beliefProviderIdentity,
-    decisionPointIdentity: workloadDecisionPointIdentity,
-    worldInventory: { complete: false },
-    continuationPolicy: 'material_baseline',
-    horizonPlies,
-    maxCandidates: 32,
-    maxCells,
-    maxTotalBranches,
-    enableCellResultCache: false,
-    reusePrevalidatedRootActionSet
-  };
 
-  const startedAt = Date.now();
+  // The maintained ensemble compares opponent response policies at one
+  // controlled-side decision point. It correctly rejects a batch whose
+  // "worlds" also change the controlled roster/initiative. The benchmark's
+  // actor-state dimension is a separate paired stratum: run one ensemble per
+  // exact controlled-side + initiative digest, with both mechanics variants
+  // inside that stratum, then aggregate only after every independent paired
+  // comparison has completed.
+  const groupsByControlledState = new Map();
+  for (let worldIndex = 0; worldIndex < selectedWorlds.length; worldIndex += 1) {
+    const world = selectedWorlds[worldIndex];
+    const actor = world.scenario.initialState.find(unit =>
+      String(unit.id) === String(world.scenario.initialActorId));
+    assert.ok(actor, 'each benchmark world must retain its controlled actor');
+    const controlledSideRoster = world.scenario.initialState.filter(unit => unit.side === actor.side);
+    const groupKey = JSON.stringify([
+      Runner.hashJson(controlledSideRoster),
+      Runner.hashJson(world.scenario.initiativeOrder)
+    ]);
+    let group = groupsByControlledState.get(groupKey);
+    if (!group) {
+      group = { key: groupKey, worlds: [] };
+      groupsByControlledState.set(groupKey, group);
+    }
+    group.worlds.push(world);
+  }
+  const controlledStateGroups = Array.from(groupsByControlledState.values());
+  assert.equal(controlledStateGroups.length, selectedWorlds.length / mechanicsWorlds.length,
+    'each controlled-side state stratum must be independently paired across all mechanics worlds');
+  const candidateSetByWorldId = new Map(selectedCandidateSets.map(row => [row.worldId, row]));
+  const groupResults = [];
+  const pageStats = [];
   const allCells = [];
   const allCellDiagnostics = [];
-  const pageStats = [];
-  let page = Ensemble.runOpponentPolicyEnsemble(settings);
   let pageCount = 0;
-  let finalEvaluation = null;
-  let finalDiagnostics = null;
+  const startedAt = Date.now();
 
-  while (true) {
-    pageCount += 1;
-    allCells.push(...page.evaluation.worldCells);
-    allCellDiagnostics.push(...page.diagnostics.cells);
-    pageStats.push({
-      attemptedCellCount: page.diagnostics.performance.schedule.attemptedCellCount,
-      completedCellCount: page.diagnostics.performance.schedule.newCellCount,
-      branchBudgetUsed: page.diagnostics.performance.schedule.branchBudgetUsed,
-      branchBudgetDeferredCellCount: page.diagnostics.performance.schedule.branchBudgetDeferredCellCount,
-      totalMs: page.diagnostics.performance.latencyMs.total,
-      cpuUserMs: page.diagnostics.performance.resources.cpuUserMs,
-      cpuSystemMs: page.diagnostics.performance.resources.cpuSystemMs,
-      rssDeltaBytes: page.diagnostics.performance.resources.rssDeltaBytes,
-      candidateSetCountsVary: page.diagnostics.performance.workload.candidateSetCountsVary
+  for (let groupIndex = 0; groupIndex < controlledStateGroups.length; groupIndex += 1) {
+    const group = controlledStateGroups[groupIndex];
+    const groupWorlds = group.worlds;
+    const groupWorldIds = new Set(groupWorlds.map(world => world.worldId));
+    const groupCandidateSets = selectedCandidateSets.filter(row => groupWorldIds.has(row.worldId));
+    assert.equal(groupWorlds.length, mechanicsWorlds.length,
+      'each paired controlled-state stratum must contain every manifest mechanics world exactly once');
+    assert.equal(groupCandidateSets.length, groupWorlds.length,
+      'each paired controlled-state stratum must retain its own candidate binding for every mechanics world');
+    assert.ok(groupWorlds.some(world => world.worldId.includes('-mechanics-baseline-')),
+      'each paired controlled-state stratum must include the baseline mechanics world');
+    const groupBaselineWorld = groupWorlds.find(world =>
+      world.worldId.includes('-mechanics-baseline-')) || groupWorlds[0];
+    const groupRootCandidateSet = candidateSetByWorldId.get(groupBaselineWorld.worldId);
+    assert.ok(groupRootCandidateSet,
+      'each controlled-state stratum must bind its own baseline root candidate set');
+    const groupDecisionPointIdentity = createDecisionPointIdentity(
+      groupBaselineWorld, groupRootCandidateSet
+    );
+    const settings = {
+      worlds: groupWorlds,
+      opponentPolicies: selectedPolicies,
+      legalActionsProvider: workloadLegalActionsProvider,
+      verifiedRootLegalActions: groupRootCandidateSet.legalActions,
+      verifiedRootCandidateSetSha256: groupDecisionPointIdentity.candidateSetSha256,
+      verifiedRootCandidateSetsByWorld: groupCandidateSets,
+      baselineWorldId: groupBaselineWorld.worldId,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity: groupDecisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies,
+      maxCandidates: 32,
+      maxCells,
+      maxTotalBranches,
+      enableCellResultCache: false,
+      reusePrevalidatedRootActionSet
+    };
+
+    const expectedGroupCellCount = groupWorlds.length * selectedPolicies.length;
+    let groupPage = Ensemble.runOpponentPolicyEnsemble(settings);
+    let groupPageCount = 0;
+    let groupEvaluation = null;
+    let groupDiagnostics = null;
+    while (true) {
+      groupPageCount += 1;
+      pageCount += 1;
+      allCells.push(...groupPage.evaluation.worldCells);
+      allCellDiagnostics.push(...groupPage.diagnostics.cells);
+      pageStats.push({
+        attemptedCellCount: groupPage.diagnostics.performance.schedule.attemptedCellCount,
+        completedCellCount: groupPage.diagnostics.performance.schedule.newCellCount,
+        branchBudgetUsed: groupPage.diagnostics.performance.schedule.branchBudgetUsed,
+        branchBudgetDeferredCellCount: groupPage.diagnostics.performance.schedule.branchBudgetDeferredCellCount,
+        totalMs: groupPage.diagnostics.performance.latencyMs.total,
+        cpuUserMs: groupPage.diagnostics.performance.resources.cpuUserMs,
+        cpuSystemMs: groupPage.diagnostics.performance.resources.cpuSystemMs,
+        rssDeltaBytes: groupPage.diagnostics.performance.resources.rssDeltaBytes,
+        candidateSetCountsVary: groupPage.diagnostics.performance.workload.candidateSetCountsVary
+      });
+      assert.ok(pageStats[pageStats.length - 1].branchBudgetUsed <= settings.maxTotalBranches);
+      assert.equal(pageStats[pageStats.length - 1].branchBudgetDeferredCellCount, 0,
+        'each bounded controlled-state page must schedule only whole candidate-complete cells without deferral');
+      assert.ok(groupPage.diagnostics.cells.every(cell => cell.status === 'complete'),
+        'each attempted controlled-state/world-policy page must complete every selected cell');
+      groupEvaluation = groupPage.evaluation;
+      groupDiagnostics = groupPage.diagnostics;
+
+      const nextCursor = groupPage.diagnostics.performance.schedule.nextCursor;
+      if (nextCursor == null) break;
+      groupPage = Ensemble.runOpponentPolicyEnsemble({
+        ...settings, resumeCursor: nextCursor
+      });
+      assert.ok(groupPageCount < 10,
+        'each controlled-state paired schedule must resume without starvation');
+    }
+    assert.equal(groupEvaluation.worldCells.length, expectedGroupCellCount,
+      'every controlled-state stratum must complete its full mechanics × policy grid');
+    groupResults.push({
+      groupKey: group.key,
+      worlds: groupWorlds,
+      candidateSets: groupCandidateSets,
+      decisionPointIdentity: groupDecisionPointIdentity,
+      evaluation: groupEvaluation,
+      diagnostics: groupDiagnostics
     });
-    assert.ok(pageStats[pageStats.length - 1].branchBudgetUsed <= settings.maxTotalBranches);
-    assert.equal(pageStats[pageStats.length - 1].branchBudgetDeferredCellCount, 0,
-      'each bounded page must schedule only whole candidate-complete cells without deferral');
-    assert.ok(page.diagnostics.cells.every(cell => cell.status === 'complete'),
-      'each attempted world-policy page must complete every selected cell');
-    finalEvaluation = page.evaluation;
-    finalDiagnostics = page.diagnostics;
-
-    const nextCursor = page.diagnostics.performance.schedule.nextCursor;
-    if (nextCursor == null) break;
-    page = Ensemble.runOpponentPolicyEnsemble({ ...settings, resumeCursor: nextCursor });
-    assert.ok(pageCount < 10, 'the full mechanics × state × policy schedule must resume without starvation');
   }
-
   const elapsedMs = Date.now() - startedAt;
+  const worldIndexById = new Map(selectedWorlds.map((world, index) => [world.worldId, index]));
+  const worldSetRows = [];
+  const unionByIdentity = new Map();
+  for (let groupIndex = 0; groupIndex < groupResults.length; groupIndex += 1) {
+    const groupResult = groupResults[groupIndex];
+    const sets = groupResult.evaluation.candidateSetCoverage.worldSets;
+    for (let setIndex = 0; setIndex < sets.length; setIndex += 1) {
+      worldSetRows.push(sets[setIndex]);
+    }
+    const groupUnion = groupResult.evaluation.candidateUnion;
+    for (let candidateIndex = 0; candidateIndex < groupUnion.length; candidateIndex += 1) {
+      const candidate = groupUnion[candidateIndex];
+      const unionKey = JSON.stringify([candidate.executionKey, candidate.contractIdentity]);
+      let merged = unionByIdentity.get(unionKey);
+      if (!merged) {
+        merged = {
+          unionHandle: 'candidate-union:' + String(unionByIdentity.size),
+          executionKey: candidate.executionKey,
+          contractIdentity: candidate.contractIdentity,
+          baselinePresent: false,
+          worldAvailability: selectedWorlds.map(world => {
+            const worldSet = worldSetRows.find(row => row.worldId === world.worldId);
+            return {
+              worldId: world.worldId,
+              status: 'not_present_in_world_candidate_set',
+              candidateHandle: null,
+              candidateIndex: null,
+              action: null,
+              candidateSetBindingSha256: worldSet ? worldSet.bindingSha256 : null,
+              candidateOrigin: null,
+              candidateDerivedFromHypothesis: null,
+              hypothesisEvidenceClasses: []
+            };
+          })
+        };
+        unionByIdentity.set(unionKey, merged);
+      }
+      merged.baselinePresent = merged.baselinePresent || candidate.baselinePresent;
+      for (let availabilityIndex = 0;
+        availabilityIndex < candidate.worldAvailability.length; availabilityIndex += 1) {
+        const availability = candidate.worldAvailability[availabilityIndex];
+        const globalIndex = worldIndexById.get(availability.worldId);
+        assert.ok(Number.isSafeInteger(globalIndex),
+          'every per-group candidate availability row must bind a selected world');
+        merged.worldAvailability[globalIndex] = availability;
+      }
+    }
+  }
+  const candidateUnion = Array.from(unionByIdentity.values());
+  const firstGroup = groupResults[0];
+  const finalEvaluation = {
+    ...firstGroup.evaluation,
+    coverage: {
+      expectedCellCount,
+      completedCellCount: allCells.length,
+      missingCellKeys: [],
+      gridComplete: allCells.length === expectedCellCount
+    },
+    worldCells: allCells,
+    candidateSetCoverage: {
+      ...firstGroup.evaluation.candidateSetCoverage,
+      baselineWorldId: selectedWorldIds.find(id => id.includes('-mechanics-baseline-')),
+      worldSets: worldSetRows,
+      candidateUnionSha256: Runner.hashJson(candidateUnion),
+      candidateUnionCount: candidateUnion.length,
+      controlledStateStrataCount: groupResults.length
+    },
+    candidateUnion
+  };
+  const finalDiagnostics = {
+    ...firstGroup.diagnostics,
+    performance: {
+      ...firstGroup.diagnostics.performance,
+      schedule: {
+        ...firstGroup.diagnostics.performance.schedule,
+        scheduleSha256: Runner.hashJson(groupResults.map(row =>
+          row.diagnostics.performance.schedule.scheduleSha256)),
+        attemptedCellCount: expectedCellCount,
+        newCellCount: expectedCellCount,
+        branchBudgetUsed: pageStats.reduce((total, row) => total + row.branchBudgetUsed, 0),
+        branchBudgetDeferredCellCount: 0
+      },
+      workload: {
+        ...firstGroup.diagnostics.performance.workload,
+        candidateSetCountsVary: groupResults.every(row =>
+          row.diagnostics.performance.workload.candidateSetCountsVary === true)
+      }
+    }
+  };
   assert.deepEqual(selectedWorlds.map(world => ({
     worldId: world.worldId,
     scenarioSha256: Runner.hashJson(world.scenario)
