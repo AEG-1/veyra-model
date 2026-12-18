@@ -427,9 +427,14 @@ assert.deepEqual(forgedObservedDurations, ['', '1', '2'],
     'the next response must retain the exact validated recipient/event identity');
   assert.deepEqual(nextGroup.evidenceRefs, ['live-response:7001:log:41'],
     'the retained event cursor must remain the originally validated log ID');
-  assert.equal(nextGroup.options.every(option => option.patches.every(patch =>
-    patch.unitId === 'warrior-2')), true,
-  'the retained recipient must not be replaced by an ordinary-get value');
+  assert.equal(nextGroup.options.every(option =>
+    option.patches.filter(patch => patch.unitId === 'warrior-2').length === 1), true,
+  'each retained duration option must keep exactly one event-specific patch for the validated recipient');
+  assert.equal(nextGroup.options.every(option =>
+    option.patches.filter(patch => patch.unitId !== 'warrior-2').every(patch =>
+      patch.path.length === 1 && patch.path[0] === 'aegisProtections'
+        && patch.op === 'set' && Array.isArray(patch.value) && patch.value.length === 0)), true,
+  'the retained whole-roster scaffolding may add only empty own-data ledgers to non-recipient rows');
   const nextProtection = nextGroup.options.find(option =>
     option.id === 'protector-action-duration-1').patches[0].value[0];
   assert.equal(nextProtection.protectorId, 'paladin-1',
