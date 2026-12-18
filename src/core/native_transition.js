@@ -2095,12 +2095,25 @@ function preflightResolverTokenLedgerDescriptors(roster) {
   }
 }
 
-function snapshotNativeCombatantRoster(roster, { requiredOwnDataFields = [] } = {}) {
-  function isRequiredOwnDataField(field) {
+function snapshotNativeCombatantRoster(roster, {
+  requiredOwnDataFields = [],
+  requiredOwnDataFieldUnitId = null
+} = {}) {
+  function isRequiredOwnDataField(field, descriptors) {
+    let listed = false;
     for (let index = 0; index < requiredOwnDataFields.length; index += 1) {
-      if (requiredOwnDataFields[index] === field) return true;
+      if (requiredOwnDataFields[index] === field) {
+        listed = true;
+        break;
+      }
     }
-    return false;
+    if (!listed) return false;
+    if (requiredOwnDataFieldUnitId == null) return true;
+    const idDescriptor = descriptors && descriptors.id;
+    if (!idDescriptor || !nativeSnapshotHasOwn(idDescriptor, 'value')) return false;
+    const idValue = idDescriptor.value;
+    if (typeof idValue !== 'string' && typeof idValue !== 'number') return false;
+    return String(idValue) === requiredOwnDataFieldUnitId;
   }
   let isArray;
   try {
@@ -2308,7 +2321,7 @@ function snapshotNativeCombatantRoster(roster, { requiredOwnDataFields = [] } = 
       const mechanicField = isMechanicField(key);
       if (!descriptor.enumerable) {
         if (ledgerField) nativeLedgerStateFailure(key, 'non_enumerable');
-        if (isRequiredOwnDataField(key)) {
+        if (isRequiredOwnDataField(key, descriptors)) {
           throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', key, 'non_enumerable');
         }
         if (mechanicField) nativeMechanicStateFailure(key, 'accessor_or_non_enumerable');
@@ -2316,7 +2329,7 @@ function snapshotNativeCombatantRoster(roster, { requiredOwnDataFields = [] } = 
       }
       if (!nativeSnapshotHasOwn(descriptor, 'value')) {
         if (ledgerField) nativeLedgerStateFailure(key, 'accessor');
-        if (isRequiredOwnDataField(key)) {
+        if (isRequiredOwnDataField(key, descriptors)) {
           throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', key, 'accessor');
         }
         if (mechanicField) nativeMechanicStateFailure(key, 'accessor_or_non_enumerable');
@@ -2657,7 +2670,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // and any private state brands remain attached to the returned graph.
       preflightResolverTokenLedgerDescriptors(output.afterState);
       const resolverAfterStateForComparison = snapshotNativeCombatantRoster(output.afterState, {
-        requiredOwnDataFields: token?.gainOnlyIfActorAlive === true ? ['alive'] : []
+        requiredOwnDataFields: token?.gainOnlyIfActorAlive === true ? ['alive'] : [],
+        requiredOwnDataFieldUnitId: token?.gainOnlyIfActorAlive === true ? String(action.actorId) : null
       }).detachedRoster;
       validateResolverMutation(resolverBefore, resolverAfterStateForComparison, output, action, token);
       // Match the attack resolver's source-action clock at the post-action
