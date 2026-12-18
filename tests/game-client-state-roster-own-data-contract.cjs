@@ -1938,7 +1938,7 @@ function addCombatProfile(row, values = {}) {
     actorUnitKey: 'ally:1',
     actorSide: 'ally',
     status: 'complete',
-    decisionEligible: true,
+    combatStatChannelsComplete: true,
     fields: [
       { engineField: 'attackCore', sourceField: 'attack_core_effective',
         sourcePath: 'teams.ally.players_by_num.1.attack_core_effective', state: 'number_positive' },
@@ -2003,7 +2003,7 @@ function addCombatProfile(row, values = {}) {
   });
   const missingActor = missingBridge.roster.find(unit => unit.id === missingBridge.actorId);
   assert.equal(missingActor.currentCombatProfile.status, 'incomplete');
-  assert.equal(missingActor.currentCombatProfile.decisionEligible, false);
+  assert.equal(missingActor.currentCombatProfile.combatStatChannelsComplete, false);
   assert.equal(missingActor.currentCombatProfile.fields[0].state, 'absent');
   assert.equal(Object.hasOwn(missingActor, 'attackCore'), false);
 
@@ -2018,7 +2018,7 @@ function addCombatProfile(row, values = {}) {
   });
   const partialActor = partialBridge.roster.find(unit => unit.id === partialBridge.actorId);
   assert.equal(partialActor.currentCombatProfile.status, 'incomplete');
-  assert.equal(partialActor.currentCombatProfile.decisionEligible, false);
+  assert.equal(partialActor.currentCombatProfile.combatStatChannelsComplete, false);
   assert.equal(partialActor.sourceFieldStates.attack_core_effective, 'number_zero');
   assert.equal(partialActor.sourceFieldStates.equipment_attack, 'null');
   assert.equal(partialActor.sourceFieldStates.pet_attack_contribution, 'nonempty_string');
@@ -2049,7 +2049,7 @@ function addCombatProfile(row, values = {}) {
   assert.equal(fields.get('equipment_attack').state, 'inherited');
   assert.equal(Object.hasOwn(actor, 'attackCore'), false);
   assert.equal(Object.hasOwn(actor, 'attackEquipment'), false);
-  assert.equal(actor.currentCombatProfile.decisionEligible, false);
+  assert.equal(actor.currentCombatProfile.combatStatChannelsComplete, false);
 }
 
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
