@@ -1281,6 +1281,61 @@ function applyPartyGrant(units, options = {}) {
   assert.equal(recipient.armorPenBuff, 0.13);
 }
 
+// A Burn tuple rejection after Taunt, Bleed and Poison have been staged must
+// restore the entire owner-turn DoT prelude before surfacing the Burn error.
+{
+  const applier = makeUnit('applier');
+  const recipient = makeUnit('recipient');
+  applyPartyGrant([applier, recipient]);
+  recipient.tauntTurnsRemaining = 2;
+  recipient.tauntSource = 'Taunt';
+  recipient.bleedStacks = 2;
+  recipient.bleedTurns = 2;
+  recipient.poisonTurns = 2;
+  recipient.poisoned = true;
+  recipient.burnTurns = 2;
+  recipient.burnDamagePenaltyActive = true;
+  recipient.burnActionPending = true;
+  recipient.dotOwnerStartTicksApplied = true;
+
+  const fields = [
+    'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+    'bleedStacks', 'bleedTurns', 'poisonTurns', 'poisoned',
+    'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
+    'dotOwnerStartTicksApplied', 'partyArmorPenTurns', 'partyArmorPenBuff',
+    'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd', 'armorPenBuff'
+  ];
+  const before = Object.create(null);
+  for (const field of fields) {
+    before[field] = Object.getOwnPropertyDescriptor(recipient, field);
+  }
+  let burnWriteRejected = false;
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'burnActionPending' && descriptor?.value === false && !burnWriteRejected) {
+        burnWriteRejected = true;
+        // Apply the requested value but reject the Proxy operation. The Burn
+        // writer must restore its local tuple; the outer prelude must restore
+        // the already-committed Taunt, Bleed and Poison tuples as well.
+        Reflect.defineProperty(target, field, descriptor);
+        return false;
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnActionPending'
+      && error.reason === 'write_failure',
+  'a rejected Burn tuple write must abort the combined owner-turn prelude');
+  assert.equal(burnWriteRejected, true);
+  for (const field of fields) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, field), before[field],
+      field + ': a rejected Burn write must restore the exact pre-owner-turn descriptor');
+  }
+}
+
 // A Proxy may acknowledge a descriptor restoration without applying it.
 // The combined owner-end transaction must surface an explicit rollback failure
 // rather than return the original Party AP rejection as if all status clocks
