@@ -718,6 +718,12 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
         throw error;
       }
     }
+    if (typeof after.alive !== 'boolean') {
+      // Resolver-owned life state is also the input to the alive-gated token
+      // gain. Preserve missing/malformed as unknown; never let it collapse
+      // into confirmed death or escape through inherited Error setters.
+      throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
+    }
     if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.maxHP) || after.maxHP <= 0
         || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.hp) || after.hp < 0 || after.hp > after.maxHP
         || after.alive !== (after.hp > 0)) {
