@@ -1542,10 +1542,10 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     const conflictFeatures = Runner.buildActionFeatures(
       input.observation, input.candidates[0], '1v1', featureNames, skillNames
     );
-    assert.equal(actorRow.public.advancedResource, 60,
-      'non-enumerable own-data aliases remain available to the shared reducer');
+    assert.equal(actorRow.public.advancedResource, undefined,
+      'non-enumerable own resource data remains explicitly unknown, not promoted into public state');
     assert.equal(conflictFeatures.actor_resource_known, 0,
-      'non-enumerable conflicting alias cannot be silently discarded');
+      'a canonical alias cannot mask the non-enumerable alternate source');
   }
 
   // An unknown selector/feature status value must fail closed into the

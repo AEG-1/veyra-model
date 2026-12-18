@@ -661,10 +661,22 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
     }
     if (runtimeField) continue;
     const descriptor = descriptors[field];
-    if (!descriptor || !descriptor.enumerable || !actorObservationHasOwn(descriptor, 'value')) continue;
+    if (!descriptor) continue;
+    const resourceAlias = actorObservationSetHas(ADVANCED_RESOURCE_OBSERVATION_FIELDS, field);
+    if (!descriptor.enumerable || !actorObservationHasOwn(descriptor, 'value')) {
+      if (resourceAlias) {
+        // An own accessor/non-enumerable alias is not a public numeric
+        // observation, but its presence must remain explicit so a valid
+        // sibling alias cannot make the ledger appear complete.
+        ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, field, {
+          configurable: true, enumerable: true, writable: true, value: undefined
+        });
+      }
+      continue;
+    }
     const value = cloneActorObservableDataGraph(descriptor.value);
     if (value === OMIT_ACTOR_OBSERVABLE_VALUE) {
-      if (actorObservationSetHas(ADVANCED_RESOURCE_OBSERVATION_FIELDS, field)) {
+      if (resourceAlias) {
         // Do not let a non-cloneable own alias disappear and expose a
         // contradictory valid sibling alias as the sole resource observation.
         ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, field, {
@@ -778,11 +790,16 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
     const isRuntimeStateField = actorObservationHasOwn(
       ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES, key
     );
+    const isResourceAlias = actorObservationSetHas(ADVANCED_RESOURCE_OBSERVATION_FIELDS, key);
+    const resourceAliasIsPublicData = entry.enumerable === true
+      && actorObservationHasOwn(entry, 'value');
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeSource, key, {
       configurable: true,
       enumerable: isRuntimeStateField ? entry.enumerable === true : true,
       writable: true,
-      value: actorObservationHasOwn(entry, 'value') ? entry.value : undefined
+      value: isResourceAlias && !resourceAliasIsPublicData
+        ? undefined
+        : (actorObservationHasOwn(entry, 'value') ? entry.value : undefined)
     });
   }
   const safeUnit = snapshotActorObservableRosterUnit(safeSource, index);
