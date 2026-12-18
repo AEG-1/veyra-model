@@ -182,7 +182,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.27.0');
+  assert.equal(belief.provider.version, '1.28.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -582,7 +582,7 @@ function makeBelief(source, options = {}) {
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -678,7 +678,7 @@ function makeBelief(source, options = {}) {
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -742,7 +742,7 @@ function makeBelief(source, options = {}) {
   const before = structuredClone(descriptorSource);
   const belief = makeBelief(descriptorSource);
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
 
   const row = (actorRef, field) => features.features.find(item =>
     item.actorRef === actorRef && item.field === field);
@@ -916,7 +916,7 @@ function makeBelief(source, options = {}) {
   assert.equal(factorized.decisionPointReady, false);
   assert.equal(factorized.worlds.every(world => world.decisionPointIdentity === null), true);
   const factorizedFeatures = projectOpponentRuntimeStateFeatures(factorized);
-  assert.equal(factorizedFeatures.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
+  assert.equal(factorizedFeatures.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
   assert.equal(factorizedFeatures.wprReady, false);
   assert.equal(factorizedFeatures.likelihoodsAssigned, false);
 }
@@ -1341,7 +1341,7 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.12.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
@@ -1443,6 +1443,36 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   const enemy = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const ally = belief.controlledActor;
+  assert.equal(belief.responseEventSequence.schema,
+    'veyra.live_response_event_sequence.r246.v1');
+  assert.equal(belief.responseEventSequence.sourceResponse.identityKnownness,
+    'same_exact_response_as_r244_snapshot');
+  assert.equal(belief.responseEventSequence.ordering.semantics,
+    'observed_response_array_order_only_not_gameplay_chronology');
+  assert.equal(belief.responseEventSequence.ordering.actionChronologyAuthenticated, false);
+  assert.deepEqual(belief.responseEventSequence.events.map(row => [
+    row.responseOrdinal, row.logId, row.eventRef
+  ]), [
+    [0, 4, 'live-response:7001:log:4'],
+    [1, 5, 'live-response:7001:log:5'],
+    [2, 6, 'live-response:7001:log:6'],
+    [3, 7, 'live-response:7001:log:7'],
+    [4, 8, 'live-response:7001:log:8'],
+    [5, 9, 'live-response:7001:log:9']
+  ]);
+  assert.equal(belief.responseEventSequence.events[0].actorRef, 'ally:1');
+  assert.equal(belief.responseEventSequence.events[0].targetRef, 'enemy:1');
+  assert.deepEqual(belief.responseEventSequence.decisionCursor, {
+    turnNo: 7,
+    actionIndex: null,
+    eventOrder: null,
+    actionIndexKnownness: 'not_exposed_by_current_source_contract',
+    eventOrderKnownness: 'not_exposed_by_current_source_contract'
+  });
+  assert.equal(belief.responseEventSequence.readiness.decisionPointReady, false);
+  assert.equal(belief.responseEventSequence.readiness.wprReady, false);
+  assert.equal(belief.responseEventSequence.readiness.likelihoodsAssigned, false);
+  assert.equal(belief.responseEventSequenceSha256, belief.sourceEvidence.responseEventSequenceSha256);
   assert.deepEqual(enemy.historicalEventObservations.map(row => [row.logId, row.eventKind, row.participantRole]), [
     [6, 'effect', 'actor'],
     [7, 'resource', 'actor'],
@@ -1458,10 +1488,19 @@ function makeBelief(source, options = {}) {
   assert.deepEqual(enemyTwo.historicalEventObservations.map(row => [row.logId, row.kind, row.participantRole]), [
     [9, 'passive', 'actor']
   ]);
+  assert.equal(enemyTwo.historicalEventObservations[0].eventRef, 'live-response:7001:log:9');
+  assert.equal(enemyTwo.historicalEventObservations[0].responseOrdinal, 5);
   assert.equal(enemyTwo.historicalEventObservations[0].effect.value, 'Invisibility');
   assert.equal(enemyTwo.historicalEventObservations[0].loggedTargetRef, 'ally:1');
 
   const effect = enemy.historicalEventObservations[0];
+  assert.equal(effect.eventRef, 'live-response:7001:log:6');
+  assert.equal(effect.responseOrdinal, 2);
+  assert.equal(effect.responseOrdinalKnownness, 'observed_response_array_position');
+  assert.equal(effect.orderingSemantics,
+    'observed_response_array_order_only_not_gameplay_chronology');
+  assert.equal(effect.actionIndex, null);
+  assert.equal(effect.eventOrder, null);
   assert.equal(effect.kind, 'status');
   assert.equal(effect.responseTurnNo, 7,
     'historical event evidence retains the current response turn as context, not as an event turn');
@@ -1491,6 +1530,10 @@ function makeBelief(source, options = {}) {
     'source_authenticated_exclusive_decision_cursor_producer_unavailable');
 
   const resource = enemy.historicalEventObservations[1];
+  assert.equal(resource.eventRef, 'live-response:7001:log:7');
+  assert.equal(resource.responseOrdinal, 3);
+  assert.equal(resource.actionIndex, null);
+  assert.equal(resource.eventOrder, null);
   assert.equal(resource.resource.value, 'Mana');
   assert.equal(resource.resource.knownness, 'observed_nonempty_string');
   assert.equal(resource.before.value, 12);
@@ -1500,6 +1543,8 @@ function makeBelief(source, options = {}) {
   assert.equal(resource.temporalScope, 'event_transition_not_inferred_current_resource');
 
   const support = enemy.historicalEventObservations[2];
+  assert.equal(support.eventRef, 'live-response:7001:log:8');
+  assert.equal(support.responseOrdinal, 4);
   assert.equal(support.kind, 'heal');
   assert.equal(support.skillName, 'Field Mend');
   assert.equal(support.temporalScope, 'event_outcome_raw_detail_requires_type_specific_projection');
@@ -1522,7 +1567,17 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.decisionPointReady, false);
   assert.equal(belief.coverage.decisionEligibleExchangeCount, 0);
   assert.equal(belief.worlds.every(world => world.decisionPointIdentity === null), true);
-  assert.equal(projectOpponentRuntimeStateFeatures(belief).wprReady, false);
+  const projectedEvents = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(projectedEvents.wprReady, false);
+  assert.equal(projectedEvents.responseEventSequence.events.length, 6);
+  const projectedEffect = projectedEvents.historicalEventObservations.find(row =>
+    row.eventRef === 'live-response:7001:log:6' && row.subjectActorRef === 'enemy:1');
+  assert.equal(projectedEffect.responseOrdinal, 2);
+  assert.equal(projectedEffect.decisionEligible, false);
+  const projectedResource = projectedEvents.resourceTransitionObservations.find(row =>
+    row.eventRef === 'live-response:7001:log:7' && row.subjectActorRef === 'enemy:1');
+  assert.equal(projectedResource.responseOrdinal, 3);
+  assert.equal(projectedResource.decisionEligible, false);
 
   const serialized = JSON.stringify(belief);
   assert.equal(serialized.includes('private-enemy-name'), false);
