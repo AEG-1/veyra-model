@@ -79,9 +79,11 @@ function runTokenAction({
   costPhase = 'before_action',
   killActor = false,
   resourceFormula = null,
-  legalityEvidence = null
+  legalityEvidence = null,
+  poisonArrayIsArray = false
 } = {}) {
   const actor = makeActor({ tokens, tokensMax, resource: resourceFormula ? 100 : 0 });
+  const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
   const transition = api.nativeTransition.createNativeActionTransition({
     actionResolvers: {
       TokenProbe: ({ state, actor: resolverActor }) => {
@@ -90,6 +92,12 @@ function runTokenAction({
           resolverActor.hp = 0;
           resolverActor.alive = false;
           fields.push('hp', 'alive');
+        }
+        if (poisonArrayIsArray) {
+          Object.defineProperty(Array, 'isArray', {
+            ...originalArrayIsArray,
+            value() { throw new Error('ambient Array.isArray must not control Native event projection'); }
+          });
         }
         return {
           afterState: state,
@@ -116,10 +124,15 @@ function runTokenAction({
     turnBonus: 0,
     turnBonusDeclared: true
   };
-  const result = transition([actor], action, {
-    rng: new api.triggers.RandomStream(73001),
-    eventKey: 'cost-resource-contract'
-  });
+  let result;
+  try {
+    result = transition([actor], action, {
+      rng: new api.triggers.RandomStream(73001),
+      eventKey: 'cost-resource-contract'
+    });
+  } finally {
+    if (poisonArrayIsArray) Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+  }
   return result;
 }
 
@@ -337,6 +350,15 @@ async function main() {
       transitionEvidence: 'test fixture declares a cost and after-action gain in its action envelope'
     }
   }, 'the default Native consumer preserves the full settlement and decision-time source provenance');
+
+  const poisonedArrayPredicate = runTokenAction({
+    tokens: 40, cost: 10, costPhase: 'before_action',
+    legalityEvidence: tokenSettlementEvidence,
+    poisonArrayIsArray: true
+  });
+  assert.equal(poisonedArrayPredicate.events[0].tokenSettlement.provenance.currentViewerCostFieldPresent, true,
+    'Native event provenance must use the module-captured Array.isArray after the resolver poisons the ambient predicate');
+  assert.equal(poisonedArrayPredicate.afterState[0].tokens, 55);
 
   // The owner-reported match-start policy is 40/40. This test exercises only
   // the maintained generic token ledger at that explicit maximum; it does not
