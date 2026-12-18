@@ -685,7 +685,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
     runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
   }
 
-  const alteredGameplayWorlds = scenarios.map(scenario => ({
+  const alteredGameplayWorlds = scenarios.map((scenario, index) => ({
     worldId: scenario.scenarioId,
     scenario: structuredClone(scenario),
     evidenceClass: 'simulator_assumption',
