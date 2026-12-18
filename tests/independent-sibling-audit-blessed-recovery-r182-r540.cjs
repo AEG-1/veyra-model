@@ -697,6 +697,105 @@ for (const unsafe of [
     'an inherited mark must not be copied into the own-data status ledger');
 }
 
+// A later own-slot descriptor trap may publish a replacement row into the
+// original source array after an earlier slot was captured. Detect the stale
+// read set before commit and leave the caller's replacement row reachable.
+{
+  const owner = fighter({
+    id: 'cleanse-array-slot-preflight-owner',
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-array-slot-preflight-recipient',
+    side: 'ally', className: 'Paladin'
+  });
+  const originalRow = {
+    remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const replacementRow = {
+    remainingDamage: 9, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const rawRows = [
+    originalRow,
+    { remainingDamage: 0, turnsRemaining: 0, totalDamage: 20, turns: 2 }
+  ];
+  let published = false;
+  const rows = new Proxy(rawRows, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '1' && !published) {
+        published = true;
+        Reflect.defineProperty(target, '0', {
+          value: replacementRow, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.defineProperty(recipient, 'frostfireEffects', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.field === '0'
+    && error.reason === 'snapshot_changed');
+  assert.equal(published, true);
+  assert.strictEqual(recipient.frostfireEffects, rows);
+  assert.strictEqual(rawRows[0], replacementRow,
+    'preflight abort must preserve the source-array row published by its descriptor trap');
+}
+
+// The recipient's parent defineProperty trap may publish a new source-array
+// row after the cleanse has prepared its replacement array. On rejection,
+// restore the original parent pointer but do not overwrite that external slot
+// update with the old snapshot.
+{
+  const owner = fighter({
+    id: 'cleanse-array-slot-commit-owner',
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-array-slot-commit-recipient',
+    side: 'ally', className: 'Paladin'
+  });
+  const replacementRow = {
+    remainingDamage: 7, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const rawRows = [
+    { remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2 }
+  ];
+  const rows = new Proxy(rawRows, {
+    getOwnPropertyDescriptor(target, key) {
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.defineProperty(recipient, 'frostfireEffects', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  let published = false;
+  const recipientProxy = new Proxy(recipient, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects' && descriptor.value !== rows && !published) {
+        published = true;
+        Reflect.defineProperty(rawRows, '0', {
+          value: replacementRow, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipientProxy, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.field === 'frostfireEffects'
+    && error.reason === 'read_set_changed');
+  assert.equal(published, true);
+  assert.strictEqual(recipient.frostfireEffects, rows,
+    'failed commit must restore the original source-array parent pointer');
+  assert.strictEqual(rawRows[0], replacementRow,
+    'rollback must preserve the source-array row published during the parent write');
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
