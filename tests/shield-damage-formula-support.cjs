@@ -582,6 +582,92 @@ async function main() {
     assert.equal(root.hp, 100);
   }
 
+  // The options descriptor trap runs before HP/death handling. A trusted
+  // own ignoreShield:true option must not let that callback poison the later
+  // Revive death-cleanup constructor, collection methods or math intrinsics.
+  {
+    const originals = {
+      number: Object.getOwnPropertyDescriptor(globalThis, 'Number'),
+      filter: Object.getOwnPropertyDescriptor(Array.prototype, 'filter'),
+      find: Object.getOwnPropertyDescriptor(Array.prototype, 'find'),
+      abs: Object.getOwnPropertyDescriptor(Math, 'abs')
+    };
+    let poisonInstalled = false;
+    let poisonedIntrinsicCalls = 0;
+    const poison = name => function poisonedDeathCleanupIntrinsic() {
+      poisonedIntrinsicCalls += 1;
+      throw new Error('ambient ' + name + ' must not run after the options descriptor trap');
+    };
+    const optionsTarget = { ignoreShield: true };
+    const options = new Proxy(optionsTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'ignoreShield' && !poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(globalThis, 'Number', {
+            ...originals.number, value: poison('Number')
+          });
+          Object.defineProperty(Array.prototype, 'filter', {
+            ...originals.filter, value: poison('Array.prototype.filter')
+          });
+          Object.defineProperty(Array.prototype, 'find', {
+            ...originals.find, value: poison('Array.prototype.find')
+          });
+          Object.defineProperty(Math, 'abs', {
+            ...originals.abs, value: poison('Math.abs')
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const target = makeCombatant('apply-damage-poisoned-revive-death-cleanup', {
+      hp: 5, maxHP: 100, shield: 10
+    });
+    target.reviveShieldAmount = 10;
+    target.reviveShieldTurns = 1;
+    let result = null;
+    let failure = null;
+    try {
+      result = api.effects.applyDamage(target, 10, options);
+    } catch (error) {
+      failure = error;
+    } finally {
+      Object.defineProperty(globalThis, 'Number', originals.number);
+      Object.defineProperty(Array.prototype, 'filter', originals.filter);
+      Object.defineProperty(Array.prototype, 'find', originals.find);
+      Object.defineProperty(Math, 'abs', originals.abs);
+    }
+    assert.equal(poisonInstalled, true,
+      'the own ignoreShield descriptor trap runs before the death cleanup');
+    assert.equal(poisonedIntrinsicCalls, 0,
+      'Revive cleanup uses captured numeric/math intrinsics and indexed traversal');
+    assert.equal(failure, null,
+      'hostile post-descriptor intrinsic replacement does not interrupt death cleanup');
+    assert.equal(result.dealt, 5);
+    assert.equal(result.killed, true);
+    assert.equal(result.reviveShieldClockClearedOnDeath, true);
+    assert.equal(result.reviveShieldLayerClearedOnDeath, true);
+    assert.equal(result.reviveShieldAmountClearedOnDeath, 10);
+    assert.equal(result.reviveShieldDeathCleanupUnresolved, false);
+    assert.equal(target.hp, 0);
+    assert.equal(target.alive, false);
+    assert.equal(target.shield, 0);
+    assert.equal(target.reviveShieldAmount, 0);
+    assert.equal(target.reviveShieldTurns, 0);
+    for (const [key, descriptor] of Object.entries({
+      number: originals.number,
+      filter: originals.filter,
+      find: originals.find,
+      abs: originals.abs
+    })) {
+      const current = key === 'number'
+        ? Object.getOwnPropertyDescriptor(globalThis, 'Number')
+        : key === 'filter' || key === 'find'
+          ? Object.getOwnPropertyDescriptor(Array.prototype, key)
+          : Object.getOwnPropertyDescriptor(Math, 'abs');
+      assert.deepEqual(current, descriptor, 'exact original ' + key + ' descriptor restored');
+    }
+  }
+
   // A descriptor trap can poison same-realm intrinsics after the live shield
   // ledger is inspected. The public damage path must use captured predicates
   // and indexed writes throughout validation and absorption.
