@@ -468,11 +468,21 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
       'the original global structuredClone descriptor must be restored exactly');
   }
 
+  // Exercise every declared lifecycle alias through the maintained envelope
+  // provider. False/zero remain present source observations, not implicit
+  // absence or proof that the corresponding settlement rule is disabled.
   const lifecycleFields = [
+    ['tokenGain', 0],
+    ['token_gain', 0],
+    ['freeTokenProc', false],
     ['free_token_proc', false],
+    ['freeTokenChance', 0],
     ['free_token_chance', 0],
+    ['freeTokenChanceMode', 'captured'],
     ['free_token_chance_mode', 'captured'],
+    ['tokenRefund', 0],
     ['token_refund', 0],
+    ['tokenReward', 0],
     ['token_reward', 0]
   ];
   const actionKinds = [
