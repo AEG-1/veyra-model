@@ -22,6 +22,12 @@ const LIVE_OBSERVATION_SET_CONSTRUCTOR = Set;
 const LIVE_OBSERVATION_SET_ADD = Set.prototype.add;
 const LIVE_OBSERVATION_SET_HAS = Set.prototype.has;
 const LIVE_OBSERVATION_REFLECT_APPLY = Reflect.apply;
+const LIVE_OBSERVATION_ARRAY_IS_ARRAY = Array.isArray;
+const LIVE_OBSERVATION_STRING = String;
+const LIVE_OBSERVATION_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const LIVE_OBSERVATION_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 
 function liveObservationSetAdd(set, value) {
   LIVE_OBSERVATION_REFLECT_APPLY(LIVE_OBSERVATION_SET_ADD, set, [value]);
@@ -40,7 +46,8 @@ function liveObservationSetFromIndexedValues(values) {
 }
 
 function appendOwnArrayValue(array, value) {
-  Object.defineProperty(array, String(array.length), {
+  const index = array.length;
+  LIVE_OBSERVATION_OBJECT_DEFINE_PROPERTY(array, index, {
     value, writable: true, enumerable: true, configurable: true
   });
 }
@@ -58,7 +65,7 @@ function freezeObservationSnapshot(value, seen = new WeakSet()) {
   if (value === null || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
   const prototype = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+  if (!LIVE_OBSERVATION_ARRAY_IS_ARRAY(value) && prototype !== Object.prototype && prototype !== null) {
     fail('R246_OBSERVATION_SNAPSHOT_VALUE_UNSUPPORTED',
       'R246 issued observation snapshots may contain only plain objects and arrays');
   }
@@ -69,8 +76,10 @@ function freezeObservationSnapshot(value, seen = new WeakSet()) {
       fail('R246_OBSERVATION_SNAPSHOT_SYMBOL_KEY',
         'R246 issued observation snapshots may not contain symbol-keyed data');
     }
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    const descriptor = LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
+    const descriptorIsData = descriptor && LIVE_OBSERVATION_REFLECT_APPLY(
+      LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']);
+    if (!descriptorIsData) {
       fail('R246_OBSERVATION_SNAPSHOT_ACCESSOR',
         'R246 issued observation snapshots may contain only own data properties');
     }
@@ -89,6 +98,210 @@ function readIssuedObservationR246Batch(observationBatch, normalizedR244State = 
   }
   return issued.snapshot;
 }
+const RESPONSE_EVENT_SEQUENCE_SCHEMA = 'veyra.live_response_event_sequence.r246.v1';
+const RESPONSE_EVENT_KINDS = Object.freeze([
+  'attack', 'passive', 'status', 'advanced_resource',
+  'support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'
+]);
+
+/**
+ * Project the exact R246-issued response batch into a compact, actor-bound
+ * event sequence. responseOrdinal is only the zero-based position in that
+ * response's new_logs array: it is not an authenticated action index or
+ * gameplay event order. The projection deliberately keeps decision/WPR
+ * readiness false until a separate exclusive owner-action cursor exists.
+ */
+function isSupportedResponseEventKind(kind) {
+  if (typeof kind !== 'string') return false;
+  for (let index = 0; index < RESPONSE_EVENT_KINDS.length; index += 1) {
+    if (RESPONSE_EVENT_KINDS[index] === kind) return true;
+  }
+  return false;
+}
+
+function projectResponseEventSequenceR246(observationBatch, normalizedR244State = null) {
+  const batch = readIssuedObservationR246Batch(observationBatch, normalizedR244State);
+  if (!batch) {
+    fail('R246_RESPONSE_EVENT_SEQUENCE_BATCH_NOT_ISSUED',
+      'response event sequence requires the exact immutable R246-issued batch and, when supplied, its matching R244 response snapshot');
+  }
+  if (batch.matchId == null) {
+    fail('R246_RESPONSE_EVENT_SEQUENCE_MATCH_ID_REQUIRED',
+      'response event sequence requires a source-observed match identity');
+  }
+  if (!LIVE_OBSERVATION_ARRAY_IS_ARRAY(batch.logRows) || !LIVE_OBSERVATION_ARRAY_IS_ARRAY(batch.rosterState)) {
+    fail('R246_RESPONSE_EVENT_SEQUENCE_SOURCE_SHAPE_INVALID',
+      'R246 batch must carry its response log rows and same-response roster projection');
+  }
+
+  function participantBinding(details, participantField) {
+    if (!details) return { ref: null, knownness: 'not_observed_no_details' };
+    const participantDescriptor =
+      LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, participantField);
+    if (!participantDescriptor) return { ref: null, knownness: 'not_present_in_event' };
+    const participantIsData = LIVE_OBSERVATION_REFLECT_APPLY(
+      LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, participantDescriptor, ['value']);
+    if (!participantIsData) {
+      return { ref: null, knownness: 'unread_event_participant_accessor' };
+    }
+    const participant = participantDescriptor.value;
+    if (participant === null) {
+      return { ref: null, knownness: 'observed_explicit_null' };
+    }
+    if (!isRecord(participant)) {
+      return { ref: null, knownness: 'malformed_event_participant' };
+    }
+    const side = participant.side;
+    const unitKey = participant.key;
+    let knownSide = false;
+    for (let sideIndex = 0; sideIndex < SIDES.length; sideIndex += 1) {
+      if (SIDES[sideIndex] === side) knownSide = true;
+    }
+    if (typeof side !== 'string' || !knownSide) {
+      return { ref: null, knownness: 'invalid_event_participant_side' };
+    }
+    if (typeof unitKey !== 'string' || unitKey.trim() === '') {
+      return { ref: null, knownness: 'invalid_event_participant_key' };
+    }
+    if (batch.rosterState.length === 0) {
+      return { ref: null, knownness: 'same_response_roster_not_included' };
+    }
+    let matchCount = 0;
+    let ref = null;
+    for (let rosterIndex = 0; rosterIndex < batch.rosterState.length; rosterIndex += 1) {
+      const unit = batch.rosterState[rosterIndex];
+      if (unit.side === side && unit.unitKey === unitKey) {
+        matchCount += 1;
+        ref = side + ':' + unit.slot;
+      }
+    }
+    if (matchCount === 1) {
+      return { ref, knownness: 'observed_same_response_roster_identity' };
+    }
+    return {
+      ref: null,
+      knownness: matchCount === 0
+        ? 'not_found_in_same_response_roster'
+        : 'ambiguous_same_response_roster_identity'
+    };
+  }
+
+  const events = [];
+  const coverage = {
+    eventCount: batch.logRows.length,
+    actorRosterBoundCount: 0,
+    targetRosterBoundCount: 0,
+    actorIdentityUnresolvedCount: 0,
+    targetIdentityUnresolvedCount: 0
+  };
+  for (let index = 0; index < batch.logRows.length; index += 1) {
+    const row = batch.logRows[index];
+    if (!row || !LIVE_OBSERVATION_NUMBER_IS_SAFE_INTEGER(row.logId) || row.logId < 1) {
+      fail('R246_RESPONSE_EVENT_SEQUENCE_LOG_ID_INVALID',
+        'R246 response log rows must carry unique positive log IDs');
+    }
+    const details = isRecord(row.rawDetailsSnapshot) ? row.rawDetailsSnapshot : null;
+    const actor = participantBinding(details, 'actor');
+    const target = participantBinding(details, 'target');
+    if (actor.ref !== null) coverage.actorRosterBoundCount += 1;
+    else coverage.actorIdentityUnresolvedCount += 1;
+    if (target.ref !== null) coverage.targetRosterBoundCount += 1;
+    else coverage.targetIdentityUnresolvedCount += 1;
+
+    const kindDescriptor = details
+      ? LIVE_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(details, 'kind')
+      : null;
+    const kindIsData = kindDescriptor && LIVE_OBSERVATION_REFLECT_APPLY(
+      LIVE_OBSERVATION_OBJECT_HAS_OWN_PROPERTY, kindDescriptor, ['value']);
+    const rawKind = kindIsData ? kindDescriptor.value : undefined;
+    const kindValueObserved = kindIsData && rawKind !== null && rawKind !== undefined;
+    const supportedKind = kindValueObserved && typeof row.kind === 'string'
+      && isSupportedResponseEventKind(row.kind);
+    const eventKind = supportedKind ? row.kind
+      : kindValueObserved ? 'other_kind' : null;
+    const eventKindKnownness = supportedKind ? 'observed_supported_kind'
+      : !details ? 'untyped_or_no_details'
+        : !kindDescriptor ? 'details_present_kind_absent'
+          : !kindIsData ? 'details_kind_accessor_unread'
+            : rawKind === null ? 'observed_explicit_null'
+              : rawKind === undefined ? 'observed_explicit_undefined'
+                : 'observed_unrecognized_kind';
+    events[events.length] = {
+      eventRef: 'live-response:' + LIVE_OBSERVATION_STRING(batch.matchId) + ':log:' + LIVE_OBSERVATION_STRING(row.logId),
+      responseOrdinal: index,
+      logId: row.logId,
+      eventKind,
+      eventKindKnownness,
+      sourcePath: 'new_logs[id=' + LIVE_OBSERVATION_STRING(row.logId) + '].details',
+      detailsPresent: row.hasDetails === true,
+      formulaPresent: row.hasFormula === true,
+      actorRef: actor.ref,
+      actorIdentityKnownness: actor.knownness,
+      targetRef: target.ref,
+      targetIdentityKnownness: target.knownness,
+      temporalScope: 'this_source_response_only',
+      actionIndex: null,
+      actionIndexKnownness: 'not_exposed_by_current_source_contract',
+      eventOrder: null,
+      eventOrderKnownness: 'not_exposed_by_current_source_contract',
+      decisionEligible: false
+    };
+  }
+
+  const sourceCursor = batch.cursor || {};
+  const missingLogIds = [];
+  if (LIVE_OBSERVATION_ARRAY_IS_ARRAY(sourceCursor.missingLogIds)) {
+    for (let index = 0; index < sourceCursor.missingLogIds.length; index += 1) {
+      missingLogIds[missingLogIds.length] = sourceCursor.missingLogIds[index];
+    }
+  }
+  return freezeObservationSnapshot({
+    schema: RESPONSE_EVENT_SEQUENCE_SCHEMA,
+    source: SOURCE,
+    sourcePath: 'new_logs',
+    sourceResponse: {
+      identityKnownness: normalizedR244State === null
+        ? 'r246_issued_response_batch'
+        : 'same_exact_response_as_r244_snapshot',
+      matchId: batch.matchId,
+      turnNo: batch.turnNo,
+      lastLogId: batch.lastLogId
+    },
+    responseCursor: {
+      assessed: sourceCursor.assessed === true,
+      sinceLogId: sourceCursor.sinceLogId == null ? null : sourceCursor.sinceLogId,
+      lastLogId: batch.lastLogId,
+      status: sourceCursor.status || 'unassessed_no_since_log_id',
+      expectedLogCount: sourceCursor.expectedLogCount == null ? null : sourceCursor.expectedLogCount,
+      observedLogCount: sourceCursor.observedLogCount == null ? batch.logRows.length : sourceCursor.observedLogCount,
+      missingLogIds
+    },
+    ordering: {
+      ordinalField: 'responseOrdinal',
+      ordinalBase: 0,
+      ordinalSource: 'new_logs_array_position',
+      semantics: 'observed_response_array_order_only_not_gameplay_chronology',
+      actionChronologyAuthenticated: false
+    },
+    decisionCursor: {
+      turnNo: batch.turnNo,
+      actionIndex: null,
+      eventOrder: null,
+      actionIndexKnownness: 'not_exposed_by_current_source_contract',
+      eventOrderKnownness: 'not_exposed_by_current_source_contract'
+    },
+    events,
+    coverage,
+    readiness: {
+      decisionPointReady: false,
+      wprReady: false,
+      likelihoodsAssigned: false,
+      reason: 'response_array_position_is_not_an_authenticated_exclusive_owner_action_cursor'
+    }
+  });
+}
+
+
 const CURRENT_COMBAT_STAT_FIELDS = Object.freeze([
   'attack_core', 'attack_core_base', 'attack_core_effective', 'equipment_attack', 'equipment_attack_base',
   'defense_core', 'defense_core_base', 'defense_core_effective', 'equipment_defense', 'equipment_defense_base',
@@ -260,7 +473,7 @@ function fail(code, message, details = {}) {
 }
 
 function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === 'object' && !LIVE_OBSERVATION_ARRAY_IS_ARRAY(value);
 }
 
 function recordAt(value, path) {
@@ -1244,7 +1457,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
     }
     const batch = extractLiveCombatStatObservationsResearch246(payload, options);
     if (batch.matchId == null) fail('R246_MATCH_ID_REQUIRED_FOR_LEDGER', 'season_match.id or match_id is required to accumulate a ledger');
-    const key = String(batch.matchId);
+    const key = LIVE_OBSERVATION_STRING(batch.matchId);
     let state = matches.get(key);
     if (!state) {
       state = {
@@ -1471,6 +1684,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
 module.exports = {
   extractLiveCombatStatObservationsResearch246,
   readIssuedObservationR246Batch,
+  projectResponseEventSequenceR246,
   createLiveCombatStatObservationLedgerResearch246,
   ACTOR_ATTACK_FIELDS,
   ACTOR_DEFENSE_FIELDS,
