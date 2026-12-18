@@ -25,6 +25,10 @@ const RESOURCE_TRANSITION_ERROR = Error;
 const RESOURCE_TRANSITION_OBJECT_IS = Object.is;
 const RESOURCE_TRANSITION_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
 const RESOURCE_TRANSITION_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
+const RESOURCE_TRANSITION_INTERNAL_COMMIT_ERRORS = new WeakSet();
+const RESOURCE_TRANSITION_WEAKSET_ADD = WeakSet.prototype.add;
+const RESOURCE_TRANSITION_WEAKSET_HAS = WeakSet.prototype.has;
+const RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE = 'RESOURCE_TRANSITION_COMMIT_FAILED';
 
 function resourceTransitionHasOwn(value, key) {
   return RESOURCE_TRANSITION_REFLECT_APPLY(RESOURCE_TRANSITION_HAS_OWN_PROPERTY, value, [key]);
@@ -346,7 +350,23 @@ function resourceCommitError(message, code, details = {}) {
       value: details.rollbackField, configurable: true, enumerable: true, writable: true
     });
   }
+  if (code === RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE) {
+    RESOURCE_TRANSITION_REFLECT_APPLY(
+      RESOURCE_TRANSITION_WEAKSET_ADD,
+      RESOURCE_TRANSITION_INTERNAL_COMMIT_ERRORS,
+      [error]
+    );
+  }
   return error;
+}
+
+function resourceIsInternalCommitError(value) {
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  return RESOURCE_TRANSITION_REFLECT_APPLY(
+    RESOURCE_TRANSITION_WEAKSET_HAS,
+    RESOURCE_TRANSITION_INTERNAL_COMMIT_ERRORS,
+    [value]
+  );
 }
 
 function resourceCauseCode(cause) {
@@ -473,14 +493,21 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       }
     }
   } catch (cause) {
-    const causeCode = resourceCauseCode(cause);
-    const commitFailure = causeCode === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+    // A public error-code descriptor is caller-controlled: a Proxy can spoof
+    // RESOURCE_TRANSITION_COMMIT_FAILED without being an error created here.
+    // Only the module-private WeakSet brand proves internal provenance.
+    const internalCommitFailure = resourceIsInternalCommitError(cause);
+    const causeCode = internalCommitFailure
+      ? RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE
+      : resourceCauseCode(cause);
+    const commitFailure = internalCommitFailure
       ? cause
       : resourceCommitError(
         'Advanced resource alias commit failed',
-        'RESOURCE_TRANSITION_COMMIT_FAILED',
+        RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE,
         { field: activeField, cause, causeCode }
       );
+    const commitFailureCode = RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE;
 
     // Restore every captured alias in reverse order, including an operation
     // whose Proxy trap may have mutated the target before throwing. An absent
@@ -524,7 +551,7 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
         {
           field: rollbackField,
           cause: commitFailure,
-          causeCode: commitFailure.code
+          causeCode: commitFailureCode
         }
       );
     }
