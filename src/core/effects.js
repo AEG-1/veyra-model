@@ -4429,7 +4429,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     }
 
     case 'Frostfire': {
-      const snapshot = snapshotParentArray(recipient, 'frostfireEffects',
+      const snapshot = snapshotParentArray('frostfireEffects',
         recipientId + '.frostfireEffects', 'reject');
       const retained = new EFFECTS_ARRAY_CONSTRUCTOR();
       const removed = new EFFECTS_ARRAY_CONSTRUCTOR();
@@ -4465,7 +4465,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     }
 
     case 'Elemental Dominion': {
-      const snapshot = snapshotParentArray(recipient, 'effects', recipientId + '.effects', 'skip');
+      const snapshot = snapshotParentArray('effects', recipientId + '.effects', 'skip');
       const retained = new EFFECTS_ARRAY_CONSTRUCTOR();
       const active = new EFFECTS_ARRAY_CONSTRUCTOR();
       for (let index = 0; index < snapshot.entries.length; index += 1) {
@@ -4528,7 +4528,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     }
 
     case 'Death Mark': {
-      const snapshot = snapshotParentArray(recipient, 'targetMarks', recipientId + '.targetMarks', 'skip');
+      const snapshot = snapshotParentArray('targetMarks', recipientId + '.targetMarks', 'skip');
       const active = new EFFECTS_ARRAY_CONSTRUCTOR();
       for (let index = 0; index < snapshot.entries.length; index += 1) {
         const entry = snapshot.entries[index];
