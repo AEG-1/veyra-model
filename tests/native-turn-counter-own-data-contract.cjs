@@ -14,6 +14,59 @@ function makeActor(id, overrides = {}) {
   });
 }
 
+// The shared Effects target preflight is also used by Taunt. Ensure its
+// own/inherited vacancy descriptor guard rejects accessors before writing the
+// three-field owner-turn Taunt state, without invoking either getter.
+for (const probe of [
+  {
+    label: 'own',
+    expectedReason: 'own_accessor',
+    install(actor, getter) {
+      Object.defineProperty(actor, 'slotVacant', {
+        configurable: true, enumerable: true, get: getter
+      });
+    }
+  },
+  {
+    label: 'inherited',
+    expectedReason: 'inherited_accessor',
+    install(actor, getter) {
+      delete actor.slotVacant;
+      const prototype = Object.create(Object.getPrototypeOf(actor));
+      Object.defineProperty(prototype, 'slotVacant', {
+        configurable: true, enumerable: true, get: getter
+      });
+      Object.setPrototypeOf(actor, prototype);
+    }
+  }
+]) {
+  const actor = makeActor('native-taunt-slot-vacancy-' + probe.label);
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  let getterCalls = 0;
+  probe.install(actor, () => {
+    getterCalls += 1;
+    return false;
+  });
+
+  assert.throws(
+    () => effects.applyTaunt(actor, { source: 'Taunt', turns: 1 }),
+    error => error.code === 'STRATEGY_VACANT_SLOT_STATE_INVALID'
+      && error.field === 'slotVacant'
+      && error.reason === probe.expectedReason,
+    probe.label + ' vacancy accessor must fail before Taunt application'
+  );
+  assert.equal(getterCalls, 0, probe.label + ' vacancy getter must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, probe.label + ' vacancy accessor must preserve the full Taunt tuple');
+}
+
 function prepare(actor) {
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
   return lifecycle.prepareActorTurn([actor], actor.id);
