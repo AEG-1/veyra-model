@@ -3002,11 +3002,6 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         output.afterState = cloneAegisEngineOwnedCombatants(output.afterState);
         const aegisExpired = advanceAegisProtectionAction(output.afterState, actor.id);
         if (aegisExpired.length) output.aegisExpired = aegisExpired;
-      } else {
-        // Preserve source absence and brand the detached combatants without
-        // fabricating or normalizing an Aegis ledger. This keeps active Revive
-        // shield clocks eligible for later owner-start damage/cleanup.
-        output.afterState = cloneNativeSnapshotCombatants(output.afterState);
       }
       if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(output.uncertainty)) {
         nativeSnapshotAppendArrayValue(uncertainty, `resolver uncertainty ledger missing:${action.skill.name}`);
@@ -3054,7 +3049,18 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         lifecycleUncertainty: nativeSnapshotCopyArrayValues(lifecycleUncertainty) };
       const afterActor = byId(output.afterState, action.actorId, 'post-action actor');
       result.resourceEvent = applyResourceTransition(afterActor, action.resourceTransition);
-      return finish(output.afterState, action, result, token, uncertainty, beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
+      const finished = finish(output.afterState, action, result, token, uncertainty,
+        beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
+      if (!hasAegisLedger) {
+        // Preserve resolver setter/Proxy postconditions through finish(): token
+        // settlement must still reject a destination that acknowledges but
+        // drops a write. Only after settlement and event projection commit do
+        // we brand the detached own-data roster for later Effects consumers.
+        // The Native snapshotter preserves source absence; it does not invent
+        // or normalize an Aegis ledger.
+        finished.afterState = cloneNativeSnapshotCombatants(finished.afterState);
+      }
+      return finished;
     }
 
     return finish(roster, action, result, token, uncertainty, beforeStateSnapshot, publicEventProjector, context, lifecycleUncertainty);
