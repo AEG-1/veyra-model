@@ -53,6 +53,7 @@ for (const file of [
   'training/wpr/policy_win_features_r557_v2.js',
   'tests/public-state-win-features-r557-v2-contract.cjs',
   'tests/strategic-observation-source-snapshot-contract.cjs',
+  'tests/advanced-resource-alias-consistency.cjs',
   'src/core/native_token_transition_contract.js',
   'src/core/native_transition.js',
   'src/core/advanced_resource.js',
