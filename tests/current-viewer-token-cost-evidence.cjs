@@ -1855,6 +1855,28 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     } = unit;
     return combatant;
   });
+  // The R824 runner requires a complete deterministic combat profile on
+  // every simulation row. R244 intentionally withholds opponent-private
+  // attack channels and this Revive fixture does not source any combat profile;
+  // fill only those unsupported channels with explicit fixture-only zeros.
+  // Revive does not consume combat attack/defense channels, and these values
+  // are not written back to the source bridge or used as live observations.
+  const runnerCombatProfileFields = [
+    'attackCore',
+    'attackEquipment',
+    'petAttackContribution',
+    'defenseCore',
+    'defenseEquipment',
+    'petDefenseContribution',
+    'petDefenseRaw'
+  ];
+  for (let unitIndex = 0; unitIndex < counterfactualRoster.length; unitIndex += 1) {
+    const unit = counterfactualRoster[unitIndex];
+    for (let fieldIndex = 0; fieldIndex < runnerCombatProfileFields.length; fieldIndex += 1) {
+      const field = runnerCombatProfileFields[fieldIndex];
+      if (!Object.hasOwn(unit, field)) unit[field] = 0;
+    }
+  }
   const counterfactualTrace = [];
   const counterfactualResult = StrategicCounterfactualRunner.resolveAction(
     counterfactualRoster,
