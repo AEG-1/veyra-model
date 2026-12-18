@@ -453,6 +453,8 @@ function projectedOpponent(input) {
   const opponent = projectedOpponent(input);
   assert.equal(opponent.public.poisonTurns, 2);
   assert.equal(opponent.public.poisoned, true);
+  assert.equal(opponent.public.poisonStatusKnownness.poisonTurns, 'number_positive');
+  assert.equal(opponent.public.poisonStatusKnownness.poisoned, 'boolean_true');
   assert.equal(opponent.public.bleedStacks, 2);
   assert.equal(opponent.public.bleedTurns, 3);
   assert.equal(opponent.public.reviveShieldAmount, 2.5,
@@ -555,6 +557,10 @@ function projectedOpponent(input) {
     assert.equal(Object.hasOwn(opponent.public, field), false,
       'malformed or mismatched runtime state must remain unknown: ' + field);
   }
+  assert.equal(opponent.public.poisonStatusKnownness.poisonTurns, 'nonempty_string',
+    'a sanitized-away malformed Poison turn counter retains its source-state label');
+  assert.equal(opponent.public.poisonStatusKnownness.poisoned, 'nonempty_string',
+    'a sanitized-away malformed compatibility flag retains its source-state label');
 }
 
 // A getter inside the own-data sourceFieldStates map is untrusted too.
