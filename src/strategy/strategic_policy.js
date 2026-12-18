@@ -1535,13 +1535,21 @@ function readCurrentViewerCombatStatReceipt(unit) {
 
 function requireCurrentViewerCombatStatChannels(attacker, defender) {
   const attackerReceipt = readCurrentViewerCombatStatReceipt(attacker);
-  // Legacy/simulator rosters with no R244 combat-stat source sidecar retain
-  // their existing explicit Engine profile contract. A present but malformed
-  // sidecar is not equivalent to an offline roster and must fail closed.
-  if (!attackerReceipt.present && attackerReceipt.valid) return;
+  const defenderReceipt = readCurrentViewerCombatStatReceipt(defender);
+  // Preserve the offline/simulator compatibility path only when neither side
+  // carries an R244 source-knownness ledger. A one-sided receipt is mixed
+  // provenance, not evidence that the other side may use legacy raw channels.
+  if (!attackerReceipt.present && attackerReceipt.valid
+      && !defenderReceipt.present && defenderReceipt.valid) return;
   const unresolvedInputs = [];
   const evidence = [];
   const inspectChannels = (unit, role, specs, receipt) => {
+    if (!receipt.present) {
+      appendMaterialArrayValue(unresolvedInputs, role + '.sourceFieldStates');
+      evidence.push({ unitRole: role, sourceField: null,
+        state: receipt.state || 'missing_combat_stat_receipt' });
+      return;
+    }
     if (!receipt.valid) {
       appendMaterialArrayValue(unresolvedInputs, role + '.sourceFieldStates');
       evidence.push({ unitRole: role, sourceField: receipt.sourceField || null,
@@ -1574,13 +1582,7 @@ function requireCurrentViewerCombatStatChannels(attacker, defender) {
     }
   };
   inspectChannels(attacker, 'attacker', CURRENT_VIEWER_ATTACKER_COMBAT_CHANNELS, attackerReceipt);
-  const defenderReceipt = readCurrentViewerCombatStatReceipt(defender);
-  if (!defenderReceipt.present || !defenderReceipt.valid) {
-    appendMaterialArrayValue(unresolvedInputs, 'defender.sourceFieldStates');
-    evidence.push({ unitRole: 'defender', state: defenderReceipt.state || 'missing_combat_stat_receipt' });
-  } else {
-    inspectChannels(defender, 'defender', CURRENT_VIEWER_DEFENDER_COMBAT_CHANNELS, defenderReceipt);
-  }
+  inspectChannels(defender, 'defender', CURRENT_VIEWER_DEFENDER_COMBAT_CHANNELS, defenderReceipt);
   if (unresolvedInputs.length) {
     const unavailable = new Error(
       'deterministic attack forecast is unavailable because current combat-stat channels are incomplete'
