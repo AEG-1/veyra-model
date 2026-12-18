@@ -1309,6 +1309,18 @@ async function main() {
   // canonical R244 bridge. The fixture omits token maximum/profile data; the
   // bridge preserves those unknowns. No real network or submission occurs.
   let defaultBridgeResult = null;
+  const defaultBridgeResults = [];
+  const emptyInventoryCoverage = {
+    status: 'complete_for_current_viewer_inventory_no_candidates',
+    scope: 'same_response_me_skills_inventory',
+    inventorySkillCount: 2,
+    legalSkillCount: 0,
+    excludedSkillCount: 2,
+    legalActionCount: 0,
+    evaluatedTargetEntries: 0,
+    eligibleTargetEntries: 0,
+    excludedTargetEntries: 0
+  };
   const defaultBridgeEngineApi = Object.assign({}, engineApi, {
     createGameClientAutoPlayer(options) {
       return {
@@ -1318,7 +1330,18 @@ async function main() {
             myBattleSide: options.myBattleSide
           });
           options.onResult({
-            status: 'shadow_only', legalActionCount: 0,
+            status: 'shadow_only',
+            legalActionCount: 0,
+            candidateSetCoverage: emptyInventoryCoverage,
+            submission: { status: 'disabled', requestSent: false }
+          });
+          options.onResult({
+            status: 'shadow_only',
+            legalActionCount: 0,
+            candidateSetCoverage: {
+              ...emptyInventoryCoverage,
+              excludedSkillCount: 1
+            },
             submission: { status: 'disabled', requestSent: false }
           });
           return true;
@@ -1333,7 +1356,9 @@ async function main() {
     URLCtor: URL, URLSearchParamsCtor: URLSearchParams,
     fetchImpl: async () => { throw new Error('fake poller must not fetch'); },
     getStartContext: () => ({ matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally' }),
-    setTimeoutImpl: timerFn, clearTimeoutImpl: clearTimer
+    setTimeoutImpl: timerFn,
+    clearTimeoutImpl: clearTimer,
+    onResult: result => defaultBridgeResults.push(result)
   });
   assert.equal(defaultBridgeHost.startShadow(), true);
   assert.equal(defaultBridgeResult.roster.length, 2);
@@ -1342,6 +1367,15 @@ async function main() {
   const defaultBridgeActor = defaultBridgeResult.roster.find(unit => unit.id === defaultBridgeResult.actorId);
   assert.equal(defaultBridgeActor.class, 'Warrior');
   assert.equal(Object.hasOwn(defaultBridgeActor, 'tokensMax'), false);
+  assert.equal(defaultBridgeResults.length, 2);
+  assert.equal(defaultBridgeResults[0].candidateAvailability, 'none');
+  assert.equal(defaultBridgeResults[0].candidateSetStatus,
+    'complete_for_current_viewer_inventory_no_candidates',
+    'a complete empty same-response inventory remains complete in browser diagnostics');
+  assert.deepEqual({ ...defaultBridgeResults[0].candidateSetCoverage }, emptyInventoryCoverage);
+  assert.equal(defaultBridgeResults[1].candidateSetStatus, 'completeness_unverified',
+    'an inconsistent empty-inventory receipt is rejected rather than promoted');
+  assert.equal(defaultBridgeResults[1].candidateSetCoverage, null);
   const defaultBridgeStatus = defaultBridgeHost.getStatus();
   assert.equal(defaultBridgeStatus.productionSubmissionEnabled, false);
   assert.equal(defaultBridgeStatus.modelAccepted, false);
