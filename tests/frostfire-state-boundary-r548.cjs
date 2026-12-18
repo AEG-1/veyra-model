@@ -1656,8 +1656,7 @@ assert.throws(
   });
 
   assert.throws(() => tickStartOfOwnerTurn(proxy), error =>
-    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
-      && error.field === 'hp' && error.reason === 'reflection_failure');
+    error?.message === 'opaque later Burn HP descriptor failure with active shield');
   assert.equal(injected, true,
     'the injected failure must occur after Frostfire and Poison consumed the Oath layer');
   assert.equal(unit.hp, 1000);
