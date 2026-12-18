@@ -257,9 +257,9 @@
       2,
       3
     ],
-    "controlledActorHp": 1000000,
+    "controlledActorHp": 400,
     "opponentHp": 15000,
-    "purpose": "Isolate receipt-completeness and prepared-root enumeration equivalence from the bounded primary actor-HP population. Opponents survive one ordinary Slash while remaining defeatable within the fixed 32-ply horizon, allowing each forced-root branch to reach a terminal state after a later same-actor decision."
+    "purpose": "Isolate receipt-completeness and prepared-root enumeration equivalence from the bounded primary actor-HP population using a distinct elevated 400-HP controlled actor band. Opponents survive one ordinary Slash and the controlled actor remains terminalizable under the pinned 32-ply response horizon, allowing each forced-root branch to reach a later same-actor decision and a terminal outcome."
   },
   "decisionChoiceProbe": {
     "controlledActorHp": 120,
