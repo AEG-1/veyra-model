@@ -1880,7 +1880,9 @@ function applyDamage(target, amount, options = {}) {
 // been captured, immediately before the first mutation. A private sentinel
 // turns that boundary into a reusable preflight for multi-effect owner-start.
 function preflightOwnerStartDamage(target, amount, options = {}) {
-  if (!(amount > 0)) return;
+  if (typeof amount !== 'number' || !EFFECTS_NUMBER_IS_FINITE(amount) || amount < 0) {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('owner-start preflight damage must be finite and nonnegative');
+  }
   const preflightComplete = {};
   let reachedCommitBoundary = false;
   try {
@@ -4431,7 +4433,8 @@ function tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage = 0) {
       'subsequent owner-start damage must be finite and nonnegative'
     );
   }
-  if (hasPositivePendingTick) {
+  const hasPendingTick = pendingTicks.length > 0;
+  if (hasPendingTick) {
     // Include the later Poison/Burn/Bleed ticks in the lethal-state preflight.
     // If their cumulative total will require Saint/Revive cleanup, validate
     // those destinations before this earlier Frostfire parent is consumed.
@@ -4457,7 +4460,7 @@ function tickFrostfireWhenDueInternal(unit, subsequentOwnerStartDamage = 0) {
   // Re-run the damage preflight after that callback and roll the parent back
   // if it invalidated an HP/alive/shield/Miracle Thread destination. This
   // keeps the scheduled Frostfire tick retryable without applying damage.
-  if (hasPositivePendingTick) {
+  if (hasPendingTick) {
     try {
       preflightOwnerStartDamage(unit, pendingDamage + subsequentOwnerStartDamage, {
         source: 'Frostfire Bite',
@@ -4547,7 +4550,10 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   const bleedTickAmount = bleedStatus.stacks > 0 && bleedStatus.turns > 0
     ? jsRound(unit.maxHP * 0.01 * bleedStatus.stacks) : 0;
   const subsequentOwnerStartDamage = poisonTickAmount + burnTickAmount + bleedTickAmount;
-  if (subsequentOwnerStartDamage > 0) {
+  const hasSubsequentOwnerStartTick = (poisonStatus.hasTurnCounter && poisonStatus.turns > 0)
+    || burnStatus.turns > 0
+    || (bleedStatus.stacks > 0 && bleedStatus.turns > 0);
+  if (hasSubsequentOwnerStartTick) {
     // Preflight the later status damage before Frostfire can replace its
     // parent. The Frostfire path adds its own exact pending tick to this
     // amount so cumulative lethal cleanup is validated against the same
