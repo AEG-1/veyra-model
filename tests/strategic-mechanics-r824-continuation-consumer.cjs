@@ -395,8 +395,10 @@ nonEmptyNativeCatalog.kits.Paladin = [rootSkill];
 const nonEmptyNativeEvidence = 'synthetic Native immutable-candidate fixture only';
 let poisonedNativeObjectFreezeCalls = 0;
 let poisonedNativeArraySliceCalls = 0;
+let poisonedNativeArrayMapCalls = 0;
 const originalNativeObjectFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
 const originalNativeArraySliceDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'slice');
+const originalNativeArrayMapDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
   catalog: nonEmptyNativeCatalog,
   availabilityProvider() {
@@ -413,6 +415,13 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
       value() {
         poisonedNativeArraySliceCalls += 1;
         throw new Error('Native issuance must use the captured Array.prototype.slice intrinsic');
+      }
+    });
+    Object.defineProperty(Array.prototype, 'map', {
+      ...originalNativeArrayMapDescriptor,
+      value() {
+        poisonedNativeArrayMapCalls += 1;
+        throw new Error('Native issuer metadata must use the captured Array.prototype.map intrinsic');
       }
     });
     return {
@@ -435,15 +444,22 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
       complete: true,
       evidence: nonEmptyNativeEvidence,
       targets: [{ targetId }],
-      coverage: {
-        evaluatedUnitIds: roster.map(unit => unit.id),
-        eligibleUnitIds: [targetId],
-        excludedUnits: roster.filter(unit => String(unit.id) !== targetId).map(unit => ({
-          unitId: unit.id,
-          reason: 'not the selected synthetic opponent target',
-          evidence: nonEmptyNativeEvidence
-        }))
-      }
+      coverage: (() => {
+        const evaluatedUnitIds = [];
+        const excludedUnits = [];
+        for (let index = 0; index < roster.length; index += 1) {
+          const unit = roster[index];
+          evaluatedUnitIds[evaluatedUnitIds.length] = unit.id;
+          if (String(unit.id) !== targetId) {
+            excludedUnits[excludedUnits.length] = {
+              unitId: unit.id,
+              reason: 'not the selected synthetic opponent target',
+              evidence: nonEmptyNativeEvidence
+            };
+          }
+        }
+        return { evaluatedUnitIds, eligibleUnitIds: [targetId], excludedUnits };
+      })()
     };
   },
   actionEnvelopeProvider({ actor, skill }) {
@@ -474,11 +490,14 @@ try {
 } finally {
   Object.defineProperty(Object, 'freeze', originalNativeObjectFreezeDescriptor);
   Object.defineProperty(Array.prototype, 'slice', originalNativeArraySliceDescriptor);
+  Object.defineProperty(Array.prototype, 'map', originalNativeArrayMapDescriptor);
 }
 assert.equal(poisonedNativeObjectFreezeCalls, 0,
   'Native metadata and issued action freezing must not dispatch through mutable Object.freeze');
 assert.equal(poisonedNativeArraySliceCalls, 0,
   'Native post-callback array copies must use the module-captured Array.prototype.slice');
+assert.equal(poisonedNativeArrayMapCalls, 0,
+  'Native issuer metadata must use the module-captured Array.prototype.map');
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];
