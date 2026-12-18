@@ -130,6 +130,52 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
+// A present null/undefined actor maximum is unknown, not an absent field.
+// Do not silently replace either with the transition cap. A genuinely absent
+// maximum remains distinct and may be materialized from the explicit ledger.
+{
+  for (const invalidMaximum of [null, undefined]) {
+    const roster = makeRoster();
+    Object.defineProperty(roster[0], 'tokensMax', {
+      value: invalidMaximum,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+    const before = structuredClone(roster);
+    let resolverCalls = 0;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(755),
+      eventKey: 'native-token-max-explicit-unknown-' + String(invalidMaximum)
+    }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+      && error.field === 'tokensMax'
+      && error.reason === 'not_nonnegative_safe_integer',
+    'a present null/undefined maximum must remain unknown and fail closed');
+    assert.equal(resolverCalls, 0,
+      'an unknown present maximum must reject before the action resolver');
+    assert.deepEqual(roster, before,
+      'rejecting an unknown maximum must leave the caller-owned ledger unchanged');
+  }
+
+  const roster = makeRoster();
+  delete roster[0].tokensMax;
+  const before = structuredClone(roster);
+  const result = transitionWith(noMutationResolver)(roster, action(), {
+    rng: new RandomStream(755),
+    eventKey: 'native-token-max-absent-explicit-ledger'
+  });
+  assert.equal(result.afterState[0].tokens, 9);
+  assert.equal(result.afterState[0].tokensMax, 40,
+    'an absent maximum may be supplied only by the explicit validated transition cap');
+  assert.equal(Object.prototype.hasOwnProperty.call(roster[0], 'tokensMax'), false,
+    'ledger settlement must not mutate the caller-owned source roster');
+  assert.deepEqual(roster, before);
+}
+
 // A combatant ownKeys Proxy may poison the page iterator after the
 // captured Reflect.ownKeys call. Native mechanic preflight must stay on its
 // bounded indexed path, then reject the source accessor through its fixed
