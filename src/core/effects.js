@@ -7736,6 +7736,164 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
   return { nextEffects, counterUpdates };
 }
 
+function sameTimedModifierOwnDescriptor(actual, expected) {
+  if (actual == null || expected == null) return actual == null && expected == null;
+  return actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable
+    && actual.writable === expected.writable
+    && EFFECTS_OBJECT_IS(actual.value, expected.value);
+}
+
+function timedModifierWritePostconditionError(entry, reason, cause = null) {
+  const error = timedModifierStateError(
+    entry.unitIndex, entry.effectIndex, entry.field, reason
+  );
+  if (cause != null) error.cause = cause;
+  return error;
+}
+
+function makeTimedModifierNextDescriptor(beforeDescriptor, nextValue) {
+  return beforeDescriptor == null
+    ? {
+      value: nextValue,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    }
+    : {
+      value: nextValue,
+      writable: beforeDescriptor.writable,
+      enumerable: beforeDescriptor.enumerable,
+      configurable: beforeDescriptor.configurable
+    };
+}
+
+// Revalidate the entire input snapshot before the first write, then recheck
+// the whole destination set after the final write. Per-write verification alone
+// is insufficient: a later Proxy trap can mutate an earlier counter after its
+// local postcondition was checked.
+function commitTimedModifierWriteSet(writeSet) {
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < writeSet.length; index += 1) {
+      const entry = writeSet[index];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+      } catch (error) {
+        throw timedModifierWritePostconditionError(
+          entry, 'source_reflection_failure', error
+        );
+      }
+      if (!sameTimedModifierOwnDescriptor(actual, entry.beforeDescriptor)) {
+        throw timedModifierWritePostconditionError(
+          entry, 'source_changed_after_preflight'
+        );
+      }
+    }
+  }
+
+  for (let index = 0; index < writeSet.length; index += 1) {
+    const entry = writeSet[index];
+    let accepted;
+    try {
+      accepted = EFFECTS_REFLECT_DEFINE_PROPERTY(
+        entry.target, entry.field, entry.nextDescriptor
+      );
+    } catch (error) {
+      throw timedModifierWritePostconditionError(entry, 'write_threw', error);
+    }
+    if (!accepted) {
+      throw timedModifierWritePostconditionError(entry, 'write_rejected');
+    }
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+    } catch (error) {
+      throw timedModifierWritePostconditionError(
+        entry, 'postcondition_reflection_failure', error
+      );
+    }
+    if (!sameTimedModifierOwnDescriptor(actual, entry.nextDescriptor)) {
+      throw timedModifierWritePostconditionError(entry, 'postcondition_mismatch');
+    }
+  }
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < writeSet.length; index += 1) {
+      const entry = writeSet[index];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+      } catch (error) {
+        throw timedModifierWritePostconditionError(
+          entry, 'final_postcondition_reflection_failure', error
+        );
+      }
+      if (!sameTimedModifierOwnDescriptor(actual, entry.nextDescriptor)) {
+        throw timedModifierWritePostconditionError(
+          entry, 'final_postcondition_mismatch'
+        );
+      }
+    }
+  }
+}
+
+function restoreTimedModifierWriteSet(writeSet, cause) {
+  let firstFailure = null;
+  for (let index = writeSet.length - 1; index >= 0; index -= 1) {
+    const entry = writeSet[index];
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+    } catch (_reflectionError) {
+      if (firstFailure === null) firstFailure = entry;
+    }
+    if (sameTimedModifierOwnDescriptor(actual, entry.beforeDescriptor)) continue;
+
+    let restored = false;
+    try {
+      restored = entry.beforeDescriptor == null
+        ? EFFECTS_REFLECT_DELETE_PROPERTY(entry.target, entry.field)
+        : EFFECTS_REFLECT_DEFINE_PROPERTY(
+          entry.target, entry.field, entry.beforeDescriptor
+        );
+    } catch (_rollbackError) {
+      restored = false;
+    }
+    if (!restored && firstFailure === null) firstFailure = entry;
+  }
+
+  // A later restoration trap can mutate a field whose own restore already
+  // verified. Verify the complete write set only after every restore trap ran.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let index = 0; index < writeSet.length; index += 1) {
+      const entry = writeSet[index];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+      } catch (_reflectionError) {
+        if (firstFailure === null) firstFailure = entry;
+        continue;
+      }
+      if (!sameTimedModifierOwnDescriptor(actual, entry.beforeDescriptor)
+          && firstFailure === null) {
+        firstFailure = entry;
+      }
+    }
+  }
+
+  if (firstFailure === null) return null;
+  const error = new EFFECTS_ERROR_CONSTRUCTOR(
+    'Timed modifier action rollback could not be verified'
+  );
+  error.code = 'STRATEGY_TIMED_MODIFIER_ROLLBACK_FAILED';
+  error.unitIndex = firstFailure.unitIndex;
+  error.effectIndex = firstFailure.effectIndex;
+  error.field = firstFailure.field;
+  error.cause = cause;
+  return error;
+}
+
 function advanceApplierAction(units, applierId, {
   eligibleEffectRows = null,
   advanceAegis = true
@@ -7841,7 +7999,9 @@ function advanceApplierAction(units, applierId, {
       }
 
       const nextTurns = turns - 1;
-      effectsAppendArrayValue(counterUpdates, { effect, nextTurns });
+      effectsAppendArrayValue(counterUpdates, {
+        effect, effectIndex, beforeDescriptor: turnsField.descriptor, nextTurns
+      });
       if (nextTurns > 0) {
         effectsAppendArrayValue(nextEffects, effect);
       } else {
@@ -7855,54 +8015,85 @@ function advanceApplierAction(units, applierId, {
         });
       }
     }
-    effectsAppendArrayValue(plans, { unit, nextEffects, counterUpdates });
+    effectsAppendArrayValue(plans, {
+      unit, unitIndex,
+      effectsDescriptor: effectsField.present ? effectsField.descriptor : null,
+      nextEffects, counterUpdates
+    });
   }
 
-  // Commit only after the entire roster passed validation. The Engine's
-  // resolveAttack() runs this consumer once on its detached preview graph
-  // before committing the real exchange, so malformed persisted timers fail
-  // before live participant mutation as well.
+  const timedModifierWriteSet = [];
   for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
     const plan = plans[planIndex];
     for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
       const update = plan.counterUpdates[updateIndex];
-      update.effect.turns = update.nextTurns;
+      effectsAppendArrayValue(timedModifierWriteSet, {
+        target: update.effect,
+        field: 'turns',
+        beforeDescriptor: update.beforeDescriptor,
+        nextDescriptor: makeTimedModifierNextDescriptor(
+          update.beforeDescriptor, update.nextTurns
+        ),
+        unitIndex: plan.unitIndex,
+        effectIndex: update.effectIndex
+      });
     }
   }
   for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
     const plan = plans[planIndex];
-    plan.unit.effects = plan.nextEffects;
+    effectsAppendArrayValue(timedModifierWriteSet, {
+      target: plan.unit,
+      field: 'effects',
+      beforeDescriptor: plan.effectsDescriptor,
+      nextDescriptor: makeTimedModifierNextDescriptor(
+        plan.effectsDescriptor, plan.nextEffects
+      ),
+      unitIndex: plan.unitIndex,
+      effectIndex: null
+    });
   }
 
-  // Only the Aegis-aware preview graph is privately branded. Ordinary
-  // detached previews with no Engine-owned Aegis participants keep the
-  // legacy no-Aegis path without having to masquerade as trusted participants.
-  // Once any branded participant is present, advanceAegisProtectionAction()
-  // requires the complete roster to be branded before touching a ledger.
-  const aegisOwnedParticipants = [];
-  if (advanceAegis) {
-    for (let index = 0; index < unitList.length; index += 1) {
-      const unit = unitList[index];
-      if (unit && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit)) {
-        effectsAppendArrayValue(aegisOwnedParticipants, unit);
+  // Commit after the entire roster passes preflight, using own-data descriptor
+  // writes and whole-set postconditions. A later Proxy write or Aegis failure
+  // must not leave earlier effect counters or parent arrays partially advanced.
+  try {
+    commitTimedModifierWriteSet(timedModifierWriteSet);
+
+    // Only the Aegis-aware preview graph is privately branded. Ordinary
+    // detached previews with no Engine-owned Aegis participants keep the
+    // legacy no-Aegis path without having to masquerade as trusted participants.
+    // Once any branded participant is present, advanceAegisProtectionAction()
+    // requires the complete roster to be branded before touching a ledger.
+    const aegisOwnedParticipants = [];
+    if (advanceAegis) {
+      for (let index = 0; index < unitList.length; index += 1) {
+        const unit = unitList[index];
+        if (unit && typeof unit === 'object'
+            && effectsWeakSetHas(ENGINE_OWNED_AEGIS_COMBATANTS, unit)) {
+          effectsAppendArrayValue(aegisOwnedParticipants, unit);
+        }
       }
     }
-  }
-  if (aegisOwnedParticipants.length) {
-    // Only Engine-owned participants can carry a valid Aegis ledger: grant
-    // creation rejects caller-owned identities. Keep ordinary non-Aegis
-    // roster objects out of the Aegis transaction rather than requiring every
-    // unrelated teammate/enemy to share the private Aegis capability.
-    const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
-    for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
-      const link = aegisExpired[aegisIndex];
-      effectsAppendArrayValue(expired, {
-        targetId: link.recipientId,
-        source: link.source,
-        key: 'aegis_protection',
-        protectorId: link.protectorId
-      });
+    if (aegisOwnedParticipants.length) {
+      // Only Engine-owned participants can carry a valid Aegis ledger: grant
+      // creation rejects caller-owned identities. Keep ordinary non-Aegis
+      // roster objects out of the Aegis transaction rather than requiring every
+      // unrelated teammate/enemy to share the private Aegis capability.
+      const aegisExpired = advanceAegisProtectionAction(aegisOwnedParticipants, applierId);
+      for (let aegisIndex = 0; aegisIndex < aegisExpired.length; aegisIndex += 1) {
+        const link = aegisExpired[aegisIndex];
+        effectsAppendArrayValue(expired, {
+          targetId: link.recipientId,
+          source: link.source,
+          key: 'aegis_protection',
+          protectorId: link.protectorId
+        });
+      }
     }
+  } catch (error) {
+    const rollbackError = restoreTimedModifierWriteSet(timedModifierWriteSet, error);
+    if (rollbackError) throw rollbackError;
+    throw error;
   }
   return expired;
 }
