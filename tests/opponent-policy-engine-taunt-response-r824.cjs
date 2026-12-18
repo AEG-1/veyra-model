@@ -667,11 +667,6 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
         tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false }
     },
     {
-      label: 'active clock with explicit null source',
-      public: { alive: true, hp: 220000, maxHP: 240000,
-        tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: null }
-    },
-    {
       label: 'inactive clock with stale fresh-owner-end latch',
       public: { alive: true, hp: 220000, maxHP: 240000,
         tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: true, tauntSource: 'Taunt' }
@@ -727,6 +722,15 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
     }, input, 'r824-taunt-invalid-tuple-' + index), 'opponent:2',
     row.label + ' must not remove a legal non-Taunter from the candidate set');
   }
+
+  const activeNullableSource = makeTauntStunCompositionInput({
+    alive: true, hp: 220000, maxHP: 240000,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: null
+  }, inactive);
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true
+  }, activeNullableSource, 'r824-taunt-active-nullable-source'), 'opponent:1',
+  'the Engine nullable_taunt_source contract permits an active tuple with no known source label');
 
   let sourceGetterCalls = 0;
   const accessorTuple = {
