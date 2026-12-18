@@ -1328,8 +1328,10 @@ async function runScenario({
     assert.equal(candidateCoverage?.evaluatedTargetEntries,
       candidateCoverage?.eligibleTargetEntries + candidateCoverage?.excludedTargetEntries);
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
-    assert.equal(result?.selectedAction?.status, 'not_selected',
-      'synthetic mechanics values without R244 source knownness cannot produce a candidate selection');
+    assert.equal(result?.selectedAction?.status, 'withheld_unresolved_outcome',
+      'synthetic combat values without R244 source knownness remain an explicitly unresolved attack outcome');
+    assert.equal(result?.selectedAction?.candidateHandle, null,
+      'synthetic combat values must not produce a selected candidate without source-backed attacker and target channels');
     assert.equal(result?.selectedAction?.candidateHandle, null);
     assert.equal(result?.hypothesisAnalysis?.recommendation?.liveSubmissionAuthorized, false,
       'the summarized hypothesis recommendation remains non-authorizing');
