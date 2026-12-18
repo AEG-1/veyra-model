@@ -1445,17 +1445,14 @@ function prepareDeterministicTokenTransition(roster, action) {
   // the independent Native transaction boundary still requires its ledger.
   const transition = action.tokenTransition;
   const beforeActor = findUnit(roster, action.actorId, 'token-ledger actor');
-  const decisionBinding = action.legalityEvidence?.runtimeDecisionBinding;
-  const isBoundCurrentViewerDecision = decisionBinding?.providerId
-    === 'veyra-r244-current-viewer-me-skills-v1';
   if (transition == null) {
-    if (isBoundCurrentViewerDecision) {
-      const error = new TypeError('current-viewer decision is missing its Native token transition ledger');
-      error.code = 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH';
-      error.field = 'tokenTransition';
-      error.reason = 'current_viewer_token_transition_missing';
-      throw error;
-    }
+    // A no-ledger simulator action remains valid only when it is truly unbound.
+    // Run the shared discriminator before returning so an identity-only or
+    // decision-binding-only R244 candidate cannot bypass partial-pair checks.
+    NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+      action,
+      transition: null
+    });
     return null;
   }
   if (!transition || typeof transition !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(transition)) {
