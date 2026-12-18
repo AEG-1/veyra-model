@@ -2402,6 +2402,50 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   assert.equal(scoreCalls, 0,
     'no policy scoring runs after the provider mutates a protected intrinsic');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'every'), originalEvery);
+
+  // Error normalization must inspect a provider-thrown code without invoking
+  // an accessor, and must not forward the provider's private error message.
+  const privateProviderError = new Error('private provider diagnostic');
+  let providerErrorCodeGetterCalls = 0;
+  Object.defineProperty(privateProviderError, 'code', {
+    configurable: true,
+    get() {
+      providerErrorCodeGetterCalls += 1;
+      return 'STRATEGIC_R824_CALLER_INTRINSICS_CHANGED';
+    }
+  });
+  const throwingLegalActions = new Proxy([slash], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0') throw privateProviderError;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  let normalizedFailure = null;
+  let normalizedScoreCalls = 0;
+  try {
+    LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+      hypothesisSet: set,
+      actorId: 'actor',
+      legalActions,
+      candidateSetProvider() {
+        return { legalActions: throwingLegalActions, complete: true };
+      },
+      scoreScenario() {
+        normalizedScoreCalls += 1;
+        return { rankedActions: [] };
+      }
+    });
+  } catch (error) {
+    normalizedFailure = error;
+  }
+  assert.equal(providerErrorCodeGetterCalls, 0,
+    'snapshot error normalization must not invoke an accessor-backed provider error code');
+  assert.equal(normalizedFailure?.code, 'LIVE_HYPOTHESIS_PROVIDER_RESULT_SNAPSHOT_FAILED',
+    'arbitrary provider errors remain normalized instead of being promoted to integrity failures');
+  assert.equal(String(normalizedFailure?.message).includes('private provider diagnostic'), false,
+    'arbitrary provider error text is not forwarded to the consumer');
+  assert.equal(normalizedScoreCalls, 0,
+    'unreadable provider candidate arrays do not reach policy scoring');
 }
 
 
