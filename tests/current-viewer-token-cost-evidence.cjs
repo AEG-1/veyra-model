@@ -29,7 +29,7 @@ assert.deepEqual(r509CostEvidenceSummary.classificationCounts, {
   unresolved: 72
 });
 assert.equal(r509CostEvidenceSummary.qualificationEligibleRows, 0,
-  'historical cost agreement must never qualify R509 action rows by itself');
+  'historical cohort cost agreement must not qualify R509 action rows by itself');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   const descriptor = {
