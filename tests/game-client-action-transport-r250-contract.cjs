@@ -6211,10 +6211,8 @@ async function main() {
         advanced_resource: 0,
         advanced_resource_max: 100,
         advanced_resource_name: 'Rage',
-        // Keep one independently known living Paladin in this synthetic
-        // roster so the whole-roster envelope has a supported possible protector.
-        role: slot === 3 ? 'Paladin' : 'Warrior',
-        advanced_class_name: slot === 3 ? 'Paladin' : 'Warrior',
+        role: 'Warrior',
+        advanced_class_name: 'Warrior',
         effects: []
       };
       enemies[String(slot)] = {
