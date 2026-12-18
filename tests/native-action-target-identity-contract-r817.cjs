@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const NativeTransition = require('../src/core/native_transition.js');
+const { RandomStream } = require('../src/core/random_triggers.js');
 const CurrentViewerSkillDescriptorMetadataR422 = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const { skillBook } = require('../src/core/skill_rules.js');
 const { assertCompleteNativeDecisionSet } = require('../runtime/adapters/game_client_action_transport.js');
@@ -2753,6 +2755,67 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   'Native provider setup must fail closed when its captured clone is unavailable');
   assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
     'missing captured structuredClone must fail before any Native provider callback');
+}
+
+// The maintained candidate provider and Native Engine consume one shared
+// tokenTransition contract. This fixture is deliberately synthetic: it proves
+// candidate-to-engine identity, canonical cost provenance and one settlement,
+// not live server legality or unobserved gain/refund/proc semantics.
+{
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  const skillName = 'Power Slash';
+  const canonicalCost = skillBook().skills[skillName].cost;
+  const tokenTransition = {
+    cost: canonicalCost,
+    gain: 4,
+    max: fixture.roster[0].tokensMax,
+    costPhase: 'after_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
+  const generated = makeProvider({
+    ...fixture,
+    skillName,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeOverrides: { tokenTransition }
+  });
+
+  assert.equal(generated.length, 1,
+    'the maintained Native catalog must emit the evidence-bearing candidate');
+  const candidate = generated[0];
+  assert.equal(candidate.actorId, String(fixture.actorId));
+  assert.equal(candidate.targetId, fixture.enemyId);
+  assert.equal(candidate.skill.name, skillName);
+  assert.deepEqual(candidate.tokenTransition, tokenTransition,
+    'the emitted action must carry the exact validated envelope tokenTransition');
+  assert.equal(candidate.legalityEvidence.tokenTransition, 'synthetic envelope fixture',
+    'the candidate must retain the exact token-transition evidence');
+  assert.equal(candidate.legalityEvidence.tokenCost.source, 'data/skill_book.json',
+    'the candidate must retain the maintained canonical fixed-cost provenance');
+  assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
+  assert.equal(candidate.legalityEvidence.tokenCost.readiness.status, 'affordable');
+  assert.deepEqual(fixture.roster, before,
+    'candidate generation must not mutate the source roster');
+
+  const transition = NativeTransition.createNativeActionTransition();
+  const result = transition(fixture.roster, candidate, {
+    rng: new RandomStream(8317),
+    eventKey: 'native-candidate-engine-token-transition'
+  });
+  const actorAfter = result.afterState.find(unit => String(unit.id) === String(fixture.actorId));
+  assert.ok(actorAfter, 'the Engine result must retain the same actor identity');
+  assert.equal(actorAfter.tokens, 95,
+    'the Native Engine must debit the canonical 9-token cost and grant 4 tokens exactly once');
+  assert.equal(result.events[0].tokenCost, canonicalCost);
+  assert.equal(result.events[0].tokenGain, 4);
+  assert.equal(candidate.actorId, String(fixture.actorId));
+  assert.equal(candidate.targetId, fixture.enemyId);
+  assert.deepEqual(candidate.tokenTransition, tokenTransition,
+    'Engine execution must not rewrite the candidate transition contract');
+  assert.deepEqual(fixture.roster, before,
+    'Engine settlement must remain detached from the caller-owned candidate roster');
 }
 
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
