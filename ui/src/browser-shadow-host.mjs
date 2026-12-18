@@ -17,7 +17,6 @@ const HOST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const HOST_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const HOST_OBJECT_CREATE = Object.create;
 const HOST_OBJECT_FREEZE = Object.freeze;
-const CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES = HOST_OBJECT_FREEZE(["absent","inherited","multiple_aliases","null","undefined","empty_string","whitespace_string","non_enumerable","boolean_true","boolean_false","number_zero","number_positive","number_negative","number_nonfinite","numeric_string_zero","numeric_string_positive","numeric_string_negative","non_numeric_string","object","function","symbol","malformed_type"]);
 const HOST_OBJECT_HAS_OWN = Object.prototype.hasOwnProperty;
 const HOST_REFLECT_APPLY = Reflect.apply;
 const HOST_REFLECT_OWN_KEYS = Reflect.ownKeys;
@@ -1303,31 +1302,21 @@ export function createVeyraBrowserShadowHost({
     }
     const status = ownDataValue(raw, 'status');
     const value = ownDataValue(raw, 'value');
-    const rawSourceState = ownDataValue(raw, 'sourceState');
-    let sourceState = null;
-    for (let index = 0; index < CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES.length; index += 1) {
-      if (CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES[index] === rawSourceState) {
-        sourceState = rawSourceState;
-        break;
-      }
-    }
-    const projected = (nextStatus, nextValue) => {
-      const result = { status: nextStatus, value: nextValue };
-      if (sourceState !== null) result.sourceState = sourceState;
-      return HOST_OBJECT_FREEZE(result);
-    };
     if (status === 'observed') {
-      if (valueKind === 'boolean' && typeof value === 'boolean') return projected(status, value);
+      if (valueKind === 'boolean' && typeof value === 'boolean') {
+        return HOST_OBJECT_FREEZE({ status, value });
+      }
       if (valueKind === 'number' && hostNumberIsFinite(value)
-          && value >= 0 && value <= 100000) return projected(status, value);
-      return projected('invalid_value', null);
+          && value >= 0 && value <= 100000) {
+        return HOST_OBJECT_FREEZE({ status, value });
+      }
+      return HOST_OBJECT_FREEZE({ status: 'invalid_value', value: null });
     }
     if (status === 'absent' || status === 'present_without_value'
-        || status === 'multiple_aliases' || status === 'invalid_value'
-        || status === 'inherited' || status === 'invalid_source_state') {
-      return projected(status, null);
+        || status === 'multiple_aliases' || status === 'invalid_value') {
+      return HOST_OBJECT_FREEZE({ status, value: null });
     }
-    return projected('unavailable', null);
+    return HOST_OBJECT_FREEZE({ status: 'unavailable', value: null });
   }
 
   function summarizeCurrentViewerDescriptorObservation(raw) {

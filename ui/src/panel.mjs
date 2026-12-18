@@ -154,14 +154,24 @@ export function mountVeyraStatusPanel({
     return gates;
   }
 
+  function currentViewerDescriptorSourceState(value) {
+    const rawState = ownDataValue(value, 'sourceState');
+    if (typeof rawState !== 'string') return null;
+    for (let index = 0; index < DISPLAY_CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES.length; index += 1) {
+      if (DISPLAY_CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES[index] === rawState) return rawState;
+    }
+    return null;
+  }
+
   function projectDiagnosticCurrentViewerDescriptorField(value, valueKind) {
     if (!isDisplayRecord(value)) return { status: 'unavailable', value: null };
-    const status = displayEnum(value, 'status', [
-      'observed', 'absent', 'present_without_value', 'multiple_aliases',
-      'invalid_value', 'inherited', 'invalid_source_state', 'unavailable'
-    ]);
-    const sourceState = displayEnum(value, 'sourceState',
-      DISPLAY_CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES);
+    const rawStatus = ownDataValue(value, 'status');
+    const status = rawStatus === 'observed' || rawStatus === 'absent'
+        || rawStatus === 'present_without_value' || rawStatus === 'multiple_aliases'
+        || rawStatus === 'invalid_value' || rawStatus === 'inherited'
+        || rawStatus === 'invalid_source_state' || rawStatus === 'unavailable'
+      ? rawStatus : null;
+    const sourceState = currentViewerDescriptorSourceState(value);
     const rawValue = ownDataValue(value, 'value');
     const projected = (nextStatus, nextValue) => {
       const result = { status: nextStatus, value: nextValue };
@@ -196,8 +206,7 @@ export function mountVeyraStatusPanel({
   function describeCurrentViewerDescriptorField(label, value) {
     const status = ownDataValue(value, 'status');
     const rawValue = ownDataValue(value, 'value');
-    const sourceState = displayEnum(value, 'sourceState',
-      DISPLAY_CURRENT_VIEWER_DESCRIPTOR_SOURCE_STATES);
+    const sourceState = currentViewerDescriptorSourceState(value);
     const wireSuffix = sourceState === null ? '' : ' (wire ' + sourceState + ')';
     if (status === 'observed' && (typeof rawValue === 'number' || typeof rawValue === 'boolean')) {
       return label + ' ' + String(rawValue) + wireSuffix;

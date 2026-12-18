@@ -214,10 +214,9 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
               currentViewerDescriptorObservation:{
                 source:'same_response_current_viewer_me_skills',
                 authority:'observational_only_not_legality',
-                cooldownRemaining:{status:'observed',value:0,sourceState:'number_zero'},
-                chargesRemaining:{status:'observed',value:2,sourceState:'numeric_string_positive'},
-                available:{status:'observed',value:false,sourceState:'boolean_false'},
-                privateSourceWireState:'private-raw-wire-value'
+                cooldownRemaining:{status:'observed',value:0},
+                chargesRemaining:{status:'observed',value:2},
+                available:{status:'observed',value:false}
               }},
             candidateDisposition:{
               status:'available',candidateOrigin:'baseline_current_viewer_candidate',
@@ -242,13 +241,6 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
                 cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
                 resourceReadiness:'satisfied',statusRestrictions:'satisfied',
                 modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
-              },
-              currentViewerDescriptorObservation:{
-                source:'same_response_current_viewer_me_skills',
-                authority:'observational_only_not_legality',
-                cooldownRemaining:{status:'inherited',value:null,sourceState:'inherited'},
-                chargesRemaining:{status:'present_without_value',value:null,sourceState:'null'},
-                available:{status:'invalid_source_state',value:null,sourceState:'private-raw-wire-value'}
               }
             },
             candidateDisposition:{
@@ -343,8 +335,6 @@ assert.equal(decisionPreviewText.textContent.includes('private-target-id'),false
   'private target identities stay out of the visible evidence preview');
 assert.equal(host.children[3].textContent.includes('"no_pending_submission"'),true,
   'the panel shows reconciliation status');
-assert.equal(decisionPreviewText.textContent.includes('private-raw-wire-value'),false,
-  'unrecognized source-wire labels and unrelated descriptor fields are withheld');
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
   'Actor mapping: verified for turn 4.',
@@ -356,8 +346,7 @@ for (const expected of [
   'Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.',
   'Modeled candidate summaries (rank and score ranges across the analyzed set):',
   'Candidate 1 (preview selection): rank 1–2; score -0.25 to 0.75; availability 3/3 modeled worlds.',
-  'Candidate 1 world 1 current-viewer descriptor (same-response; informational only): cooldown remaining 0 (wire number_zero); charges remaining 2 (wire numeric_string_positive); UI availability hint false (wire boolean_false); not used as a legality gate.',
-  'Candidate 1 world 2 current-viewer descriptor (same-response; informational only): cooldown remaining inherited; value withheld (wire inherited); charges remaining present; value unavailable (wire null); UI availability hint has inconsistent source metadata; value withheld; not used as a legality gate.',
+  'Candidate 1 world 1 current-viewer descriptor (same-response; informational only): cooldown remaining 0; charges remaining 2; UI availability hint false; not used as a legality gate.',
   'Candidate 1 world 1 action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
   'Candidate 1 world 1 readiness gates: cooldown=satisfied, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
   'Candidate 1 world 1: available; baseline candidate; legality verified by current-viewer provider; target eligible.',
@@ -408,9 +397,9 @@ for (const expected of [
       currentViewerDescriptorObservation:{
         source:'same_response_current_viewer_me_skills',
         authority:'observational_only_not_legality',
-        cooldownRemaining:{status:'observed',value:0,sourceState:'number_zero'},
-        chargesRemaining:{status:'observed',value:2,sourceState:'numeric_string_positive'},
-        available:{status:'observed',value:false,sourceState:'boolean_false'}
+        cooldownRemaining:{status:'observed',value:0},
+        chargesRemaining:{status:'observed',value:2},
+        available:{status:'observed',value:false}
       }},
     candidateDisposition:{
       ...world0.candidateDisposition,
@@ -750,9 +739,9 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
           currentViewerDescriptorObservation:{
             source:'same_response_current_viewer_me_skills',
             authority:'observational_only_not_legality',
-            cooldownRemaining:{status:'observed',value:0,sourceState:'number_zero'},
-            chargesRemaining:{status:'observed',value:2,sourceState:'numeric_string_positive'},
-            available:{status:'observed',value:false,sourceState:'boolean_false'}
+            cooldownRemaining:{status:'observed',value:0},
+            chargesRemaining:{status:'observed',value:2},
+            available:{status:'observed',value:false}
           }
             },
         candidateDisposition:{

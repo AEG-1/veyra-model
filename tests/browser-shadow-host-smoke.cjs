@@ -1443,11 +1443,10 @@ async function main() {
                             currentViewerDescriptorObservation:{
                               source:'same_response_current_viewer_me_skills',
                               authority:'observational_only_not_legality',
-                              cooldownRemaining:{status:'observed',value:0,sourceState:'private-raw-wire-value'},
-                              chargesRemaining:{status:'observed',value:2,sourceState:'numeric_string_positive'},
-                              available:{status:'observed',value:false,sourceState:'boolean_false'},
-                              privateSkillName:'Slash',privateActorId:'actor-private-identity',
-                              privateSourceWireState:'private-raw-wire-value'
+                              cooldownRemaining:{status:'observed',value:0},
+                              chargesRemaining:{status:'observed',value:2},
+                              available:{status:'observed',value:false},
+                              privateSkillName:'Slash',privateActorId:'actor-private-identity'
                             }},
                           candidateDisposition:{
                             status:'available',candidateOrigin:'baseline_current_viewer_candidate',
@@ -1691,8 +1690,8 @@ async function main() {
                 source:'same_response_current_viewer_me_skills',
                 authority:'observational_only_not_legality',
                 cooldownRemaining:{status:'observed',value:0},
-                chargesRemaining:{status:'observed',value:2,sourceState:'numeric_string_positive'},
-                available:{status:'observed',value:false,sourceState:'boolean_false'}
+                chargesRemaining:{status:'observed',value:2},
+                available:{status:'observed',value:false}
               }},
             candidateDisposition:{
               status:'available',candidateOrigin:'baseline_current_viewer_candidate',
@@ -1857,15 +1856,13 @@ async function main() {
     source:'same_response_current_viewer_me_skills',
     authority:'observational_only_not_legality',
     cooldownRemaining:{status:'observed',value:0},
-    chargesRemaining:{status:'observed',value:2,sourceState:'numeric_string_positive'},
-    available:{status:'observed',value:false,sourceState:'boolean_false'}
+    chargesRemaining:{status:'observed',value:2},
+    available:{status:'observed',value:false}
   });
   assert.equal(JSON.stringify(safeCandidate).includes('Slash'),false,
     'private skill identity is removed from the current-viewer descriptor projection');
   assert.equal(JSON.stringify(safeCandidate).includes('actor-private-identity'),false,
     'private actor identity is removed from the current-viewer descriptor projection');
-  assert.equal(JSON.stringify(safeCandidate).includes('private-raw-wire-value'),false,
-    'unrecognized source-wire labels and extra descriptor fields are removed');
   assert.equal(JSON.stringify(safeCandidate).includes('Slash'),false);
   assert.equal(JSON.stringify(safeCandidate).includes('actor-private-identity'),false);
   assert.equal(safeCandidate.availabilityByWorld[0].candidateDisposition.targetStatus,'eligible');
