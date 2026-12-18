@@ -4508,10 +4508,10 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           'Cannot safely remove an incomplete, overlapping or modified Elemental Dominion pair from ' + recipientId,
           { recipientId, effectName });
       }
-      effectsAppendArrayValue(active.length === 2 ? removedRecords(active) : [], null);
       const removed = new EFFECTS_ARRAY_CONSTRUCTOR();
-      effectsAppendArrayValue(removed, outgoing.removed);
-      effectsAppendArrayValue(removed, sourceTaken.removed);
+      for (let index = 0; index < active.length; index += 1) {
+        effectsAppendArrayValue(removed, active[index].removed);
+      }
       const next = commitParentArray(snapshot, retained);
       return {
         type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
@@ -4521,7 +4521,6 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
 
     case 'Death Mark': {
       const snapshot = snapshotParentArray(recipient, 'targetMarks', recipientId + '.targetMarks', 'skip');
-      const retained = new EFFECTS_ARRAY_CONSTRUCTOR();
       const active = new EFFECTS_ARRAY_CONSTRUCTOR();
       for (let index = 0; index < snapshot.entries.length; index += 1) {
         const entry = snapshot.entries[index];
@@ -4553,8 +4552,6 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
             multiplier,
             removed: snapshotEnumerableRecord(mark, label)
           });
-        } else {
-          effectsAppendArrayValue(retained, mark);
         }
       }
       if (active.length === 0) {
@@ -4566,14 +4563,6 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STACKING_UNRESOLVED',
           'Cannot safely cleanse ' + recipientId + ' non-canonical or concurrent Death Mark contributions',
           { recipientId, effectName });
-      }
-      for (let index = 0; index < snapshot.entries.length; index += 1) {
-        const entry = snapshot.entries[index];
-        if (entry.index !== active[0].index
-            && (retained.length === 0 || !retained.some(value => value === entry.value))) {
-          // Rebuild below from the original ordered entry list so unrelated
-          // rows and inactive Death Mark bookkeeping keep their exact order.
-        }
       }
       const nextValues = new EFFECTS_ARRAY_CONSTRUCTOR();
       for (let index = 0; index < snapshot.entries.length; index += 1) {
