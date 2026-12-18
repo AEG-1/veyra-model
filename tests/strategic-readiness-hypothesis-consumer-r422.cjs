@@ -417,7 +417,6 @@ const hostileResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
   hypothesisSet,
   actorId: 'actor',
   legalActions: [hostile],
-  candidateSetProvider: () => ({ legalActions: [hostile], complete: true }),
   policyOptions
 });
 assert.equal(getterCalls, 0,
