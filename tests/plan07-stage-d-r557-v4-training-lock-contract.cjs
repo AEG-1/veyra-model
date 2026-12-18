@@ -59,7 +59,6 @@ for (const file of [
   'src/core/advanced_resource.js',
   'src/core/engine.js',
   'tests/current-viewer-token-cost-evidence.cjs',
-  'tests/advanced-resource-alias-consistency.cjs',
   'tests/cost-resource-formula-support.cjs',
   'tests/native-action-target-identity-contract-r817.cjs',
   'tests/native-token-ledger-settlement-transaction-contract.cjs',
@@ -83,6 +82,7 @@ for (const file of [
   'tests/live-mechanics-hypothesis-provider-contract.cjs',
   'tests/opponent-runtime-state-belief-contract.cjs',
   'tests/opponent-policy-engine-shield-synergy-r824.cjs',
+  'tests/opponent-policy-engine-multiturn-r824.cjs',
   'tests/strategic-mechanics-r824-continuation-consumer.cjs',
   'tests/opponent-policy-engine-poison-synergy-r824.cjs',
 ]) {
