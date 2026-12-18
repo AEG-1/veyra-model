@@ -111,6 +111,7 @@ function descriptorAction(readiness, { staleMatch = false, accessorCooldown = fa
     delete descriptorMetadata.cooldownRemaining;
     Object.defineProperty(descriptorMetadata, 'cooldownRemaining', {
       enumerable: true,
+      configurable: true,
       get() {
         throw new Error('current-viewer readiness metadata getter must not run');
       }
