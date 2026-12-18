@@ -224,10 +224,29 @@ function failLiveProviderIntrinsicMutation(label) {
   throw error;
 }
 
-function assertLiveProviderIntrinsicsIntact(label = 'candidate snapshot') {
+function captureLiveProviderIntegrityBaseline() {
+  const snapshots = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_INTRINSIC_TARGETS.length);
+  for (let index = 0; index < LIVE_PROVIDER_INTRINSIC_TARGETS.length; index += 1) {
+    const target = LIVE_PROVIDER_INTRINSIC_TARGETS[index];
+    snapshots[index] = captureLiveProviderIntrinsicSnapshot(target[0], target[1]);
+  }
+  const globalBindings = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length);
+  for (let index = 0; index < LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length; index += 1) {
+    globalBindings[index] = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+      globalThis, LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index]);
+  }
+  return { snapshots, globalBindings };
+}
+
+function assertLiveProviderIntrinsicsIntact(
+  label = 'candidate snapshot', integrityBaseline = null
+) {
+  const expectedSnapshots = integrityBaseline?.snapshots || LIVE_PROVIDER_INTRINSIC_SNAPSHOTS;
+  const expectedGlobalBindings =
+    integrityBaseline?.globalBindings || LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS;
   for (let snapshotIndex = 0;
-    snapshotIndex < LIVE_PROVIDER_INTRINSIC_SNAPSHOTS.length; snapshotIndex += 1) {
-    const snapshot = LIVE_PROVIDER_INTRINSIC_SNAPSHOTS[snapshotIndex];
+    snapshotIndex < expectedSnapshots.length; snapshotIndex += 1) {
+    const snapshot = expectedSnapshots[snapshotIndex];
     const currentKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(snapshot.target);
     if (currentKeys.length !== snapshot.entries.length) {
       failLiveProviderIntrinsicMutation(label + ' (' + snapshot.label + ' key count)');
@@ -252,13 +271,13 @@ function assertLiveProviderIntrinsicsIntact(label = 'candidate snapshot') {
   for (let index = 0; index < LIVE_PROVIDER_GLOBAL_BINDING_NAMES.length; index += 1) {
     const name = LIVE_PROVIDER_GLOBAL_BINDING_NAMES[index];
     const actual = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(globalThis, name);
-    if (!sameLiveProviderDescriptor(actual, LIVE_PROVIDER_GLOBAL_BINDING_DESCRIPTORS[index])) {
+    if (!sameLiveProviderDescriptor(actual, expectedGlobalBindings[index])) {
       failLiveProviderIntrinsicMutation(label + ' (global ' + name + ')');
     }
   }
 }
 
-function snapshotLiveProviderData(value, label, state, depth = 0) {
+function snapshotLiveProviderData(value, label, state, depth = 0, integrityBaseline = null) {
   state.nodes += 1;
   if (state.nodes > 100000 || depth > 24) {
     throw new LIVE_PROVIDER_TYPE_ERROR(label + ' exceeds the bounded Native candidate snapshot size');
@@ -292,7 +311,7 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
       prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
       descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
     } catch (_reflectionError) {
-      assertLiveProviderIntrinsicsIntact(label + ' reflection failure');
+      assertLiveProviderIntrinsicsIntact(label + ' reflection failure', integrityBaseline);
       throw new LIVE_PROVIDER_TYPE_ERROR(label + ' own-data snapshot failed');
     }
     // Every operation below uses captured descriptor/array/string/definition
@@ -335,7 +354,7 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
           throw new LIVE_PROVIDER_TYPE_ERROR(label + '[' + index + '] must be an enumerable own-data element');
         }
         LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(output, LIVE_PROVIDER_STRING(index), {
-          value: snapshotLiveProviderData(descriptor.value, label + '[' + index + ']', state, depth + 1),
+          value: snapshotLiveProviderData(descriptor.value, label + '[' + index + ']', state, depth + 1, integrityBaseline),
           enumerable: true,
           configurable: true,
           writable: true
@@ -348,7 +367,7 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
         }
         LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(output, '_nativeDecisionMetadata', {
           value: snapshotLiveProviderData(
-            metadataDescriptor.value, label + '._nativeDecisionMetadata', state, depth + 1),
+            metadataDescriptor.value, label + '._nativeDecisionMetadata', state, depth + 1, integrityBaseline),
           enumerable: metadataDescriptor.enumerable === true,
           configurable: true,
           writable: true
@@ -382,7 +401,7 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
         throw new LIVE_PROVIDER_TYPE_ERROR(label + '.' + key + ' must be an own-data property');
       }
       LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(output, key, {
-        value: snapshotLiveProviderData(descriptor.value, label + '.' + key, state, depth + 1),
+        value: snapshotLiveProviderData(descriptor.value, label + '.' + key, state, depth + 1, integrityBaseline),
         enumerable: descriptor.enumerable === true,
         configurable: true,
         writable: true
@@ -398,16 +417,16 @@ function snapshotLiveProviderData(value, label, state, depth = 0) {
   }
 }
 
-function snapshotLiveCandidateProviderResult(providerResult) {
+function snapshotLiveCandidateProviderResult(providerResult, integrityBaseline = null) {
   // The provider callback has returned. Refuse any realm mutation before
   // allocating or writing the active recursion stack.
-  assertLiveProviderIntrinsicsIntact('before candidate provider snapshot');
+  assertLiveProviderIntrinsicsIntact('before candidate provider snapshot', integrityBaseline);
   const state = { nodes: 0, active: new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(32), activeCount: 0 };
   // A raw array is the legacy callback contract. Its non-enumerable Native
   // decision metadata is carried on the detached action array.
   if (LIVE_EMPTY_ARRAY_IS_ARRAY(providerResult)) {
-    const legalActions = snapshotLiveProviderData(providerResult, 'candidateSetProvider result', state);
-    assertLiveProviderIntrinsicsIntact('candidateSetProvider result');
+    const legalActions = snapshotLiveProviderData(providerResult, 'candidateSetProvider result', state, 0, integrityBaseline);
+    assertLiveProviderIntrinsicsIntact('candidateSetProvider result', integrityBaseline);
     const wrapped = LIVE_PROVIDER_OBJECT_CREATE(null);
     LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(wrapped, 'legalActions', {
       value: legalActions, enumerable: true, configurable: true, writable: true
@@ -424,7 +443,7 @@ function snapshotLiveCandidateProviderResult(providerResult) {
     return wrapped;
   }
   const snapshot = snapshotLiveProviderData(
-    providerResult, 'candidateSetProvider result', state);
+    providerResult, 'candidateSetProvider result', state, 0, integrityBaseline);
   assertLiveProviderIntrinsicsIntact('candidateSetProvider result');
   if (!snapshot || typeof snapshot !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(snapshot)) {
     throw new LIVE_PROVIDER_TYPE_ERROR(
@@ -2045,6 +2064,13 @@ function scoreLiveCandidatesAcrossHypotheses({
     liveProviderMapSet(baselineActionByExecution, executionKey, action);
   }
 
+  // Policy options and any caller-owned descriptor traps are normalized by
+  // the public policy consumer before this scorer is entered. Snapshot that
+  // realm state now: captured operations can safely handle pre-existing
+  // caller mutations, while per-world candidate providers may not mutate it.
+  const providerIntegrityBaseline = candidateSetProvider
+    ? captureLiveProviderIntegrityBaseline() : null;
+
   const union = new LIVE_PROVIDER_MAP();
   const unionRows = [];
   const worldBestHandles = [];
@@ -2087,7 +2113,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       });
       // Read only detached own-data results. An ordinary get of legalActions
       // or complete would let a provider Proxy mutate the scorer's intrinsics.
-      providerResult = snapshotLiveCandidateProviderResult(suppliedProviderResult);
+      providerResult = snapshotLiveCandidateProviderResult(suppliedProviderResult, providerIntegrityBaseline);
       worldSetComplete = providerResult.complete;
     }
     const worldActions = candidateSetProvider
