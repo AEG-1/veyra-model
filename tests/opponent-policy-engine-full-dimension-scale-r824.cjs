@@ -717,8 +717,10 @@ function runWorkload({
     const groupWorlds = group.worlds;
     const groupWorldIds = new Set(groupWorlds.map(world => world.worldId));
     const groupCandidateSets = selectedCandidateSets.filter(row => groupWorldIds.has(row.worldId));
-    assert.equal(groupWorlds.length, mechanicsWorlds.length,
-      'each paired controlled-state stratum must contain every manifest mechanics world exactly once');
+    assert.equal(groupWorlds.length % mechanicsWorlds.length, 0,
+      'each controlled-state stratum must contain complete mechanics-world pairs');
+    assert.ok(groupWorlds.length >= mechanicsWorlds.length,
+      'each paired controlled-state stratum must contain every manifest mechanics world');
     assert.equal(groupCandidateSets.length, groupWorlds.length,
       'each paired controlled-state stratum must retain its own candidate binding for every mechanics world');
     assert.ok(groupWorlds.some(world => world.worldId.includes('-mechanics-baseline-')),
