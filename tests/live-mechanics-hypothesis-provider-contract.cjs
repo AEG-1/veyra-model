@@ -1334,6 +1334,25 @@ for (const missingField of ['alive', 'hp', 'tauntTurnsRemaining', 'tauntSkipNext
   assert.equal(incomplete.coverage.generatedScenarioCount, 1);
 }
 
+// Null-prototype own-data sidecars are a valid representation; prototype
+// inheritance is not.
+{
+  const nullPrototypeRoster = structuredClone(tauntInput.currentRoster);
+  const caster = nullPrototypeRoster.find(unit => unit.id === 'rogue-1');
+  caster.sourceFieldStates = Object.assign(Object.create(null), {
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  });
+  const result = buildLiveMechanicsHypothesisSet({
+    ...tauntInput, currentRoster: nullPrototypeRoster, eventEvidence: tauntEvidence
+  });
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 2);
+}
+
 // Inherited or accessor-backed source-sidecar tags never prove absence.
 {
   const inheritedRoster = structuredClone(tauntInput.currentRoster);
