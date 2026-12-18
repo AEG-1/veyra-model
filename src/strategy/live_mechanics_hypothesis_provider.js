@@ -12,8 +12,16 @@ const LIVE_MECHANICS_DEFINE_PROPERTY = Object.defineProperty;
 const LIVE_MECHANICS_ARRAY_IS_ARRAY = Array.isArray;
 const LIVE_MECHANICS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const LIVE_MECHANICS_REFLECT_APPLY = Reflect.apply;
+const LIVE_MECHANICS_STRING = String;
+const LIVE_MECHANICS_JSON = JSON;
+const LIVE_MECHANICS_JSON_STRINGIFY = JSON.stringify;
+const LIVE_MECHANICS_MAP_GET = Map.prototype.get;
+const LIVE_MECHANICS_MAP_SET = Map.prototype.set;
+const LIVE_MECHANICS_MAP_HAS = Map.prototype.has;
 const LIVE_MECHANICS_OBJECT_PROTOTYPE = Object.prototype;
+const LIVE_MECHANICS_NUMBER = Number;
 const LIVE_MECHANICS_NUMBER_IS_FINITE = Number.isFinite;
+const LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const LIVE_MECHANICS_SET = Set;
 const LIVE_MECHANICS_SET_ADD = LIVE_MECHANICS_SET.prototype.add;
 const LIVE_MECHANICS_SET_HAS = LIVE_MECHANICS_SET.prototype.has;
@@ -25,9 +33,37 @@ function liveMechanicsSetHas(set, value) {
   return LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_SET_HAS, set, [value]);
 }
 
+function liveMechanicsMapGet(map, key) {
+  return LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_MAP_GET, map, [key]);
+}
+function liveMechanicsMapSet(map, key, value) {
+  return LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_MAP_SET, map, [key, value]);
+}
+function liveMechanicsMapHas(map, key) {
+  return LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_MAP_HAS, map, [key]);
+}
+function liveMechanicsJsonStringify(value) {
+  return LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_JSON_STRINGIFY, LIVE_MECHANICS_JSON, [value]);
+}
+
+function liveMechanicsArrayIncludes(array, value) {
+  for (let index = 0; index < array.length; index += 1) {
+    if (array[index] === value) return true;
+  }
+  return false;
+}
+function liveMechanicsArrayAppend(array, value) {
+  LIVE_MECHANICS_DEFINE_PROPERTY(array, array.length, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+}
+
 
 function liveRef(matchId, logId) {
-  return `live-response:${String(matchId)}:log:${String(logId)}`;
+  return `live-response:${LIVE_MECHANICS_STRING(matchId)}:log:${LIVE_MECHANICS_STRING(logId)}`;
 }
 
 
@@ -185,15 +221,15 @@ function indexSourceLogRows(logRows) {
     const logIdField = readOwnDataValue(row, 'logId');
     if (!logIdField.valid || !Number.isSafeInteger(logIdField.value) || logIdField.value < 1) continue;
     const logId = logIdField.value;
-    if (byLogId.has(logId)) {
+    if (liveMechanicsMapHas(byLogId, logId)) {
       // Duplicate source identities are not a usable event join.
-      byLogId.set(logId, null);
+      liveMechanicsMapSet(byLogId, logId, null);
       continue;
     }
     const kind = readOwnDataValue(row, 'kind');
     const hasDetails = readOwnDataValue(row, 'hasDetails');
     const hasFormula = readOwnDataValue(row, 'hasFormula');
-    byLogId.set(logId, {
+    liveMechanicsMapSet(byLogId, logId, {
       logId,
       kind: kind.valid ? kind.value : undefined,
       hasDetails: hasDetails.valid ? hasDetails.value : undefined,
@@ -234,14 +270,14 @@ function reconcileAegisSessionActionRows({
     const observationKind = kind === 'attack' ? 'attack'
       : ['support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'].includes(kind)
         ? 'support' : null;
-    if (observationKind == null || actionLogsById.has(logId)) return null;
+    if (observationKind == null || liveMechanicsMapHas(actionLogsById, logId)) return null;
     const hasDetailsField = readOwnDataValue(sourceRow, 'hasDetails');
     if (!hasDetailsField.valid || hasDetailsField.value !== true) return null;
     if (observationKind === 'attack') {
       const hasFormulaField = readOwnDataValue(sourceRow, 'hasFormula');
       if (!hasFormulaField.valid || hasFormulaField.value !== true) return null;
     }
-    actionLogsById.set(logId, observationKind);
+    liveMechanicsMapSet(actionLogsById, logId, observationKind);
   }
 
   const recognizedAegisLogIds = new LIVE_MECHANICS_SET();
@@ -257,16 +293,16 @@ function reconcileAegisSessionActionRows({
       if (!logIdField.valid || !Number.isSafeInteger(logId)
           || logId <= cursor.sinceLogId || logId > cursor.lastLogId) return false;
       if (!relevantToAnyRelation(logId)) continue;
-      if (!actionLogsById.has(logId)) return false;
+      if (!liveMechanicsMapHas(actionLogsById, logId)) return false;
 
       const actorField = readOwnDataValue(row, 'actor');
       const skillField = readOwnDataValue(row, 'skill');
       const actorKey = actorField.valid ? readObservationUnitKey(actorField.value) : null;
       const skillName = skillField.valid
         ? readOwnNonemptyText(skillField.value, 'name') : null;
-      const entries = observationsByLogId.get(logId) || [];
-      entries.push({ observationKind, actorKey, skillName });
-      observationsByLogId.set(logId, entries);
+      const entries = liveMechanicsMapGet(observationsByLogId, logId) || [];
+      liveMechanicsArrayAppend(entries, { observationKind, actorKey, skillName });
+      liveMechanicsMapSet(observationsByLogId, logId, entries);
     }
     return true;
   };
@@ -275,7 +311,7 @@ function reconcileAegisSessionActionRows({
 
   const actionRows = [];
   for (const [logId, sourceKind] of actionLogsById) {
-    const observations = observationsByLogId.get(logId) || [];
+    const observations = liveMechanicsMapGet(observationsByLogId, logId) || [];
     if (observations.length !== 1) return null;
     const observation = observations[0];
     if (observation.observationKind !== sourceKind
@@ -288,7 +324,7 @@ function reconcileAegisSessionActionRows({
       if (sourceKind !== 'support' || observation.skillName !== 'Aegis Intervention') return null;
       continue;
     }
-    actionRows.push({
+    liveMechanicsArrayAppend(actionRows, {
       logId,
       actorKey: observation.actorKey,
       skillName: observation.skillName
@@ -315,7 +351,7 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
   if (!logIdValue.valid || !Number.isSafeInteger(logId) || logId < 1) return invalid();
   if (!retained) {
     if (logId <= cursor.sinceLogId || logId > cursor.lastLogId) return invalid();
-    const sourceLog = sourceLogById.get(logId);
+    const sourceLog = liveMechanicsMapGet(sourceLogById, logId);
     if (!sourceLog || sourceLog.kind !== 'support'
         || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true) return invalid();
   }
@@ -335,11 +371,11 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
       || !['ally', 'enemy'].includes(targetSide)
       || actorSide !== targetSide) return invalid();
 
-  const protectorId = nativeByBattleKey.get(actorKey);
-  const recipientId = nativeByBattleKey.get(targetKey);
+  const protectorId = liveMechanicsMapGet(nativeByBattleKey, actorKey);
+  const recipientId = liveMechanicsMapGet(nativeByBattleKey, targetKey);
   if (!protectorId || !recipientId || protectorId === recipientId) return invalid();
-  const protector = unitsById.get(protectorId);
-  const recipient = unitsById.get(recipientId);
+  const protector = liveMechanicsMapGet(unitsById, protectorId);
+  const recipient = liveMechanicsMapGet(unitsById, recipientId);
   const protectorSide = readOwnNonemptyText(protector, 'side');
   const recipientSide = readOwnNonemptyText(recipient, 'side');
   const protectorIdValue = readOwnDataValue(protector, 'id');
@@ -420,7 +456,7 @@ function buildLiveMechanicsHypothesisSet({
       || !Number.isSafeInteger(eventEvidence.cursor.sinceLogId)
       || !Number.isSafeInteger(eventEvidence.cursor.lastLogId)
       || eventEvidence.cursor.sinceLogId > eventEvidence.cursor.lastLogId
-      || String(eventEvidence.matchId) !== String(matchId)
+      || LIVE_MECHANICS_STRING(eventEvidence.matchId) !== LIVE_MECHANICS_STRING(matchId)
       || Number(eventEvidence.turnNo) !== Number(turnNo)
       || !Array.isArray(eventEvidence.logRows)
       || !Array.isArray(eventEvidence.supportObservations)
@@ -435,17 +471,17 @@ function buildLiveMechanicsHypothesisSet({
     const mappingEntry = nativeMappingEntries[mappingIndex];
     const nativeId = mappingEntry[0];
     const battleKeyValue = mappingEntry[1];
-    const battleKey = String(battleKeyValue ?? '');
-    if (!nativeId || !battleKey || nativeByBattleKey.has(battleKey)
-        || [...nativeByBattleKey.values()].includes(String(nativeId))) {
+    const battleKey = LIVE_MECHANICS_STRING(battleKeyValue ?? '');
+    if (!nativeId || !battleKey || liveMechanicsMapHas(nativeByBattleKey, battleKey)
+        || [...nativeByBattleKey.values()].includes(LIVE_MECHANICS_STRING(nativeId))) {
       throw new TypeError('live hypothesis provider requires a one-to-one native id / page battle-key map');
     }
-    nativeByBattleKey.set(battleKey, String(nativeId));
+    liveMechanicsMapSet(nativeByBattleKey, battleKey, LIVE_MECHANICS_STRING(nativeId));
   }
   const unitsById = new Map();
   for (let rosterIndex = 0; rosterIndex < currentRoster.length; rosterIndex += 1) {
     const unit = currentRoster[rosterIndex];
-    unitsById.set(String(unit?.id ?? ''), unit);
+    liveMechanicsMapSet(unitsById, LIVE_MECHANICS_STRING(unit?.id ?? ''), unit);
   }
   const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
   const latestAegisByRecipient = new Map();
@@ -478,9 +514,9 @@ function buildLiveMechanicsHypothesisSet({
     const target = readOwnDataValue(row, 'target');
     const actorKey = actor.valid ? readObservationUnitKey(actor.value) : null;
     const targetKey = target.valid ? readObservationUnitKey(target.value) : null;
-    const actorId = actorKey ? nativeByBattleKey.get(actorKey) : null;
-    const mappedTargetId = targetKey ? nativeByBattleKey.get(targetKey) : null;
-    const recipient = mappedTargetId ? unitsById.get(mappedTargetId) : null;
+    const actorId = actorKey ? liveMechanicsMapGet(nativeByBattleKey, actorKey) : null;
+    const mappedTargetId = targetKey ? liveMechanicsMapGet(nativeByBattleKey, targetKey) : null;
+    const recipient = mappedTargetId ? liveMechanicsMapGet(unitsById, mappedTargetId) : null;
     const targetSide = target.valid ? readOwnDataValue(target.value, 'side') : { valid: false };
     const targetId = recipient && targetSide.valid && targetSide.value === recipient.side
       ? mappedTargetId : null;
@@ -490,7 +526,7 @@ function buildLiveMechanicsHypothesisSet({
     // may have been applied or refreshed, but cannot support a mechanic
     // classification. Preserve it as a target-scoped blocker (or a global
     // blocker when the target is unknown) instead of silently dropping it.
-    const sourceLog = sourceLogById.get(logId.value);
+    const sourceLog = liveMechanicsMapGet(sourceLogById, logId.value);
     const sourceLogQualifies = !!sourceLog
       && sourceLog.kind === 'status'
       && sourceLog.hasDetails === true
@@ -565,7 +601,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         // A malformed source-present ledger is not a basis for any hypothesis.
         return null;
       }
-      if (links.some(link => String(link.protectorId) === protectorId
+      if (links.some(link => LIVE_MECHANICS_STRING(link.protectorId) === protectorId
           && link.actionsRemaining > 0)) {
         const evidenceRef = liveRef(matchId, logId);
         let alreadyPresent = false;
@@ -581,13 +617,13 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       }
       continue;
     }
-    const prior = latestAegisByRecipient.get(recipientId);
+    const prior = liveMechanicsMapGet(latestAegisByRecipient, recipientId);
     // The Engine permits refresh only for the same protector/recipient pair.
     // A different protector on an unresolved recipient has no established
     // replacement priority; never let a later row erase the earlier relation.
     if (prior && prior.protectorId !== protectorId) return null;
     if (!prior || logId > prior.logId) {
-      latestAegisByRecipient.set(recipientId, {
+      liveMechanicsMapSet(latestAegisByRecipient, recipientId, {
         logId,
         protectorId,
         recipientId,
@@ -721,10 +757,10 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     if (!hasRecipientTarget && !hasGlobalTarget) {
       throw new TypeError('unmodeled mechanic target must be a known recipient or explicitly global');
     }
-    const key = JSON.stringify([
+    const key = liveMechanicsJsonStringify([
       mechanic, targetScope, hasGlobalTarget ? null : recipientId, sourceActorId ?? '', disposition
     ]);
-    let unmodeled = unmodeledByMechanicTarget.get(key);
+    let unmodeled = liveMechanicsMapGet(unmodeledByMechanicTarget, key);
     if (!unmodeled) {
       unmodeled = {
         mechanic,
@@ -735,11 +771,11 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         eventLogIds: [],
         evidenceRefs: []
       };
-      unmodeledByMechanicTarget.set(key, unmodeled);
+      liveMechanicsMapSet(unmodeledByMechanicTarget, key, unmodeled);
     }
-    if (!unmodeled.eventLogIds.includes(logId)) unmodeled.eventLogIds.push(logId);
+    if (!liveMechanicsArrayIncludes(unmodeled.eventLogIds, logId)) liveMechanicsArrayAppend(unmodeled.eventLogIds, logId);
     const evidenceRef = liveRef(matchId, logId);
-    if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
+    if (!liveMechanicsArrayIncludes(unmodeled.evidenceRefs, evidenceRef)) liveMechanicsArrayAppend(unmodeled.evidenceRefs, evidenceRef);
     return true;
   }
 
@@ -772,7 +808,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
     const sourceLog = row && Number.isSafeInteger(row.logId)
-      ? sourceLogById.get(row.logId) : null;
+      ? liveMechanicsMapGet(sourceLogById, row.logId) : null;
 
     // Unjoined same-response status observations are already retained by the
     // Seal competing-status index above as a target-only/global blocker. Do
@@ -808,7 +844,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       const statusPair = judgmentSealStatusObservationPairs.find(pair => pair.logId === row.logId);
       const actor = readOwnDataValue(row, 'actor');
       const actorSide = actor.valid ? readOwnDataValue(actor.value, 'side') : { valid: false };
-      const sourceActor = statusPair.actorId ? unitsById.get(statusPair.actorId) : null;
+      const sourceActor = statusPair.actorId ? liveMechanicsMapGet(unitsById, statusPair.actorId) : null;
       const actorBound = !!sourceActor && actorSide.valid && actorSide.value === sourceActor.side;
       // A source-qualified row with no mapped recipient cannot be scoped
       // conservatively to any participant; fail the full typed-event set closed.
@@ -839,11 +875,11 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
-        ? nativeByBattleKey.get(row.actor.key) : null;
+        ? liveMechanicsMapGet(nativeByBattleKey, row.actor.key) : null;
       const recipientId = typeof row.target?.key === 'string'
-        ? nativeByBattleKey.get(row.target.key) : null;
-      const actor = actorId ? unitsById.get(actorId) : null;
-      const recipient = recipientId ? unitsById.get(recipientId) : null;
+        ? liveMechanicsMapGet(nativeByBattleKey, row.target.key) : null;
+      const actor = actorId ? liveMechanicsMapGet(unitsById, actorId) : null;
+      const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
       if (!sourceLog || sourceLog.kind !== row.kind
           || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
           || !actor || !recipient
@@ -897,10 +933,10 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
           || durationSource.fieldState !== 'number_positive'
           || !Number.isSafeInteger(row.durationFullTurns)
           || row.durationFullTurns < 1) return null;
-      const sourceActorId = nativeByBattleKey.get(row.actor.key);
-      const recipientId = nativeByBattleKey.get(row.target.key);
-      const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
-      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, row.actor.key);
+      const recipientId = liveMechanicsMapGet(nativeByBattleKey, row.target.key);
+      const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
+      const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
       if (!sourceActor || !recipient
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
@@ -913,21 +949,28 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       if (effectSource?.status !== 'single_field'
           || !['effect', 'curse', 'status'].includes(effectSource.field)
           || effectSource.fieldState !== 'nonempty_string') return null;
-      const sourceActorId = nativeByBattleKey.get(row.actor.key);
-      const recipientId = nativeByBattleKey.get(row.target.key);
-      const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
-      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, row.actor.key);
+      const recipientId = liveMechanicsMapGet(nativeByBattleKey, row.target.key);
+      const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
+      const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
       if (!sourceActor || !recipient
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
+      const rampageHowlField = readOwnDataValue(row, 'rampageHowl');
+      if (rampageHowlField.present
+          && (!rampageHowlField.valid || typeof rampageHowlField.value !== 'boolean')) return null;
+      const isRampageHowl = rampageHowlField.valid && rampageHowlField.value === true;
       recordUnmodeledMechanic('Taunt', recipientId, row.logId,
-        'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder. The maintained Engine models Taunt as a one-owner-action caster-owned tuple; bounded active/inactive worlds are simulator assumptions only and do not establish that the event applied.',
+        isRampageHowl
+          ? 'A same-response passive/status Taunt event names Rampage Howl and binds the logged actor, target, response match and cursor. It does not prove a non-evaded cast, rider application or full Rage consumption before resource gain. The logged target is not established as the aura holder.'
+          : 'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder. The maintained Engine models Taunt as a one-owner-action caster-owned tuple; bounded active/inactive worlds are simulator assumptions only and do not establish that the event applied.',
         sourceActorId, 'application_and_taunt_lifecycle_unresolved');
-      tauntCandidateEvents.push({
+      liveMechanicsArrayAppend(tauntCandidateEvents, {
         sourceActorId,
         recipientId,
         logId: row.logId,
-        isFinalResponseEvent: row.logId === eventEvidence.cursor.lastLogId
+        isFinalResponseEvent: row.logId === eventEvidence.cursor.lastLogId,
+        skillName: isRampageHowl ? 'Rampage Howl' : 'Taunt'
       });
       continue;
     }
@@ -935,10 +978,10 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       if (effectSource?.status !== 'single_field'
           || !['effect', 'curse', 'status'].includes(effectSource.field)
           || effectSource.fieldState !== 'nonempty_string') return null;
-      const sourceActorId = nativeByBattleKey.get(row.actor.key);
-      const recipientId = nativeByBattleKey.get(row.target.key);
-      const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
-      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      const sourceActorId = liveMechanicsMapGet(nativeByBattleKey, row.actor.key);
+      const recipientId = liveMechanicsMapGet(nativeByBattleKey, row.target.key);
+      const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
+      const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
       if (!sourceActor || !recipient
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
@@ -962,10 +1005,10 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     }
     const actorKey = readObservationUnitKey(row.actor);
     const targetKey = readObservationUnitKey(row.target);
-    const actorId = nativeByBattleKey.get(actorKey);
-    const recipientId = nativeByBattleKey.get(targetKey);
-    const actor = actorId ? unitsById.get(actorId) : null;
-    const recipient = recipientId ? unitsById.get(recipientId) : null;
+    const actorId = liveMechanicsMapGet(nativeByBattleKey, actorKey);
+    const recipientId = liveMechanicsMapGet(nativeByBattleKey, targetKey);
+    const actor = actorId ? liveMechanicsMapGet(unitsById, actorId) : null;
+    const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
     if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
       return null;
     }
@@ -1031,8 +1074,8 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     // that cannot be patched. A repeated or partially-known event set must
     // suppress a single-row sensitivity rather than letting a later row vanish
     // and making the first event look like the only possible refresh.
-    const sensitivityKey = JSON.stringify([row.effect, recipientId]);
-    let sensitivity = statusSensitivityByMechanicRecipient.get(sensitivityKey);
+    const sensitivityKey = liveMechanicsJsonStringify([row.effect, recipientId]);
+    let sensitivity = liveMechanicsMapGet(statusSensitivityByMechanicRecipient, sensitivityKey);
     if (!sensitivity) {
       sensitivity = {
         mechanic: row.effect,
@@ -1040,9 +1083,9 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         events: [],
         patchEligible: true
       };
-      statusSensitivityByMechanicRecipient.set(sensitivityKey, sensitivity);
+      liveMechanicsMapSet(statusSensitivityByMechanicRecipient, sensitivityKey, sensitivity);
     }
-    sensitivity.events.push({
+    liveMechanicsArrayAppend(sensitivity.events, {
       logId: row.logId,
       sourceActorId: actorId,
       durationFullTurns: row.durationFullTurns,
@@ -1189,7 +1232,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       } else {
         continue;
       }
-      statusHypothesisGroups.push({
+      liveMechanicsArrayAppend(statusHypothesisGroups, {
         id: sensitivity.mechanic.toLowerCase() + '-recipient-' + sensitivity.recipientId + '-log-' + event.logId,
         rationale: 'A same-response status event binds source actor ' + event.sourceActorId
           + ', recipient ' + sensitivity.recipientId + ', log cursor and positive event-duration provenance. The event duration is not a current remaining clock; the emitted alternatives are unweighted simulator sensitivities only.',
@@ -1242,7 +1285,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(roster)) return null;
     const output = new Array(roster.length);
     for (let rowIndex = 0; rowIndex < roster.length; rowIndex += 1) {
-      const rowDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(roster, String(rowIndex));
+      const rowDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_MECHANICS_STRING(rowIndex));
       if (!rowDescriptor || !hasOwnDataDescriptorValue(rowDescriptor)
           || !rowDescriptor.value || typeof rowDescriptor.value !== 'object'
           || LIVE_MECHANICS_ARRAY_IS_ARRAY(rowDescriptor.value)) return null;
@@ -1311,7 +1354,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
   }
 
   function casterLifeIsKnown(sourceActor) {
-    const viewer = unitsById.get(String(actorId));
+    const viewer = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(actorId));
     if (!viewer || !sourceActor || viewer.side === sourceActor.side) return false;
     const alive = ownEnumerableDataValue(sourceActor, 'alive');
     const hp = ownEnumerableDataValue(sourceActor, 'hp');
@@ -1348,6 +1391,63 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     }
   }
 
+  // Rampage Howl uses the same caster-owned Taunt tuple as Taunt, but its
+  // duration is resource-dependent: one action normally, two after full Rage
+  // is consumed before the action's resource gain. The R246 attack snapshot
+  // identifies only a candidate skill; it does not prove a connected/non-evaded
+  // cast, rider application, or the pre-gain consumption state.
+  const rampageHowlAttackRows = eventEvidence.attackObservations || [];
+  const seenRampageHowlLogs = new LIVE_MECHANICS_SET();
+  for (let rowIndex = 0; rowIndex < rampageHowlAttackRows.length; rowIndex += 1) {
+    const row = rampageHowlAttackRows[rowIndex];
+    if (row?.skill?.name !== 'Rampage Howl') continue;
+
+    const logId = row?.logId;
+    const sourceLog = LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId) ? liveMechanicsMapGet(sourceLogById, logId) : null;
+    const sourceActorKey = readObservationUnitKey(row?.actor);
+    const recipientKey = readObservationUnitKey(row?.target);
+    const actorSide = readOwnDataValue(row?.actor, 'side');
+    const targetSide = readOwnDataValue(row?.target, 'side');
+    const sourceActorId = sourceActorKey ? liveMechanicsMapGet(nativeByBattleKey, sourceActorKey) : null;
+    const recipientId = recipientKey ? liveMechanicsMapGet(nativeByBattleKey, recipientKey) : null;
+    const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
+    const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
+    if (!sourceLog || sourceLog.kind !== 'attack'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
+        || row.source !== 'pvp_battle_state.php'
+        || row.observationKind !== 'attack_exchange_formula_snapshot'
+        || row.temporalScope !== 'this_exchange_only'
+        || row.matchId !== LIVE_MECHANICS_NUMBER(matchId)
+        || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId)
+        || logId <= eventEvidence.cursor.sinceLogId
+        || logId > eventEvidence.cursor.lastLogId
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
+        || !sourceActor || !recipient
+        || !actorSide.valid || (actorSide.value !== 'ally' && actorSide.value !== 'enemy')
+        || !targetSide.valid || (targetSide.value !== 'ally' && targetSide.value !== 'enemy')
+        || actorSide.value !== sourceActor.side
+        || targetSide.value !== recipient.side
+        || sourceActor.side === recipient.side) return null;
+    if (liveMechanicsSetHas(seenRampageHowlLogs, logId)) return null;
+    liveMechanicsSetAdd(seenRampageHowlLogs, logId);
+
+    tauntCandidateEvents[tauntCandidateEvents.length] = {
+      sourceActorId,
+      recipientId,
+      logId,
+      isFinalResponseEvent: logId === eventEvidence.cursor.lastLogId,
+      skillName: 'Rampage Howl'
+    };
+    recordUnmodeledMechanic(
+      'Taunt',
+      recipientId,
+      logId,
+      'A same-response Rampage Howl attack/skill row binds the caster, logged target, match and log cursor. It does not prove a non-evaded action, Taunt application or full Rage consumption before resource gain. The Engine models a caster-owned one-action base duration and a two-action empowered duration; these remain unweighted simulator alternatives.',
+      sourceActorId,
+      'application_and_taunt_lifecycle_unresolved'
+    );
+  }
+
   // Multiple current-response Taunt candidates cannot establish whether the
   // caster refresh was consumed or remains active. Reassert the grouped
   // unmodeled blocker here as well as at event projection; recordUnmodeledMechanic
@@ -1369,53 +1469,93 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
   const tauntHypothesisGroups = [];
   if (tauntCandidateEvents.length === 1) {
     const event = tauntCandidateEvents[0];
-    const sourceActor = unitsById.get(String(event.sourceActorId));
-    const recipient = unitsById.get(String(event.recipientId));
+    const sourceActor = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(event.sourceActorId));
+    const recipient = liveMechanicsMapGet(unitsById, LIVE_MECHANICS_STRING(event.recipientId));
     if (event.isFinalResponseEvent && sourceActor && recipient
         && casterLifeIsKnown(sourceActor) && casterTauntTupleIsUnobserved(sourceActor)) {
       const evidenceRefs = [liveRef(matchId, event.logId)];
+      const rampageHowl = event.skillName === 'Rampage Howl';
       const inactive = {
         tauntTurnsRemaining: 0,
         tauntSkipNextOwnerEnd: false,
         tauntSource: null
       };
-      const active = {
-        tauntTurnsRemaining: 1,
-        tauntSkipNextOwnerEnd: false,
-        tauntSource: 'Taunt'
-      };
-      tauntHypothesisGroups.push({
-        id: 'taunt-caster-' + event.sourceActorId + '-log-' + event.logId,
-        rationale: 'A final same-response Taunt candidate event binds the source actor and logged target, but does not prove application. The maintained Engine represents Taunt on the caster with a one-owner-action clock and a post-cast owner-end state with the fresh latch already consumed. Compare inactive/expired with an Engine-shaped active caster tuple; both are unweighted simulator assumptions. The logged target is never treated as the aura holder.',
+      const options = [{
+        id: 'not-applied-or-expired-before-decision',
+        assumption: rampageHowl
+          ? 'Simulator alternative: the Rampage Howl candidate did not apply its Taunt rider or its caster-owned aura expired before this decision cursor.'
+          : 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
         evidenceRefs,
-        options: [
-          {
-            id: 'not-applied-or-expired-before-decision',
-            assumption: 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
-            evidenceClass: 'simulator_assumption',
-            confidenceBand: 'unrated',
-            evidenceRefs,
-            patches: [{
-              unitId: event.sourceActorId,
-              path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
-              op: 'set',
-              value: inactive
-            }]
-          },
-          {
-            id: 'active-caster-owned-one-action-taunt',
-            assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
-            evidenceClass: 'simulator_assumption',
-            confidenceBand: 'unrated',
-            evidenceRefs,
-            patches: [{
-              unitId: event.sourceActorId,
-              path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
-              op: 'set',
-              value: active
-            }]
-          }
-        ]
+        patches: [{
+          unitId: event.sourceActorId,
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: inactive
+        }]
+      }];
+      if (rampageHowl) {
+        options[options.length] = {
+          id: 'active-caster-owned-base-rampage-howl',
+          assumption: 'Simulator alternative: Rampage Howl applied its base one-action Taunt aura to the caster. The attack snapshot does not establish full Rage consumption before resource gain.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: event.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: {
+              tauntTurnsRemaining: 1,
+              tauntSkipNextOwnerEnd: false,
+              tauntSource: 'Rampage Howl'
+            }
+          }]
+        };
+        options[options.length] = {
+          id: 'active-caster-owned-empowered-rampage-howl',
+          assumption: 'Simulator alternative: Rampage Howl consumed full Rage before its resource gain and applied the two-action Taunt aura to the caster. The attack snapshot does not establish that resource phase.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: event.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: {
+              tauntTurnsRemaining: 2,
+              tauntSkipNextOwnerEnd: false,
+              tauntSource: 'Rampage Howl'
+            }
+          }]
+        };
+      } else {
+        options[options.length] = {
+          id: 'active-caster-owned-one-action-taunt',
+          assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: event.sourceActorId,
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: {
+              tauntTurnsRemaining: 1,
+              tauntSkipNextOwnerEnd: false,
+              tauntSource: 'Taunt'
+            }
+          }]
+        };
+      }
+      liveMechanicsArrayAppend(tauntHypothesisGroups, {
+        id: 'taunt-caster-' + event.sourceActorId + '-log-' + event.logId,
+        rationale: rampageHowl
+          ? 'A final same-response Rampage Howl attack/skill candidate binds the caster and logged target but does not prove a non-evaded action or Taunt application. The maintained Engine applies this aura to the caster for one owner action normally or two after full Rage is consumed before resource gain. Compare inactive/expired, base one-action and empowered two-action caster tuples; all are unweighted simulator assumptions. The logged target is never treated as the aura holder.'
+          : 'A final same-response Taunt candidate event binds the source actor and logged target, but does not prove application. The maintained Engine represents Taunt on the caster with a one-owner-action clock and a post-cast owner-end state with the fresh latch already consumed. Compare inactive/expired with an Engine-shaped active caster tuple; both are unweighted simulator assumptions. The logged target is never treated as the aura holder.',
+        evidenceRefs,
+        options
       });
     }
   }
@@ -1429,8 +1569,8 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     const row = attackObservationRows[rowIndex];
     const skillName = row?.skill?.name;
     const actorKey = readObservationUnitKey(row?.actor);
-    const actorId = actorKey ? nativeByBattleKey.get(actorKey) : null;
-    const actor = actorId ? unitsById.get(actorId) : null;
+    const actorId = actorKey ? liveMechanicsMapGet(nativeByBattleKey, actorKey) : null;
+    const actor = actorId ? liveMechanicsMapGet(unitsById, actorId) : null;
     const combatClass = actor ? readProjectedCombatClass(actor) : null;
     const runicMomentumCandidate = combatClass === 'Magic Knight';
     const runeboundSlashCandidate = skillName === 'Runebound Slash'
@@ -1439,11 +1579,11 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     if (!runicMomentumCandidate && !runeboundSlashCandidate && !runeboundClassUnresolved) continue;
 
     const sourceLog = Number.isSafeInteger(row?.logId)
-      ? sourceLogById.get(row.logId) : null;
+      ? liveMechanicsMapGet(sourceLogById, row.logId) : null;
     const targetKey = readObservationUnitKey(row?.target);
     const recipientId = actorId;
-    const targetId = targetKey ? nativeByBattleKey.get(targetKey) : null;
-    const target = targetId ? unitsById.get(targetId) : null;
+    const targetId = targetKey ? liveMechanicsMapGet(nativeByBattleKey, targetKey) : null;
+    const target = targetId ? liveMechanicsMapGet(unitsById, targetId) : null;
     if (!sourceLog || sourceLog.kind !== 'attack'
         || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
         || row.source !== 'pvp_battle_state.php'
@@ -1486,7 +1626,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     const row = judgmentSealAttackObservationRows[rowIndex];
     if (row?.skill?.name !== 'Judgment Seal') continue;
     const sourceLog = Number.isSafeInteger(row.logId)
-      ? sourceLogById.get(row.logId) : null;
+      ? liveMechanicsMapGet(sourceLogById, row.logId) : null;
     if (!sourceLog || sourceLog.kind !== 'attack'
         || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
         || row.source !== 'pvp_battle_state.php'
@@ -1502,10 +1642,10 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         || !['ally', 'enemy'].includes(row.actor.side)
         || !['ally', 'enemy'].includes(row.target.side)) return null;
 
-    const actorId = nativeByBattleKey.get(readObservationUnitKey(row.actor));
-    const recipientId = nativeByBattleKey.get(readObservationUnitKey(row.target));
-    const actor = actorId ? unitsById.get(actorId) : null;
-    const recipient = recipientId ? unitsById.get(recipientId) : null;
+    const actorId = liveMechanicsMapGet(nativeByBattleKey, readObservationUnitKey(row.actor));
+    const recipientId = liveMechanicsMapGet(nativeByBattleKey, readObservationUnitKey(row.target));
+    const actor = actorId ? liveMechanicsMapGet(unitsById, actorId) : null;
+    const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
     if (!actor || !recipient
         || row.actor.side !== actor.side
         || row.target.side !== recipient.side
@@ -1531,8 +1671,8 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       sealRationale, actorId, sealDisposition);
 
     const effectsState = inspectJudgmentSealEffectProjection(recipient);
-    const sensitivityKey = JSON.stringify([recipientId, actorId]);
-    let sensitivity = judgmentSealSensitivityByRecipient.get(sensitivityKey);
+    const sensitivityKey = liveMechanicsJsonStringify([recipientId, actorId]);
+    let sensitivity = liveMechanicsMapGet(judgmentSealSensitivityByRecipient, sensitivityKey);
     if (!sensitivity) {
       sensitivity = {
         recipientId,
@@ -1541,11 +1681,11 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         events: [],
         patchEligible: true
       };
-      judgmentSealSensitivityByRecipient.set(sensitivityKey, sensitivity);
+      liveMechanicsMapSet(judgmentSealSensitivityByRecipient, sensitivityKey, sensitivity);
     } else if (sensitivity.applierLifeState !== applierLifeState) {
       sensitivity.applierLifeState = 'unresolved';
     }
-    sensitivity.events.push({
+    liveMechanicsArrayAppend(sensitivity.events, {
       logId: row.logId,
       evidenceRef: liveRef(matchId, row.logId),
       isFinalResponseEvent: row.logId === eventEvidence.cursor.lastLogId
@@ -1585,7 +1725,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     const event = sensitivity.events[0];
     const evidenceRefs = [event.evidenceRef];
     const applierDead = sensitivity.applierLifeState === 'dead';
-    judgmentSealHypothesisGroups.push({
+    liveMechanicsArrayAppend(judgmentSealHypothesisGroups, {
       id: 'judgment-seal-recipient-' + sensitivity.recipientId + '-' + event.logId,
       rationale: applierDead
         ? 'The final same-response Judgment Seal attack row identifies a candidate applier/recipient pair, and the same-response roster explicitly confirms that the applier is defeated. Neither application success nor the death-cleanup rule is known. Compare an inactive recipient against a persisted Engine-shaped 1.32 modifier; both are unweighted simulator assumptions, not claims of observed application or expiry.'
@@ -1641,9 +1781,9 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       evidenceRefs: row.evidenceRefs.sort()
     }))
     .sort((a, b) => a.mechanic.localeCompare(b.mechanic)
-      || String(a.targetScope ?? 'recipient').localeCompare(String(b.targetScope ?? 'recipient'))
-      || String(a.recipientId ?? '').localeCompare(String(b.recipientId ?? ''))
-      || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
+      || LIVE_MECHANICS_STRING(a.targetScope ?? 'recipient').localeCompare(LIVE_MECHANICS_STRING(b.targetScope ?? 'recipient'))
+      || LIVE_MECHANICS_STRING(a.recipientId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.recipientId ?? ''))
+      || LIVE_MECHANICS_STRING(a.sourceActorId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.sourceActorId ?? '')));
 
   const hypothesisGroupArrays = [
     aegisHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
@@ -1741,7 +1881,7 @@ function createLiveMechanicsHypothesisSession({
   }
 
   function provide(input = {}) {
-    const matchId = String(input.matchId ?? '');
+    const matchId = LIVE_MECHANICS_STRING(input.matchId ?? '');
     const actorId = typeof input.actorId === 'string' && input.actorId.trim()
       ? input.actorId : null;
     const evidence = input.eventEvidence;
@@ -1756,7 +1896,7 @@ function createLiveMechanicsHypothesisSession({
     if (evidence?.cursor?.status !== 'contiguous_response_batch_only'
         || !Number.isSafeInteger(cursor.sinceLogId) || !Number.isSafeInteger(cursor.lastLogId)
         || cursor.sinceLogId > cursor.lastLogId
-        || String(evidence.matchId) !== matchId
+        || LIVE_MECHANICS_STRING(evidence.matchId) !== matchId
         || !actorId
         || Number(evidence.turnNo) !== Number(input.turnNo)
         || !Array.isArray(evidence.logRows)
@@ -1788,18 +1928,18 @@ function createLiveMechanicsHypothesisSession({
       const mappingEntry = nativeMappingEntries[mappingIndex];
       const nativeId = mappingEntry[0];
       const battleKeyValue = mappingEntry[1];
-      const battleKey = String(battleKeyValue ?? '');
-      if (!nativeId || !battleKey || nativeByBattleKey.has(battleKey)
-          || battleKeyByNativeId.has(String(nativeId))) {
+      const battleKey = LIVE_MECHANICS_STRING(battleKeyValue ?? '');
+      if (!nativeId || !battleKey || liveMechanicsMapHas(nativeByBattleKey, battleKey)
+          || liveMechanicsMapHas(battleKeyByNativeId, LIVE_MECHANICS_STRING(nativeId))) {
         return rejectUnverifiableInput('aegis_session_mapping_unverifiable');
       }
-      nativeByBattleKey.set(battleKey, String(nativeId));
-      battleKeyByNativeId.set(String(nativeId), battleKey);
+      liveMechanicsMapSet(nativeByBattleKey, battleKey, LIVE_MECHANICS_STRING(nativeId));
+      liveMechanicsMapSet(battleKeyByNativeId, LIVE_MECHANICS_STRING(nativeId), battleKey);
     }
     const units = new Map();
     for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
       const unit = roster[rosterIndex];
-      units.set(String(unit?.id ?? ''), unit);
+      liveMechanicsMapSet(units, LIVE_MECHANICS_STRING(unit?.id ?? ''), unit);
     }
     const sourceLogById = indexSourceLogRows(evidence.logRows);
     const recognizedAegisRows = [];
@@ -1816,24 +1956,24 @@ function createLiveMechanicsHypothesisSession({
       }
       liveMechanicsSetAdd(seenAegisLogIds, resolved.logId);
       recognizedAegisSourceRows.add(row);
-      recognizedAegisRows.push(resolved);
+      liveMechanicsArrayAppend(recognizedAegisRows, resolved);
     }
     const actionIntervals = [];
     for (const [recipientId, relation] of relations) {
-      const recipient = units.get(recipientId);
+      const recipient = liveMechanicsMapGet(units, recipientId);
       if (!recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
-        actionIntervals.push({
+        liveMechanicsArrayAppend(actionIntervals, {
           afterLogId: Math.max(relation.lastProcessedLogId, relation.eventLogId)
         });
       }
     }
     for (let rowIndex = 0; rowIndex < recognizedAegisRows.length; rowIndex += 1) {
       const row = recognizedAegisRows[rowIndex];
-      const recipient = units.get(row.recipientId);
+      const recipient = liveMechanicsMapGet(units, row.recipientId);
       if (!recipient || !Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
         // A new cast starts a fresh relation clock; earlier rows in the same
         // contiguous response predate this relation and cannot consume it.
-        actionIntervals.push({ afterLogId: row.logId });
+        liveMechanicsArrayAppend(actionIntervals, { afterLogId: row.logId });
       }
     }
     let actionRows = [];
@@ -1857,7 +1997,7 @@ function createLiveMechanicsHypothesisSession({
     // Advance existing relation clocks using only subsequent, uniquely keyed
     // protector-owned action rows from the contiguous response batch.
     for (const [recipientId, relation] of relations) {
-      const recipient = units.get(recipientId);
+      const recipient = liveMechanicsMapGet(units, recipientId);
       if (!recipient) {
         markCoverageIncomplete('aegis_relation_recipient_missing');
         continue;
@@ -1867,11 +2007,11 @@ function createLiveMechanicsHypothesisSession({
         relations.delete(recipientId);
         continue;
       }
-      const protectorId = nativeByBattleKey.get(relation.protectorKey);
-      const protector = protectorId ? units.get(protectorId) : null;
+      const protectorId = liveMechanicsMapGet(nativeByBattleKey, relation.protectorKey);
+      const protector = protectorId ? liveMechanicsMapGet(units, protectorId) : null;
       if (!protector || protectorId !== relation.protectorId
           || protectorId === recipientId
-          || battleKeyByNativeId.get(recipientId) !== relation.recipientKey
+          || liveMechanicsMapGet(battleKeyByNativeId, recipientId) !== relation.recipientKey
           || protector.side !== recipient.side) {
         markCoverageIncomplete('aegis_relation_identity_lost');
         continue;
@@ -1899,14 +2039,14 @@ function createLiveMechanicsHypothesisSession({
       // The resolver returned a detached scalar snapshot. Never reread the
       // caller-owned observation after its descriptor validation boundary.
       const { protectorId, recipientId, actorKey, targetKey, logId, skillName } = row;
-      const protector = units.get(protectorId);
-      const recipient = units.get(recipientId);
+      const protector = liveMechanicsMapGet(units, protectorId);
+      const recipient = liveMechanicsMapGet(units, recipientId);
       if (!protector || !recipient || protectorId === recipientId) {
         markCoverageIncomplete('aegis_event_identity_unresolved');
         continue;
       }
       if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
-      const prior = relations.get(recipientId);
+      const prior = liveMechanicsMapGet(relations, recipientId);
       if (prior && prior.protectorId !== protectorId) {
         // The Engine rejects an active foreign protector and has no
         // replacement-priority rule. Preserve the original relation and
@@ -1922,7 +2062,7 @@ function createLiveMechanicsHypothesisSession({
       }
       // Same-protector refresh is the only replacement the Engine contract
       // permits. It restarts this pair's event cursor and action clock.
-      relations.set(recipientId, {
+      liveMechanicsMapSet(relations, recipientId, {
         protectorId,
         protectorKey: actorKey,
         recipientKey: targetKey,
@@ -1965,8 +2105,8 @@ function createLiveMechanicsHypothesisSession({
     if (relations.size === 0 && effectObservations.length === 0) return null;
 
     const rememberedAegis = [...relations.entries()].map(([recipientId, row]) => {
-      const protector = units.get(row.protectorId);
-      const recipient = units.get(recipientId);
+      const protector = liveMechanicsMapGet(units, row.protectorId);
+      const recipient = liveMechanicsMapGet(units, recipientId);
       if (!protector || !recipient) {
         markCoverageIncomplete('aegis_relation_identity_lost');
         throwIfCoverageIncomplete();
