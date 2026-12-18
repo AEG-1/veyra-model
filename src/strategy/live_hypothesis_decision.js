@@ -1089,6 +1089,17 @@ function preflightSourceFieldStatesForClone(roster) {
       fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
         'source-field sidecars must be inspectable before hypothesis snapshotting');
     }
+    const guardedFields = [
+      'id', 'alive', 'hp', 'tauntTurnsRemaining',
+      'tauntSkipNextOwnerEnd', 'tauntSource', 'sourceFieldStates'
+    ];
+    for (let fieldIndex = 0; fieldIndex < guardedFields.length; fieldIndex += 1) {
+      const descriptor = rowDescriptors[guardedFields[fieldIndex]];
+      if (descriptor && !hasValueDescriptor(descriptor)) {
+        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+          guardedFields[fieldIndex] + ' accessor cannot be cloned before source validation');
+      }
+    }
     const sidecarDescriptor = rowDescriptors.sourceFieldStates;
     if (!sidecarDescriptor) continue;
     if (!hasValueDescriptor(sidecarDescriptor) || sidecarDescriptor.enumerable !== true) {
