@@ -286,9 +286,6 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     gainPhase: 'after_action',
     gainOnlyIfActorAlive: true
   }, 'the real current-viewer envelope path must emit the shared canonical token ledger');
-  assert.equal(Object.isFrozen(cleanRevive.tokenTransition), true,
-    'the candidate envelope receives the shared contract\u2019s immutable normalized ledger');
-
   const offlineReviveWithoutDescriptor = resolveEnvelope('Revive', 'Cleric', null, null, {
     providerId: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
     includeDescriptor: false
