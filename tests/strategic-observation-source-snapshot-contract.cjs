@@ -286,15 +286,27 @@ function projectedOpponent(input) {
         return Reflect.getOwnPropertyDescriptor(target, key);
       }
     });
+    let selectorError = null;
+    let iteratorCallsBeforeCleanup = null;
     try {
-      assert.throws(() => selectorInputFor(poisonIteratorAction),
-        /actor-observable snapshot intrinsic changed during caller reflection/);
-      assert.equal(poisoned, true);
-      assert.equal(poisonedIteratorCalls, 0,
-        'the selector must detect a poisoned iterator before ambient traversal');
+      try {
+        selectorInputFor(poisonIteratorAction);
+      } catch (error) {
+        selectorError = error;
+      }
+      // Capture this before running assertion helpers: Node's own assertion
+      // machinery may legitimately use the ambient array iterator.
+      iteratorCallsBeforeCleanup = poisonedIteratorCalls;
     } finally {
       Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
     }
+    assert.ok(selectorError,
+      'the selector must reject a changed intrinsic before processing the candidate');
+    assert.match(selectorError.message,
+      /actor-observable snapshot intrinsic changed during caller reflection/);
+    assert.equal(poisoned, true);
+    assert.equal(iteratorCallsBeforeCleanup, 0,
+      'the selector must detect a poisoned iterator before ambient traversal');
     assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
       originalIteratorDescriptor,
       'the hostile iterator canary restores the exact original descriptor');
