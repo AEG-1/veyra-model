@@ -9000,6 +9000,7 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
   let priorDescriptors = null;
   let matchedPrior = false;
   let effectStaged = false;
+  const stagedRows = new EFFECTS_ARRAY_CONSTRUCTOR();
   if (originalQueue) {
     let queuePrototype;
     let lengthDescriptor;
@@ -9099,8 +9100,22 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
           effectsAppendArrayValue(stagedQueue, effect);
           effectStaged = true;
         }
-      } else {
+      } else if (effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, row)) {
+        // Exact module-issued rows are immutable by external aliasing policy
+        // and may safely retain identity in the next staged queue.
         effectsAppendArrayValue(stagedQueue, row);
+      } else {
+        // Reflection above captured all four values without property reads.
+        // Detach restored/caller-owned rows so later ticks cannot execute
+        // Proxy get/set traps or observe mutations through external aliases.
+        const stagedRow = {
+          targetId: rowDescriptors.targetId.value,
+          damage: rowDescriptors.damage.value,
+          turnsRemaining: rowDescriptors.turnsRemaining.value,
+          poisonedMultiplier: rowDescriptors.poisonedMultiplier.value
+        };
+        effectsAppendArrayValue(stagedQueue, stagedRow);
+        effectsAppendArrayValue(stagedRows, stagedRow);
       }
     }
   }
@@ -9115,6 +9130,7 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
     priorDescriptors,
     effect,
     effectStaged,
+    stagedRows,
     refreshed: matchedPrior,
     updatedFields: [],
     ownerCommitted: false
@@ -9180,6 +9196,9 @@ function commitBlackSkyRainQueue(owner, prepared) {
   prepared.ownerCommitted = true;
   if (prepared.effectStaged) {
     effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, prepared.effect);
+  }
+  for (let index = 0; index < prepared.stagedRows.length; index += 1) {
+    effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS, prepared.stagedRows[index]);
   }
 }
 function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, applyImmediately = true } = {}) {
