@@ -2049,14 +2049,16 @@ function addCombatProfile(row, values = {}) {
     'the same account/turn with a new response uses the new actor profile rather than a cached prior value');
   assert.notEqual(changedActor.currentCombatProfile.lastLogId, null);
   assert.notEqual(changedActor.attackCore, actor.attackCore);
+  const changedEngineActor = engineCombatant(changedActor);
+  const changedEngineTarget = engineCombatant(changedBridge.roster.find(unit => unit.side === 'enemy'));
   const changedEngineResult = combatEngine.resolveAttack({
-    attacker: engineCombatant(changedActor),
-    defender: engineCombatant(changedBridge.roster.find(unit => unit.side === 'enemy')),
+    attacker: changedEngineActor,
+    defender: changedEngineTarget,
     skill: { name: 'Slash' },
     eventKey: 'r244-current-actor-profile-engine-consumption-updated',
     rng: new RandomStream(9042),
     procConfig: [],
-    combatants: changedBridge.roster.map(engineCombatant),
+    combatants: [changedEngineActor, changedEngineTarget],
     resourceTransition: null
   });
   assert.equal(changedEngineResult.base.targetBase, 201,
