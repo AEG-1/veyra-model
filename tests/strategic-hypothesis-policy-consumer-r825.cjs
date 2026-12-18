@@ -3787,6 +3787,42 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     'invalid resource inputs are rejected before the action resolver can mutate a world');
   assert.deepEqual(baseline, baselineBefore,
     'invalid resource transition data cannot mutate the caller-owned state');
+
+  // A resolver is not allowed to publish its own resource value or maximum
+  // alongside the declared action transition. Both a valid-but-changed value
+  // and a maximum that conflicts with the action's captured max must fail
+  // through the same typed conflict boundary, before resource/token settlement.
+  for (const mutation of [
+    { field: 'resource', value: 5, expectedReadErrorCode: null },
+    { field: 'resourceMax', value: 90, expectedReadErrorCode: 'RESOURCE_TRANSITION_MISMATCH' }
+  ]) {
+    let conflictResolverCalls = 0;
+    assert.throws(() => StrategicPolicy.chooseStrategicMove({
+      state: { combatants: baseline },
+      actorId: actor.id,
+      legalActions: [supportAction],
+      actionResolvers: {
+        'Sanctified Breach'({ state }) {
+          conflictResolverCalls += 1;
+          const afterState = structuredClone(state);
+          const afterActor = afterState.find(unit => unit.id === actor.id);
+          afterActor[mutation.field] = mutation.value;
+          return { afterState, events: [], uncertainty: [] };
+        }
+      },
+      luckSamples: 0
+    }), error => error?.code === 'STRATEGY_DETERMINISTIC_RESOURCE_LEDGER_CONFLICT'
+      && error.expected?.value === 0
+      && error.expected?.max === 100
+      && (mutation.field === 'resource'
+        ? error.actual?.value === mutation.value
+        : error.resourceReadErrorCode === mutation.expectedReadErrorCode),
+    'resolver-side ' + mutation.field + ' mutation must be normalized to a resource-ledger conflict');
+    assert.equal(conflictResolverCalls, 1,
+      'the resource-ledger conflict is detected after the resolver and before settlement');
+    assert.deepEqual(baseline, baselineBefore,
+      'resolver-side ' + mutation.field + ' mutation cannot publish resource or token changes');
+  }
 }
 
-console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability, advanced-resource parity and no probability/live-action authorization.');
+console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability, advanced-resource parity, resolver-ledger conflict rejection and no probability/live-action authorization.');
