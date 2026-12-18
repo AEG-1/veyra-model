@@ -987,10 +987,24 @@ function validateTokenTransition(actor, transition, skillName) {
   if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
     throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
   }
-  if (actor.tokensMax != null && actor.tokensMax !== transition.max) {
-    const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
-    error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
-    throw error;
+  const actorTokensMaxDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
+  if (actorTokensMaxDescriptor) {
+    // A present null/undefined/malformed maximum is not the same as an absent
+    // maximum. Only a genuinely absent field may inherit the explicit cap in
+    // this action's validated token-transition ledger.
+    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actorTokensMaxDescriptor.value)
+        || actorTokensMaxDescriptor.value < 0) {
+      throw tokenLedgerError(
+        'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'not_nonnegative_safe_integer'
+      );
+    }
+    if (actorTokensMaxDescriptor.value !== transition.max) {
+      const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
+      error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
+      error.expected = transition.max;
+      error.actual = actorTokensMaxDescriptor.value;
+      throw error;
+    }
   }
   if (transition.cost > actor.tokens) {
     const error = new Error(`action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`);
@@ -1021,8 +1035,7 @@ function applyTokenGain(actor, token) {
     error.actual = tokensBeforeDescriptor.value;
     throw error;
   }
-  if (tokensMaxBeforeDescriptor && tokensMaxBeforeDescriptor.value != null
-      && tokensMaxBeforeDescriptor.value !== token.max) {
+  if (tokensMaxBeforeDescriptor && tokensMaxBeforeDescriptor.value !== token.max) {
     const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
     error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
     error.expected = token.max;
@@ -1047,15 +1060,9 @@ function applyTokenGain(actor, token) {
   const requestedGain = gainAllowed ? token.gain : 0;
   const after = Math.min(token.max, beforeGain + requestedGain);
   const tokensAfterDescriptor = { ...tokensBeforeDescriptor, value: after };
-  const writeTokenMax = !tokensMaxBeforeDescriptor || tokensMaxBeforeDescriptor.value == null;
-  if (writeTokenMax && tokensMaxBeforeDescriptor
-      && tokensMaxBeforeDescriptor.writable !== true) {
-    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'not_writable');
-  }
+  const writeTokenMax = !tokensMaxBeforeDescriptor;
   const tokensMaxAfterDescriptor = writeTokenMax
-    ? (tokensMaxBeforeDescriptor
-      ? { ...tokensMaxBeforeDescriptor, value: token.max }
-      : { value: token.max, writable: true, enumerable: true, configurable: true })
+    ? { value: token.max, writable: true, enumerable: true, configurable: true }
     : tokensMaxBeforeDescriptor;
 
   // The token balance and optional maximum are one bridge-owned ledger write.
