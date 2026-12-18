@@ -2,6 +2,7 @@
 'use strict';
 
 const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } = __require("src/strategy/opponent_runtime_state_belief.js");
+const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const ACTOR_OBSERVATION_OBJECT = Object;
 const ACTOR_OBSERVATION_REFLECT = Reflect;
@@ -1436,6 +1437,7 @@ module.exports = {
   createVeyraObservationKeyProvider,
   auditHiddenProfileDomainContract,
   buildOpponentRuntimeStateBelief,
-  projectOpponentRuntimeStateFeatures
+  projectOpponentRuntimeStateFeatures,
+  projectResponseEventSequenceR246: LiveCombatStatObservationR246.projectResponseEventSequenceR246
 };
 

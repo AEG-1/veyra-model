@@ -25,7 +25,8 @@
     "test:training-evaluation": "node scripts/run-test-groups.js training-evaluation",
     "test:historical-data": "node scripts/run-test-groups.js historical-data",
     "test:repository-build-integrity": "node scripts/run-test-groups.js repository-build-integrity",
-    "benchmark:r824": "npm run build:refresh && node tests/opponent-policy-engine-full-dimension-scale-r824.cjs"
+    "benchmark:r824": "npm run build:refresh && node tests/opponent-policy-engine-full-dimension-scale-r824.cjs",
+    "build:userscript:shadow-release": "node scripts/build-userscript.js --shadow-prerelease"
   },
   "engines": {
     "node": ">=18"

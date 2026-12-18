@@ -10,7 +10,7 @@ const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
 const inference = global.__require('src/strategy/wpr_model_inference.js');
 const CurrentBeliefProvider = global.__require('src/strategy/opponent_runtime_state_belief.js');
-assert.equal(CurrentBeliefProvider.FEATURE_SCHEMA, 'veyra.opponent_runtime_state_features.v1.11.0',
+assert.equal(CurrentBeliefProvider.FEATURE_SCHEMA, 'veyra.opponent_runtime_state_features.v1.12.0',
   'WPR inference contract must track the exact maintained R246 belief producer schema');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
@@ -662,7 +662,10 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
 
 
 const beliefProjection = {
-  schema: CurrentBeliefProvider.FEATURE_SCHEMA,
+  // This fixture models the accepted R558 v1.11 WPR schema. The current
+  // R246 provider v1.12 projection remains WPR-unready until an authenticated
+  // exclusive action cursor exists; its rejection is tested below.
+  schema: 'veyra.opponent_runtime_state_features.v1.11.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
@@ -882,7 +885,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
 
 // Version admission stays exact: retired v1.4/v1.10 and not-yet-integrated
-// future projections cannot borrow the current v1.11 decision-time contract.
+// future projections cannot borrow the current v1.12 decision-time contract.
 for (const unsupportedSchema of [
   'veyra.opponent_runtime_state_features.v1.4.0',
   'veyra.opponent_runtime_state_features.v1.10.0',
@@ -1038,7 +1041,7 @@ for (let index = 0; index < 32; index++) {
   });
 }
 const scaleProjection = {
-  schema: CurrentBeliefProvider.FEATURE_SCHEMA,
+  schema: 'veyra.opponent_runtime_state_features.v1.11.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
