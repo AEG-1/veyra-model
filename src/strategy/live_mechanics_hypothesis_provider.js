@@ -675,6 +675,7 @@ function buildLiveMechanicsHypothesisSet({
   // Use only the maintained Aegis mechanic with an explicit Engine state
   // contract; do not invent arbitrary effect objects from untyped page fields.
 const seenAegisLogIds = new LIVE_MECHANICS_SET();
+const aegisObservedLogIds = [];
   for (let rowIndex = 0; rowIndex < eventEvidence.supportObservations.length; rowIndex += 1) {
     const row = eventEvidence.supportObservations[rowIndex];
     const resolved = resolveAegisInterventionRow(
@@ -686,6 +687,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     // rows generate a partial Aegis/Party AP scenario product.
     if (!resolved.valid || liveMechanicsSetHas(seenAegisLogIds, resolved.logId)) return null;
     liveMechanicsSetAdd(seenAegisLogIds, resolved.logId);
+    liveMechanicsArrayAppend(aegisObservedLogIds, resolved.logId);
     const {
       logId, protectorId, recipientId, skillName, observedProtectorActions,
       protector, recipient
@@ -798,6 +800,159 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     })
     .filter(Boolean);
 
+  // R423 requires a whole-roster own-data Aegis ledger, but the maintained
+  // R244 adapter currently does not project that field. A logged Aegis event
+  // gives us a same-match anchor for bounded alternatives on other living
+  // same-side recipients; it does not prove those recipients are unprotected.
+  // Preserve source-present ledgers, reject inherited/accessor/malformed state,
+  // and make every synthesized ledger an explicit simulator assumption.
+  const aegisRosterLedgerHypothesisGroups = [];
+  const aegisRosterLedgerScaffoldPatches = [];
+  const aegisRosterLedgerUnknownIds = [];
+  const aegisActor = liveMechanicsMapGet(unitsById, actorId);
+  const aegisActorSide = readOwnNonemptyText(aegisActor, 'side');
+  const aegisEventEvidenceRefs = aegisObservedLogIds.map(logId => liveRef(matchId, logId));
+  if (aegisObservedLogIds.length > 0) {
+    const eventRecipientIds = new Set();
+    for (const recipientId of latestAegisByRecipient.keys()) eventRecipientIds.add(recipientId);
+    for (let rosterIndex = 0; rosterIndex < currentRoster.length; rosterIndex += 1) {
+      const unit = currentRoster[rosterIndex];
+      if (!unit || typeof unit !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(unit)) return null;
+      const unitIdValue = readOwnNonemptyText(unit, 'id');
+      if (!unitIdValue) return null;
+      const unitId = LIVE_MECHANICS_STRING(unitIdValue);
+      const ownLedger = (() => {
+        try { return LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'aegisProtections'); }
+        catch (_reflectionError) { return null; }
+      })();
+      if (ownLedger) {
+        if (!hasOwnDataDescriptorValue(ownLedger) || ownLedger.enumerable !== true
+            || !LIVE_MECHANICS_ARRAY_IS_ARRAY(ownLedger.value)) return null;
+        try {
+          Effects.validateAegisProtectionState(unit);
+        } catch (_invalidSourceLedger) {
+          return null;
+        }
+        continue;
+      }
+      // An inherited ledger is not an absent ledger. Nor is an accessor,
+      // malformed knownness sidecar or failed prototype inspection evidence
+      // that the current source contains no protection.
+      let prototype;
+      try {
+        prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(unit);
+        for (let depth = 0; prototype !== null; depth += 1) {
+          if (depth >= 64
+              || LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(prototype, 'aegisProtections')) {
+            return null;
+          }
+          prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(prototype);
+        }
+      } catch (_prototypeFailure) {
+        return null;
+      }
+      const sourceStates = readOwnDataValue(unit, 'sourceFieldStates');
+      if (sourceStates.present) {
+        if (!sourceStates.valid || !sourceStates.value
+            || typeof sourceStates.value !== 'object'
+            || LIVE_MECHANICS_ARRAY_IS_ARRAY(sourceStates.value)) return null;
+        const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+          sourceStates.value, 'aegisProtections'
+        );
+        if (stateDescriptor) {
+          if (!hasOwnDataDescriptorValue(stateDescriptor) || stateDescriptor.enumerable !== true
+              || typeof stateDescriptor.value !== 'string') return null;
+          // Only an explicit source-absent tag can be treated as known absent.
+          // Other source-present/unknown states must not be converted to [].
+          if (stateDescriptor.value !== 'absent') return null;
+        }
+      }
+
+      const slotVacant = readOwnDataValue(unit, 'slotVacant');
+      if (slotVacant.present && (!slotVacant.valid || typeof slotVacant.value !== 'boolean')) return null;
+      if (slotVacant.valid && slotVacant.value === true) continue;
+      const side = readOwnNonemptyText(unit, 'side');
+      const alive = readOwnDataValue(unit, 'alive');
+      const hp = readOwnDataValue(unit, 'hp');
+      const targetable = Boolean(side && aegisActorSide && side === aegisActorSide
+        && unitId !== actorId && alive.valid && alive.value === true
+        && hp.valid && typeof hp.value === 'number'
+        && LIVE_MECHANICS_NUMBER_IS_FINITE(hp.value) && hp.value > 0);
+      aegisRosterLedgerUnknownIds.push(unitId);
+
+      if (eventRecipientIds.has(unitId)) continue; // The event-duration group owns this row.
+      if (!targetable) {
+        // Actor/enemy/defeated rows are not current Aegis recipients, but the
+        // strict shared provider still needs an explicit ledger to validate a
+        // complete roster. This empty ledger is only scenario scaffolding and
+        // is reported below as unmodeled, never as an observed absence.
+        liveMechanicsArrayAppend(aegisRosterLedgerScaffoldPatches, {
+          unitId, path: ['aegisProtections'], op: 'set', value: []
+        });
+        continue;
+      }
+
+      const foreignPaladinIds = [];
+      for (let protectorIndex = 0; protectorIndex < currentRoster.length; protectorIndex += 1) {
+        const protector = currentRoster[protectorIndex];
+        if (!protector || typeof protector !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(protector)) continue;
+        const protectorId = readOwnNonemptyText(protector, 'id');
+        const protectorSide = readOwnNonemptyText(protector, 'side');
+        if (!protectorId || protectorId === unitId || protectorId === actorId
+            || protectorSide !== side) continue;
+        const protectorVacant = readOwnDataValue(protector, 'slotVacant');
+        const protectorAlive = readOwnDataValue(protector, 'alive');
+        const protectorHp = readOwnDataValue(protector, 'hp');
+        if ((protectorVacant.valid && protectorVacant.value === true)
+            || !protectorAlive.valid || protectorAlive.value !== true
+            || !protectorHp.valid || typeof protectorHp.value !== 'number'
+            || !LIVE_MECHANICS_NUMBER_IS_FINITE(protectorHp.value) || protectorHp.value <= 0) continue;
+        if (readProjectedCombatClass(protector) === 'Paladin') {
+          liveMechanicsArrayAppend(foreignPaladinIds, LIVE_MECHANICS_STRING(protectorId));
+        }
+      }
+      if (foreignPaladinIds.length === 0) {
+        liveMechanicsArrayAppend(aegisRosterLedgerScaffoldPatches, {
+          unitId, path: ['aegisProtections'], op: 'set', value: []
+        });
+        continue;
+      }
+      const options = [{
+        id: 'no_observed_foreign_protection_assumption',
+        assumption: 'Simulator assumption: no other same-side Paladin currently has an active Aegis link on this recipient. The R244 response does not expose this recipient ledger.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs: aegisEventEvidenceRefs,
+        patches: [{ unitId, path: ['aegisProtections'], op: 'set', value: [] }]
+      }];
+      for (let protectorIndex = 0; protectorIndex < foreignPaladinIds.length; protectorIndex += 1) {
+        const protectorId = foreignPaladinIds[protectorIndex];
+        options.push({
+          id: 'possible_foreign_protector_' + protectorIndex,
+          assumption: 'Simulator assumption: another same-side Paladin may still own an active Aegis link on this recipient. The one-action clock is only a candidate-availability probe; actual duration, refresh history and simultaneous protector overlap are unobserved.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs: aegisEventEvidenceRefs,
+          patches: [{
+            unitId, path: ['aegisProtections'], op: 'set',
+            value: [{
+              protectorId,
+              actionsRemaining: 1,
+              sacredOathExtended: false,
+              source: 'Aegis Intervention'
+            }]
+          }]
+        });
+      }
+      aegisRosterLedgerHypothesisGroups.push({
+        id: 'aegis-unprojected-recipient-' + rosterIndex,
+        rationale: 'The R244 roster omits this recipient Aegis ledger. Enumerate the no-foreign-protection case and each known living same-side Paladin as a possible foreign protector; every option remains a simulator assumption.',
+        evidenceRefs: aegisEventEvidenceRefs,
+        options
+      });
+    }
+  }
+
   // Redirect/overkill allocation has no source-backed rule. Keep the two
   // explicit allocation alternatives in the same live Engine hypothesis path
   // as the observed recipient relation; they are simulator assumptions only.
@@ -821,7 +976,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     }
   }
   aegisOverkillEvidenceRefs.sort();
-  const aegisOverkillPolicyGroups = aegisOverkillEvidenceRefs.length === 0 ? [] : [{
+  let aegisOverkillPolicyGroups = aegisOverkillEvidenceRefs.length === 0 ? [] : [{
     id: 'aegis-redirect-overkill-allocation',
     rationale: 'The maintained Engine preserves the incoming 50/50 floor/remainder split and rejects when either participant share exceeds available HP. No source evidence selects cap versus overflow redistribution; both are explicit simulator-only alternatives and carry no probability.',
     evidenceRefs: aegisOverkillEvidenceRefs,
@@ -845,7 +1000,52 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     ]
   }];
 
-  // R246 status observations describe an application or refresh. The maintained
+  // R246 status observations describe an application or refresh.
+  if (aegisOverkillPolicyGroups.length === 0 && aegisRosterLedgerHypothesisGroups.length > 0) {
+    // A newly modeled foreign-protection possibility can enter the Engine
+    // damage path too. Keep the existing two allocation alternatives attached
+    // to the same exact Aegis event evidence rather than silently choosing one.
+    aegisOverkillPolicyGroups = [{
+      id: 'aegis-redirect-overkill-allocation',
+      rationale: 'The maintained Engine preserves the incoming 50/50 floor/remainder split and rejects when either participant share exceeds available HP. No source evidence selects cap versus overflow redistribution; both are explicit simulator-only alternatives and carry no probability.',
+      evidenceRefs: aegisEventEvidenceRefs,
+      options: [
+        {
+          id: 'cap_each_participant_at_available_hp',
+          assumption: 'Simulator assumption: retain each initial half-share and cap that participant at available HP; damage in excess of both participants’ capacities is discarded.',
+          evidenceClass: 'simulator_assumption',
+          evidenceRefs: aegisEventEvidenceRefs,
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+        },
+        {
+          id: 'redistribute_overflow_to_other_participant',
+          assumption: 'Simulator assumption: retain the initial half-share, then transfer only a participant’s excess share to the other participant; any amount beyond both participants’ remaining HP is discarded.',
+          evidenceClass: 'simulator_assumption',
+          evidenceRefs: aegisEventEvidenceRefs,
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+        }
+      ]
+    }];
+  }
+
+  const aegisLedgerCarrierGroup = aegisHypothesisGroups[0]
+    || aegisRosterLedgerHypothesisGroups[0]
+    || aegisOverkillPolicyGroups[0]
+    || null;
+  if (aegisLedgerCarrierGroup && aegisRosterLedgerScaffoldPatches.length > 0) {
+    // The first Aegis family group is selected in every Cartesian-product
+    // world. Attach actor/enemy/dead-row ledger scaffolding to every option of
+    // that one group so no emitted world reaches R423 with a partial roster.
+    for (let optionIndex = 0; optionIndex < aegisLedgerCarrierGroup.options.length; optionIndex += 1) {
+      const option = aegisLedgerCarrierGroup.options[optionIndex];
+      for (let patchIndex = 0; patchIndex < aegisRosterLedgerScaffoldPatches.length; patchIndex += 1) {
+        liveMechanicsArrayAppend(option.patches, aegisRosterLedgerScaffoldPatches[patchIndex]);
+      }
+    }
+  }
+ The maintained
   // Engine preserves the larger existing clock for both Poison and Bleed, so
   // event duration is not a bound on current remaining state. Keep such rows
   // visible as unmodeled mechanics instead of inventing a finite clock range.
@@ -879,6 +1079,22 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     const evidenceRef = liveRef(matchId, logId);
     if (!liveMechanicsArrayIncludes(unmodeled.evidenceRefs, evidenceRef)) liveMechanicsArrayAppend(unmodeled.evidenceRefs, evidenceRef);
     return true;
+  }
+
+  if (aegisLedgerCarrierGroup && aegisRosterLedgerUnknownIds.length > 0) {
+    // The exact event row anchors the current match, not every roster ledger.
+    // Preserve this gap as unmodeled so scenario scores remain conditional and
+    // can never qualify live submission or calibrated probabilities.
+    for (let logIndex = 0; logIndex < aegisObservedLogIds.length; logIndex += 1) {
+      const logId = aegisObservedLogIds[logIndex];
+      recordUnmodeledMechanic(
+        'Aegis Intervention', null, logId,
+        'R244 does not project every combatant aegisProtections ledger. Per-recipient no-foreign/known-Paladin alternatives are bounded simulator assumptions only; own-protector state, other duration/refresh history and simultaneous foreign-protector overlap remain unmodeled.',
+        actorId,
+        'whole_roster_aegis_ledgers_not_projected',
+        'global'
+      );
+    }
   }
 
   function recordIncompleteStatusObservation(row, disposition, rationale, forceUnclassified = false) {
@@ -2353,7 +2569,7 @@ const tokenTransitionHypothesisGroups = [];
 
 
     const hypothesisGroupArrays = [
-    aegisHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
+    aegisHypothesisGroups, aegisRosterLedgerHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
     eligibleFrostfireHypothesisGroups, judgmentSealHypothesisGroups, tauntHypothesisGroups,
     tokenTransitionHypothesisGroups
   ];
