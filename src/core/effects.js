@@ -6904,6 +6904,21 @@ function snapshotCombatantIdentityState(unit) {
   return snapshot;
 }
 
+function shieldSourceDescriptorMatches(current, expected) {
+  if (current == null || expected == null) return current == null && expected == null;
+  const currentHasValue = effectsHasOwnProperty(current, 'value');
+  const expectedHasValue = effectsHasOwnProperty(expected, 'value');
+  if (currentHasValue !== expectedHasValue
+      || current.enumerable !== expected.enumerable
+      || current.configurable !== expected.configurable) return false;
+  if (currentHasValue) {
+    return current.writable === expected.writable
+      && EFFECTS_OBJECT_IS(current.value, expected.value);
+  }
+  return EFFECTS_OBJECT_IS(current.get, expected.get)
+    && EFFECTS_OBJECT_IS(current.set, expected.set);
+}
+
 function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } = {}) {
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
@@ -6924,6 +6939,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   normalizeShieldGrantIdentity(identityDescriptor.value, 'id');
 
   const snapshot = Object.create(null);
+  const sourceReadSet = [];
   const ledgerFields = [
     'oathShieldLayer',
     'manaShieldLayer',
@@ -6952,6 +6968,10 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
         shieldLedgerInputFailure(unit, field, 'reflection_failure');
       }
     }
+    effectsAppendArrayValue(sourceReadSet, {
+      field,
+      descriptor: descriptor || null
+    });
     if (!descriptor) {
       // Required shield ledgers/counters are deliberately left absent so their
       // existing validators emit the established source-specific missing-state
@@ -7023,8 +7043,31 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   }
   validateRadiantGuardSacredOathBundleState(ledgerSnapshot, { allowAbsent: false });
   validateRunicSkillCoGrantBundleState(ledgerSnapshot, { allowAbsent: false });
+  const inspectedLedger = inspectShieldLedger(ledgerSnapshot);
+
+  // Nested layer snapshots and all scalar fields must still describe one
+  // coherent recipient. In particular, a later shield descriptor trap must
+  // not change the live recipient ID after the earlier ID was bound to the
+  // detached snapshot. Revalidate the bounded top-level read set in forward,
+  // reverse and final forward order before returning any grant-ready state.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < sourceReadSet.length; offset += 1) {
+      const index = reverse ? sourceReadSet.length - 1 - offset : offset;
+      const entry = sourceReadSet[index];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, entry.field);
+      } catch (_reflectionError) {
+        shieldLedgerInputFailure(unit, entry.field, 'source_revalidation_failed');
+      }
+      if (!shieldSourceDescriptorMatches(current, entry.descriptor)) {
+        shieldLedgerInputFailure(unit, entry.field, 'source_changed_during_snapshot');
+      }
+    }
+  }
   return {
-    ...inspectShieldLedger(ledgerSnapshot),
+    ...inspectedLedger,
     reviveShieldAmount,
     reviveShieldTurns,
     sourceSnapshot: ledgerSnapshot
