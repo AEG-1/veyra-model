@@ -1057,93 +1057,199 @@ function preflightSourceFieldStatesForClone(roster) {
     fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
       'source-field sidecars must be inspectable before hypothesis snapshotting');
   }
-  if (!isArray) return;
+  if (!isArray) return roster;
 
   const lengthDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, 'length');
   if (!lengthDescriptor
       || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
-      || lengthDescriptor.value < 0 || lengthDescriptor.value > 512) return;
+      || lengthDescriptor.value < 0 || lengthDescriptor.value > 512) {
+    return roster;
+  }
+
+  const tauntFields = [
+    'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'
+  ];
+  const detachedRoster = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(lengthDescriptor.value);
+  let changed = false;
 
   function hasValueDescriptor(descriptor) {
     return descriptor != null
       && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value']);
   }
-
-  for (let index = 0; index < lengthDescriptor.value; index += 1) {
-    let rowDescriptor;
-    try {
-      rowDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_EMPTY_STRING(index));
-    } catch (_rowError) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'source-field sidecars must be inspectable before hypothesis snapshotting');
+  function isTauntField(key) {
+    for (let index = 0; index < tauntFields.length; index += 1) {
+      if (key === tauntFields[index]) return true;
     }
-    if (!hasValueDescriptor(rowDescriptor)) continue;
+    return false;
+  }
+  function inheritedTauntState(prototype) {
+    let current = prototype;
+    for (let depth = 0; current !== null; depth += 1) {
+      if (depth >= 64) return true;
+      for (let index = 0; index < tauntFields.length; index += 1) {
+        if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, tauntFields[index])) return true;
+      }
+      if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'sourceFieldStates')) return true;
+      current = LIVE_EMPTY_GET_PROTOTYPE_OF(current);
+    }
+    return false;
+  }
+
+  for (let rowIndex = 0; rowIndex < lengthDescriptor.value; rowIndex += 1) {
+    const rowDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(roster, LIVE_EMPTY_STRING(rowIndex));
+    if (!hasValueDescriptor(rowDescriptor)) {
+      detachedRoster[rowIndex] = undefined;
+      changed = true;
+      continue;
+    }
     const row = rowDescriptor.value;
-    if (!row || typeof row !== 'object') continue;
+    if (!row || typeof row !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(row)) {
+      detachedRoster[rowIndex] = row;
+      continue;
+    }
 
     let rowDescriptors;
     try {
       rowDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(row);
     } catch (_rowReflectionError) {
       fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'source-field sidecars must be inspectable before hypothesis snapshotting');
-    }
-    const guardedFields = [
-      'id', 'alive', 'hp', 'tauntTurnsRemaining',
-      'tauntSkipNextOwnerEnd', 'tauntSource', 'sourceFieldStates'
-    ];
-    for (let fieldIndex = 0; fieldIndex < guardedFields.length; fieldIndex += 1) {
-      const descriptor = rowDescriptors[guardedFields[fieldIndex]];
-      if (descriptor && !hasValueDescriptor(descriptor)) {
-        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-          guardedFields[fieldIndex] + ' accessor cannot be cloned before source validation');
-      }
-    }
-    const sidecarDescriptor = rowDescriptors.sourceFieldStates;
-    if (!sidecarDescriptor) continue;
-    let rowPrototype;
-    try {
-      rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(row);
-    } catch (_rowPrototypeError) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'Taunt caster row prototype must be inspectable before hypothesis snapshotting');
-    }
-    if (rowPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && rowPrototype !== null) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'Taunt caster rows must be plain or null-prototype records before hypothesis snapshotting');
-    }
-    if (!hasValueDescriptor(sidecarDescriptor) || sidecarDescriptor.enumerable !== true) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'sourceFieldStates must be an enumerable own-data property before hypothesis snapshotting');
+        'source-field row descriptors must be safely readable before hypothesis snapshotting');
     }
 
-    const sidecar = sidecarDescriptor.value;
-    if (!sidecar || typeof sidecar !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(sidecar)) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'sourceFieldStates must be an inspectable own-data record before hypothesis snapshotting');
+    for (const field of ['id', 'alive', 'hp']) {
+      const descriptor = rowDescriptors[field];
+      if (descriptor && !hasValueDescriptor(descriptor)) {
+        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+          field + ' accessor cannot be cloned before source validation');
+      }
     }
-    let sidecarDescriptors;
+
+    let tauntUnknown = false;
+    let rowPrototype = null;
     try {
-      const sidecarPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(sidecar);
-      if (sidecarPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && sidecarPrototype !== null) {
-        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-          'Taunt source-field ledgers must have a plain or null prototype before hypothesis snapshotting');
-      }
-      sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
-    } catch (_sidecarReflectionError) {
-      fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-        'sourceFieldStates descriptors must be safely readable before hypothesis snapshotting');
+      rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(row);
+      tauntUnknown = inheritedTauntState(rowPrototype);
+    } catch (_rowPrototypeError) {
+      tauntUnknown = true;
     }
-    const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(sidecarDescriptors);
-    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
-      const descriptor = sidecarDescriptors[keys[keyIndex]];
+
+    for (let index = 0; index < tauntFields.length; index += 1) {
+      const descriptor = rowDescriptors[tauntFields[index]];
+      if (descriptor && (!hasValueDescriptor(descriptor) || descriptor.enumerable !== true)) {
+        tauntUnknown = true;
+      }
+    }
+
+    const sidecarDescriptor = rowDescriptors.sourceFieldStates;
+    let sidecarDescriptors = null;
+    let sidecarPresent = Boolean(sidecarDescriptor);
+    if (sidecarDescriptor) {
+      if (!hasValueDescriptor(sidecarDescriptor) || sidecarDescriptor.enumerable !== true
+          || !sidecarDescriptor.value || typeof sidecarDescriptor.value !== 'object'
+          || LIVE_EMPTY_ARRAY_IS_ARRAY(sidecarDescriptor.value)) {
+        tauntUnknown = true;
+      } else {
+        const sidecar = sidecarDescriptor.value;
+        try {
+          const sidecarPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(sidecar);
+          if (sidecarPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && sidecarPrototype !== null) {
+            tauntUnknown = true;
+          }
+          // Even an ordinary-looking Proxy is detached through its descriptor
+          // table; structuredClone must never execute its getters or clone its
+          // caller-owned prototype.
+          sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
+          if (inheritedTauntState(sidecarPrototype)) tauntUnknown = true;
+        } catch (_sidecarReflectionError) {
+          tauntUnknown = true;
+          sidecarDescriptors = null;
+        }
+      }
+    } else {
+      try {
+        const prototype = rowPrototype;
+        if (prototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && prototype !== null
+            && inheritedTauntState(prototype)) tauntUnknown = true;
+      } catch (_rowPrototypeError) {
+        tauntUnknown = true;
+      }
+    }
+
+    // A present source-field ledger is copied by own data descriptors. If its
+    // prototype/tags are ambiguous, preserve unrelated own tags but mark the
+    // complete Taunt tuple unverified rather than pretending that a missing
+    // or inherited entry proves absence.
+    let safeSidecar = null;
+    if (sidecarPresent || tauntUnknown) {
+      safeSidecar = LIVE_PROVIDER_OBJECT_CREATE(null);
+      if (sidecarDescriptors) {
+        const sidecarKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(sidecarDescriptors);
+        for (let keyIndex = 0; keyIndex < sidecarKeys.length; keyIndex += 1) {
+          const key = sidecarKeys[keyIndex];
+          const descriptor = sidecarDescriptors[key];
+          if (typeof key !== 'string' || isTauntField(key)
+              || !descriptor || descriptor.enumerable !== true || !hasValueDescriptor(descriptor)) {
+            continue;
+          }
+          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeSidecar, key, {
+            value: descriptor.value, enumerable: true, configurable: true, writable: true
+          });
+        }
+      }
+      if (tauntUnknown) {
+        for (let index = 0; index < tauntFields.length; index += 1) {
+          LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeSidecar, tauntFields[index], {
+            value: 'unverified', enumerable: true, configurable: true, writable: true
+          });
+        }
+      } else if (sidecarDescriptors) {
+        // Preserve valid own Taunt tags exactly. A missing tag remains missing
+        // and the direct validator will still reject it as unknown.
+        for (let index = 0; index < tauntFields.length; index += 1) {
+          const field = tauntFields[index];
+          const descriptor = sidecarDescriptors[field];
+          if (descriptor && descriptor.enumerable === true && hasValueDescriptor(descriptor)) {
+            LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeSidecar, field, {
+              value: descriptor.value, enumerable: true, configurable: true, writable: true
+            });
+          }
+        }
+      }
+    }
+
+    // If no sidecar or inherited Taunt state needs detaching, keep the original
+    // row. Otherwise build a plain own-data row so clone cannot erase inherited
+    // Taunt state before the explicit 'unverified' tags are materialized.
+    if (!safeSidecar) {
+      detachedRoster[rowIndex] = row;
+      continue;
+    }
+
+    const safeRow = LIVE_PROVIDER_OBJECT_CREATE(LIVE_EMPTY_OBJECT_PROTOTYPE);
+    const rowKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(rowDescriptors);
+    for (let keyIndex = 0; keyIndex < rowKeys.length; keyIndex += 1) {
+      const key = rowKeys[keyIndex];
+      if (typeof key !== 'string' || key === 'sourceFieldStates' || isTauntField(key)) continue;
+      const descriptor = rowDescriptors[key];
+      if (!descriptor || descriptor.enumerable !== true) continue;
       if (!hasValueDescriptor(descriptor)) {
-        fail('LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-          'sourceFieldStates accessor tags cannot be cloned before source validation');
+        // Required identity/life fields were rejected above. Other accessor
+        // values are omitted from the detached source snapshot, never invoked.
+        continue;
       }
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, key, {
+        value: descriptor.value, enumerable: true, configurable: true, writable: true
+      });
     }
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
+      value: safeSidecar, enumerable: true, configurable: true, writable: true
+    });
+    detachedRoster[rowIndex] = safeRow;
+    changed = true;
   }
+
+  return changed ? detachedRoster : roster;
 }
 
 function buildLiveHypothesisSet({
@@ -1172,8 +1278,8 @@ function buildLiveHypothesisSet({
   // structuredClone reads accessor-backed properties. Inspect every present
   // sourceFieldStates ledger by captured own descriptors first, so malformed
   // Native sidecars are rejected without executing caller-owned getters.
-  preflightSourceFieldStatesForClone(baselineState);
-  const baseline = clone(baselineState);
+  const cloneSafeBaselineState = preflightSourceFieldStatesForClone(baselineState);
+  const baseline = clone(cloneSafeBaselineState);
   const baselineIdentity = rosterIdentity(baseline);
   if (!baselineIdentity.some(unit => unit.id === actorId)) {
     throw new TypeError('live hypothesis actor must exist in the observed baseline roster');
