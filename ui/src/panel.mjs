@@ -138,6 +138,54 @@ export function mountVeyraStatusPanel({
     return gates;
   }
 
+  function projectDiagnosticCurrentViewerDescriptorField(value, valueKind) {
+    if (!isDisplayRecord(value)) return { status: 'unavailable', value: null };
+    const status = displayEnum(value, 'status', [
+      'observed', 'absent', 'present_without_value', 'multiple_aliases', 'invalid_value', 'unavailable'
+    ]);
+    const rawValue = ownDataValue(value, 'value');
+    if (status === 'observed') {
+      if (valueKind === 'boolean' && typeof rawValue === 'boolean') {
+        return { status, value: rawValue };
+      }
+      if (valueKind === 'number' && Number.isFinite(rawValue)
+          && rawValue >= 0 && rawValue <= 100000) {
+        return { status, value: rawValue };
+      }
+      return { status: 'invalid_value', value: null };
+    }
+    return { status: status || 'unavailable', value: null };
+  }
+
+  function projectDiagnosticCurrentViewerDescriptorObservation(value) {
+    if (!isDisplayRecord(value)
+        || ownDataValue(value, 'source') !== 'same_response_current_viewer_me_skills'
+        || ownDataValue(value, 'authority') !== 'observational_only_not_legality') return null;
+    return {
+      source: 'same_response_current_viewer_me_skills',
+      authority: 'observational_only_not_legality',
+      cooldownRemaining: projectDiagnosticCurrentViewerDescriptorField(
+        ownDataValue(value, 'cooldownRemaining'), 'number'),
+      chargesRemaining: projectDiagnosticCurrentViewerDescriptorField(
+        ownDataValue(value, 'chargesRemaining'), 'number'),
+      available: projectDiagnosticCurrentViewerDescriptorField(
+        ownDataValue(value, 'available'), 'boolean')
+    };
+  }
+
+  function describeCurrentViewerDescriptorField(label, value) {
+    const status = ownDataValue(value, 'status');
+    const rawValue = ownDataValue(value, 'value');
+    if (status === 'observed' && (typeof rawValue === 'number' || typeof rawValue === 'boolean')) {
+      return label + ' ' + String(rawValue);
+    }
+    if (status === 'absent') return label + ' not supplied';
+    if (status === 'present_without_value') return label + ' present; value unavailable';
+    if (status === 'multiple_aliases') return label + ' has multiple source aliases; value withheld';
+    if (status === 'invalid_value') return label + ' has invalid value; withheld';
+    return label + ' unavailable';
+  }
+
   function projectDiagnosticCandidatePresentation(value) {
     if (!isDisplayRecord(value)) return null;
     return {
@@ -154,7 +202,11 @@ export function mountVeyraStatusPanel({
       readinessStatus: displayEnum(value, 'readinessStatus', [
         'ready', 'blocked', 'unknown', 'incomplete', 'not_observed'
       ]),
-      readinessGates: projectDiagnosticReadinessGates(ownDataValue(value, 'readinessGates'))
+      readinessGates: projectDiagnosticReadinessGates(ownDataValue(value, 'readinessGates')),
+      ...(projectDiagnosticCurrentViewerDescriptorObservation(
+        ownDataValue(value, 'currentViewerDescriptorObservation'))
+        ? { currentViewerDescriptorObservation: projectDiagnosticCurrentViewerDescriptorObservation(
+          ownDataValue(value, 'currentViewerDescriptorObservation')) } : {})
     };
   }
 
@@ -628,6 +680,17 @@ export function mountVeyraStatusPanel({
                   + '; ' + originLabel + '; ' + legalityLabel + '; ' + targetLabel + '.');
                 const presentation = ownDataValue(world, 'candidatePresentation');
                 if (isDisplayRecord(presentation)) {
+                  const descriptorObservation = ownDataValue(presentation, 'currentViewerDescriptorObservation');
+                  if (isDisplayRecord(descriptorObservation)) {
+                    candidateLines.push(worldLabel + ' current-viewer descriptor (same-response; informational only): '
+                      + describeCurrentViewerDescriptorField('cooldown remaining',
+                        ownDataValue(descriptorObservation, 'cooldownRemaining')) + '; '
+                      + describeCurrentViewerDescriptorField('charges remaining',
+                        ownDataValue(descriptorObservation, 'chargesRemaining')) + '; '
+                      + describeCurrentViewerDescriptorField('UI availability hint',
+                        ownDataValue(descriptorObservation, 'available'))
+                      + '; not used as a legality gate.');
+                  }
                   const skillKind = ownDataValue(presentation, 'skillKind');
                   const kindLabel = skillKind === 'atk' ? 'attack'
                     : skillKind === 'heal' ? 'heal'

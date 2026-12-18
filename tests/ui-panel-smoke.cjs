@@ -209,7 +209,14 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
                 resourceReadiness:'satisfied',statusRestrictions:'satisfied',
                 modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
               }
-            },
+            ,
+              currentViewerDescriptorObservation:{
+                source:'same_response_current_viewer_me_skills',
+                authority:'observational_only_not_legality',
+                cooldownRemaining:{status:'observed',value:0},
+                chargesRemaining:{status:'observed',value:2},
+                available:{status:'observed',value:false}
+              }},
             candidateDisposition:{
               status:'available',candidateOrigin:'baseline_current_viewer_candidate',
               candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
@@ -338,6 +345,7 @@ for (const expected of [
   'Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.',
   'Modeled candidate summaries (rank and score ranges across the analyzed set):',
   'Candidate 1 (preview selection): rank 1–2; score -0.25 to 0.75; availability 3/3 modeled worlds.',
+  'Candidate 1 world 1 current-viewer descriptor (same-response; informational only): cooldown remaining 0; charges remaining 2; UI availability hint false; not used as a legality gate.',
   'Candidate 1 world 1 action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
   'Candidate 1 world 1 readiness gates: cooldown=satisfied, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
   'Candidate 1 world 1: available; baseline candidate; legality verified by current-viewer provider; target eligible.',
@@ -384,7 +392,14 @@ for (const expected of [
         ...world0.candidatePresentation.readinessGates,
         charges:'unknown'
       }
-    },
+    ,
+      currentViewerDescriptorObservation:{
+        source:'same_response_current_viewer_me_skills',
+        authority:'observational_only_not_legality',
+        cooldownRemaining:{status:'observed',value:0},
+        chargesRemaining:{status:'observed',value:2},
+        available:{status:'observed',value:false}
+      }},
     candidateDisposition:{
       ...world0.candidateDisposition,
       candidateOrigin:'hypothesis_modified_candidate',
