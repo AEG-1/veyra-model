@@ -461,6 +461,65 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
     'the original ledger now contains an active foreign protection');
 }
 
+// The helper-level rejection must also reach the maintained R423 provider
+// boundary. A caller-owned link Proxy mutates an earlier copied counter while
+// the provider is enumerating the explicit whole-roster Aegis ledgers. The
+// provider must withhold the candidate set as unresolved, not expose the
+// detached pre-mutation "available" recipient.
+{
+  const rawLink = {
+    protectorId: 'other-protector',
+    actionsRemaining: 0,
+    sacredOathExtended: false,
+    source: null
+  };
+  let changed = false;
+  let descriptorReads = 0;
+  const link = new Proxy(rawLink, {
+    getOwnPropertyDescriptor(target, key) {
+      descriptorReads += 1;
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'sacredOathExtended' && !changed) {
+        changed = true;
+        Reflect.defineProperty(target, 'actionsRemaining', {
+          ...Reflect.getOwnPropertyDescriptor(target, 'actionsRemaining'),
+          value: 1
+        });
+      }
+      return descriptor;
+    }
+  });
+  const result = runPoisonedR423Fixture({
+    skillName: 'Aegis Intervention',
+    skillKind: 'atk',
+    targetType: 'enemy',
+    rows: [
+      {
+        id: 'stale-provider-actor', key: 'stale-provider-actor-key',
+        side: 'ally', hp: 100, alive: true, aegisProtections: []
+      },
+      {
+        id: 'stale-provider-recipient', key: 'stale-provider-recipient-key',
+        side: 'ally', hp: 80, alive: true, aegisProtections: [link]
+      },
+      {
+        id: 'stale-provider-enemy', key: 'stale-provider-enemy-key',
+        side: 'enemy', hp: 100, alive: true, aegisProtections: []
+      }
+    ]
+  });
+  assert.equal(descriptorReads > 0, true,
+    'the original source-link descriptor trap must execute through the provider');
+  assert.equal(changed, true,
+    'the provider path must reach the copied actionsRemaining/sacredOathExtended source fields');
+  assert.equal(rawLink.actionsRemaining, 1,
+    'the source ledger contains an active foreign protection after the adversarial trap');
+  assert.equal(result.status, 'unresolved',
+    'a stale Aegis recipient projection must not be exposed as a complete candidate set');
+  assert.deepEqual(result.unresolvedInputs, ['sameSideRoster.aegisProtections'],
+    'the maintained provider maps the helper read-set failure to its stable unresolved input');
+}
+
 // A later roster-slot reflection trap can change an earlier participant's
 // already-snapshotted ledger slot. Revalidation covers the roster and source
 // ledger arrays as a single readset, not merely the copied link record.

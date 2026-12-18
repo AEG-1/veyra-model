@@ -6,7 +6,6 @@
 // ambient constructors after a caller-owned context Proxy has run.
 const R423_ERROR = Error;
 const R423_DEFINE_PROPERTY = Object.defineProperty;
-const R423_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 
 const R423_ARRAY_IS_ARRAY = Array.isArray;
 const R423_OBJECT_KEYS = Object.keys;
@@ -27,18 +26,6 @@ function r423Apply(fn, receiver, args) {
 function r423HasOwn(record, key) {
   return record !== null && record !== undefined
     && r423Apply(R423_HAS_OWN_PROPERTY, record, [key]);
-}
-
-function r423OwnDataValue(record, key) {
-  if (record === null || record === undefined
-      || (typeof record !== 'object' && typeof record !== 'function')) return undefined;
-  let descriptor;
-  try {
-    descriptor = R423_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
-  } catch (_) {
-    return undefined;
-  }
-  return descriptor && r423HasOwn(descriptor, 'value') ? descriptor.value : undefined;
 }
 
 function r423ArrayAppend(array, value) {
@@ -143,7 +130,6 @@ const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
 const { sha256Hex } = __require('src/core/sha256.js');
 const { skillBook } = __require('src/core/skill_rules.js');
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
-const AegisRecipientSets = __require('src/actions/aegis_recipient_sets_shared.js');
 const R423_CANONICAL_SKILL_BOOK = skillBook();
 
 const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2';
@@ -484,11 +470,8 @@ function createCurrentViewerR244TargetProviderR423({
     // skill rules define target semantics; the complete live roster—not
     // rendered browser cards—defines the candidate target IDs.
     const isSanctifiedBreach = skill.name === 'Sanctified Breach' && skill.kind === 'support';
-    const isAegisIntervention = skill.name === 'Aegis Intervention' && skill.kind === 'atk';
-    if (skill.name === 'Aegis Intervention' && !isAegisIntervention) {
-      return unresolved('nativeSkillTargetSemantics');
-    }
     let expectedTargetType = null;
+    if (skill.name === 'Aegis Intervention') return unresolved('aegisRecipientSet', 'targetTransport');
     if (isSanctifiedBreach) expectedTargetType = 'party';
     else if (skill.kind === 'atk') expectedTargetType = 'enemy';
     else if (skill.kind === 'heal') expectedTargetType = 'ally_alive';
@@ -496,12 +479,6 @@ function createCurrentViewerR244TargetProviderR423({
     else return unresolved('nativeSkillTargetSemantics');
 
     const actualTargetType = liveSkills[0].targetType;
-    // Aegis is enumerated only for the canonical server-bound enemy target
-    // descriptor. Preserve the distinct unresolved transport disposition
-    // when the descriptor is absent or differently bound.
-    if (isAegisIntervention && actualTargetType !== 'enemy') {
-      return unresolved('aegisRecipientSet', 'targetTransport');
-    }
     const selfHeal = skill.kind === 'heal' && actualTargetType === 'self';
     if (actualTargetType !== expectedTargetType && !selfHeal) {
       return unresolved('nativeSkillKindToRuntimeTargetMapping', 'me.skills.target=' + R423_STRING(actualTargetType));
@@ -557,50 +534,6 @@ function createCurrentViewerR244TargetProviderR423({
       }
     }
     if (incompleteTargetDomain) return unresolved('targetSideLifeState');
-
-    let aegisRecipientSets = null;
-    if (isAegisIntervention) {
-      // Aegis recipients are living same-side non-actor allies. Their life
-      // state must be source-typed before an absent protection ledger can be
-      // treated as a blocker; an unknown row cannot be silently excluded.
-      const actorBattleKey = R423_STRING(normalized.turn.key);
-      const recipientDomain = [];
-      for (let index = 0; index < responseRoster.length; index += 1) {
-        const unit = responseRoster[index];
-        if (R423_STRING(unit.side) === R423_STRING(side)
-            && R423_STRING(unit.key) !== actorBattleKey) {
-          r423ArrayAppend(recipientDomain, unit);
-        }
-      }
-      for (let index = 0; index < recipientDomain.length; index += 1) {
-        const unit = recipientDomain[index];
-        const hpSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp');
-        const hpHasNumericJsonType = hpSourceState === 'number_zero' || hpSourceState === 'number_positive';
-        const aliveSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'alive');
-        const aliveHasSupportedJsonType = r423ArrayContains(
-          ['boolean_true', 'boolean_false', 'number_zero', 'number_one'], aliveSourceState);
-        if (!hpHasNumericJsonType || !aliveHasSupportedJsonType
-            || typeof unit.alive !== 'boolean'
-            || typeof unit.hp !== 'number' || !R423_NUMBER_IS_FINITE(unit.hp) || unit.hp < 0
-            || unit.alive !== (unit.hp > 0)) {
-          return unresolved('sameSideRosterLifeState');
-        }
-      }
-
-      try {
-        aegisRecipientSets = AegisRecipientSets.listAegisRecipientSets(roster, actor);
-      } catch (error) {
-        const code = r423OwnDataValue(error, 'code');
-        const field = r423OwnDataValue(error, 'field');
-        const ledgerFields = ['aegisProtections', 'source', 'protectorId',
-          'actionsRemaining', 'sacredOathExtended'];
-        if (code === 'STRATEGY_AEGIS_STATE_INVALID'
-            && r423ArrayContains(ledgerFields, field)) {
-          return unresolved('sameSideRoster.aegisProtections');
-        }
-        throw error;
-      }
-    }
 
     // Candidate eligibility depends on prior amount/clock only for a
     // currently defeated recipient. The separate recipient-state diagnostic
@@ -682,9 +615,7 @@ function createCurrentViewerR244TargetProviderR423({
     const eligible = targetIds;
     const targetEvidence = isSanctifiedBreach
       ? evidence + '; R443/R187: same-response me.skills target=party plus the exact 5v5 roster binds the complete five living same-side recipients including the caster; Party AP refresh/stacking remains a separate action-envelope precondition'
-      : isAegisIntervention
-        ? evidence + '; Aegis recipient alternatives use the shared complete-roster Engine aegisProtections ledger contract; R244 display effects are not substituted, and any missing or malformed participant ledger leaves the target set unresolved'
-        : evidence;
+      : evidence;
     const exclusions = [];
     for (let index = 0; index < responseRoster.length; index += 1) {
       const unit = responseRoster[index];
@@ -707,15 +638,6 @@ function createCurrentViewerR244TargetProviderR423({
     const targets = [];
     if (isSanctifiedBreach) {
       r423ArrayAppend(targets, { targetCount: targetIds.length });
-    } else if (isAegisIntervention) {
-      for (let targetIndex = 0; targetIndex < targetIds.length; targetIndex += 1) {
-        for (let recipientIndex = 0; recipientIndex < aegisRecipientSets.length; recipientIndex += 1) {
-          r423ArrayAppend(targets, {
-            targetId: targetIds[targetIndex],
-            metadata: { aegisRecipientIds: r423ArrayCopy(aegisRecipientSets[recipientIndex]) }
-          });
-        }
-      }
     } else {
       for (let index = 0; index < targetIds.length; index += 1) {
         r423ArrayAppend(targets, { targetId: targetIds[index] });
