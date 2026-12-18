@@ -1134,10 +1134,18 @@ function preflightSourceFieldStatesForClone(roster) {
       tauntUnknown = true;
     }
 
-    // Any own Taunt tuple field is source-present, including zero/false.
-    // Never discard it and re-label that field as source-absent.
+    // A safely inspectable own data tuple is source-present, including
+    // zero/false. Preserve it for the direct validator to reject as already
+    // present; only accessor/non-enumerable tuple fields are unverified.
+    let sourceTuplePresent = false;
     for (let index = 0; index < tauntFields.length; index += 1) {
-      if (rowDescriptors[tauntFields[index]]) tauntUnknown = true;
+      const descriptor = rowDescriptors[tauntFields[index]];
+      if (!descriptor) continue;
+      if (!hasValueDescriptor(descriptor) || descriptor.enumerable !== true) {
+        tauntUnknown = true;
+      } else {
+        sourceTuplePresent = true;
+      }
     }
 
     const sidecarDescriptor = rowDescriptors.sourceFieldStates;
@@ -1239,7 +1247,8 @@ function preflightSourceFieldStatesForClone(roster) {
     const rowKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(rowDescriptors);
     for (let keyIndex = 0; keyIndex < rowKeys.length; keyIndex += 1) {
       const key = rowKeys[keyIndex];
-      if (typeof key !== 'string' || key === 'sourceFieldStates' || isTauntField(key)) continue;
+      if (typeof key !== 'string' || key === 'sourceFieldStates'
+          || (isTauntField(key) && (!sourceTuplePresent || tauntUnknown))) continue;
       const descriptor = rowDescriptors[key];
       if (!descriptor || descriptor.enumerable !== true) continue;
       if (!hasValueDescriptor(descriptor)) {
