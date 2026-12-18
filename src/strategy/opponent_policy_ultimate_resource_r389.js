@@ -3,6 +3,9 @@
 const R389_SHA256_HEX = __require('src/core/sha256.js').sha256Hex;
 const SkillRules = __require('src/core/skill_rules.js');
 
+// Pin the frozen canonical catalog before any caller-controlled candidate reflection.
+const R389_SKILL_BOOK = SkillRules.skillBook();
+
 const R389_POLICY_VERSION = 'r389-full-meter-ultimate-discharge-v1';
 
 // Capture builtins before caller-controlled descriptor reflection. A candidate
@@ -163,7 +166,7 @@ function r389SnapshotCandidates(input) {
       );
     }
 
-    const skillEntry = r389OwnEnumerableDataValue(SkillRules.skillBook().skills, skillName.value);
+    const skillEntry = r389OwnEnumerableDataValue(R389_SKILL_BOOK.skills, skillName.value);
     if (!skillEntry.known || !skillEntry.value || typeof skillEntry.value !== 'object') {
       throw r389PolicyError(
         'R389_CANDIDATE_SET_INVALID',

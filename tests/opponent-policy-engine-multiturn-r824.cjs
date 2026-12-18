@@ -3388,7 +3388,8 @@ assert.equal(r389RevokedUnitRowGets, 0,
     [Object.prototype, 'hasOwnProperty'],
     [globalThis, 'TypeError'],
     [RegExp.prototype, 'test'],
-    [Reflect, 'apply']
+    [Reflect, 'apply'],
+    [skillRules, 'skillBook']
   ];
   const originalDescriptors = [];
   for (let index = 0; index < targets.length; index += 1) {
@@ -3408,7 +3409,8 @@ assert.equal(r389RevokedUnitRowGets, 0,
     hasOwnProperty: 0,
     typeError: 0,
     regexpTest: 0,
-    reflectApply: 0
+    reflectApply: 0,
+    skillBook: 0
   };
   let poisoned = false;
   const replacements = [
@@ -3436,6 +3438,10 @@ assert.equal(r389RevokedUnitRowGets, 0,
     function poisonedReflectApply() {
       poisonedCalls.reflectApply += 1;
       throw new Error('poisoned Reflect.apply');
+    },
+    function poisonedSkillBook() {
+      poisonedCalls.skillBook += 1;
+      throw new Error('poisoned SkillRules.skillBook');
     }
   ];
   const poisonSameRealmIntrinsics = () => {
@@ -3529,8 +3535,9 @@ assert.equal(r389RevokedUnitRowGets, 0,
     hasOwnProperty: 0,
     typeError: 0,
     regexpTest: 0,
-    reflectApply: 0
-  }, 'no poisoned same-realm intrinsic may execute after the caller Proxy trap');
+    reflectApply: 0,
+    skillBook: 0
+  }, 'no poisoned same-realm intrinsic or late canonical-catalog lookup may execute after the caller Proxy trap');
   for (let index = 0; index < targets.length; index += 1) {
     assert.deepEqual(
       nativeGetOwnPropertyDescriptor(targets[index][0], targets[index][1]),
