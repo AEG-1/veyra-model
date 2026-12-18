@@ -362,8 +362,9 @@ function buildActionValueFeatures(observation, candidate) {
         || publicArrayCheck.status !== 'data' || publicArrayCheck.value) {
       unknownInputs.push({
         field: 'alive',
-        state: publicField.status === 'data' ? 'missing'
-          : publicField.status
+        state: publicField.status !== 'data' ? publicField.status
+          : publicArrayCheck.status !== 'data' ? publicArrayCheck.status
+            : 'missing'
       });
       unitFacts.push({ side, alive: false });
       continue;
