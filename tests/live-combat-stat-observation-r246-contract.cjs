@@ -3,8 +3,11 @@
 require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
+const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const {
   extractLiveCombatStatObservationsResearch246,
+  projectResponseEventSequenceR246,
   ACTOR_ATTACK_FIELDS,
   TARGET_DEFENSE_FIELDS,
   EXCHANGE_FIELDS
@@ -1309,3 +1312,292 @@ assert.deepEqual(auxiliaryNonAttack.effectObservations[0].formula, auxiliaryForm
   'the same unclassified leaves survive on non-attack events without attack semantics');
 
 console.log('R246 projection and canonical combat-math contracts passed; historical field observation remains distinct from model arithmetic');
+
+
+// R824 receives a source-bound, response-local event sequence. The ordinal
+// records only new_logs array position; actionIndex/eventOrder remain unknown,
+// and actor/target identities bind only when the same response roster resolves
+// them uniquely.
+{
+  const source = makePayload({});
+  // The R246 fixture is deliberately minimal; add the R244 current-viewer
+  // identity fields so both projections bind to this exact response object.
+  source.me = {
+    user_id: 'controlled-user',
+    in_match: true,
+    alive: true,
+    skills: [],
+    tokens: 0,
+    advanced_resource: 0,
+    advanced_resource_max: 100
+  };
+  source.turn = {
+    user_id: 'controlled-user',
+    side: 'ally',
+    key: 'synthetic-actor'
+  };
+  source.viewer = { can_act: false, is_spectator: false };
+  source.teams.ally.players_by_num['1'].alive = true;
+  source.teams.enemy.players_by_num['1'].alive = true;
+  source.last_log_id = 8;
+  source.new_logs = [
+    {
+      id: 4,
+      datetime: 'synthetic-clock-unverified',
+      content: 'PRIVATE DISPLAY TEXT MUST NOT ESCAPE',
+      details: {
+        kind: 'attack',
+        actor: { key: 'synthetic-actor', side: 'ally', name: 'PRIVATE ACTOR' },
+        target: { key: 'synthetic-target', side: 'enemy', name: 'PRIVATE TARGET' },
+        skill: { name: 'Slash' },
+        formula: { attack_core_effective: 123 }
+      }
+    },
+    {
+      id: 6,
+      datetime: 'synthetic-clock-unverified',
+      content: 'PRIVATE STATUS TEXT',
+      details: {
+        kind: 'status',
+        actor: { key: 'synthetic-target', side: 'enemy', name: 'PRIVATE ACTOR' },
+        target: { key: 'synthetic-actor', side: 'ally', name: 'PRIVATE TARGET' },
+        formula: { effect: 'Poison' }
+      }
+    },
+    {
+      id: 8,
+      datetime: 'synthetic-clock-unverified',
+      content: 'PRIVATE UNKNOWN TEXT',
+      details: {
+        kind: 'future_unknown_kind',
+        actor: { key: 'not-in-roster', side: 'enemy', name: 'PRIVATE ACTOR' },
+        target: { key: 'synthetic-actor', side: 'ally', name: 'PRIVATE TARGET' },
+        formula: {}
+      }
+    }
+  ];
+
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const normalizedR244 = GameClientState.normalizeGameClientBattleState(source, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user'
+  });
+  const sequence = projectResponseEventSequenceR246(batch, normalizedR244);
+  assert.equal(sequence.schema, 'veyra.live_response_event_sequence.r246.v1');
+  assert.deepEqual(sequence.sourceResponse, {
+    identityKnownness: 'same_exact_response_as_r244_snapshot',
+    matchId: 90210,
+    turnNo: 17,
+    lastLogId: 8
+  });
+  assert.deepEqual(sequence.responseCursor, {
+    assessed: true,
+    sinceLogId: 3,
+    lastLogId: 8,
+    status: 'response_batch_has_cursor_gaps',
+    expectedLogCount: 5,
+    observedLogCount: 3,
+    missingLogIds: [5, 7]
+  });
+  assert.deepEqual(sequence.events.map(row => [
+    row.responseOrdinal, row.logId, row.eventRef
+  ]), [
+    [0, 4, 'live-response:90210:log:4'],
+    [1, 6, 'live-response:90210:log:6'],
+    [2, 8, 'live-response:90210:log:8']
+  ], 'the ordinal is the response array position, not the numeric log ID');
+  assert.deepEqual(sequence.events.map(row => [row.actorRef, row.targetRef]), [
+    ['ally:1', 'enemy:1'],
+    ['enemy:1', 'ally:1'],
+    [null, 'ally:1']
+  ]);
+  assert.equal(sequence.events[0].actorIdentityKnownness,
+    'observed_same_response_roster_identity');
+  assert.equal(sequence.events[2].actorIdentityKnownness,
+    'not_found_in_same_response_roster');
+  assert.equal(sequence.events[2].eventKind, 'other_kind');
+  assert.equal(sequence.events[2].eventKindKnownness, 'observed_unrecognized_kind');
+  assert.equal(sequence.ordering.ordinalSource, 'new_logs_array_position');
+  assert.equal(sequence.ordering.actionChronologyAuthenticated, false);
+  assert.deepEqual(sequence.decisionCursor, {
+    turnNo: 17,
+    actionIndex: null,
+    eventOrder: null,
+    actionIndexKnownness: 'not_exposed_by_current_source_contract',
+    eventOrderKnownness: 'not_exposed_by_current_source_contract'
+  });
+  assert.deepEqual(sequence.readiness, {
+    decisionPointReady: false,
+    wprReady: false,
+    likelihoodsAssigned: false,
+    reason: 'response_array_position_is_not_an_authenticated_exclusive_owner_action_cursor'
+  });
+  assert.deepEqual(sequence.coverage, {
+    eventCount: 3,
+    actorRosterBoundCount: 2,
+    targetRosterBoundCount: 3,
+    actorIdentityUnresolvedCount: 1,
+    targetIdentityUnresolvedCount: 0
+  });
+  assert.equal(Object.isFrozen(sequence), true);
+  assert.equal(Object.isFrozen(sequence.events), true);
+  assert.equal(Object.isFrozen(sequence.events[0]), true);
+  assert.equal(JSON.stringify(sequence).includes('PRIVATE'), false,
+    'response projection must not export display text or participant names');
+  assert.deepEqual(
+    StrategicObservation.projectResponseEventSequenceR246(batch, normalizedR244),
+    sequence,
+    'the maintained strategic observation surface exposes the R824 event-sequence producer'
+  );
+
+  const differentSource = structuredClone(source);
+  const differentNormalizedR244 = GameClientState.normalizeGameClientBattleState(differentSource, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user'
+  });
+  assert.throws(() => projectResponseEventSequenceR246(batch, differentNormalizedR244),
+    error => error && error.code === 'R246_RESPONSE_EVENT_SEQUENCE_BATCH_NOT_ISSUED',
+    'a different source response must not reuse the original R246 event sequence');
+  assert.throws(() => projectResponseEventSequenceR246(structuredClone(batch)),
+    error => error && error.code === 'R246_RESPONSE_EVENT_SEQUENCE_BATCH_NOT_ISSUED',
+    'a structured clone cannot copy R246 issuer authority');
+}
+
+// A response-local event sequence remains available without the roster, but
+// participant refs stay explicitly unresolved instead of joining other data.
+{
+  const source = makePayload({});
+  const batch = extractLiveCombatStatObservationsResearch246(source, {
+    sinceLogId: 0,
+    includeRosterState: false
+  });
+  const sequence = projectResponseEventSequenceR246(batch);
+  assert.equal(sequence.events[0].actorRef, null);
+  assert.equal(sequence.events[0].actorIdentityKnownness, 'same_response_roster_not_included');
+  assert.equal(sequence.events[0].targetRef, null);
+  assert.equal(sequence.events[0].targetIdentityKnownness, 'same_response_roster_not_included');
+  assert.equal(sequence.readiness.decisionPointReady, false);
+}
+
+
+// Event-kind knownness distinguishes absent, explicit-null and unsupported
+// values after issuance; inherited prototype state cannot supply the field.
+{
+  const absentSource = makePayload({});
+  delete absentSource.new_logs[0].details.kind;
+  const absentBatch = extractLiveCombatStatObservationsResearch246(absentSource);
+  const nullSource = makePayload({});
+  nullSource.new_logs[0].details.kind = null;
+  const nullBatch = extractLiveCombatStatObservationsResearch246(nullSource);
+  const unsupportedSource = makePayload({}, 'future_unrecognized_kind');
+  const unsupportedBatch = extractLiveCombatStatObservationsResearch246(unsupportedSource);
+  let inheritedKindGetterCalls = 0;
+  const originalKindDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'kind');
+  Object.defineProperty(Object.prototype, 'kind', {
+    configurable: true,
+    get() {
+      inheritedKindGetterCalls += 1;
+      throw new Error('inherited kind getter must remain inert after batch issuance');
+    }
+  });
+  try {
+    const absent = projectResponseEventSequenceR246(absentBatch).events[0];
+    const explicitNull = projectResponseEventSequenceR246(nullBatch).events[0];
+    const unsupported = projectResponseEventSequenceR246(unsupportedBatch).events[0];
+    assert.equal(absent.eventKind, null);
+    assert.equal(absent.eventKindKnownness, 'details_present_kind_absent');
+    assert.equal(explicitNull.eventKind, null);
+    assert.equal(explicitNull.eventKindKnownness, 'observed_explicit_null');
+    assert.equal(unsupported.eventKind, 'other_kind');
+    assert.equal(unsupported.eventKindKnownness, 'observed_unrecognized_kind');
+    assert.equal(inheritedKindGetterCalls, 0);
+  } finally {
+    if (originalKindDescriptor) Object.defineProperty(Object.prototype, 'kind', originalKindDescriptor);
+    else delete Object.prototype.kind;
+  }
+}
+
+// The response projector and its shared record/freezing predicates do not
+// dispatch through page-owned Array statics or Array prototype methods after
+// the exact R246 issuer has detached and frozen the response batch.
+{
+  const source = makePayload({});
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 0 });
+  const pushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+  const includesDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'includes');
+  const isArrayDescriptor = Object.getOwnPropertyDescriptor(Array, 'isArray');
+  const stringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
+  const hasOwnDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
+  let poisonedPushCalls = 0;
+  let poisonedIncludesCalls = 0;
+  let poisonedIsArrayCalls = 0;
+  let poisonedStringCalls = 0;
+  let poisonedHasOwnCalls = 0;
+  let sequence = null;
+  let failure = null;
+  try {
+    Object.defineProperty(Array.prototype, 'push', {
+      ...pushDescriptor,
+      value: function poisonedPush() {
+        poisonedPushCalls += 1;
+        throw new Error('response projector must not call ambient Array.prototype.push');
+      }
+    });
+    Object.defineProperty(Array.prototype, 'includes', {
+      ...includesDescriptor,
+      value: function poisonedIncludes() {
+        poisonedIncludesCalls += 1;
+        throw new Error('response projector must not call ambient Array.prototype.includes');
+      }
+    });
+    Object.defineProperty(Array, 'isArray', {
+      ...isArrayDescriptor,
+      value: function poisonedIsArray() {
+        poisonedIsArrayCalls += 1;
+        throw new Error('response projector must not call ambient Array.isArray');
+      }
+    });
+    Object.defineProperty(globalThis, 'String', {
+      ...stringDescriptor,
+      value: function poisonedString() {
+        poisonedStringCalls += 1;
+        throw new Error('response projector must not call mutable global String');
+      }
+    });
+    Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+      ...hasOwnDescriptor,
+      value: function poisonedHasOwnProperty() {
+        poisonedHasOwnCalls += 1;
+        throw new Error('response projector must not dispatch through Object.prototype.hasOwnProperty');
+      }
+    });
+    try {
+      sequence = projectResponseEventSequenceR246(batch);
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    Object.defineProperty(Array.prototype, 'push', pushDescriptor);
+    Object.defineProperty(Array.prototype, 'includes', includesDescriptor);
+    Object.defineProperty(Array, 'isArray', isArrayDescriptor);
+    Object.defineProperty(globalThis, 'String', stringDescriptor);
+    Object.defineProperty(Object.prototype, 'hasOwnProperty', hasOwnDescriptor);
+  }
+  assert.equal(failure, null, failure && failure.stack);
+  assert.ok(sequence);
+  assert.equal(sequence.events.length, batch.logRows.length);
+  assert.deepEqual(sequence.events.map(row => row.responseOrdinal),
+    batch.logRows.map((_row, index) => index));
+  assert.equal(sequence.responseCursor.status, 'contiguous_response_batch_only');
+  assert.deepEqual(sequence.events.map(row => [row.actorRef, row.targetRef]), [
+    ['ally:1', 'enemy:1']
+  ]);
+  assert.equal(sequence.readiness.decisionPointReady, false);
+  assert.equal(sequence.readiness.wprReady, false);
+  assert.equal(sequence.readiness.likelihoodsAssigned, false);
+  assert.equal(poisonedPushCalls, 0);
+  assert.equal(poisonedIncludesCalls, 0);
+  assert.equal(poisonedIsArrayCalls, 0);
+  assert.equal(poisonedStringCalls, 0);
+  assert.equal(poisonedHasOwnCalls, 0);
+}

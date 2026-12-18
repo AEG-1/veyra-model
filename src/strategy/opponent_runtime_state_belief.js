@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.27.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.27.0';
+const PROVIDER_VERSION = '1.28.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.28.0';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
@@ -44,7 +44,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.11.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.12.0';
 const ISSUED_BELIEFS = new WeakSet();
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -906,7 +906,7 @@ function classifyResourceTransitionField(formula, field, valueType) {
 }
 
 function normalizeActorResourceTransitionObservations({
-  identity, matchId, observationBatch, batchCursor, rosterByKey
+  identity, matchId, observationBatch, batchCursor, rosterByKey, responseEventsByLogId
 } = {}) {
   const logRows = new Map();
   for (let rowIndex = 0; rowIndex < observationBatch.logRows.length; rowIndex += 1) {
@@ -945,7 +945,12 @@ function normalizeActorResourceTransitionObservations({
         || !actorSide.present || actorSide.status !== 'present'
         || !arrayIncludes(['ally', 'enemy'], actorSide.value)) continue;
     const mapped = rosterByKey.get(actorSide.value + '|' + actorKey.value);
-    if (!mapped || mapped.identity.ref !== identity.ref) continue;
+    const responseEvent = responseEventsByLogId.get(logId.value);
+    if (!responseEvent || responseEvent.eventKind !== 'advanced_resource') continue;
+    if ((mapped ? mapped.identity.ref : null) !== responseEvent.actorRef) {
+      throw new TypeError('advanced-resource actor join must agree with the canonical R246 response event');
+    }
+    if (responseEvent.actorRef !== identity.ref) continue;
     const sourceLog = logRows.get(logId.value);
     const sourceLogKind = sourceLog ? ownField(sourceLog, 'kind') : { present: false };
     const hasDetails = sourceLog ? ownField(sourceLog, 'hasDetails') : { present: false };
@@ -959,13 +964,14 @@ function normalizeActorResourceTransitionObservations({
     arrayPush(projected, {
       matchId: String(matchId),
       logId: logId.value,
-      actorRef: identity.ref,
+      actorRef: responseEvent.actorRef,
       actorSide: identity.side,
+      ...responseEventOrderingMetadata(responseEvent),
       source: SOURCE,
       sourcePath: 'new_logs[id=' + logId.value + '].details.formula',
       evidenceRef: 'live-response:' + String(matchId) + ':log:' + logId.value,
       temporalScope: 'event_transition_not_inferred_current_resource',
-      ordering: 'response_log_id_order_not_authenticated_action_order',
+      ordering: 'response_array_position_only_not_gameplay_chronology',
       decisionEligible: false,
       decisionEligibilityReason: 'source_authenticated_per_event_cursor_producer_unavailable',
       fields: {
@@ -977,7 +983,7 @@ function normalizeActorResourceTransitionObservations({
       }
     });
   }
-  arraySort(projected, (a, b) => a.logId - b.logId);
+  arraySort(projected, (a, b) => a.responseOrdinal - b.responseOrdinal);
   return projected;
 }
 
@@ -985,6 +991,9 @@ function resourceTransitionKnownnessForDigest(observations) {
   return arrayMap((Array.isArray(observations) ? observations : []), row => ({
     logId: row.logId,
     actorRef: row.actorRef,
+    eventRef: row.eventRef,
+    responseOrdinal: row.responseOrdinal,
+    orderingSemantics: row.orderingSemantics,
     temporalScope: row.temporalScope,
     decisionEligible: row.decisionEligible,
     fields: copyRecordEntries(row.fields || {},
@@ -1143,7 +1152,35 @@ function exchangeStatBreakdownKnownnessForDigest(observations) {
   }));
 }
 
-function makeExchangeObservation(observation, role, unitRef) {
+function responseEventOrderingMetadata(responseEvent) {
+  if (!isRecord(responseEvent)
+      || typeof responseEvent.eventRef !== 'string'
+      || !responseEvent.eventRef.trim()
+      || !Number.isSafeInteger(responseEvent.responseOrdinal)
+      || responseEvent.responseOrdinal < 0
+      || !Number.isSafeInteger(responseEvent.logId)
+      || responseEvent.logId < 1
+      || responseEvent.temporalScope !== 'this_source_response_only'
+      || responseEvent.actionIndex !== null
+      || responseEvent.eventOrder !== null
+      || responseEvent.actionIndexKnownness !== 'not_exposed_by_current_source_contract'
+      || responseEvent.eventOrderKnownness !== 'not_exposed_by_current_source_contract'
+      || responseEvent.decisionEligible !== false) {
+    throw new TypeError('response event must retain the R246 source-local ordinal without claiming gameplay chronology');
+  }
+  return {
+    eventRef: responseEvent.eventRef,
+    responseOrdinal: responseEvent.responseOrdinal,
+    responseOrdinalKnownness: 'observed_response_array_position',
+    orderingSemantics: 'observed_response_array_order_only_not_gameplay_chronology',
+    actionIndex: null,
+    actionIndexKnownness: responseEvent.actionIndexKnownness,
+    eventOrder: null,
+    eventOrderKnownness: responseEvent.eventOrderKnownness
+  };
+}
+
+function makeExchangeObservation(observation, role, unitRef, responseEvent) {
   const profile = profileChannelsForObservation(observation, role);
   const combatStatBreakdown = projectExchangeCombatStatBreakdown(observation, role, unitRef);
   const skill = ownField(observation, 'skill');
@@ -1151,6 +1188,10 @@ function makeExchangeObservation(observation, role, unitRef) {
     ? skill.value : {};
   const skillName = ownField(skillRecord, 'name');
   const logId = observation.logId;
+  if (!isRecord(responseEvent) || responseEvent.logId !== logId || responseEvent.eventKind !== 'attack') {
+    throw new TypeError('attack formula observation must resolve to its exact R246 response event');
+  }
+  const responseOrdering = responseEventOrderingMetadata(responseEvent);
   const evidenceRef = 'live-response:' + observation.matchId + ':log:' + logId;
   const safeEvidence = {
     matchId: observation.matchId,
@@ -1159,6 +1200,7 @@ function makeExchangeObservation(observation, role, unitRef) {
     role,
     source: SOURCE,
     sourcePath: 'new_logs[id=' + logId + '].details.formula',
+    responseOrdering,
     channels: profile.channels,
     combatStatBreakdown,
     resolution: projectTypedExchangeFields(observation.resolution),
@@ -1169,6 +1211,7 @@ function makeExchangeObservation(observation, role, unitRef) {
   return {
     matchId: observation.matchId,
     logId,
+    ...responseOrdering,
     unitRef,
     role,
     observationKind: 'attack_exchange_formula_snapshot',
@@ -2968,7 +3011,7 @@ function historicalEventParticipant(read, rosterByKey) {
 }
 
 function makeHistoricalEventObservation(observation, eventKind, participantRole, identity,
-    matchId, batchCursor, rosterByKey) {
+    matchId, batchCursor, rosterByKey, responseEventsByLogId) {
   if (!isRecord(observation)) return null;
   const observedMatchId = ownField(observation, 'matchId');
   const logIdRead = ownField(observation, 'logId');
@@ -3001,10 +3044,32 @@ function makeHistoricalEventObservation(observation, eventKind, participantRole,
       : arrayIncludes(['support', 'npc_support', 'heal', 'revive', 'splash', 'npc_skill_damage'], kindRead.value);
   if (temporalScopeRead.value !== expectedScope || !kindAllowed) return null;
 
+  const responseEvent = responseEventsByLogId.get(logIdRead.value);
+  if (!responseEvent || responseEvent.logId !== logIdRead.value
+      || responseEvent.eventKind !== kindRead.value
+      || responseEvent.detailsPresent !== true) {
+    throw new TypeError('historical event observation must resolve to its exact canonical R246 response event');
+  }
   const actorRead = ownField(observation, 'actor');
   const targetRead = ownField(observation, 'target');
-  const actorIdentity = historicalEventParticipant(actorRead, rosterByKey);
-  const targetIdentity = historicalEventParticipant(targetRead, rosterByKey);
+  const actorIdentityCheck = historicalEventParticipant(actorRead, rosterByKey);
+  const targetIdentityCheck = historicalEventParticipant(targetRead, rosterByKey);
+  if (actorIdentityCheck.ref !== responseEvent.actorRef
+      || targetIdentityCheck.ref !== responseEvent.targetRef) {
+    throw new TypeError('historical event participant joins must agree with the canonical R246 response sequence');
+  }
+  const actorIdentity = {
+    ref: responseEvent.actorRef,
+    // Preserve the belief provider's established normalized knownness taxonomy
+    // for downstream consumers; expose the finer R246 source label separately.
+    knownness: actorIdentityCheck.knownness,
+    sourceKnownness: responseEvent.actorIdentityKnownness
+  };
+  const targetIdentity = {
+    ref: responseEvent.targetRef,
+    knownness: targetIdentityCheck.knownness,
+    sourceKnownness: responseEvent.targetIdentityKnownness
+  };
   const actorRef = actorIdentity.ref;
   const loggedTargetRef = targetIdentity.ref;
   const participantRef = participantRole === 'actor' ? actorRef : loggedTargetRef;
@@ -3029,6 +3094,7 @@ function makeHistoricalEventObservation(observation, eventKind, participantRole,
     kind: kindRead.value,
     eventKind,
     participantRole,
+    ...responseEventOrderingMetadata(responseEvent),
     responseTurnNo: batchCursor.responseTurnNo,
     responseLogCursor: {
       sinceLogId: batchCursor.sinceLogId,
@@ -3038,9 +3104,11 @@ function makeHistoricalEventObservation(observation, eventKind, participantRole,
     },
     actorRef,
     actorIdentityKnownness: actorIdentity.knownness,
+    actorSourceIdentityKnownness: actorIdentity.sourceKnownness,
     actorSourcePath: 'new_logs[id=' + logIdRead.value + '].details.actor.key',
     loggedTargetRef,
     loggedTargetIdentityKnownness: targetIdentity.knownness,
+    loggedTargetSourceIdentityKnownness: targetIdentity.sourceKnownness,
     loggedTargetSourcePath: 'new_logs[id=' + logIdRead.value + '].details.target.key',
     skillName: skillName.value,
     skillNameSourcePath: 'new_logs[id=' + logIdRead.value + '].details.skill.name',
@@ -3105,7 +3173,7 @@ function makeHistoricalEventObservation(observation, eventKind, participantRole,
 }
 
 function makeHistoricalEventObservationsForActor(observationBatch, identity, matchId,
-    batchCursor, rosterByKey) {
+    batchCursor, rosterByKey, responseEventsByLogId) {
   const eventResponseCursor = { ...batchCursor, responseTurnNo: observationBatch.turnNo };
   const channels = [
     ['effect', observationBatch.effectObservations],
@@ -3119,15 +3187,15 @@ function makeHistoricalEventObservationsForActor(observationBatch, identity, mat
     for (let observationIndex = 0; observationIndex < observations.length; observationIndex += 1) {
       const observation = observations[observationIndex];
       const actorRow = makeHistoricalEventObservation(
-        observation, eventKind, 'actor', identity, matchId, eventResponseCursor, rosterByKey);
+        observation, eventKind, 'actor', identity, matchId, eventResponseCursor, rosterByKey, responseEventsByLogId);
       if (actorRow) arrayPush(rows, actorRow);
       const targetRow = makeHistoricalEventObservation(
-        observation, eventKind, 'target', identity, matchId, eventResponseCursor, rosterByKey);
+        observation, eventKind, 'target', identity, matchId, eventResponseCursor, rosterByKey, responseEventsByLogId);
       if (targetRow) arrayPush(rows, targetRow);
     }
   }
   return arraySort(rows, (left, right) =>
-    left.logId - right.logId
+    left.responseOrdinal - right.responseOrdinal
       || left.eventKind.localeCompare(right.eventKind)
       || left.participantRole.localeCompare(right.participantRole));
 }
@@ -3140,6 +3208,7 @@ function buildActorRuntimeState({
   observationBatch,
   batchCursor,
   rosterByKey,
+  responseEventsByLogId,
   effectMemberObservationSnapshot,
   actorSkillInventory = null
 }) {
@@ -3160,11 +3229,11 @@ function buildActorRuntimeState({
   const mechanicStateObservations = normalizeCurrentMechanicStateObservations(
     unit, identity, matchId, observationBatch);
   const resourceTransitionObservations = normalizeActorResourceTransitionObservations({
-    identity, matchId, observationBatch, batchCursor, rosterByKey
+    identity, matchId, observationBatch, batchCursor, rosterByKey, responseEventsByLogId
   });
   const resourceTransitionEvidenceRevision = sha256(resourceTransitionObservations);
   const historicalEventObservations = makeHistoricalEventObservationsForActor(
-    observationBatch, identity, matchId, batchCursor, rosterByKey);
+    observationBatch, identity, matchId, batchCursor, rosterByKey, responseEventsByLogId);
   const historicalEventEvidenceRevision = sha256(historicalEventObservations);
   const observations = [];
   const unmatchedObservationRefs = [];
@@ -3180,28 +3249,35 @@ function buildActorRuntimeState({
         || observation.currentStatsPromotion !== 'forbidden_without_newer_observation_or_explicit_state_rule') {
       continue;
     }
+    const responseEvent = responseEventsByLogId.get(observation.logId);
+    if (!responseEvent || responseEvent.eventKind !== 'attack'
+        || responseEvent.logId !== observation.logId) {
+      throw new TypeError('attack exchange observation must resolve to its exact canonical R246 response event');
+    }
     const actor = observation.actor;
     const target = observation.target;
     const actorIdentity = isRecord(actor)
       ? rosterByKey.get(String(actor.side) + '|' + String(actor.unitKey)) : null;
     const targetIdentity = isRecord(target)
       ? rosterByKey.get(String(target.side) + '|' + String(target.unitKey)) : null;
-    if (String(actor?.side) === identity.side && String(actor?.unitKey) === identity.unitKey) {
-      if (!actorIdentity || actorIdentity.identity.ref !== identity.ref) {
-        arrayPush(unmatchedObservationRefs, 'live-response:' + matchId + ':log:' + observation.logId);
-      } else {
-        arrayPush(observations, makeExchangeObservation(observation, 'actor', identity.ref));
-      }
+    if ((actorIdentity ? actorIdentity.identity.ref : null) !== responseEvent.actorRef
+        || (targetIdentity ? targetIdentity.identity.ref : null) !== responseEvent.targetRef) {
+      throw new TypeError('attack participant joins must agree with the canonical R246 response sequence');
     }
-    if (String(target?.side) === identity.side && String(target?.unitKey) === identity.unitKey) {
-      if (!targetIdentity || targetIdentity.identity.ref !== identity.ref) {
-        arrayPush(unmatchedObservationRefs, 'live-response:' + matchId + ':log:' + observation.logId);
-      } else {
-        arrayPush(observations, makeExchangeObservation(observation, 'target', identity.ref));
-      }
+    if (responseEvent.actorRef === identity.ref) {
+      arrayPush(observations, makeExchangeObservation(observation, 'actor', identity.ref, responseEvent));
+    }
+    if (responseEvent.targetRef === identity.ref) {
+      arrayPush(observations, makeExchangeObservation(observation, 'target', identity.ref, responseEvent));
+    }
+    if ((String(actor?.side) === identity.side && String(actor?.unitKey) === identity.unitKey
+        && responseEvent.actorRef !== identity.ref)
+        || (String(target?.side) === identity.side && String(target?.unitKey) === identity.unitKey
+          && responseEvent.targetRef !== identity.ref)) {
+      arrayPush(unmatchedObservationRefs, 'live-response:' + matchId + ':log:' + observation.logId);
     }
   }
-  arraySort(observations, (a, b) => a.logId - b.logId || a.role.localeCompare(b.role));
+  arraySort(observations, (a, b) => a.responseOrdinal - b.responseOrdinal || a.role.localeCompare(b.role));
   const statusEvidenceRevision = sha256(statusObservations);
   const mechanicStateEvidenceRevision = sha256(mechanicStateObservations);
   const exchangeStatBreakdownObservations = arrayMap(arrayFilter(observations, row => isRecord(row.combatStatBreakdown)), row => ({
@@ -3978,6 +4054,54 @@ function buildOpponentRuntimeStateBelief({
     ? gameClientState.readNormalizedR244SkillInventoryObservation(r244NormalizedState) : null;
   const effectMemberObservationSnapshot = currentViewerBindingVerified
     ? gameClientState.readNormalizedR244EffectMemberObservations(r244NormalizedState) : null;
+  const responseEventSequence = LiveCombatStatObservationR246.projectResponseEventSequenceR246(
+    observationBatch, currentViewerBindingVerified ? r244NormalizedState : null);
+  if (!isRecord(responseEventSequence)
+      || responseEventSequence.schema !== 'veyra.live_response_event_sequence.r246.v1'
+      || responseEventSequence.source !== SOURCE
+      || responseEventSequence.sourcePath !== 'new_logs'
+      || !isRecord(responseEventSequence.sourceResponse)
+      || String(responseEventSequence.sourceResponse.matchId) !== String(matchId)
+      || responseEventSequence.sourceResponse.turnNo !== observationBatch.turnNo
+      || responseEventSequence.sourceResponse.lastLogId !== observationBatch.lastLogId
+      || responseEventSequence.sourceResponse.identityKnownness !== (currentViewerBindingVerified
+        ? 'same_exact_response_as_r244_snapshot' : 'r246_issued_response_batch')
+      || !isRecord(responseEventSequence.ordering)
+      || responseEventSequence.ordering.ordinalSource !== 'new_logs_array_position'
+      || responseEventSequence.ordering.semantics
+        !== 'observed_response_array_order_only_not_gameplay_chronology'
+      || responseEventSequence.ordering.actionChronologyAuthenticated !== false
+      || !isRecord(responseEventSequence.readiness)
+      || responseEventSequence.readiness.decisionPointReady !== false
+      || responseEventSequence.readiness.wprReady !== false
+      || responseEventSequence.readiness.likelihoodsAssigned !== false
+      || responseEventSequence.decisionCursor?.actionIndex !== null
+      || responseEventSequence.decisionCursor?.eventOrder !== null
+      || !Array.isArray(responseEventSequence.events)
+      || responseEventSequence.events.length !== observationBatch.logRows.length) {
+    throw new TypeError('R246 response event sequence must remain bound to this exact response and non-chronological readiness contract');
+  }
+  const responseEventsByLogId = new Map();
+  for (let eventIndex = 0; eventIndex < responseEventSequence.events.length; eventIndex += 1) {
+    const responseEvent = responseEventSequence.events[eventIndex];
+    const sourceLog = observationBatch.logRows[eventIndex];
+    const expectedEventRef = responseEvent && Number.isSafeInteger(responseEvent.logId)
+      ? 'live-response:' + String(matchId) + ':log:' + String(responseEvent.logId) : null;
+    if (!isRecord(responseEvent) || !isRecord(sourceLog)
+        || !Number.isSafeInteger(responseEvent.logId)
+        || responseEvent.logId !== sourceLog.logId
+        || responseEvent.responseOrdinal !== eventIndex
+        || responseEvent.eventRef !== expectedEventRef
+        || responseEvent.temporalScope !== 'this_source_response_only'
+        || responseEvent.actionIndex !== null
+        || responseEvent.eventOrder !== null
+        || responseEvent.decisionEligible !== false
+        || responseEventsByLogId.has(responseEvent.logId)) {
+      throw new TypeError('R246 response event sequence must preserve unique response array ordinals and source log identity');
+    }
+    responseEventsByLogId.set(responseEvent.logId, responseEvent);
+  }
+  const responseEventSequenceSha256 = sha256(responseEventSequence);
   const actorSkillInventory = normalizeCurrentActorSkillInventory(
     actorSkillInventoryObservation,
     {
@@ -3995,6 +4119,7 @@ function buildOpponentRuntimeStateBelief({
     observationBatch,
     batchCursor,
     rosterByKey,
+    responseEventsByLogId,
     effectMemberObservationSnapshot,
     actorSkillInventory
   });
@@ -4007,6 +4132,7 @@ function buildOpponentRuntimeStateBelief({
       observationBatch,
       batchCursor,
       rosterByKey,
+      responseEventsByLogId,
       effectMemberObservationSnapshot
     }));
   const opponents = arrayMap(arraySort(arrayFilter(rosterUnits, row => row.identity.side !== viewerSide), (a, b) => a.identity.slot.localeCompare(b.identity.slot)), ({ unit, identity }) => buildActorRuntimeState({
@@ -4017,6 +4143,7 @@ function buildOpponentRuntimeStateBelief({
       observationBatch,
       batchCursor,
       rosterByKey,
+      responseEventsByLogId,
       effectMemberObservationSnapshot
     }));
 
@@ -4043,6 +4170,8 @@ function buildOpponentRuntimeStateBelief({
     decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     responseCursor: batchCursor,
+    responseEventSequence,
+    responseEventSequenceSha256,
     controlledActor: currentViewerBindingVerified ? {
       ref: controlledActor.ref,
       actorId: expectedNativeActorId,
@@ -4060,12 +4189,15 @@ function buildOpponentRuntimeStateBelief({
       actorSkillInventoryEvidenceRef: actorSkillInventory.evidenceRef || null,
       exchangeObservations: arrayMap(controlledActor.exchangeObservations, row => ({
         logId: row.logId,
+        eventRef: row.eventRef,
+        responseOrdinal: row.responseOrdinal,
         role: row.role,
         decisionEligibility: row.decisionEligibility,
         evidenceSha256: row.evidenceSha256
       })),
       historicalEventObservations: arrayMap(controlledActor.historicalEventObservations, row => ({
-        logId: row.logId, kind: row.kind, eventKind: row.eventKind,
+        logId: row.logId, eventRef: row.eventRef, responseOrdinal: row.responseOrdinal,
+        kind: row.kind, eventKind: row.eventKind,
         participantRole: row.participantRole, temporalScope: row.temporalScope,
         evidenceSha256: row.evidenceSha256
       }))
@@ -4113,12 +4245,15 @@ function buildOpponentRuntimeStateBelief({
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: arrayMap(unit.exchangeObservations, row => ({
         logId: row.logId,
+        eventRef: row.eventRef,
+        responseOrdinal: row.responseOrdinal,
         role: row.role,
         decisionEligibility: row.decisionEligibility,
         evidenceSha256: row.evidenceSha256
       })),
       historicalEventObservations: arrayMap(unit.historicalEventObservations, row => ({
-        logId: row.logId, kind: row.kind, eventKind: row.eventKind,
+        logId: row.logId, eventRef: row.eventRef, responseOrdinal: row.responseOrdinal,
+        kind: row.kind, eventKind: row.eventKind,
         participantRole: row.participantRole, temporalScope: row.temporalScope,
         evidenceSha256: row.evidenceSha256
       }))
@@ -4135,12 +4270,15 @@ function buildOpponentRuntimeStateBelief({
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: arrayMap(unit.exchangeObservations, row => ({
         logId: row.logId,
+        eventRef: row.eventRef,
+        responseOrdinal: row.responseOrdinal,
         role: row.role,
         decisionEligibility: row.decisionEligibility,
         evidenceSha256: row.evidenceSha256
       })),
       historicalEventObservations: arrayMap(unit.historicalEventObservations, row => ({
-        logId: row.logId, kind: row.kind, eventKind: row.eventKind,
+        logId: row.logId, eventRef: row.eventRef, responseOrdinal: row.responseOrdinal,
+        kind: row.kind, eventKind: row.eventKind,
         participantRole: row.participantRole, temporalScope: row.temporalScope,
         evidenceSha256: row.evidenceSha256
       }))
@@ -4164,6 +4302,7 @@ function buildOpponentRuntimeStateBelief({
     decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     decisionCursorSha256,
+    responseEventSequenceSha256,
     decisionPointIdentity: null,
     evidenceRef: 'live-response:' + String(matchId) + ':logs:'
       + (batchCursor.sinceLogId == null ? 'unassessed' : batchCursor.sinceLogId)
@@ -4248,6 +4387,8 @@ function buildOpponentRuntimeStateBelief({
     decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     decisionCursorSha256,
+    responseEventSequence,
+    responseEventSequenceSha256,
     decisionPointIdentity: null,
     decisionPointReady: false,
     decisionPointReadinessReason: 'source_authenticated_exclusive_decision_cursor_producer_unavailable',
@@ -4277,6 +4418,8 @@ function buildOpponentRuntimeStateBelief({
         + (batchCursor.sinceLogId == null ? 'unassessed' : batchCursor.sinceLogId)
         + '-' + batchCursor.lastLogId,
       responseCursor: batchCursor,
+      responseEventSequenceSha256,
+      responseEventSequenceOrdering: responseEventSequence.ordering,
       evidenceClass: 'observed_context',
       sha256: evidenceSha256,
       evidenceRefs
@@ -4288,6 +4431,12 @@ function buildOpponentRuntimeStateBelief({
       supportedNativeRosterShape: rosterShape.supportedNativeShape,
       responseBatchContiguous: batchCursor.contiguous,
       responseBatchStatus: batchCursor.status,
+      responseEventCount: responseEventSequence.coverage.eventCount,
+      responseEventActorRosterBoundCount: responseEventSequence.coverage.actorRosterBoundCount,
+      responseEventTargetRosterBoundCount: responseEventSequence.coverage.targetRosterBoundCount,
+      responseEventActorIdentityUnresolvedCount: responseEventSequence.coverage.actorIdentityUnresolvedCount,
+      responseEventTargetIdentityUnresolvedCount: responseEventSequence.coverage.targetIdentityUnresolvedCount,
+      responseEventArrayOrderingIsGameplayChronology: false,
       observedExchangeCount: arrayReduce(allBeliefActors, (sum, unit) => sum + unit.exchangeObservations.length, 0),
       decisionEligibleExchangeCount: arrayReduce(allBeliefActors, (sum, unit) => sum + unit.decisionTimeExchangeObservations.length, 0),
       opponentsWithExchangeStats: currentViewerBindingVerified
@@ -4357,6 +4506,8 @@ function projectOpponentRuntimeStateFeatures(belief) {
     throw new TypeError('a bound opponent runtime-state belief requires controlled actor, teammate and opponent rows');
   }
   const features = [];
+  const historicalEventObservations = [];
+  const resourceTransitionObservations = [];
   const actorRows = [
     { actor: belief.controlledActor, actorRole: 'controlled_actor' }
   ];
@@ -4369,6 +4520,22 @@ function projectOpponentRuntimeStateFeatures(belief) {
   for (let actorIndex = 0; actorIndex < actorRows.length; actorIndex += 1) {
     const actor = actorRows[actorIndex].actor;
     const actorRole = actorRows[actorIndex].actorRole;
+    const actorHistoricalEvents = actor.historicalEventObservations || [];
+    for (let eventIndex = 0; eventIndex < actorHistoricalEvents.length; eventIndex += 1) {
+      historicalEventObservations[historicalEventObservations.length] = {
+        ...actorHistoricalEvents[eventIndex],
+        subjectActorRef: actor.ref,
+        subjectActorRole: actorRole
+      };
+    }
+    const actorResourceTransitions = actor.resourceTransitionObservations || [];
+    for (let transitionIndex = 0; transitionIndex < actorResourceTransitions.length; transitionIndex += 1) {
+      resourceTransitionObservations[resourceTransitionObservations.length] = {
+        ...actorResourceTransitions[transitionIndex],
+        subjectActorRef: actor.ref,
+        subjectActorRole: actorRole
+      };
+    }
     const publicState = actor.publicState || {};
     const publicFields = Object.keys(publicState);
     for (let publicFieldIndex = 0; publicFieldIndex < publicFields.length; publicFieldIndex += 1) {
@@ -4846,6 +5013,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
     decisionCursorKnownness: { ...belief.decisionCursorKnownness },
     decisionCursorSha256: belief.decisionCursorSha256,
     sourceEvidence: { ...belief.sourceEvidence },
+    responseEventSequence: belief.responseEventSequence,
+    historicalEventObservations,
+    resourceTransitionObservations,
     coverage: { ...belief.coverage },
     features,
     likelihoodsAssigned: false
