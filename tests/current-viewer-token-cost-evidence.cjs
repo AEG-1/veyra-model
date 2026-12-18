@@ -1841,54 +1841,48 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     }
   }, 'the real legal candidate provenance and exact token delta reach the default Native outcome event');
 
-  // R244 bridge rows also carry source-only sidecars that are not Engine
-  // combatant state and are intentionally outside the Runner's strict schema.
-  // The counterfactual Runner independently requires a complete deterministic
-  // stat tuple on every simulated row. Supply explicit fixture-only synthetic
-  // values here; do not backfill production R244 observations or treat these
-  // numbers as evidence about the actual combatants.
-  const counterfactualRoster = bridge.roster.map(unit => {
-    const {
-      advancedClassName,
-      currentCombatProfile,
-      effectsFieldPresent,
-      effectsFieldState,
-      sourceFieldStates,
-      ...combatant
-    } = unit;
-    return {
-      ...combatant,
-      attackCore: 100,
-      attackEquipment: 0,
-      petAttackContribution: 0,
-      defenseCore: 100,
-      defenseEquipment: 0,
-      petDefenseContribution: 0,
-      petDefenseRaw: 0
-    };
-  });
-  // The R824 runner requires a complete deterministic combat profile on
-  // every simulation row. R244 intentionally withholds opponent-private
-  // attack channels and this Revive fixture does not source any combat profile;
-  // fill only those unsupported channels with explicit fixture-only zeros.
-  // Revive does not consume combat attack/defense channels, and these values
-  // are not written back to the source bridge or used as live observations.
-  const runnerCombatProfileFields = [
-    'attackCore',
-    'attackEquipment',
-    'petAttackContribution',
-    'defenseCore',
-    'defenseEquipment',
-    'petDefenseContribution',
-    'petDefenseRaw'
-  ];
-  for (let unitIndex = 0; unitIndex < counterfactualRoster.length; unitIndex += 1) {
-    const unit = counterfactualRoster[unitIndex];
-    for (let fieldIndex = 0; fieldIndex < runnerCombatProfileFields.length; fieldIndex += 1) {
-      const field = runnerCombatProfileFields[fieldIndex];
-      if (!Object.hasOwn(unit, field)) unit[field] = 0;
-    }
-  }
+  // The counterfactual runner uses its own bounded simulator schema, not
+  // the R244 transport/provenance record. Rebuild a detached simulator row
+  // with the Engine constructor, retaining observed Revive, HP, shield,
+  // resource and token inputs. Neutral combat channels are fixture-only:
+  // Revive does not consume them, and no live profile is inferred here.
+  const counterfactualRoster = bridge.roster.map(unit => api.effects.makeCombatant({
+    id: unit.id,
+    side: unit.side,
+    class: unit.class,
+    position: unit.position,
+    hp: unit.hp,
+    maxHP: unit.maxHP,
+    shield: unit.shield,
+    resource: unit.resource,
+    resourceMax: unit.resourceMax,
+    advancedResourceName: unit.advancedResourceName,
+    tokens: unit.tokens,
+    tokensMax: unit.tokensMax,
+    reviveShieldAmount: unit.reviveShieldAmount ?? 0,
+    reviveShieldTurns: unit.reviveShieldTurns ?? 0,
+    chaosMarks: unit.chaosMarks ?? 0,
+    stunTurns: unit.stunTurns ?? 0,
+    burnTurns: unit.burnTurns ?? 0,
+    burnDamagePenaltyActive: unit.burnDamagePenaltyActive ?? false,
+    burnActionPending: unit.burnActionPending ?? false,
+    poisonTurns: unit.poisonTurns ?? 0,
+    poisoned: unit.poisoned ?? false,
+    bleedStacks: unit.bleedStacks ?? 0,
+    bleedTurns: unit.bleedTurns ?? 0,
+    attackCore: 0,
+    attackEquipment: 0,
+    petAttackContribution: 0,
+    defenseCore: 0,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0
+  }));
   const counterfactualTrace = [];
   const counterfactualResult = StrategicCounterfactualRunner.resolveAction(
     counterfactualRoster,
