@@ -130,7 +130,8 @@ export function mountVeyraStatusPanel({
   function projectDiagnosticReadinessGates(value) {
     if (!isDisplayRecord(value)) return {};
     const gates = {};
-    for (const name of DISPLAY_READINESS_GATES) {
+    for (let gateIndex = 0; gateIndex < DISPLAY_READINESS_GATES.length; gateIndex += 1) {
+      const name = DISPLAY_READINESS_GATES[gateIndex];
       const gateStatus = displayEnum(value, name, ['satisfied', 'blocked', 'not_applicable', 'unknown']);
       if (gateStatus !== null) gates[name] = gateStatus;
     }
@@ -166,17 +167,17 @@ export function mountVeyraStatusPanel({
     const rawAssumptions = displayArrayRows(
       ownDataValue(disposition, 'hypothesisAssumptions'), 3
     );
-    const hypothesisAssumptions = rawAssumptions.map(row => {
+    const hypothesisAssumptions = [];
+    for (let assumptionIndex = 0; assumptionIndex < rawAssumptions.length; assumptionIndex += 1) {
+      const row = rawAssumptions[assumptionIndex];
       const assumption = ownDataValue(row, 'assumption');
       const evidenceClass = displayEnum(row, 'evidenceClass', [
         'observed_context', 'cross_source_inference', 'simulator_assumption', 'unavailable'
       ]);
       if (typeof assumption !== 'string' || assumption.length > 240
-          || /(?:^|[^a-z0-9])(?:actor|target|match|user|request|battle)[_-][a-z0-9_-]{2,}|candidate:[0-9]+|[a-f0-9]{32,}/i.test(assumption)) {
-        return null;
-      }
-      return { assumption, evidenceClass };
-    }).filter(Boolean);
+          || /(?:^|[^a-z0-9])(?:actor|target|match|user|request|battle)[_-][a-z0-9_-]{2,}|candidate:[0-9]+|[a-f0-9]{32,}/i.test(assumption)) continue;
+      hypothesisAssumptions[hypothesisAssumptions.length] = { assumption, evidenceClass };
+    }
     return {
       worldIndex: boundedDisplayInteger(ownDataValue(value, 'worldIndex'), 0, 255),
       status: displayEnum(value, 'status', ['available', 'not_available', 'outcome_unresolved', 'not_observed']),
@@ -225,7 +226,12 @@ export function mountVeyraStatusPanel({
     const rawWorlds = displayArrayRows(ownDataValue(row, 'availabilityByWorld'), 16);
     result.availabilityByWorldCount = boundedDisplayInteger(
       ownDataValue(row, 'availabilityByWorldCount'), 0, 256);
-    result.availabilityByWorld = rawWorlds.map(projectDiagnosticWorld).filter(Boolean);
+    const projectedWorlds = [];
+    for (let worldIndex = 0; worldIndex < rawWorlds.length; worldIndex += 1) {
+      const projectedWorld = projectDiagnosticWorld(rawWorlds[worldIndex]);
+      if (projectedWorld !== null) projectedWorlds[projectedWorlds.length] = projectedWorld;
+    }
+    result.availabilityByWorld = projectedWorlds;
     if (statusValue === 'outcome_unresolved') {
       result.rankRange = null;
       result.scoreRange = null;
@@ -465,7 +471,8 @@ export function mountVeyraStatusPanel({
     const sourceBound = sourceStatus === 'same_response_bound'
       && ownDataValue(sourceWatermark, 'source') === 'same_origin_state_get'
       && ownDataValue(sourceWatermark, 'pageMatchBound') === true
-      && ['ally', 'enemy'].includes(ownDataValue(sourceWatermark, 'actorSide'))
+      && (ownDataValue(sourceWatermark, 'actorSide') === 'ally'
+        || ownDataValue(sourceWatermark, 'actorSide') === 'enemy')
       && responseTurn !== null && decisionTurn !== null && responseTurn === decisionTurn
       && actorTurnStatus === 'current_viewer_actor_verified';
     if (sourceBound) {
@@ -602,17 +609,28 @@ export function mountVeyraStatusPanel({
                 const tokenEvidence = ownDataValue(presentation, 'tokenCostEvidence') === 'canonical_fixed_game_rule'
                   ? 'canonical fixed rule' : 'evidence unavailable';
                 const readinessStatus = ownDataValue(presentation, 'readinessStatus');
-                const readinessLabel = ['ready', 'blocked', 'unknown', 'incomplete'].includes(readinessStatus)
+                const readinessLabel = readinessStatus === 'ready' || readinessStatus === 'blocked'
+                    || readinessStatus === 'unknown' || readinessStatus === 'incomplete'
                   ? readinessStatus : 'not observed';
                 candidateLines.push(candidateLabel + ' action: ' + actionLabel + '; ' + targetLabel
                   + '; token cost ' + (tokenCost === null ? 'not observed' : String(tokenCost))
                   + ' (' + tokenEvidence + '); readiness ' + readinessLabel + '.');
                 const gates = ownDataValue(presentation, 'readinessGates');
-                const gateDetails = DISPLAY_READINESS_GATES.filter(name =>
-                  ['satisfied', 'blocked', 'not_applicable', 'unknown'].includes(ownDataValue(gates, name))
-                ).map(name => name + '=' + ownDataValue(gates, name));
+                const gateDetails = [];
+                for (let gateIndex = 0; gateIndex < DISPLAY_READINESS_GATES.length; gateIndex += 1) {
+                  const gateName = DISPLAY_READINESS_GATES[gateIndex];
+                  const gateStatus = ownDataValue(gates, gateName);
+                  if (gateStatus === 'satisfied' || gateStatus === 'blocked'
+                      || gateStatus === 'not_applicable' || gateStatus === 'unknown') {
+                    gateDetails[gateDetails.length] = gateName + '=' + gateStatus;
+                  }
+                }
                 if (gateDetails.length > 0) {
-                  candidateLines.push(candidateLabel + ' readiness gates: ' + gateDetails.join(', ') + '.');
+                  let gateSummary = '';
+                  for (let gateIndex = 0; gateIndex < gateDetails.length; gateIndex += 1) {
+                    gateSummary += (gateIndex === 0 ? '' : ', ') + gateDetails[gateIndex];
+                  }
+                  candidateLines.push(candidateLabel + ' readiness gates: ' + gateSummary + '.');
                 }
               }
 
