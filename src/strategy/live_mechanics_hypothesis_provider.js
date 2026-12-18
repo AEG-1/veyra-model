@@ -2,6 +2,16 @@
 
 const Effects = __require('src/core/effects.js');
 
+// Capture page-realm reflection primitives before any source-owned descriptor
+// or Proxy trap is inspected in the Taunt hypothesis path.
+const LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const LIVE_MECHANICS_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const LIVE_MECHANICS_ARRAY_IS_ARRAY = Array.isArray;
+const LIVE_MECHANICS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const LIVE_MECHANICS_REFLECT_APPLY = Reflect.apply;
+const LIVE_MECHANICS_OBJECT_PROTOTYPE = Object.prototype;
+
+
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
@@ -1110,14 +1120,38 @@ const seenAegisLogIds = new Set();
   // compare the explicit inactive tuple with the one-owner-action active
   // tuple, and never move the aura to the logged target. Multiple events or
   // any already-observed caster tuple keep the event unmodeled only.
+  function hasOwnDataDescriptorValue(descriptor) {
+    return descriptor != null
+      && LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, descriptor, ['value']);
+  }
+
   function ownEnumerableDataValue(unit, field) {
     try {
-      const descriptor = Object.getOwnPropertyDescriptor(unit, field);
-      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      const descriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+      if (!descriptor || !hasOwnDataDescriptorValue(descriptor)
           || descriptor.enumerable !== true) return null;
       return { value: descriptor.value };
     } catch (_reflectionError) {
       return null;
+    }
+  }
+
+  function inspectPlainSourceStateMap(sourceActor) {
+    const states = ownEnumerableDataValue(sourceActor, 'sourceFieldStates');
+    if (!states || !states.value || typeof states.value !== 'object'
+        || LIVE_MECHANICS_ARRAY_IS_ARRAY(states.value)) return null;
+    const prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(states.value);
+    if (prototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE && prototype !== null) return null;
+    return states.value;
+  }
+
+  function hasExactSourceStateTag(stateMap, field, expected) {
+    try {
+      const tag = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(stateMap, field);
+      return Boolean(tag && hasOwnDataDescriptorValue(tag)
+        && tag.enumerable === true && tag.value === expected);
+    } catch (_reflectionError) {
+      return false;
     }
   }
 
@@ -1128,44 +1162,30 @@ const seenAegisLogIds = new Set();
     const hp = ownEnumerableDataValue(sourceActor, 'hp');
     if (!alive || alive.value !== true || !hp
         || typeof hp.value !== 'number' || !Number.isFinite(hp.value) || hp.value <= 0) return false;
-    try {
-      const states = ownEnumerableDataValue(sourceActor, 'sourceFieldStates');
-      if (!states || !states.value || typeof states.value !== 'object' || Array.isArray(states.value)) {
-        return false;
-      }
-      for (const [field, expected] of [['alive', 'boolean_true'], ['hp', 'number_positive']]) {
-        const tag = Object.getOwnPropertyDescriptor(states.value, field);
-        if (!tag || !Object.prototype.hasOwnProperty.call(tag, 'value')
-            || !tag.enumerable || tag.value !== expected) return false;
-      }
-    } catch (_reflectionError) {
-      return false;
-    }
-    return true;
+    const stateMap = inspectPlainSourceStateMap(sourceActor);
+    return stateMap !== null
+      && hasExactSourceStateTag(stateMap, 'alive', 'boolean_true')
+      && hasExactSourceStateTag(stateMap, 'hp', 'number_positive');
   }
 
   function casterTauntTupleIsUnobserved(sourceActor) {
     const fields = ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'];
     try {
-      for (const field of fields) {
-        if (Object.getOwnPropertyDescriptor(sourceActor, field)) return false;
+      for (let index = 0; index < fields.length; index += 1) {
+        if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(sourceActor, fields[index])) return false;
       }
-      const states = ownEnumerableDataValue(sourceActor, 'sourceFieldStates');
-      if (!states || !states.value || typeof states.value !== 'object' || Array.isArray(states.value)) {
-        return false;
+      const stateMap = inspectPlainSourceStateMap(sourceActor);
+      if (stateMap === null) return false;
+      for (let index = 0; index < fields.length; index += 1) {
+        if (!hasExactSourceStateTag(stateMap, fields[index], 'absent')) return false;
       }
-      for (const field of fields) {
-        const tag = Object.getOwnPropertyDescriptor(states.value, field);
-        if (!tag || !Object.prototype.hasOwnProperty.call(tag, 'value')
-            || !tag.enumerable || tag.value !== 'absent') return false;
-      }
-      let prototype = Object.getPrototypeOf(sourceActor);
+      let prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(sourceActor);
       for (let depth = 0; prototype !== null; depth += 1) {
         if (depth >= 64) return false;
-        for (const field of fields) {
-          if (Object.getOwnPropertyDescriptor(prototype, field)) return false;
+        for (let index = 0; index < fields.length; index += 1) {
+          if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(prototype, fields[index])) return false;
         }
-        prototype = Object.getPrototypeOf(prototype);
+        prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(prototype);
       }
       return true;
     } catch (_reflectionError) {
@@ -1188,12 +1208,12 @@ const seenAegisLogIds = new Set();
       };
       const active = {
         tauntTurnsRemaining: 1,
-        tauntSkipNextOwnerEnd: true,
+        tauntSkipNextOwnerEnd: false,
         tauntSource: 'Taunt'
       };
       tauntHypothesisGroups.push({
         id: 'taunt-caster-' + event.sourceActorId + '-log-' + event.logId,
-        rationale: 'A final same-response Taunt candidate event binds the source actor and logged target, but does not prove application. The maintained Engine represents Taunt on the caster with a one-owner-action clock and a fresh skip-next-owner-end latch. Compare inactive/expired with an Engine-shaped active caster tuple; both are unweighted simulator assumptions. The logged target is never treated as the aura holder.',
+        rationale: 'A final same-response Taunt candidate event binds the source actor and logged target, but does not prove application. The maintained Engine represents Taunt on the caster with a one-owner-action clock and a post-cast owner-end state with the fresh latch already consumed. Compare inactive/expired with an Engine-shaped active caster tuple; both are unweighted simulator assumptions. The logged target is never treated as the aura holder.',
         evidenceRefs,
         options: [
           {
