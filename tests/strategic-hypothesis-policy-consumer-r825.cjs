@@ -2596,11 +2596,13 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     }
   };
   const candidateWorlds = [];
+  const trustedTokenScenarios = [];
   const tokenResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
     hypothesisSet: tokenHypotheses,
     actorId: tokenActor.id,
     legalActions: [tokenAction],
     candidateSetProvider({ initialState, scenario, baselineLegalActions }) {
+      trustedTokenScenarios.push(scenario);
       const tokenTrace = scenario.hypothesisTrace.find(row =>
         row.engineAssumptions && row.engineAssumptions.tokenTransitionPolicy);
       assert.ok(tokenTrace, 'each candidate world receives its own trusted token-settlement trace');
@@ -2663,7 +2665,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     legalActions: [otherActorAction],
     actionResolvers: tokenActionResolvers,
     luckSamples: 0,
-    hypothesisScenario: tokenHypotheses.scenarios[2]
+    hypothesisScenario: trustedTokenScenarios[2]
   });
   const otherActorTransition = otherActorDecision.rankedActions[0].deterministic.tokenTransition;
   assert.equal(otherActorTransition.cost, tokenSkill.cost,
@@ -2683,7 +2685,9 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
       return { afterState, events: [], uncertainty: [] };
     }
   };
-  const settled = tokenHypotheses.scenarios.map(scenario => {
+  assert.equal(trustedTokenScenarios.length, tokenPolicies.length,
+    'the consumer callback must expose one exact scorer-issued scenario per token policy');
+  const settled = trustedTokenScenarios.map(scenario => {
     const decision = StrategicPolicy.chooseStrategicMove({
       state: { combatants: tokenBaseline },
       actorId: tokenActor.id,
@@ -2713,7 +2717,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     legalActions: [tokenAction],
     actionResolvers: tokenActionResolvers,
     luckSamples: 0,
-    hypothesisScenario: tokenHypotheses.scenarios[3]
+    hypothesisScenario: trustedTokenScenarios[3]
   }).rankedActions[0].deterministic.tokenTransition;
   assert.equal(survivingDeclaredGain.requestedGain, tokenSkill.cost + 5);
   assert.equal(survivingDeclaredGain.gainAllowed, true);
