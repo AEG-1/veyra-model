@@ -2349,7 +2349,8 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       actorTokensMaxPresent: actorTokensMaxDescriptor !== undefined,
       actorTokensMaxValue: actorTokensMaxDescriptor && tokenBoundaryHasOwn(actorTokensMaxDescriptor, 'value')
         ? actorTokensMaxDescriptor.value : undefined,
-      tokenLedgerStateErrorCode: 'STRATEGY_TOKEN_STATE_INVALID'
+      tokenLedgerStateErrorCode: 'STRATEGY_TOKEN_STATE_INVALID',
+      tokenTransitionErrorLabel: skill.name + ' tokenTransition'
     });
   } catch (error) {
     if (error && error.code === 'STRATEGY_SKILL_COST_MISMATCH') {
