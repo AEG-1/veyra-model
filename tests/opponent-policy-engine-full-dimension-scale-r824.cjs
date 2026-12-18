@@ -12,6 +12,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const Runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const SkillRules = global.__require('src/core/skill_rules.js');
+const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
 
 const ACTOR_ID = 'ally-paladin-1';
 const ROOT_SKILL = 'Slash';
@@ -402,6 +403,47 @@ assert.equal(new Set(policies.map(policy => policy.id)).size, policies.length);
 assert.equal(policyMetadataById.get(policies[0].id).family, 'r376_game_managed');
 assert.equal(policyMetadataById.get(policies[1].id).family, 'r377_engine_plus_game_managed');
 assert.equal(policyMetadataById.get(policies[2].id).family, 'r378_synthetic_timeout_trace_hypothesis');
+
+assert.equal(policyMetadataById.get(policies[2].id).family, 'r378_synthetic_timeout_trace_hypothesis');
+
+function makeR377RoutingProbeInput(actorId) {
+  const roster = [];
+  for (let index = 1; index <= 5; index += 1) {
+    roster.push({
+      id: 'r377-routing-ally-' + index, side: 'ally', position: index,
+      class: 'Warrior', hp: 100, maxHP: 100, alive: true,
+      tokens: 100, tokensMax: 100, resource: 100, resourceMax: 100
+    });
+  }
+  for (let index = 1; index <= 5; index += 1) {
+    roster.push({
+      id: 'r377-routing-enemy-' + index, side: 'enemy', position: index,
+      class: 'Paladin', hp: 100, maxHP: 100, alive: true,
+      tokens: 100, tokensMax: 100, resource: 100, resourceMax: 100
+    });
+  }
+  const legalActions = [ROOT_SKILL, RESPONSE_SKILL].map((skillName, index) => ({
+    actionId: 'r377-routing:' + actorId + ':' + index,
+    actorId,
+    skill: skillName,
+    kind: 'atk',
+    targetId: 'r377-routing-ally-1',
+    cost: SkillRules.getSkill(skillName).cost
+  }));
+  return StrategicObservation.buildActorObservableSelectorInput({
+    roster, actorId, legalActions, perspectiveSide: 'enemy', ply: 1
+  });
+}
+
+assert.equal(SkillRules.getSkill(ROOT_SKILL).cost, 0);
+assert.equal(SkillRules.getSkill(RESPONSE_SKILL).cost, 5);
+const r377RoutingProbe = policies[1].createPolicy();
+assert.equal(r377RoutingProbe.selectAction(makeR377RoutingProbeInput('r377-routing-enemy-1')),
+  'candidate:0',
+  'R377 must route self:1 to the maintained R381 Engine token-conservation selector');
+assert.equal(r377RoutingProbe.selectAction(makeR377RoutingProbeInput('r377-routing-enemy-2')),
+  'candidate:1',
+  'R377 must route self:2 to the R376 game-managed Judgment Bash rotation');
 
 function percentile(values, fraction) {
   if (!values.length) return null;
