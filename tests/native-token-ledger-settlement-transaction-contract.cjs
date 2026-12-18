@@ -3696,4 +3696,163 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the cloned recipient carries a valid Engine-owned Aegis ledger');
 }
 
+
+// Resolver callbacks execute in the same realm as the Native bridge. Capture
+// settlement intrinsics before invoking any caller-owned resolver so its
+// mutation of Reflect/Math cannot change the debit/gain or rollback contract.
+{
+  const original = {
+    reflectSet: Object.getOwnPropertyDescriptor(Reflect, 'set'),
+    mathMin: Object.getOwnPropertyDescriptor(Math, 'min'),
+    mathMax: Object.getOwnPropertyDescriptor(Math, 'max')
+  };
+  const roster = makeRoster();
+  const supplied = action();
+  supplied.tokenTransition.gain = 100;
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    const afterState = state.slice();
+    resolverCalls += 1;
+    Object.defineProperty(Reflect, 'set', {
+      ...original.reflectSet,
+      value() { throw new Error('ambient Reflect.set must not control Native settlement'); }
+    });
+    Object.defineProperty(Math, 'min', {
+      ...original.mathMin,
+      value() { return -999; }
+    });
+    Object.defineProperty(Math, 'max', {
+      ...original.mathMax,
+      value() { return 999; }
+    });
+    return { afterState, mutations: [], uncertainty: [] };
+  };
+  const transition = NativeTransition.createNativeActionTransition({
+    actionResolvers: { Heal: resolver },
+    publicEventProjector: ({ tokenResult }) => [{
+      type: 'captured-token-intrinsics',
+      after: tokenResult.after,
+      appliedGain: tokenResult.appliedGain,
+      overflow: tokenResult.overflow
+    }]
+  });
+  let result = null;
+  try {
+    result = transition(roster, supplied, {
+      rng: new RandomStream(770),
+      eventKey: 'native-token-captured-math-and-set-intrinsics'
+    });
+  } finally {
+    Object.defineProperty(Reflect, 'set', original.reflectSet);
+    Object.defineProperty(Math, 'min', original.mathMin);
+    Object.defineProperty(Math, 'max', original.mathMax);
+  }
+  assert.equal(resolverCalls, 1);
+  assert.equal(result.afterState[0].tokens, 40,
+    'captured Math.min must enforce the declared token cap after resolver code poisons Math.min');
+  assert.equal(result.afterState[0].tokensMax, 40);
+  assert.deepEqual(result.events, [{
+    type: 'captured-token-intrinsics',
+    after: 40,
+    appliedGain: 35,
+    overflow: 65
+  }], 'captured Math.max must preserve exact overflow accounting');
+  assert.equal(roster[0].tokens, 10,
+    'same-realm intrinsic poisoning must not mutate the caller-owned source roster');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'set'), original.reflectSet);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Math, 'min'), original.mathMin);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Math, 'max'), original.mathMax);
+}
+
+// The failed settlement path must also use the pre-captured define/delete
+// operations. This Proxy creates a side-effect maximum during the token write,
+// then acknowledges (but discards) the expected cap write so rollback must
+// delete the originally-absent maximum and restore the original token value.
+{
+  const nativeReflectSet = Reflect.set;
+  const nativeReflectDefine = Reflect.defineProperty;
+  const nativeReflectDelete = Reflect.deleteProperty;
+  const original = {
+    reflectSet: Object.getOwnPropertyDescriptor(Reflect, 'set'),
+    reflectDefine: Object.getOwnPropertyDescriptor(Reflect, 'defineProperty'),
+    reflectDelete: Object.getOwnPropertyDescriptor(Reflect, 'deleteProperty')
+  };
+  const roster = makeRoster();
+  delete roster[0].tokensMax;
+  const beforeTokens = Object.getOwnPropertyDescriptor(roster[0], 'tokens');
+  let rawActor = null;
+  let deleteCalls = 0;
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    const afterState = state.slice();
+    rawActor = state[0];
+    const proxyActor = new Proxy(rawActor, {
+      set(target, field, value) {
+        if (field === 'tokens') {
+          nativeReflectSet(target, field, value, target);
+          nativeReflectDefine(target, 'tokensMax', {
+            value: 39, writable: true, enumerable: true, configurable: true
+          });
+          return true;
+        }
+        return nativeReflectSet(target, field, value, target);
+      },
+      defineProperty(target, field, descriptor) {
+        if (field === 'tokensMax' && descriptor?.value === 40) return true;
+        return nativeReflectDefine(target, field, descriptor);
+      },
+      deleteProperty(target, field) {
+        if (field === 'tokensMax') deleteCalls += 1;
+        return nativeReflectDelete(target, field);
+      }
+    });
+    afterState[0] = proxyActor;
+    resolverCalls += 1;
+    Object.defineProperty(Reflect, 'set', {
+      ...original.reflectSet,
+      value() { throw new Error('ambient Reflect.set must not control Native rollback'); }
+    });
+    Object.defineProperty(Reflect, 'defineProperty', {
+      ...original.reflectDefine,
+      value() { throw new Error('ambient Reflect.defineProperty must not control Native rollback'); }
+    });
+    Object.defineProperty(Reflect, 'deleteProperty', {
+      ...original.reflectDelete,
+      value() { throw new Error('ambient Reflect.deleteProperty must not control Native rollback'); }
+    });
+    return { afterState, mutations: [], uncertainty: [] };
+  };
+  const transition = transitionWith(resolver);
+  let failure = null;
+  try {
+    transition(roster, action(), {
+      rng: new RandomStream(771),
+      eventKey: 'native-token-captured-rollback-intrinsics'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Reflect, 'set', original.reflectSet);
+    Object.defineProperty(Reflect, 'defineProperty', original.reflectDefine);
+    Object.defineProperty(Reflect, 'deleteProperty', original.reflectDelete);
+  }
+  assert.equal(resolverCalls, 1);
+  assert.equal(failure?.code, 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED',
+    'a rejected alias commit remains a typed write failure after intrinsic poisoning');
+  assert.equal(failure?.field, 'tokensMax');
+  assert.equal(failure?.reason, 'postcondition_mismatch');
+  assert.equal(deleteCalls, 1,
+    'rollback must delete the side-effect alias through the captured Reflect.deleteProperty');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokens'), beforeTokens,
+    'rollback must restore the exact pre-action tokens descriptor');
+  assert.equal(Object.prototype.hasOwnProperty.call(rawActor, 'tokensMax'), false,
+    'rollback must remove the side-effect maximum that was absent before settlement');
+  assert.equal(roster[0].tokens, 10,
+    'the caller-owned root is unchanged after the failed transaction');
+  assert.equal(Object.prototype.hasOwnProperty.call(roster[0], 'tokensMax'), false);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'set'), original.reflectSet);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'defineProperty'), original.reflectDefine);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Reflect, 'deleteProperty'), original.reflectDelete);
+}
+
 console.log('Native token ledger settlement own-data transaction contract passed.');
