@@ -152,4 +152,51 @@ const cappedPenetration = deterministicDamage({
 assert.equal(cappedPenetration.retaliation.damageBeforeShield, 2,
   'retaliation penetration is capped at 95%');
 
+// The final arithmetic boundary must not coerce page/simulator strings or
+// allow a malformed source modifier to leak NaN/Infinity into an Engine result.
+for (const [field, value] of [
+  ['targetBase', NaN],
+  ['retalBase', Infinity],
+  ['skillMultiplier', '1'],
+  ['skillExtraDamage', null],
+  ['barMultiplier', NaN],
+  ['outgoingMultiplier', '1'],
+  ['powerSlashMultiplier', Infinity],
+  ['turnBonusMultiplier', NaN],
+  ['globalDamageMultiplier', '0.5'],
+  ['combatOutgoingMultiplier', NaN],
+  ['outgoingSkillMultiplier', '1'],
+  ['actorExchangeMultiplier', Infinity],
+  ['targetExchangeMultiplier', NaN],
+  ['targetTakenMultiplier', '1'],
+  ['postGlobalTargetMultiplier', Infinity],
+  ['targetGuardMultiplier', NaN],
+  ['retaliationTokenMultiplier', '1'],
+  ['attackerTakenMultiplier', Infinity],
+  ['retaliationPostGlobalMultiplier', NaN],
+  ['armorPenetration', '0.2'],
+  ['targetShield', Infinity],
+  ['attackerShield', NaN]
+]) {
+  assert.throws(
+    () => deterministicDamage({ targetBase: 100, [field]: value }),
+    error => error instanceof TypeError && error.message.includes(field),
+    field + ' must be rejected before arithmetic'
+  );
+}
+assert.throws(
+  () => deterministicDamage({ targetBase: 100, targetShieldPierce: 'false' }),
+  /targetShieldPierce and attackerShieldPierce must be booleans/
+);
+assert.throws(
+  () => deterministicDamage({ targetBase: Number.MAX_VALUE, skillMultiplier: Number.MAX_VALUE }),
+  /Non-finite value at damage\.stages\.afterSkill/,
+  'finite inputs that overflow an intermediate stage must be rejected'
+);
+assert.throws(() => resolveCrit(10, 'false', 2), /triggered must be a boolean/);
+assert.throws(
+  () => resolveCrit(Number.MAX_VALUE, true, Number.MAX_VALUE),
+  /critical damage result must be finite/
+);
+
 console.log('Armor-penetration crosswalk contract passed: six raw fields preserved, skill/poison/cap behavior, three ignored channels, and target-vs-retaliation asymmetry verified');

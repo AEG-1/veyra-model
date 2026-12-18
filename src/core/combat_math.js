@@ -9,6 +9,19 @@ const jsRound = x => Math.floor(x + 0.5);
 const n0 = x => x == null ? 0 : x;
 const n1 = x => x == null ? 1 : x;
 
+function requireFiniteMathNumber(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new TypeError(`${label} must be a finite number`);
+  }
+  return value;
+}
+
+function assertFiniteMathInputs(values) {
+  for (const [label, value] of Object.entries(values)) {
+    requireFiniteMathNumber(value, label);
+  }
+}
+
 function makeUnitProfile(input = {}) {
   const n = { ...input };
   const nonNegative = [
@@ -102,6 +115,21 @@ function deterministicDamage({
   targetShield = 0, attackerShield = 0,
   targetShieldPierce = false, attackerShieldPierce = false
 }) {
+  // The deterministic stage is the final arithmetic boundary before HP/shield
+  // mutations. Reject strings, boxed numbers and non-finite values rather than
+  // allowing JavaScript coercion to rank or commit a corrupt damage result.
+  assertFiniteMathInputs({
+    targetBase, retalBase, skillMultiplier, skillExtraDamage, barMultiplier,
+    outgoingMultiplier, powerSlashMultiplier, turnBonusMultiplier,
+    globalDamageMultiplier, combatOutgoingMultiplier, outgoingSkillMultiplier,
+    actorExchangeMultiplier, targetExchangeMultiplier, targetTakenMultiplier,
+    postGlobalTargetMultiplier, targetGuardMultiplier, retaliationTokenMultiplier,
+    attackerTakenMultiplier, retaliationPostGlobalMultiplier, armorPenetration,
+    targetShield, attackerShield
+  });
+  if (typeof targetShieldPierce !== 'boolean' || typeof attackerShieldPierce !== 'boolean') {
+    throw new TypeError('targetShieldPierce and attackerShieldPierce must be booleans');
+  }
   const afterSkill = targetBase * skillMultiplier + skillExtraDamage;
   const afterBar = afterSkill * barMultiplier;
   // Captures expose the combat status lane and passive/equipment outgoing
@@ -127,16 +155,23 @@ function deterministicDamage({
     * attackerTakenMultiplier * retaliationPostGlobalMultiplier);
   const targetBlocked = targetShieldPierce ? 0 : Math.min(Math.max(0, targetShield), preCritTarget);
   const retaliationBlocked = attackerShieldPierce ? 0 : Math.min(Math.max(0, attackerShield), preCritRetaliation);
-  return {
+  const result = {
     stages: { afterSkill, afterBar, afterOutgoing, afterPowerSlash, afterTurnBonus, afterGlobal, afterExchangeBuff, preCritTarget, retaliationAfterTurnBonus, retaliationAfterGlobal, preCritRetaliation },
     target: { damageBeforeShield: preCritTarget, blocked: targetBlocked, dealt: Math.max(0, preCritTarget - targetBlocked) },
     retaliation: { damageBeforeShield: preCritRetaliation, blocked: retaliationBlocked, dealt: Math.max(0, preCritRetaliation - retaliationBlocked) }
   };
+  // Finite inputs can still overflow during multiplication. Never expose an
+  // Infinity/NaN stage to the decision layer or the native transition.
+  assertFiniteTree(result, 'damage');
+  return result;
 }
 
 function resolveCrit(baseDamage, triggered, multiplier) {
   if (!Number.isFinite(baseDamage) || !Number.isFinite(multiplier) || multiplier < 0) throw new TypeError('Invalid crit inputs');
-  return triggered ? jsRound(baseDamage * multiplier) : baseDamage;
+  if (typeof triggered !== 'boolean') throw new TypeError('triggered must be a boolean');
+  const result = triggered ? jsRound(baseDamage * multiplier) : baseDamage;
+  if (!Number.isFinite(result)) throw new RangeError('critical damage result must be finite');
+  return result;
 }
 
 function assertFiniteTree(o, path = 'root') {
