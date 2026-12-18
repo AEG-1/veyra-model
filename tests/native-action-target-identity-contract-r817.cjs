@@ -2758,6 +2758,40 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     'missing captured structuredClone must fail before any Native provider callback');
 }
 
+// Candidate admission and Engine execution must agree that an own
+// undefined maximum is malformed. A provider cannot hide it by supplying a
+// separate numeric cap in its envelope. The nullable sentinel and true
+// absence remain distinct supported cases in their own contracts.
+{
+  const fixture = baseRoster();
+  Object.defineProperty(fixture.roster[0], 'tokensMax', {
+    value: undefined,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  const before = structuredClone(fixture.roster);
+  const skillName = 'Power Slash';
+  const tokenTransition = {
+    cost: skillBook().skills[skillName].cost,
+    gain: 4,
+    max: 100,
+    costPhase: 'after_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    skillName,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    envelopeOverrides: { tokenTransition }
+  }), 'STRATEGY_TOKEN_STATE_INVALID',
+  'the Native catalog must reject an own undefined maximum even when the envelope supplies a cap');
+  assert.deepEqual(fixture.roster, before,
+    'rejecting an undefined actor maximum must not mutate the candidate source roster');
+}
+
 // The maintained candidate provider and Native Engine consume one shared
 // tokenTransition contract. This fixture is deliberately synthetic: it proves
 // candidate-to-engine identity, canonical cost provenance and one settlement,
