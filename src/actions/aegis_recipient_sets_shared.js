@@ -15,7 +15,6 @@ const AEGIS_HAS_OWN = Object.prototype.hasOwnProperty;
 const AEGIS_REFLECT_APPLY = Reflect.apply;
 const AEGIS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const AEGIS_NUMBER_IS_FINITE = Number.isFinite;
-const AEGIS_NUMBER = Number;
 const AEGIS_STRING = String;
 const AEGIS_STRING_TRIM = String.prototype.trim;
 const AEGIS_TYPE_ERROR = TypeError;
@@ -370,16 +369,26 @@ function listAegisRecipientSets(roster, actor) {
     });
     validateAegisProtectionState(validatorInput);
 
-    const hpValue = hp.present
-      ? typeof hp.value === 'number' && AEGIS_NUMBER_IS_FINITE(hp.value)
-        ? hp.value
-        : typeof hp.value === 'string'
-          && AEGIS_REFLECT_APPLY(AEGIS_STRING_TRIM, hp.value, []).length > 0
-          && AEGIS_NUMBER_IS_FINITE(AEGIS_NUMBER(hp.value))
-            ? AEGIS_NUMBER(hp.value) : 0
-      : 0;
-    if (!alive.present || alive.value !== true || hpValue <= 0
-        || side !== actorSide || id === actorId) continue;
+    // Recipient eligibility is decision-bearing state, not a display
+    // fallback. Unknown, malformed or contradictory life state must remain
+    // unresolved instead of being coerced to a dead/zero-HP recipient.
+    const isSameSideNonActor = side === actorSide && id !== actorId;
+    if (isSameSideNonActor) {
+      if (!alive.present || typeof alive.value !== 'boolean') {
+        fail('alive', 'invalid_value',
+          label + '.alive must be an explicit boolean for Aegis recipient enumeration', id);
+      }
+      if (!hp.present || typeof hp.value !== 'number'
+          || !AEGIS_NUMBER_IS_FINITE(hp.value) || hp.value < 0) {
+        fail('hp', 'invalid_value',
+          label + '.hp must be an explicit finite nonnegative JSON number for Aegis recipient enumeration', id);
+      }
+      if (alive.value !== (hp.value > 0)) {
+        fail('alive', 'inconsistent_value',
+          label + '.alive must agree with its explicit hp value', id);
+      }
+    }
+    if (!isSameSideNonActor || alive.value !== true || hp.value <= 0) continue;
 
     let available = true;
     const ledgerLength = readArrayLength(ledger, label + '.aegisProtections', AEGIS_MAX_LEDGER_LENGTH);
