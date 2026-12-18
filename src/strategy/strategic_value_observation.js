@@ -83,7 +83,7 @@ function buildPublicTurnContext(roster, perspectiveSide, context = null) {
       : Number.isInteger(unit.slot) ? unit.slot : null;
     const slot = explicit == null ? sequential : explicit;
     const ref = `${side}:${slot}`;
-    if (structuralRefs.has(ref)) throw new RangeError(`duplicate structural roster position: ${ref}`);
+    if (valueObservationSetHas(structuralRefs, ref)) throw new RangeError(`duplicate structural roster position: ${ref}`);
     structuralRefs.add(ref);
     byId.set(id, { unit, side, slot });
   });
@@ -412,7 +412,7 @@ function buildPublicDecisionContext(roster, perspectiveSide, context, rawToPubli
   const allowedModes = valueObservationSetFromArray(['solo', 'team', '5v5', 'ranked', 'unranked', 'pvp']);
   const allowedVariants = valueObservationSetFromArray(['normal', 'enhanced', 'empowered', 'charged', 'ultimate']);
   const enumValue = (value, allowed) => typeof value === 'string'
-    ? (allowed.has(value.trim().toLowerCase()) ? value.trim().toLowerCase() : 'other')
+    ? (valueObservationSetHas(allowed, value.trim().toLowerCase()) ? value.trim().toLowerCase() : 'other')
     : undefined;
   const numberValue = (value, label, integer = false) => {
     if (value == null) return undefined;
@@ -499,7 +499,7 @@ function buildPublicStateValueObservation(roster, perspectiveSide, publicTurnCon
       ...unit.public
     });
   });
-  const rawToPublicRef = new Map(projected.units.map((unit, index) => [unit.ref, units[index].ref]));
+  const rawToPublicRef = valueObservationMapFromPairs(projected.units.map((unit, index) => [unit.ref, units[index].ref]));
   const turn = buildPublicTurnContext(safeRoster, perspectiveSide, publicTurnContext);
   let history = buildPublicHistoryContext(safeRoster, perspectiveSide, publicHistoryContext, rawToPublicRef);
   if (history.available) {
@@ -551,7 +551,7 @@ function terminalWinProbability(roster, perspectiveSide) {
     .map(unit => String(unit.side)));
   if (livingSides.size > 1) return null;
   if (livingSides.size === 0) return 0.5;
-  return livingSides.has(String(perspectiveSide)) ? 1 : 0;
+  return valueObservationSetHas(livingSides, String(perspectiveSide)) ? 1 : 0;
 }
 
 function validateObservableOutcomeEvaluator(evaluator) {
