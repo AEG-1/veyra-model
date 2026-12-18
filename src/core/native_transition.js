@@ -19,6 +19,7 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   cloneNativeSnapshotCombatants, advanceAegisProtectionAction,
   advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
+const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
 // Capture the WeakSet constructor, operations and Reflect.apply before
@@ -956,9 +957,7 @@ function assertCaptureBackedActionResolverTable(table) {
   return table;
 }
 
-const NATIVE_TOKEN_TRANSITION_FIELDS = Object.freeze([
-  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
-]);
+const NATIVE_TOKEN_TRANSITION_FIELDS = NativeTokenTransitionContract.FIELDS;
 
 function validateTokenTransition(
   actor,
@@ -968,134 +967,36 @@ function validateTokenTransition(
   allowCustomResolver = false,
   suppliedSkillCostDeclared = false
 ) {
-  if (!transition || typeof transition !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(transition)) {
-    const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
-    error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
-    throw error;
-  }
-  const required = NATIVE_TOKEN_TRANSITION_FIELDS;
-  const missing = [];
-  for (let fieldIndex = 0; fieldIndex < required.length; fieldIndex += 1) {
-    const key = required[fieldIndex];
-    if (!nativeSnapshotHasOwn(transition, key)) nativeSnapshotAppendArrayValue(missing, key);
-  }
-  if (missing.length) throw new TypeError(`tokenTransition for ${skillName} missing ${missing.join(', ')}`);
-  const numericFields = ['cost', 'gain', 'max'];
-  for (let fieldIndex = 0; fieldIndex < numericFields.length; fieldIndex += 1) {
-    const key = numericFields[fieldIndex];
-    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(transition[key]) || transition[key] < 0) {
-      throw new TypeError(`tokenTransition.${key} must be a nonnegative safe integer`);
-    }
-  }
-
-  // NativeTransition is an independent transaction boundary. For maintained
-  // catalog skills, resolve the canonical cost from skill_book.json and require
-  // both advertised action cost and settlement ledger to agree. A deliberately
-  // custom skill may supply its own explicit cost only when a named resolver
-  // was registered by the caller; unknown unregistered skills cannot self-price.
   const canonicalSkill = getSkill(skillName);
   const canonicalCost = canonicalSkill && canonicalSkill.cost;
-  if (NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(canonicalCost) && canonicalCost >= 0) {
-    // The canonical transition ledger is authoritative even when a direct
-    // Native caller omits the redundant skill.cost metadata. If metadata is
-    // supplied, it must agree; the ledger must always match the skill book.
-    if (suppliedSkillCost !== undefined
-        && (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
-          || suppliedSkillCost !== canonicalCost)) {
-      const error = new Error(`action ${skillName} skill cost conflicts with the canonical skill book`);
-      error.code = 'STRATEGY_SKILL_COST_RULE_MISMATCH';
-      error.expectedCost = canonicalCost;
-      error.actualCost = suppliedSkillCost;
-      throw error;
-    }
-    if (transition.cost !== canonicalCost) {
-      const error = new Error(`action ${skillName} tokenTransition cost conflicts with the canonical skill book`);
-      error.code = 'STRATEGY_SKILL_COST_MISMATCH';
-      error.expectedCost = canonicalCost;
-      error.actualCost = transition.cost;
-      throw error;
-    }
-  } else if (allowCustomResolver) {
-    // A registered custom resolver owns its mechanic, not its price. Require
-    // an explicit own action cost and bind it to the independent settlement
-    // ledger before the resolver can run.
-    if (suppliedSkillCostDeclared !== true
-        || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
-        || suppliedSkillCost < 0) {
-      const error = new Error(
-        `custom action ${skillName} requires an own nonnegative safe-integer skill.cost`
-      );
-      error.code = 'STRATEGY_CUSTOM_SKILL_COST_INVALID';
-      error.expectedCostShape = 'own_nonnegative_safe_integer';
-      error.actualCost = suppliedSkillCost;
-      error.suppliedSkillCostDeclared = suppliedSkillCostDeclared === true;
-      throw error;
-    }
-    if (transition.cost !== suppliedSkillCost) {
-      const error = new Error(
-        `custom action ${skillName} skill cost conflicts with its tokenTransition ledger`
-      );
-      error.code = 'STRATEGY_CUSTOM_SKILL_COST_MISMATCH';
-      error.expectedCost = suppliedSkillCost;
-      error.actualCost = transition.cost;
-      throw error;
-    }
-  } else {
-    const error = new Error(`action ${skillName} has no canonical token cost or registered custom resolver`);
-    error.code = 'STRATEGY_SKILL_COST_RULE_MISSING';
-    throw error;
-  }
-  if (transition.max <= 0) throw new RangeError('tokenTransition.max must be greater than zero');
-  if (transition.costPhase !== 'before_action' && transition.costPhase !== 'after_action') {
-    throw new TypeError('tokenTransition.costPhase must be before_action or after_action');
-  }
-  if (transition.gainPhase !== 'after_action') {
-    throw new TypeError('tokenTransition.gainPhase must be after_action');
-  }
-  if (typeof transition.gainOnlyIfActorAlive !== 'boolean') {
-    throw new TypeError('tokenTransition.gainOnlyIfActorAlive must be boolean');
-  }
-  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
-    throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
-  }
   const actorTokensMaxDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
-  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value === undefined) {
-    // Null is the established optional/unmaterialized sentinel. An own
-    // undefined value is different: it is malformed data, not that sentinel
-    // and not the same thing as an absent property.
-    throw tokenLedgerError(
-      'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'undefined_own_data'
-    );
-  }
-  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value !== null) {
-    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actorTokensMaxDescriptor.value)
-        || actorTokensMaxDescriptor.value < 0) {
-      throw tokenLedgerError(
-        'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'not_nonnegative_safe_integer'
-      );
-    }
-    if (actorTokensMaxDescriptor.value !== transition.max) {
-      const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
-      error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
-      error.expected = transition.max;
-      error.actual = actorTokensMaxDescriptor.value;
-      throw error;
-    }
-  }
-  if (transition.cost > actor.tokens) {
+  const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition,
+    skillName,
+    canonicalCost,
+    suppliedSkillCost,
+    suppliedSkillCostDeclared,
+    allowCustomResolver,
+    actorId: actor.id,
+    actorTokens: actor.tokens,
+    actorTokensMaxPresent: actorTokensMaxDescriptor !== null,
+    actorTokensMaxValue: actorTokensMaxDescriptor ? actorTokensMaxDescriptor.value : undefined,
+    tokenLedgerStateErrorCode: 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+  });
+  if (!prepared.affordable) {
     const error = new Error(`action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`);
     error.code = 'STRATEGY_TOKEN_COST_UNAFFORDABLE';
     throw error;
   }
   return {
-    before: actor.tokens,
-    afterCost: actor.tokens - transition.cost,
-    costPhase: transition.costPhase,
-    gainPhase: transition.gainPhase,
-    cost: transition.cost,
-    gain: transition.gain,
-    max: transition.max,
-    gainOnlyIfActorAlive: transition.gainOnlyIfActorAlive
+    before: prepared.before,
+    afterCost: prepared.afterCost,
+    costPhase: prepared.costPhase,
+    gainPhase: prepared.gainPhase,
+    cost: prepared.cost,
+    gain: prepared.gain,
+    max: prepared.max,
+    gainOnlyIfActorAlive: prepared.gainOnlyIfActorAlive
   };
 }
 
