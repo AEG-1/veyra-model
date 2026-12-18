@@ -967,6 +967,43 @@ function materialScore(units, weights = {}) {
       'R455 candidate targets must be copied with descriptors before counting');
   }
 
+  {
+    const observation = {
+      perspective: { actorRef: 'r455-actor-ref' },
+      units: [
+        {
+          ref: 'r455-actor-ref',
+          side: 'self',
+          public: r455ActorFeatureRecord()
+        },
+        {
+          ref: 'r455-opponent-ref',
+          side: 'opponent',
+          public: { alive: true }
+        }
+      ]
+    };
+    const originalMatch = String.prototype.match;
+    let ambientMatchCalls = 0;
+    let features;
+    try {
+      String.prototype.match = function () {
+        ambientMatchCalls += 1;
+        throw new Error('ambient String.prototype.match must not execute');
+      };
+      features = PolicyRuntime.buildActionValueFeatures(observation, {
+        skill: 'Slash',
+        kind: 'atk',
+        target: 'r455-opponent:2'
+      });
+    } finally {
+      String.prototype.match = originalMatch;
+    }
+    assert.equal(features.targetIndex, 2);
+    assert.equal(ambientMatchCalls, 0,
+      'R455 target-index parsing must use the captured String.prototype.match intrinsic');
+  }
+
   let poisonGetterCalls = 0;
   const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
   const poisonProxy = new Proxy(poisonSource, {
