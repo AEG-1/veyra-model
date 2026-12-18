@@ -35,7 +35,9 @@ function resourceTransitionHasOwn(value, key) {
 }
 
 function resourceArrayWriteIndex(array, index, value) {
-  RESOURCE_TRANSITION_DEFINE_PROPERTY(array, String(index), {
+  // Numeric property keys are converted by DefineProperty internally. Do not
+  // call the mutable page-global String after a caller-owned descriptor trap.
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(array, index, {
     value, writable: true, enumerable: true, configurable: true
   });
   return value;
