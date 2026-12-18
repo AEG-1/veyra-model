@@ -305,7 +305,7 @@ function buildActionValueFeatures(observation, candidate) {
     actorTokenFraction: actorPublic.tokens / actorPublic.tokensMax,
     ownLivingFraction: own.length / Math.max(1, ownRoster.length),
     opponentLivingFraction: opponents.length / Math.max(1, opponentRoster.length),
-    targetIndex: Number((target.match(/:(\\d+)$/) || [])[1] || 0),
+    targetIndex: Number((target.match(/:(\d+)$/) || [])[1] || 0),
     targetCount,
     is5v5: units.length === 10 ? 1 : 0
   };
