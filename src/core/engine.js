@@ -3335,7 +3335,9 @@ function snapshotRiderOutcomeNode(value, state, depth) {
   if (state.nodes > 128 || riderSnapshotHasAncestor(state.ancestors, value)) rejectRiderOutcomeSnapshot();
 
   const ancestorCount = state.ancestors.length;
-  state.ancestors[ancestorCount] = value;
+  RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(state.ancestors, RIDER_SNAPSHOT_STRING(ancestorCount), {
+    value, enumerable: true, configurable: true, writable: true
+  });
   try {
     // Descriptor inspection does not invoke ordinary own getters. Proxy
     // inputs are different: prototype/key/descriptor reflection may execute
@@ -3369,8 +3371,12 @@ function snapshotRiderOutcomeNode(value, state, depth) {
         }
         // Retain the exact descriptor-backed slot values without invoking
         // mutable Map methods after a caller-owned Proxy reflection trap.
-        itemKeys[itemKeys.length] = key;
-        itemValues[itemValues.length] = descriptor.value;
+        RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(itemKeys, RIDER_SNAPSHOT_STRING(itemKeys.length), {
+          value: key, enumerable: true, configurable: true, writable: true
+        });
+        RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(itemValues, RIDER_SNAPSHOT_STRING(itemValues.length), {
+          value: descriptor.value, enumerable: true, configurable: true, writable: true
+        });
       }
 
       const copy = new RIDER_SNAPSHOT_ARRAY(length);
@@ -3379,7 +3385,10 @@ function snapshotRiderOutcomeNode(value, state, depth) {
         let itemIndex = 0;
         while (itemIndex < itemKeys.length && itemKeys[itemIndex] !== key) itemIndex += 1;
         if (itemIndex >= itemKeys.length) rejectRiderOutcomeSnapshot();
-        copy[index] = snapshotRiderOutcomeNode(itemValues[itemIndex], state, depth + 1);
+        const snapshotValue = snapshotRiderOutcomeNode(itemValues[itemIndex], state, depth + 1);
+        RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(copy, key, {
+          value: snapshotValue, enumerable: true, configurable: true, writable: true
+        });
       }
       return RIDER_SNAPSHOT_OBJECT_FREEZE(copy);
     }
