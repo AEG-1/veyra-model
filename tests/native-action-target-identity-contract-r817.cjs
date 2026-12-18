@@ -2445,6 +2445,85 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assertUnsafeTokenField('max', 100.5);
   assertUnsafeTokenField('max', Number.MAX_SAFE_INTEGER + 1);
 
+  // A caller tokenTransition descriptor trap runs before shared phase
+  // validation and may poison page-realm String methods. The catalog's
+  // compatibility error mapper must use its captured String operations.
+  {
+    const fixture = baseRoster();
+    const skillName = 'Power Slash';
+    const originalStartsWith = Object.getOwnPropertyDescriptor(String.prototype, 'startsWith');
+    const originalEndsWith = Object.getOwnPropertyDescriptor(String.prototype, 'endsWith');
+    const originalSlice = Object.getOwnPropertyDescriptor(String.prototype, 'slice');
+    const poisonedCalls = { startsWith: 0, endsWith: 0, slice: 0 };
+    let poisonInstalled = false;
+    const tokenTransition = new Proxy({
+      cost: skillBook().skills[skillName].cost,
+      gain: 0,
+      max: fixture.roster[0].tokensMax,
+      costPhase: 'invalid_phase',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+        if (key === 'costPhase' && !poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(String.prototype, 'startsWith', {
+            value() {
+              poisonedCalls.startsWith += 1;
+              throw new Error('catalog must not dispatch through poisoned String.startsWith');
+            },
+            writable: originalStartsWith.writable,
+            enumerable: originalStartsWith.enumerable,
+            configurable: originalStartsWith.configurable
+          });
+          Object.defineProperty(String.prototype, 'endsWith', {
+            value() {
+              poisonedCalls.endsWith += 1;
+              throw new Error('catalog must not dispatch through poisoned String.endsWith');
+            },
+            writable: originalEndsWith.writable,
+            enumerable: originalEndsWith.enumerable,
+            configurable: originalEndsWith.configurable
+          });
+          Object.defineProperty(String.prototype, 'slice', {
+            value() {
+              poisonedCalls.slice += 1;
+              throw new Error('catalog must not dispatch through poisoned String.slice');
+            },
+            writable: originalSlice.writable,
+            enumerable: originalSlice.enumerable,
+            configurable: originalSlice.configurable
+          });
+        }
+        return descriptor;
+      }
+    });
+
+    try {
+      assert.throws(() => makeProvider({
+        ...fixture,
+        skillName,
+        targetSpec: { targetId: fixture.enemyId },
+        coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+        envelopeOverrides: { tokenTransition }
+      }), error => error instanceof TypeError
+        && error.message === skillName + ' tokenTransition phases/cap/survival policy are invalid',
+      'phase validation retains the skill-qualified TypeError after caller String-method poisoning');
+    } finally {
+      Object.defineProperty(String.prototype, 'startsWith', originalStartsWith);
+      Object.defineProperty(String.prototype, 'endsWith', originalEndsWith);
+      Object.defineProperty(String.prototype, 'slice', originalSlice);
+    }
+    assert.equal(poisonInstalled, true,
+      'the shared token contract descriptor trap installed all three String-method poisons');
+    assert.deepEqual(poisonedCalls, { startsWith: 0, endsWith: 0, slice: 0 },
+      'the catalog compatibility catch uses captured String methods after caller callbacks');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'), originalStartsWith);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'endsWith'), originalEndsWith);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(String.prototype, 'slice'), originalSlice);
+  }
+
   const fractionalActor = baseRoster();
   fractionalActor.roster[0].tokens = 0.5;
   // Slash costs zero tokens, ensuring malformed state is rejected by the

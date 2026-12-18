@@ -250,6 +250,7 @@ const { sha256Hex } = __require("src/core/sha256.js");
 // cooldown/charge/status/mode/target gates remain explicit provider responsibilities.
 
 const { getSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rules.js");
+const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
 const { readAdvancedResource } = __require("src/core/advanced_resource.js");
 const { validateAegisProtectionState } = __require("src/core/effects.js");
 const currentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
@@ -425,9 +426,6 @@ function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context =
   return null;
 }
 
-const REQUIRED_TOKEN_FIELDS = TOKEN_BOUNDARY_OBJECT_FREEZE([
-  'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
-]);
 const AVAILABILITY_GATES = TOKEN_BOUNDARY_OBJECT_FREEZE([
   'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
   'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
@@ -2351,46 +2349,68 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   // Normalize nested values from own descriptors once. This rejects nested
   // accessors without calling them and prevents later consumers from reading
   // the provider's original object again.
-  const ledger = readOwnDataTargetRecord(
-    ledgerRaw, `${skill.name} tokenTransition`, 'STRATEGY_TOKEN_TRANSITION_INVALID');
-  const missing = tokenBoundaryArrayFilter(REQUIRED_TOKEN_FIELDS, key => !tokenBoundaryHasOwn(ledger, key));
-  if (missing.length) throw new TypeError(`${skill.name} tokenTransition missing ${tokenBoundaryArrayJoin(missing, ', ')}`);
-  // Keep Native candidate admission on the same integer domain as the
-  // counterfactual runner. Fractional or unsafe values would admit actions
-  // that the Engine simulation consumer cannot execute or reconcile.
-  for (let fieldIndex = 0, fields = ['cost', 'gain', 'max']; fieldIndex < fields.length; fieldIndex += 1) {
-    const key = fields[fieldIndex];
-    if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(ledger[key]) || ledger[key] < 0) {
-      throw new TypeError(`${skill.name} tokenTransition.${key} must be a nonnegative safe integer`);
-    }
-  }
-  if (ledger.max <= 0 || !tokenBoundaryArrayIncludes(['before_action', 'after_action'], ledger.costPhase)
-      || ledger.gainPhase !== 'after_action' || typeof ledger.gainOnlyIfActorAlive !== 'boolean') {
-    throw new TypeError(`${skill.name} tokenTransition phases/cap/survival policy are invalid`);
-  }
-  // Captured reference-cost invariant. Parts 18-20 show one stable base/effective
-  // cost for every skill in the shipped catalog. This is not a dynamic discount
-  // model: a changed effective cost must be separately capture-audited first.
+  let ledger = readOwnDataTargetRecord(
+    ledgerRaw, skill.name + ' tokenTransition', 'STRATEGY_TOKEN_TRANSITION_INVALID');
+  // Keep the catalog's evidence-rich canonical skill-cost proof at this
+  // boundary, then delegate the shared ledger, phase, cap and affordability
+  // contract to the same validator used by the current-viewer producer and
+  // Native Engine transaction path.
   const costRef = validateCanonicalSkillTokenCost(skill);
-  if (ledger.cost !== costRef.effectiveCost) {
-    fail('STRATEGY_SKILL_COST_MISMATCH', `${skill.name} action token cost ${ledger.cost} does not match captured effective cost ${costRef.effectiveCost}`, {
-      expectedCost: costRef.effectiveCost, actualCost: ledger.cost, observations: costRef.observations
-    });
-  }
-  if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
-    fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a safe-integer token balance compatible with ${skill.name}`);
-  }
   const actorTokensMaxDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'tokensMax');
-  if (actorTokensMaxDescriptor && tokenBoundaryHasOwn(actorTokensMaxDescriptor, 'value')
-      && actorTokensMaxDescriptor.value === undefined) {
-    fail('STRATEGY_TOKEN_STATE_INVALID',
-      `actor ${actor.id} token maximum is present as undefined rather than a valid value or nullable sentinel`,
-      { field: 'tokensMax', reason: 'undefined_own_data' });
+  let prepared;
+  try {
+    prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: ledger,
+      skillName: skill.name,
+      canonicalCost: costRef.effectiveCost,
+      suppliedSkillCost: skill.cost,
+      suppliedSkillCostDeclared: true,
+      actorId: actor.id,
+      actorTokens: actor.tokens,
+      actorTokensMaxPresent: actorTokensMaxDescriptor !== undefined,
+      actorTokensMaxValue: actorTokensMaxDescriptor && tokenBoundaryHasOwn(actorTokensMaxDescriptor, 'value')
+        ? actorTokensMaxDescriptor.value : undefined,
+      tokenLedgerStateErrorCode: 'STRATEGY_TOKEN_STATE_INVALID',
+      tokenTransitionErrorLabel: skill.name + ' tokenTransition'
+    });
+  } catch (error) {
+    if (error && error.code === 'STRATEGY_SKILL_COST_MISMATCH') {
+      fail('STRATEGY_SKILL_COST_MISMATCH',
+        skill.name + ' action token cost ' + ledger.cost
+          + ' does not match captured effective cost ' + costRef.effectiveCost, {
+          expectedCost: costRef.effectiveCost,
+          actualCost: ledger.cost,
+          observations: costRef.observations
+        });
+    }
+    // Preserve the catalog's established caller-facing TypeError contract
+    // while the shared helper owns the underlying schema validation.
+    if (error instanceof TOKEN_BOUNDARY_TYPE_ERROR && typeof error.message === 'string') {
+      const message = error.message;
+      const numericPrefix = 'tokenTransition.';
+      const numericSuffix = ' must be a nonnegative safe integer';
+      if (tokenBoundaryStringSlice(message, 0, numericPrefix.length) === numericPrefix
+          && tokenBoundaryStringEndsWith(message, numericSuffix)) {
+        const field = tokenBoundaryStringSlice(
+          message, numericPrefix.length, message.length - numericSuffix.length);
+        if (field === 'cost' || field === 'gain' || field === 'max') {
+          throw new TOKEN_BOUNDARY_TYPE_ERROR(skill.name + ' tokenTransition.' + field
+            + ' must be a nonnegative safe integer');
+        }
+      }
+      const costPhasePrefix = 'tokenTransition.costPhase must be ';
+      const gainPhasePrefix = 'tokenTransition.gainPhase must be ';
+      if (message === 'tokenTransition.max must be greater than zero'
+          || tokenBoundaryStringSlice(message, 0, costPhasePrefix.length) === costPhasePrefix
+          || tokenBoundaryStringSlice(message, 0, gainPhasePrefix.length) === gainPhasePrefix
+          || message === 'tokenTransition.gainOnlyIfActorAlive must be boolean') {
+        throw new TOKEN_BOUNDARY_TYPE_ERROR(skill.name + ' tokenTransition phases/cap/survival policy are invalid');
+      }
+    }
+    throw error;
   }
-  if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
-    fail('STRATEGY_TOKEN_MAX_MISMATCH', `actor ${actor.id} token maximum conflicts with ${skill.name} ledger`);
-  }
-  if (ledger.cost > actor.tokens) return { affordable: false, tokenTransition: ledger };
+  ledger = prepared.tokenTransition;
+  if (!prepared.affordable) return { affordable: false, tokenTransition: ledger };
 
   const evidence = envelope.evidence;
   if (!evidence || typeof evidence !== 'object'

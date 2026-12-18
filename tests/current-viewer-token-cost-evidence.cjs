@@ -275,10 +275,106 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     });
   }
 
+
+  function resolveCleanBreachEnvelope() {
+    const actor = {
+      id: 'token-lifecycle-breach-actor',
+      side: 'ally',
+      class: 'Cleric',
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      tokens: 40,
+      tokensMax: 40,
+      sourceFieldStates: {
+        tokens: 'number_positive',
+        tokens_max: 'number_positive',
+        partyArmorPenTurns: 'number_zero',
+        partyArmorPenBuff: 'number_zero',
+        partyArmorPenApplierId: 'null',
+        partyArmorPenSkipNextOwnerEnd: 'boolean_false'
+      },
+      resource: 0,
+      resourceMax: 100,
+      advancedResourceName: 'Grace',
+      partyArmorPenTurns: 0,
+      partyArmorPenBuff: 0,
+      partyArmorPenApplierId: null,
+      partyArmorPenSkipNextOwnerEnd: false
+    };
+    const allies = [actor];
+    for (let index = 1; index < 5; index += 1) {
+      allies.push({
+        id: 'token-lifecycle-breach-ally-' + index,
+        side: 'ally',
+        alive: true,
+        hp: 100,
+        maxHP: 100,
+        partyArmorPenTurns: 0,
+        partyArmorPenBuff: 0,
+        partyArmorPenApplierId: null,
+        partyArmorPenSkipNextOwnerEnd: false
+      });
+    }
+    const enemies = [];
+    for (let index = 0; index < 5; index += 1) {
+      enemies.push({
+        id: 'token-lifecycle-breach-enemy-' + index,
+        side: 'enemy',
+        alive: true,
+        hp: 100,
+        maxHP: 100
+      });
+    }
+    const rawDescriptor = { id: 'token-lifecycle-clean-breach', name: 'Sanctified Breach' };
+    const decisionBinding = makeDecisionBinding('veyra-r244-current-viewer-me-skills-v1');
+    const callbackBinding = {
+      ...decisionBinding,
+      callbackKind: 'actionEnvelopeProvider',
+      callbackInvocation: 1,
+      requestSha256: 'd'.repeat(64)
+    };
+    return envelopeProvider({
+      actor,
+      roster: allies.concat(enemies),
+      skill: getSkill('Sanctified Breach'),
+      targetSpec: { targetId: null, targetIds: [], targetCount: 5, targetMetadata: {} },
+      currentViewerSkillDescriptor: {
+        descriptor: { descriptorMetadata: R420.normalizeDescriptorMetadata(rawDescriptor, 0) }
+      },
+      context: {
+        mode: 'team',
+        runtimeDecisionBinding: decisionBinding,
+        runtimeProviderCallbackBinding: callbackBinding
+      }
+    });
+  }
+
   const cleanRevive = resolveEnvelope('Revive', 'Cleric');
   assert.equal(cleanRevive.tokenTransition.gain, 0,
     'a live same-response descriptor with no lifecycle field preserves the canonical no-gain rule');
+  assert.deepEqual(cleanRevive.tokenTransition, {
+    cost: 10,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'the real current-viewer envelope path must emit the shared canonical token ledger');
+  assert.equal(Object.isFrozen(cleanRevive.tokenTransition), true,
+    'the Revive envelope returns the shared contract immutable normalized ledger');
 
+  const cleanBreach = resolveCleanBreachEnvelope();
+  assert.deepEqual(cleanBreach.tokenTransition, {
+    cost: 3,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'the exact 5v5 Sanctified Breach envelope uses the shared canonical token ledger');
+  assert.equal(Object.isFrozen(cleanBreach.tokenTransition), true,
+    'the Sanctified Breach envelope returns the shared contract immutable normalized ledger');
   const offlineReviveWithoutDescriptor = resolveEnvelope('Revive', 'Cleric', null, null, {
     providerId: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
     includeDescriptor: false
@@ -1754,8 +1850,14 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.actorId, bridge.actorId);
   assert.equal(candidate.targetId, recipient.id);
   assert.equal(candidate.skill.name, 'Revive');
-  assert.equal(candidate.tokenTransition.cost, 10);
-  assert.equal(candidate.tokenTransition.gain, 0);
+  assert.deepEqual(candidate.tokenTransition, {
+    cost: 10,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'the issued Native candidate must retain the shared contract ledger unchanged');
   assert.equal(candidate.legalityEvidence.tokenCost.source, 'data/skill_book.json');
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
