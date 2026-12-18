@@ -229,6 +229,7 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
 // identifiers or private skill names, but enough identity, target, cost and
 // readiness evidence to distinguish candidates within this response.
 let presentationAction;
+let presentationRanking;
 {
   const readinessGates = {
     cooldown: { status: 'satisfied' },
@@ -266,7 +267,7 @@ let presentationAction;
       }
     }
   };
-  const presentationRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+  presentationRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: set,
     actorId: 'actor',
     legalActions: [presentationAction],
