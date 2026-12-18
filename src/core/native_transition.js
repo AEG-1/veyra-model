@@ -63,6 +63,11 @@ const NATIVE_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
 const NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const NATIVE_SNAPSHOT_NUMBER_IS_FINITE = Number.isFinite;
 const NATIVE_SNAPSHOT_OBJECT_IS = Object.is;
+const NATIVE_SNAPSHOT_REFLECT_SET = Reflect.set;
+const NATIVE_SNAPSHOT_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
+const NATIVE_SNAPSHOT_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
+const NATIVE_SNAPSHOT_MATH_MIN = Math.min;
+const NATIVE_SNAPSHOT_MATH_MAX = Math.max;
 const NATIVE_SNAPSHOT_NUMBER = Number;
 const NATIVE_SNAPSHOT_REGEXP_TEST = RegExp.prototype.test;
 const NATIVE_SNAPSHOT_ARRAY_INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
@@ -1129,7 +1134,7 @@ function applyTokenGain(actor, token) {
   if (beforeGain < 0) throw new RangeError(`actor ${actor.id} token balance became negative after action cost`);
   const gainAllowed = !token.gainOnlyIfActorAlive || aliveDescriptor.value === true;
   const requestedGain = gainAllowed ? token.gain : 0;
-  const after = Math.min(token.max, beforeGain + requestedGain);
+  const after = NATIVE_SNAPSHOT_MATH_MIN(token.max, beforeGain + requestedGain);
   const tokensAfterDescriptor = { ...tokensBeforeDescriptor, value: after };
   const writeTokenMax = !tokensMaxBeforeDescriptor || tokensMaxBeforeDescriptor.value == null;
   if (writeTokenMax && tokensMaxBeforeDescriptor
@@ -1185,12 +1190,12 @@ function applyTokenGain(actor, token) {
     return true;
   };
 
-  performWrite('tokens', () => Reflect.set(actor, 'tokens', after));
+  performWrite('tokens', () => NATIVE_SNAPSHOT_REFLECT_SET(actor, 'tokens', after));
   if (!writeFailure && writeTokenMax) {
     if (tokensMaxBeforeDescriptor) {
-      performWrite('tokensMax', () => Reflect.set(actor, 'tokensMax', token.max));
+      performWrite('tokensMax', () => NATIVE_SNAPSHOT_REFLECT_SET(actor, 'tokensMax', token.max));
     } else {
-      performWrite('tokensMax', () => Reflect.defineProperty(actor, 'tokensMax',
+      performWrite('tokensMax', () => NATIVE_SNAPSHOT_REFLECT_DEFINE_PROPERTY(actor, 'tokensMax',
         expectedDescriptors.tokensMax));
     }
   }
@@ -1239,8 +1244,8 @@ function applyTokenGain(actor, token) {
       if (alreadyRestored) continue;
       try {
         const restored = original
-          ? Reflect.defineProperty(actor, field, original)
-          : Reflect.deleteProperty(actor, field);
+          ? NATIVE_SNAPSHOT_REFLECT_DEFINE_PROPERTY(actor, field, original)
+          : NATIVE_SNAPSHOT_REFLECT_DELETE_PROPERTY(actor, field);
         if (restored !== true && rollbackFailure === null) {
           rollbackFailure = { field, reason: 'restore_rejected' };
         }
@@ -1288,7 +1293,7 @@ function applyTokenGain(actor, token) {
     requestedGain: token.gain,
     gainAllowed,
     appliedGain: after - beforeGain,
-    overflow: Math.max(0, beforeGain + requestedGain - token.max),
+    overflow: NATIVE_SNAPSHOT_MATH_MAX(0, beforeGain + requestedGain - token.max),
     after,
     max: token.max
   };
