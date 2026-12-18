@@ -1863,20 +1863,45 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
 
   // The Engine must revalidate the exact token-readiness receipt that admitted
-  // this same-response candidate. A stale/edited receipt cannot authorize a
-  // debit against a different actor balance or skill cost.
-  const beforeRejectedReadiness = JSON.stringify(bridge.roster);
-  const staleReadinessCandidate = structuredClone(candidate);
-  staleReadinessCandidate.legalityEvidence.tokenCost.readiness.currentTokens -= 1;
-  assert.throws(() => NativeTransition.createNativeActionTransition()(
-    bridge.roster,
-    staleReadinessCandidate,
-    { rng: new RandomStream(1800), eventKey: 'r244-revive-stale-token-readiness' }
-  ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
-    && error.field === 'readiness.currentTokens',
-  'Native execution must reject a candidate whose decision-time token balance no longer matches the execution actor');
-  assert.equal(JSON.stringify(bridge.roster), beforeRejectedReadiness,
-    'rejected decision-time token readiness must leave the caller-owned roster unchanged');
+  // this same-response candidate. Balance, skill cost, post-cost balance and
+  // the canonical evidence pair are separate invariants; none can be edited
+  // without invalidating the candidate before the resolver or token debit.
+  const readinessTamperCases = [
+    {
+      label: 'stale decision-time token balance',
+      field: 'readiness.currentTokens',
+      mutate(readiness) { readiness.currentTokens -= 1; }
+    },
+    {
+      label: 'stale required skill cost',
+      field: 'readiness.requiredTokens',
+      mutate(readiness) { readiness.requiredTokens += 1; }
+    },
+    {
+      label: 'stale post-cost token balance',
+      field: 'readiness.remainingAfterCost',
+      mutate(readiness) { readiness.remainingAfterCost += 1; }
+    },
+    {
+      label: 'altered canonical cost evidence tuple',
+      field: 'readiness.evidence',
+      mutate(readiness) { readiness.evidence[1] = 'untrusted/cost-reference.json'; }
+    }
+  ];
+  for (const testCase of readinessTamperCases) {
+    const beforeRejectedReadiness = JSON.stringify(bridge.roster);
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate.legalityEvidence.tokenCost.readiness);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      alteredCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-' + testCase.field }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === testCase.field,
+    'Native execution must reject ' + testCase.label);
+    assert.equal(JSON.stringify(bridge.roster), beforeRejectedReadiness,
+      testCase.label + ': rejected decision-time readiness must leave the caller-owned roster unchanged');
+  }
 
   for (const partialBindingCase of ['missingDecisionBinding', 'missingCurrentViewerIdentity']) {
     const partialCandidate = structuredClone(candidate);
