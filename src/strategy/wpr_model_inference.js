@@ -1402,9 +1402,10 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     simulatorTrainingBinding: Object.freeze({
       modelVersion: prepared.commonModelVersion,
       trainingBoundField: prepared.commonModelVersion === 7 ? 'simulatorIdentity' : 'simulatorVersion',
-      runtimeDescriptorFieldsCompared: Object.freeze(
-        prepared.commonModelVersion === 7 ? ['id', 'version', 'configSha256', 'sourceSha256'] : ['version']
-      ),
+      // The complete runtime descriptor is checked for consistency across
+      // every world/policy cell in both generations. Only v7 binds that
+      // complete descriptor back to the training artifact.
+      runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
       exactSimulatorSourceIdentityBoundToTraining: prepared.commonModelVersion === 7,
       ...(prepared.commonModelVersion === 7
         ? { simulatorIdentitySha256: sha256Hex(simulator) }
