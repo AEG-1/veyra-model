@@ -1038,6 +1038,10 @@ function runWorkload({
       legalActionProviderIdentity: finalDiagnostics.legalActionProviderIdentity,
       beliefProviderIdentity: finalDiagnostics.beliefProviderIdentity,
       decisionPointIdentity: workloadDecisionPointIdentity,
+      decisionPointIdentitiesByControlledState: groupResults.map(row => ({
+        controlledStateKey: row.groupKey,
+        identity: row.decisionPointIdentity
+      })),
       policyIdentities: selectedPolicies.map(policy => ({ id: policy.id, version: policy.version,
         configSha256: policy.configSha256, ...(policyMetadataById.get(policy.id) || {}) }))
     },
@@ -1077,7 +1081,7 @@ function runWorkload({
     rolloutHorizonPlies: horizonPlies,
     pageCount,
     maxCellsPerPage: maxCells,
-    maxBranchesPerPage: settings.maxTotalBranches,
+    maxBranchesPerPage: maxTotalBranches,
     branchBudgetUsedByPage: pageStats.map(row => row.branchBudgetUsed),
     totalBranchBudgetUsed,
     wallLatencyMs: elapsedMs,
