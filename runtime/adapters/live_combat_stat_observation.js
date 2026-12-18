@@ -66,6 +66,14 @@ const RESPONSE_EVENT_KINDS = Object.freeze([
  * gameplay event order. The projection deliberately keeps decision/WPR
  * readiness false until a separate exclusive owner-action cursor exists.
  */
+function isSupportedResponseEventKind(kind) {
+  if (typeof kind !== 'string') return false;
+  for (let index = 0; index < RESPONSE_EVENT_KINDS.length; index += 1) {
+    if (RESPONSE_EVENT_KINDS[index] === kind) return true;
+  }
+  return false;
+}
+
 function projectResponseEventSequenceR246(observationBatch, normalizedR244State = null) {
   const batch = readIssuedObservationR246Batch(observationBatch, normalizedR244State);
   if (!batch) {
@@ -95,7 +103,11 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
     }
     const side = participant.side;
     const unitKey = participant.key;
-    if (typeof side !== 'string' || !SIDES.includes(side)) {
+    let knownSide = false;
+    for (let sideIndex = 0; sideIndex < SIDES.length; sideIndex += 1) {
+      if (SIDES[sideIndex] === side) knownSide = true;
+    }
+    if (typeof side !== 'string' || !knownSide) {
       return { ref: null, knownness: 'invalid_event_participant_side' };
     }
     if (typeof unitKey !== 'string' || unitKey.trim() === '') {
@@ -147,10 +159,10 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
     else coverage.targetIdentityUnresolvedCount += 1;
 
     const supportedKind = typeof row.kind === 'string'
-      && RESPONSE_EVENT_KINDS.includes(row.kind);
+      && isSupportedResponseEventKind(row.kind);
     const eventKind = supportedKind ? row.kind
       : row.hasDetails === true ? 'other_kind' : null;
-    events.push({
+    events[events.length] = {
       eventRef: 'live-response:' + String(batch.matchId) + ':log:' + String(row.logId),
       responseOrdinal: index,
       logId: row.logId,
@@ -170,14 +182,14 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
       eventOrder: null,
       eventOrderKnownness: 'not_exposed_by_current_source_contract',
       decisionEligible: false
-    });
+    };
   }
 
   const sourceCursor = batch.cursor || {};
   const missingLogIds = [];
   if (Array.isArray(sourceCursor.missingLogIds)) {
     for (let index = 0; index < sourceCursor.missingLogIds.length; index += 1) {
-      missingLogIds.push(sourceCursor.missingLogIds[index]);
+      missingLogIds[missingLogIds.length] = sourceCursor.missingLogIds[index];
     }
   }
   return freezeObservationSnapshot({
