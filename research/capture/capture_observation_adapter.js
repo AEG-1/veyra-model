@@ -34,15 +34,30 @@ const LOADOUT_FIELDS = Object.freeze({
   },
   criticalChance: 'critChance'
 });
-const LOADOUT_FIELD_SPECS = Object.freeze([
-  ...Object.entries(LOADOUT_FIELDS.attack).map(([property, sourceField]) => ({
-    group: 'attack', property, sourceField
-  })),
-  ...Object.entries(LOADOUT_FIELDS.defense).map(([property, sourceField]) => ({
-    group: 'defense', property, sourceField
-  })),
-  { group: 'criticalChance', property: 'value', sourceField: LOADOUT_FIELDS.criticalChance }
-]);
+const LOADOUT_FIELD_SPECS = (() => {
+  // This research adapter can be lazily imported from a poisoned page realm.
+  // Keep the schema's attack/defense/critical ordering without Array spread.
+  const result = [];
+  const groups = [
+    ['attack', LOADOUT_FIELDS.attack],
+    ['defense', LOADOUT_FIELDS.defense]
+  ];
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const group = groups[groupIndex][0];
+    const entries = Object.entries(groups[groupIndex][1]);
+    for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+      const entry = entries[entryIndex];
+      result[result.length] = {
+        group, property: entry[0], sourceField: entry[1]
+      };
+    }
+  }
+  result[result.length] = {
+    group: 'criticalChance', property: 'value',
+    sourceField: LOADOUT_FIELDS.criticalChance
+  };
+  return Object.freeze(result);
+})();
 
 function inspectManifestLoadoutContainer(member, unitKey) {
   let descriptor;
