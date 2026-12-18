@@ -695,7 +695,9 @@ function scoreStrategicMovesAcrossReadinessHypotheses(options = {}) {
       assumption: profile.assumption,
       candidateCount: eligible.length,
       blockedCandidateHandles,
-      status: eligible.length === 0 ? 'withheld_all_candidates_blocked'
+      status: eligible.length === 0
+        ? (blockedCandidateHandles.length > 0
+          ? 'withheld_all_candidates_blocked' : 'withheld_no_robust_scored_candidates')
         : uniqueBest ? 'unique_best_under_interpretation' : 'withheld_readiness_tie',
       candidateHandle: uniqueBest ? bestRows[0].candidateHandle : null,
       worstCaseScore: uniqueBest ? bestRows[0].worstCaseScore : null
