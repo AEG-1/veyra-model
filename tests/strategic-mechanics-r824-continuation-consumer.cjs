@@ -111,15 +111,24 @@ assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').len
   absentWithLedger.initialState[0].frostfireEffects = [{
     remainingDamage: 10, turnsRemaining: 1, totalDamage: 10, turns: 2
   }];
-  assert.throws(() => Runner.validateScenario(absentWithLedger, 0),
-    /R244 Frostfire source state conflicts with a nonempty ledger/,
-  'R244 absent knownness cannot conceal an active simulator Frostfire ledger');
+  assert.doesNotThrow(() => Runner.validateScenario(absentWithLedger, 0),
+    'an R244 absent source label is retained while a simulator hypothesis adds an active Frostfire ledger');
 
   const presentWithoutLedger = structuredClone(baseScenario);
   presentWithoutLedger.initialState[0].frostfireEffectsFieldState = 'nonempty_array';
-  assert.throws(() => Runner.validateScenario(presentWithoutLedger, 0),
-    /R244 nonempty Frostfire source state requires the explicit ledger/,
-  'a nonempty R244 Frostfire source cannot be defaulted to the simulator empty ledger');
+  assert.doesNotThrow(() => Runner.validateScenario(presentWithoutLedger, 0),
+    'R244 source-knownness remains provenance metadata even when a simulator world chooses a different ledger');
+
+  const uninspectableSource = structuredClone(baseScenario);
+  uninspectableSource.initialState[0].frostfireEffectsFieldState = 'uninspectable';
+  assert.doesNotThrow(() => Runner.validateScenario(uninspectableSource, 0),
+    'uninspectable source knownness is preserved without becoming a deterministic ledger gate');
+
+  const malformedSource = structuredClone(baseScenario);
+  malformedSource.initialState[0].frostfireEffectsFieldState = 'not-a-source-state';
+  assert.throws(() => Runner.validateScenario(malformedSource, 0),
+    /is not a recognized R244 source state/,
+    'unknown metadata labels remain invalid rather than being silently accepted');
 
   let getterCalls = 0;
   const accessorSidecar = structuredClone(baseScenario);
