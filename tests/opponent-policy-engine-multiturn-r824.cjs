@@ -3845,17 +3845,36 @@ assert.throws(() => r389DirectPolicy.selectAction({
 assert.equal(r389UltimatePolicy.describe().worldProbabilitiesAssigned, false);
 assert.equal(r389UltimatePolicy.describe().liveActionAuthority, false);
 let r389CapturedRuns = [];
+const r389CapturedFailures = [];
+const r389NativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const r389OriginalComparison = runner.runCounterfactualActionComparison;
 let r389EngineEnvelope;
 try {
   runner.runCounterfactualActionComparison = function(args) {
-    const comparison = Reflect.apply(r389OriginalComparison, runner, [args]);
-    r389CapturedRuns.push({
-      scenarioId: args.scenarios?.[0]?.scenarioId,
-      policyId: args.opponentPolicyId,
-      comparison
-    });
-    return comparison;
+    try {
+      const comparison = Reflect.apply(r389OriginalComparison, runner, [args]);
+      r389CapturedRuns.push({
+        scenarioId: args.scenarios?.[0]?.scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    } catch (error) {
+      const ownString = key => {
+        const descriptor = r389NativeGetOwnPropertyDescriptor(error, key);
+        return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          && typeof descriptor.value === 'string' ? descriptor.value : null;
+      };
+      r389CapturedFailures.push({
+        scenarioId: args.scenarios?.[0]?.scenarioId,
+        policyId: args.opponentPolicyId,
+        errorCode: ownString('code'),
+        integrityField: ownString('integrityField'),
+        errorMessage: ownString('message'),
+        stack: ownString('stack')
+      });
+      throw error;
+    }
   };
   r389EngineEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
     worlds: r389Worlds,
@@ -3887,6 +3906,7 @@ assert.equal(
   4,
   'R389 world-policy cells must complete: ' + JSON.stringify({
     coverage: r389EngineComparison.evaluation.coverage,
+    capturedFailures: r389CapturedFailures,
     diagnostics: r389EngineComparison.diagnostics.cells,
     schedule: r389EngineComparison.diagnostics.performance?.schedule,
     workload: r389EngineComparison.diagnostics.performance?.workload
