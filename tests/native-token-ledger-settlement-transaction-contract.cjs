@@ -186,6 +186,105 @@ function noMutationResolver({ state }) {
   }
 }
 
+// A registered non-catalog resolver may define mechanics, but it cannot
+// define an unpriced action or disagree with the independent token ledger.
+// Missing/undefined, negative and fractional action costs are rejected before
+// resolver execution; a safe-integer cost must also equal the ledger cost.
+{
+  const skillName = 'Aegis Snapshot Method Probe';
+  const cases = [
+    {
+      label: 'omitted own skill.cost',
+      costPresent: false,
+      skillCost: undefined,
+      ledgerCost: 0,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+    },
+    {
+      label: 'own undefined skill.cost',
+      costPresent: true,
+      skillCost: undefined,
+      ledgerCost: 0,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+    },
+    {
+      label: 'negative skill.cost',
+      costPresent: true,
+      skillCost: -1,
+      ledgerCost: 0,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+    },
+    {
+      label: 'fractional skill.cost',
+      costPresent: true,
+      skillCost: 1.5,
+      ledgerCost: 1,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+    },
+    {
+      label: 'skill.cost differs from token ledger',
+      costPresent: true,
+      skillCost: 2,
+      ledgerCost: 1,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_MISMATCH'
+    }
+  ];
+
+  for (let index = 0; index < cases.length; index += 1) {
+    const testCase = cases[index];
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    const supplied = action();
+    supplied.skill = { name: skillName, kind: 'support' };
+    if (testCase.costPresent) supplied.skill.cost = testCase.skillCost;
+    supplied.tokenTransition.cost = testCase.ledgerCost;
+    supplied.tokenTransition.gain = 0;
+    let resolverCalls = 0;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    const transition = NativeTransition.createNativeActionTransition({
+      actionResolvers: { [skillName]: resolver }
+    });
+    assert.throws(() => transition(roster, supplied, {
+      rng: new RandomStream(768 + index),
+      eventKey: 'native-custom-token-cost-invalid-' + index
+    }), error => error?.code === testCase.expectedCode
+      && (testCase.expectedCode !== 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+        || error.expectedCostShape === 'own_nonnegative_safe_integer'),
+    testCase.label + ' must fail at the Native transaction boundary');
+    assert.equal(resolverCalls, 0,
+      testCase.label + ' must reject before the registered resolver executes');
+    assert.deepEqual(roster, before,
+      testCase.label + ' must leave the caller-owned token state unchanged');
+  }
+
+  const roster = makeRoster();
+  const supplied = action();
+  supplied.skill = { name: skillName, kind: 'support', cost: 3 };
+  supplied.tokenTransition.cost = 3;
+  supplied.tokenTransition.gain = 0;
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  const transition = NativeTransition.createNativeActionTransition({
+    actionResolvers: { [skillName]: resolver }
+  });
+  const result = transition(roster, supplied, {
+    rng: new RandomStream(773),
+    eventKey: 'native-custom-token-cost-matching'
+  });
+  assert.equal(resolverCalls, 1,
+    'an own safe-integer custom skill cost matching the ledger may execute');
+  assert.equal(result.afterState[0].tokens, 7,
+    'the matching custom cost must settle exactly once');
+  assert.equal(roster[0].tokens, 10,
+    'successful custom settlement must not mutate the caller-owned roster');
+}
+
 // An own undefined actor maximum is malformed, not the established null
 // sentinel and not a genuinely absent field. Reject it before the resolver.
 // A null sentinel may still be materialized, and a genuinely absent maximum
@@ -3079,7 +3178,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   });
 
   const suppliedAction = action();
-  suppliedAction.skill = { name: 'Aegis Snapshot Method Probe', kind: 'support', cost: 0 };
+  suppliedAction.skill = { name: 'Aegis Snapshot Method Probe', kind: 'support', cost: 5 };
   const resolver = ({ state }) => {
     resolverCalls += 1;
     // This resolver leaves the working roster unchanged. Returning it directly
