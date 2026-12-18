@@ -709,6 +709,8 @@ assertChaosTargetShieldAccessor({ nested: true });
   let providerCalls = 0;
   let providerRoster = null;
   let providerEnemies = null;
+  let recoveryProviderCalls = 0;
+  let recoveryProviderRoster = null;
   Object.defineProperty(deadTarget, 'shield', {
     configurable: true,
     enumerable: true,
@@ -734,7 +736,9 @@ assertChaosTargetShieldAccessor({ nested: true });
       providerEnemies = input.enemies;
       return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
     },
-    chaosRecoveryHealMultiplierProvider() {
+    chaosRecoveryHealMultiplierProvider(input) {
+      recoveryProviderCalls += 1;
+      recoveryProviderRoster = input.roster;
       return { complete: true, stage: 'pre_poison', multiplier: 1 };
     }
   });
@@ -751,6 +755,13 @@ assertChaosTargetShieldAccessor({ nested: true });
   }, 'the enemy projection preserves dead-recipient exclusion without its shield ledger');
   assert.equal(Object.prototype.hasOwnProperty.call(providerRoster[1], 'shield'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(providerRoster[1], 'radiantGuardShieldLayer'), false);
+  assert.equal(recoveryProviderCalls, 1,
+    'the subsequent Recovery projection must still reach its provider after safe roster preparation');
+  assert.deepEqual(recoveryProviderRoster[1], {
+    id: deadTarget.id, side: 'enemy', alive: false
+  }, 'the later Recovery provider must reuse the same dead-recipient identity-only contract');
+  assert.equal(Object.prototype.hasOwnProperty.call(recoveryProviderRoster[1], 'shield'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(recoveryProviderRoster[1], 'radiantGuardShieldLayer'), false);
   assert.equal(deadTarget.hp, originalHp);
   assert.deepEqual(Object.getOwnPropertyDescriptor(deadTarget, 'shield'), shieldDescriptor);
   assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), remainingDescriptor);
