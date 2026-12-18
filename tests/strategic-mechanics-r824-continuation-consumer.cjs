@@ -349,6 +349,21 @@ const directNativeEmptySummary = LiveHypothesis.summarizeExplicitNativeEmptyCand
 const directNativeMetadata = directNativeEmptyProvided.actions._nativeDecisionMetadata;
 const directNativeInventory = directNativeMetadata?.runtimeInventory;
 const directNativeDecisionBinding = directNativeMetadata?.decisionBinding;
+const directNativeBoundDisposition = directNativeMetadata?.skillDispositionReport?.find(row =>
+  row.providerCallbackBindings?.availability);
+assert.ok(directNativeBoundDisposition,
+  'the Native empty-set fixture must include a concrete availability callback binding');
+assert.equal(Object.isFrozen(directNativeMetadata), true);
+assert.equal(Object.isFrozen(directNativeMetadata.runtimeInventory), true);
+assert.equal(Object.isFrozen(directNativeMetadata.runtimeInventory.evidence), true);
+assert.equal(Object.isFrozen(directNativeBoundDisposition), true);
+assert.equal(Object.isFrozen(directNativeBoundDisposition.providerCallbackBindings), true,
+  'callback binding container must be immutable after Native issuance');
+assert.equal(Object.isFrozen(directNativeBoundDisposition.providerCallbackBindings.availability), true,
+  'nested callback binding values must be immutable after Native issuance');
+assert.throws(() => {
+  directNativeBoundDisposition.providerCallbackBindings.availability.callbackKind = 'forged';
+}, TypeError, 'a caller holding the genuine sidecar must not mutate nested callback proof');
 assert.equal(directNativeEmptySummary.status, 'explicit_complete_native_empty_set',
   'the Native fixture sidecar must satisfy the maintained empty-set evidence contract: '
     + JSON.stringify({
