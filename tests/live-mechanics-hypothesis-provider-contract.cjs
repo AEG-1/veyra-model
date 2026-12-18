@@ -4213,6 +4213,7 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   'the source-joined Aegis Frostfire row remains explicitly unmodeled');
 }
 
+{
   const first = {
     ...poisonObservation, logId: 47, effect: 'Frostfire',
     formula: { target_damage_dealt: 1000 }
