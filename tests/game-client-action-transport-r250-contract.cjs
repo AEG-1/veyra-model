@@ -6587,8 +6587,11 @@ async function main() {
           conditionalProviderCalls += 1;
           const includeCandidate = recipient?.poisonTurns === 1;
           if (includeCandidate) {
-            assert.equal(generated.length, 1,
-              'the poison-clock world must receive the one exact Native-issued Slash candidate');
+            assert.equal(generated.length, 5,
+              'the poison-clock world must retain the complete Native-issued Slash partition across all five living enemies');
+            const targetIds = generated.map(action => String(action.targetId));
+            assert.equal(new Set(targetIds).size, 5,
+              'each eligible enemy target must receive its own exact Native-issued candidate');
             conditionalWorldAction = generated[0];
           } else {
             assert.equal(generated.length, 0,
