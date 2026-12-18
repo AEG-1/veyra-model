@@ -1395,7 +1395,8 @@ function preflightSourceFieldStatesForClone(roster) {
     for (let depth = 0; current !== null; depth += 1) {
       if (depth >= 64) return true;
       if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffectsFieldState')
-          || LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffects')) return true;
+          || LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'frostfireEffects')
+          || LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(current, 'sourceFieldStates')) return true;
       current = LIVE_EMPTY_GET_PROTOTYPE_OF(current);
     }
     return false;
@@ -1488,6 +1489,7 @@ function preflightSourceFieldStatesForClone(roster) {
           || !sidecarDescriptor.value || typeof sidecarDescriptor.value !== 'object'
           || LIVE_EMPTY_ARRAY_IS_ARRAY(sidecarDescriptor.value)) {
         tauntUnknown = true;
+        frostfireKnownnessUnknown = true;
       } else {
         const sidecar = sidecarDescriptor.value;
         try {
@@ -1500,6 +1502,17 @@ function preflightSourceFieldStatesForClone(roster) {
           // caller-owned prototype.
           sidecarDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sidecar);
           if (inheritedTauntState(sidecarPrototype)) tauntUnknown = true;
+          if (inheritedFrostfireSourceState(sidecarPrototype)) {
+            frostfireKnownnessUnknown = true;
+          }
+          const legacyFrostfireDescriptor = sidecarDescriptors.frostfireEffects;
+          const misplacedFrostfireStateDescriptor = sidecarDescriptors.frostfireEffectsFieldState;
+          if ((legacyFrostfireDescriptor
+              && (!hasValueDescriptor(legacyFrostfireDescriptor)
+                || legacyFrostfireDescriptor.enumerable !== true))
+              || misplacedFrostfireStateDescriptor) {
+            frostfireKnownnessUnknown = true;
+          }
           // A present accessor/non-enumerable tuple tag is unknown, not absent.
           for (let index = 0; index < tauntFields.length; index += 1) {
             const descriptor = sidecarDescriptors[tauntFields[index]];
