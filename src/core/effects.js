@@ -877,7 +877,7 @@ function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt requires a combatant object');
   }
-  // The target preflight may execute a caller Proxy getter. Do not consult
+  // The target preflight may execute a caller Proxy descriptor trap. Do not consult
   // mutable Array statics or prototype methods after that boundary.
   if (source !== 'Taunt' && source !== 'Rampage Howl') {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt source must be Taunt or Rampage Howl');
