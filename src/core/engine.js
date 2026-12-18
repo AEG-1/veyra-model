@@ -5,7 +5,7 @@ const { effectivePenetration, armorChannels, exchangeBase, deterministicDamage, 
 const { RandomStream, trigger } = __require("src/core/random_triggers.js");
 const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, cloneAegisEngineOwnedCombatants, cloneCombatantsPreservingExistingOwnership, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
   assertNoActiveReviveShieldLayer, assertDivineBarrierGrantReady, applyDivineBarrierShield,
-  applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, validateCompleteShieldLedgerState, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
+  applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, validateCompleteShieldLedgerState, inspectShieldLedger, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
   applyRuneboundSlashShield, validateRuneboundSlashLayerState, assertRuneboundSlashGrantReady,
   runicSkillCoGrantSpec, applyRunicSkillShieldCoGrantBundle, validateRunicSkillCoGrantBundleState,
   assertSupportShieldGrantReady, applyRadiantGuardShield, applySacredOathShield, applyRadiantGuardSacredOathBundle,
@@ -1628,6 +1628,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // any later combatant projection spreads the original attacker. A spread
   // would execute unrelated own shield-ledger accessors before the shared
   // validator could reject them.
+  // This is the first point at which the live attacker/defender records are
+  // about to be spread or read for shield-sensitive formulas. Validate both
+  // ledgers through the descriptor-only shared snapshot first so an own
+  // aggregate or nested-layer accessor cannot run during combatant projection.
+  // Keep Revive overlap deferred here; the existing damage-resolvability check
+  // below retains the established absorption/overlap diagnostic.
+  if (!completeShieldPreflight) inspectShieldLedger(attackerRead);
+  inspectShieldLedger(defender);
+
   const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
     attackCore: (attackerRead.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
     attackEquipment: (attackerRead.attackEquipment || 0) * activeModifier(attackerRead, 'attack_equipment'),
