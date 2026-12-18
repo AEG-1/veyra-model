@@ -1877,6 +1877,20 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       if (!Object.hasOwn(unit, field)) unit[field] = 0;
     }
   }
+  // Revive does not consume attack/defense channels. R244 leaves these
+  // seven profile values unknown in this fixture, while the counterfactual
+  // runner's common combatant schema requires finite values for every unit.
+  // Supply explicit synthetic neutral values only for this non-damage trace;
+  // they are not source observations or a combat-profile inference.
+  for (const unit of counterfactualRoster) {
+    unit.attackCore = 0;
+    unit.attackEquipment = 0;
+    unit.petAttackContribution = 0;
+    unit.defenseCore = 0;
+    unit.defenseEquipment = 0;
+    unit.petDefenseContribution = 0;
+    unit.petDefenseRaw = 0;
+  }
   const counterfactualTrace = [];
   const counterfactualResult = StrategicCounterfactualRunner.resolveAction(
     counterfactualRoster,
