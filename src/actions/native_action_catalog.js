@@ -70,8 +70,15 @@ function tokenBoundaryHasOwn(target, key) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_HAS_OWN_PROPERTY, target, [key]);
 }
 
+function tokenBoundaryArraySlice(values, start, end) {
+  const args = [];
+  if (arguments.length > 1) args[0] = start;
+  if (arguments.length > 2) args[1] = end;
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SLICE, values, args);
+}
+
 function tokenBoundaryCopyArray(values) {
-  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SLICE, values, []);
+  return tokenBoundaryArraySlice(values);
 }
 
 const { sha256Hex } = __require("src/core/sha256.js");
@@ -121,12 +128,12 @@ for (let ruleSetIndex = 0; ruleSetIndex < NON_ULTIMATE_RESOURCE_RULE_SETS.length
       const scopes = current.scopesByResource.get(resourceName) || [];
       scopes.push({
         evidence: ruleSet.evidence,
-        modes: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rule.modes) ? rule.modes.slice()
+        modes: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rule.modes) ? tokenBoundaryArraySlice(rule.modes)
           : (rule.mode ? [rule.mode] : (defaultFiveVFiveScope ? ['team', '5v5'] : null)),
         rosterCombatantsPerSide: rule.rosterCombatantsPerSide
           || (defaultFiveVFiveScope ? 5 : null),
         supportedCurrentResourceValues: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rule.supportedCurrentResourceValues)
-          ? rule.supportedCurrentResourceValues.slice() : null,
+          ? tokenBoundaryArraySlice(rule.supportedCurrentResourceValues) : null,
         explicitCurrentResourceRequired: rule.explicitCurrentResourceRequired === true,
         explicitResourceMaxRequired: rule.explicitResourceMaxRequired === true,
         resourceMax: rule.resourceMax == null ? null : rule.resourceMax
@@ -967,7 +974,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
   if (!result.gates || typeof result.gates !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result.gates)) {
     fail('STRATEGY_SKILL_AVAILABILITY_GATES_MISSING',
       `availability for ${actorId}:${skillName} requires explicit assessments for all eligibility gates`,
-      { requiredGates: AVAILABILITY_GATES.slice() });
+      { requiredGates: tokenBoundaryArraySlice(AVAILABILITY_GATES) });
   }
   const missingGates = AVAILABILITY_GATES.filter(key => !tokenBoundaryHasOwn(result.gates, key));
   const unknownGates = TOKEN_BOUNDARY_OBJECT_KEYS(result.gates).filter(key => !AVAILABILITY_GATES.includes(key));
@@ -1738,7 +1745,7 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
           actorId: String(actor.id), suppliedRecipientIds: supplied, expectedRecipientSets: expected
         });
     }
-    normalizedAegisRecipients = supplied.slice().sort();
+    normalizedAegisRecipients = tokenBoundaryArraySlice(supplied).sort();
   }
   if (targetId != null && !byId.has(targetId)) throw new RangeError(`${skill.name} target ${targetId} is not in roster`);
   for (const id of targetIds) if (!byId.has(id)) throw new RangeError(`${skill.name} target ${id} is not in roster`);
@@ -1973,7 +1980,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_COVERAGE_INCOMPLETE',
         'Aegis target provider must enumerate every legal one- or two-recipient combination for every eligible enemy', {
           expectedCount: expectedPairs.size, actualCount: seenPairs.size,
-          missing: expectedPairsList.filter(key => !tokenBoundarySetHas(seenPairs, key)).slice(0, 50)
+          missing: tokenBoundaryArraySlice(expectedPairsList.filter(key => !tokenBoundarySetHas(seenPairs, key)), 0, 50)
         });
     }
   } else {
@@ -2647,8 +2654,8 @@ function assertActorKnownSkillsMatchInventory(actorKnownSkills, inventory, actor
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OBSERVATION_DUPLICATE',
       `actorKnownSkills contains duplicate names for actor ${actorId}`);
   }
-  const expected = inventory.skillNames.slice().sort();
-  const actual = projectedNames.slice().sort();
+  const expected = tokenBoundaryArraySlice(inventory.skillNames).sort();
+  const actual = tokenBoundaryArraySlice(projectedNames).sort();
   if (expected.length !== actual.length || expected.some((name, index) => name !== actual[index])) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OBSERVATION_MISMATCH',
       `actorKnownSkills must exactly match the decision-bound runtime skill inventory for actor ${actorId}`,
@@ -2667,8 +2674,8 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
         { actorId: String(actorId), decisionKey: context && context.decisionKey != null ? String(context.decisionKey) : null });
     }
     return {
-      skillNames: classKitSkillNames.slice(),
-      candidateSkillNames: classKitSkillNames.slice(),
+      skillNames: tokenBoundaryArraySlice(classKitSkillNames),
+      candidateSkillNames: tokenBoundaryArraySlice(classKitSkillNames),
       unrecognizedSkillNames: [],
       unrecognizedSkillDispositions: [],
       evidence: null,
@@ -2740,7 +2747,7 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
       source: inventory.evidence,
       actorId: String(actorId),
       decisionKey: inventory.decisionKey,
-      skillNames: skillNames.slice()
+      skillNames: tokenBoundaryArraySlice(skillNames)
     },
     mode: 'decision_bound_runtime_inventory'
   };
@@ -2854,7 +2861,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
   unresolved.sort();
   if (projection.unresolvedFields.some(value => typeof value !== 'string' || !value.trim())
       || tokenBoundarySetFromArray(projection.unresolvedFields).size !== projection.unresolvedFields.length
-      || projection.unresolvedFields.slice().sort().join('|') !== unresolved.join('|')
+      || tokenBoundaryArraySlice(projection.unresolvedFields).sort().join('|') !== unresolved.join('|')
       || projection.completeness !== (unresolved.length === 0 ? 'complete' : 'incomplete')) {
     invalid();
   }
@@ -2934,7 +2941,7 @@ function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
   }
   return {
     reasonCode: targetSet.reasonCode,
-    unresolvedInputs: targetSet.unresolvedInputs.slice().sort(),
+    unresolvedInputs: tokenBoundaryArraySlice(targetSet.unresolvedInputs).sort(),
     evidence: targetSet.evidence,
     ...(hasReviveProjection
       ? { reviveRecipientStateProjection: validateReviveRecipientStateProjection(
@@ -3192,7 +3199,7 @@ function createNativeLegalActionProvider({
         skill, actorId, actor, decisionContext, roster, unresolvedAvailabilityPolicy
       );
       if (availability.status === 'unknown') {
-        const unresolvedGates = availability.unresolvedGates.slice();
+        const unresolvedGates = tokenBoundaryArraySlice(availability.unresolvedGates);
         skillDispositionByName.set(skillName, {
           skillName, kind: skill.kind, status: 'unresolved',
           reasonCode: 'unknown_availability_gate',
@@ -3696,7 +3703,7 @@ function createNativeLegalActionProvider({
             targetIds: spec.targetIds.map(String),
             targetCount: spec.targetCount ?? null,
             reasonCode: 'action_envelope_input_unknown',
-            unresolvedInputs: envelope.unresolvedInputs.slice().sort(),
+            unresolvedInputs: tokenBoundaryArraySlice(envelope.unresolvedInputs).sort(),
             evidence: envelope.evidence,
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
           });
@@ -3759,7 +3766,7 @@ function createNativeLegalActionProvider({
               fail('STRATEGY_HEAL_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
                 'Heal outcome-unresolved metadata must identify the exact missing pre-Poison multiplier inputs');
             }
-            const normalizedInputs = outcomeInputs.slice().sort();
+            const normalizedInputs = tokenBoundaryArraySlice(outcomeInputs).sort();
             const outcomeRecord = {
               status: 'unresolved',
               reasonCode: 'heal_multiplier_incomplete',
@@ -3836,15 +3843,15 @@ function createNativeLegalActionProvider({
               || TOKEN_BOUNDARY_OBJECT_KEYS(hypotheses).sort().join('|')
                 !== 'hypothesisId|options|probabilitiesAssigned|schema|status|unresolvedInputs'
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(hypotheses.unresolvedInputs)
-              || JSON.stringify(hypotheses.unresolvedInputs.slice().sort())
-                !== JSON.stringify(contract.inputs.slice().sort())) {
+              || JSON.stringify(tokenBoundaryArraySlice(hypotheses.unresolvedInputs).sort())
+                !== JSON.stringify(tokenBoundaryArraySlice(contract.inputs).sort())) {
             fail('STRATEGY_ACTION_OUTCOME_HYPOTHESIS_SCHEMA_INVALID',
               skillName + ' requires two explicit, probability-free outcome alternatives bound to its missing inputs');
           }
           const outcomeRecord = {
             status: 'unresolved',
             reasonCode: contract.reasonCode,
-            unresolvedInputs: unresolvedInputs.slice().sort(),
+            unresolvedInputs: tokenBoundaryArraySlice(unresolvedInputs).sort(),
             evidence: envelope.outcomeEvidence,
             hypotheses: tokenBoundaryClone(hypotheses)
           };
@@ -3992,7 +3999,7 @@ function createNativeLegalActionProvider({
         ...(outcomeUnresolved ? {
           outcomeStatus: 'unresolved',
           outcomeReasonCode: unresolvedOutcome.reasonCode,
-          outcomeUnresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
+          outcomeUnresolvedInputs: tokenBoundaryArraySlice(unresolvedOutcome.unresolvedInputs),
           outcomeEvidence: unresolvedOutcome.evidence,
           ...(unresolvedConditionalOutcome
             ? { outcomeHypotheses: tokenBoundaryClone(unresolvedConditionalOutcome.hypotheses) } : {}),
@@ -4027,9 +4034,9 @@ function createNativeLegalActionProvider({
       decisionBinding: decisionBinding ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(decisionBinding)) : null,
       providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
       runtimeInventory: TOKEN_BOUNDARY_OBJECT_FREEZE({
-        skillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(runtimeInventory.skillNames.slice()),
-        candidateSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE((runtimeInventory.candidateSkillNames || runtimeInventory.skillNames).slice()),
-        unrecognizedSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE((runtimeInventory.unrecognizedSkillNames || []).slice()),
+        skillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(runtimeInventory.skillNames)),
+        candidateSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(runtimeInventory.candidateSkillNames || runtimeInventory.skillNames)),
+        unrecognizedSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(runtimeInventory.unrecognizedSkillNames || [])),
         unrecognizedSkillDispositions: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(runtimeInventory.unrecognizedSkillDispositions || [])),
         evidence: runtimeInventory.evidence ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(runtimeInventory.evidence)) : null,
         mode: runtimeInventory.mode
@@ -4092,7 +4099,7 @@ function createNativeLegalActionProvider({
       const decisionMetadata = generated._nativeDecisionMetadata || null;
       const decisionSkillInventory = decisionMetadata
         ? {
-          skillNames: decisionMetadata.runtimeInventory.skillNames.slice(),
+          skillNames: tokenBoundaryArraySlice(decisionMetadata.runtimeInventory.skillNames),
           evidence: decisionMetadata.runtimeInventory.evidence ? tokenBoundaryClone(decisionMetadata.runtimeInventory.evidence) : null,
           mode: decisionMetadata.runtimeInventory.mode
         }
@@ -4138,7 +4145,7 @@ function createNativeLegalActionProvider({
             outcomeStatus: 'unresolved',
             outcomeReasonCode: typeof action.outcomeReasonCode === 'string' ? action.outcomeReasonCode : null,
             outcomeUnresolvedInputs: TOKEN_BOUNDARY_ARRAY_IS_ARRAY(action.outcomeUnresolvedInputs)
-              ? action.outcomeUnresolvedInputs.slice() : []
+              ? tokenBoundaryArraySlice(action.outcomeUnresolvedInputs) : []
           } : {})
         };
         if (Number.isFinite(action.resourceCost)) projected.resourceCost = action.resourceCost;
@@ -4148,8 +4155,8 @@ function createNativeLegalActionProvider({
         kind: 'native_legal_action_provider',
         rulesetId,
         actorClass: String(actor.class),
-        enumeratedCatalogSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(catalogSnapshot.kits[actor.class].slice()),
-        enumeratedDecisionSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(decisionSkillInventory.skillNames.slice()),
+        enumeratedCatalogSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(catalogSnapshot.kits[actor.class])),
+        enumeratedDecisionSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(decisionSkillInventory.skillNames)),
         runtimeSkillInventoryMode: decisionSkillInventory.mode,
         runtimeSkillInventoryEvidence: decisionSkillInventory.evidence ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(decisionSkillInventory.evidence)) : null,
         ...(decisionMetadata?.decisionBinding ? {
@@ -4174,8 +4181,8 @@ function createNativeLegalActionProvider({
         unresolvedActionDispositions: TOKEN_BOUNDARY_OBJECT_FREEZE(unresolvedActionDispositions.map(row => ({
           skillName: row.skillName, status: row.status, reasonCode: row.reasonCode || null,
           reason: row.reason || null,
-          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedInputs) ? { unresolvedInputs: TOKEN_BOUNDARY_OBJECT_FREEZE(row.unresolvedInputs.slice()) } : {}),
-          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedTargetIds) ? { unresolvedTargetIds: TOKEN_BOUNDARY_OBJECT_FREEZE(row.unresolvedTargetIds.slice()) } : {}),
+          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedInputs) ? { unresolvedInputs: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(row.unresolvedInputs)) } : {}),
+          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedTargetIds) ? { unresolvedTargetIds: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryArraySlice(row.unresolvedTargetIds)) } : {}),
           ...(TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(row.targetCandidateCount) ? { targetCandidateCount: row.targetCandidateCount } : {})
         }))),
         unrecognizedRuntimeSkillDispositions: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(unrecognizedRuntimeSkillDispositions)),
@@ -4235,7 +4242,7 @@ function createNativeCatalogStochasticSearchRuntime({
     const actions = legalActionsProvider(roster, actorId, context, resolverOverride);
     const inventory = actions?._nativeDecisionMetadata?.runtimeInventory;
     const unrecognizedSkillNames = TOKEN_BOUNDARY_ARRAY_IS_ARRAY(inventory?.unrecognizedSkillNames)
-      ? inventory.unrecognizedSkillNames.slice() : [];
+      ? tokenBoundaryArraySlice(inventory.unrecognizedSkillNames) : [];
     if (unrecognizedSkillNames.length) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT',
         `multi-turn search cannot rank an incomplete actor skill inventory: ${unrecognizedSkillNames.join(', ')}`,
