@@ -145,6 +145,10 @@ function tokenBoundarySetHas(set, value) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_SET_HAS, set, [value]);
 }
 
+function tokenBoundaryStringTrim(value) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TRIM, value, []);
+}
+
 function tokenBoundarySetFromArray(values) {
   const result = new TOKEN_BOUNDARY_SET_CONSTRUCTOR();
   for (let index = 0; index < values.length; index += 1) {
@@ -522,7 +526,7 @@ function snapshotActionEnvelopeEvidence(envelope) {
   if (!tokenBoundaryHasOwn(healDescriptor, 'value')) {
     return { value, healMultiplierStatus: 'non_data', healMultiplier: null };
   }
-  if (typeof healDescriptor.value !== 'string' || !healDescriptor.value.trim()) {
+  if (typeof healDescriptor.value !== 'string' || !healDescriptor.tokenBoundaryStringTrim(value)) {
     return { value, healMultiplierStatus: 'blank_or_malformed', healMultiplier: null };
   }
   value.healMultiplier = healDescriptor.value;
@@ -1101,7 +1105,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
   if (!tokenBoundaryArrayIncludes(['available', 'unavailable', 'unknown'], result.status)) {
     fail('STRATEGY_SKILL_AVAILABILITY_INVALID', `availability for ${actorId}:${skillName} must be available, unavailable, or unknown`);
   }
-  if (typeof result.evidence !== 'string' || !result.evidence.trim()) {
+  if (typeof result.evidence !== 'string' || !result.tokenBoundaryStringTrim(evidence)) {
     fail('STRATEGY_SKILL_AVAILABILITY_EVIDENCE_MISSING', `availability for ${actorId}:${skillName} requires top-level evidence`);
   }
   if (!result.gates || typeof result.gates !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(result.gates)) {
@@ -1137,11 +1141,11 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
         `availability gate ${gateName} for ${actorId}:${skillName} has an invalid status`,
         { gate: gateName, status: gate.status });
     }
-    if (typeof gate.evidence !== 'string' || !gate.evidence.trim()) {
+    if (typeof gate.evidence !== 'string' || !gate.tokenBoundaryStringTrim(evidence)) {
       fail('STRATEGY_SKILL_AVAILABILITY_GATE_EVIDENCE_MISSING',
         `availability gate ${gateName} for ${actorId}:${skillName} requires evidence`, { gate: gateName });
     }
-    if (gate.reason != null && (typeof gate.reason !== 'string' || !gate.reason.trim())) {
+    if (gate.reason != null && (typeof gate.reason !== 'string' || !gate.tokenBoundaryStringTrim(reason))) {
       fail('STRATEGY_SKILL_AVAILABILITY_GATE_REASON_INVALID',
         `availability gate ${gateName} for ${actorId}:${skillName} reason must be a nonempty string when supplied`,
         { gate: gateName });
@@ -1498,7 +1502,7 @@ function readOwnDataTargetArray(value, label, code, maxLength = MAX_NATIVE_TARGE
       fail(code, label + '[' + index + '] must be an own enumerable data element');
     }
     if (primitiveIdentity
-        && !((typeof descriptor.value === 'string' && descriptor.value.trim())
+        && !((typeof descriptor.value === 'string' && descriptor.tokenBoundaryStringTrim(value))
           || (typeof descriptor.value === 'number' && TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(descriptor.value)))) {
       fail(code, label + '[' + index + '] must be a nonempty primitive string or safe-integer numeric identity');
     }
@@ -1615,7 +1619,7 @@ function snapshotTargetProviderResult(value, skillName) {
       if (node == null || node === undefined) return node;
       if (typeof node === 'string') {
         const text = snapshotText(node, path);
-        if (text.trim()) return text;
+        if (tokenBoundaryStringTrim(text)) return text;
       }
       if (typeof node === 'number' && TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(node)) return node;
       fail(identityCode,
@@ -1993,7 +1997,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   const rosterSet = tokenBoundarySetFromArray(rosterIds);
   const evaluated = tokenBoundaryArrayMap(evaluatedRaw, (id, index) => normalizeNativeTargetIdentity(
     id, skill.name + ' evaluatedUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
-  if (tokenBoundaryArraySome(evaluated, id => !id.trim()) || tokenBoundarySetFromArray(evaluated).size !== evaluated.length
+  if (tokenBoundaryArraySome(evaluated, id => !tokenBoundaryStringTrim(id)) || tokenBoundarySetFromArray(evaluated).size !== evaluated.length
       || evaluated.length !== rosterIds.length || tokenBoundaryArraySome(evaluated, id => !tokenBoundarySetHas(rosterSet, id))
       || tokenBoundaryArraySome(rosterIds, id => !tokenBoundaryArrayIncludes(evaluated, id))) {
     fail('STRATEGY_TARGET_COVERAGE_ROSTER_INCOMPLETE',
@@ -2003,7 +2007,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
 
   const eligible = tokenBoundaryArrayMap(eligibleRaw, (id, index) => normalizeNativeTargetIdentity(
     id, skill.name + ' eligibleUnitIds[' + index + ']', 'STRATEGY_TARGET_COVERAGE_ID_INVALID'));
-  if (tokenBoundaryArraySome(eligible, id => !id.trim()) || tokenBoundarySetFromArray(eligible).size !== eligible.length
+  if (tokenBoundaryArraySome(eligible, id => !tokenBoundaryStringTrim(id)) || tokenBoundarySetFromArray(eligible).size !== eligible.length
       || tokenBoundaryArraySome(eligible, id => !tokenBoundarySetHas(rosterSet, id))) {
     fail('STRATEGY_TARGET_COVERAGE_ELIGIBLE_INVALID',
       `${skill.name} eligibleUnitIds must contain unique IDs from the evaluated roster`,
@@ -2035,12 +2039,12 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
     const id = normalizeNativeTargetIdentity(
       row.unitId, skill.name + ' excludedUnits[' + index + '].unitId',
       'STRATEGY_TARGET_COVERAGE_ID_INVALID');
-    if (!id.trim() || !tokenBoundarySetHas(rosterSet, id) || tokenBoundarySetHas(eligibleSet, id) || tokenBoundarySetHas(excluded, id)) {
+    if (!tokenBoundaryStringTrim(id) || !tokenBoundarySetHas(rosterSet, id) || tokenBoundarySetHas(eligibleSet, id) || tokenBoundaryMapHas(excluded, id)) {
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_INVALID',
         `${skill.name} exclusion ${id || '(blank)'} is unknown, duplicated or also eligible`, { unitId: id });
     }
-    if (typeof row.reason !== 'string' || !row.reason.trim()
-        || typeof row.evidence !== 'string' || !row.evidence.trim()) {
+    if (typeof row.reason !== 'string' || !row.tokenBoundaryStringTrim(reason)
+        || typeof row.evidence !== 'string' || !row.tokenBoundaryStringTrim(evidence)) {
       fail('STRATEGY_TARGET_COVERAGE_EXCLUSION_EVIDENCE_MISSING',
         `${skill.name} excluded unit ${id} requires a reason and evidence`, { unitId: id });
     }
@@ -2059,7 +2063,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
       { incorrectlyClassifiedVacancies, realCombatantsMarkedVacant });
   }
 
-  const uncovered = tokenBoundaryArrayFilter(rosterIds, id => !tokenBoundarySetHas(eligibleSet, id) && !tokenBoundarySetHas(excluded, id));
+  const uncovered = tokenBoundaryArrayFilter(rosterIds, id => !tokenBoundarySetHas(eligibleSet, id) && !tokenBoundaryMapHas(excluded, id));
   const overclassified = tokenBoundaryArrayFilter(excludedIds, id => !tokenBoundarySetHas(rosterSet, id));
   if (uncovered.length || overclassified.length || eligible.length + excluded.size !== rosterIds.length) {
     fail('STRATEGY_TARGET_COVERAGE_PARTITION_INCOMPLETE',
@@ -2156,7 +2160,7 @@ function validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor)
   return {
     evaluatedUnitIds: evaluated,
     eligibleUnitIds: eligible,
-    excludedUnits: tokenBoundaryArrayMap(tokenBoundaryArrayFilter(rosterIds, id => tokenBoundarySetHas(excluded, id)),
+    excludedUnits: tokenBoundaryArrayMap(tokenBoundaryArrayFilter(rosterIds, id => tokenBoundaryMapHas(excluded, id)),
       unitId => ({ unitId, ...tokenBoundaryMapGet(excluded, unitId) }))
   };
 }
@@ -2333,7 +2337,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
 
   const evidence = envelope.evidence;
   if (!evidence || typeof evidence !== 'object'
-      || !tokenBoundaryArrayEvery(['turnBonus', 'resourceTransition', 'tokenTransition'], key => typeof evidence[key] === 'string' && evidence[key].trim())) {
+      || !tokenBoundaryArrayEvery(['turnBonus', 'resourceTransition', 'tokenTransition'], key => typeof evidence[key] === 'string' && tokenBoundaryStringTrim(evidence[key]))) {
     fail('STRATEGY_ACTION_LEDGER_EVIDENCE_MISSING', `${skill.name} requires evidence for turnBonus, resourceTransition and tokenTransition`);
   }
 
@@ -2438,7 +2442,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       if (envelope.expiryClock !== 'recipient_owner_turn') {
         fail('STRATEGY_REVIVE_EXPIRY_CLOCK_UNDECLARED', 'Revive requires recipient_owner_turn shield expiry');
       }
-      if (typeof evidence.expiryClock !== 'string' || !evidence.expiryClock.trim()) {
+      if (typeof evidence.expiryClock !== 'string' || !evidence.tokenBoundaryStringTrim(expiryClock)) {
         fail('STRATEGY_REVIVE_EXPIRY_EVIDENCE_MISSING', 'Revive requires evidence for its recipient owner-turn shield expiry');
       }
     }
@@ -2692,7 +2696,7 @@ function snapshotRuntimeSkillInventoryNames(value) {
         'runtimeSkillInventoryProvider.skillNames elements must be bounded nonempty own-data strings',
         { index });
     }
-    const name = descriptor.value.trim();
+    const name = descriptor.tokenBoundaryStringTrim(value);
     if (!name) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
         'runtimeSkillInventoryProvider.skillNames elements must be bounded nonempty own-data strings',
@@ -2787,7 +2791,7 @@ function validateRuntimeSkillInventoryReaderResult(result) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
       'runtimeSkillInventoryProvider requires a bounded nonempty primitive source evidence reference');
   }
-  const evidence = values.evidence.trim();
+  const evidence = values.tokenBoundaryStringTrim(evidence);
   if (!evidence) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
       'runtimeSkillInventoryProvider requires a bounded nonempty primitive source evidence reference');
@@ -2803,15 +2807,15 @@ function validateRuntimeSkillInventoryReaderResult(result) {
 function actorKnownSkillNames(skills) {
   if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(skills)) throw new TypeError('actorKnownSkills must be an array');
   return tokenBoundaryArrayMap(skills, (skill, index) => {
-    if (typeof skill === 'string') return skill.trim();
+    if (typeof skill === 'string') return tokenBoundaryStringTrim(skill);
     if (!skill || typeof skill !== 'object' || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(skill)) {
       throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
     }
     const name = typeof skill.name === 'string' ? skill.name : skill.skillName;
-    if (typeof name !== 'string' || !name.trim()) {
+    if (typeof name !== 'string' || !tokenBoundaryStringTrim(name)) {
       throw new TypeError(`actorKnownSkills[${index}] must be a skill name or object with name`);
     }
-    return name.trim();
+    return tokenBoundaryStringTrim(name);
   });
 }
 
@@ -2863,7 +2867,7 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
   if (inventory.complete !== true) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_INCOMPLETE', 'actorSkillInventory must explicitly declare complete:true');
   }
-  if (typeof inventory.evidence !== 'string' || !inventory.evidence.trim()) {
+  if (typeof inventory.evidence !== 'string' || !inventory.tokenBoundaryStringTrim(evidence)) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_EVIDENCE_MISSING', 'actorSkillInventory requires nonempty source evidence');
   }
   if (TOKEN_BOUNDARY_STRING(inventory.actorId) !== TOKEN_BOUNDARY_STRING(actorId) || actor == null || TOKEN_BOUNDARY_STRING(actor.id) !== TOKEN_BOUNDARY_STRING(actorId)) {
@@ -2871,8 +2875,8 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
       'actorSkillInventory actorId must match the current decision actor',
       { expectedActorId: TOKEN_BOUNDARY_STRING(actorId), suppliedActorId: inventory.actorId == null ? null : TOKEN_BOUNDARY_STRING(inventory.actorId) });
   }
-  if (typeof context?.decisionKey !== 'string' || !context.decisionKey.trim()
-      || typeof inventory.decisionKey !== 'string' || !inventory.decisionKey.trim()
+  if (typeof context?.decisionKey !== 'string' || !context.tokenBoundaryStringTrim(decisionKey)
+      || typeof inventory.decisionKey !== 'string' || !inventory.tokenBoundaryStringTrim(decisionKey)
       || inventory.decisionKey !== context.decisionKey) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_DECISION_MISMATCH',
       'actorSkillInventory decisionKey must exactly match the current provider decisionKey',
@@ -2882,11 +2886,11 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SKILLS_INVALID', 'actorSkillInventory.skillNames must be an array');
   }
   const skillNames = tokenBoundaryArrayMap(inventory.skillNames, (name, index) => {
-    if (typeof name !== 'string' || !name.trim()) {
+    if (typeof name !== 'string' || !tokenBoundaryStringTrim(name)) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SKILL_NAME_INVALID',
         `actorSkillInventory.skillNames[${index}] must be a nonempty string`, { index });
     }
-    return name.trim();
+    return tokenBoundaryStringTrim(name);
   });
   if (tokenBoundarySetFromArray(skillNames).size !== skillNames.length) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_DUPLICATE_SKILL', 'actorSkillInventory.skillNames must not contain duplicates');
@@ -2967,7 +2971,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
         !== tokenBoundaryArrayJoin(projectionFields, '|')
       || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2'
       || !tokenBoundaryArrayIncludes(['complete', 'incomplete'], projection.completeness)
-      || typeof projection.evidence !== 'string' || !projection.evidence.trim()
+      || typeof projection.evidence !== 'string' || !projection.tokenBoundaryStringTrim(evidence)
       || !isDigest(projection.descriptorBindingSha256)
       || projection.descriptorBindingSha256 !== sha256Hex(skillBook().skills[skill.name])
       || !isDigest(projection.responseIdentitySha256)
@@ -3034,7 +3038,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
     tokenBoundaryArrayPush(unresolved, 'currentViewerIdentity:unresolved');
   }
   tokenBoundaryArraySort(unresolved);
-  if (tokenBoundaryArraySome(projection.unresolvedFields, value => typeof value !== 'string' || !value.trim())
+  if (tokenBoundaryArraySome(projection.unresolvedFields, value => typeof value !== 'string' || !tokenBoundaryStringTrim(value))
       || tokenBoundarySetFromArray(projection.unresolvedFields).size !== projection.unresolvedFields.length
       || tokenBoundaryArrayJoin(tokenBoundaryArraySort(tokenBoundaryArraySlice(projection.unresolvedFields)), '|') !== tokenBoundaryArrayJoin(unresolved, '|')
       || projection.completeness !== (unresolved.length === 0 ? 'complete' : 'incomplete')) {
@@ -3107,9 +3111,9 @@ function validateUnresolvedTargetSet(targetSet, skillName, skill = null) {
   if (missing.length || unknown.length || targetSet.status !== 'unresolved'
       || targetSet.reasonCode !== 'target_set_input_unknown'
       || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.unresolvedInputs) || targetSet.unresolvedInputs.length === 0
-      || tokenBoundaryArraySome(targetSet.unresolvedInputs, value => typeof value !== 'string' || !value.trim())
+      || tokenBoundaryArraySome(targetSet.unresolvedInputs, value => typeof value !== 'string' || !tokenBoundaryStringTrim(value))
       || tokenBoundarySetFromArray(targetSet.unresolvedInputs).size !== targetSet.unresolvedInputs.length
-      || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()) {
+      || typeof targetSet.evidence !== 'string' || !targetSet.tokenBoundaryStringTrim(evidence)) {
     fail('STRATEGY_TARGET_SET_UNRESOLVED_SCHEMA_INVALID',
       `${skillName} unresolved target set must contain exactly status, reasonCode, unresolvedInputs and evidence (plus an optional Revive diagnostic projection)`,
       { missingFields: missing, unknownFields: unknown, status: targetSet.status, reasonCode: targetSet.reasonCode });
@@ -3154,7 +3158,7 @@ function createNativeLegalActionProvider({
   // at provider construction so caller mutation cannot change actions halfway
   // through a search/replay.
   const catalogSnapshot = tokenBoundaryClone(catalog);
-  if (typeof rulesetId !== 'string' || !rulesetId.trim()) throw new TypeError('rulesetId must be a nonempty string');
+  if (typeof rulesetId !== 'string' || !tokenBoundaryStringTrim(rulesetId)) throw new TypeError('rulesetId must be a nonempty string');
   if (!TOKEN_BOUNDARY_NUMBER_IS_INTEGER(maxActions) || maxActions < 1 || maxActions > 10000) throw new RangeError('maxActions must be in [1,10000]');
   if (typeof requireRuntimeSkillInventory !== 'boolean') throw new TypeError('requireRuntimeSkillInventory must be boolean');
   if (typeof requireDecisionBindingEcho !== 'boolean') throw new TypeError('requireDecisionBindingEcho must be boolean');
@@ -3171,7 +3175,7 @@ function createNativeLegalActionProvider({
     throw new TypeError('runtimeSkillInventoryProvider requires requireRuntimeSkillInventory=true');
   }
   if (runtimeSkillInventoryProvider != null) {
-    if (typeof runtimeSkillInventoryProviderId !== 'string' || !runtimeSkillInventoryProviderId.trim()) {
+    if (typeof runtimeSkillInventoryProviderId !== 'string' || !tokenBoundaryStringTrim(runtimeSkillInventoryProviderId)) {
       throw new TypeError('runtimeSkillInventoryProviderId is required when runtimeSkillInventoryProvider is configured');
     }
     if (typeof runtimeSkillInventoryProviderConfigHash !== 'string'
@@ -3460,7 +3464,7 @@ function createNativeLegalActionProvider({
           return;
         }
         if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
-            || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+            || typeof targetSet.evidence !== 'string' || !targetSet.tokenBoundaryStringTrim(evidence)
             || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
         }
@@ -3533,7 +3537,7 @@ function createNativeLegalActionProvider({
             continue;
           }
           if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
-              || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+              || typeof targetSet.evidence !== 'string' || !targetSet.tokenBoundaryStringTrim(evidence)
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
             fail('STRATEGY_TARGET_SET_INCOMPLETE',
               'current-viewer Sanctified Breach targetProvider must return { complete:true, evidence, targets:[], coverage }');
@@ -3708,7 +3712,7 @@ function createNativeLegalActionProvider({
           continue;
         }
         if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
-            || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+            || typeof targetSet.evidence !== 'string' || !targetSet.tokenBoundaryStringTrim(evidence)
             || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', 'Revive targetProvider must return { complete:true, evidence, targets:[], coverage }');
         }
@@ -3765,7 +3769,7 @@ function createNativeLegalActionProvider({
           continue;
         }
         if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
-            || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+            || typeof targetSet.evidence !== 'string' || !targetSet.tokenBoundaryStringTrim(evidence)
             || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(targetSet.targets)) {
           fail('STRATEGY_TARGET_SET_INCOMPLETE', `${skillName} targetProvider must return { complete:true, evidence, targets:[], coverage }`);
         }
@@ -3876,9 +3880,9 @@ function createNativeLegalActionProvider({
           if (missing.length || unknown.length || envelope.status !== 'unresolved'
               || envelope.reasonCode !== 'action_envelope_input_unknown'
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope.unresolvedInputs) || envelope.unresolvedInputs.length === 0
-              || tokenBoundaryArraySome(envelope.unresolvedInputs, value => typeof value !== 'string' || !value.trim())
+              || tokenBoundaryArraySome(envelope.unresolvedInputs, value => typeof value !== 'string' || !tokenBoundaryStringTrim(value))
               || tokenBoundarySetFromArray(envelope.unresolvedInputs).size !== envelope.unresolvedInputs.length
-              || typeof envelope.evidence !== 'string' || !envelope.evidence.trim()) {
+              || typeof envelope.evidence !== 'string' || !envelope.tokenBoundaryStringTrim(evidence)) {
             fail('STRATEGY_ACTION_ENVELOPE_UNRESOLVED_SCHEMA_INVALID',
               `${skillName} unresolved action envelope must contain exactly status, reasonCode, unresolvedInputs and evidence`,
               { missingFields: missing, unknownFields: unknown, status: envelope.status, reasonCode: envelope.reasonCode });
@@ -3946,7 +3950,7 @@ function createNativeLegalActionProvider({
                 || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(outcomeInputs) || outcomeInputs.length === 0
                 || tokenBoundaryArraySome(outcomeInputs, value => typeof value !== 'string' || !tokenBoundarySetHas(allowedOutcomeInputs, value))
                 || tokenBoundarySetFromArray(outcomeInputs).size !== outcomeInputs.length
-                || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()
+                || typeof envelope.outcomeEvidence !== 'string' || !envelope.tokenBoundaryStringTrim(outcomeEvidence)
                 || unresolvedInputs.length === 0) {
               fail('STRATEGY_HEAL_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
                 'Heal outcome-unresolved metadata must identify the exact missing pre-Poison multiplier inputs');
@@ -4006,7 +4010,7 @@ function createNativeLegalActionProvider({
               || tokenBoundaryArraySome(contract.inputs, value => !tokenBoundaryArrayIncludes(unresolvedInputs, value))
               || tokenBoundaryArraySome(unresolvedInputs, value => !tokenBoundaryArrayIncludes(contract.inputs, value))
               || tokenBoundarySetFromArray(unresolvedInputs).size !== unresolvedInputs.length
-              || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()) {
+              || typeof envelope.outcomeEvidence !== 'string' || !envelope.tokenBoundaryStringTrim(outcomeEvidence)) {
             fail('STRATEGY_ACTION_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
               skillName + ' conditional rider outcome must match its exact unresolved-input contract');
           }
@@ -4272,7 +4276,7 @@ function createNativeLegalActionProvider({
     writable: false,
     value(rosterInput, actorId, perspectiveSide, context = {}, actorKnownSkills = []) {
       if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rosterInput)) throw new TypeError('roster must be an array');
-      if (perspectiveSide == null || TOKEN_BOUNDARY_STRING(perspectiveSide).trim() === '') {
+      if (perspectiveSide == null || tokenBoundaryStringTrim(TOKEN_BOUNDARY_STRING(perspectiveSide)) === '') {
         throw new TypeError('perspectiveSide is required for a public value observation');
       }
       if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actorKnownSkills)) throw new TypeError('actorKnownSkills must be an array');
