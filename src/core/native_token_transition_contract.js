@@ -258,8 +258,18 @@ function ownEnumerableDataValue(record, field, label) {
  * is intentionally not upgraded into this live decision proof.
  */
 function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
-  const legalityEvidence = action && typeof action === 'object'
-    && !ARRAY_IS_ARRAY(action) ? ownEnumerableDataValue(action, 'legalityEvidence', 'legalityEvidence') : null;
+  if (!action || typeof action !== 'object' || ARRAY_IS_ARRAY(action)) return false;
+  let legalityEvidenceDescriptor;
+  try {
+    legalityEvidenceDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(action, 'legalityEvidence');
+  } catch (_reflectionError) {
+    tokenReadinessFailure('legalityEvidence', 'descriptor_reflection_failed');
+  }
+  if (!legalityEvidenceDescriptor) return false;
+  if (legalityEvidenceDescriptor.enumerable !== true || !hasOwn(legalityEvidenceDescriptor, 'value')) {
+    tokenReadinessFailure('legalityEvidence', 'not_own_enumerable_data');
+  }
+  const legalityEvidence = legalityEvidenceDescriptor.value;
   if (legalityEvidence == null) return false;
   if (typeof legalityEvidence !== 'object' || ARRAY_IS_ARRAY(legalityEvidence)) return false;
 
