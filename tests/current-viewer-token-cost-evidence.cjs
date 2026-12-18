@@ -1956,6 +1956,44 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       testCase.label + ': rejected decision-time readiness must leave the caller-owned roster unchanged');
   }
 
+  const decisionBindingTamperCases = [
+    {
+      field: 'runtimeDecisionBinding.decisionKey',
+      reason: 'missing_or_invalid',
+      mutate(binding) { delete binding.decisionKey; }
+    },
+    {
+      field: 'runtimeDecisionBinding.decisionStateSha256',
+      reason: 'not_sha256_hex',
+      mutate(binding) { binding.decisionStateSha256 = 'not-a-digest'; }
+    },
+    {
+      field: 'runtimeDecisionBinding.invocation',
+      reason: 'not_positive_safe_integer',
+      mutate(binding) { binding.invocation = 0; }
+    },
+    {
+      field: 'runtimeDecisionBinding.providerConfigSha256',
+      reason: 'not_sha256_hex',
+      mutate(binding) { binding.providerConfigSha256 = 'not-a-digest'; }
+    }
+  ];
+  for (const testCase of decisionBindingTamperCases) {
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate.legalityEvidence.runtimeDecisionBinding);
+    const beforeRejectedBinding = snapshotOwnDescriptorGraph(bridge.roster);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      alteredCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-' + testCase.field }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === testCase.field
+      && error.reason === testCase.reason,
+    'Native execution must reject a stripped or malformed Engine decision binding field: ' + testCase.field);
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedBinding,
+      'rejected decision binding must leave the caller-owned roster unchanged: ' + testCase.field);
+  }
+
   for (const partialBindingCase of ['missingDecisionBinding', 'missingCurrentViewerIdentity']) {
     const partialCandidate = structuredClone(candidate);
     if (partialBindingCase === 'missingDecisionBinding') {
