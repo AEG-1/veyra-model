@@ -1843,7 +1843,10 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
 
   // R244 bridge rows also carry source-only sidecars that are not Engine
   // combatant state and are intentionally outside the Runner's strict schema.
-  // Keep the same combat values/IDs while detaching those transport diagnostics.
+  // The counterfactual Runner independently requires a complete deterministic
+  // stat tuple on every simulated row. Supply explicit fixture-only synthetic
+  // values here; do not backfill production R244 observations or treat these
+  // numbers as evidence about the actual combatants.
   const counterfactualRoster = bridge.roster.map(unit => {
     const {
       advancedClassName,
@@ -1853,7 +1856,16 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       sourceFieldStates,
       ...combatant
     } = unit;
-    return combatant;
+    return {
+      ...combatant,
+      attackCore: 100,
+      attackEquipment: 0,
+      petAttackContribution: 0,
+      defenseCore: 100,
+      defenseEquipment: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0
+    };
   });
   // The R824 runner requires a complete deterministic combat profile on
   // every simulation row. R244 intentionally withholds opponent-private
