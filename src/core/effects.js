@@ -835,7 +835,7 @@ function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
 }
 
 function makeCombatant(options = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     throw new TypeError('Combatant options must be an object');
   }
   const aegisDescriptor = Object.getOwnPropertyDescriptor(options, 'aegisProtections');
@@ -844,7 +844,7 @@ function makeCombatant(options = {}) {
     error.code = 'STRATEGY_AEGIS_STATE_INVALID';
     throw error;
   }
-  if (aegisDescriptor && !Object.prototype.hasOwnProperty.call(aegisDescriptor, 'value')) {
+  if (aegisDescriptor && !effectsHasOwnProperty(aegisDescriptor, 'value')) {
     const error = new TypeError('aegisProtections must be an own data property');
     error.code = 'STRATEGY_AEGIS_STATE_INVALID';
     throw error;
@@ -875,10 +875,10 @@ function makeCombatant(options = {}) {
   if (!id || !side || !(maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(maxHP)) throw new TypeError('Combatant requires id, side and positive maxHP');
   const initialResource = resource ?? rest.advancedResource ?? rest.advanced_resource ?? 0;
   const initialResourceMax = resourceMax ?? rest.resource_max ?? rest.advancedResourceMax ?? rest.advanced_resource_max ?? 100;
-  if (!Number.isFinite(initialResource) || initialResource < 0 || !Number.isFinite(initialResourceMax) || initialResourceMax <= 0 || initialResource > initialResourceMax) {
+  if (!EFFECTS_NUMBER_IS_FINITE(initialResource) || initialResource < 0 || !EFFECTS_NUMBER_IS_FINITE(initialResourceMax) || initialResourceMax <= 0 || initialResource > initialResourceMax) {
     throw new RangeError('Combatant resource must be finite and within its positive maximum');
   }
-  const unit = { id, side, maxHP, hp: clamp(hp, 0, maxHP), shield: Math.max(0, shield), resource: initialResource, resourceMax: initialResourceMax, alive: hp > 0,
+  const unit = { id, side, maxHP, hp: clamp(hp, 0, maxHP), shield: EFFECTS_MATH_MAX(0, shield), resource: initialResource, resourceMax: initialResourceMax, alive: hp > 0,
     slotVacant: false,
     poisonTurns: 0, poisoned: false, bleedStacks: 0, bleedTurns: 0, burnTurns: 0, dotOwnerStartTicksApplied: false, burnDamagePenaltyActive: Number(rest.burnTurns || 0) > 0, burnActionPending: false, stunTurns: 0, frostfireEffects: [],
     // Taunt is a caster-owned aura. It remains active through the full opposing
@@ -931,7 +931,7 @@ function makeCombatant(options = {}) {
 // resurrection, while `hpDelta` reports the final net state change. This keeps
 // overkill and Miracle Thread visible instead of collapsing them into one value.
 function readIgnoreShieldOption(options, fail) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
       'Damage options must be an object with an optional own boolean ignoreShield flag');
   }
@@ -940,7 +940,7 @@ function readIgnoreShieldOption(options, fail) {
     fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
       'ignoreShield must be an own boolean option; inherited bypass flags are not accepted');
   }
-  if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+  if (descriptor && (!effectsHasOwnProperty(descriptor, 'value')
       || typeof descriptor.value !== 'boolean')) {
     fail('STRATEGY_DAMAGE_IGNORE_SHIELD_INVALID',
       'ignoreShield must be an own boolean option when supplied');
@@ -957,7 +957,7 @@ function applyDamage(target, amount, options = {}) {
   const ignoreShield = readIgnoreShieldOption(options, failDamageOptions);
   const { source = 'unknown', tag = 'damage' } = options;
   assertRealCombatantTarget(target, 'damage');
-  if (!(amount >= 0) || !Number.isFinite(amount)) throw new TypeError('Damage must be finite and non-negative');
+  if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount)) throw new TypeError('Damage must be finite and non-negative');
   if (!target.alive) return { source, tag, input: amount, blocked: 0, postShieldDamage: 0, dealt: 0, hpDelta: 0, killed: false, ignored: true };
   let left = amount, blocked = 0, shieldAllocation = null;
   let shieldDamageSnapshot = null;
@@ -976,8 +976,8 @@ function applyDamage(target, amount, options = {}) {
     left -= blocked;
   }
   const before = target.hp;
-  const hpDamage = Math.min(before, left);
-  target.hp = Math.max(0, before - left);
+  const hpDamage = EFFECTS_MATH_MIN(before, left);
+  target.hp = EFFECTS_MATH_MAX(0, before - left);
   let revived = false, revivedHP = 0;
   if (target.hp <= 0 && resolveCombatClass(target) === 'Saint' && !target.miracleThreadUsed) {
     target.miracleThreadUsed = true; revivedHP = Math.round(target.maxHP * 0.20);
@@ -1021,7 +1021,7 @@ function applyDamage(target, amount, options = {}) {
         && Math.abs(deathLedger.aggregate - reviveAmountAtDeath) <= SHIELD_EPSILON
         && Math.abs(deathLedger.layers.find(layer => layer.key === 'revive')?.remaining - reviveAmountAtDeath) <= SHIELD_EPSILON;
       if (isolatedReviveLayer) {
-        target.shield = Math.max(0, Number(target.shield) - reviveAmountAtDeath);
+        target.shield = EFFECTS_MATH_MAX(0, Number(target.shield) - reviveAmountAtDeath);
         target.reviveShieldAmount = 0;
         target.reviveShieldTurns = 0;
         reviveShieldClockClearedOnDeath = true;
@@ -1061,7 +1061,7 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
   let optionsAreArray = false;
   if (options && typeof options === 'object') {
     try {
-      optionsAreArray = Array.isArray(options);
+      optionsAreArray = EFFECTS_ARRAY_IS_ARRAY(options);
     } catch (_reflectionError) {
       reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
         'Aegis Intervention options could not be inspected');
@@ -1119,7 +1119,7 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
       }
       return null;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       reject(code, label + ' must be an own data property when supplied');
     }
     return descriptor;
@@ -1155,14 +1155,14 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
         `Aegis Intervention ${label} requires explicit id and side`, { participant: label });
     }
     if (typeof unit.alive !== 'boolean' || unit.alive !== true || unit.alive !== (Number(unit.hp) > 0)
-        || !(unit.maxHP > 0) || !Number.isFinite(unit.maxHP)
-        || !Number.isFinite(unit.hp) || unit.hp < 0 || unit.hp > unit.maxHP) {
+        || !(unit.maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(unit.maxHP)
+        || !EFFECTS_NUMBER_IS_FINITE(unit.hp) || unit.hp < 0 || unit.hp > unit.maxHP) {
       reject('STRATEGY_AEGIS_REDIRECT_PARTICIPANT_STATE_INVALID',
         `Aegis Intervention ${label} requires consistent living HP state`, {
           participant: label, unitId: String(unit.id), hp: unit.hp, maxHP: unit.maxHP, alive: unit.alive
         });
     }
-    if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0) {
+    if (typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0) {
       reject('STRATEGY_AEGIS_REDIRECT_SHIELD_STATE_INVALID',
         `Aegis Intervention ${label} requires an explicit nonnegative aggregate shield`, {
           participant: label, unitId: String(unit.id), shield: unit.shield
@@ -1180,7 +1180,7 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
         recipientSide: recipient.side, protectorSide: protector.side
       });
   }
-  if (!Number.isSafeInteger(incomingDamage) || incomingDamage < 0) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(incomingDamage) || incomingDamage < 0) {
     reject('STRATEGY_AEGIS_REDIRECT_DAMAGE_INVALID',
       'Aegis Intervention incomingDamage must be a nonnegative safe integer', { incomingDamage });
   }
@@ -1198,12 +1198,12 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     && !ignoreRecipientShield ? assertShieldDamageResolvable(recipient) : null;
   const protectorLedger = (overkillPolicy !== null || protectorShare > 0)
     ? assertShieldDamageResolvable(protector) : null;
-  const recipientShieldBlock = ignoreRecipientShield ? 0 : Math.min(recipient.shield, recipientShare);
-  const protectorShieldBlock = Math.min(protector.shield, protectorShare);
+  const recipientShieldBlock = ignoreRecipientShield ? 0 : EFFECTS_MATH_MIN(recipient.shield, recipientShare);
+  const protectorShieldBlock = EFFECTS_MATH_MIN(protector.shield, protectorShare);
   const recipientHpDemand = recipientShare - recipientShieldBlock;
   const protectorHpDemand = protectorShare - protectorShieldBlock;
-  const recipientOverflow = Math.max(0, recipientHpDemand - recipient.hp);
-  const protectorOverflow = Math.max(0, protectorHpDemand - protector.hp);
+  const recipientOverflow = EFFECTS_MATH_MAX(0, recipientHpDemand - recipient.hp);
+  const protectorOverflow = EFFECTS_MATH_MAX(0, protectorHpDemand - protector.hp);
   if ((recipientOverflow > 0 || protectorOverflow > 0) && overkillPolicy === null) {
     reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
       'Aegis Intervention split would exceed a participant HP pool; overkill and simultaneous lethal handling are not modeled by the default transaction primitive', {
@@ -1220,16 +1220,16 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
   // already over cap, neither has spare capacity and no transfer occurs.
   const redistribute = overkillPolicy === 'redistribute_overflow_to_other_participant';
   const recipientRemainingShield = ignoreRecipientShield
-    ? 0 : Math.max(0, recipient.shield - recipientShieldBlock);
-  const protectorRemainingShield = Math.max(0, protector.shield - protectorShieldBlock);
-  const recipientSpareCapacity = Math.max(0,
+    ? 0 : EFFECTS_MATH_MAX(0, recipient.shield - recipientShieldBlock);
+  const protectorRemainingShield = EFFECTS_MATH_MAX(0, protector.shield - protectorShieldBlock);
+  const recipientSpareCapacity = EFFECTS_MATH_MAX(0,
     recipient.hp - recipientHpDemand + recipientRemainingShield);
-  const protectorSpareCapacity = Math.max(0,
+  const protectorSpareCapacity = EFFECTS_MATH_MAX(0,
     protector.hp - protectorHpDemand + protectorRemainingShield);
   const reallocatedToProtector = redistribute
-    ? Math.min(recipientOverflow, protectorSpareCapacity) : 0;
+    ? EFFECTS_MATH_MIN(recipientOverflow, protectorSpareCapacity) : 0;
   const reallocatedToRecipient = redistribute
-    ? Math.min(protectorOverflow, recipientSpareCapacity) : 0;
+    ? EFFECTS_MATH_MIN(protectorOverflow, recipientSpareCapacity) : 0;
   const recipientAppliedShare = recipientShare
     - reallocatedToProtector + reallocatedToRecipient;
   const protectorAppliedShare = protectorShare
@@ -1243,7 +1243,7 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
   const blockedTotal = recipientResult.blocked + protectorResult.blocked;
   const dealtTotal = recipientResult.dealt + protectorResult.dealt;
   const wastedDamage = incomingDamage - blockedTotal - dealtTotal;
-  if (wastedDamage < 0 || !Number.isFinite(wastedDamage)
+  if (wastedDamage < 0 || !EFFECTS_NUMBER_IS_FINITE(wastedDamage)
       || Math.abs(blockedTotal + dealtTotal + wastedDamage - incomingDamage) > 1e-9) {
     reject('STRATEGY_AEGIS_REDIRECT_CONSERVATION_FAILURE',
       'Aegis Intervention resolved shares do not reconcile to the original incoming damage', {
@@ -1926,7 +1926,7 @@ function applyLoggedDamage(target, options = {}) {
     error.code = code;
     throw error;
   };
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE',
       'Logged damage requires an explicit damageInput or complete blocked/dealt pair');
   }
@@ -1937,7 +1937,7 @@ function applyLoggedDamage(target, options = {}) {
     throw error;
   };
   const ignoreShield = readIgnoreShieldOption(options, failDamageOptions);
-  const owns = key => Object.prototype.hasOwnProperty.call(options, key);
+  const owns = key => effectsHasOwnProperty(options, key);
   const hasDamageInput = owns('damageInput');
   const hasBlocked = owns('blocked');
   const hasDealt = owns('dealt');
@@ -1956,7 +1956,7 @@ function applyLoggedDamage(target, options = {}) {
   } = options;
 
   if (hasDamageInput) {
-    if (typeof damageInput !== 'number' || !Number.isFinite(damageInput) || damageInput < 0) {
+    if (typeof damageInput !== 'number' || !EFFECTS_NUMBER_IS_FINITE(damageInput) || damageInput < 0) {
       failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INVALID',
         'Logged damageInput must be a finite non-negative number');
     }
@@ -1971,13 +1971,13 @@ function applyLoggedDamage(target, options = {}) {
     failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INCOMPLETE',
       'Logged damage requires both explicit blocked and dealt amounts');
   }
-  if (typeof blocked !== 'number' || !Number.isFinite(blocked) || blocked < 0
-      || typeof dealt !== 'number' || !Number.isFinite(dealt) || dealt < 0) {
+  if (typeof blocked !== 'number' || !EFFECTS_NUMBER_IS_FINITE(blocked) || blocked < 0
+      || typeof dealt !== 'number' || !EFFECTS_NUMBER_IS_FINITE(dealt) || dealt < 0) {
     failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INVALID',
       'Logged blocked and dealt amounts must both be finite non-negative numbers');
   }
   const amount = blocked + dealt;
-  if (!Number.isFinite(amount)) {
+  if (!EFFECTS_NUMBER_IS_FINITE(amount)) {
     failLoggedDamageInput('STRATEGY_LOGGED_DAMAGE_INPUT_INVALID',
       'Combined logged damage amount must be finite');
   }
@@ -2269,7 +2269,7 @@ function isPoisonActive(unit) {
 
 function applyHeal(target, amount, { poisoned, source = 'heal' } = {}) {
   assertRealCombatantTarget(target, 'healing');
-  if (!(amount >= 0) || !Number.isFinite(amount)) throw new TypeError('Heal must be finite and non-negative');
+  if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount)) throw new TypeError('Heal must be finite and non-negative');
   if (!target.alive) return { source, input: amount, healed: 0, ignored: true };
   const poisonReductionActive = poisoned === undefined ? isPoisonActive(target) : poisoned;
   const miracleThreadHealCut = inspectMiracleThreadHealCut(target, {
@@ -2279,7 +2279,7 @@ function applyHeal(target, amount, { poisoned, source = 'heal' } = {}) {
     errorConstructor: Error
   });
   const effective = amount * (poisonReductionActive ? 0.5 : 1) * (miracleThreadHealCut > 0 ? 0.5 : 1);
-  const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + effective);
+  const before = target.hp; target.hp = EFFECTS_MATH_MIN(target.maxHP, target.hp + effective);
   return { source, input: amount, healed: target.hp - before, hpBefore: before, hpAfter: target.hp };
 }
 // Read only own data properties from caller-supplied Heal option records.
@@ -2304,7 +2304,7 @@ function readOwnHealOption(options, field, fail, descriptor) {
     if (inherited) fail(field);
     return { present: false, value: undefined };
   }
-  if (!Object.prototype.hasOwnProperty.call(resolvedDescriptor, 'value')) {
+  if (!effectsHasOwnProperty(resolvedDescriptor, 'value')) {
     fail(field);
   }
   return { present: true, value: resolvedDescriptor.value };
@@ -2317,7 +2317,7 @@ function applyLoggedHeal(target, options = {}) {
     throw error;
   };
 
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE',
       'Logged heal requires an explicit input or already-applied healed amount');
   }
@@ -2354,7 +2354,7 @@ function applyLoggedHeal(target, options = {}) {
   const healed = healedOption.value;
   const source = sourceOption.value === undefined ? 'logged-heal' : sourceOption.value;
   const amount = hasInput ? input : healed;
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+  if (typeof amount !== 'number' || !EFFECTS_NUMBER_IS_FINITE(amount) || amount < 0) {
     failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_INVALID',
       'Logged ' + (hasInput ? 'input' : 'already-applied healed') + ' amount must be a finite non-negative number',
       hasInput ? 'input' : 'healed');
@@ -2362,7 +2362,7 @@ function applyLoggedHeal(target, options = {}) {
 
   if (hasInput) return applyHeal(target, input, { source });
   if (!target.alive) return { source, input: healed, healed: 0, ignored: true };
-  const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + healed);
+  const before = target.hp; target.hp = EFFECTS_MATH_MIN(target.maxHP, target.hp + healed);
   return { source, input: healed, healed: target.hp - before, hpBefore: before, hpAfter: target.hp, observedAppliedAmount: true };
 }
 
@@ -2394,11 +2394,11 @@ function applySkillHeal(target, options = undefined) {
   const source = sourceOption.value === undefined ? 'Heal' : sourceOption.value;
   assertRealCombatantTarget(target, 'skill healing');
   if (!target || typeof target !== 'object') throw new TypeError('Skill Heal requires a target');
-  if (!(target.maxHP > 0) || !Number.isFinite(target.maxHP) || !Number.isFinite(target.hp)
+  if (!(target.maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(target.maxHP) || !EFFECTS_NUMBER_IS_FINITE(target.hp)
       || target.hp < 0 || target.hp > target.maxHP || target.alive !== (target.hp > 0)) {
     throw new TypeError('Skill Heal requires valid target HP state');
   }
-  if (typeof rate !== 'number' || !(rate > 0) || !Number.isFinite(rate) || rate > 1) {
+  if (typeof rate !== 'number' || !(rate > 0) || !EFFECTS_NUMBER_IS_FINITE(rate) || rate > 1) {
     throw new TypeError('Skill Heal rate must be in (0,1]');
   }
   // Use the shared descriptor-safe reader so own accessors and inherited
@@ -2431,7 +2431,7 @@ function applySkillHeal(target, options = undefined) {
     errorConstructor: Error,
     missingMessage: 'Skill Heal requires explicit recipient Miracle Thread reduction state'
   });
-  if (typeof healMultiplier !== 'number' || !Number.isFinite(healMultiplier) || healMultiplier <= 0
+  if (typeof healMultiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(healMultiplier) || healMultiplier <= 0
       || healMultiplierComplete !== true || healMultiplierStage !== 'pre_poison') {
     const error = new Error('Skill Heal requires a complete positive state-derived pre_poison healMultiplier; no neutral default is assumed');
     error.code = 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE';
@@ -2457,7 +2457,7 @@ function addPoison(target, turns = 3) {
   }
   const status = inspectPoisonStatus(target);
   const currentTurns = status.hasTurnCounter ? status.turns : 0;
-  writePoisonTurns(target, Math.max(currentTurns, turns), status);
+  writePoisonTurns(target, EFFECTS_MATH_MAX(currentTurns, turns), status);
 }
 function bleedStatusFailure(reason, field, message) {
   const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(message || 'Bleed counters must be own writable data properties');
@@ -2625,7 +2625,7 @@ function addBleed(target, stacks = 1, turns = 2) {
   }
   const current = inspectBleedStatus(target);
   const nextStacks = clamp(current.stacks + stacks, 0, 3);
-  const nextTurns = Math.max(current.turns, turns);
+  const nextTurns = EFFECTS_MATH_MAX(current.turns, turns);
 
   // Commit the paired counters as one verified transition. A successful
   // Proxy set trap is not proof that the requested state was stored, and a
@@ -2924,12 +2924,12 @@ function inspectStunStatus(target) {
     stunStatusFailure('reflection_failure');
   }
   if (!descriptor) stunStatusFailure('missing_own_data');
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
     stunStatusFailure('accessor');
   }
   if (descriptor.writable !== true) stunStatusFailure('not_writable');
   const turns = descriptor.value;
-  if (!Number.isSafeInteger(turns) || turns < 0) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
     stunStatusFailure('invalid_value');
   }
   return { turns };
@@ -2937,13 +2937,13 @@ function inspectStunStatus(target) {
 
 function addStun(target, turns = 1) {
   assertRealCombatantTarget(target, 'Stun');
-  if (!Number.isSafeInteger(turns) || turns < 1) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
     // Keep the existing public diagnostic and its Engine proc-preflight
     // precedence while excluding clocks that cannot be decremented exactly.
     throw new TypeError('Stun duration must be a positive integer');
   }
   const current = inspectStunStatus(target);
-  const nextTurns = Math.max(current.turns, turns);
+  const nextTurns = EFFECTS_MATH_MAX(current.turns, turns);
   target.stunTurns = nextTurns;
 }
 function frostfireCounterStateError(index, field, reason) {
@@ -2988,7 +2988,7 @@ function frostfireParentIsInherited(target) {
 }
 
 function replaceFrostfireParent(target, descriptor, nextEffects) {
-  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+  if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')
       || descriptor.writable !== true) {
     throw frostfireCounterStateError(null, 'frostfireEffects', 'not_writable');
   }
@@ -3014,14 +3014,14 @@ function replaceFrostfireParent(target, descriptor, nextEffects) {
   } catch {
     throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
   }
-  if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
+  if (!after || !effectsHasOwnProperty(after, 'value')
       || after.value !== nextEffects) {
     throw frostfireCounterStateError(null, 'frostfireEffects', 'not_committed');
   }
 }
 
 function inspectFrostfireCounterPair(effect, index) {
-  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+  if (!effect || typeof effect !== 'object' || EFFECTS_ARRAY_IS_ARRAY(effect)) {
     throw frostfireCounterStateError(index, 'effect', 'invalid_record');
   }
   const values = {};
@@ -3033,10 +3033,10 @@ function inspectFrostfireCounterPair(effect, index) {
       throw frostfireCounterStateError(index, field, 'reflection_failure');
     }
     if (!descriptor) throw frostfireCounterStateError(index, field, 'missing_own_data');
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       throw frostfireCounterStateError(index, field, 'accessor');
     }
-    if (!Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+    if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(descriptor.value) || descriptor.value < 0) {
       throw frostfireCounterStateError(index, field, 'invalid_value');
     }
     values[field] = descriptor.value;
@@ -3046,7 +3046,7 @@ function inspectFrostfireCounterPair(effect, index) {
 }
 
 function snapshotFrostfireRecord(effect, index) {
-  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+  if (!effect || typeof effect !== 'object' || EFFECTS_ARRAY_IS_ARRAY(effect)) {
     throw frostfireCounterStateError(index, 'effect', 'invalid_record');
   }
   let keys;
@@ -3068,7 +3068,7 @@ function snapshotFrostfireRecord(effect, index) {
     if (!descriptor) {
       throw frostfireCounterStateError(index, typeof key === 'symbol' ? key.toString() : key, 'missing_own_data');
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       throw frostfireCounterStateError(index, typeof key === 'symbol' ? key.toString() : key, 'accessor');
     }
     descriptors.push({ key, descriptor });
@@ -3079,14 +3079,14 @@ function snapshotFrostfireRecord(effect, index) {
   for (const field of ['remainingDamage', 'turnsRemaining']) {
     const descriptor = byKey.get(field);
     if (!descriptor) throw frostfireCounterStateError(index, field, 'missing_own_data');
-    if (!Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+    if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(descriptor.value) || descriptor.value < 0) {
       throw frostfireCounterStateError(index, field, 'invalid_value');
     }
     values[field] = descriptor.value;
     values[field + 'Writable'] = descriptor.writable === true;
   }
   const totalDamage = byKey.get('totalDamage');
-  if (totalDamage && !Object.prototype.hasOwnProperty.call(totalDamage, 'value')) {
+  if (totalDamage && !effectsHasOwnProperty(totalDamage, 'value')) {
     throw frostfireCounterStateError(index, 'totalDamage', 'accessor');
   }
   return {
@@ -3118,8 +3118,8 @@ function copyFrostfireRecordWithCounters(snapshot, index, remainingDamage, turns
 
 function addFrostfire(target, totalDamage, turns = 2) {
   assertRealCombatantTarget(target, 'Frostfire');
-  if (!Number.isSafeInteger(totalDamage) || !(totalDamage > 0)
-      || !Number.isSafeInteger(turns) || turns < 1) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(totalDamage) || !(totalDamage > 0)
+      || !EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) {
     throw new TypeError('Frostfire requires a positive safe-integer total and duration');
   }
   // Read the target-owned status container only through its own data
@@ -3134,11 +3134,11 @@ function addFrostfire(target, totalDamage, turns = 2) {
   if (!effectsDescriptor) {
     throw frostfireCounterStateError(null, 'frostfireEffects', 'missing_own_data');
   }
-  if (!Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')) {
+  if (!effectsHasOwnProperty(effectsDescriptor, 'value')) {
     throw frostfireCounterStateError(null, 'frostfireEffects', 'accessor');
   }
   const originalEffects = effectsDescriptor.value;
-  const existingEffects = Array.isArray(originalEffects) ? originalEffects : [];
+  const existingEffects = EFFECTS_ARRAY_IS_ARRAY(originalEffects) ? originalEffects : [];
   let lengthDescriptor;
   try {
     lengthDescriptor = Object.getOwnPropertyDescriptor(existingEffects, 'length');
@@ -3146,8 +3146,8 @@ function addFrostfire(target, totalDamage, turns = 2) {
     throw frostfireCounterStateError(null, 'length', 'reflection_failure');
   }
   if (!lengthDescriptor
-      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+      || !effectsHasOwnProperty(lengthDescriptor, 'value')
+      || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0) {
     throw frostfireCounterStateError(null, 'length', 'invalid_value');
   }
   const effectRecords = [];
@@ -3163,7 +3163,7 @@ function addFrostfire(target, totalDamage, turns = 2) {
     } catch {
       throw frostfireCounterStateError(index, 'effect', 'reflection_failure');
     }
-    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+    if (!slot || !effectsHasOwnProperty(slot, 'value')) {
       throw frostfireCounterStateError(index, 'effect', 'missing_own_data');
     }
     const record = slot.value;
@@ -3282,8 +3282,8 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         recipientId, effectName, removed: { turns: turnsBefore }, stateAfter: 0 };
     }
     case 'Frostfire': {
-      if (!Object.prototype.hasOwnProperty.call(recipient, 'frostfireEffects')
-          || !Array.isArray(recipient.frostfireEffects)) {
+      if (!effectsHasOwnProperty(recipient, 'frostfireEffects')
+          || !EFFECTS_ARRAY_IS_ARRAY(recipient.frostfireEffects)) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           `${recipient.id}.frostfireEffects must be an explicit array`, {
             recipientId, effectName, value: recipient.frostfireEffects
@@ -3291,8 +3291,8 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       }
       for (const [index, effect] of recipient.frostfireEffects.entries()) {
         if (!effect || typeof effect !== 'object'
-            || typeof effect.remainingDamage !== 'number' || !Number.isFinite(effect.remainingDamage)
-            || effect.remainingDamage < 0 || !Number.isInteger(effect.turnsRemaining)
+            || typeof effect.remainingDamage !== 'number' || !EFFECTS_NUMBER_IS_FINITE(effect.remainingDamage)
+            || effect.remainingDamage < 0 || !EFFECTS_NUMBER_IS_INTEGER(effect.turnsRemaining)
             || effect.turnsRemaining < 0) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
             `${recipient.id}.frostfireEffects[${index}] is malformed`, {
@@ -3320,7 +3320,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         recipientId, effectName, removed, stateAfter: recipient.frostfireEffects.length };
     }
     case 'Elemental Dominion': {
-      if (!Object.prototype.hasOwnProperty.call(recipient, 'effects') || !Array.isArray(recipient.effects)) {
+      if (!effectsHasOwnProperty(recipient, 'effects') || !EFFECTS_ARRAY_IS_ARRAY(recipient.effects)) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           `${recipient.id}.effects must be an explicit array`, {
             recipientId, effectName, value: recipient.effects
@@ -3330,7 +3330,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       const keys = active.map(effect => effect.key).sort();
       const validPair = active.length === 2
         && keys[0] === 'outgoing_damage' && keys[1] === 'source_damage_taken'
-        && active.every(effect => Number.isInteger(effect.turns) && effect.turns > 0)
+        && active.every(effect => EFFECTS_NUMBER_IS_INTEGER(effect.turns) && effect.turns > 0)
         && active[0].turns === active[1].turns
         && active[0].applierId != null
         && String(active[0].applierId) === String(active[1].applierId)
@@ -3351,8 +3351,8 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       // Death Mark uses the source-owned targetMarks ledger (not generic
       // timed modifiers). The three capture-backed cleanse cases each have
       // exactly one active contribution at the cleanse event.
-      if (!Object.prototype.hasOwnProperty.call(recipient, 'targetMarks')
-          || !Array.isArray(recipient.targetMarks)) {
+      if (!effectsHasOwnProperty(recipient, 'targetMarks')
+          || !EFFECTS_ARRAY_IS_ARRAY(recipient.targetMarks)) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           `${recipient.id}.targetMarks must be an explicit array for Death Mark`, {
             recipientId, effectName, value: recipient.targetMarks
@@ -3360,8 +3360,8 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       }
       for (const [index, mark] of recipient.targetMarks.entries()) {
         if (mark && mark.source === 'Death Mark'
-            && (!Number.isInteger(mark.turns) || mark.turns < 0
-              || typeof mark.multiplier !== 'number' || !Number.isFinite(mark.multiplier)
+            && (!EFFECTS_NUMBER_IS_INTEGER(mark.turns) || mark.turns < 0
+              || typeof mark.multiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(mark.multiplier)
               || mark.applierId == null)) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
             `${recipient.id}.targetMarks[${index}] is a malformed Death Mark`, {
@@ -3411,11 +3411,11 @@ function tickFrostfireWhenDue(unit) {
     }
     return [];
   }
-  if (!Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')) {
+  if (!effectsHasOwnProperty(effectsDescriptor, 'value')) {
     throw frostfireCounterStateError(null, 'frostfireEffects', 'accessor');
   }
   const effects = effectsDescriptor.value;
-  if (!Array.isArray(effects)) return [];
+  if (!EFFECTS_ARRAY_IS_ARRAY(effects)) return [];
 
   let lengthDescriptor;
   try {
@@ -3424,8 +3424,8 @@ function tickFrostfireWhenDue(unit) {
     throw frostfireCounterStateError(null, 'length', 'reflection_failure');
   }
   if (!lengthDescriptor
-      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+      || !effectsHasOwnProperty(lengthDescriptor, 'value')
+      || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0) {
     throw frostfireCounterStateError(null, 'length', 'invalid_value');
   }
   if (lengthDescriptor.value === 0) return [];
@@ -3445,7 +3445,7 @@ function tickFrostfireWhenDue(unit) {
     } catch {
       throw frostfireCounterStateError(index, 'effect', 'reflection_failure');
     }
-    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+    if (!slot || !effectsHasOwnProperty(slot, 'value')) {
       throw frostfireCounterStateError(index, 'effect', 'missing_own_data');
     }
     const record = slot.value;
@@ -3492,7 +3492,7 @@ function tickFrostfireWhenDue(unit) {
     // carrying any rounding remainder forward (22,375 -> 11,188 + 11,187).
     const amount = counters.turnsRemaining === 1
       ? counters.remainingDamage : jsRound(counters.remainingDamage / counters.turnsRemaining);
-    const remainingDamage = Math.max(0, counters.remainingDamage - amount);
+    const remainingDamage = EFFECTS_MATH_MAX(0, counters.remainingDamage - amount);
     const turnsRemaining = counters.turnsRemaining - 1;
     // Stage a detached own-data row before the first HP write. The original
     // row may be a Proxy whose set trap rejects or silently swallows a counter
@@ -3618,7 +3618,7 @@ function fireballSplash(mainDamage, secondaryTargets, splashRate) {
     error.field = 'splashRate';
     throw error;
   }
-  if (typeof splashRate !== 'number' || !Number.isFinite(splashRate) || splashRate < 0) {
+  if (typeof splashRate !== 'number' || !EFFECTS_NUMBER_IS_FINITE(splashRate) || splashRate < 0) {
     const error = new TypeError('Fireball splashRate must be a finite nonnegative number');
     error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID';
     error.field = 'splashRate';
@@ -3635,15 +3635,15 @@ function fireballSplash(mainDamage, secondaryTargets, splashRate) {
 // Chaos Eruption is marked by the owner's non-evaded attack count. Once nine
 // marks are reached, it resolves at the next owner turn start against each enemy.
 function markChaos(owner, { evaded = false } = {}) {
-  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
+  if (!owner || typeof owner !== 'object' || EFFECTS_ARRAY_IS_ARRAY(owner)) {
     throw new TypeError('Chaos mark owner must be a combatant object');
   }
   if (typeof evaded !== 'boolean') {
     throw new TypeError('Chaos mark evaded flag must be an explicit boolean');
   }
-  if (!Object.prototype.hasOwnProperty.call(owner, 'chaosMarks')
-      || typeof owner.chaosMarks !== 'number' || !Number.isFinite(owner.chaosMarks)
-      || owner.chaosMarks < 0 || !Number.isSafeInteger(owner.chaosMarks)) {
+  if (!effectsHasOwnProperty(owner, 'chaosMarks')
+      || typeof owner.chaosMarks !== 'number' || !EFFECTS_NUMBER_IS_FINITE(owner.chaosMarks)
+      || owner.chaosMarks < 0 || !EFFECTS_NUMBER_IS_SAFE_INTEGER(owner.chaosMarks)) {
     const error = new TypeError(`${owner.id || 'combatant'}.chaosMarks must be an explicit nonnegative safe integer`);
     error.code = 'STRATEGY_CHAOS_MARK_STATE_INVALID';
     error.unitId = owner.id == null ? null : String(owner.id);
@@ -3662,7 +3662,7 @@ function markChaos(owner, { evaded = false } = {}) {
 }
 function resolveChaosEruption(owner, enemies, slashBase, turnBonus = 1, { evasionRolls = {} } = {}) {
   if (owner.chaosMarks < 9) return { fired: false, marks: owner.chaosMarks, events: [] };
-  if (!Array.isArray(enemies)) {
+  if (!EFFECTS_ARRAY_IS_ARRAY(enemies)) {
     throw new TypeError('Chaos Eruption requires an enemy array');
   }
   const liveEnemies = enemies.filter(enemy => enemy.alive);
@@ -3681,7 +3681,7 @@ function resolveChaosEruption(owner, enemies, slashBase, turnBonus = 1, { evasio
 
   const raw = 10 * slashBase * turnBonus * 0.5;
   owner.chaosMarks = 0;
-  owner.chaosRecoveryTurns = Math.max(owner.chaosRecoveryTurns || 0, 10);
+  owner.chaosRecoveryTurns = EFFECTS_MATH_MAX(owner.chaosRecoveryTurns || 0, 10);
   owner.chaosRecoveryChains = owner.chaosRecoveryChains || [];
   owner.chaosRecoveryChains.push({ turns: 10, rate: owner.chaosRecoveryRate == null ? null : owner.chaosRecoveryRate });
   const events = [];
@@ -3711,13 +3711,13 @@ function chaosRecoveryTicks(owner, rate = null, { healMultipliers = null } = {})
     if (chain.turns <= 0) continue;
     const selectedRate = rate == null ? chain.rate : rate;
     const turnsBefore = chain.turns;
-    if (!(selectedRate > 0) || !Number.isFinite(selectedRate)) {
+    if (!(selectedRate > 0) || !EFFECTS_NUMBER_IS_FINITE(selectedRate)) {
       events.push({ status: 'unknown_owner_rate', healed: 0, chainIndex,
         turnsRemainingBefore: turnsBefore, turnsRemainingAfter: turnsBefore });
       continue;
     }
-    const selectedMultiplier = Array.isArray(healMultipliers) ? healMultipliers[chainIndex] : null;
-    if (!(selectedMultiplier > 0) || !Number.isFinite(selectedMultiplier)) {
+    const selectedMultiplier = EFFECTS_ARRAY_IS_ARRAY(healMultipliers) ? healMultipliers[chainIndex] : null;
+    if (!(selectedMultiplier > 0) || !EFFECTS_NUMBER_IS_FINITE(selectedMultiplier)) {
       // Captures show Chaos Recovery healed/raw ratios both above and below
       // 1.0. The rate alone is only the raw base; it is not a complete heal.
       // Never silently assume a neutral amplification multiplier.
@@ -3751,7 +3751,7 @@ function chaosRecoveryTicks(owner, rate = null, { healMultipliers = null } = {})
       turnsRemainingBefore: turnsBefore, turnsRemainingAfter: chain.turns });
   }
   owner.chaosRecoveryChains = owner.chaosRecoveryChains.filter(x => x.turns > 0);
-  owner.chaosRecoveryTurns = owner.chaosRecoveryChains.reduce((m, x) => Math.max(m, x.turns), 0);
+  owner.chaosRecoveryTurns = owner.chaosRecoveryChains.reduce((m, x) => EFFECTS_MATH_MAX(m, x.turns), 0);
   return events;
 }
 function chaosRecoveryTick(owner, rate = null, options = {}) {
@@ -3777,7 +3777,7 @@ function readWitchHuntOwnData(target, field, { writable = false } = {}) {
     witchHuntFieldError(field, 'reflection_failure');
   }
   if (!descriptor) witchHuntFieldError(field, 'missing_own_data');
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
     witchHuntFieldError(field, 'accessor');
   }
   if (writable && descriptor.writable !== true) {
@@ -3797,7 +3797,7 @@ function readWitchHuntOptionalOwnData(target, field) {
     if (inherited) witchHuntFieldError(field, 'inherited_value');
     return undefined;
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
     witchHuntFieldError(field, 'accessor');
   }
   return descriptor.value;
@@ -3848,7 +3848,7 @@ function inspectWitchHuntParticipantState(unit) {
 
 function validateWitchHuntMarkState(target) {
   const counter = readWitchHuntOwnData(target, 'witchMarks', { writable: true });
-  if (!Number.isSafeInteger(counter.value) || counter.value < 0 || counter.value > 9) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(counter.value) || counter.value < 0 || counter.value > 9) {
     witchHuntFieldError('witchMarks', 'invalid_value');
   }
   return { marks: counter.value, descriptor: counter.descriptor };
@@ -3879,7 +3879,7 @@ function snapshotWitchHuntDamagePreconditions(target) {
     if (!descriptor && !WITCH_HUNT_OPTIONAL_DAMAGE_PRECONDITION_FIELDS.has(field)) {
       witchHuntFieldError(field, 'missing_own_data');
     }
-    if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (descriptor && !effectsHasOwnProperty(descriptor, 'value')) {
       witchHuntFieldError(field, 'accessor');
     }
     return {
@@ -3914,7 +3914,7 @@ function preflightWitchHuntDamage(target, damage, targetId) {
     'radiantGuardShieldLayer', 'sacredOathShieldLayer',
     'radiantGuardSacredOathBundle'
   ];
-  if (typeof shield !== 'number' || !Number.isFinite(shield) || shield !== 0) {
+  if (typeof shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(shield) || shield !== 0) {
     witchHuntFieldError('shield', 'unsupported_overlap');
   }
   for (const field of shieldLayers) {
@@ -3940,8 +3940,8 @@ function preflightWitchHuntDamage(target, damage, targetId) {
   const miracleThreadUsed = readWitchHuntOwnData(target, 'miracleThreadUsed').value;
   const reviveShieldAmount = readWitchHuntOwnData(target, 'reviveShieldAmount').value;
   const reviveShieldTurns = readWitchHuntOwnData(target, 'reviveShieldTurns').value;
-  if (!Number.isSafeInteger(reviveShieldTurns) || reviveShieldTurns < 0
-      || !Number.isFinite(reviveShieldAmount) || reviveShieldAmount < 0) {
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(reviveShieldTurns) || reviveShieldTurns < 0
+      || !EFFECTS_NUMBER_IS_FINITE(reviveShieldAmount) || reviveShieldAmount < 0) {
     witchHuntFieldError('reviveShieldAmount/reviveShieldTurns', 'invalid_value');
   }
   if (reviveShieldTurns > 0 || reviveShieldAmount > 0) {
@@ -3964,8 +3964,8 @@ function sameWitchHuntOwnDataDescriptor(left, right) {
   // while transaction snapshots normalize absence to null. Both represent
   // the same no-own-descriptor state and must compare equal during rollback.
   if (left == null || right == null) return left == null && right == null;
-  return Object.prototype.hasOwnProperty.call(left, 'value')
-    && Object.prototype.hasOwnProperty.call(right, 'value')
+  return effectsHasOwnProperty(left, 'value')
+    && effectsHasOwnProperty(right, 'value')
     && Object.is(left.value, right.value)
     && left.writable === right.writable
     && left.enumerable === right.enumerable
@@ -3982,7 +3982,7 @@ function inspectWitchHuntExpectedWrite(write) {
   if (write.beforeDescriptor === null) {
     return after == null ? null : { field: write.field, reason: 'write_failure' };
   }
-  if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
+  if (!after || !effectsHasOwnProperty(after, 'value')
       || !Object.is(after.value, write.expectedValue)
       || after.writable !== write.beforeDescriptor.writable
       || after.enumerable !== write.beforeDescriptor.enumerable
@@ -4070,11 +4070,11 @@ function witchHuntOwnerTurn(owner, enemies) {
   try { enabledDescriptor = Object.getOwnPropertyDescriptor(owner, 'witchHuntEnabled'); }
   catch (_reflectionError) { witchHuntFieldError('witchHuntEnabled', 'reflection_failure'); }
   if (!enabledDescriptor) return { events: [], marks: [] };
-  if (!Object.prototype.hasOwnProperty.call(enabledDescriptor, 'value')) {
+  if (!effectsHasOwnProperty(enabledDescriptor, 'value')) {
     witchHuntFieldError('witchHuntEnabled', 'accessor');
   }
   if (enabledDescriptor.value !== true) return { events: [], marks: [] };
-  if (!Array.isArray(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
+  if (!EFFECTS_ARRAY_IS_ARRAY(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
   const ownerSide = readWitchHuntOwnData(owner, 'side').value;
   if (!['ally', 'enemy'].includes(ownerSide)) {
     witchHuntFieldError('side', 'invalid_value');
@@ -4085,7 +4085,7 @@ function witchHuntOwnerTurn(owner, enemies) {
   // after a threshold hit has already mutated the recipient.
   if (ownerId == null || ownerId === ''
       || (typeof ownerId !== 'string' && typeof ownerId !== 'number')
-      || (typeof ownerId === 'number' && !Number.isFinite(ownerId))) {
+      || (typeof ownerId === 'number' && !EFFECTS_NUMBER_IS_FINITE(ownerId))) {
     witchHuntFieldError('id', 'invalid_value');
   }
   const ownerEventId = String(ownerId);
@@ -4130,7 +4130,7 @@ function witchHuntOwnerTurn(owner, enemies) {
     const damage = triggered ? jsRound(maxHP * 0.30) : 0;
     const damagePreflight = triggered
       ? preflightWitchHuntDamage(target, damage, String(id)) : null;
-    const hpAfter = triggered ? Math.max(0, damagePreflight.hpBefore - damage) : null;
+    const hpAfter = triggered ? EFFECTS_MATH_MAX(0, damagePreflight.hpBefore - damage) : null;
     return {
       target, id, marksBefore, triggered, damage,
       markDescriptor: counter.descriptor,
@@ -4192,7 +4192,7 @@ function witchHuntOwnerTurn(owner, enemies) {
         beforeDescriptor: plan.markDescriptor,
         expectedValue: plan.marksBefore
       });
-      const expectedDamage = Math.min(plan.hpBefore, plan.damage);
+      const expectedDamage = EFFECTS_MATH_MIN(plan.hpBefore, plan.damage);
       if (damageFailure
           || !damageEvent
           || damageEvent.hpBefore !== plan.hpBefore
@@ -4284,7 +4284,7 @@ function clericPassive(defender, attacker, options) {
   }
   let optionsAreArray;
   try {
-    optionsAreArray = Array.isArray(options);
+    optionsAreArray = EFFECTS_ARRAY_IS_ARRAY(options);
   } catch (_reflectionError) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
       'Cleric Passive context must be an inspectable object with own mirror and incomingDamage values');
@@ -4346,7 +4346,7 @@ function clericPassive(defender, attacker, options) {
       failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INCOMPLETE',
         `Cleric Passive requires an explicit ${field} value`, field);
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
         `Cleric Passive ${field} must be an own data property; accessors are not accepted`, field);
     }
@@ -4358,7 +4358,7 @@ function clericPassive(defender, attacker, options) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
       'Cleric Passive mirror must be an explicit boolean', 'mirror');
   }
-  if (typeof incomingDamage !== 'number' || !Number.isFinite(incomingDamage) || incomingDamage < 0) {
+  if (typeof incomingDamage !== 'number' || !EFFECTS_NUMBER_IS_FINITE(incomingDamage) || incomingDamage < 0) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
       'Cleric Passive incomingDamage must be a finite nonnegative number', 'incomingDamage');
   }
@@ -4375,7 +4375,7 @@ function clericPassive(defender, attacker, options) {
 // retaliation_base is an explicit input; it is not the recipient's max HP.
 function kaelanHealRetaliation(target, options = {}) {
   const unknown = () => ({ status: 'unknown_retaliation_inputs', damage: 0 });
-  if (!options || typeof options !== 'object' || Array.isArray(options)) return unknown();
+  if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) return unknown();
 
   // Last Dawn's two event-time operands are required. Read every option through
   // an own data descriptor so inherited values and getters cannot masquerade
@@ -4427,7 +4427,7 @@ function kaelanHealRetaliation(target, options = {}) {
       if (inherited || required) return { valid: false };
       return { valid: true, value: defaultValue };
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       return { valid: false };
     }
     const value = descriptor.value;
@@ -4453,21 +4453,21 @@ function kaelanHealRetaliation(target, options = {}) {
     retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
   ];
   if (numericInputs.some(value =>
-    typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+    typeof value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(value) || value < 0)) {
     return unknown();
   }
 
   const raw = jsRound(
     retaliationBase * retaliationRate * globalDamageMultiplier * targetDamageTakenMultiplier
   );
-  if (!Number.isFinite(raw) || raw < 0) return unknown();
+  if (!EFFECTS_NUMBER_IS_FINITE(raw) || raw < 0) return unknown();
 
   return { ...applyDamage(target, raw, { source: "Kaelan's Last Dawn", tag: 'heal_retaliation' }),
     formula: { retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier, roundedDamage: raw } };
 }
 
 function palladionReflect(absorbed, attacker) {
-  if (typeof absorbed !== 'number' || !Number.isFinite(absorbed) || absorbed < 0) {
+  if (typeof absorbed !== 'number' || !EFFECTS_NUMBER_IS_FINITE(absorbed) || absorbed < 0) {
     const error = new TypeError('Palladion reflect requires a finite nonnegative absorbed amount');
     error.code = 'STRATEGY_PALLADION_REFLECT_INPUT_INVALID';
     throw error;
@@ -4482,7 +4482,7 @@ function palladionReflect(absorbed, attacker) {
 // round half up for this effect only. This deliberately does not alter jsRound
 // or any other combat formula.
 function decimalFractionFromNumber(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+  if (typeof value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(value) || value < 0) {
     throw new TypeError('Mirror Aegis factors must be finite non-negative numbers');
   }
   const text = value.toString().toLowerCase();
@@ -4518,7 +4518,7 @@ function decimalProductRoundHalfUp(...factors) {
 }
 
 function mirrorAegisCounter(options) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     throw new TypeError('Mirror Aegis requires an options object with an explicit counterMultiplier');
   }
   const rejectInput = (field, message, code = 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID') => {
@@ -4582,12 +4582,12 @@ function mirrorAegisCounter(options) {
       'Mirror Aegis requires an explicit own counterMultiplier data property',
       'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_REQUIRED');
   }
-  if (!Object.prototype.hasOwnProperty.call(counterMultiplierDescriptor, 'value')) {
+  if (!effectsHasOwnProperty(counterMultiplierDescriptor, 'value')) {
     rejectInput('counterMultiplier', 'Mirror Aegis counterMultiplier must be an own data property',
       'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID');
   }
   const counterMultiplier = counterMultiplierDescriptor.value;
-  if (typeof counterMultiplier !== 'number' || !Number.isFinite(counterMultiplier)
+  if (typeof counterMultiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(counterMultiplier)
       || counterMultiplier < 0) {
     rejectInput('counterMultiplier',
       'Mirror Aegis counterMultiplier must be a finite nonnegative number',
@@ -4609,7 +4609,7 @@ function mirrorAegisCounter(options) {
       }
       return defaultValue;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       rejectInput(field, 'Mirror Aegis ' + field + ' must be an own data property');
     }
     const value = descriptor.value;
@@ -4643,13 +4643,13 @@ function mirrorAegisCounter(options) {
     invalidTargetId();
   }
   if (!targetIdDescriptor
-      || !Object.prototype.hasOwnProperty.call(targetIdDescriptor, 'value')) {
+      || !effectsHasOwnProperty(targetIdDescriptor, 'value')) {
     invalidTargetId();
   }
   const rawTargetId = targetIdDescriptor.value;
   const targetId = typeof rawTargetId === 'string' && rawTargetId.trim()
     ? rawTargetId
-    : Number.isSafeInteger(rawTargetId) ? String(rawTargetId) : null;
+    : EFFECTS_NUMBER_IS_SAFE_INTEGER(rawTargetId) ? String(rawTargetId) : null;
   if (targetId === null) invalidTargetId();
 
   const damageInput = decimalProductRoundHalfUp(
@@ -4669,7 +4669,7 @@ function keraunionThunderChain(target, options = {}) {
 
   let isArray;
   try {
-    isArray = Array.isArray(options);
+    isArray = EFFECTS_ARRAY_IS_ARRAY(options);
   } catch (_reflectionError) {
     return unresolved();
   }
@@ -4691,7 +4691,7 @@ function keraunionThunderChain(target, options = {}) {
       // caller-controlled behavior without changing the result.
       return { valid: true, value: null };
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return { valid: false };
+    if (!effectsHasOwnProperty(descriptor, 'value')) return { valid: false };
     return { valid: true, value: descriptor.value };
   };
 
@@ -4700,13 +4700,13 @@ function keraunionThunderChain(target, options = {}) {
   if (!baseInput.valid || !turnBonusInput.valid) return unresolved();
   const baseDamage = baseInput.value;
   const turnBonusMultiplier = turnBonusInput.value;
-  if (typeof baseDamage !== 'number' || !Number.isFinite(baseDamage) || baseDamage < 0
-      || typeof turnBonusMultiplier !== 'number' || !Number.isFinite(turnBonusMultiplier)
+  if (typeof baseDamage !== 'number' || !EFFECTS_NUMBER_IS_FINITE(baseDamage) || baseDamage < 0
+      || typeof turnBonusMultiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(turnBonusMultiplier)
       || turnBonusMultiplier < 0) {
     return unresolved();
   }
   const damageInput = 10 * baseDamage * turnBonusMultiplier * 0.5;
-  if (!Number.isFinite(damageInput) || damageInput < 0) return unresolved();
+  if (!EFFECTS_NUMBER_IS_FINITE(damageInput) || damageInput < 0) return unresolved();
 
   return { ...applyDamage(target, damageInput, { source: 'Keraunion thunder chain', tag: 'passive_chain' }),
     formula: { baseDamage, turnBonusMultiplier, fixedMultiplier: 10, globalMultiplier: 0.5, damageInput } };
@@ -4714,13 +4714,13 @@ function keraunionThunderChain(target, options = {}) {
 function manaShieldAmount(coreAttackUsed, rate, flatBonus = 1) {
   const inputs = [coreAttackUsed, rate, flatBonus];
   if (!inputs.every(value =>
-    typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
+    typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value) && value >= 0)) {
     const error = new TypeError('Invalid Mana Shield inputs: expected finite nonnegative numbers');
     error.code = 'STRATEGY_MANA_SHIELD_INPUT_INVALID';
     throw error;
   }
   const amount = coreAttackUsed * rate + flatBonus;
-  if (!Number.isFinite(amount)) {
+  if (!EFFECTS_NUMBER_IS_FINITE(amount)) {
     const error = new RangeError('Invalid Mana Shield amount: computed grant is not finite');
     error.code = 'STRATEGY_MANA_SHIELD_INPUT_INVALID';
     throw error;
@@ -4731,7 +4731,7 @@ const SHIELD_EPSILON = 1e-9;
 
 function validateOathShieldLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Shield-layer state requires a combatant');
-  if (!Object.prototype.hasOwnProperty.call(unit, 'oathShieldLayer')) {
+  if (!effectsHasOwnProperty(unit, 'oathShieldLayer')) {
     if (allowAbsent) return null;
     const error = new Error(`${unit.id || 'unit'}.oathShieldLayer must be explicitly null or a complete layer ledger`);
     error.code = 'STRATEGY_OATHSHIELD_LAYER_STATE_REQUIRED';
@@ -4739,18 +4739,18 @@ function validateOathShieldLayerState(unit, { allowAbsent = true } = {}) {
   }
   const layer = unit.oathShieldLayer;
   if (layer == null) return null;
-  if (typeof layer !== 'object' || Array.isArray(layer)
-      || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining < 0
-      || typeof layer.capacity !== 'number' || !Number.isFinite(layer.capacity) || layer.capacity <= 0
+  if (typeof layer !== 'object' || EFFECTS_ARRAY_IS_ARRAY(layer)
+      || typeof layer.remaining !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.remaining) || layer.remaining < 0
+      || typeof layer.capacity !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.capacity) || layer.capacity <= 0
       || layer.remaining - layer.capacity > SHIELD_EPSILON
-      || !Number.isInteger(layer.turnsRemaining) || layer.turnsRemaining < 1 || layer.turnsRemaining > 2) {
+      || !EFFECTS_NUMBER_IS_INTEGER(layer.turnsRemaining) || layer.turnsRemaining < 1 || layer.turnsRemaining > 2) {
     const error = new Error(`${unit.id || 'unit'}.oathShieldLayer requires remaining, capacity and 1–2 turnsRemaining`);
     error.code = 'STRATEGY_OATHSHIELD_LAYER_STATE_INVALID';
     error.unitId = unit.id;
     error.layer = layer;
     throw error;
   }
-  if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+  if (typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || unit.shield + SHIELD_EPSILON < layer.remaining) {
     const error = new Error(`${unit.id || 'unit'} aggregate shield is below its Oathshield remaining amount`);
     error.code = 'STRATEGY_OATHSHIELD_AGGREGATE_MISMATCH';
@@ -4759,7 +4759,7 @@ function validateOathShieldLayerState(unit, { allowAbsent = true } = {}) {
     error.oathShieldRemaining = layer.remaining;
     throw error;
   }
-  const reviveAmount = Math.max(0, Number(unit.reviveShieldAmount) || 0);
+  const reviveAmount = EFFECTS_MATH_MAX(0, Number(unit.reviveShieldAmount) || 0);
   if (layer.remaining > 0 && reviveAmount > 0) {
     const error = new Error(`${unit.id || 'unit'} has unresolved Oathshield/Revive layer overlap`);
     error.code = 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED';
@@ -4772,7 +4772,7 @@ function validateOathShieldLayerState(unit, { allowAbsent = true } = {}) {
     remaining: layer.remaining,
     capacity: layer.capacity,
     turnsRemaining: layer.turnsRemaining,
-    otherShield: Math.max(0, unit.shield - layer.remaining - reviveAmount),
+    otherShield: EFFECTS_MATH_MAX(0, unit.shield - layer.remaining - reviveAmount),
   };
 }
 
@@ -4783,7 +4783,7 @@ function assertOathShieldAbsorptionResolvable(unit, state = validateOathShieldLa
   // safely be stacked over a generic shield source.
   const otherShieldRemaining = state
     ? state.otherShield
-    : Math.max(0, Number(unit?.shield) || 0);
+    : EFFECTS_MATH_MAX(0, Number(unit?.shield) || 0);
   if (otherShieldRemaining <= SHIELD_EPSILON) return true;
   const error = new Error(`${unit.id || 'unit'} has an unattributed shield source; Oathshield absorption priority is not established`);
   error.code = 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED';
@@ -4796,8 +4796,8 @@ function assertOathShieldAbsorptionResolvable(unit, state = validateOathShieldLa
 
 function validateManaShieldLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Mana Shield-layer state requires a combatant');
-  const hasLayer = Object.prototype.hasOwnProperty.call(unit, 'manaShieldLayer');
-  const hasCounter = Object.prototype.hasOwnProperty.call(unit, 'manaShieldTurns');
+  const hasLayer = effectsHasOwnProperty(unit, 'manaShieldLayer');
+  const hasCounter = effectsHasOwnProperty(unit, 'manaShieldTurns');
   const counter = unit.manaShieldTurns;
   if (!hasLayer) {
     if (!allowAbsent) {
@@ -4810,7 +4810,7 @@ function validateManaShieldLayerState(unit, { allowAbsent = true } = {}) {
     }
     return null;
   }
-  if (!hasCounter || !Number.isInteger(counter) || counter < 0 || counter > 5) {
+  if (!hasCounter || !EFFECTS_NUMBER_IS_INTEGER(counter) || counter < 0 || counter > 5) {
     const error = new Error(`${unit.id || 'unit'}.manaShieldTurns must be an explicit integer from 0 through 5`);
     error.code = 'STRATEGY_MANA_SHIELD_LAYER_STATE_INVALID'; error.unitId = unit.id; error.manaShieldTurns = counter; throw error;
   }
@@ -4822,23 +4822,23 @@ function validateManaShieldLayerState(unit, { allowAbsent = true } = {}) {
     }
     return null;
   }
-  if (typeof layer !== 'object' || Array.isArray(layer)
-      || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining < 0
-      || typeof layer.grantedTotal !== 'number' || !Number.isFinite(layer.grantedTotal) || layer.grantedTotal <= 0
+  if (typeof layer !== 'object' || EFFECTS_ARRAY_IS_ARRAY(layer)
+      || typeof layer.remaining !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.remaining) || layer.remaining < 0
+      || typeof layer.grantedTotal !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.grantedTotal) || layer.grantedTotal <= 0
       || layer.remaining - layer.grantedTotal > SHIELD_EPSILON
-      || !Number.isInteger(layer.turnsRemaining) || layer.turnsRemaining < 1 || layer.turnsRemaining > 5
+      || !EFFECTS_NUMBER_IS_INTEGER(layer.turnsRemaining) || layer.turnsRemaining < 1 || layer.turnsRemaining > 5
       || layer.turnsRemaining !== counter) {
     const error = new Error(`${unit.id || 'unit'}.manaShieldLayer requires remaining, grantedTotal and a matching 1–5 turn counter`);
     error.code = 'STRATEGY_MANA_SHIELD_LAYER_STATE_INVALID'; error.unitId = unit.id; error.layer = layer; error.manaShieldTurns = counter; throw error;
   }
-  if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+  if (typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || unit.shield + SHIELD_EPSILON < layer.remaining) {
     const error = new Error(`${unit.id || 'unit'} aggregate shield is below its Mana Shield remaining amount`);
     error.code = 'STRATEGY_MANA_SHIELD_AGGREGATE_MISMATCH'; error.unitId = unit.id;
     error.shield = unit.shield; error.manaShieldRemaining = layer.remaining; throw error;
   }
-  const reviveAmount = Math.max(0, Number(unit.reviveShieldAmount) || 0);
-  const oathRemaining = Math.max(0, Number(unit.oathShieldLayer?.remaining) || 0);
+  const reviveAmount = EFFECTS_MATH_MAX(0, Number(unit.reviveShieldAmount) || 0);
+  const oathRemaining = EFFECTS_MATH_MAX(0, Number(unit.oathShieldLayer?.remaining) || 0);
   if (layer.remaining > 0 && (reviveAmount > 0 || oathRemaining > 0)) {
     const error = new Error(`${unit.id || 'unit'} has Mana Shield overlapping Oathshield or Revive; layer interaction is unresolved`);
     error.code = 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'; error.unitId = unit.id;
@@ -4846,7 +4846,7 @@ function validateManaShieldLayerState(unit, { allowAbsent = true } = {}) {
     throw error;
   }
   return { layer, remaining: layer.remaining, grantedTotal: layer.grantedTotal, turnsRemaining: layer.turnsRemaining,
-    otherShield: Math.max(0, unit.shield - layer.remaining - reviveAmount) };
+    otherShield: EFFECTS_MATH_MAX(0, unit.shield - layer.remaining - reviveAmount) };
 }
 
 function assertManaShieldAbsorptionResolvable(unit, state = validateManaShieldLayerState(unit)) {
@@ -4862,7 +4862,7 @@ function assertManaShieldAbsorptionResolvable(unit, state = validateManaShieldLa
 
 function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Divine Barrier layer state requires a combatant');
-  if (!Object.prototype.hasOwnProperty.call(unit, 'divineBarrierLayer')) {
+  if (!effectsHasOwnProperty(unit, 'divineBarrierLayer')) {
     if (allowAbsent) return null;
     const error = new Error(`${unit.id || 'unit'}.divineBarrierLayer must be explicitly null or a complete layer ledger`);
     error.code = 'STRATEGY_DIVINE_BARRIER_LAYER_STATE_REQUIRED';
@@ -4871,12 +4871,12 @@ function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
   }
   const layer = unit.divineBarrierLayer;
   if (layer == null) return null;
-  if (typeof layer !== 'object' || Array.isArray(layer)
-      || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining <= 0
-      || typeof layer.grantedTotal !== 'number' || !Number.isFinite(layer.grantedTotal) || layer.grantedTotal <= 0
+  if (typeof layer !== 'object' || EFFECTS_ARRAY_IS_ARRAY(layer)
+      || typeof layer.remaining !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.remaining) || layer.remaining <= 0
+      || typeof layer.grantedTotal !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.grantedTotal) || layer.grantedTotal <= 0
       || layer.remaining - layer.grantedTotal > SHIELD_EPSILON
       || typeof layer.applierId !== 'string' || !layer.applierId.trim()
-      || !Number.isInteger(layer.recipientOwnerTurnsRemaining)
+      || !EFFECTS_NUMBER_IS_INTEGER(layer.recipientOwnerTurnsRemaining)
       || ![1, 2].includes(layer.recipientOwnerTurnsRemaining)
       || (layer.applierId === String(unit.id) && layer.recipientOwnerTurnsRemaining !== 1)
       || layer.expiryClock !== 'recipient_owner_turn_start') {
@@ -4886,7 +4886,7 @@ function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
     error.layer = layer;
     throw error;
   }
-  if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+  if (typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || unit.shield + SHIELD_EPSILON < layer.remaining) {
     const error = new Error(`${unit.id || 'unit'} aggregate shield is below its Divine Barrier remaining amount`);
     error.code = 'STRATEGY_DIVINE_BARRIER_AGGREGATE_MISMATCH';
@@ -4895,10 +4895,10 @@ function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
     error.divineBarrierRemaining = layer.remaining;
     throw error;
   }
-  const oathRemaining = Math.max(0, Number(unit.oathShieldLayer?.remaining) || 0);
-  const manaRemaining = Math.max(0, Number(unit.manaShieldLayer?.remaining) || 0);
-  const reviveAmount = Math.max(0, Number(unit.reviveShieldAmount) || 0);
-  const otherShield = Math.max(0, unit.shield - layer.remaining);
+  const oathRemaining = EFFECTS_MATH_MAX(0, Number(unit.oathShieldLayer?.remaining) || 0);
+  const manaRemaining = EFFECTS_MATH_MAX(0, Number(unit.manaShieldLayer?.remaining) || 0);
+  const reviveAmount = EFFECTS_MATH_MAX(0, Number(unit.reviveShieldAmount) || 0);
+  const otherShield = EFFECTS_MATH_MAX(0, unit.shield - layer.remaining);
   if (oathRemaining > SHIELD_EPSILON || manaRemaining > SHIELD_EPSILON
       || reviveAmount > SHIELD_EPSILON || otherShield > SHIELD_EPSILON) {
     const error = new Error(`${unit.id || 'unit'} has Divine Barrier overlapping another shield layer; absorption priority is unresolved`);
@@ -4920,7 +4920,7 @@ function shieldLedgerInputFailure(unit, field, reason) {
   let unitId = null;
   try {
     const descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
-    if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (descriptor && effectsHasOwnProperty(descriptor, 'value')) {
       const value = descriptor.value;
       // Diagnostics must never coerce a caller-owned object identity. Primitive
       // values are safe to stringify; invalid object identities remain opaque.
@@ -4949,7 +4949,7 @@ function shieldGrantIdentityFailure(field) {
 
 function normalizeShieldGrantIdentity(value, field) {
   if (!((typeof value === 'string' && value.trim() !== '' && value !== 'undefined')
-      || (typeof value === 'number' && Number.isFinite(value)))) {
+      || (typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value)))) {
     shieldGrantIdentityFailure(field);
   }
   return String(value);
@@ -4993,7 +4993,7 @@ function hasInheritedShieldLedgerField(unit, field) {
 }
 
 function snapshotShieldLedgerRecord(value, fieldPath) {
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) return value;
+  if (value == null || typeof value !== 'object' || EFFECTS_ARRAY_IS_ARRAY(value)) return value;
   let prototype;
   let names;
   try {
@@ -5013,11 +5013,11 @@ function snapshotShieldLedgerRecord(value, fieldPath) {
     } catch (_reflectionError) {
       shieldLedgerInputFailure(null, fieldPath + '.' + key, 'reflection_failure');
     }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(null, fieldPath + '.' + key, 'own_accessor');
     }
     let entry = descriptor.value;
-    if (key === 'components' && Array.isArray(entry)) {
+    if (key === 'components' && EFFECTS_ARRAY_IS_ARRAY(entry)) {
       entry = snapshotShieldLedgerComponents(entry, fieldPath + '.components');
     }
     Object.defineProperty(snapshot, key, {
@@ -5037,8 +5037,8 @@ function snapshotShieldLedgerComponents(value, fieldPath) {
     shieldLedgerInputFailure(null, fieldPath, 'reflection_failure');
   }
   if (prototype !== Array.prototype || !lengthDescriptor
-      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+      || !effectsHasOwnProperty(lengthDescriptor, 'value')
+      || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0
       || lengthDescriptor.value > 16) {
     shieldLedgerInputFailure(null, fieldPath, 'invalid_array');
   }
@@ -5051,11 +5051,11 @@ function snapshotShieldLedgerComponents(value, fieldPath) {
       shieldLedgerInputFailure(null, fieldPath + '[' + index + ']', 'reflection_failure');
     }
     if (!descriptor) continue;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(null, fieldPath + '[' + index + ']', 'own_accessor');
     }
     const entry = descriptor.value;
-    snapshot[index] = entry && typeof entry === 'object' && !Array.isArray(entry)
+    snapshot[index] = entry && typeof entry === 'object' && !EFFECTS_ARRAY_IS_ARRAY(entry)
       ? snapshotShieldLedgerRecord(entry, fieldPath + '[' + index + ']')
       : entry;
   }
@@ -5067,7 +5067,7 @@ function snapshotShieldLedgerComponents(value, fieldPath) {
 // Keep each source validator in its established order so malformed typed layers
 // retain their source-specific error codes.
 function snapshotCombatantIdentityState(unit) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
   }
   const snapshot = Object.create(null);
@@ -5083,7 +5083,7 @@ function snapshotCombatantIdentityState(unit) {
       shieldLedgerInputFailure(unit, field, 'reflection_failure');
     }
     if (!descriptor) continue;
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(unit, field, 'own_accessor');
     }
     Object.defineProperty(snapshot, field, {
@@ -5094,7 +5094,7 @@ function snapshotCombatantIdentityState(unit) {
 }
 
 function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } = {}) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+  if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
   }
   // Reject absent, accessor-backed or non-primitive recipient identities before
@@ -5107,7 +5107,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
     shieldLedgerInputFailure(unit, 'id', 'reflection_failure');
   }
   if (!identityDescriptor
-      || !Object.prototype.hasOwnProperty.call(identityDescriptor, 'value')) {
+      || !effectsHasOwnProperty(identityDescriptor, 'value')) {
     shieldGrantIdentityFailure('id');
   }
   normalizeShieldGrantIdentity(identityDescriptor.value, 'id');
@@ -5153,7 +5153,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
       }
       continue;
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(unit, field, 'own_accessor');
     }
     const value = ledgerFields.includes(field)
@@ -5176,7 +5176,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   const reviveShieldTurns = snapshot.reviveShieldTurns == null ? 0 : snapshot.reviveShieldTurns;
   let ledgerSnapshot = snapshot;
   if (deferReviveOverlap && typeof reviveShieldAmount === 'number'
-      && Number.isFinite(reviveShieldAmount) && reviveShieldAmount > SHIELD_EPSILON) {
+      && EFFECTS_NUMBER_IS_FINITE(reviveShieldAmount) && reviveShieldAmount > SHIELD_EPSILON) {
     // The direct Runic grants have an explicit Revive-overlap disposition.
     // Preserve the captured scalar for that helper-level rejection while
     // validating the other typed layers and bundle structure against a detached
@@ -5185,7 +5185,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
     Object.defineProperty(ledgerSnapshot, 'reviveShieldAmount', {
       value: 0, enumerable: true, writable: true, configurable: true
     });
-    if (Object.prototype.hasOwnProperty.call(ledgerSnapshot, 'reviveShieldTurns')) {
+    if (effectsHasOwnProperty(ledgerSnapshot, 'reviveShieldTurns')) {
       Object.defineProperty(ledgerSnapshot, 'reviveShieldTurns', {
         value: 0, enumerable: true, writable: true, configurable: true
       });
@@ -5210,7 +5210,7 @@ function assertShieldGrantWriteDestinations(owner, fields) {
       shieldLedgerInputFailure(owner, field, 'write_target_reflection_failure');
     }
     if (!descriptor) shieldLedgerInputFailure(owner, field, 'write_target_missing');
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
       shieldLedgerInputFailure(owner, field, 'write_target_accessor');
     }
     if (descriptor.writable !== true) {
@@ -5221,7 +5221,7 @@ function assertShieldGrantWriteDestinations(owner, fields) {
 }
 
 function assertDivineBarrierGrantReady(recipient, validatedState = null) {
-  if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) {
+  if (!recipient || typeof recipient !== 'object' || EFFECTS_ARRAY_IS_ARRAY(recipient)) {
     throw new TypeError('Divine Barrier grant requires a recipient combatant');
   }
   // All ledger and identity decisions are made against the detached, already
@@ -5230,12 +5230,12 @@ function assertDivineBarrierGrantReady(recipient, validatedState = null) {
   const snapshot = shieldLedger.sourceSnapshot;
   assertNoActiveRunicMomentumShieldLayer(snapshot, 'Divine Barrier');
   assertNoActiveRuneboundSlashShieldLayer(snapshot, 'Divine Barrier');
-  if (!Object.prototype.hasOwnProperty.call(snapshot, 'shield')
-      || typeof snapshot.shield !== 'number' || !Number.isFinite(snapshot.shield) || snapshot.shield !== 0
+  if (!effectsHasOwnProperty(snapshot, 'shield')
+      || typeof snapshot.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(snapshot.shield) || snapshot.shield !== 0
       || snapshot.divineBarrierLayer !== null
-      || !Object.prototype.hasOwnProperty.call(snapshot, 'oathShieldLayer') || snapshot.oathShieldLayer !== null
-      || !Object.prototype.hasOwnProperty.call(snapshot, 'manaShieldLayer') || snapshot.manaShieldLayer !== null
-      || !Object.prototype.hasOwnProperty.call(snapshot, 'manaShieldTurns') || snapshot.manaShieldTurns !== 0
+      || !effectsHasOwnProperty(snapshot, 'oathShieldLayer') || snapshot.oathShieldLayer !== null
+      || !effectsHasOwnProperty(snapshot, 'manaShieldLayer') || snapshot.manaShieldLayer !== null
+      || !effectsHasOwnProperty(snapshot, 'manaShieldTurns') || snapshot.manaShieldTurns !== 0
       || Number(snapshot.reviveShieldAmount || 0) !== 0 || Number(snapshot.reviveShieldTurns || 0) !== 0) {
     const error = new Error(`${snapshot.id || 'unit'} requires zero aggregate shield and no active tracked shield layer before Divine Barrier`);
     error.code = 'STRATEGY_DIVINE_BARRIER_PREEXISTING_SHIELD_UNRESOLVED';
@@ -5246,20 +5246,20 @@ function assertDivineBarrierGrantReady(recipient, validatedState = null) {
 }
 
 function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId } = {}) {
-  if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) {
+  if (!recipient || typeof recipient !== 'object' || EFFECTS_ARRAY_IS_ARRAY(recipient)) {
     throw new TypeError('Divine Barrier requires a combatant recipient');
   }
   const shieldLedger = validateCompleteShieldLedgerState(recipient);
   const snapshot = shieldLedger.sourceSnapshot;
   const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Saint' || snapshot.alive !== true
-      || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
-      || !(targetDamageDealt > 0) || !Number.isFinite(targetDamageDealt)
+      || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
+      || !(targetDamageDealt > 0) || !EFFECTS_NUMBER_IS_FINITE(targetDamageDealt)
       || !identity.isSelf) {
     throw new TypeError('Divine Barrier requires a living Saint recipient, positive target HP damage, and the recipient as applier');
   }
   const amount = jsRound(targetDamageDealt * 0.20);
-  if (!(amount > 0) || !Number.isInteger(amount)) {
+  if (!(amount > 0) || !EFFECTS_NUMBER_IS_INTEGER(amount)) {
     const error = new RangeError('Divine Barrier target damage does not produce a positive integer 20% shield grant');
     error.code = 'STRATEGY_DIVINE_BARRIER_GRANT_AMOUNT_UNRESOLVED';
     error.targetDamageDealt = targetDamageDealt;
@@ -5289,9 +5289,9 @@ function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId } = 
 function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   applier, minimumOne = false, zeroDamageBlocked = false
 } = {}) {
-  if (!Array.isArray(recipients) || recipients.length < 1 || recipients.length > 5
-      || !applier || typeof applier !== 'object' || Array.isArray(applier)
-      || !Number.isFinite(targetDamageDealt) || targetDamageDealt < 0
+  if (!EFFECTS_ARRAY_IS_ARRAY(recipients) || recipients.length < 1 || recipients.length > 5
+      || !applier || typeof applier !== 'object' || EFFECTS_ARRAY_IS_ARRAY(applier)
+      || !EFFECTS_NUMBER_IS_FINITE(targetDamageDealt) || targetDamageDealt < 0
       || typeof minimumOne !== 'boolean' || typeof zeroDamageBlocked !== 'boolean') {
     throw new TypeError('Divine Barrier team grant requires a living Saint applier, 1-5 explicit recipients, nonnegative target damage, and explicit minimum-one/blocked-hit policies');
   }
@@ -5299,7 +5299,7 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   // Capture every recipient before any identity/readiness/ledger decision.
   // Reuse that exact snapshot where the applier is also a recipient.
   const recipientStates = recipients.map(recipient => {
-    if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) {
+    if (!recipient || typeof recipient !== 'object' || EFFECTS_ARRAY_IS_ARRAY(recipient)) {
       shieldLedgerInputFailure(recipient, 'combatant', 'object_required');
     }
     return validateCompleteShieldLedgerState(recipient);
@@ -5311,7 +5311,7 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
 
   if (resolveCombatClass(applierSnapshot) !== 'Saint'
       || applierSnapshot.alive !== true || !(applierSnapshot.hp > 0)
-      || !Number.isFinite(applierSnapshot.hp)) {
+      || !EFFECTS_NUMBER_IS_FINITE(applierSnapshot.hp)) {
     throw new TypeError('Divine Barrier team grant requires a living Saint applier, 1-5 explicit recipients, nonnegative target damage, and explicit minimum-one/blocked-hit policies');
   }
 
@@ -5337,14 +5337,14 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
     error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
   }
   if (snapshots.some(snapshot => String(snapshot.side) !== String(applierSnapshot.side)
-      || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp))) {
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp))) {
     const error = new Error('Every Divine Barrier recipient must be a living ally of the Saint applier');
     error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
   }
 
   const rounded = jsRound(targetDamageDealt * 0.20);
-  const amount = minimumOne ? Math.max(1, rounded) : rounded;
-  if (!Number.isInteger(amount) || amount <= 0) {
+  const amount = minimumOne ? EFFECTS_MATH_MAX(1, rounded) : rounded;
+  if (!EFFECTS_NUMBER_IS_INTEGER(amount) || amount <= 0) {
     const error = new RangeError('Divine Barrier target damage does not produce a positive integer shield grant');
     error.code = 'STRATEGY_DIVINE_BARRIER_GRANT_AMOUNT_UNRESOLVED';
     error.targetDamageDealt = targetDamageDealt; error.shieldAmount = amount; throw error;
@@ -5421,7 +5421,7 @@ function assertNoActiveDivineBarrierShieldLayer(unit, source) {
 
 function validateRunicMomentumLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Runic Momentum layer state requires a combatant');
-  const hasLayer = Object.prototype.hasOwnProperty.call(unit, 'runicMomentumLayer');
+  const hasLayer = effectsHasOwnProperty(unit, 'runicMomentumLayer');
   if (!hasLayer) {
     if (allowAbsent) return null;
     const error = new Error(`${unit.id || 'unit'}.runicMomentumLayer must be explicitly null or a complete layer ledger`);
@@ -5429,9 +5429,9 @@ function validateRunicMomentumLayerState(unit, { allowAbsent = true } = {}) {
   }
   const layer = unit.runicMomentumLayer;
   if (layer == null) return null;
-  if (typeof layer !== 'object' || Array.isArray(layer)
-      || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining <= 0
-      || typeof layer.grantedTotal !== 'number' || !Number.isFinite(layer.grantedTotal) || layer.grantedTotal <= 0
+  if (typeof layer !== 'object' || EFFECTS_ARRAY_IS_ARRAY(layer)
+      || typeof layer.remaining !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.remaining) || layer.remaining <= 0
+      || typeof layer.grantedTotal !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.grantedTotal) || layer.grantedTotal <= 0
       || layer.remaining - layer.grantedTotal > SHIELD_EPSILON
       || typeof layer.applierId !== 'string' || !layer.applierId.trim()
       || String(layer.applierId) !== String(unit.id)
@@ -5439,7 +5439,7 @@ function validateRunicMomentumLayerState(unit, { allowAbsent = true } = {}) {
     const error = new Error(`${unit.id || 'unit'}.runicMomentumLayer requires positive remaining/grantedTotal, self applierId and explicit unresolved owner-turn expiry`);
     error.code = 'STRATEGY_RUNIC_MOMENTUM_LAYER_STATE_INVALID'; error.unitId = unit.id; error.layer = layer; throw error;
   }
-  if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+  if (typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || unit.shield + SHIELD_EPSILON < layer.remaining) {
     const error = new Error(`${unit.id || 'unit'} aggregate shield is below its Runic Momentum remaining amount`);
     error.code = 'STRATEGY_RUNIC_MOMENTUM_AGGREGATE_MISMATCH'; error.unitId = unit.id;
@@ -5460,16 +5460,16 @@ function assertNoActiveRunicMomentumShieldLayer(unit, source = 'shield grant') {
 }
 
 function runicMomentumShieldAmount(targetDamageDealt) {
-  if (!(targetDamageDealt >= 0) || !Number.isFinite(targetDamageDealt)) {
+  if (!(targetDamageDealt >= 0) || !EFFECTS_NUMBER_IS_FINITE(targetDamageDealt)) {
     throw new TypeError('Runic Momentum requires finite nonnegative target HP damage');
   }
-  return Math.max(1, jsRound(targetDamageDealt * 0.30));
+  return EFFECTS_MATH_MAX(1, jsRound(targetDamageDealt * 0.30));
 }
 
 function applyRunicMomentumShield(owner, targetDamageDealt, {
   applierId, fullRunicEnergyConsumed = false, connectedHit = false
 } = {}) {
-  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
+  if (!owner || typeof owner !== 'object' || EFFECTS_ARRAY_IS_ARRAY(owner)) {
     const error = new Error('Runic Momentum requires a living Magic Knight, explicit full Runic Energy consumption, a connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
   }
@@ -5477,7 +5477,7 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
   const snapshot = shieldLedger.sourceSnapshot;
   const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Magic Knight'
-      || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
       || !identity.isSelf || fullRunicEnergyConsumed !== true || connectedHit !== true) {
     const error = new Error('Runic Momentum requires a living Magic Knight, explicit full Runic Energy consumption, a connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
@@ -5487,8 +5487,8 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
     error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED';
     error.unitId = snapshot.id; throw error;
   }
-  if (!Object.prototype.hasOwnProperty.call(snapshot, 'shield')
-      || typeof snapshot.shield !== 'number' || !Number.isFinite(snapshot.shield) || snapshot.shield !== 0
+  if (!effectsHasOwnProperty(snapshot, 'shield')
+      || typeof snapshot.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(snapshot.shield) || snapshot.shield !== 0
       || snapshot.runicMomentumLayer !== null || shieldLedger.aggregate !== 0
       || shieldLedger.trackedTotal > SHIELD_EPSILON || shieldLedger.genericRemaining > SHIELD_EPSILON
       || snapshot.oathShieldLayer !== null || snapshot.manaShieldLayer !== null
@@ -5513,7 +5513,7 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
 
 function validateRuneboundSlashLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Runebound Slash layer state requires a combatant');
-  const hasLayer = Object.prototype.hasOwnProperty.call(unit, 'runeboundSlashLayer');
+  const hasLayer = effectsHasOwnProperty(unit, 'runeboundSlashLayer');
   if (!hasLayer) {
     if (allowAbsent) return null;
     const error = new Error(`${unit.id || 'unit'}.runeboundSlashLayer must be explicitly null or a complete layer ledger`);
@@ -5521,9 +5521,9 @@ function validateRuneboundSlashLayerState(unit, { allowAbsent = true } = {}) {
   }
   const layer = unit.runeboundSlashLayer;
   if (layer == null) return null;
-  if (typeof layer !== 'object' || Array.isArray(layer)
-      || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining <= 0
-      || typeof layer.grantedTotal !== 'number' || !Number.isFinite(layer.grantedTotal) || layer.grantedTotal <= 0
+  if (typeof layer !== 'object' || EFFECTS_ARRAY_IS_ARRAY(layer)
+      || typeof layer.remaining !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.remaining) || layer.remaining <= 0
+      || typeof layer.grantedTotal !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.grantedTotal) || layer.grantedTotal <= 0
       || layer.remaining - layer.grantedTotal > SHIELD_EPSILON
       || typeof layer.applierId !== 'string' || !layer.applierId.trim()
       || String(layer.applierId) !== String(unit.id)
@@ -5531,7 +5531,7 @@ function validateRuneboundSlashLayerState(unit, { allowAbsent = true } = {}) {
     const error = new Error(`${unit.id || 'unit'}.runeboundSlashLayer requires positive remaining/grantedTotal, self applierId and explicit unresolved owner-turn expiry`);
     error.code = 'STRATEGY_RUNEBOUND_SLASH_LAYER_STATE_INVALID'; error.unitId = unit.id; error.layer = layer; throw error;
   }
-  if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+  if (typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || unit.shield + SHIELD_EPSILON < layer.remaining) {
     const error = new Error(`${unit.id || 'unit'} aggregate shield is below its Runebound Slash remaining amount`);
     error.code = 'STRATEGY_RUNEBOUND_SLASH_AGGREGATE_MISMATCH'; error.unitId = unit.id;
@@ -5552,14 +5552,14 @@ function assertNoActiveRuneboundSlashShieldLayer(unit, source = 'shield grant') 
 }
 
 function runeboundSlashShieldAmount(targetDamageDealt) {
-  if (!(targetDamageDealt >= 0) || !Number.isFinite(targetDamageDealt)) {
+  if (!(targetDamageDealt >= 0) || !EFFECTS_NUMBER_IS_FINITE(targetDamageDealt)) {
     throw new TypeError('Runebound Slash requires finite nonnegative target HP damage');
   }
-  return Math.max(1, jsRound(targetDamageDealt * 0.25));
+  return EFFECTS_MATH_MAX(1, jsRound(targetDamageDealt * 0.25));
 }
 
 function assertRuneboundSlashGrantReady(owner, validatedState = null) {
-  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
+  if (!owner || typeof owner !== 'object' || EFFECTS_ARRAY_IS_ARRAY(owner)) {
     const error = new Error('Runebound Slash shield grant requires zero pre-existing aggregate shield');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_PREEXISTING_SHIELD_UNRESOLVED';
     throw error;
@@ -5573,7 +5573,7 @@ function assertRuneboundSlashGrantReady(owner, validatedState = null) {
     error.layers = ['runebound_slash', 'revive'];
     throw error;
   }
-  if (!Object.prototype.hasOwnProperty.call(snapshot, 'shield') || shieldLedger.aggregate !== 0) {
+  if (!effectsHasOwnProperty(snapshot, 'shield') || shieldLedger.aggregate !== 0) {
     const error = new Error('Runebound Slash shield grant requires zero pre-existing aggregate shield');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_PREEXISTING_SHIELD_UNRESOLVED';
     error.unitId = snapshot.id; throw error;
@@ -5592,7 +5592,7 @@ function assertRuneboundSlashGrantReady(owner, validatedState = null) {
 function applyRuneboundSlashShield(owner, targetDamageDealt, {
   applierId, connectedHit = false
 } = {}) {
-  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
+  if (!owner || typeof owner !== 'object' || EFFECTS_ARRAY_IS_ARRAY(owner)) {
     const error = new Error('Runebound Slash requires a living Magic Knight, connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED'; throw error;
   }
@@ -5600,7 +5600,7 @@ function applyRuneboundSlashShield(owner, targetDamageDealt, {
   const snapshot = shieldLedger.sourceSnapshot;
   const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Magic Knight'
-      || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
       || !identity.isSelf || connectedHit !== true) {
     const error = new Error('Runebound Slash requires a living Magic Knight, connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED'; throw error;
@@ -5637,7 +5637,7 @@ function runicSkillCoGrantSpec(skillName) {
 function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
   skillName, applierId, fullRunicEnergyConsumed = false, connectedHit = false
 } = {}) {
-  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
+  if (!owner || typeof owner !== 'object' || EFFECTS_ARRAY_IS_ARRAY(owner)) {
     const error = new Error('Runic skill co-grant requires a living Magic Knight, a supported skill, full Runic Energy consumption, a connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNIC_SKILL_COGRANT_OUTCOME_UNRESOLVED'; throw error;
   }
@@ -5646,13 +5646,13 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
   const spec = runicSkillCoGrantSpec(skillName);
   const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (!spec || resolveCombatClass(snapshot) !== 'Magic Knight'
-      || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(snapshot.hp)
       || !identity.isSelf || fullRunicEnergyConsumed !== true || connectedHit !== true
-      || !(targetDamageDealt >= 0) || !Number.isFinite(targetDamageDealt)) {
+      || !(targetDamageDealt >= 0) || !EFFECTS_NUMBER_IS_FINITE(targetDamageDealt)) {
     const error = new Error('Runic skill co-grant requires a living Magic Knight, a supported skill, full Runic Energy consumption, a connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNIC_SKILL_COGRANT_OUTCOME_UNRESOLVED'; throw error;
   }
-  if (!Object.prototype.hasOwnProperty.call(snapshot, 'coGrantShieldBundle')) {
+  if (!effectsHasOwnProperty(snapshot, 'coGrantShieldBundle')) {
     const error = new Error(`${snapshot.id}.coGrantShieldBundle must be explicitly null or a complete composite shield ledger`);
     error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED'; error.unitId = snapshot.id; throw error;
   }
@@ -5662,8 +5662,8 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
     error.code = 'STRATEGY_SHIELD_COGRANT_PREEXISTING_SHIELD_UNRESOLVED'; error.unitId = snapshot.id;
     error.layers = existing.activeLayers.map(layer => layer.key); throw error;
   }
-  const runicAmount = Math.max(1, jsRound(targetDamageDealt * 0.30));
-  const skillAmount = Math.max(1, jsRound(targetDamageDealt * spec.skillRate));
+  const runicAmount = EFFECTS_MATH_MAX(1, jsRound(targetDamageDealt * 0.30));
+  const skillAmount = EFFECTS_MATH_MAX(1, jsRound(targetDamageDealt * spec.skillRate));
   const total = runicAmount + skillAmount;
   const components = [
     { source: 'runic_momentum', rate: 0.30, granted: runicAmount },
@@ -5691,7 +5691,7 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
 
 function validateRunicSkillCoGrantBundleState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Co-grant shield state requires a combatant');
-  const hasBundle = Object.prototype.hasOwnProperty.call(unit, 'coGrantShieldBundle');
+  const hasBundle = effectsHasOwnProperty(unit, 'coGrantShieldBundle');
   if (!hasBundle && !allowAbsent) {
     const error = new Error(`${unit.id || 'unit'}.coGrantShieldBundle must be explicit`);
     error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED'; error.unitId = unit.id; throw error;
@@ -5704,26 +5704,26 @@ function validateRunicSkillCoGrantBundleState(unit, { allowAbsent = true } = {})
 
 function validateRadiantGuardShieldLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Radiant Guard shield state requires a combatant');
-  if (!Object.prototype.hasOwnProperty.call(unit, 'radiantGuardShieldLayer')) {
+  if (!effectsHasOwnProperty(unit, 'radiantGuardShieldLayer')) {
     if (allowAbsent) return null;
     const error = new Error(`${unit.id || 'unit'}.radiantGuardShieldLayer must be explicitly null or a complete layer ledger`);
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_LAYER_STATE_REQUIRED'; error.unitId = unit.id; throw error;
   }
   const layer = unit.radiantGuardShieldLayer;
   if (layer == null) return null;
-  if (typeof layer !== 'object' || Array.isArray(layer)
-      || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining <= 0
-      || typeof layer.grantedTotal !== 'number' || !Number.isFinite(layer.grantedTotal) || layer.grantedTotal <= 0
+  if (typeof layer !== 'object' || EFFECTS_ARRAY_IS_ARRAY(layer)
+      || typeof layer.remaining !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.remaining) || layer.remaining <= 0
+      || typeof layer.grantedTotal !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.grantedTotal) || layer.grantedTotal <= 0
       || layer.remaining - layer.grantedTotal > SHIELD_EPSILON
       || layer.rate !== 0.12 || typeof layer.applierId !== 'string'
       || String(layer.applierId) !== String(unit.id)
       || !['unresolved_at_recipient_owner_turn_start', 'recipient_owner_turn_start'].includes(layer.expiryClock)
-      || !(unit.maxHP > 0) || !Number.isFinite(unit.maxHP)
+      || !(unit.maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(unit.maxHP)
       || layer.grantedTotal !== jsRound(unit.maxHP * 0.12)) {
     const error = new Error(`${unit.id || 'unit'}.radiantGuardShieldLayer requires the exact 12% max-HP grant, self attribution and a recognized owner-turn expiry clock`);
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_LAYER_STATE_INVALID'; error.unitId = unit.id; error.layer = layer; throw error;
   }
-  if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+  if (typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || unit.shield + SHIELD_EPSILON < layer.remaining) {
     const error = new Error(`${unit.id || 'unit'} aggregate shield is below its Radiant Guard remaining amount`);
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_AGGREGATE_MISMATCH'; error.unitId = unit.id;
@@ -5735,27 +5735,27 @@ function validateRadiantGuardShieldLayerState(unit, { allowAbsent = true } = {})
 
 function validateSacredOathShieldLayerState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Sacred Oath shield state requires a combatant');
-  if (!Object.prototype.hasOwnProperty.call(unit, 'sacredOathShieldLayer')) {
+  if (!effectsHasOwnProperty(unit, 'sacredOathShieldLayer')) {
     if (allowAbsent) return null;
     const error = new Error(`${unit.id || 'unit'}.sacredOathShieldLayer must be explicitly null or a complete layer ledger`);
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_LAYER_STATE_REQUIRED'; error.unitId = unit.id; throw error;
   }
   const layer = unit.sacredOathShieldLayer;
   if (layer == null) return null;
-  if (typeof layer !== 'object' || Array.isArray(layer)
-      || typeof layer.remaining !== 'number' || !Number.isFinite(layer.remaining) || layer.remaining <= 0
-      || typeof layer.grantedTotal !== 'number' || !Number.isFinite(layer.grantedTotal) || layer.grantedTotal <= 0
+  if (typeof layer !== 'object' || EFFECTS_ARRAY_IS_ARRAY(layer)
+      || typeof layer.remaining !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.remaining) || layer.remaining <= 0
+      || typeof layer.grantedTotal !== 'number' || !EFFECTS_NUMBER_IS_FINITE(layer.grantedTotal) || layer.grantedTotal <= 0
       || layer.remaining - layer.grantedTotal > SHIELD_EPSILON
       || layer.rate !== 0.18 || typeof layer.applierId !== 'string'
       || String(layer.applierId) !== String(unit.id)
       || layer.recipientOwnerTurnsRemaining !== 1
       || layer.expiryClock !== 'recipient_owner_turn_start'
-      || !(unit.maxHP > 0) || !Number.isFinite(unit.maxHP)
+      || !(unit.maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(unit.maxHP)
       || layer.grantedTotal !== jsRound(unit.maxHP * 0.18)) {
     const error = new Error(`${unit.id || 'unit'}.sacredOathShieldLayer requires the exact 18% max-HP self grant and one recipient-owner-turn expiry`);
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_LAYER_STATE_INVALID'; error.unitId = unit.id; error.layer = layer; throw error;
   }
-  if (typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+  if (typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || unit.shield + SHIELD_EPSILON < layer.remaining) {
     const error = new Error(`${unit.id || 'unit'} aggregate shield is below its Sacred Oath remaining amount`);
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_AGGREGATE_MISMATCH'; error.unitId = unit.id;
@@ -5768,7 +5768,7 @@ function validateSacredOathShieldLayerState(unit, { allowAbsent = true } = {}) {
 
 function validateRadiantGuardSacredOathBundleState(unit, { allowAbsent = true } = {}) {
   if (!unit || typeof unit !== 'object') throw new TypeError('Radiant Guard/Sacred Oath composite requires a combatant');
-  if (!Object.prototype.hasOwnProperty.call(unit, 'radiantGuardSacredOathBundle')) {
+  if (!effectsHasOwnProperty(unit, 'radiantGuardSacredOathBundle')) {
     if (allowAbsent) return null;
     const error = new Error(`${unit.id || 'unit'}.radiantGuardSacredOathBundle must be explicit`);
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED'; error.unitId = unit.id; throw error;
@@ -5777,7 +5777,7 @@ function validateRadiantGuardSacredOathBundleState(unit, { allowAbsent = true } 
   if (bundle == null) return null;
   const ledger = inspectShieldLedger(unit);
   const layer = ledger.layers.find(item => item.key === 'radiant_guard_sacred_oath_bundle');
-  if (!layer || !Array.isArray(bundle.components) || bundle.components.length !== 2
+  if (!layer || !EFFECTS_ARRAY_IS_ARRAY(bundle.components) || bundle.components.length !== 2
       || bundle.components[0].granted !== jsRound(unit.maxHP * 0.12)
       || bundle.components[1].granted !== jsRound(unit.maxHP * 0.18)
       || bundle.grantedTotal !== jsRound(unit.maxHP * 0.12) + jsRound(unit.maxHP * 0.18)
@@ -5793,9 +5793,9 @@ function validateRadiantGuardSacredOathBundleState(unit, { allowAbsent = true } 
 
 function assertSupportShieldGrantReady(owner, source = 'Support shield') {
   if (!owner || typeof owner !== 'object' || owner.alive !== true
-      || !(owner.hp > 0) || !Number.isFinite(owner.hp)
-      || !(owner.maxHP > 0) || !Number.isFinite(owner.maxHP)
-      || typeof owner.shield !== 'number' || !Number.isFinite(owner.shield) || owner.shield !== 0) {
+      || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
+      || !(owner.maxHP > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.maxHP)
+      || typeof owner.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(owner.shield) || owner.shield !== 0) {
     const error = new Error(`${source} requires a living self-recipient with zero pre-existing aggregate shield`);
     error.code = 'STRATEGY_SUPPORT_SHIELD_PREEXISTING_UNRESOLVED'; error.unitId = owner?.id; throw error;
   }
@@ -5826,14 +5826,14 @@ function sacredOathShieldAmount(maxHP) {
 
 function applyRadiantGuardShield(owner, { applierId = owner?.id, connectedHit = false } = {}) {
   if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !Number.isFinite(owner.hp)
+      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
       || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
     const error = new Error('Radiant Guard shield requires a living Paladin, connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_OUTCOME_UNRESOLVED'; throw error;
   }
   assertSupportShieldGrantReady(owner, 'Radiant Guard');
   const amount = radiantGuardShieldAmount(owner.maxHP);
-  if (!(amount > 0) || !Number.isInteger(amount)) {
+  if (!(amount > 0) || !EFFECTS_NUMBER_IS_INTEGER(amount)) {
     const error = new RangeError('Radiant Guard 12% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
@@ -5878,14 +5878,14 @@ function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
 
 function applySacredOathShield(owner, { applierId = owner?.id, connectedHit = false } = {}) {
   if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !Number.isFinite(owner.hp)
+      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
       || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
     const error = new Error('Sacred Oath shield requires a living Paladin, connected non-evaded hit, and explicit self attribution');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED'; throw error;
   }
   assertSupportShieldGrantReady(owner, 'Sacred Oath');
   const amount = sacredOathShieldAmount(owner.maxHP);
-  if (!(amount > 0) || !Number.isInteger(amount)) {
+  if (!(amount > 0) || !EFFECTS_NUMBER_IS_INTEGER(amount)) {
     const error = new RangeError('Sacred Oath 18% max-HP shield does not produce a positive integer grant');
     error.code = 'STRATEGY_SACRED_OATH_SHIELD_AMOUNT_UNRESOLVED'; error.amount = amount; throw error;
   }
@@ -5902,7 +5902,7 @@ function applySacredOathShield(owner, { applierId = owner?.id, connectedHit = fa
 
 function applyRadiantGuardSacredOathBundle(owner, { applierId = owner?.id, connectedHit = false } = {}) {
   if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Paladin'
-      || owner.alive !== true || !(owner.hp > 0) || !Number.isFinite(owner.hp)
+      || owner.alive !== true || !(owner.hp > 0) || !EFFECTS_NUMBER_IS_FINITE(owner.hp)
       || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
     const error = new Error('Radiant Guard/Sacred Oath composite requires a living Paladin, connected hit, and self attribution');
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OUTCOME_UNRESOLVED'; throw error;
@@ -5910,7 +5910,7 @@ function applyRadiantGuardSacredOathBundle(owner, { applierId = owner?.id, conne
   assertSupportShieldGrantReady(owner, 'Radiant Guard/Sacred Oath');
   const radiant = radiantGuardShieldAmount(owner.maxHP);
   const sacred = sacredOathShieldAmount(owner.maxHP);
-  if (!(radiant > 0 && sacred > 0) || !Number.isInteger(radiant) || !Number.isInteger(sacred)) {
+  if (!(radiant > 0 && sacred > 0) || !EFFECTS_NUMBER_IS_INTEGER(radiant) || !EFFECTS_NUMBER_IS_INTEGER(sacred)) {
     const error = new RangeError('Radiant Guard/Sacred Oath components must each produce a positive integer grant');
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_AMOUNT_UNRESOLVED'; throw error;
   }
@@ -5990,7 +5990,7 @@ function expireRadiantGuardSacredOathBundleAtOwnerTurnStart(unit) {
     throw error;
   }
 
-  unit.shield = Math.max(0, shieldAfter);
+  unit.shield = EFFECTS_MATH_MAX(0, shieldAfter);
   unit.radiantGuardSacredOathBundle = null;
   return {
     expired: true,
@@ -6212,17 +6212,26 @@ function assertShieldDamageResolvable(unit) {
   validateSacredOathShieldLayerState(unit);
   validateRadiantGuardSacredOathBundleState(unit);
   const ledger = inspectShieldLedger(unit);
-  const active = ledger.layers.filter(layer => layer.remaining > SHIELD_EPSILON);
-  if (ledger.genericRemaining > SHIELD_EPSILON) active.push({ key: 'generic', remaining: ledger.genericRemaining });
+  const active = [];
+  for (let index = 0; index < ledger.layers.length; index += 1) {
+    const layer = ledger.layers[index];
+    if (layer.remaining > SHIELD_EPSILON) effectsAppendArrayValue(active, layer);
+  }
+  if (ledger.genericRemaining > SHIELD_EPSILON) {
+    effectsAppendArrayValue(active, { key: 'generic', remaining: ledger.genericRemaining });
+  }
   if (active.length > 1) {
     const error = new Error(`${unit.id || 'unit'} has multiple positive shield sources and no capture-established absorption priority`);
     error.code = 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED';
     error.unitId = unit.id;
-    error.layers = active.map(layer => layer.key);
-    error.shieldSources = active.map(layer => ({ key: layer.key, remaining: layer.remaining }));
-    error.aggregateShield = ledger.aggregate;
-    // Preserve the historical diagnostic fields consumed by existing audits.
-    for (const layer of active) {
+    const layers = [];
+    const shieldSources = [];
+    // Preserve the historical diagnostic fields consumed by existing audits,
+    // without Array#map, Array#push or Array iteration after descriptor traps.
+    for (let index = 0; index < active.length; index += 1) {
+      const layer = active[index];
+      effectsAppendArrayValue(layers, layer.key);
+      effectsAppendArrayValue(shieldSources, { key: layer.key, remaining: layer.remaining });
       if (layer.key === 'oathshield') error.oathShieldRemaining = layer.remaining;
       else if (layer.key === 'mana_shield') error.manaShieldRemaining = layer.remaining;
       else if (layer.key === 'divine_barrier') error.divineBarrierRemaining = layer.remaining;
@@ -6233,56 +6242,59 @@ function assertShieldDamageResolvable(unit) {
       else if (layer.key === 'revive') error.reviveShieldRemaining = layer.remaining;
       else if (layer.key === 'generic') error.otherShieldRemaining = layer.remaining;
     }
+    error.layers = layers;
+    error.shieldSources = shieldSources;
+    error.aggregateShield = ledger.aggregate;
     throw error;
   }
-  return { ...ledger, activeSource: active[0]?.key || null };
+  return { ...ledger, activeSource: active.length > 0 ? active[0].key : null };
 }
 
 function consumeShieldDamage(unit, amount, preflight = null) {
-  if (!(amount >= 0) || !Number.isFinite(amount)) throw new TypeError('Shield consumption requires finite nonnegative damage');
+  if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount)) throw new TypeError('Shield consumption requires finite nonnegative damage');
   const allocation = preflight || assertShieldDamageResolvable(unit);
   const remaining = allocation.activeSource === 'generic'
     ? allocation.genericRemaining
     : allocation.layers.find(layer => layer.key === allocation.activeSource)?.remaining || 0;
-  const blocked = Math.min(remaining, amount);
+  const blocked = EFFECTS_MATH_MIN(remaining, amount);
   if (blocked <= 0) return { blocked: 0, source: allocation.activeSource || 'none' };
   switch (allocation.activeSource) {
     case 'oathshield':
-      unit.oathShieldLayer.remaining = Math.max(0, unit.oathShieldLayer.remaining - blocked);
+      unit.oathShieldLayer.remaining = EFFECTS_MATH_MAX(0, unit.oathShieldLayer.remaining - blocked);
       break;
     case 'mana_shield':
-      unit.manaShieldLayer.remaining = Math.max(0, unit.manaShieldLayer.remaining - blocked);
+      unit.manaShieldLayer.remaining = EFFECTS_MATH_MAX(0, unit.manaShieldLayer.remaining - blocked);
       break;
     case 'divine_barrier':
-      unit.divineBarrierLayer.remaining = Math.max(0, unit.divineBarrierLayer.remaining - blocked);
+      unit.divineBarrierLayer.remaining = EFFECTS_MATH_MAX(0, unit.divineBarrierLayer.remaining - blocked);
       if (unit.divineBarrierLayer.remaining <= SHIELD_EPSILON) unit.divineBarrierLayer = null;
       break;
     case 'runic_momentum':
-      unit.runicMomentumLayer.remaining = Math.max(0, unit.runicMomentumLayer.remaining - blocked);
+      unit.runicMomentumLayer.remaining = EFFECTS_MATH_MAX(0, unit.runicMomentumLayer.remaining - blocked);
       if (unit.runicMomentumLayer.remaining <= SHIELD_EPSILON) unit.runicMomentumLayer = null;
       break;
     case 'runebound_slash':
-      unit.runeboundSlashLayer.remaining = Math.max(0, unit.runeboundSlashLayer.remaining - blocked);
+      unit.runeboundSlashLayer.remaining = EFFECTS_MATH_MAX(0, unit.runeboundSlashLayer.remaining - blocked);
       if (unit.runeboundSlashLayer.remaining <= SHIELD_EPSILON) unit.runeboundSlashLayer = null;
       break;
     case 'runic_skill_cogrant_bundle':
-      unit.coGrantShieldBundle.remaining = Math.max(0, unit.coGrantShieldBundle.remaining - blocked);
+      unit.coGrantShieldBundle.remaining = EFFECTS_MATH_MAX(0, unit.coGrantShieldBundle.remaining - blocked);
       if (unit.coGrantShieldBundle.remaining <= SHIELD_EPSILON) unit.coGrantShieldBundle = null;
       break;
     case 'radiant_guard':
-      unit.radiantGuardShieldLayer.remaining = Math.max(0, unit.radiantGuardShieldLayer.remaining - blocked);
+      unit.radiantGuardShieldLayer.remaining = EFFECTS_MATH_MAX(0, unit.radiantGuardShieldLayer.remaining - blocked);
       if (unit.radiantGuardShieldLayer.remaining <= SHIELD_EPSILON) unit.radiantGuardShieldLayer = null;
       break;
     case 'sacred_oath':
-      unit.sacredOathShieldLayer.remaining = Math.max(0, unit.sacredOathShieldLayer.remaining - blocked);
+      unit.sacredOathShieldLayer.remaining = EFFECTS_MATH_MAX(0, unit.sacredOathShieldLayer.remaining - blocked);
       if (unit.sacredOathShieldLayer.remaining <= SHIELD_EPSILON) unit.sacredOathShieldLayer = null;
       break;
     case 'radiant_guard_sacred_oath_bundle':
-      unit.radiantGuardSacredOathBundle.remaining = Math.max(0, unit.radiantGuardSacredOathBundle.remaining - blocked);
+      unit.radiantGuardSacredOathBundle.remaining = EFFECTS_MATH_MAX(0, unit.radiantGuardSacredOathBundle.remaining - blocked);
       if (unit.radiantGuardSacredOathBundle.remaining <= SHIELD_EPSILON) unit.radiantGuardSacredOathBundle = null;
       break;
     case 'revive':
-      unit.reviveShieldAmount = Math.max(0, unit.reviveShieldAmount - blocked);
+      unit.reviveShieldAmount = EFFECTS_MATH_MAX(0, unit.reviveShieldAmount - blocked);
       break;
     case 'generic':
     case null:
@@ -6290,7 +6302,7 @@ function consumeShieldDamage(unit, amount, preflight = null) {
     default:
       throw new Error(`Unsupported shield source ${allocation.activeSource}`);
   }
-  unit.shield = Math.max(0, unit.shield - blocked);
+  unit.shield = EFFECTS_MATH_MAX(0, unit.shield - blocked);
   return { blocked, source: allocation.activeSource || 'none' };
 }
 
@@ -6304,7 +6316,7 @@ function assertNoActiveReviveShieldLayer(unit, source) {
 }
 function addShield(unit, amount, { source = 'unknown' } = {}) {
   assertRealCombatantTarget(unit, 'shield grant');
-  if (!unit || typeof unit !== 'object' || !(amount >= 0) || !Number.isFinite(amount)) {
+  if (!unit || typeof unit !== 'object' || !(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount)) {
     throw new TypeError('addShield requires a unit and finite nonnegative amount');
   }
   validateOathShieldLayerState(unit);
@@ -6321,14 +6333,14 @@ function addShield(unit, amount, { source = 'unknown' } = {}) {
   }
   assertNoActiveReviveShieldLayer(unit, source);
   assertNoActiveDivineBarrierShieldLayer(unit, source);
-  unit.shield = Math.max(0, Number(unit.shield) || 0) + amount;
+  unit.shield = EFFECTS_MATH_MAX(0, Number(unit.shield) || 0) + amount;
   return { shieldAdded: amount, shieldAfter: unit.shield, source };
 }
 
 function stripShield(unit, rate, { source = 'unknown', rounding = 'exact' } = {}) {
   assertRealCombatantTarget(unit, 'shield strip');
-  if (!unit || typeof unit !== 'object' || !(rate >= 0 && rate <= 1) || !Number.isFinite(rate)
-      || typeof unit.shield !== 'number' || !Number.isFinite(unit.shield) || unit.shield < 0
+  if (!unit || typeof unit !== 'object' || !(rate >= 0 && rate <= 1) || !EFFECTS_NUMBER_IS_FINITE(rate)
+      || typeof unit.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(unit.shield) || unit.shield < 0
       || !['exact', 'floor_removed'].includes(rounding)) {
     throw new TypeError('stripShield requires a unit, a rate in [0,1], a valid aggregate shield, and a supported rounding mode');
   }
@@ -6374,7 +6386,7 @@ function stripShield(unit, rate, { source = 'unknown', rounding = 'exact' } = {}
   switch (allocation.activeSource) {
     case 'oathshield': unit.oathShieldLayer.remaining = after; break;
     case 'mana_shield': unit.manaShieldLayer.remaining = after; break;
-    case 'revive': unit.reviveShieldAmount = Math.min(Number(unit.reviveShieldAmount) || 0, after); break;
+    case 'revive': unit.reviveShieldAmount = EFFECTS_MATH_MIN(Number(unit.reviveShieldAmount) || 0, after); break;
     case 'generic':
     case null: break;
     case 'divine_barrier': {
@@ -6401,12 +6413,12 @@ function activateManaShield(owner, coreAttackUsed, rate, flatBonus = 1) {
     error.layers = ['mana_shield', 'oathshield']; throw error;
   }
   assertNoActiveReviveShieldLayer(owner, 'Mana Shield');
-  if (typeof owner.shield !== 'number' || !Number.isFinite(owner.shield) || owner.shield < 0) {
+  if (typeof owner.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(owner.shield) || owner.shield < 0) {
     throw new TypeError('Mana Shield requires an explicit finite nonnegative aggregate shield');
   }
 
   const previousRemaining = prior ? prior.remaining : 0;
-  const otherShield = Math.max(0, owner.shield - previousRemaining);
+  const otherShield = EFFECTS_MATH_MAX(0, owner.shield - previousRemaining);
   // Captures show Mana Shield grants do not safely identify how to combine
   // with a pre-existing generic source (Runic Momentum is one observed case).
   // Keep this as an unresolved no-mutation outcome instead of adding both.
@@ -6430,14 +6442,14 @@ function activateManaShield(owner, coreAttackUsed, rate, flatBonus = 1) {
   }
 
   const aggregateDelta = amount - previousRemaining;
-  owner.shield = Math.max(0, owner.shield - previousRemaining) + amount;
+  owner.shield = EFFECTS_MATH_MAX(0, owner.shield - previousRemaining) + amount;
   owner.manaShieldLayer = { remaining: amount, grantedTotal: amount, turnsRemaining: 5 };
   owner.manaShieldTurns = 5;
   return { status: prior ? 'refreshed' : 'activated',
     refreshMode: prior ? 'replace_prior_mana_shield_residual' : null,
     grantAmount: amount,
-    shieldAdded: Math.max(0, aggregateDelta),
-    shieldRemovedByRefresh: Math.max(0, -aggregateDelta),
+    shieldAdded: EFFECTS_MATH_MAX(0, aggregateDelta),
+    shieldRemovedByRefresh: EFFECTS_MATH_MAX(0, -aggregateDelta),
     aggregateShieldDelta: aggregateDelta,
     duration: 5, manaShieldLayer: { ...owner.manaShieldLayer },
     unresolvedLayers: [] };
@@ -6457,7 +6469,7 @@ function readOwnOathshieldOption(options, key, fallback, validate) {
     }
     return fallback;
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || !validate(descriptor.value)) {
+  if (!effectsHasOwnProperty(descriptor, 'value') || !validate(descriptor.value)) {
     const error = new TypeError(`Oathshield ${key} option is invalid`);
     error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
     throw error;
@@ -6466,7 +6478,7 @@ function readOwnOathshieldOption(options, key, fallback, validate) {
 }
 
 function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, options = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     const error = new TypeError('Oathshield options must be an object');
     error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
     throw error;
@@ -6478,15 +6490,15 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
   // Absence preserves the historical defaults; explicit, inherited or accessor
   // options cannot silently select a different profile or max-level grant.
   const balanceProfile = readOwnOathshieldOption(options, 'balanceProfile', 'capture_era',
-    value => typeof value === 'string' && Object.prototype.hasOwnProperty.call(OATHSHIELD_BALANCE_PROFILES, value));
+    value => typeof value === 'string' && effectsHasOwnProperty(OATHSHIELD_BALANCE_PROFILES, value));
   const maxLevel = readOwnOathshieldOption(options, 'maxLevel', false,
     value => typeof value === 'boolean');
   const profile = OATHSHIELD_BALANCE_PROFILES[balanceProfile];
   if (!profile) throw new TypeError(`Unknown Oathshield balance profile: ${balanceProfile}`);
-  if (!(rate >= 0.10 && rate <= 0.15) || !Number.isFinite(rate)) throw new TypeError('Oathshield pre-adjustment rate must be an observed per-unit value between 0.10 and 0.15');
+  if (!(rate >= 0.10 && rate <= 0.15) || !EFFECTS_NUMBER_IS_FINITE(rate)) throw new TypeError('Oathshield pre-adjustment rate must be an observed per-unit value between 0.10 and 0.15');
   const effectiveRate = maxLevel && balanceProfile === 'current' ? profile.maxLevelRate : rate + profile.rateAdjustment;
-  if (!(effectiveRate > 0 && effectiveRate <= 0.15) || !Number.isFinite(effectiveRate)) throw new TypeError('Oathshield effective rate must be finite and positive');
-  if (!Number.isInteger(cooldownOwnerTurns) || cooldownOwnerTurns < 1) throw new TypeError('Oathshield cooldown must be a positive integer number of owner turns');
+  if (!(effectiveRate > 0 && effectiveRate <= 0.15) || !EFFECTS_NUMBER_IS_FINITE(effectiveRate)) throw new TypeError('Oathshield effective rate must be finite and positive');
+  if (!EFFECTS_NUMBER_IS_INTEGER(cooldownOwnerTurns) || cooldownOwnerTurns < 1) throw new TypeError('Oathshield cooldown must be a positive integer number of owner turns');
   if ((Number(recipient.reviveShieldTurns) || 0) > 0 && (Number(recipient.reviveShieldAmount) || 0) > 0) {
     const error = new Error('Oathshield cannot be granted over an active Revive shield; overlapping expiry is unresolved');
     error.code = 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED';
@@ -6511,14 +6523,14 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     error.unitId = recipient.id;
     throw error;
   }
-  if (typeof recipient.shield !== 'number' || !Number.isFinite(recipient.shield) || recipient.shield < 0) {
+  if (typeof recipient.shield !== 'number' || !EFFECTS_NUMBER_IS_FINITE(recipient.shield) || recipient.shield < 0) {
     throw new TypeError('Oathshield recipient requires an explicit finite nonnegative aggregate shield');
   }
   // A generic pre-existing shield has no source priority relative to Oathshield.
   // Reject before either the aggregate/layer or owner cooldown can be changed.
   assertOathShieldAbsorptionResolvable(recipient, prior);
   const capacity = jsRound(recipient.maxHP * effectiveRate);
-  if (!(capacity > 0) || !Number.isFinite(capacity)) throw new RangeError('Oathshield capacity must round to a positive finite amount');
+  if (!(capacity > 0) || !EFFECTS_NUMBER_IS_FINITE(capacity)) throw new RangeError('Oathshield capacity must round to a positive finite amount');
   const previousRemaining = prior ? prior.remaining : 0;
   if (previousRemaining - capacity > SHIELD_EPSILON) {
     const error = new Error('Oathshield refresh would lower an existing layer; captured refresh evidence only establishes top-up-to-capacity');
@@ -6529,7 +6541,7 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     throw error;
   }
   const added = capacity - previousRemaining;
-  recipient.shield = Math.max(0, Number(recipient.shield) || 0) + added;
+  recipient.shield = EFFECTS_MATH_MAX(0, Number(recipient.shield) || 0) + added;
   recipient.oathShieldLayer = { remaining: capacity, capacity, turnsRemaining: profile.durationOwnerTurns };
   owner.oathShieldCooldown = cooldownOwnerTurns;
   return { activated: true, shieldAdded: added, shieldAfter: recipient.shield,
@@ -7447,9 +7459,9 @@ function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true 
     fail('reflection_failure');
   }
   if (!descriptor) fail('missing_own_data');
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  if (!effectsHasOwnProperty(descriptor, 'value')) fail('accessor');
   const turns = descriptor.value;
-  if (typeof turns !== 'number' || !Number.isSafeInteger(turns) || turns < 0) {
+  if (typeof turns !== 'number' || !EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
     fail('invalid_value');
   }
   if (requireWritableWhenPositive && turns > 0 && descriptor.writable !== true) {
@@ -7485,7 +7497,7 @@ function inspectDotOwnerStartTicksApplied(unit, {
     fail('reflection_failure');
   }
   if (!descriptor) fail('missing_own_data');
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  if (!effectsHasOwnProperty(descriptor, 'value')) fail('accessor');
   const value = descriptor.value;
   if (typeof value !== 'boolean') fail('invalid_value');
   const writable = descriptor.writable === true;
@@ -7548,10 +7560,10 @@ function inspectMiracleThreadHealCut(unit, {
     if (!required) return 0;
     fail('missing_own_data');
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  if (!effectsHasOwnProperty(descriptor, 'value')) fail('accessor');
   if (writable && descriptor.writable !== true) fail('not_writable');
   const value = descriptor.value;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (typeof value !== 'number' || !EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
     fail('invalid_value');
   }
   return value;
@@ -7751,7 +7763,7 @@ function advanceOwnerTurn(unit) {
       // Preserve the freshly applied aura through the casting action's end.
       tauntStateAfter.skip = false;
     } else {
-      tauntStateAfter.turns = Math.max(0, tauntStateBefore.turns - 1);
+      tauntStateAfter.turns = EFFECTS_MATH_MAX(0, tauntStateBefore.turns - 1);
       if (tauntStateAfter.turns === 0) tauntStateAfter.source = null;
     }
   }
@@ -7800,7 +7812,7 @@ function advanceOwnerTurn(unit) {
       writeBleedDataFields(unit, bleedWrites);
     }
     if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
-      writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
+      writePoisonTurns(unit, EFFECTS_MATH_MAX(0, poisonStatus.turns - 1), poisonStatus);
     }
     writeBurnStatusFields(unit, burnUpdates, burnStatus);
     if (dotOwnerTurnWasPrepared) {
@@ -7834,20 +7846,20 @@ function advanceOwnerTurn(unit) {
     oath.layer.turnsRemaining--;
     if (oath.layer.turnsRemaining === 0) {
       oathShieldExpired = oath.layer.remaining;
-      unit.shield = Math.max(0, unit.shield - oathShieldExpired);
+      unit.shield = EFFECTS_MATH_MAX(0, unit.shield - oathShieldExpired);
       unit.oathShieldLayer = null;
     }
   }
   let reviveShieldExpired = 0;
   if ((Number(unit.reviveShieldTurns) || 0) > 0) {
-    unit.reviveShieldTurns = Math.max(0, unit.reviveShieldTurns - 1);
+    unit.reviveShieldTurns = EFFECTS_MATH_MAX(0, unit.reviveShieldTurns - 1);
     if (unit.reviveShieldTurns === 0) {
       // A positive Revive layer was proven to be the only active/aggregate
       // shield source above. Remove its exact residual; a depleted Revive
       // clock may coexist with a later shield grant and therefore expires 0.
       reviveShieldExpired = Number(unit.reviveShieldAmount) || 0;
       if (reviveShieldExpired > 0) {
-        unit.shield = Math.max(0, unit.shield - reviveShieldExpired);
+        unit.shield = EFFECTS_MATH_MAX(0, unit.shield - reviveShieldExpired);
       }
       unit.reviveShieldAmount = 0;
     }
@@ -7878,7 +7890,7 @@ function advanceOwnerTurn(unit) {
     effects: recipientTimedEffectPlan ? recipientTimedEffectPlan.nextEffects.length : 0 };
 }
 function applyTimedModifier(unit, key, multiplier, turns, source = 'unknown', applierId = null) {
-  if (!key || (!key.endsWith('_add') && !(multiplier >= 0)) || !Number.isFinite(multiplier) || !Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Invalid timed modifier');
+  if (!key || (!key.endsWith('_add') && !(multiplier >= 0)) || !EFFECTS_NUMBER_IS_FINITE(multiplier) || !EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) throw new TypeError('Invalid timed modifier');
   unit.effects = unit.effects || [];
   unit.effects.push({ key, multiplier, turns, source, applierId });
   return unit.effects[unit.effects.length - 1];
@@ -7912,14 +7924,14 @@ function activeOutgoingDamageModifier(unit) {
     const effect = effectRows[effectIndex];
     if (!effect || effect.key !== 'outgoing_damage' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
-    if (!Number.isFinite(multiplier) || multiplier < 0) {
+    if (!EFFECTS_NUMBER_IS_FINITE(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid active outgoing_damage multiplier: ${String(effect.multiplier)}`);
     }
     values.push(multiplier);
   }
   if (unit.combatOutgoingMultiplier != null) {
     const multiplier = Number(unit.combatOutgoingMultiplier);
-    if (!Number.isFinite(multiplier) || multiplier < 0) {
+    if (!EFFECTS_NUMBER_IS_FINITE(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid combatOutgoingMultiplier: ${String(unit.combatOutgoingMultiplier)}`);
     }
     values.push(multiplier);
@@ -7929,9 +7941,9 @@ function activeOutgoingDamageModifier(unit) {
   if (burnPenaltyActive) values.push(0.90);
 
   const penalties = values.filter(value => value < 1);
-  if (penalties.length) return Math.min(...penalties);
+  if (penalties.length) return EFFECTS_MATH_MIN(...penalties);
   const boosts = values.filter(value => value > 1);
-  return boosts.length ? Math.max(...boosts) : 1;
+  return boosts.length ? EFFECTS_MATH_MAX(...boosts) : 1;
 }
 /**
  * Resolve competing incoming-damage status effects with a deterministic
@@ -7949,15 +7961,15 @@ function activeDamageTakenModifier(unit) {
     const effect = effectRows[effectIndex];
     if (!effect || effect.key !== 'damage_taken' || !(Number(effect.turns) > 0)) continue;
     const multiplier = Number(effect.multiplier);
-    if (!Number.isFinite(multiplier) || multiplier < 0) {
+    if (!EFFECTS_NUMBER_IS_FINITE(multiplier) || multiplier < 0) {
       throw new TypeError(`Invalid active damage_taken multiplier: ${String(effect.multiplier)}`);
     }
     values.push(multiplier);
   }
   const vulnerabilities = values.filter(value => value > 1);
-  if (vulnerabilities.length) return Math.max(...vulnerabilities);
+  if (vulnerabilities.length) return EFFECTS_MATH_MAX(...vulnerabilities);
   const reductions = values.filter(value => value < 1);
-  return reductions.length ? Math.min(...reductions) : 1;
+  return reductions.length ? EFFECTS_MATH_MIN(...reductions) : 1;
 }
 function activeAdditiveModifier(unit, key) {
   return (unit.effects || []).filter(fx => fx.key === key && fx.turns > 0).reduce((v, fx) => v + fx.multiplier, 0);
@@ -7994,7 +8006,7 @@ function readTimedModifierOwnField(record, field, unitIndex, effectIndex) {
     }
     return { present: false, descriptor: null, value: undefined };
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
     throw timedModifierStateError(unitIndex, effectIndex, field, 'accessor');
   }
   return { present: true, descriptor, value: descriptor.value };
@@ -8004,7 +8016,7 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
   const unitIndex = 0;
   const effectsField = readTimedModifierOwnField(unit, 'effects', unitIndex, null);
   if (!effectsField.present || effectsField.value == null) return null;
-  if (!Array.isArray(effectsField.value)) {
+  if (!EFFECTS_ARRAY_IS_ARRAY(effectsField.value)) {
     throw timedModifierStateError(unitIndex, null, 'effects', 'invalid_value');
   }
   if (effectsField.descriptor.writable !== true) {
@@ -8018,8 +8030,8 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
   } catch (_reflectionError) {
     throw timedModifierStateError(unitIndex, null, 'effects.length', 'reflection_failure');
   }
-  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+  if (!lengthDescriptor || !effectsHasOwnProperty(lengthDescriptor, 'value')
+      || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0) {
     throw timedModifierStateError(unitIndex, null, 'effects.length', 'invalid_value');
   }
 
@@ -8031,7 +8043,7 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
       throw timedModifierStateError(unitIndex, effectIndex, 'effects', 'missing_array_slot');
     }
     const effect = slot.value;
-    if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+    if (!effect || typeof effect !== 'object' || EFFECTS_ARRAY_IS_ARRAY(effect)) {
       throw timedModifierStateError(unitIndex, effectIndex, 'effect', 'invalid_value');
     }
 
@@ -8042,7 +8054,7 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
       continue;
     }
     const turns = turnsField.value;
-    if (!Number.isSafeInteger(turns) || turns < 0) {
+    if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
       throw timedModifierStateError(unitIndex, effectIndex, 'turns', 'not_nonnegative_safe_integer');
     }
     if (turns === 0) continue;
@@ -8093,12 +8105,12 @@ function advanceApplierAction(units, applierId, {
   // decremented reliably and must not silently remain active forever.
   for (let unitIndex = 0; unitIndex < unitList.length; unitIndex += 1) {
     const unit = unitList[unitIndex];
-    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
       throw timedModifierStateError(unitIndex, null, 'effects', 'invalid_unit');
     }
     const effectsField = readTimedModifierOwnField(unit, 'effects', unitIndex, null);
     const effects = effectsField.present ? effectsField.value : [];
-    if (effects != null && !Array.isArray(effects)) {
+    if (effects != null && !EFFECTS_ARRAY_IS_ARRAY(effects)) {
       throw timedModifierStateError(unitIndex, null, 'effects', 'invalid_value');
     }
     const effectRows = effects || [];
@@ -8123,8 +8135,8 @@ function advanceApplierAction(units, applierId, {
     } catch (_reflectionError) {
       throw timedModifierStateError(unitIndex, null, 'effects.length', 'reflection_failure');
     }
-    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    if (!lengthDescriptor || !effectsHasOwnProperty(lengthDescriptor, 'value')
+        || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value) || lengthDescriptor.value < 0) {
       throw timedModifierStateError(unitIndex, null, 'effects.length', 'invalid_value');
     }
 
@@ -8136,7 +8148,7 @@ function advanceApplierAction(units, applierId, {
         throw timedModifierStateError(unitIndex, effectIndex, 'effects', 'missing_array_slot');
       }
       const effect = slot.value;
-      if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+      if (!effect || typeof effect !== 'object' || EFFECTS_ARRAY_IS_ARRAY(effect)) {
         throw timedModifierStateError(unitIndex, effectIndex, 'effect', 'invalid_value');
       }
 
@@ -8147,7 +8159,7 @@ function advanceApplierAction(units, applierId, {
         continue;
       }
       const turns = turnsField.value;
-      if (!Number.isSafeInteger(turns) || turns < 0) {
+      if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 0) {
         throw timedModifierStateError(unitIndex, effectIndex, 'turns', 'not_nonnegative_safe_integer');
       }
       if (turns === 0) continue;
@@ -8245,8 +8257,8 @@ function readReviveRateOption(options, key, defaultValue, minimumExclusive) {
   }
   // Only own data properties with actual finite numeric values are accepted.
   // Inspect the descriptor so accessors cannot coerce or side-effect the call.
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
-      || typeof descriptor.value !== 'number' || !Number.isFinite(descriptor.value)) {
+  if (!effectsHasOwnProperty(descriptor, 'value')
+      || typeof descriptor.value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(descriptor.value)) {
     return null;
   }
   const value = descriptor.value;
@@ -8255,7 +8267,7 @@ function readReviveRateOption(options, key, defaultValue, minimumExclusive) {
 }
 
 function reviveUnit(target, options = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     throw new TypeError('Revive options must be an object');
   }
   const { source = 'Revive' } = options;
@@ -8266,16 +8278,16 @@ function reviveUnit(target, options = {}) {
     error.code = 'STRATEGY_REVIVE_VACANT_SLOT';
     throw error;
   }
-  if (!target || typeof target !== 'object' || Array.isArray(target)) {
+  if (!target || typeof target !== 'object' || EFFECTS_ARRAY_IS_ARRAY(target)) {
     return { revived: false, reason: 'target_not_dead_or_invalid_rates' };
   }
   // The native legal-action catalog requires an explicit defeated state
   // (alive=false, hp=0). Keep the public effect primitive at the same trust
   // boundary: a malformed imported target must not be revived merely because
   // its alive flag is false or missing while positive HP remains.
-  const targetStateValid = typeof target.maxHP === 'number' && Number.isFinite(target.maxHP)
+  const targetStateValid = typeof target.maxHP === 'number' && EFFECTS_NUMBER_IS_FINITE(target.maxHP)
     && target.maxHP > 0
-    && typeof target.hp === 'number' && Number.isFinite(target.hp)
+    && typeof target.hp === 'number' && EFFECTS_NUMBER_IS_FINITE(target.hp)
     && target.hp >= 0 && target.hp <= target.maxHP
     && typeof target.alive === 'boolean'
     && target.alive === (target.hp > 0);
@@ -8387,7 +8399,7 @@ function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined
     }
     return fallback;
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
     throw new TypeError('Invalid critical curse');
   }
   return defaultOnUndefined && descriptor.value === undefined ? fallback : descriptor.value;
@@ -8395,7 +8407,7 @@ function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined
 
 function readOwnCriticalCursePenalty(options, key, fallback, maximum = null) {
   const value = readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined: false });
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0
+  if (typeof value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(value) || value < 0
       || (maximum !== null && value > maximum)) {
     throw new TypeError('Invalid critical curse');
   }
@@ -8413,7 +8425,7 @@ function applyCritCurse(target, options = {}) {
   const damagePenalty = readOwnCriticalCursePenalty(options, 'damagePenalty', 0.60);
   const turns = readOwnCriticalCurseOption(options, 'turns', 1);
   const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
-  if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Invalid critical curse');
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) throw new TypeError('Invalid critical curse');
   if (source != null && typeof source !== 'string') throw new TypeError('Invalid critical curse');
   applyTimedModifier(target, 'crit_chance_add', -chancePenalty, turns, source);
   applyTimedModifier(target, 'crit_damage_add', -damagePenalty, turns, source);
@@ -8431,7 +8443,7 @@ function applyVarkhorynCurse(target, options = {}) {
   const curse = readOwnCriticalCurseOption(options, 'curse', null);
   const turns = readOwnCriticalCurseOption(options, 'turns', 1);
   const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
-  if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
   if (curse != null && typeof curse !== 'string') throw new TypeError('Varkhoryn curse outcome must be a string or nullish');
   if (source != null && typeof source !== 'string') throw new TypeError('Varkhoryn curse source must be a string or nullish');
   const known = new Set(['attack_down', 'defense_down', 'final_damage_down',
@@ -8451,11 +8463,11 @@ function applyVarkhorynCurse(target, options = {}) {
 }
 function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, applyImmediately = true } = {}) {
   if (!owner || !target || !target.id) throw new TypeError('Black Sky rain requires an owner and a target');
-  if (!(amount >= 0) || !Number.isFinite(amount) || !Number.isInteger(turns) || turns < 1
-      || !(poisonedMultiplier >= 0) || !Number.isFinite(poisonedMultiplier)) throw new TypeError('Invalid rain input');
+  if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount) || !EFFECTS_NUMBER_IS_INTEGER(turns) || turns < 1
+      || !(poisonedMultiplier >= 0) || !EFFECTS_NUMBER_IS_FINITE(poisonedMultiplier)) throw new TypeError('Invalid rain input');
   // Reject invalid target status before mutating the caster's queued effects.
   const targetPoisoned = isPoisonActive(target);
-  owner.blackSkyRainQueue = Array.isArray(owner.blackSkyRainQueue) ? owner.blackSkyRainQueue : [];
+  owner.blackSkyRainQueue = EFFECTS_ARRAY_IS_ARRAY(owner.blackSkyRainQueue) ? owner.blackSkyRainQueue : [];
   const targetId = String(target.id);
   const prior = owner.blackSkyRainQueue.find(effect => effect.targetId === targetId);
   const effect = { targetId, damage: amount, turnsRemaining: turns, poisonedMultiplier };
@@ -8467,8 +8479,8 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   return { rainDamage: amount, turns, queued: true, refreshed: Boolean(prior), immediate };
 }
 function tickBlackSkyRainWhenDue(owner, combatants) {
-  if (!owner || !Array.isArray(owner.blackSkyRainQueue) || !owner.blackSkyRainQueue.length) return [];
-  if (!Array.isArray(combatants)) throw new TypeError('Black Sky rain requires the current combatant list');
+  if (!owner || !EFFECTS_ARRAY_IS_ARRAY(owner.blackSkyRainQueue) || !owner.blackSkyRainQueue.length) return [];
+  if (!EFFECTS_ARRAY_IS_ARRAY(combatants)) throw new TypeError('Black Sky rain requires the current combatant list');
   const byId = new Map(combatants.map(unit => [String(unit.id), unit]));
   const events = [];
   for (const effect of owner.blackSkyRainQueue) {

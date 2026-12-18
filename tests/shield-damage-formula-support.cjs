@@ -366,31 +366,53 @@ async function main() {
     assert.notDeepEqual(accessorDescriptor, originalLayerDescriptor);
   }
 
-  // A descriptor trap can poison same-realm Array mutators after the live
-  // shield ledger is inspected. The public damage path must stage its writes
-  // through the module-captured own-index appender, not ambient Array#push.
+  // A descriptor trap can poison same-realm intrinsics after the live shield
+  // ledger is inspected. The public damage path must use captured predicates
+  // and indexed writes throughout validation and absorption.
   {
-    let pushPoisonInstalled = false;
-    let poisonedPushCalls = 0;
-    const originalPushDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'push');
+    let poisonInstalled = false;
+    let poisonedIntrinsicCalls = 0;
+    const intrinsicTargets = [
+      [Array, 'isArray'],
+      [Array.prototype, 'filter'],
+      [Array.prototype, 'map'],
+      [Array.prototype, 'push'],
+      [Array.prototype, Symbol.iterator],
+      [Object.prototype, 'hasOwnProperty'],
+      [Number, 'isFinite'],
+      [Number, 'isInteger'],
+      [Math, 'max'],
+      [Math, 'min']
+    ];
+    const originalDescriptors = [];
+    for (let index = 0; index < intrinsicTargets.length; index += 1) {
+      const owner = intrinsicTargets[index][0];
+      const key = intrinsicTargets[index][1];
+      originalDescriptors[index] = Object.getOwnPropertyDescriptor(owner, key);
+    }
     const sourceLayer = new Proxy({ remaining: 20, capacity: 30, turnsRemaining: 1 }, {
       getOwnPropertyDescriptor(target, key) {
-        if (key === 'remaining' && !pushPoisonInstalled) {
-          pushPoisonInstalled = true;
-          Object.defineProperty(Array.prototype, 'push', {
-            configurable: true,
-            enumerable: false,
-            writable: true,
-            value() {
-              poisonedPushCalls += 1;
-              throw new Error('direct applyDamage invoked the poisoned page Array#push');
-            }
-          });
+        if (key === 'remaining' && !poisonInstalled) {
+          poisonInstalled = true;
+          for (let index = 0; index < intrinsicTargets.length; index += 1) {
+            const owner = intrinsicTargets[index][0];
+            const key = intrinsicTargets[index][1];
+            const descriptor = originalDescriptors[index];
+            Object.defineProperty(owner, key, {
+              value() {
+                poisonedIntrinsicCalls += 1;
+                throw new Error('direct applyDamage invoked a poisoned same-realm intrinsic');
+              },
+              writable: descriptor.writable,
+              enumerable: descriptor.enumerable,
+              configurable: descriptor.configurable
+            });
+          }
         }
         return Reflect.getOwnPropertyDescriptor(target, key);
       }
     });
-    const target = makeCombatant('apply-damage-poisoned-push', {
+    const target = makeCombatant('apply-damage-poisoned-array-intrinsics', {
       hp: 100,
       maxHP: 100,
       shield: 20,
@@ -403,19 +425,23 @@ async function main() {
     } catch (error) {
       failure = error;
     } finally {
-      Object.defineProperty(Array.prototype, 'push', originalPushDescriptor);
+      for (let index = 0; index < intrinsicTargets.length; index += 1) {
+        Object.defineProperty(intrinsicTargets[index][0], intrinsicTargets[index][1], originalDescriptors[index]);
+      }
     }
-    assert.deepEqual(
-      Object.getOwnPropertyDescriptor(Array.prototype, 'push'),
-      originalPushDescriptor,
-      'direct applyDamage restores the exact Array#push descriptor after a Proxy trap'
-    );
-    assert.equal(pushPoisonInstalled, true,
-      'the nested layer descriptor trap poisoned Array#push after module initialization');
-    assert.equal(poisonedPushCalls, 0,
-      'direct applyDamage does not dispatch through the poisoned Array#push');
+    for (let index = 0; index < intrinsicTargets.length; index += 1) {
+      assert.deepEqual(
+        Object.getOwnPropertyDescriptor(intrinsicTargets[index][0], intrinsicTargets[index][1]),
+        originalDescriptors[index],
+        'direct applyDamage restores the exact original descriptor for poisoned intrinsic ' + index
+      );
+    }
+    assert.equal(poisonInstalled, true,
+      'the nested layer descriptor trap poisoned intrinsics after module initialization');
+    assert.equal(poisonedIntrinsicCalls, 0,
+      'direct applyDamage never dispatches through the poisoned Array/Object/Number/Math intrinsics');
     assert.equal(failure, null,
-      'direct applyDamage completes after a nested descriptor trap poisons Array#push');
+      'direct applyDamage completes after the nested descriptor trap poisons same-realm intrinsics');
     assert.equal(result.blocked, 10);
     assert.equal(result.dealt, 0);
     assert.equal(result.hpAfter, 100);
