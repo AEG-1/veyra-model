@@ -1062,36 +1062,6 @@ const aegisObservedLogIds = [];
     ]
   }];
 
-  // R246 status observations describe an application or refresh.
-  if (aegisOverkillPolicyGroups.length === 0 && aegisRosterLedgerHypothesisGroups.length > 0) {
-    // A newly modeled foreign-protection possibility can enter the Engine
-    // damage path too. Keep the existing two allocation alternatives attached
-    // to the same exact Aegis event evidence rather than silently choosing one.
-    aegisOverkillPolicyGroups = [{
-      id: 'aegis-redirect-overkill-allocation',
-      rationale: 'The maintained Engine preserves the incoming 50/50 floor/remainder split and rejects when either participant share exceeds available HP. No source evidence selects cap versus overflow redistribution; both are explicit simulator-only alternatives and carry no probability.',
-      evidenceRefs: aegisEventEvidenceRefs,
-      options: [
-        {
-          id: 'cap_each_participant_at_available_hp',
-          assumption: 'Simulator assumption: retain each initial half-share and cap that participant at available HP; damage in excess of both participants’ capacities is discarded.',
-          evidenceClass: 'simulator_assumption',
-          evidenceRefs: aegisEventEvidenceRefs,
-          patches: [],
-          engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
-        },
-        {
-          id: 'redistribute_overflow_to_other_participant',
-          assumption: 'Simulator assumption: retain the initial half-share, then transfer only a participant’s excess share to the other participant; any amount beyond both participants’ remaining HP is discarded.',
-          evidenceClass: 'simulator_assumption',
-          evidenceRefs: aegisEventEvidenceRefs,
-          patches: [],
-          engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
-        }
-      ]
-    }];
-  }
-
   const aegisLedgerCarrierGroup = aegisHypothesisGroups[0]
     || aegisRosterLedgerHypothesisGroups[0]
     || aegisOverkillPolicyGroups[0]
