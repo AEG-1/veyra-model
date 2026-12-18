@@ -1881,14 +1881,24 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
           } catch (error) {
             // Actor-ledger unknownness/conflicts block a valid transition
             // preview; malformed formulas/operands stay in a separate class.
-            const sourceReadSetRejected = error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
-              && (error?.reason === 'source_changed_during_snapshot'
-                || error?.reason === 'snapshot_read_set_limit');
+            const actorResourceFields = [
+              'resource', 'advancedResource', 'advanced_resource',
+              'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
+              'alive'
+            ];
+            const actorSourceReadSetRejected =
+              error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+              && ['source_changed_during_snapshot', 'snapshot_read_set_limit'].includes(error?.reason)
+              && actorResourceFields.includes(error?.field);
             if (error?.code === 'RESOURCE_STATE_UNKNOWN'
                 || error?.code === 'RESOURCE_STATE_ALIAS_CONFLICT'
-                || sourceReadSetRejected) {
+                || actorSourceReadSetRejected) {
               values.candidate_resource_transition_preview_blocked_by_actor_state = 1;
             } else {
+              // The transition operands can be malformed independently of
+              // the actor's own resource ledger. In that case keep the useful
+              // actor resource feature from one standalone reducer snapshot.
+              actorResourceSnapshotAttempted = false;
               setTransitionDisposition('malformed');
             }
           }
