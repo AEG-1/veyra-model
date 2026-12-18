@@ -969,10 +969,12 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
     arrayKeys = Reflect.ownKeys(value);
     lengthDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
     slotDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(value, '0');
-    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+    if (!lengthDescriptor || lengthDescriptor.enumerable !== false
+        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
         || lengthDescriptor.value !== 1 || arrayKeys.length !== 2
         || !arrayKeys.includes('0') || !arrayKeys.includes('length')
-        || !slotDescriptor || !Object.prototype.hasOwnProperty.call(slotDescriptor, 'value')) {
+        || !slotDescriptor || slotDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(slotDescriptor, 'value')) {
       throw new TypeError('Frostfire patch must contain exactly one dense own-data effect record');
     }
     effectRecord = slotDescriptor.value;
@@ -995,8 +997,9 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
     const key = expectedKeys[keyIndex];
     const descriptor = recordDescriptors[key];
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      throw new TypeError('Frostfire effect fields must be own data properties');
+    if (!descriptor || descriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError('Frostfire effect fields must be enumerable own data properties');
     }
     effect[key] = descriptor.value;
   }
@@ -1012,6 +1015,10 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   if (expectedRemainingDamage < 1 || effect.remainingDamage !== expectedRemainingDamage) {
     throw new TypeError('Frostfire remainingDamage must match the Engine rounded owner-start tick remainder');
   }
+  // Return the detached descriptor snapshot. The source array/effect may be a
+  // Proxy; clone(option) must receive the validated plain value, never the
+  // caller's original object.
+  return [effect];
 }
 
 function hasSourceBoundDeadLifeState(unit) {
@@ -1979,12 +1986,23 @@ function buildLiveHypothesisSet({
           || !LIVE_EMPTY_ARRAY_IS_ARRAY(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
+      const normalizedPatches = [];
       for (let patchIndex = 0; patchIndex < option.patches.length; patchIndex += 1) {
         const patch = option.patches[patchIndex];
         record(patch, 'hypothesis patch');
-        validateHypothesisPatch({ ...patch, roster: baseline });
+        const normalizedValue = validateHypothesisPatch({ ...patch, roster: baseline });
+        if (patch.path[0] === 'frostfireEffects') {
+          normalizedPatches[patchIndex] = {
+            unitId: patch.unitId,
+            path: ['frostfireEffects'],
+            op: patch.op,
+            value: normalizedValue
+          };
+        } else {
+          normalizedPatches[patchIndex] = clone(patch);
+        }
       }
-      return clone(option);
+      return clone({ ...option, patches: normalizedPatches });
     });
     return { id: group.id, rationale: group.rationale, evidenceRefs: liveProviderArraySlice(group.evidenceRefs, 0), options };
   });
