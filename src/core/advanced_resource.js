@@ -317,7 +317,8 @@ function readAdvancedResource(unit, options = {}, sourceReadSet = null) {
   if (options === null) {
     throw new RESOURCE_TRANSITION_TYPE_ERROR('resource read options must be a record or undefined');
   }
-  const activeSourceReadSet = sourceReadSet || [];
+  const ownsSourceReadSet = sourceReadSet === null;
+  const activeSourceReadSet = ownsSourceReadSet ? [] : sourceReadSet;
   let maxOverride;
   if ((typeof options === 'object' || typeof options === 'function') && options !== null) {
     const maxEntry = readOwnResourceField(options, 'max', 'options.max', activeSourceReadSet);
@@ -337,7 +338,12 @@ function readAdvancedResource(unit, options = {}, sourceReadSet = null) {
   // override may supply the maximum when no stored maximum alias exists.
   const resourceEntries = readOwnResourceAliases(unit, RESOURCE_KEYS, activeSourceReadSet);
   const maxEntries = readOwnResourceAliases(unit, RESOURCE_MAX_KEYS, activeSourceReadSet);
-  resourceAssertReadSetStable(activeSourceReadSet, unknownResourceField);
+  // A caller-supplied read set belongs to a larger atomic preview. Defer its
+  // confirmation until that caller has captured all related inputs (including
+  // transition operands and alive); standalone reads still validate here.
+  if (ownsSourceReadSet) {
+    resourceAssertReadSetStable(activeSourceReadSet, unknownResourceField);
+  }
   const unknownResourceFields = [];
   const unknownResourceMaxFields = [];
   for (let index = 0; index < resourceEntries.length; index += 1) {
@@ -854,7 +860,8 @@ function snapshotResourceTransition(transition, sourceReadSet = null) {
   }
 
   const snapshot = RESOURCE_TRANSITION_CREATE(null);
-  const activeSourceReadSet = sourceReadSet || [];
+  const ownsSourceReadSet = sourceReadSet === null;
+  const activeSourceReadSet = ownsSourceReadSet ? [] : sourceReadSet;
   const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula', activeSourceReadSet);
   if (formulaEntry.present) {
     let formula = formulaEntry.value;
@@ -887,8 +894,10 @@ function snapshotResourceTransition(transition, sourceReadSet = null) {
       configurable: false
     });
     if (formula) {
-      resourceAssertReadSetStable(activeSourceReadSet, field =>
-        invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+      if (ownsSourceReadSet) {
+        resourceAssertReadSetStable(activeSourceReadSet, field =>
+          invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+      }
       return RESOURCE_TRANSITION_FREEZE(snapshot);
     }
   }
@@ -909,8 +918,10 @@ function snapshotResourceTransition(transition, sourceReadSet = null) {
       });
     }
   }
-  resourceAssertReadSetStable(activeSourceReadSet, field =>
-    invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+  if (ownsSourceReadSet) {
+    resourceAssertReadSetStable(activeSourceReadSet, field =>
+      invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+  }
   return RESOURCE_TRANSITION_FREEZE(snapshot);
 }
 
