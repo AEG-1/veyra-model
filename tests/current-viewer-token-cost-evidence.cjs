@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 global.__require = id => require(path.join(__dirname, '..', id));
+global.__nativeRequire = require;
+global.nativeRequire = require;
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const { createGameClientActionTransport } = require('../runtime/adapters/game_client_action_transport.js');
