@@ -3432,5 +3432,9 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
+// Bind the integrity baseline before any caller-owned resolveAttack input or
+// adapter snapshot can execute a same-realm Proxy/getter callback.
+initializeRiderSnapshotIntrinsicGuard();
+
 module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot, snapshotRiderOutcomes };
 
