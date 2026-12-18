@@ -1871,7 +1871,7 @@ assert.throws(
 // or maxHP must abort before any stale tick commits, while preserving the
 // caller's newly published input value.
 for (const mutation of [
-  { field: 'bleedStacks', nextValue: 2, initialValue: 1 },
+  { field: 'bleedStacks', nextValue: 2, initialValue: 1000 },
   { field: 'maxHP', nextValue: 2000, initialValue: 1000 }
 ]) {
   const unit = makeCombatant({
