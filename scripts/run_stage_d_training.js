@@ -474,8 +474,12 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   '.github/workflows/plan07-stage-d-training.yml'
 ]);
 const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
-  ...LOCKED_SOURCE_PATHS,
+  ...LOCKED_SOURCE_PATHS.filter(relativePath => ![
+    'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
+    'data/plan07_simulator_root_seed_manifest_r557_v3.json'
+  ].includes(relativePath)),
   'config/engine-module-inventory.json',
+  'docs/PLAN07_STAGE_D_R557_V4_PREREGISTRATION.md',
   'data/plan07_simulator_root_seed_manifest_r557_v4.json',
   'scripts/run_stage_d_training_r557_v4.js',
   'tests/plan07-stage-d-r557-v4-training-lock-contract.cjs',
@@ -486,7 +490,51 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'src/strategy/strategic_value_observation.js',
   'training/wpr/policy_win_features_r557_v2.js',
   'tests/public-state-win-features-r557-v2-contract.cjs',
-  'tests/strategic-observation-source-snapshot-contract.cjs'
+  'tests/strategic-observation-source-snapshot-contract.cjs',
+  'tests/supported-subset-1v1-wpr-integration.cjs',
+  'tests/witch-hunt-mark-own-data-contract.cjs',
+  'tests/party-armor-penetration-atomic-commit-contract.cjs',
+  'tests/poison-counter-own-data-contract.cjs',
+  'tests/bleed-counter-own-data-contract.cjs',
+  'tests/native-token-ledger-settlement-transaction-contract.cjs',
+  'tests/current-viewer-token-cost-evidence.cjs',
+  'tests/native-action-target-identity-contract-r817.cjs',
+  'tests/engine-skill-riders-own-data-contract.cjs',
+  'tests/live-hypothesis-decision-contract.cjs',
+  'tests/live-mechanics-hypothesis-provider-contract.cjs',
+  'tests/opponent-policy-engine-poison-bloom-r824.cjs',
+  'tests/opponent-policy-ensemble-r824.cjs',
+  'tests/opponent-policy-r377-component-identity-contract.cjs',
+  'scripts/run_stage_d_calibration_r557_v4.js',
+  'tests/plan07-stage-d-calibration-runner-r557-v4.cjs',
+  'src/core/native_turn_preparation.js',
+  'src/core/shield_ledger.js',
+  'src/core/advanced_resource.js',
+  'tests/native-turn-counter-own-data-contract.cjs',
+  'tests/advanced-resource-alias-consistency.cjs',
+  'tests/chaos-eruption-recipient-contract.cjs',
+  'tests/native-turn-support-shield-transaction-contract.cjs',
+  'tests/shield-damage-formula-support.cjs',
+  'tests/independent-sibling-audit-meteor-sigil-r182-r535.cjs',
+  'scripts/audit_model_selection_readiness.js',
+  'tests/plan07-model-selection-readiness-r494.cjs',
+  'src/actions/aegis_recipient_sets_shared.js',
+  'src/actions/current_viewer_skill_descriptor_metadata.js',
+  'src/core/native_transition.js',
+  'tests/aegis-intervention-lifecycle-hypothesis-sensitivity.cjs',
+  'tests/game-client-state-roster-own-data-contract.cjs',
+  'tests/witch-hunt-live-source-noninference-contract.cjs',
+  'tests/witch-hunt-native-owner-flag-descriptor-contract.cjs',
+  'tests/feature-boundary-canaries-r513.cjs',
+  'tests/cost-resource-formula-support.cjs',
+  'tests/healing-revive-formula-support.cjs',
+  'tests/strategic-observable-hypothesis-scenario-r267.cjs',
+  'tests/timed-modifier-safe-integer-consumption.cjs',
+  'tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs',
+  'tests/aegis-recipient-sets-iterator-independent-contract.cjs',
+  'src/core/sha256.js',
+  'tests/sha256-stable-iterator-contract.cjs',
+  'tests/offline-scheduler-bound-root-r511.cjs'
 ]);
 function lockedSourcePathsForProtocol() {
   return IS_R557_V4 ? LOCKED_SOURCE_PATHS_V4 : LOCKED_SOURCE_PATHS;
@@ -545,9 +593,15 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
       });
     }
   }
-  const legalProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501({
-    unresolvedAvailabilityPolicy: 'exclude_skill'
-  });
+  const legalProviderFactory = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501;
+  const legalProviderId = legalProviderFactory?.providerId;
+  const legalProviderConfigSha256 = legalProviderFactory?.providerConfigSha256;
+  if (typeof legalProviderId !== 'string' || !legalProviderId
+      || typeof legalProviderConfigSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/.test(legalProviderConfigSha256)) {
+    fail('static native legal-action provider identity is unavailable for preregistration',
+      'STAGE_D_LOCK_LEGAL_PROVIDER_IDENTITY_MISSING');
+  }
   const featureProvider = Stack.SelfPlay.resolveRegisteredRolloutFeatureProvider(WPR_FEATURE_PROVIDER_ID);
   if (!featureProvider) fail('registered WPR public-state feature provider is unavailable for lock', 'STAGE_D_LOCK_WPR_PROVIDER_MISSING');
   const skillBook = require(path.join(ROOT, 'data', 'skill_book.json'));
@@ -566,7 +620,9 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
     protocolIdentity: {
       issueNumber: 488,
       planSha256: sourceSha256['PLAN.md'],
-      stageDProtocolSha256: sourceSha256['docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md']
+      stageDProtocolSha256: sourceSha256[IS_R557_V4
+        ? 'docs/PLAN07_STAGE_D_R557_V4_PREREGISTRATION.md'
+        : 'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md']
     },
     r557: {
       rootGeneratorId: rootGeneratorConfig.rootGeneratorId,
@@ -579,8 +635,8 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
     cells: cells.sort((a, b) => a.cellKey.localeCompare(b.cellKey)),
     providers: {
       legalAction: {
-        id: legalProvider.providerId,
-        configSha256: legalProvider.providerConfigSha256,
+        id: legalProviderId,
+        configSha256: legalProviderConfigSha256,
         evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION_ONLY',
         actorLoadoutAuthenticated: false,
         tier0Eligible: false,
@@ -2176,88 +2232,19 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
   };
 }
 /** Training uses the exact automatically preregistered #488 protocol identity; no human approval comment is required. */
-async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH,
-  receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
-  const trainingLock = await validateTrainingRunLock(api, lockPath);
-  validateLockedCandidateWprBudget(trainingLock);
-  const candidateCoverage = await loadCandidateCoverageForDevelopment(api, receiptPath, verificationOptions);
-  return prepareTrainingRunInputsInternal(api, candidateCoverage, {
-    allowKnownSubsetDiagnostic: !candidateCoverage
-  });
+async function prepareTrainingRunInputs() {
+  fail('R557 root preparation is available only through explicit --execute-training',
+    'STAGE_D_EXECUTION_EXPLICIT_REQUIRED');
 }
 
 /**
- * The bounded one-cell integration test may exercise only R557 training roots
- * in pull-request CI. This path is not exported as a production execution
- * command, cannot run on workflow_dispatch/main, and never persists artifacts.
+ * PR/push validation must remain no-root. This compatibility surface is kept
+ * only to return a typed failure to older callers; all root preparation is
+ * reachable only from runTrainingRun() after its private capability check.
  */
-function prepareTrainingRunInputsForIntegrationTest(api = require(BUNDLE_PATH)) {
-  if (process.env.GITHUB_ACTIONS !== 'true'
-      || process.env.GITHUB_EVENT_NAME !== 'pull_request') {
-    fail('test-only R557 root preparation is restricted to pull-request CI',
-      'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED');
-  }
-  const prepared = prepareTrainingRunInputsInternal(api, null, { allowKnownSubsetDiagnostic: true });
-  const preparedCells = new WeakSet(prepared.preparedCells);
-  const executedCells = new WeakSet();
-  Object.defineProperty(prepared, 'runCellForIntegrationTest', {
-    configurable: false,
-    enumerable: false,
-    writable: false,
-    value: cell => {
-      if (process.env.GITHUB_ACTIONS !== 'true'
-          || process.env.GITHUB_EVENT_NAME !== 'pull_request') {
-        fail('test-only cell execution is restricted to pull-request CI',
-          'STAGE_D_TEST_ONLY_CELL_EXECUTION_NOT_AUTHORIZED');
-      }
-      if (!cell || typeof cell !== 'object' || !preparedCells.has(cell)) {
-        fail('test-only execution accepts only a cell from this exact prepared integration object',
-          'STAGE_D_TEST_ONLY_CELL_NOT_FROM_PREPARATION');
-      }
-      if (executedCells.has(cell)) {
-        fail('the bounded one-cell integration diagnostic may execute a prepared cell only once',
-          'STAGE_D_TEST_ONLY_CELL_ALREADY_EXECUTED');
-      }
-      if (cell.key !== 'engine_vs_defense_ai::5v5'
-          || !Array.isArray(cell.scenarios) || cell.scenarios.length !== 12) {
-        fail('test-only execution is limited to the fixed engine_vs_defense_ai 5v5 training cell',
-          'STAGE_D_TEST_ONLY_CELL_SCOPE_INVALID');
-      }
-      const selectedRoots = cell.scenarios.slice(0, 11);
-      if (selectedRoots.length !== 11
-          || selectedRoots.some(scenario => scenario.splitPartition !== TRAINING_SPLIT
-            || scenario.rootClusterManifestSha256 !== prepared.rootClusterManifest.sha256)) {
-        fail('test-only execution roots are not the fixed eleven training roots bound to the R557 manifest',
-          'STAGE_D_TEST_ONLY_ROOT_SCOPE_INVALID');
-      }
-      const selectedClusters = new Set(selectedRoots.map(scenario => scenario.initialStateCluster));
-      if (selectedClusters.size !== 11) {
-        fail('test-only execution requires eleven distinct training root clusters',
-          'STAGE_D_TEST_ONLY_ROOT_SCOPE_INVALID');
-      }
-      const testCell = {
-        ...cell,
-        scenarios: selectedRoots,
-        rootDecisionReceipts: cell.rootDecisionReceipts.filter(row =>
-          selectedClusters.has(row.initialStateCluster)),
-        actionOracleScenarios: cell.actionOracleScenarios.filter(scenario =>
-          selectedClusters.has(scenario.initialStateCluster))
-      };
-      if (testCell.rootDecisionReceipts.length !== 11
-          || testCell.actionOracleScenarios.length !== 22) {
-        fail('test-only execution receipts do not reconcile to the fixed eleven-root subset',
-          'STAGE_D_TEST_ONLY_ROOT_SCOPE_INVALID');
-      }
-      const skillNames = Object.keys(require(path.join(ROOT, 'data', 'skill_book.json')).skills).sort();
-      executedCells.add(cell);
-      return runPreparedCell(api, testCell, {
-        maxPlies: 160,
-        actionFeatureNames: createFeatureSchema(skillNames),
-        skillNames
-      });
-    }
-  });
-  return prepared;
+function prepareTrainingRunInputsForIntegrationTest() {
+  fail('test-only R557 root preparation is not authorized in CI',
+    'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED');
 }
 function runPreparedCell(api, cell, options) {
   const Stack = trainingModules();
@@ -2540,29 +2527,61 @@ function runPreparedCell(api, cell, options) {
   };
 }
 function parseArgs(argv) {
-  const options = { output: null, writeLock: null, lockPath: null, checkLock: false, verifyPreregistration: false };
+  const options = {
+    output: null,
+    outputCount: 0,
+    writeLock: null,
+    writeLockCount: 0,
+    lockPath: null,
+    lockPathCount: 0,
+    checkLock: false,
+    verifyPreregistration: false,
+    executeTrainingCount: 0
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--check-lock') {
+    if (arg === '--execute-training') {
+      options.executeTrainingCount += 1;
+    } else if (arg === '--check-lock') {
       options.checkLock = true;
     } else if (arg === '--verify-preregistration') {
       options.verifyPreregistration = true;
     } else if (arg === '--write-lock') {
+      options.writeLockCount += 1;
+      if (options.writeLockCount > 1) {
+        fail('--write-lock may be supplied only once', 'STAGE_D_ARGUMENT_INVALID');
+      }
       options.writeLock = argv[++index];
       if (!options.writeLock) fail('--write-lock requires a path', 'STAGE_D_ARGUMENT_INVALID');
     } else if (arg === '--lock-path') {
+      options.lockPathCount += 1;
+      if (options.lockPathCount > 1) {
+        fail('--lock-path may be supplied only once', 'STAGE_D_ARGUMENT_INVALID');
+      }
       options.lockPath = argv[++index];
       if (!options.lockPath) fail('--lock-path requires a path', 'STAGE_D_ARGUMENT_INVALID');
     } else if (arg === '--output') {
+      options.outputCount += 1;
+      if (options.outputCount > 1) {
+        fail('--output may be supplied only once', 'STAGE_D_ARGUMENT_INVALID');
+      }
       options.output = argv[++index];
       if (!options.output) fail('--output requires a path', 'STAGE_D_ARGUMENT_INVALID');
     } else {
       fail('unsupported command-line option: ' + arg, 'STAGE_D_ARGUMENT_INVALID');
     }
   }
+  if (options.executeTrainingCount > 1) {
+    fail('--execute-training may be supplied only once', 'STAGE_D_ARGUMENT_INVALID');
+  }
   return options;
 }
-async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
+const TRAINING_EXECUTION_CAPABILITY = Symbol('R557 explicit training execution capability');
+async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}, executionCapability = null) {
+  if (executionCapability !== TRAINING_EXECUTION_CAPABILITY) {
+    fail('R557 training root generation is available only through the explicit --execute-training command',
+      'STAGE_D_EXECUTION_EXPLICIT_REQUIRED');
+  }
   // The preregistered identity is checked before any R557 root or R273 match is created.
   // Execution budgets come only from this exact source-bound lock; CLI overrides are not accepted.
   const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
@@ -2690,6 +2709,36 @@ function LearningDigest(Stack, value) {
 }
 async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
+  const preregistrationCount = [
+    options.verifyPreregistration,
+    options.checkLock,
+    Boolean(options.writeLock)
+  ].filter(Boolean).length;
+  if (preregistrationCount > 1) {
+    fail('preregistration/check modes cannot be combined', 'STAGE_D_ARGUMENT_INVALID');
+  }
+  if (IS_R557_V4) {
+    const preregistrationMode = preregistrationCount === 1;
+    if ((options.executeTrainingCount === 1 && preregistrationMode)
+        || (options.executeTrainingCount === 0 && !preregistrationMode)) {
+      fail('R557.4 training execution requires explicit --execute-training; preregistration modes cannot be combined with execution',
+        'STAGE_D_EXECUTION_EXPLICIT_REQUIRED');
+    }
+    if (options.executeTrainingCount === 1
+        && (options.lockPathCount !== 1 || options.outputCount !== 1)) {
+      fail('R557.4 training execution requires exactly one --lock-path and one --output',
+        'STAGE_D_ARGUMENT_INVALID');
+    }
+  } else {
+    // R557.3's one-shot training namespace is consumed. Keep only explicit
+    // read-only inspection of an existing historical lock.
+    const readOnlyInspection = options.checkLock !== options.verifyPreregistration;
+    if (options.executeTrainingCount !== 0 || !readOnlyInspection || options.writeLock
+        || options.outputCount !== 0 || options.lockPathCount !== 1) {
+      fail('R557.3 training protocol is retired; only explicit read-only lock inspection is available',
+        'STAGE_D_R557_V3_RETIRED');
+    }
+  }
   if (options.verifyPreregistration) {
     const api = require(BUNDLE_PATH);
     const lock = await validateTrainingRunLock(api, options.lockPath || DEFAULT_TRAINING_LOCK_PATH);
@@ -2724,7 +2773,7 @@ async function main(argv = process.argv.slice(2)) {
     process.stdout.write(JSON.stringify({ status: lock.status, schema: lock.schema, lockSha256: lock.lockSha256, output: options.writeLock }) + '\n');
     return 0;
   }
-  const receipt = await runTrainingRun(require(BUNDLE_PATH), options);
+  const receipt = await runTrainingRun(require(BUNDLE_PATH), options, TRAINING_EXECUTION_CAPABILITY);
   const counts = {
     cells: receipt.cells.length,
     trainingRoots: receipt.source.rootCount,
@@ -2738,7 +2787,7 @@ async function main(argv = process.argv.slice(2)) {
     schema: receipt.schema,
     receiptSha256: receipt.receiptSha256,
     counts,
-    output: parseArgs(argv).output || 'stdout_only'
+    output: options.output || 'stdout_only'
   }, null, 2) + '\n');
   return 0;
 }
