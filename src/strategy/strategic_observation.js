@@ -334,6 +334,15 @@ function appendActorObservationArrayValue(array, value) {
 // player-profile data. Current legal actions and explicitly supplied actor-known
 // skills are the only skill knowledge included for the acting unit.
 
+// Keep own-but-unreadable resource aliases as explicit undefined values in the
+// public projection. The shared reducer treats them as unknown, preventing a
+// readable canonical alias from masking an accessor-backed alternate alias.
+const ADVANCED_RESOURCE_OBSERVATION_FIELDS = actorObservationSetFromArray([
+  'resource', 'advancedResource', 'advanced_resource',
+  'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
+  'advancedResourceName', 'advanced_resource_name'
+]);
+
 const PUBLIC_UNIT_FIELDS = Object.freeze([
   'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
   'tokens', 'tokensMax', 'resource', 'advancedResource', 'advanced_resource',
@@ -960,7 +969,9 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
       continue;
     }
     const value = safeScalar(rawValue);
-    if (value !== undefined) output.public[field] = value;
+    if (value !== undefined || actorObservationSetHas(ADVANCED_RESOURCE_OBSERVATION_FIELDS, field)) {
+      output.public[field] = value;
+    }
   }
   if (String(unit.id) === String(actorId)) {
     output.actorPrivate = {};
