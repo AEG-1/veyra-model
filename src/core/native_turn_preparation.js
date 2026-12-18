@@ -55,6 +55,11 @@ function preflightOwnerShieldLedger(actor) {
     // after every shield input has been proven to be own data.
     effects.inspectShieldLedger(actor);
   } catch (error) {
+    // Use only the descriptor reader's captured identity in this catch path.
+    // Re-reading actor.id/shield here could re-enter a Proxy get trap after the
+    // snapshot rejected the caller-owned record.
+    const actorId = typeof error?.unitId === 'string' ? error.unitId : null;
+    const actorLabel = actorId || 'unit';
     const field = error && error.field;
     const shieldLayerFields = [
       'oathShieldLayer',
@@ -82,13 +87,12 @@ function preflightOwnerShieldLedger(actor) {
       && shieldLayerField;
     if (shieldLayerAccessor) {
       fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
-        String(actor.id) + '.' + field + ' must be an own data shield layer before owner-turn expiry',
-        { actorId: String(actor.id), field, reason: 'accessor', causeCode: error.code });
+        actorLabel + '.' + field + ' must be an own data shield layer before owner-turn expiry',
+        { actorId, field, reason: 'accessor', causeCode: error.code });
     }
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id} has invalid canonical shield ledger state`, {
-      actorId: String(actor.id), field: error.field || 'shieldLedger',
-      causeCode: error.code || null, shield: actor.shield,
-      reviveShieldAmount: actor.reviveShieldAmount
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', actorLabel + ' has invalid canonical shield ledger state', {
+      actorId, field: error.field || 'shieldLedger',
+      causeCode: error.code || null
     });
   }
 }

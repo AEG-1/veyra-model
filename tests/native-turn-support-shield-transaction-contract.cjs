@@ -231,6 +231,44 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
 }
 
 {
+  const actor = makeActor('r526-rg-proxy-id-no-reentry');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const actorId = actor.id;
+  const originalLayer = actor.radiantGuardShieldLayer;
+  const originalShield = actor.shield;
+  let idReads = 0;
+  Object.defineProperty(actor, 'radiantGuardShieldLayer', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      throw new Error('shield-layer accessor must be rejected from its descriptor');
+    }
+  });
+  const proxy = new Proxy(actor, {
+    get(target, field, receiver) {
+      if (field === 'id') {
+        idReads += 1;
+        if (idReads > 2) throw new Error('Native shield rejection re-read Proxy actor.id');
+      }
+      return Reflect.get(target, field, receiver);
+    }
+  });
+
+  assert.throws(() => api.nativeTurnPreparation.createNativeTurnLifecycle()
+    .prepareActorTurn([proxy], actorId), error => {
+      assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+      assert.equal(error.field, 'radiantGuardShieldLayer');
+      assert.equal(error.reason, 'accessor');
+      return true;
+    });
+  assert.equal(idReads, 2,
+    'Native error translation must use captured error.unitId and never re-read actor.id');
+  assert.equal(actor.shield, originalShield);
+  assert.equal(actor.radiantGuardShieldLayer, originalLayer,
+    'rejecting a shield accessor must not replace the original layer');
+}
+
+{
   const actor = makeActor('r526-rg-nested-accessor-first-read');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
   const originalLayer = actor.radiantGuardShieldLayer;
