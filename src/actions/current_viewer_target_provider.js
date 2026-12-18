@@ -1,6 +1,23 @@
 
 'use strict';
 
+// Stable R423 error metadata is part of the same-realm target-provider boundary.
+// Do not route typed rejection through mutable Error.prototype setters or
+// ambient constructors after a caller-owned context Proxy has run.
+const R423_ERROR = Error;
+const R423_DEFINE_PROPERTY = Object.defineProperty;
+
+function r423Error(message, code) {
+  const error = new R423_ERROR(message);
+  R423_DEFINE_PROPERTY(error, 'code', {
+    value: code,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+  return error;
+}
+
 const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
 
 const { sha256Hex } = __require('src/core/sha256.js');
@@ -27,14 +44,10 @@ function createReviveRecipientStateProjection({
 }) {
   const canonicalDescriptor = skillBook().skills[skillName];
   if (!canonicalDescriptor || typeof canonicalDescriptor !== 'object' || Array.isArray(canonicalDescriptor)) {
-    throw Object.assign(new Error('R423 Revive projection requires the canonical skill-book descriptor'), {
-      code: 'R423_REVIVE_PROJECTION_CANONICAL_DESCRIPTOR_MISSING'
-    });
+    throw r423Error('R423 Revive projection requires the canonical skill-book descriptor', 'R423_REVIVE_PROJECTION_CANONICAL_DESCRIPTOR_MISSING');
   }
   if (!identity || typeof identity !== 'object' || Array.isArray(identity)) {
-    throw Object.assign(new Error('R423 Revive projection requires the resolved same-response descriptor identity'), {
-      code: 'R423_REVIVE_PROJECTION_IDENTITY_MISSING'
-    });
+    throw r423Error('R423 Revive projection requires the resolved same-response descriptor identity', 'R423_REVIVE_PROJECTION_IDENTITY_MISSING');
   }
 
   // Raw identity and battle keys are used only as inputs to context-bound
@@ -71,9 +84,7 @@ function createReviveRecipientStateProjection({
   const recipients = targetDomain.map(unit => {
     const battleKey = String(unit.key ?? '');
     if (!battleKey) {
-      throw Object.assign(new Error('R423 Revive projection cannot bind a same-side response row to its battle key'), {
-        code: 'R423_REVIVE_PROJECTION_TARGET_IDENTITY_MISSING'
-      });
+      throw r423Error('R423 Revive projection cannot bind a same-side response row to its battle key', 'R423_REVIVE_PROJECTION_TARGET_IDENTITY_MISSING');
     }
     return {
       targetKey: sha256Hex({
@@ -166,9 +177,7 @@ function createCurrentViewerR244TargetProviderR423({
     }
     const callbackBinding = context.runtimeProviderCallbackBinding;
     if (!callbackBinding || callbackBinding.callbackKind !== 'targetProvider') {
-      throw Object.assign(new Error('R423 target provider requires the exact engine-created callback binding'), {
-        code: 'R423_TARGET_CALLBACK_BINDING_MISSING'
-      });
+      throw r423Error('R423 target provider requires the exact engine-created callback binding', 'R423_TARGET_CALLBACK_BINDING_MISSING');
     }
     const side = context.gameClientBattleSide;
     const normalizedSnapshot = context.gameClientNormalizedState;
@@ -188,9 +197,7 @@ function createCurrentViewerR244TargetProviderR423({
           || inventoryObservation.actorUnitKey !== normalizedSnapshot.turn?.key
           || inventoryObservation.actorSide !== normalizedSnapshot.turn?.side
           || inventoryObservation.pageUserId !== normalizedSnapshot.me?.userId) {
-        throw Object.assign(new Error('R423 requires the normalizer-issued pre-callback R244 state and inventory capabilities'), {
-          code: 'R423_TARGET_R244_SNAPSHOT_MISSING'
-        });
+        throw r423Error('R423 requires the normalizer-issued pre-callback R244 state and inventory capabilities', 'R423_TARGET_R244_SNAPSHOT_MISSING');
       }
       normalized = normalizedSnapshot;
       inventorySkillRows = inventoryObservation.skills;
@@ -210,9 +217,7 @@ function createCurrentViewerR244TargetProviderR423({
     const nativeIdToBattleKey = context.gameClientNativeIdToBattleKey;
     if (!nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object'
         || Array.isArray(nativeIdToBattleKey)) {
-      throw Object.assign(new Error('R423 requires the Engine-created native ID to source battle-key bridge'), {
-        code: 'R423_NATIVE_ID_BRIDGE_MISSING'
-      });
+      throw r423Error('R423 requires the Engine-created native ID to source battle-key bridge', 'R423_NATIVE_ID_BRIDGE_MISSING');
     }
     const mappedActorBattleKey = Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, actorId)
       ? String(nativeIdToBattleKey[actorId] ?? '') : '';
@@ -223,43 +228,33 @@ function createCurrentViewerR244TargetProviderR423({
         || mappedActorBattleKey !== String(normalized.turn.key)
         || String(context.gameClientActorBattleKey ?? '') !== mappedActorBattleKey
         || String(actor.side) !== String(side)) {
-      throw Object.assign(new Error('R423 target enumeration is bound to the exact living current account actor and mapped source battle key'), {
-        code: 'R423_TARGET_DECISION_BINDING_MISMATCH'
-      });
+      throw r423Error('R423 target enumeration is bound to the exact living current account actor and mapped source battle key', 'R423_TARGET_DECISION_BINDING_MISMATCH');
     }
 
     // Reuse R422's whole-descriptor integrity check. It binds match, cursor,
     // turn, actor, account, page USER_ID type and every raw me.skills field.
     const resolvedDescriptor = resolveCurrentViewerSkillDescriptorBinding(context, actorId, skill.name);
     if (!resolvedDescriptor || !resolvedDescriptor.descriptor) {
-      throw Object.assign(new Error(`R423 cannot resolve the same-response descriptor for ${skill.name}`), {
-        code: 'R423_TARGET_DESCRIPTOR_MISSING'
-      });
+      throw r423Error(`R423 cannot resolve the same-response descriptor for ${skill.name}`, 'R423_TARGET_DESCRIPTOR_MISSING');
     }
     const descriptor = resolvedDescriptor.descriptor;
     const liveSkills = inventorySkillRows.filter(row => row.name === skill.name);
     if (liveSkills.length !== 1 || String(liveSkills[0].id) !== String(descriptor.id)
         || String(liveSkills[0].targetType ?? '') !== String(descriptor.targetType ?? '')) {
-      throw Object.assign(new Error(`R423 descriptor identity is not unique/current for ${skill.name}`), {
-        code: 'R423_TARGET_DESCRIPTOR_IDENTITY_MISMATCH'
-      });
+      throw r423Error(`R423 descriptor identity is not unique/current for ${skill.name}`, 'R423_TARGET_DESCRIPTOR_IDENTITY_MISMATCH');
     }
 
     const responseRoster = [...normalized.teams.ally, ...normalized.teams.enemy];
     const liveByKey = new Map();
     for (const unit of responseRoster) {
       if (liveByKey.has(String(unit.key))) {
-        throw Object.assign(new Error('R423 source roster contains duplicate keys'), {
-          code: 'R423_TARGET_CLIENT_ROSTER_DUPLICATE'
-        });
+        throw r423Error('R423 source roster contains duplicate keys', 'R423_TARGET_CLIENT_ROSTER_DUPLICATE');
       }
       liveByKey.set(String(unit.key), unit);
     }
     const nativeIds = Object.keys(nativeIdToBattleKey);
     if (nativeIds.length !== roster.length) {
-      throw Object.assign(new Error('R423 native ID bridge must cover the complete Engine roster exactly once'), {
-        code: 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE'
-      });
+      throw r423Error('R423 native ID bridge must cover the complete Engine roster exactly once', 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE');
     }
     // The adapter roster binds Engine-local IDs to response battle keys and
     // verifies value consistency only. Source member types must come from the
@@ -287,9 +282,7 @@ function createCurrentViewerR244TargetProviderR423({
       if (!id || !mappedKey || nativeIdByBattleKey.has(mappedKey)
           || !live || String(unit.side) !== String(live.side)
           || unit.alive !== live.alive || !hpMatchesSource) {
-        throw Object.assign(new Error('R423 native/source roster identity mapping is inconsistent'), {
-          code: 'R423_TARGET_NATIVE_ROSTER_MISMATCH'
-        });
+        throw r423Error('R423 native/source roster identity mapping is inconsistent', 'R423_TARGET_NATIVE_ROSTER_MISMATCH');
       }
       nativeIdByBattleKey.set(mappedKey, id);
       liveByNativeId.set(id, live);
@@ -297,9 +290,7 @@ function createCurrentViewerR244TargetProviderR423({
     }
     if (liveByNativeId.size !== liveByKey.size || mappedBattleKeys.size !== liveByKey.size
         || [...liveByKey.keys()].some(key => !mappedBattleKeys.has(key))) {
-      throw Object.assign(new Error('R423 native roster does not account for every R244 combatant exactly once'), {
-        code: 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE'
-      });
+      throw r423Error('R423 native roster does not account for every R244 combatant exactly once', 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE');
     }
 
     const reviveRecipientStateProjection = skill.kind === 'revive'
