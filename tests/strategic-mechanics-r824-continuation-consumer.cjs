@@ -409,6 +409,13 @@ let poisonedNativeNumberIsIntegerCalls = 0;
 let poisonedNativeNumberIsFiniteCalls = 0;
 let poisonedNativeStringCalls = 0;
 let poisonedNativeStringTrimCalls = 0;
+const poisonedNativeStringMethodCalls = Object.create(null);
+const nativeStringMethods = ['includes', 'endsWith', 'replace', 'localeCompare', 'slice', 'toLowerCase'];
+const originalNativeStringMethodDescriptors = Object.create(null);
+for (const method of nativeStringMethods) {
+  poisonedNativeStringMethodCalls[method] = 0;
+  originalNativeStringMethodDescriptors[method] = Object.getOwnPropertyDescriptor(String.prototype, method);
+}
 const poisonedNativeNumber = function PoisonedNativeNumber() {
   poisonedNativeNumberConstructorCalls += 1;
   throw new Error('Native target validation must use the captured Number constructor');
@@ -580,6 +587,16 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
         throw new Error('Native post-target validation must use captured String.prototype.trim');
       }
     });
+    for (const method of nativeStringMethods) {
+      const original = originalNativeStringMethodDescriptors[method];
+      Object.defineProperty(String.prototype, method, {
+        ...original,
+        value() {
+          poisonedNativeStringMethodCalls[method] += 1;
+          throw new Error('Native post-target validation must use captured String.prototype.' + method);
+        }
+      });
+    }
     return { complete: true, evidence: nonEmptyNativeEvidence,
       targets: [{ targetId, targetCount: 1 }], coverage };
   },
@@ -622,6 +639,9 @@ try {
   Object.defineProperty(globalThis, 'Number', originalNativeGlobalNumberDescriptor);
   Object.defineProperty(globalThis, 'String', originalNativeGlobalStringDescriptor);
   Object.defineProperty(String.prototype, 'trim', originalNativeStringTrimDescriptor);
+  for (const method of nativeStringMethods) {
+    Object.defineProperty(String.prototype, method, originalNativeStringMethodDescriptors[method]);
+  }
   for (const method of nativeCollectionMethods) {
     Object.defineProperty(Array.prototype, method, originalNativeCollectionDescriptors[method]);
   }
@@ -660,6 +680,10 @@ assert.equal(poisonedNativeStringCalls, 0,
   'Native target identity and side validation must use the captured String constructor');
 assert.equal(poisonedNativeStringTrimCalls, 0,
   'Native target/coverage/envelope validation must use captured String.prototype.trim');
+for (const method of nativeStringMethods) {
+  assert.equal(poisonedNativeStringMethodCalls[method], 0,
+    'Native post-target validation must use captured String.prototype.' + method);
+}
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];

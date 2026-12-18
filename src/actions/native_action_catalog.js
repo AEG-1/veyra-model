@@ -14,6 +14,12 @@ const TOKEN_BOUNDARY_NUMBER_IS_INTEGER = Number.isInteger;
 const TOKEN_BOUNDARY_NUMBER_IS_FINITE = Number.isFinite;
 const TOKEN_BOUNDARY_STRING = String;
 const TOKEN_BOUNDARY_STRING_TRIM = String.prototype.trim;
+const TOKEN_BOUNDARY_STRING_INCLUDES = String.prototype.includes;
+const TOKEN_BOUNDARY_STRING_ENDS_WITH = String.prototype.endsWith;
+const TOKEN_BOUNDARY_STRING_REPLACE = String.prototype.replace;
+const TOKEN_BOUNDARY_STRING_LOCALE_COMPARE = String.prototype.localeCompare;
+const TOKEN_BOUNDARY_STRING_SLICE = String.prototype.slice;
+const TOKEN_BOUNDARY_STRING_TO_LOWER_CASE = String.prototype.toLowerCase;
 const TOKEN_BOUNDARY_ARRAY_CONSTRUCTOR = Array;
 const TOKEN_BOUNDARY_OBJECT_CREATE = Object.create;
 const TOKEN_BOUNDARY_OBJECT_PROTOTYPE = Object.prototype;
@@ -147,6 +153,31 @@ function tokenBoundarySetHas(set, value) {
 
 function tokenBoundaryStringTrim(value) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TRIM, value, []);
+}
+
+function tokenBoundaryStringIncludes(value, search) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_INCLUDES, value, [search]);
+}
+
+function tokenBoundaryStringEndsWith(value, search) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_ENDS_WITH, value, [search]);
+}
+
+function tokenBoundaryStringReplace(value, search, replacement) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_REPLACE, value, [search, replacement]);
+}
+
+function tokenBoundaryStringLocaleCompare(value, other) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_LOCALE_COMPARE, value, [other]);
+}
+
+function tokenBoundaryStringSlice(value, start, end) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_SLICE, value,
+    end === undefined ? [start] : [start, end]);
+}
+
+function tokenBoundaryStringToLowerCase(value) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TO_LOWER_CASE, value, []);
 }
 
 function tokenBoundarySetFromArray(values) {
@@ -1526,7 +1557,7 @@ function snapshotTargetProviderResult(value, skillName) {
     // The provider-result snapshot is the first trust boundary for metadata.
     // Preserve metadata's typed contract even when its nested accessor or
     // malformed graph is rejected before validateTargetSpec() is reached.
-    const metadataCode = path.includes('.metadata')
+    const metadataCode = tokenBoundaryStringIncludes(path,'.metadata')
       ? 'STRATEGY_TARGET_METADATA_INVALID' : code;
     fail(metadataCode, skillName + ' target provider result ' + path + ' ' + detail);
   };
@@ -1570,16 +1601,16 @@ function snapshotTargetProviderResult(value, skillName) {
   }
 
   function identityErrorCode(path) {
-    if (path.endsWith('.targetId')
-        || (path.includes('.targetIds[') && path.endsWith(']'))) {
+    if (tokenBoundaryStringEndsWith(path,'.targetId')
+        || (tokenBoundaryStringIncludes(path,'.targetIds[') && tokenBoundaryStringEndsWith(path,']'))) {
       return 'STRATEGY_TARGET_SPEC_ID_INVALID';
     }
-    if ((path.includes('.coverage.evaluatedUnitIds[')
-          || path.includes('.coverage.eligibleUnitIds[')) && path.endsWith(']')
-        || (path.includes('.coverage.excludedUnits[') && path.endsWith('.unitId'))) {
+    if ((tokenBoundaryStringIncludes(path,'.coverage.evaluatedUnitIds[')
+          || tokenBoundaryStringIncludes(path,'.coverage.eligibleUnitIds[')) && tokenBoundaryStringEndsWith(path,']')
+        || (tokenBoundaryStringIncludes(path,'.coverage.excludedUnits[') && tokenBoundaryStringEndsWith(path,'.unitId'))) {
       return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
     }
-    if (path.includes('.metadata.aegisRecipientIds[') && path.endsWith(']')) {
+    if (tokenBoundaryStringIncludes(path,'.metadata.aegisRecipientIds[') && tokenBoundaryStringEndsWith(path,']')) {
       return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
     }
     return null;
@@ -1591,14 +1622,14 @@ function snapshotTargetProviderResult(value, skillName) {
   function identityArrayErrorCode(path) {
     // Element-descriptor failures are reported at parent[index]; normalize
     // that suffix back to the semantic identity-array field.
-    const arrayPath = path.replace(/\[\d+\]$/, '');
-    if (arrayPath.endsWith('.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
-    if (arrayPath.endsWith('.coverage.evaluatedUnitIds')
-        || arrayPath.endsWith('.coverage.eligibleUnitIds')
-        || arrayPath.endsWith('.coverage.excludedUnits')) {
+    const arrayPath = tokenBoundaryStringReplace(path,/\[\d+\]$/, '');
+    if (tokenBoundaryStringEndsWith(arrayPath,'.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
+    if (tokenBoundaryStringEndsWith(arrayPath,'.coverage.evaluatedUnitIds')
+        || tokenBoundaryStringEndsWith(arrayPath,'.coverage.eligibleUnitIds')
+        || tokenBoundaryStringEndsWith(arrayPath,'.coverage.excludedUnits')) {
       return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
     }
-    if (arrayPath.endsWith('.metadata.aegisRecipientIds')) {
+    if (tokenBoundaryStringEndsWith(arrayPath,'.metadata.aegisRecipientIds')) {
       return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
     }
     return null;
@@ -1611,7 +1642,7 @@ function snapshotTargetProviderResult(value, skillName) {
   }
 
   function snapshot(node, path, depth) {
-    if (path.endsWith('.metadata') && node && typeof node === 'object') {
+    if (tokenBoundaryStringEndsWith(path,'.metadata') && node && typeof node === 'object') {
       tokenBoundaryArrayPush(metadataGraphRoots, node);
     }
     const identityCode = identityErrorCode(path);
@@ -3072,7 +3103,7 @@ function createReviveRecipientStateCoverageR489(projection) {
     targetSideSourcePath: recipient.targetSideSourcePath,
     sameSideAsActor: true
   }));
-  tokenBoundaryArraySort(rows, (left, right) => left.targetKey.localeCompare(right.targetKey));
+  tokenBoundaryArraySort(rows, (left, right) => tokenBoundaryStringLocaleCompare(left.targetKey, right.targetKey));
   const recipientSetSha256 = sha256Hex(rows);
   return {
     schema: 'veyra.r489.revive_recipient_state_coverage.v3',
@@ -3246,7 +3277,7 @@ function createNativeLegalActionProvider({
       }
       runtimeInventoryInvocation += 1;
       const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, context);
-      const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${TOKEN_BOUNDARY_STRING(actorId)}:${decisionStateSha256.slice(0, 24)}`;
+      const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${TOKEN_BOUNDARY_STRING(actorId)}:${tokenBoundaryStringSlice(decisionStateSha256, 0, 24)}`;
       const readerResult = runtimeSkillInventoryProvider({
         roster: tokenBoundaryClone(roster),
         actor: tokenBoundaryClone(actor),
@@ -3270,7 +3301,7 @@ function createNativeLegalActionProvider({
         decisionStateSha256,
         invocation: runtimeInventoryInvocation,
         providerId: runtimeSkillInventoryProviderId,
-        providerConfigSha256: runtimeSkillInventoryProviderConfigHash.toLowerCase()
+        providerConfigSha256: tokenBoundaryStringToLowerCase(runtimeSkillInventoryProviderConfigHash)
       };
       // Every action-source callback receives the same engine-created binding.
       // In strict mode it must echo that binding in its result, preventing a
