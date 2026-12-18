@@ -872,28 +872,59 @@ function validateTauntState(unit, label = 'combatant') {
   // Engine transitions and are never exposed as model/runtime state.
   return { turns: state.turns, skip: state.skip, source: state.source };
 }
+function inspectTauntRecipientId(unit) {
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+  } catch (_reflectionError) {
+    tauntStatusFailure('id', 'reflection_failure',
+      'combatant.id descriptor inspection failed before Taunt application');
+  }
+  if (!descriptor) {
+    tauntStatusFailure('id', 'missing_own_data',
+      'combatant.id must be an explicit own data property before Taunt application');
+  }
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    tauntStatusFailure('id', 'accessor',
+      'combatant.id must be an own data property before Taunt application');
+  }
+  if (descriptor.enumerable !== true) {
+    tauntStatusFailure('id', 'non_enumerable',
+      'combatant.id must be an enumerable own data property before Taunt application');
+  }
+  const value = descriptor.value;
+  if (typeof value !== 'string' && !(typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value))) {
+    tauntStatusFailure('id', 'invalid_value',
+      'combatant.id must be a string or finite number before Taunt application');
+  }
+  // Convert the captured primitive before any Taunt tuple write. The result
+  // must not reread a Proxy [[Get]] or consult a page-replaced String global
+  // after the status transaction has committed.
+  return EFFECTS_STRING_CONSTRUCTOR(value);
+}
+
 function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   assertRealCombatantTarget(unit, 'Taunt');
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt requires a combatant object');
   }
-  // The target preflight may execute a caller Proxy descriptor trap. Do not consult
-  // mutable Array statics or prototype methods after that boundary.
+  // The target preflight may execute a caller Proxy descriptor trap. Do not
+  // consult mutable page-realm intrinsics or ordinary target getters after it.
   if (source !== 'Taunt' && source !== 'Rampage Howl') {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt source must be Taunt or Rampage Howl');
   }
   if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1 || turns > 2) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt duration must be one or two owner actions');
   }
+  const recipientId = inspectTauntRecipientId(unit);
   const before = inspectTauntState(unit);
   writeTauntStatusFields(unit, {
     tauntTurnsRemaining: turns,
     tauntSkipNextOwnerEnd: true,
     tauntSource: source
   }, before);
-  return { recipientId: String(unit.id), source, turns, expiryClock: 'caster_owner_action_end_after_full_opposing_turn' };
+  return { recipientId, source, turns, expiryClock: 'caster_owner_action_end_after_full_opposing_turn' };
 }
-
 function makeCombatant(options = {}) {
   if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     throw new TypeError('Combatant options must be an object');
