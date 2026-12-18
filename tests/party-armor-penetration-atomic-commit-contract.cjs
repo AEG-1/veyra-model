@@ -1296,7 +1296,7 @@ function applyPartyGrant(units, options = {}) {
 {
   const applier = makeUnit('owner-turn-atomic-applier');
   const recipient = makeUnit('owner-turn-atomic-recipient');
-  applyPartyGrant([applier, recipient]);
+  applyPartyGrant([applier, recipient], { appliedById: applier.id });
   effects.applyTaunt(recipient, { source: 'Taunt', turns: 2 });
   recipient.tauntSkipNextOwnerEnd = false;
   effects.addBleed(recipient, 2, 2);
