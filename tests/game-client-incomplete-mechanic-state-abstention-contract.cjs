@@ -21,10 +21,28 @@ function payload() {
     turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
     teams: {
       ally: { players_by_num: {
-        '1': { key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100, shield: 0, role: 'Warrior' }
+        '1': {
+          key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100,
+          shield: 0, role: 'Warrior',
+          // Keep the seven current combat-stat channels source-known so this
+          // contract isolates the independent missing mechanic-state path.
+          attack_core_effective: 100,
+          equipment_attack: 0,
+          pet_attack_contribution: 0,
+          defense_core_effective: 100,
+          equipment_defense: 0,
+          pet_defense_contribution: 0,
+          pet_defense_raw_total: 0
+        }
       } },
       enemy: { players_by_num: {
-        '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100, hp_max: 100, shield: 0 }
+        '1': {
+          key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100, hp_max: 100, shield: 0,
+          defense_core_effective: 100,
+          equipment_defense: 0,
+          pet_defense_contribution: 0,
+          pet_defense_raw_total: 0
+        }
       } }
     },
     last_log_id: 12,
@@ -83,6 +101,10 @@ async function main() {
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
+  const sourceBackedActor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  const sourceBackedTarget = bridge.roster.find(unit => unit.side === 'enemy');
+  assert.equal(sourceBackedActor.currentCombatProfile.combatStatChannelsComplete, true);
+  assert.equal(sourceBackedTarget.sourceFieldStates.defense_core_effective, 'number_positive');
   const legalActions = makeLegalActions(bridge.actorId, 'game-client:enemy:1');
   let submitCalls = 0;
   const result = await actionTransport.runGameClientEngineTurn({
