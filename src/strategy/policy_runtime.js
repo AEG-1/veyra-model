@@ -15,12 +15,95 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   numberIsSafeInteger: Number.isSafeInteger,
   numberIsFinite: Number.isFinite,
   objectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+  objectGetPrototypeOf: Object.getPrototypeOf,
   objectHasOwnProperty: Object.prototype.hasOwnProperty
 });
 function runtimeArrayIsArray(value) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(
     POLICY_RUNTIME_INTRINSICS.arrayIsArray, Array, [value]);
 }
+function policyIsArray(value) {
+  try {
+    return {
+      status: 'data',
+      value: POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.arrayIsArray, Array, [value])
+    };
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: false };
+  }
+}
+
+function policyInheritedFieldStatus(record, field) {
+  const seen = [];
+  let current = record;
+  for (let depth = 0; depth < 32; depth += 1) {
+    let prototype;
+    try {
+      prototype = POLICY_RUNTIME_INTRINSICS.objectGetPrototypeOf(current);
+    } catch (_reflectionError) {
+      return 'reflection_failure';
+    }
+    if (prototype === null) return 'absent';
+    for (let index = 0; index < seen.length; index += 1) {
+      if (seen[index] === prototype) return 'reflection_failure';
+    }
+    seen[seen.length] = prototype;
+    let descriptor;
+    try {
+      descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(prototype, field);
+    } catch (_reflectionError) {
+      return 'reflection_failure';
+    }
+    if (descriptor) return 'inherited';
+    current = prototype;
+  }
+  return 'reflection_failure';
+}
+
+function policySnapshotDenseArray(value) {
+  const arrayCheck = policyIsArray(value);
+  if (arrayCheck.status !== 'data') {
+    return { status: arrayCheck.status, value: [] };
+  }
+  if (arrayCheck.value !== true) return { status: 'malformed', value: [] };
+
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, 'length');
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: [] };
+  }
+  if (!lengthDescriptor
+      || !POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, lengthDescriptor, ['value'])
+      || lengthDescriptor.enumerable !== false
+      || !POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > 64) {
+    return { status: 'invalid_length', value: [] };
+  }
+
+  const snapshot = new Array(lengthDescriptor.value);
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let descriptor;
+    try {
+      descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, String(index));
+    } catch (_reflectionError) {
+      return { status: 'reflection_failure', value: [] };
+    }
+    if (!descriptor) return { status: 'sparse', value: [] };
+    if (descriptor.enumerable !== true) return { status: 'non_enumerable', value: [] };
+    if (!POLICY_RUNTIME_INTRINSICS.reflectApply(
+      POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value']
+    )) {
+      return { status: 'accessor', value: [] };
+    }
+    snapshot[index] = descriptor.value;
+  }
+  return { status: 'data', value: snapshot };
+}
+
 function runtimeArrayMap(value, callback) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(POLICY_RUNTIME_INTRINSICS.arrayMap, value, [callback]);
 }
@@ -91,16 +174,28 @@ const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
 const POSITIVE_ACTOR_FEATURE_MAXIMA = runtimeBuildSet(['maxHP', 'resourceMax', 'tokensMax']);
 
 function policyReadOwnDataField(record, field) {
-  if (!record || typeof record !== 'object' || runtimeArrayIsArray(record)) {
+  if (!record || typeof record !== 'object') {
     return { status: 'invalid_record', value: undefined };
   }
+  const arrayCheck = policyIsArray(record);
+  if (arrayCheck.status !== 'data') {
+    return { status: arrayCheck.status, value: undefined };
+  }
+  if (arrayCheck.value) return { status: 'invalid_record', value: undefined };
+
   let descriptor;
   try {
     descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(record, field);
   } catch (_reflectionError) {
     return { status: 'reflection_failure', value: undefined };
   }
-  if (!descriptor) return { status: 'missing', value: undefined };
+  if (!descriptor) {
+    const inherited = policyInheritedFieldStatus(record, field);
+    return {
+      status: inherited === 'absent' ? 'missing' : inherited,
+      value: undefined
+    };
+  }
   if (!POLICY_RUNTIME_INTRINSICS.reflectApply(
     POLICY_RUNTIME_INTRINSICS.objectHasOwnProperty, descriptor, ['value']
   )) {
@@ -112,20 +207,27 @@ function policyReadOwnDataField(record, field) {
 function captureActorFeatureProfile(actor) {
   const unknownInputs = [];
   const profile = {};
-  if (!actor || typeof actor !== 'object' || runtimeArrayIsArray(actor)) {
+  if (!actor || typeof actor !== 'object') {
     return {
       profile,
       unknownInputs: [{ field: 'actor', state: 'missing_actor_profile' }]
+    };
+  }
+  const actorArrayCheck = policyIsArray(actor);
+  if (actorArrayCheck.status !== 'data' || actorArrayCheck.value) {
+    return {
+      profile,
+      unknownInputs: [{
+        field: 'actor',
+        state: actorArrayCheck.status === 'data' ? 'invalid_record' : actorArrayCheck.status
+      }]
     };
   }
   for (let fieldIndex = 0; fieldIndex < REQUIRED_ACTOR_FEATURE_FIELDS.length; fieldIndex += 1) {
     const field = REQUIRED_ACTOR_FEATURE_FIELDS[fieldIndex];
     const captured = policyReadOwnDataField(actor, field);
     if (captured.status !== 'data') {
-      unknownInputs.push({
-        field,
-        state: captured.status === 'missing' ? 'missing' : captured.status
-      });
+      unknownInputs.push({ field, state: captured.status });
       continue;
     }
     const value = captured.value;
@@ -149,11 +251,7 @@ function captureActorFeatureProfile(actor) {
   }
   const classField = policyReadOwnDataField(actor, 'class');
   if (classField.status !== 'data') {
-    unknownInputs.push({
-      field: 'class',
-      state: classField.status === 'missing' || classField.status === 'invalid_record'
-        ? 'missing_or_malformed' : classField.status
-    });
+    unknownInputs.push({ field: 'class', state: classField.status });
   } else {
     profile.class = classField.value;
     if (typeof classField.value !== 'string' || !runtimeStringTrim(classField.value)) {
@@ -180,13 +278,12 @@ function throwActorFeatureKnownnessError(unknownInputs) {
 function buildActionValueFeatures(observation, candidate) {
   const unknownInputs = [];
   const unitsField = policyReadOwnDataField(observation, 'units');
-  const units = unitsField.status === 'data' && runtimeArrayIsArray(unitsField.value)
-    ? unitsField.value : [];
-  if (unitsField.status !== 'data' || !runtimeArrayIsArray(unitsField.value)) {
-    unknownInputs.push({
-      field: 'units',
-      state: unitsField.status === 'data' ? 'malformed' : unitsField.status
-    });
+  const unitsSnapshot = unitsField.status === 'data'
+    ? policySnapshotDenseArray(unitsField.value)
+    : { status: unitsField.status, value: [] };
+  const units = unitsSnapshot.value;
+  if (unitsSnapshot.status !== 'data') {
+    unknownInputs.push({ field: 'units', state: unitsSnapshot.status });
   }
   const perspectiveField = policyReadOwnDataField(observation, 'perspective');
   const actorRefField = perspectiveField.status === 'data'
@@ -194,13 +291,17 @@ function buildActionValueFeatures(observation, candidate) {
     : { status: perspectiveField.status, value: undefined };
   const actorRef = actorRefField.status === 'data' ? actorRefField.value : undefined;
   const hasActorRef = typeof actorRef === 'string' && runtimeStringTrim(actorRef).length > 0;
-  const actorMatches = hasActorRef
-    ? runtimeArrayFilter(units, unit => {
+  const actorMatches = [];
+  if (hasActorRef) {
+    for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+      const unit = units[unitIndex];
       const refField = policyReadOwnDataField(unit, 'ref');
-      return refField.status === 'data'
-        && typeof refField.value === 'string' && refField.value === actorRef;
-    })
-    : [];
+      if (refField.status === 'data'
+          && typeof refField.value === 'string' && refField.value === actorRef) {
+        actorMatches[actorMatches.length] = unit;
+      }
+    }
+  }
   const actor = actorMatches.length === 1 ? actorMatches[0] : null;
   const actorPublicField = actor
     ? policyReadOwnDataField(actor, 'public')
@@ -230,8 +331,13 @@ function buildActionValueFeatures(observation, candidate) {
   const unitFacts = [];
   for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
     const unit = units[unitIndex];
-    if (!unit || typeof unit !== 'object' || runtimeArrayIsArray(unit)) {
-      unknownInputs.push({ field: 'alive', state: 'malformed_unit' });
+    const unitArrayCheck = policyIsArray(unit);
+    if (!unit || typeof unit !== 'object'
+        || unitArrayCheck.status !== 'data' || unitArrayCheck.value) {
+      unknownInputs.push({
+        field: 'alive',
+        state: unitArrayCheck.status === 'data' ? 'malformed_unit' : unitArrayCheck.status
+      });
       continue;
     }
     const sideField = policyReadOwnDataField(unit, 'side');
@@ -239,7 +345,7 @@ function buildActionValueFeatures(observation, candidate) {
     if (sideField.status !== 'data') {
       unknownInputs.push({
         field: 'side',
-        state: sideField.status === 'missing' ? 'missing' : sideField.status
+        state: sideField.status
       });
     } else if (sideField.value !== 'self' && sideField.value !== 'opponent') {
       unknownInputs.push({ field: 'side', state: 'malformed' });
@@ -247,12 +353,15 @@ function buildActionValueFeatures(observation, candidate) {
       side = sideField.value;
     }
     const publicField = policyReadOwnDataField(unit, 'public');
+    const publicArrayCheck = publicField.status === 'data'
+      ? policyIsArray(publicField.value) : { status: 'data', value: false };
     if (publicField.status !== 'data' || !publicField.value
-        || typeof publicField.value !== 'object' || runtimeArrayIsArray(publicField.value)) {
+        || typeof publicField.value !== 'object'
+        || publicArrayCheck.status !== 'data' || publicArrayCheck.value) {
       unknownInputs.push({
         field: 'alive',
         state: publicField.status === 'data' ? 'missing'
-          : publicField.status === 'missing' ? 'missing' : publicField.status
+          : publicField.status
       });
       unitFacts.push({ side, alive: false });
       continue;
@@ -261,7 +370,7 @@ function buildActionValueFeatures(observation, candidate) {
     if (aliveField.status !== 'data') {
       unknownInputs.push({
         field: 'alive',
-        state: aliveField.status === 'missing' ? 'missing' : aliveField.status
+        state: aliveField.status
       });
       unitFacts.push({ side, alive: false });
     } else if (aliveField.value === null) {
@@ -321,35 +430,43 @@ function buildActionValueFeatures(observation, candidate) {
 }
 
 function assertActorFeatureKnownness(input) {
-  // This API is exported through the browser/headless decision kernel. Its
-  // wrapper is caller data too: capture the state, roster and actor reference
-  // rather than dereferencing them before the actor-level descriptor guard.
   const stateField = policyReadOwnDataField(input, 'state');
   const rosterField = stateField.status === 'data'
     ? policyReadOwnDataField(stateField.value, 'combatants')
     : { status: stateField.status, value: undefined };
   const actorIdField = policyReadOwnDataField(input, 'actorId');
-  const normalizeIdentifier = value => {
-    if (typeof value === 'string') return value;
-    if (typeof value === 'number' && POLICY_RUNTIME_INTRINSICS.numberIsFinite(value)) {
-      // Interpolation only coerces a primitive number; it cannot call an
-      // attacker-provided toString/valueOf hook.
-      return `${value}`;
-    }
-    return null;
-  };
   const actorId = actorIdField.status === 'data'
-    ? normalizeIdentifier(actorIdField.value) : null;
-  const roster = rosterField.status === 'data' ? rosterField.value : null;
-  const matches = actorId !== null && runtimeArrayIsArray(roster)
-    ? runtimeArrayFilter(roster, unit => {
-      const idField = policyReadOwnDataField(unit, 'id');
-      return idField.status === 'data'
-        && normalizeIdentifier(idField.value) === actorId;
-    })
-    : [];
+    ? (typeof actorIdField.value === 'string'
+      ? actorIdField.value
+      : typeof actorIdField.value === 'number'
+        && POLICY_RUNTIME_INTRINSICS.numberIsFinite(actorIdField.value)
+        ? `${actorIdField.value}` : null)
+    : null;
+  const rosterSnapshot = rosterField.status === 'data'
+    ? policySnapshotDenseArray(rosterField.value)
+    : { status: rosterField.status, value: [] };
+  const roster = rosterSnapshot.value;
+  const matches = [];
+  if (actorId !== null && rosterSnapshot.status === 'data') {
+    for (let index = 0; index < roster.length; index += 1) {
+      const idField = policyReadOwnDataField(roster[index], 'id');
+      const id = idField.status === 'data'
+        ? (typeof idField.value === 'string'
+          ? idField.value
+          : typeof idField.value === 'number'
+            && POLICY_RUNTIME_INTRINSICS.numberIsFinite(idField.value)
+            ? `${idField.value}` : null)
+        : null;
+      if (id === actorId) matches[matches.length] = roster[index];
+    }
+  }
   const actor = matches.length === 1 ? matches[0] : null;
   const unknownInputs = collectUnknownActorFeatureInputs(actor);
+  if (rosterField.status !== 'data') {
+    unknownInputs.push({ field: 'combatants', state: rosterField.status });
+  } else if (rosterSnapshot.status !== 'data') {
+    unknownInputs.push({ field: 'combatants', state: rosterSnapshot.status });
+  }
   if (matches.length !== 1) {
     unknownInputs.push({
       field: 'actor',
