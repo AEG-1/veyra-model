@@ -278,6 +278,16 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   const cleanRevive = resolveEnvelope('Revive', 'Cleric');
   assert.equal(cleanRevive.tokenTransition.gain, 0,
     'a live same-response descriptor with no lifecycle field preserves the canonical no-gain rule');
+  assert.deepEqual(cleanRevive.tokenTransition, {
+    cost: 10,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'the real current-viewer envelope path must emit the shared canonical token ledger');
+  assert.equal(Object.isFrozen(cleanRevive.tokenTransition), true,
+    'the candidate envelope receives the shared contract\u2019s immutable normalized ledger');
 
   const offlineReviveWithoutDescriptor = resolveEnvelope('Revive', 'Cleric', null, null, {
     providerId: 'veyra-r504-offline-selfplay-native-inventory-provider-v1',
