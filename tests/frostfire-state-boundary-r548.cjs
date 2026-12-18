@@ -2001,6 +2001,56 @@ for (const mutation of [
     'an owner-start with a changed read set remains retryable');
 }
 
+// Bleed is the final owner-start tick, so its own alive getter and damage
+// preflight callbacks must still be covered by a terminal read-set check.
+// Without the post-Bleed assertion, a re-entrant getter can replace the stack
+// immediately before the last damage commit and no later tick notices.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-final-bleed-read-set',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 0,
+    poisoned: false,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: false
+  });
+  unit.bleedStacks = 1;
+  unit.bleedTurns = 2;
+  let aliveReadsAfterPhase = 0;
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    get(inner, key, receiver) {
+      if (key === 'alive' && inner.dotOwnerStartTicksApplied === true) {
+        aliveReadsAfterPhase += 1;
+        // The ordered Poison and Burn gates are the first two post-marker
+        // checks; the third gate is immediately before the final Bleed tick.
+        if (aliveReadsAfterPhase === 3 && !injected) {
+          injected = true;
+          inner.bleedStacks = 2;
+        }
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'bleedStacks'
+      && error.reason === 'read_set_changed_after_preflight');
+  assert.equal(injected, true,
+    'the mutation must happen at the final Bleed gate after Poison/Burn gates');
+  assert.equal(aliveReadsAfterPhase, 3);
+  assert.equal(unit.bleedStacks, 2,
+    'the caller-published final-tick source mutation is preserved');
+  assert.equal(unit.hp, 1000,
+    'the terminal read-set guard rolls back the stale final Bleed damage');
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'a final-tick read-set change leaves owner-start retryable');
+  assert.equal(unit.bleedTurns, 2);
+}
+
 // A Proxy may lie about maxHP through ordinary property reads while the
 // own-data descriptor remains unchanged. Burn must use the exact maxHP scalar
 // already included in the cumulative damage preflight, never a fresh [[Get]].
