@@ -228,6 +228,169 @@ function noMutationResolver({ state }) {
   assert.equal(result.events[0].tokensAfter, 9);
 }
 
+// Cost timing is an explicit action-ledger input. A before-action debit is
+// visible to the resolver, an after-action debit is not, and both paths settle
+// exactly once to the same post-action balance under the declared contract.
+{
+  for (const costPhase of ['before_action', 'after_action']) {
+    const roster = makeRoster();
+    const beforeTokens = roster[0].tokens;
+    let resolverSawTokens = null;
+    const phasedAction = action();
+    phasedAction.tokenTransition.costPhase = costPhase;
+    const resolver = ({ state }) => {
+      resolverSawTokens = state[0].tokens;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    const result = transitionWith(resolver)(roster, phasedAction, {
+      rng: new RandomStream(758),
+      eventKey: 'native-token-cost-phase-' + costPhase
+    });
+    assert.equal(resolverSawTokens,
+      costPhase === 'before_action' ? beforeTokens - 5 : beforeTokens,
+      costPhase + ': resolver must observe the declared debit phase');
+    assert.equal(result.afterState[0].tokens, 9,
+      costPhase + ': one cost and one gain must settle to the same final balance');
+    assert.equal(result.events[0].tokenCost, 5);
+    assert.equal(result.events[0].tokenGain, 4);
+    assert.equal(result.events[0].tokensAfter, 9);
+    assert.equal(roster[0].tokens, beforeTokens,
+      costPhase + ': detached transaction must not mutate the caller-owned root');
+  }
+}
+
+// A confirmed boolean death suppresses only the alive-gated gain; the action
+// cost still settles. A malformed or missing life flag must instead reject
+// the transaction, because unknown life state is not evidence of death.
+{
+  const deadRoster = makeRoster();
+  const deadResolver = ({ state }) => {
+    const afterState = state.slice();
+    afterState[0] = { ...state[0], alive: false, hp: 0 };
+    return {
+      afterState,
+      mutations: [{ unitId: 'token-ledger-owner', fields: ['alive', 'hp'] }],
+      uncertainty: []
+    };
+  };
+  const deadResult = transitionWith(deadResolver)(deadRoster, action(), {
+    rng: new RandomStream(759), eventKey: 'native-token-gain-suppressed-on-death'
+  });
+  assert.equal(deadResult.afterState[0].alive, false);
+  assert.equal(deadResult.afterState[0].tokens, 5);
+  assert.equal(deadResult.events[0].tokenGain, 0);
+  assert.equal(deadResult.events[0].tokensAfter, 5);
+  assert.equal(deadRoster[0].tokens, 10,
+    'dead-actor settlement must leave the caller-owned root untouched');
+
+  for (const malformedAlive of [null, 1, 'true']) {
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    let resolvedActor = null;
+    const malformedResolver = ({ state }) => {
+      const afterState = state.slice();
+      resolvedActor = { ...state[0], alive: malformedAlive };
+      afterState[0] = resolvedActor;
+      return {
+        afterState,
+        mutations: [{ unitId: 'token-ledger-owner', fields: ['alive'] }],
+        uncertainty: []
+      };
+    };
+    assert.throws(() => transitionWith(malformedResolver)(roster, action(), {
+      rng: new RandomStream(760),
+      eventKey: 'native-token-gain-unknown-life-' + String(malformedAlive)
+    }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+      && error.field === 'alive'
+      && error.reason === 'not_boolean',
+    'malformed own-data alive value must not be silently treated as death');
+    assert.equal(resolvedActor.tokens, 10,
+      'invalid life knownness must fail before the token debit/gain write');
+    assert.deepEqual(roster, before,
+      'a rejected life-state gate must leave the caller-owned action root unchanged');
+  }
+}
+
+// Error metadata from this same settlement boundary must remain own data after
+// caller-owned resolver reflection. Otherwise a hostile Error.prototype setter
+// could replace the typed token error or throw while reporting unknown life.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const originalDescriptors = {};
+  const setters = { code: 0, field: 0, reason: 0 };
+  const fields = ['code', 'field', 'reason'];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  const roster = makeRoster();
+  let descriptorTrapCalls = 0;
+  let resolvedActor = null;
+  let failure = null;
+  const resolver = ({ state }) => {
+    const afterState = state.slice();
+    const rawActor = { ...state[0], alive: 'unknown' };
+    resolvedActor = new Proxy(rawActor, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'alive' && descriptorTrapCalls === 0) {
+          descriptorTrapCalls += 1;
+          for (let index = 0; index < fields.length; index += 1) {
+            const field = fields[index];
+            nativeDefine(NativeError.prototype, field, {
+              configurable: true,
+              set() {
+                setters[field] += 1;
+                throw new NativeError('hostile Error.prototype.' + field + ' setter');
+              }
+            });
+          }
+        }
+        return nativeGetOwn(target, key);
+      }
+    });
+    afterState[0] = resolvedActor;
+    return {
+      afterState,
+      mutations: [{ unitId: 'token-ledger-owner', fields: ['alive'] }],
+      uncertainty: []
+    };
+  };
+  try {
+    transitionWith(resolver)(roster, action(), {
+      rng: new RandomStream(761), eventKey: 'native-token-error-metadata-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(descriptorTrapCalls, 1,
+    'the caller-owned alive descriptor trap must poison inherited error metadata setters');
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_TOKEN_LEDGER_STATE_INVALID');
+  assert.equal(failure.field, 'alive');
+  assert.equal(failure.reason, 'not_boolean');
+  assert.deepEqual(setters, { code: 0, field: 0, reason: 0 },
+    'Native token failures must define own metadata without inherited setters');
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'token failure ' + field + ' must be an own data property');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.equal(resolvedActor.tokens, 10,
+    'malformed life state must reject before bridge-owned settlement writes');
+  assert.equal(roster[0].tokens, 10);
+}
+
 // The action snapshot must detach the entire nested caller-owned data
 // graph before structuredClone. Plain nested getters in skill, procConfig or
 // modifiers must fail before a resolver, token settlement or resource change.
