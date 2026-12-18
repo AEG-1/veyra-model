@@ -687,4 +687,111 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'the caller-published counter must not be overwritten by the stale Engine decrement');
 }
 
+// A destination descriptor callback is itself a mutation surface. On the
+// second preflight sweep it runs after the source-array scan and can append to
+// an earlier source array. The third opposite-order confirmation must catch
+// that append before any timer counter or parent is written.
+{
+  const firstRow = timedRow(2);
+  const firstRows = [firstRow];
+  const first = fighter('timed-applier-terminal-destination-source-first', 'ally', firstRows);
+  const secondRow = timedRow(2);
+  const second = fighter('timed-applier-terminal-destination-source-second', 'enemy', [secondRow]);
+  const appended = timedRow(5, 'other-caster');
+  let effectsDescriptorReads = 0;
+  let published = false;
+  const proxySecond = new Proxy(second, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'effects') {
+        effectsDescriptorReads += 1;
+        // Read 1 is the initial roster snapshot; reads 2/3 are the destination
+        // checks in the first and second preflight sweeps. Publish only after
+        // the second sweep's source-array check has already completed.
+        if (effectsDescriptorReads === 3 && !published) {
+          published = true;
+          firstRows.push(appended);
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const firstParent = first.effects;
+  const secondParent = second.effects;
+  const firstTurns = Object.getOwnPropertyDescriptor(firstRow, 'turns');
+  const secondTurns = Object.getOwnPropertyDescriptor(secondRow, 'turns');
+
+  assert.throws(() => api.effects.advanceApplierAction([first, proxySecond], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === null
+      && error.field === 'effects.length'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true,
+    'the final destination descriptor callback must publish the source update');
+  assert.equal(effectsDescriptorReads, 3,
+    'the one-shot mutation must occur on the second preflight destination sweep');
+  assert.strictEqual(first.effects, firstParent,
+    'the stale filtered parent must not replace the original source array');
+  assert.strictEqual(first.effects[1], appended,
+    'the caller-published source row remains reachable after preflight abort');
+  assert.strictEqual(second.effects, secondParent);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRow, 'turns'), firstTurns,
+    'no earlier timer counter may decrement before read-set confirmation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(secondRow, 'turns'), secondTurns);
+}
+
+// The same terminal destination callback can run during post-commit validation.
+// The confirmation sweep must detect it and roll back transaction-owned writes
+// without losing the caller-published source-array row.
+{
+  const firstRow = timedRow(2);
+  const firstRows = [firstRow];
+  const first = fighter('timed-applier-terminal-commit-source-first', 'ally', firstRows);
+  const secondRow = timedRow(2);
+  const second = fighter('timed-applier-terminal-commit-source-second', 'enemy', [secondRow]);
+  const appended = timedRow(5, 'other-caster');
+  let effectsDescriptorReads = 0;
+  let published = false;
+  const proxySecond = new Proxy(second, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'effects') {
+        effectsDescriptorReads += 1;
+        // One initial snapshot + three preflight destination sweeps + two
+        // post-commit destination sweeps. Mutate on the final destination read
+        // of post-commit sweep 2, after its source scan has completed.
+        if (effectsDescriptorReads === 6 && !published) {
+          published = true;
+          firstRows.push(appended);
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const firstParent = first.effects;
+  const secondParent = second.effects;
+  const firstTurns = Object.getOwnPropertyDescriptor(firstRow, 'turns');
+  const secondTurns = Object.getOwnPropertyDescriptor(secondRow, 'turns');
+
+  assert.throws(() => api.effects.advanceApplierAction([first, proxySecond], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === null
+      && error.field === 'effects.length'
+      && error.reason === 'source_changed_during_commit');
+  assert.equal(published, true,
+    'the final post-commit destination callback must publish the source update');
+  assert.equal(effectsDescriptorReads, 6,
+    'the one-shot mutation must occur on the second post-commit destination sweep');
+  assert.strictEqual(first.effects, firstParent,
+    'rollback restores the original source parent pointer');
+  assert.strictEqual(first.effects[1], appended,
+    'rollback preserves the external append to the original source array');
+  assert.strictEqual(second.effects, secondParent,
+    'rollback restores the later parent pointer');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRow, 'turns'), firstTurns,
+    'post-commit read-set failure restores the earlier timer descriptor exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(secondRow, 'turns'), secondTurns,
+    'post-commit read-set failure restores the later timer descriptor exactly');
+}
+
 console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');

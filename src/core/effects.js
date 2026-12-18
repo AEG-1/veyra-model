@@ -10088,11 +10088,12 @@ function commitTimedModifierPlans(plans) {
     expectedKey, writeMismatchReason, sourceMismatchReason = writeMismatchReason,
     sourceFirst = false
   ) => {
-    // Both callback directions matter: a destination descriptor trap may
-    // mutate a source array, and a source-array descriptor trap may mutate a
-    // previously checked destination. Alternate the final read in each pass
-    // so one-shot reentrant changes are followed by validation of the other
-    // side of the transaction read set.
+    // Both reflection surfaces are caller-controlled callbacks. Alternate the
+    // order, then perform a third confirmation sweep: the second sweep ends
+    // with destination descriptors, so a destination trap that publishes a
+    // source-array change must be followed by another source scan before this
+    // phase can proceed. This bounded confirmation is used before writes,
+    // after commit and after rollback.
     if (sourceFirst) {
       const sourceFailure = inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
       if (sourceFailure) return sourceFailure;
@@ -10108,7 +10109,7 @@ function commitTimedModifierPlans(plans) {
   // Reflection traps used during the snapshot phase may have changed an
   // earlier row or parent after it was first inspected. Recheck the complete
   // write set before its first mutation.
-  for (let pass = 0; pass < 2; pass += 1) {
+  for (let pass = 0; pass < 3; pass += 1) {
     const failure = inspectWritesAndSources(
       'beforeDescriptor', 'source_changed_after_preflight', 'source_changed_after_preflight',
       pass % 2 === 1
@@ -10149,7 +10150,7 @@ function commitTimedModifierPlans(plans) {
   applyWrites(counterWrites);
   if (!commitFailure) applyWrites(parentWrites);
   if (!commitFailure) {
-    for (let pass = 0; pass < 2; pass += 1) {
+    for (let pass = 0; pass < 3; pass += 1) {
       commitFailure = inspectWritesAndSources(
         'nextDescriptor', 'write_failure', 'source_changed_during_commit',
         pass % 2 === 1
@@ -10184,7 +10185,7 @@ function commitTimedModifierPlans(plans) {
   }
   let rollbackFailure = null;
   let sourceRollbackFailure = null;
-  for (let pass = 0; pass < 2; pass += 1) {
+  for (let pass = 0; pass < 3; pass += 1) {
     const rollbackCheck = inspectWritesAndSources(
       'beforeDescriptor',
       'rollback_failure',
