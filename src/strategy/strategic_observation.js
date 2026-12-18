@@ -777,12 +777,45 @@ function hasCompletePartyArmorPenSourceState(unit) {
   return true;
 }
 
+function projectPoisonStatusKnownness(unit) {
+  const knownness = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  let statesDescriptor;
+  try {
+    statesDescriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
+  } catch (_reflectionError) {
+    statesDescriptor = null;
+  }
+  const states = statesDescriptor && actorObservationHasOwn(statesDescriptor, 'value')
+    ? statesDescriptor.value : null;
+  for (const field of ['poisonTurns', 'poisoned']) {
+    let stateDescriptor;
+    try {
+      stateDescriptor = states && typeof states === 'object'
+        ? ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(states, field) : null;
+    } catch (_reflectionError) {
+      stateDescriptor = null;
+    }
+    const state = stateDescriptor && stateDescriptor.enumerable === true
+      && actorObservationHasOwn(stateDescriptor, 'value')
+      && typeof stateDescriptor.value === 'string'
+      ? stateDescriptor.value : 'unknown';
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(knownness, field, {
+      configurable: false, enumerable: true, writable: false, value: state
+    });
+  }
+  return knownness;
+}
+
 function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, refs) {
   const output = {
     ref: refs.get(String(unit.id)),
     side: String(unit.side),
     public: {}
   };
+  // Preserve only the two same-response Poison source-state labels consumed by
+  // Engine-aligned target policies. Invalid counters are omitted as values but
+  // must not become indistinguishable from an actually absent legacy field.
+  output.public.poisonStatusKnownness = projectPoisonStatusKnownness(unit);
   for (const field of publicFields) {
     if (!actorObservationHasOwn(unit, field)) continue;
     if (field === 'effects') {
