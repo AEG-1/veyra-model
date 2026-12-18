@@ -52,7 +52,10 @@ module.exports = Object.freeze({
   strategicHypothesisPolicy: Object.freeze({
     RESULT_SCHEMA: strategicHypothesisPolicyConsumer.RESULT_SCHEMA,
     scoreStrategicMovesAcrossMechanicsHypotheses:
-      strategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses
+      strategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossMechanicsHypotheses,
+    READINESS_RESULT_SCHEMA: strategicHypothesisPolicyConsumer.READINESS_RESULT_SCHEMA,
+    scoreStrategicMovesAcrossReadinessHypotheses:
+      strategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossReadinessHypotheses
   }),
   engine, nativeActions, availability, targetProvider, actionEnvelope, sha256: __require('src/core/sha256.js'),
   modelInference: __require('src/strategy/model_inference.js'),

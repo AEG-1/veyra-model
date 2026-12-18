@@ -1,0 +1,494 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const repositoryRoot = path.resolve(__dirname, '..');
+global.__require = id => require(path.join(repositoryRoot, id));
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
+const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
+const DecisionKernel = require('../src/entry/player_decision_kernel.js');
+const ConsumerModule = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
+const Consumer = DecisionKernel.strategicHypothesisPolicy;
+assert.equal(Consumer.READINESS_RESULT_SCHEMA, ConsumerModule.READINESS_RESULT_SCHEMA);
+assert.equal(Consumer.scoreStrategicMovesAcrossReadinessHypotheses,
+  ConsumerModule.scoreStrategicMovesAcrossReadinessHypotheses);
+
+const baselineState = [
+  {
+    id: 'actor', side: 'ally', position: 1,
+    hp: 40, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 100, poisonTurns: 0,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  },
+  {
+    id: 'recipient', side: 'ally', position: 2,
+    hp: 70, maxHP: 100, alive: true, shield: 0, poisonTurns: 0,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  },
+  {
+    id: 'enemy', side: 'enemy', position: 1,
+    hp: 80, maxHP: 100, alive: true, shield: 0,
+    chaosMarks: 0, stunTurns: 0, burnTurns: 0,
+    burnDamagePenaltyActive: false, burnActionPending: false
+  }
+];
+const hypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+  matchId: 82501,
+  turnNo: 4,
+  actorId: 'actor',
+  baselineState,
+  sourceCursor: {
+    sinceLogId: 40,
+    lastLogId: 41,
+    status: 'contiguous_response_batch_only'
+  },
+  hypothesisGroups: [{
+    id: 'enemy-poison-clock',
+    rationale: 'The current response cursor does not expose the enemy poison duration.',
+    evidenceRefs: ['live-response:82501:log:41'],
+    options: [
+      {
+        id: 'no-poison',
+        assumption: 'No poison duration remains.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 0 }]
+      },
+      {
+        id: 'one-turn',
+        assumption: 'One poison turn remains.',
+        evidenceClass: 'cross_source_inference',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 1 }]
+      },
+      {
+        id: 'three-turns',
+        assumption: 'Three poison turns remain.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 3 }]
+      }
+    ]
+  }]
+});
+assert.equal(hypothesisSet.coverage.truncated, false);
+
+const bindingSchema = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
+const metadataSchema = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
+const descriptorSource = 'same-response pvp_battle_state.php me.skills; viewer-private current actor only';
+const identity = {
+  matchId: '82501',
+  lastLogId: 41,
+  turnNo: 4,
+  actorBattleKey: 'ally:1',
+  viewerUserId: 'viewer-1',
+  viewerSide: 'ally',
+  pageUserId: 'viewer-1',
+  pageUserIdType: 'string'
+};
+
+function descriptorAction(readiness, { staleMatch = false, accessorCooldown = false } = {}) {
+  const descriptorIdentity = {
+    ...identity,
+    ...(staleMatch ? { matchId: '82502' } : {})
+  };
+  const descriptorMetadata = {
+    schema: metadataSchema,
+    descriptorSchema: 'rich_base',
+    cooldownRemaining: readiness.cooldownRemaining,
+    chargesRemaining: readiness.chargesRemaining,
+    available: readiness.available,
+    readinessSourceStates: {
+      cooldownRemaining: readiness.cooldownSourceState,
+      chargesRemaining: readiness.chargesSourceState,
+      available: readiness.availableSourceState
+    },
+    sourceFieldsPresent: ['cooldown_remaining', 'charges_remaining', 'available']
+  };
+  if (accessorCooldown) {
+    delete descriptorMetadata.cooldownRemaining;
+    Object.defineProperty(descriptorMetadata, 'cooldownRemaining', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error('current-viewer readiness metadata getter must not run');
+      }
+    });
+  }
+  const decisionStateSha256 = 'a'.repeat(64);
+  const providerConfigSha256 = 'b'.repeat(64);
+  return {
+    actionId: 'readiness-heal-self',
+    actorId: 'actor',
+    skill: { name: 'Heal', kind: 'heal', cost: 5 },
+    targetId: 'actor',
+    kind: 'heal',
+    currentViewerSkillDescriptor: {
+      schema: bindingSchema,
+      source: descriptorSource,
+      identity: descriptorIdentity,
+      descriptor: {
+        id: 'heal-1',
+        name: 'Heal',
+        descriptorMetadata
+      }
+    },
+    tokenTransition: {
+      before: 10,
+      cost: 5,
+      afterCost: 5,
+      gain: 0,
+      max: 100,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    legalityEvidence: {
+      runtimeDecisionBinding: {
+        providerId: 'veyra-r244-current-viewer-me-skills-v1',
+        decisionKey: 'current-viewer:decision:1:actor:' + decisionStateSha256.slice(0, 24),
+        decisionStateSha256,
+        invocation: 1,
+        providerConfigSha256
+      },
+      currentViewerSkillDescriptor: {
+        source: descriptorSource,
+        identity: descriptorIdentity,
+        descriptorSchema: 'rich_base',
+        sourceFieldsPresent: ['cooldown_remaining', 'charges_remaining', 'available']
+      },
+      tokenCost: {
+        source: 'data/skill_book.json',
+        authority: 'canonical_fixed_game_rule',
+        readiness: {
+          status: 'satisfied',
+          currentTokens: 10,
+          requiredTokens: 5,
+          remainingAfterCost: 5,
+          evidence: [
+            'data/skill_book.json',
+            'data/skill_cost_reference_2026-11-06.json'
+          ]
+        }
+      }
+    }
+  };
+}
+
+const policyOptions = {
+  actionResolvers: {
+    Heal({ state, action }) {
+      const afterState = structuredClone(state);
+      const target = afterState.find(unit => String(unit.id) === String(action.targetId));
+      assert.ok(target);
+      target.hp = Math.min(target.maxHP, target.hp + 20);
+      target.alive = target.hp > 0;
+      return { afterState };
+    }
+  }
+};
+
+const positiveCooldown = descriptorAction({
+  cooldownRemaining: 2,
+  cooldownSourceState: 'number_positive',
+  chargesRemaining: 2,
+  chargesSourceState: 'number_positive',
+  available: true,
+  availableSourceState: 'boolean_true'
+});
+const cooldownResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [positiveCooldown],
+  candidateSetProvider: () => ({ legalActions: [positiveCooldown], complete: true }),
+  policyOptions
+});
+assert.equal(cooldownResult.schema, Consumer.READINESS_RESULT_SCHEMA);
+assert.equal(cooldownResult.source, descriptorSource);
+assert.equal(cooldownResult.authority, 'observational_only_not_legality');
+assert.equal(cooldownResult.provenanceAuthenticatedByAdapter, false,
+  'the existing candidate-provider trust boundary remains explicit in readiness output');
+assert.equal(cooldownResult.interpretation, 'counterfactual_candidate_suppression_only');
+assert.equal(cooldownResult.observationCoverage.complete, true, JSON.stringify(cooldownResult.observationCoverage));
+assert.deepEqual(cooldownResult.readinessHypotheses.map(row => row.id), [
+  'descriptor_ignored',
+  'positive_cooldown_blocks',
+  'zero_charges_blocks',
+  'explicit_unavailable_blocks',
+  'any_observed_block'
+]);
+assert.equal(cooldownResult.readinessHypotheses[0].status, 'unique_best_under_interpretation');
+assert.equal(cooldownResult.readinessHypotheses[1].status, 'withheld_all_candidates_blocked',
+  'an explicit positive cooldown is a block only in its named counterfactual interpretation');
+assert.equal(cooldownResult.readinessHypotheses[2].status, 'unique_best_under_interpretation',
+  'positive remaining charges do not become an inferred block');
+assert.equal(cooldownResult.readinessHypotheses[3].status, 'unique_best_under_interpretation',
+  'available=true never fabricates an availability bonus or authority');
+assert.equal(cooldownResult.readinessHypotheses[4].status, 'withheld_all_candidates_blocked');
+assert.equal(cooldownResult.recommendation.status, 'withheld_readiness_interpretation_sensitivity');
+assert.equal(cooldownResult.recommendation.candidateHandle, null);
+assert.equal(cooldownResult.probabilitiesAssigned, false);
+assert.equal(cooldownResult.liveSubmissionAuthorized, false);
+assert.equal(cooldownResult.baselineAnalysis.probabilitiesAssigned, false);
+assert.equal(cooldownResult.baselineAnalysis.liveSubmissionAuthorized, false);
+
+const availableDescriptor = descriptorAction({
+  cooldownRemaining: 0,
+  cooldownSourceState: 'number_zero',
+  chargesRemaining: 1,
+  chargesSourceState: 'number_positive',
+  available: true,
+  availableSourceState: 'boolean_true'
+});
+const stableResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [availableDescriptor],
+  candidateSetProvider: () => ({ legalActions: [availableDescriptor], complete: true }),
+  policyOptions
+});
+assert.equal(stableResult.observationCoverage.complete, true);
+assert.equal(stableResult.recommendation.status, 'stable_across_enumerated_readiness_interpretations');
+assert.equal(typeof stableResult.recommendation.candidateHandle, 'string');
+assert.ok(stableResult.readinessHypotheses.every(row =>
+  row.status === 'unique_best_under_interpretation'
+    && row.candidateHandle === stableResult.recommendation.candidateHandle));
+
+const zeroCharges = descriptorAction({
+  cooldownRemaining: 0,
+  cooldownSourceState: 'number_zero',
+  chargesRemaining: 0,
+  chargesSourceState: 'number_zero',
+  available: true,
+  availableSourceState: 'boolean_true'
+});
+const chargeResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [zeroCharges],
+  candidateSetProvider: () => ({ legalActions: [zeroCharges], complete: true }),
+  policyOptions
+});
+assert.equal(chargeResult.readinessHypotheses.find(row => row.id === 'zero_charges_blocks').status,
+  'withheld_all_candidates_blocked');
+
+const unavailable = descriptorAction({
+  cooldownRemaining: 0,
+  cooldownSourceState: 'number_zero',
+  chargesRemaining: 2,
+  chargesSourceState: 'number_positive',
+  available: false,
+  availableSourceState: 'boolean_false'
+});
+const unavailableResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [unavailable],
+  candidateSetProvider: () => ({ legalActions: [unavailable], complete: true }),
+  policyOptions
+});
+assert.equal(unavailableResult.readinessHypotheses.find(row =>
+  row.id === 'explicit_unavailable_blocks').status, 'withheld_all_candidates_blocked');
+
+const staleBinding = descriptorAction({
+  cooldownRemaining: 2,
+  cooldownSourceState: 'number_positive',
+  chargesRemaining: 0,
+  chargesSourceState: 'number_zero',
+  available: false,
+  availableSourceState: 'boolean_false'
+}, { staleMatch: true });
+const staleResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [staleBinding],
+  candidateSetProvider: () => ({ legalActions: [staleBinding], complete: true }),
+  policyOptions
+});
+assert.equal(staleResult.observationCoverage.complete, false,
+  'a descriptor from another match is not rebound to the current hypothesis cursor');
+assert.equal(staleResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
+assert.equal(staleResult.readinessHypotheses[1].status, 'withheld_incomplete_readiness_evidence',
+  'a stale positive cooldown cannot be treated as non-blocking readiness');
+assert.equal(staleResult.readinessHypotheses[1].unknownCandidateHandles.length, 1);
+
+const profileFields = [
+  ['attackCore', 'attack_core_effective', 50, 'number_positive'],
+  ['attackEquipment', 'equipment_attack', 0, 'number_zero'],
+  ['petAttackContribution', 'pet_attack_contribution', 0, 'number_zero'],
+  ['defenseCore', 'defense_core_effective', 10, 'number_positive'],
+  ['defenseEquipment', 'equipment_defense', 0, 'number_zero'],
+  ['petDefenseContribution', 'pet_defense_contribution', 0, 'number_zero'],
+  ['petDefenseRaw', 'pet_defense_raw_total', 0, 'number_zero']
+];
+const mismatchedActorBaseline = structuredClone(baselineState);
+const mismatchedActor = mismatchedActorBaseline.find(unit => unit.id === 'actor');
+const mismatchedSourceFieldStates = {};
+const mismatchedProfileFields = profileFields.map(([engineField, sourceField, value, state]) => {
+  mismatchedActor[engineField] = value;
+  mismatchedSourceFieldStates[sourceField] = state;
+  return {
+    engineField,
+    sourceField,
+    sourcePath: 'teams.ally.players_by_num.1.' + sourceField,
+    state
+  };
+});
+mismatchedActor.sourceFieldStates = mismatchedSourceFieldStates;
+mismatchedActor.currentCombatProfile = {
+  schema: 'veyra.current_viewer_combat_profile.r244.v1',
+  source: 'pvp_battle_state.php',
+  temporalScope: 'current_same_response_roster_snapshot',
+  profileStage: 'current_effective_combat_channels',
+  matchId: 82501,
+  turnNo: 4,
+  lastLogId: 41,
+  actorUnitKey: 'different-actor-key',
+  actorSide: 'ally',
+  status: 'complete',
+  combatStatChannelsComplete: true,
+  fields: mismatchedProfileFields
+};
+const mismatchedActorHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+  matchId: 82501,
+  turnNo: 4,
+  actorId: 'actor',
+  baselineState: mismatchedActorBaseline,
+  sourceCursor: {
+    sinceLogId: 40,
+    lastLogId: 41,
+    status: 'contiguous_response_batch_only'
+  },
+  hypothesisGroups: [{
+    id: 'enemy-poison-clock',
+    rationale: 'The current response cursor does not expose the enemy poison duration.',
+    evidenceRefs: ['live-response:82501:log:41'],
+    options: [
+      {
+        id: 'no-poison',
+        assumption: 'No poison duration remains.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 0 }]
+      },
+      {
+        id: 'one-turn',
+        assumption: 'One poison turn remains.',
+        evidenceClass: 'cross_source_inference',
+        patches: [{ unitId: 'enemy', path: ['poisonTurns'], op: 'set', value: 1 }]
+      }
+    ]
+  }]
+});
+const mismatchedActorKeyResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet: mismatchedActorHypothesisSet,
+  actorId: 'actor',
+  legalActions: [positiveCooldown],
+  candidateSetProvider: () => ({ legalActions: [positiveCooldown], complete: true }),
+  policyOptions
+});
+assert.equal(mismatchedActorKeyResult.observationCoverage.complete, false,
+  'a descriptor whose battle key conflicts with the current actor profile is not consumed');
+assert.equal(mismatchedActorKeyResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
+assert.equal(mismatchedActorKeyResult.readinessHypotheses[1].status, 'withheld_incomplete_readiness_evidence',
+  'a mismatched actor profile cannot be treated as non-blocking readiness');
+assert.equal(mismatchedActorKeyResult.readinessHypotheses[1].unknownCandidateHandles.length, 1);
+
+let getterCalls = 0;
+const hostile = descriptorAction({
+  cooldownRemaining: 2,
+  cooldownSourceState: 'number_positive',
+  chargesRemaining: 2,
+  chargesSourceState: 'number_positive',
+  available: true,
+  availableSourceState: 'boolean_true'
+}, { accessorCooldown: true });
+const metadata = hostile.currentViewerSkillDescriptor.descriptor.descriptorMetadata;
+Object.defineProperty(metadata, 'cooldownRemaining', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    getterCalls += 1;
+    return 99;
+  }
+});
+const hostileResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [hostile],
+  policyOptions
+});
+assert.equal(getterCalls, 0,
+  'readiness descriptor accessors are never invoked while deriving candidate observations');
+assert.equal(hostileResult.observationCoverage.complete, false,
+  'an accessor-backed readiness value remains unknown rather than a candidate block');
+assert.equal(hostileResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
+assert.equal(hostileResult.readinessHypotheses[1].status, 'withheld_incomplete_readiness_evidence');
+assert.equal(hostileResult.readinessHypotheses[1].unknownCandidateHandles.length, 1);
+
+// The combined "any observed block" interpretation is disjunctive: one
+// explicit cooldown/charge/availability blocker is sufficient even when
+// sibling fields are unknown. Unknown fields remain visible and keep the
+// overall recommendation withheld.
+const positiveCooldownWithUnknownSiblings = descriptorAction({
+  cooldownRemaining: 2,
+  cooldownSourceState: 'number_positive',
+  chargesRemaining: null,
+  chargesSourceState: 'null',
+  available: null,
+  availableSourceState: 'null'
+});
+const partialBlockResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [positiveCooldownWithUnknownSiblings],
+  candidateSetProvider: () => ({
+    legalActions: [positiveCooldownWithUnknownSiblings],
+    complete: true
+  }),
+  policyOptions
+});
+const partialAnyBlock = partialBlockResult.readinessHypotheses.find(row =>
+  row.id === 'any_observed_block');
+assert.equal(partialAnyBlock.status, 'withheld_all_candidates_blocked',
+  'a known positive cooldown is sufficient for the combined block interpretation');
+assert.deepEqual(partialAnyBlock.blockedCandidateHandles,
+  [partialBlockResult.baselineAnalysis.ranking.rankedCandidates[0].candidateHandle]);
+assert.deepEqual(partialAnyBlock.unknownCandidateHandles, [],
+  'unknown siblings do not cancel a separately observed sufficient block');
+assert.ok(partialAnyBlock.unknownFields.some(row => row.field === 'chargesRemaining'));
+assert.ok(partialAnyBlock.unknownFields.some(row => row.field === 'available'));
+assert.equal(partialBlockResult.observationCoverage.complete, false,
+  'partial source knownness remains globally incomplete');
+assert.equal(partialBlockResult.recommendation.status, 'withheld_incomplete_readiness_evidence',
+  'a partial source receipt cannot produce a global recommendation');
+
+// With no observed block, an unknown sibling field must still withhold the
+// combined interpretation; it cannot be promoted to ready.
+const noKnownBlockWithUnknownSiblings = descriptorAction({
+  cooldownRemaining: 0,
+  cooldownSourceState: 'number_zero',
+  chargesRemaining: null,
+  chargesSourceState: 'null',
+  available: null,
+  availableSourceState: 'null'
+});
+const noKnownBlockResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [noKnownBlockWithUnknownSiblings],
+  candidateSetProvider: () => ({
+    legalActions: [noKnownBlockWithUnknownSiblings],
+    complete: true
+  }),
+  policyOptions
+});
+const noKnownBlockAny = noKnownBlockResult.readinessHypotheses.find(row =>
+  row.id === 'any_observed_block');
+assert.equal(noKnownBlockAny.status, 'withheld_incomplete_readiness_evidence');
+assert.equal(noKnownBlockAny.unknownCandidateHandles.length, 1);
+assert.deepEqual(noKnownBlockAny.blockedCandidateHandles, []);
+assert.equal(noKnownBlockResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
+
+console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, separate unweighted cooldown/charge/available interpretations, unknown-state abstention, no inferred legality or live submission');
