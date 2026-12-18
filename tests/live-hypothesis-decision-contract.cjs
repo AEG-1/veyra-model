@@ -1819,6 +1819,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   {
     const nestedSidecarRoster = structuredClone(frostfireBaseline);
     const recipient = nestedSidecarRoster.find(unit => unit.id === 'recipient');
+    recipient.sourceFieldStates = Object.create(null);
     let legacyGetterCalls = 0;
     Object.defineProperty(recipient.sourceFieldStates, 'frostfireEffects', {
       enumerable: true,
