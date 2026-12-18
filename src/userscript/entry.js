@@ -157,7 +157,7 @@
   // upgrades take effect on navigation, which creates a fresh realm.
   function hasInstallMarker() {
     for (let keyIndex = 0; keyIndex < INSTALL_MARKER_KEYS.length; keyIndex += 1) {
-        const key = INSTALL_MARKER_KEYS[keyIndex];
+      const key = INSTALL_MARKER_KEYS[keyIndex];
       try {
         if (Object.getOwnPropertyDescriptor(root, key)) return true;
       } catch (_) {
