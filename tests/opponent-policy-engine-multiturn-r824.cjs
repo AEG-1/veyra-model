@@ -3063,6 +3063,56 @@ const r389MissingResourceInput = structuredClone(r389DirectInput);
 delete r389MissingResourceInput.observation.units[0].public.resource;
 assert.equal(r389DirectPolicy.selectAction(r389MissingResourceInput), 'candidate:0',
   'R389 must not infer readiness from a missing resource observation');
+
+function r389InputWithActorRows(rows) {
+  return {
+    observation: {
+      perspective: { actorRef: 'self:archer' },
+      units: rows
+    },
+    candidates: r389DirectInput.candidates
+  };
+}
+const r389DuplicateReadyFirst = r389InputWithActorRows([
+  { ref: 'self:archer', public: { resource: 100, resourceMax: 100 } },
+  { ref: 'self:archer', public: { resource: 75, resourceMax: 100 } }
+]);
+const r389DuplicateNotReadyFirst = r389InputWithActorRows([
+  { ref: 'self:archer', public: { resource: 75, resourceMax: 100 } },
+  { ref: 'self:archer', public: { resource: 100, resourceMax: 100 } }
+]);
+assert.equal(r389DirectPolicy.selectAction(r389DuplicateReadyFirst), 'candidate:0',
+  'duplicate actor references must not promote an ultimate when the first match appears ready');
+assert.equal(r389DirectPolicy.selectAction(r389DuplicateNotReadyFirst), 'candidate:0',
+  'duplicate actor references must not promote an ultimate when the later match appears ready');
+
+let r389CandidateLengthReads = 0;
+let r389UnitsLengthReads = 0;
+const r389ProxyCandidateArray = new Proxy(r389DirectInput.candidates, {
+  get(target, property, receiver) {
+    if (property === 'length') r389CandidateLengthReads += 1;
+    return Reflect.get(target, property, receiver);
+  }
+});
+const r389ProxyUnitArray = new Proxy(r389DirectInput.observation.units, {
+  get(target, property, receiver) {
+    if (property === 'length') r389UnitsLengthReads += 1;
+    return Reflect.get(target, property, receiver);
+  }
+});
+const r389ProxyArrayInput = {
+  observation: {
+    perspective: r389DirectInput.observation.perspective,
+    units: r389ProxyUnitArray
+  },
+  candidates: r389ProxyCandidateArray
+};
+assert.equal(r389DirectPolicy.selectAction(r389ProxyArrayInput), 'candidate:1',
+  'descriptor-backed Proxy arrays must preserve the ordinary full-meter ultimate choice');
+assert.equal(r389CandidateLengthReads, 0,
+  'candidate-array length must come from its captured own data descriptor, not a Proxy get trap');
+assert.equal(r389UnitsLengthReads, 0,
+  'observation-unit-array length must come from its captured own data descriptor, not a Proxy get trap');
 assert.throws(() => r389DirectPolicy.selectAction({
   ...r389DirectInput,
   candidates: [
