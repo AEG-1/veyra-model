@@ -188,8 +188,8 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
     assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       matchId: 7001, turnNo: 4, actorId: 'actor',
       baselineState: proxyBaseline, sourceCursor, hypothesisGroups: tauntGroups
-    }), error => error?.name === 'DataCloneError',
-    'the direct hypothesis builder must reject Proxy source sidecars at its snapshot boundary');
+    }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+    'the direct hypothesis builder must reject Proxy source sidecars before structuredClone can inspect them');
   }
 
   const missingSourceLedger = structuredClone(tauntBaseline);
