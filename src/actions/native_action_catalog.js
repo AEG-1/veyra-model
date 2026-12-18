@@ -3876,7 +3876,7 @@ function createNativeLegalActionProvider({
           targetId: spec.targetId,
           targetIds: skillName === 'Sanctified Breach' ? [] : spec.targetIds,
           targetCount: spec.targetCount,
-          skill,
+          skill: tokenBoundaryClone(skill),
           ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: tokenBoundaryClone(currentViewerSkillDescriptor) } : {}),
           turnBonus: envelope.turnBonus,
           resourceTransition: tokenBoundaryClone(envelope.resourceTransition),
