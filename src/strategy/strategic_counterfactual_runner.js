@@ -27,7 +27,8 @@ const { getSkill, classesForSkill, skillBook, skillCostEvidence } = __require("s
 const { createNativeTurnLifecycle } = __require("src/core/native_turn_preparation.js");
 const { inspectShieldLedger, assertShieldDamageResolvable, validateAegisProtectionState, validateTauntState } = __require("src/core/effects.js");
 const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
-const { createNativeActionTransition, createCaptureBackedActionResolvers,\n  projectNativeTokenSettlementDecisionSourceBinding } = __require("src/core/native_transition.js");
+const { createNativeActionTransition, createCaptureBackedActionResolvers,
+  projectNativeTokenSettlementDecisionSourceBinding } = __require("src/core/native_transition.js");
 const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v2';
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { vacantSlotId } = __require("src/core/roster_slots.js");
