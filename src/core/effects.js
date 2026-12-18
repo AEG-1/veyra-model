@@ -3154,6 +3154,25 @@ function replaceFrostfireParent(target, descriptor, nextEffects) {
     throw frostfireCounterStateError(null, 'frostfireEffects', 'not_writable');
   }
 
+  // Proxy callbacks on retained Frostfire rows can re-enter and replace the
+  // target-scoped parent after its initial snapshot. Never overwrite that
+  // newer state with a stale refresh/tick projection.
+  for (let pass = 0; pass < 2; pass += 1) {
+    let current;
+    try {
+      current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'frostfireEffects');
+    } catch {
+      throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
+    }
+    if (!current || !effectsHasOwnProperty(current, 'value')
+        || !EFFECTS_OBJECT_IS(current.value, descriptor.value)
+        || current.writable !== descriptor.writable
+        || current.enumerable !== descriptor.enumerable
+        || current.configurable !== descriptor.configurable) {
+      throw frostfireCounterStateError(null, 'frostfireEffects', 'destination_changed_after_preflight');
+    }
+  }
+
   let committed;
   try {
     committed = EFFECTS_REFLECT_DEFINE_PROPERTY(target, 'frostfireEffects', {
