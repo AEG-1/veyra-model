@@ -10,8 +10,6 @@ on:
       - 'package.json'
       - 'scripts/build-headless-runtime.js'
       - 'scripts/build-userscript.js'
-      - 'scripts/run-test-groups.js'
-      - 'scripts/test-groups.js'
       - 'tests/opponent-runtime-state-belief-contract.cjs'
       - 'tests/live-combat-stat-observation-r246-contract.cjs'
       - 'scripts/refresh-source-manifests.js'
