@@ -1320,6 +1320,23 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
 // them uniquely.
 {
   const source = makePayload({});
+  // The R246 fixture is deliberately minimal; add the R244 current-viewer
+  // identity fields so both projections bind to this exact response object.
+  source.me = {
+    user_id: 'controlled-user',
+    in_match: true,
+    alive: true,
+    skills: [],
+    tokens: 0,
+    advanced_resource: 0,
+    advanced_resource_max: 100
+  };
+  source.turn = {
+    user_id: 'controlled-user',
+    side: 'ally',
+    key: 'synthetic-actor'
+  };
+  source.viewer = { can_act: false, is_spectator: false };
   source.last_log_id = 8;
   source.new_logs = [
     {
