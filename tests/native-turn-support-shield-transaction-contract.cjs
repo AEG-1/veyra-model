@@ -111,6 +111,51 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   }
 }
 
+
+// Legacy support-shield grants must preflight every own-data write target
+// before changing the aggregate. A read-only source-layer destination cannot
+// leave the actor with a new shield but no matching source ledger.
+{
+  const cases = [
+    {
+      label: 'Radiant Guard',
+      field: 'radiantGuardShieldLayer',
+      grant: actor => effects.applyRadiantGuardShield(actor, {
+        applierId: actor.id, connectedHit: true
+      })
+    },
+    {
+      label: 'Sacred Oath',
+      field: 'sacredOathShieldLayer',
+      grant: actor => effects.applySacredOathShield(actor, {
+        applierId: actor.id, connectedHit: true
+      })
+    },
+    {
+      label: 'Radiant Guard/Sacred Oath bundle',
+      field: 'radiantGuardSacredOathBundle',
+      grant: actor => effects.applyRadiantGuardSacredOathBundle(actor, {
+        applierId: actor.id, connectedHit: true
+      })
+    }
+  ];
+  for (const row of cases) {
+    const actor = makeActor('r527-shield-write-preflight-' + row.label.replace(/[^a-z]+/gi, '-').toLowerCase());
+    makeReadOnlyOwnData(actor, row.field, null);
+    const before = structuredClone(actor);
+    assert.throws(() => row.grant(actor), error => {
+      assert.equal(error.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+      assert.equal(error.field, row.field);
+      assert.equal(error.reason, 'write_target_not_writable');
+      return true;
+    }, row.label + ': non-writable source layer must fail during grant preflight');
+    assert.deepEqual(actor, before,
+      row.label + ': rejected write target must not partially change aggregate shield or layer state');
+    assert.equal(actor.shield, 0,
+      row.label + ': the aggregate shield must remain unchanged when a source-layer write is unavailable');
+  }
+}
+
 {
   const actor = makeActor('r527-shield-missing-recipient-id');
   delete actor.id;
