@@ -1398,6 +1398,92 @@ async function main() {
     }
   }
 
+  // Direct Engine attacks used to spread/read the defender before the later
+  // applyDamage shield resolver ran. Reject caller-owned shield accessors at
+  // the first event-time projection, before either combatant is mutated.
+  function makeEngineAttackCombatant(id, side, { shield = 0, oathShieldLayer = null } = {}) {
+    return api.effects.makeCombatant({
+      id, side, class: 'Warrior',
+      hp: 100, maxHP: 100, shield, oathShieldLayer,
+      tokens: 40, tokensMax: 40,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Rage',
+      attackCore: 1000, attackEquipment: 200, petAttackContribution: 0,
+      defenseCore: 500, defenseEquipment: 100, petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1,
+      evadeChance: 0, stunTurns: 0, chaosMarks: 0
+    });
+  }
+  function resolveEngineShieldAccessorProbe(attacker, defender) {
+    return api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      rng: new api.triggers.RandomStream(140901),
+      eventKey: 'shield-ledger-own-data-engine-consumer',
+      combatants: [attacker, defender]
+    });
+  }
+  for (const scenario of [
+    {
+      field: 'shield',
+      nested: false,
+      makeDefender() {
+        const target = makeEngineAttackCombatant('engine-shield-root-accessor-target', 'enemy', { shield: 20 });
+        let getterCalls = 0;
+        Object.defineProperty(target, 'shield', {
+          configurable: true, enumerable: true,
+          get() { getterCalls += 1; throw new Error('aggregate shield getter must not run'); }
+        });
+        return { target, getterCalls: () => getterCalls, expectedField: 'shield' };
+      }
+    },
+    {
+      field: 'oathShieldLayer.remaining',
+      nested: true,
+      makeDefender() {
+        const target = makeEngineAttackCombatant('engine-shield-nested-accessor-target', 'enemy', {
+          shield: 20,
+          oathShieldLayer: { remaining: 20, capacity: 20, turnsRemaining: 1 }
+        });
+        const layer = target.oathShieldLayer;
+        let getterCalls = 0;
+        Object.defineProperty(layer, 'remaining', {
+          configurable: true, enumerable: true,
+          get() { getterCalls += 1; throw new Error('nested shield getter must not run'); }
+        });
+        return {
+          target, layer, getterCalls: () => getterCalls,
+          expectedField: 'oathShieldLayer.remaining'
+        };
+      }
+    }
+  ]) {
+    const attacker = makeEngineAttackCombatant('engine-shield-accessor-attacker', 'ally');
+    const { target, layer, getterCalls, expectedField } = scenario.makeDefender();
+    const attackerHpBefore = attacker.hp;
+    const targetHpBefore = target.hp;
+    const shieldDescriptor = Object.getOwnPropertyDescriptor(target, 'shield');
+    const nestedDescriptor = layer
+      ? Object.getOwnPropertyDescriptor(layer, 'remaining') : null;
+    assert.throws(() => resolveEngineShieldAccessorProbe(attacker, target), error =>
+      error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === expectedField
+        && error.reason === 'own_accessor',
+      'direct Engine attack must reject ' + scenario.field + ' before projection'
+    );
+    assert.equal(getterCalls(), 0, scenario.field + ' getter must not execute');
+    assert.equal(attacker.hp, attackerHpBefore, 'attacker must remain unchanged on shield preflight failure');
+    assert.equal(target.hp, targetHpBefore, 'target must remain unchanged on shield preflight failure');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), shieldDescriptor,
+      'aggregate accessor descriptor remains unchanged');
+    if (layer) {
+      assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), nestedDescriptor,
+        'nested accessor descriptor remains unchanged');
+    }
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 

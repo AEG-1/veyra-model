@@ -1581,6 +1581,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // any later combatant projection spreads the original attacker. A spread
   // would execute unrelated own shield-ledger accessors before the shared
   // validator could reject them.
+  // This is the first point at which the live attacker/defender records are
+  // about to be spread or read for shield-sensitive formulas. Validate both
+  // ledgers through the descriptor-only shared snapshot first so an own
+  // aggregate or nested-layer accessor cannot run during combatant projection.
+  // Keep Revive overlap deferred here; the existing damage-resolvability check
+  // below retains the established absorption/overlap diagnostic.
+  if (!completeShieldPreflight) {
+    validateCompleteShieldLedgerState(attackerRead, { deferReviveOverlap: true });
+  }
+  validateCompleteShieldLedgerState(defender, { deferReviveOverlap: true });
+
   const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
     attackCore: (attackerRead.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
     attackEquipment: (attackerRead.attackEquipment || 0) * activeModifier(attackerRead, 'attack_equipment'),
