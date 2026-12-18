@@ -20,6 +20,7 @@ const TOKEN_BOUNDARY_OBJECT_KEYS = Object.keys;
 const TOKEN_BOUNDARY_ERROR = Error;
 const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
+const TOKEN_BOUNDARY_OBJECT_IS_FROZEN = Object.isFrozen;
 const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
   ? globalThis.structuredClone : null;
 const TOKEN_BOUNDARY_SET_CONSTRUCTOR = Set;
@@ -4250,12 +4251,19 @@ function createNativeCatalogStochasticSearchRuntime({
 }
 
 function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
-  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actions)) return false;
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actions)
+      || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(actions)) return false;
   const issuerRecord = tokenBoundaryWeakMapGet(
     TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS, actions
   );
   if (!issuerRecord || actions.length !== issuerRecord.actionCount
       || metadata !== issuerRecord.metadata) return false;
+  for (let index = 0; index < actions.length; index += 1) {
+    const action = actions[index];
+    if (action === null || typeof action !== 'object'
+        || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(action)
+        || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(action)) return false;
+  }
   let descriptor;
   try {
     descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actions, '_nativeDecisionMetadata');
