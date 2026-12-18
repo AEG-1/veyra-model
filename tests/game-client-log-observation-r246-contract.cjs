@@ -229,7 +229,8 @@ function assertCode(fn, code, label) {
   assert.equal(poisonedFilterCalls, 0, 'R246 summary partitions must not use mutable Array.filter');
   assert.equal(poisonedMapCalls, 0, 'R246 summary partitions must not use mutable Array.map');
   assert.equal(result.records.length, 4, 'subsequent rows remain admitted after the first-row callback poisons globals');
-  assert.equal(result.statObservations.length, 1);
+  assert.equal(result.statObservations.length, 0,
+    'this callback-poison fixture is a status row; attack formula snapshots are asserted in the dedicated attack fixtures');
   assert.equal(result.effectObservations.length, 2);
   assert.equal(result.resourceObservations.length, 1);
   assert.equal(result.supportObservations.length, 1,
