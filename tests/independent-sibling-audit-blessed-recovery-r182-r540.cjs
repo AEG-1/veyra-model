@@ -667,6 +667,36 @@ for (const unsafe of [
     'a failed late-mutation preflight leaves the original parent array identity intact');
 }
 
+// Sparse indexes backed by the prototype chain are not own-data status
+// rows. The source snapshot must reject rather than silently skip them.
+{
+  const owner = fighter({
+    id: 'cleanse-inherited-owner', side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-inherited-recipient', side: 'ally', className: 'Paladin'
+  });
+  const inheritedPrototype = Object.create(Array.prototype);
+  Object.defineProperty(inheritedPrototype, '0', {
+    value: { source: 'Death Mark', turns: 1, multiplier: 1.25, applierId: 'source-1' },
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+  const inheritedMarks = new Array(1);
+  Object.setPrototypeOf(inheritedMarks, inheritedPrototype);
+  recipient.targetMarks = inheritedMarks;
+  const originalParent = recipient.targetMarks;
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, 'Death Mark'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.reason === 'inherited');
+  assert.strictEqual(recipient.targetMarks, originalParent,
+    'an inherited target mark must not replace the recipient own parent array');
+  assert.equal(Object.prototype.hasOwnProperty.call(inheritedMarks, '0'), false,
+    'an inherited mark must not be copied into the own-data status ledger');
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
