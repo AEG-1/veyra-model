@@ -1089,7 +1089,8 @@ const FROSTFIRE_SOURCE_FIELD_STATES = new Set([
   'absent', 'empty_array', 'nonempty_array', 'inherited', 'accessor',
   'undefined', 'null', 'empty_string', 'nonempty_string',
   'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
-  'boolean_true', 'boolean_false', 'empty_object', 'nonempty_object', 'malformed_type'
+  'boolean_true', 'boolean_false', 'empty_object', 'nonempty_object', 'malformed_type',
+  'uninspectable'
 ]);
 
 function validateFrostfireSourceFieldState(unit, index) {
@@ -1198,22 +1199,12 @@ function validateCombatant(unit, index) {
   if (!Array.isArray(unit.frostfireEffects) || unit.frostfireEffects.length > 1) {
     throw new TypeError(`combatants[${index}].frostfireEffects must be an explicit array with at most one target-scoped effect`);
   }
-  const frostfireSourceState = validateFrostfireSourceFieldState(unit, index);
-  if (frostfireSourceState === 'absent' && unit.frostfireEffects.length !== 0) {
-    throw new TypeError(`combatants[${index}] R244 Frostfire source state conflicts with a nonempty ledger`);
-  }
-  if (frostfireSourceState === 'empty_array' && unit.frostfireEffects.length !== 0) {
-    throw new TypeError(`combatants[${index}] R244 empty Frostfire source state conflicts with a nonempty ledger`);
-  }
-  if (frostfireSourceState === 'nonempty_array' && unit.frostfireEffects.length === 0) {
-    throw new TypeError(`combatants[${index}] R244 nonempty Frostfire source state requires the explicit ledger`);
-  }
-  if (frostfireSourceState !== null
-      && frostfireSourceState !== 'absent'
-      && frostfireSourceState !== 'empty_array'
-      && frostfireSourceState !== 'nonempty_array') {
-    throw new TypeError(`combatants[${index}] R244 Frostfire source state is unresolved for deterministic simulation`);
-  }
+  // This is provenance about the observed R244 input, not the simulator's
+  // current Frostfire ledger. A mechanics hypothesis may add, remove or vary
+  // the simulated ledger while retaining the original source-knownness label.
+  // Validate the sidecar's own-data shape and enum, but never gate simulated
+  // effect state or candidate legality on the captured source label.
+  validateFrostfireSourceFieldState(unit, index);
   for (const [effectIndex, effect] of unit.frostfireEffects.entries()) {
     if (!effect || typeof effect !== 'object' || Array.isArray(effect)
         || !Number.isSafeInteger(effect.remainingDamage) || effect.remainingDamage < 0
