@@ -117,5 +117,5 @@ jobs:
             "dist/$STABLE_ASSET" \
             "dist/$STABLE_MANIFEST" \
             "dist/$VERSIONED_ASSET" \
-            "dist/$VERSIONED_MANIFEST"
+            "dist/$VERSIONED_MANIFEST" \
             --clobber
