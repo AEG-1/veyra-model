@@ -2442,7 +2442,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
 }
 
 
-function stableDecisionValue(value, active = new WeakSet()) {
+function stableDecisionValue(value, active = new TOKEN_BOUNDARY_WEAK_SET_CONSTRUCTOR()) {
   if (value === undefined) return { $veyraType: 'undefined' };
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
@@ -2456,7 +2456,7 @@ function stableDecisionValue(value, active = new WeakSet()) {
     fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
       `runtime roster and decision context contain unsupported ${typeof value} value`);
   }
-  if (tokenBoundarySetHas(active, value)) {
+  if (tokenBoundaryWeakSetHas(active, value)) {
     fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
       'runtime roster and decision context cannot contain circular references');
   }
@@ -2465,14 +2465,14 @@ function stableDecisionValue(value, active = new WeakSet()) {
     fail('STRATEGY_RUNTIME_DECISION_STATE_NOT_SERIALIZABLE',
       'runtime roster and decision context must use plain objects and arrays');
   }
-  active.add(value);
+  tokenBoundaryWeakSetAdd(active, value);
   let normalized;
   if (TOKEN_BOUNDARY_ARRAY_IS_ARRAY(value)) {
     normalized = tokenBoundaryArrayMap(value, item => stableDecisionValue(item, active));
   } else {
     normalized = tokenBoundaryObjectFromEntries(tokenBoundaryArrayMap(tokenBoundaryArraySort(TOKEN_BOUNDARY_OBJECT_KEYS(value)), key => [key, stableDecisionValue(value[key], active)]));
   }
-  active.delete(value);
+  tokenBoundaryWeakSetDelete(active, value);
   return normalized;
 }
 
@@ -3138,10 +3138,10 @@ function createNativeLegalActionProvider({
   if (typeof availabilityProvider !== 'function') throw new TypeError('availabilityProvider is required and must return explicit evidence-bearing assessments for all seven eligibility gates');
   if (typeof actionEnvelopeProvider !== 'function') throw new TypeError('actionEnvelopeProvider is required');
   const configuredActionResolvers = composeCaptureBackedActionResolvers(actionResolvers);
-  const resolvedActionResolverTables = new WeakSet();
+  const resolvedActionResolverTables = new TOKEN_BOUNDARY_WEAK_SET_CONSTRUCTOR();
   const resolveActionResolvers = overrides => {
     const resolved = composeCaptureBackedActionResolvers(configuredActionResolvers, overrides);
-    resolvedActionResolverTables.add(resolved);
+    tokenBoundaryWeakSetAdd(resolvedActionResolverTables, resolved);
     return resolved;
   };
   if (!catalog || !catalog.kits || !catalog.skills) throw new TypeError('catalog must contain skills and kits');
@@ -3185,7 +3185,7 @@ function createNativeLegalActionProvider({
       actorId, 'native action actorId', 'STRATEGY_ACTOR_ID_INVALID');
     const decisionActionResolvers = actionResolversOverride == null
       ? configuredActionResolvers
-      : (resolvedActionResolverTables.has(actionResolversOverride)
+      : (tokenBoundaryWeakSetHas(resolvedActionResolverTables, actionResolversOverride)
         ? actionResolversOverride
         : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
     if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(rosterInput)) throw new TypeError('roster must be an array');
