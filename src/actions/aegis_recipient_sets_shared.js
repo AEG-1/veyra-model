@@ -381,7 +381,7 @@ function listAegisRecipientSets(roster, actor) {
       if (!hp.present || typeof hp.value !== 'number'
           || !AEGIS_NUMBER_IS_FINITE(hp.value) || hp.value < 0) {
         fail('hp', 'invalid_value',
-          label + '.hp must be an explicit finite nonnegative JSON number for Aegis recipient enumeration', id);
+          label + '.hp must be an explicit finite nonnegative number for Aegis recipient enumeration', id);
       }
       if (alive.value !== (hp.value > 0)) {
         fail('alive', 'inconsistent_value',
