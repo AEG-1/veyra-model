@@ -1378,7 +1378,7 @@ assert.equal(recoveryPanel.destroy(), false);
           queueState: 'not_observed',
           pendingOperation: null,
           requestOutcome: 'not_sent',
-          lastErrorCode: 'MATCHMAKING_RECONCILIATION_REJECTED'
+          lastErrorCode: null
         }
       };
     },
@@ -1412,7 +1412,7 @@ assert.equal(recoveryPanel.destroy(), false);
     queueState: 'not_observed',
     pendingOperation: null,
     requestOutcome: 'not_sent',
-    lastErrorCode: 'MATCHMAKING_RECONCILIATION_REJECTED'
+    lastErrorCode: null
   });
   assert.equal(matchmakingButtons['Enable unattended matchmaking'].disabled, false);
   assert.equal(matchmakingButtons['Disable unattended matchmaking'].disabled, true);
