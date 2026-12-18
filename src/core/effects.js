@@ -4108,59 +4108,425 @@ function addFrostfire(target, totalDamage, turns = 2) {
 function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   // This is a deterministic outcome primitive, not a proc or target selector.
   // Capture rows explicitly name the same-side recipient and named status;
-  // selection probability/priority remains caller-owned.
-  const reject = (code, message, details = {}) => {
-    const error = new Error(message);
-    error.code = code;
-    Object.assign(error, details);
+  // selection probability/priority remains caller-owned. Every caller-owned
+  // identity, parent array and effect row is read through own data descriptors.
+  const reject = (code, message, details = null) => {
+    const error = new EFFECTS_ERROR_CONSTRUCTOR(message);
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: code, enumerable: true, configurable: true, writable: true
+    });
+    if (details) {
+      const fields = ['field', 'index', 'reason', 'recipientId', 'effectName'];
+      for (let index = 0; index < fields.length; index += 1) {
+        const field = fields[index];
+        if (!effectsHasOwnProperty(details, field)) continue;
+        const value = details[field];
+        EFFECTS_OBJECT_DEFINE_PROPERTY(error, field, {
+          value, enumerable: true, configurable: true, writable: true
+        });
+      }
+    }
     throw error;
   };
-  if (!owner || typeof owner !== 'object' || owner.id == null || owner.side == null
-      || !recipient || typeof recipient !== 'object' || recipient.id == null || recipient.side == null) {
+
+  const readSet = new EFFECTS_ARRAY_CONSTRUCTOR();
+  const sameDescriptor = (left, right) => {
+    if (left === null || right === null) return left === right;
+    const leftData = effectsHasOwnProperty(left, 'value');
+    const rightData = effectsHasOwnProperty(right, 'value');
+    return leftData === rightData
+      && left.enumerable === right.enumerable
+      && left.configurable === right.configurable
+      && (leftData
+        ? left.writable === right.writable && EFFECTS_OBJECT_IS(left.value, right.value)
+        : left.get === right.get && left.set === right.set);
+  };
+  const rememberRead = (record, field, descriptor) => {
+    const expected = descriptor || null;
+    for (let index = 0; index < readSet.length; index += 1) {
+      const entry = readSet[index];
+      if (entry.record !== record || entry.field !== field) continue;
+      if (!sameDescriptor(entry.descriptor, expected)) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          'A cleanse input changed while its read set was being captured',
+          { field: EFFECTS_STRING_CONSTRUCTOR(field), reason: 'snapshot_changed' });
+      }
+      return;
+    }
+    if (readSet.length >= EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH
+        * EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'Blessed Recovery cleanse read set exceeded its bound',
+        { field: EFFECTS_STRING_CONSTRUCTOR(field), reason: 'read_set_limit' });
+    }
+    effectsAppendArrayValue(readSet, { record, field, descriptor: expected });
+  };
+  const validateReadSet = () => {
+    for (let index = 0; index < readSet.length; index += 1) {
+      const entry = readSet[index];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.field) || null;
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!sameDescriptor(current, entry.descriptor)) return false;
+    }
+    return true;
+  };
+  const restoreReadSet = () => {
+    for (let index = 0; index < readSet.length; index += 1) {
+      const entry = readSet[index];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.field) || null;
+      } catch (_reflectionError) {
+        current = null;
+      }
+      if (sameDescriptor(current, entry.descriptor)) continue;
+      try {
+        if (entry.descriptor === null) {
+          EFFECTS_REFLECT_DELETE_PROPERTY(entry.record, entry.field);
+        } else {
+          EFFECTS_REFLECT_DEFINE_PROPERTY(entry.record, entry.field, entry.descriptor);
+        }
+      } catch (_rollbackError) {
+        // Verify the complete set below; a Proxy may reject a restore while
+        // leaving the original own descriptor intact.
+      }
+    }
+    if (!validateReadSet()) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ROLLBACK_FAILED',
+        'Blessed Recovery cleanse read set could not be restored after a late mutation',
+        { reason: 'read_set_rollback_failed' });
+    }
+  };
+
+  const ownData = (record, field, label, required = true, track = true) => {
+    if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' must be an object with own data fields', { field });
+    }
+    let descriptor;
+    try {
+      descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + '.' + field + ' could not be inspected', { field, reason: 'reflection_failure' });
+    }
+    if (!descriptor) {
+      const inherited = effectsHasInheritedOwnDescriptor(record, field);
+      if (inherited.status !== 'absent') {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + '.' + field + ' must not be inherited or uninspectable',
+          { field, reason: inherited.status === 'present' ? 'inherited' : 'reflection_failure' });
+      }
+      if (!required) {
+        if (track) rememberRead(record, field, null);
+        return { present: false, value: undefined, descriptor: null };
+      }
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + '.' + field + ' requires an own data property', { field, reason: 'missing_own_data' });
+    }
+    if (!effectsHasOwnProperty(descriptor, 'value')) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + '.' + field + ' must be an own data property', { field, reason: 'accessor' });
+    }
+    if (track) rememberRead(record, field, descriptor);
+    return { present: true, value: descriptor.value, descriptor };
+  };
+
+  const identityString = (value, field) => {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value)) {
+      return EFFECTS_STRING_CONSTRUCTOR(value);
+    }
+    reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_INPUT_INVALID',
+      'Blessed Recovery requires primitive owner and recipient identities/sides', { field });
+  };
+
+  if (!owner || typeof owner !== 'object' || !recipient || typeof recipient !== 'object') {
+    reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_INPUT_INVALID',
+      'Blessed Recovery cleanse requires owner and recipient objects');
+  }
+
+  const ownerIdValue = ownData(owner, 'id', 'owner').value;
+  const ownerSideValue = ownData(owner, 'side', 'owner').value;
+  const recipientIdValue = ownData(recipient, 'id', 'recipient').value;
+  const recipientSideValue = ownData(recipient, 'side', 'recipient').value;
+  if (ownerIdValue == null || ownerSideValue == null
+      || recipientIdValue == null || recipientSideValue == null) {
     reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_INPUT_INVALID',
       'Blessed Recovery cleanse requires explicit owner and recipient identities/sides');
   }
-  if (String(owner.side) !== String(recipient.side)) {
+  const ownerId = identityString(ownerIdValue, 'owner.id');
+  const recipientId = identityString(recipientIdValue, 'recipient.id');
+  const ownerSide = identityString(ownerSideValue, 'owner.side');
+  const recipientSide = identityString(recipientSideValue, 'recipient.side');
+  if (ownerSide !== recipientSide) {
     reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_CROSS_SIDE',
-      'Blessed Recovery may only cleanse a recipient on the owner side', {
-        ownerId: String(owner.id), recipientId: String(recipient.id),
-        ownerSide: owner.side, recipientSide: recipient.side
-      });
+      'Blessed Recovery may only cleanse a recipient on the owner side',
+      { recipientId, effectName, field: 'side', reason: 'cross_side' });
   }
-  if (typeof effectName !== 'string' || !effectName.trim()) {
+  if (typeof effectName !== 'string'
+      || EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, effectName, []).length === 0) {
     reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_EFFECT_INVALID',
       'Blessed Recovery requires an explicit named cleanse outcome');
   }
 
-  const recipientId = String(recipient.id);
+  const snapshotParentArray = (field, label, sparsePolicy) => {
+    const parent = ownData(recipient, field, 'recipient', true, false);
+    const array = parent.value;
+    let isArray;
+    try {
+      isArray = EFFECTS_ARRAY_IS_ARRAY(array);
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' array could not be inspected', { field, reason: 'reflection_failure' });
+    }
+    if (!isArray) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' must be an explicit array', { field, reason: 'invalid_array' });
+    }
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(array, 'length');
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' length could not be inspected', { field, reason: 'reflection_failure' });
+    }
+    if (!lengthDescriptor || !effectsHasOwnProperty(lengthDescriptor, 'value')
+        || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+        || lengthDescriptor.value < 0
+        || lengthDescriptor.value > EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' length must be an own bounded safe integer', { field, reason: 'invalid_length' });
+    }
+    rememberRead(array, 'length', lengthDescriptor);
+    const entries = new EFFECTS_ARRAY_CONSTRUCTOR();
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      let slot;
+      try {
+        slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(array, EFFECTS_STRING_CONSTRUCTOR(index));
+      } catch (_reflectionError) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + '[' + index + '] could not be inspected',
+          { field, index, reason: 'reflection_failure' });
+      }
+      if (!slot) {
+        const indexKey = EFFECTS_STRING_CONSTRUCTOR(index);
+        const inherited = effectsHasInheritedOwnDescriptor(array, indexKey);
+        if (inherited.status !== 'absent') {
+          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+            label + '[' + index + '] must not be inherited or uninspectable',
+            { field, index, reason: inherited.status === 'present' ? 'inherited' : 'reflection_failure' });
+        }
+        rememberRead(array, indexKey, null);
+        if (sparsePolicy === 'skip') continue;
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + '[' + index + '] must be a dense own-data entry',
+          { field, index, reason: 'missing_own_data' });
+      }
+      if (!effectsHasOwnProperty(slot, 'value')) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + '[' + index + '] must be an own data property',
+          { field, index, reason: 'accessor' });
+      }
+      rememberRead(array, EFFECTS_STRING_CONSTRUCTOR(index), slot);
+      effectsAppendArrayValue(entries, { index, value: slot.value });
+    }
+    return { field, label, parentDescriptor: parent.descriptor, array, entries };
+  };
+
+  const sameParentDescriptor = (actual, expected, expectedValue) => !!actual
+    && effectsHasOwnProperty(actual, 'value')
+    && actual.value === expectedValue
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+
+  const commitParentArray = (snapshot, retainedValues) => {
+    if (snapshot.parentDescriptor.writable !== true) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' must be writable for a named cleanse',
+        { field: snapshot.field, reason: 'not_writable' });
+    }
+    const nextArray = new EFFECTS_ARRAY_CONSTRUCTOR();
+    for (let index = 0; index < retainedValues.length; index += 1) {
+      effectsAppendArrayValue(nextArray, retainedValues[index]);
+    }
+
+    const sameParentDescriptor = (actual, expected, expectedValue) => !!actual
+      && effectsHasOwnProperty(actual, 'value')
+      && actual.value === expectedValue
+      && actual.writable === expected.writable
+      && actual.enumerable === expected.enumerable
+      && actual.configurable === expected.configurable;
+
+    const restoreOriginalParent = () => {
+      try {
+        EFFECTS_REFLECT_DEFINE_PROPERTY(recipient, snapshot.field, snapshot.parentDescriptor);
+      } catch (_rollbackError) {
+        // Verify the descriptor below; a rejecting Proxy trap may still have
+        // left the original parent untouched.
+      }
+      let restoredDescriptor;
+      try {
+        restoredDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, snapshot.field);
+      } catch (_reflectionError) {
+        restoredDescriptor = null;
+      }
+      if (!sameParentDescriptor(
+        restoredDescriptor, snapshot.parentDescriptor, snapshot.array
+      )) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ROLLBACK_FAILED',
+          'recipient.' + snapshot.field + ' could not be restored after a rejected cleanse commit',
+          { field: snapshot.field, reason: 'rollback_failed' });
+      }
+    };
+    const rollbackAll = () => {
+      restoreOriginalParent();
+      restoreReadSet();
+    };
+
+    let current;
+    try {
+      current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, snapshot.field);
+    } catch (_reflectionError) {
+      rollbackAll();
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' destination could not be revalidated',
+        { field: snapshot.field, reason: 'reflection_failure' });
+    }
+    if (!sameParentDescriptor(current, snapshot.parentDescriptor, snapshot.array)) {
+      rollbackAll();
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' changed during cleanse preflight',
+        { field: snapshot.field, reason: 'destination_changed' });
+    }
+    // The destination descriptor trap itself is caller-controlled. Verify all
+    // source rows, counters, identities and array slots again after that trap
+    // has returned, not just the parent-array identity.
+    if (!validateReadSet()) {
+      restoreReadSet();
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'Blessed Recovery cleanse source rows changed after preflight',
+        { field: snapshot.field, reason: 'read_set_changed' });
+    }
+
+    let committed;
+    try {
+      committed = EFFECTS_REFLECT_DEFINE_PROPERTY(recipient, snapshot.field, {
+        value: nextArray,
+        writable: snapshot.parentDescriptor.writable,
+        enumerable: snapshot.parentDescriptor.enumerable,
+        configurable: snapshot.parentDescriptor.configurable
+      });
+    } catch (_writeError) {
+      rollbackAll();
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' could not be replaced safely',
+        { field: snapshot.field, reason: 'write_failure' });
+    }
+    if (!committed) {
+      rollbackAll();
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' rejected the cleanse replacement',
+        { field: snapshot.field, reason: 'write_failure' });
+    }
+    let after;
+    try {
+      after = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(recipient, snapshot.field);
+    } catch (_reflectionError) {
+      after = null;
+    }
+    if (!sameParentDescriptor(after, snapshot.parentDescriptor, nextArray)) {
+      rollbackAll();
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'recipient.' + snapshot.field + ' did not retain the requested cleanse replacement',
+        { field: snapshot.field, reason: 'commit_mismatch' });
+    }
+    if (!validateReadSet()) {
+      rollbackAll();
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'Blessed Recovery cleanse source rows changed during commit',
+        { field: snapshot.field, reason: 'read_set_changed' });
+    }
+    return nextArray;
+  };
+
+  const readOptionalRowField = (record, field, label) => {
+    if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
+      return { present: false, value: undefined };
+    }
+    return ownData(record, field, label, false);
+  };
+
+  const snapshotEnumerableRecord = (record, label) => {
+    if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' must be an own-data record', { field: label, reason: 'invalid_record' });
+    }
+    let keys;
+    try {
+      keys = EFFECTS_REFLECT_OWN_KEYS(record);
+    } catch (_reflectionError) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        label + ' keys could not be inspected', { field: label, reason: 'reflection_failure' });
+    }
+    const copy = {};
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      let descriptor;
+      try {
+        descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+      } catch (_reflectionError) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + ' field could not be inspected', { field: label, reason: 'reflection_failure' });
+      }
+      if (!descriptor) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + ' field disappeared during snapshot', { field: label, reason: 'descriptor_changed' });
+      }
+      rememberRead(record, key, descriptor);
+      if (!descriptor.enumerable) continue;
+      if (!effectsHasOwnProperty(descriptor, 'value')) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          label + ' enumerable fields must be own data properties',
+          { field: label, reason: 'accessor' });
+      }
+      EFFECTS_OBJECT_DEFINE_PROPERTY(copy, key, {
+        value: descriptor.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+    return copy;
+  };
+
   switch (effectName) {
     case 'Poison': {
       const poisonStatus = inspectPoisonStatus(recipient);
       if (!poisonStatus.hasTurnCounter) {
         if (!poisonStatus.hasLegacyFlag) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            `${recipient.id} requires explicit Poison state for a cleanse`, {
-              recipientId, effectName, value: poisonStatus.poisoned
-            });
+            recipientId + ' requires explicit Poison state for a cleanse',
+            { recipientId, effectName, field: 'poisoned' });
         }
         if (poisonStatus.poisoned !== true) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
-            `Cannot replay a Poison cleanse for ${recipient.id} without active Poison`, {
-              recipientId, effectName
-            });
+            'Cannot replay a Poison cleanse for ' + recipientId + ' without active Poison',
+            { recipientId, effectName });
         }
         if (poisonStatus.poisonedDescriptor.writable !== true) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            `${recipient.id}.poisoned must be writable for an event-time cleanse`, {
-              recipientId, effectName
-            });
+            recipientId + '.poisoned must be writable for an event-time cleanse',
+            { recipientId, effectName, field: 'poisoned', reason: 'not_writable' });
         }
         // The caller names a status cleanse, not a duration. Clear the
         // explicit legacy flag but never synthesize poisonTurns or an
         // invented "turns removed" count.
         writePoisonLegacyFlag(recipient, false, poisonStatus);
         return {
-          type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
+          type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
           recipientId, effectName,
           removed: { turns: null, durationKnown: false },
           stateAfter: { poisoned: false, poisonTurns: null, durationKnown: false }
@@ -4168,127 +4534,181 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       }
       if (poisonStatus.turns === 0) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
-          `Cannot replay a Poison cleanse for ${recipient.id} without active Poison`, {
-            recipientId, effectName
-          });
+          'Cannot replay a Poison cleanse for ' + recipientId + ' without active Poison',
+          { recipientId, effectName });
       }
       const turnsBefore = poisonStatus.turns;
       writePoisonTurns(recipient, 0, poisonStatus);
-      return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
-        recipientId, effectName, removed: { turns: turnsBefore }, stateAfter: 0 };
+      return {
+        type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
+        recipientId, effectName, removed: { turns: turnsBefore }, stateAfter: 0
+      };
     }
+
     case 'Frostfire': {
-      if (!effectsHasOwnProperty(recipient, 'frostfireEffects')
-          || !EFFECTS_ARRAY_IS_ARRAY(recipient.frostfireEffects)) {
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          `${recipient.id}.frostfireEffects must be an explicit array`, {
-            recipientId, effectName, value: recipient.frostfireEffects
-          });
-      }
-      for (const [index, effect] of recipient.frostfireEffects.entries()) {
-        if (!effect || typeof effect !== 'object'
-            || typeof effect.remainingDamage !== 'number' || !EFFECTS_NUMBER_IS_FINITE(effect.remainingDamage)
-            || effect.remainingDamage < 0 || !EFFECTS_NUMBER_IS_INTEGER(effect.turnsRemaining)
-            || effect.turnsRemaining < 0) {
+      const snapshot = snapshotParentArray('frostfireEffects',
+        recipientId + '.frostfireEffects', 'reject');
+      const retained = new EFFECTS_ARRAY_CONSTRUCTOR();
+      const removed = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        let counters;
+        try {
+          counters = snapshotFrostfireRecord(entry.value, entry.index);
+          for (let descriptorIndex = 0; descriptorIndex < counters.descriptors.length; descriptorIndex += 1) {
+            const descriptorRow = counters.descriptors[descriptorIndex];
+            rememberRead(entry.value, descriptorRow.key, descriptorRow.descriptor);
+          }
+        } catch (_snapshotError) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            `${recipient.id}.frostfireEffects[${index}] is malformed`, {
-              recipientId, effectName, index, value: effect
-            });
+            recipientId + '.frostfireEffects[' + entry.index + '] is malformed',
+            { recipientId, effectName, field: 'frostfireEffects', index: entry.index });
+        }
+        if (counters.remainingDamage > 0 && counters.turnsRemaining > 0) {
+          effectsAppendArrayValue(removed, {
+            remainingDamage: counters.remainingDamage,
+            turnsRemaining: counters.turnsRemaining
+          });
+        } else {
+          effectsAppendArrayValue(retained, entry.value);
         }
       }
-      const active = recipient.frostfireEffects.filter(effect =>
-        effect.remainingDamage > 0 && effect.turnsRemaining > 0);
-      if (active.length === 0) {
+      if (removed.length === 0) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
-          `Cannot replay a Frostfire cleanse for ${recipient.id} without active Frostfire`, {
-            recipientId, effectName
-          });
+          'Cannot replay a Frostfire cleanse for ' + recipientId + ' without active Frostfire',
+          { recipientId, effectName });
       }
-      // R65 establishes one target-scoped Frostfire status, refreshed rather
-      // than stacked across sources. A named cleanse removes every active
-      // imported record for that status while preserving inactive history.
-      const removed = active.map(effect => ({
-        remainingDamage: effect.remainingDamage, turnsRemaining: effect.turnsRemaining
-      }));
-      const activeSet = effectsSetFromArray(active);
-      recipient.frostfireEffects = recipient.frostfireEffects.filter(effect => !activeSet.has(effect));
-      return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
-        recipientId, effectName, removed, stateAfter: recipient.frostfireEffects.length };
+      const next = commitParentArray(snapshot, retained);
+      return {
+        type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
+        recipientId, effectName, removed, stateAfter: next.length
+      };
     }
+
     case 'Elemental Dominion': {
-      if (!effectsHasOwnProperty(recipient, 'effects') || !EFFECTS_ARRAY_IS_ARRAY(recipient.effects)) {
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          `${recipient.id}.effects must be an explicit array`, {
-            recipientId, effectName, value: recipient.effects
-          });
+      const snapshot = snapshotParentArray('effects', recipientId + '.effects', 'skip');
+      const retained = new EFFECTS_ARRAY_CONSTRUCTOR();
+      const active = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        const row = entry.value;
+        if (!row || (typeof row !== 'object' && typeof row !== 'function')) {
+          effectsAppendArrayValue(retained, row);
+          continue;
+        }
+        const source = readOptionalRowField(row, 'source',
+          recipientId + '.effects[' + entry.index + ']');
+        if (!source.present || source.value !== 'Elemental Dominion') {
+          effectsAppendArrayValue(retained, row);
+          continue;
+        }
+        const label = recipientId + '.effects[' + entry.index + ']';
+        const key = ownData(row, 'key', label).value;
+        const turns = ownData(row, 'turns', label).value;
+        const applierId = ownData(row, 'applierId', label).value;
+        const multiplier = ownData(row, 'multiplier', label).value;
+        effectsAppendArrayValue(active, {
+          index: entry.index,
+          key,
+          turns,
+          applierId,
+          multiplier,
+          removed: snapshotEnumerableRecord(row, label)
+        });
       }
-      const active = recipient.effects.filter(effect => effect && effect.source === 'Elemental Dominion');
-      const keys = active.map(effect => effect.key).sort();
-      const validPair = active.length === 2
-        && keys[0] === 'outgoing_damage' && keys[1] === 'source_damage_taken'
-        && active.every(effect => EFFECTS_NUMBER_IS_INTEGER(effect.turns) && effect.turns > 0)
-        && active[0].turns === active[1].turns
-        && active[0].applierId != null
-        && String(active[0].applierId) === String(active[1].applierId)
-        && active.find(effect => effect.key === 'outgoing_damage')?.multiplier === 0.85
-        && active.find(effect => effect.key === 'source_damage_taken')?.multiplier === 1.20;
+      let outgoing = null;
+      let sourceTaken = null;
+      for (let index = 0; index < active.length; index += 1) {
+        const row = active[index];
+        if (row.key === 'outgoing_damage' && outgoing === null) outgoing = row;
+        else if (row.key === 'source_damage_taken' && sourceTaken === null) sourceTaken = row;
+      }
+      const validPair = active.length === 2 && outgoing !== null && sourceTaken !== null
+        && EFFECTS_NUMBER_IS_INTEGER(outgoing.turns) && outgoing.turns > 0
+        && EFFECTS_NUMBER_IS_INTEGER(sourceTaken.turns) && sourceTaken.turns > 0
+        && outgoing.turns === sourceTaken.turns
+        && outgoing.applierId != null && sourceTaken.applierId != null
+        && identityString(outgoing.applierId, 'effects.applierId')
+          === identityString(sourceTaken.applierId, 'effects.applierId')
+        && outgoing.multiplier === 0.85
+        && sourceTaken.multiplier === 1.20;
       if (!validPair) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ELEMENTAL_DOMINION_UNRESOLVED',
-          `Cannot safely remove an incomplete, overlapping or modified Elemental Dominion pair from ${recipient.id}`, {
-            recipientId, effectName, matchingEffects: active.map(effect => ({ ...effect }))
-          });
+          'Cannot safely remove an incomplete, overlapping or modified Elemental Dominion pair from ' + recipientId,
+          { recipientId, effectName });
       }
-      const removed = active.map(effect => ({ ...effect }));
-      recipient.effects = recipient.effects.filter(effect => effect?.source !== 'Elemental Dominion');
-      return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
-        recipientId, effectName, removed, stateAfter: recipient.effects.length };
+      const removed = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < active.length; index += 1) {
+        effectsAppendArrayValue(removed, active[index].removed);
+      }
+      const next = commitParentArray(snapshot, retained);
+      return {
+        type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
+        recipientId, effectName, removed, stateAfter: next.length
+      };
     }
+
     case 'Death Mark': {
-      // Death Mark uses the source-owned targetMarks ledger (not generic
-      // timed modifiers). The three capture-backed cleanse cases each have
-      // exactly one active contribution at the cleanse event.
-      if (!effectsHasOwnProperty(recipient, 'targetMarks')
-          || !EFFECTS_ARRAY_IS_ARRAY(recipient.targetMarks)) {
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          `${recipient.id}.targetMarks must be an explicit array for Death Mark`, {
-            recipientId, effectName, value: recipient.targetMarks
-          });
-      }
-      for (const [index, mark] of recipient.targetMarks.entries()) {
-        if (mark && mark.source === 'Death Mark'
-            && (!EFFECTS_NUMBER_IS_INTEGER(mark.turns) || mark.turns < 0
-              || typeof mark.multiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(mark.multiplier)
-              || mark.applierId == null)) {
+      const snapshot = snapshotParentArray('targetMarks', recipientId + '.targetMarks', 'skip');
+      const active = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        const mark = entry.value;
+        if (!mark || (typeof mark !== 'object' && typeof mark !== 'function')) {
+          continue;
+        }
+        const source = readOptionalRowField(mark, 'source',
+          recipientId + '.targetMarks[' + entry.index + ']');
+        if (!source.present || source.value !== 'Death Mark') {
+          continue;
+        }
+        const label = recipientId + '.targetMarks[' + entry.index + ']';
+        const turns = ownData(mark, 'turns', label).value;
+        const multiplier = ownData(mark, 'multiplier', label).value;
+        const applierId = ownData(mark, 'applierId', label).value;
+        if (!EFFECTS_NUMBER_IS_INTEGER(turns) || turns < 0
+            || typeof multiplier !== 'number' || !EFFECTS_NUMBER_IS_FINITE(multiplier)
+            || applierId == null) {
           reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-            `${recipient.id}.targetMarks[${index}] is a malformed Death Mark`, {
-              recipientId, effectName, index, value: mark
-            });
+            label + ' is a malformed Death Mark', { recipientId, effectName, field: 'targetMarks', index: entry.index });
+        }
+        if (turns > 0) {
+          effectsAppendArrayValue(active, {
+            index: entry.index,
+            turns,
+            multiplier,
+            removed: snapshotEnumerableRecord(mark, label)
+          });
         }
       }
-      const active = recipient.targetMarks.filter(mark => mark?.source === 'Death Mark' && mark.turns > 0);
       if (active.length === 0) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
-          `Cannot replay a Death Mark cleanse for ${recipient.id} without an active Death Mark`, {
-            recipientId, effectName
-          });
+          'Cannot replay a Death Mark cleanse for ' + recipientId + ' without an active Death Mark',
+          { recipientId, effectName });
       }
-      // Concurrent sources/stacking are not established by the captured rows.
       if (active.length !== 1 || active[0].multiplier !== 1.25 || active[0].turns !== 1) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STACKING_UNRESOLVED',
-          `Cannot safely cleanse ${recipient.id}'s non-canonical or concurrent Death Mark contributions`, {
-            recipientId, effectName, activeMarks: active.map(mark => ({ ...mark }))
-          });
+          'Cannot safely cleanse ' + recipientId + ' non-canonical or concurrent Death Mark contributions',
+          { recipientId, effectName });
       }
-      const removed = { ...active[0] };
-      recipient.targetMarks = recipient.targetMarks.filter(mark => mark !== active[0]);
-      return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
-        recipientId, effectName, removed: [removed], stateAfter: recipient.targetMarks.length };
+      const nextValues = new EFFECTS_ARRAY_CONSTRUCTOR();
+      for (let index = 0; index < snapshot.entries.length; index += 1) {
+        const entry = snapshot.entries[index];
+        if (entry.index !== active[0].index) effectsAppendArrayValue(nextValues, entry.value);
+      }
+      const next = commitParentArray(snapshot, nextValues);
+      const removed = new EFFECTS_ARRAY_CONSTRUCTOR();
+      effectsAppendArrayValue(removed, active[0].removed);
+      return {
+        type: 'cleanse', source: 'Blessed Recovery', actorId: ownerId,
+        recipientId, effectName, removed, stateAfter: next.length
+      };
     }
+
     default:
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_UNMODELED',
-        `Unsupported Blessed Recovery cleanse status: ${effectName}`, {
-          recipientId, effectName
-        });
+        'Unsupported Blessed Recovery cleanse status: ' + effectName,
+        { recipientId, effectName });
   }
 }
 
@@ -9489,6 +9909,201 @@ function timedModifierStateError(unitIndex, effectIndex, field, reason) {
   return error;
 }
 
+function timedModifierDescriptorMatches(actual, expected) {
+  // Descriptor APIs represent an absent own slot as undefined; our staged
+  // write set normalizes that same absence to null.
+  if (!actual || !expected) return !actual && !expected;
+  const actualHasValue = effectsHasOwnProperty(actual, 'value');
+  const expectedHasValue = effectsHasOwnProperty(expected, 'value');
+  if (actualHasValue !== expectedHasValue) return false;
+  const payloadMatches = actualHasValue
+    ? EFFECTS_OBJECT_IS(actual.value, expected.value)
+    : actual.get === expected.get && actual.set === expected.set;
+  return payloadMatches
+    && actual.writable === expected.writable
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable;
+}
+
+function inspectTimedModifierCommitDestination(write, expectedDescriptor, mismatchReason) {
+  let actual;
+  try {
+    actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(write.target, write.field);
+  } catch (_reflectionError) {
+    return { write, reason: 'reflection_failure' };
+  }
+  // Object.getOwnPropertyDescriptor returns undefined for an absent own
+  // field; the preflight plan uses null as its internal absence sentinel.
+  // Normalize only that sentinel pair so ordinary combatants without an
+  // effects array can still enter the transaction.
+  if (actual === undefined) actual = null;
+  if (!timedModifierDescriptorMatches(actual, expectedDescriptor)) {
+    return { write, reason: mismatchReason };
+  }
+  if (write.kind === 'effects' && expectedDescriptor === null) {
+    const inherited = effectsHasInheritedOwnDescriptor(write.target, write.field);
+    if (inherited.status !== 'absent') {
+      return { write, reason: inherited.status === 'reflection_failure'
+        ? 'reflection_failure' : mismatchReason };
+    }
+    let extensible;
+    try {
+      extensible = EFFECTS_OBJECT_IS_EXTENSIBLE(write.target);
+    } catch (_reflectionError) {
+      return { write, reason: 'reflection_failure' };
+    }
+    if (!extensible) return { write, reason: mismatchReason };
+  }
+  return null;
+}
+
+function commitTimedModifierPlans(plans) {
+  const counterWrites = [];
+  const parentWrites = [];
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
+      const update = plan.counterUpdates[updateIndex];
+      effectsAppendArrayValue(counterWrites, {
+        kind: 'counter',
+        target: update.effect,
+        field: 'turns',
+        beforeDescriptor: update.beforeDescriptor,
+        nextDescriptor: { ...update.beforeDescriptor, value: update.nextTurns },
+        unitIndex: update.unitIndex,
+        effectIndex: update.effectIndex
+      });
+    }
+
+    // A duplicate combatant reference can appear in a caller-supplied list.
+    // Its own-data snapshot produces the same replacement array; commit that
+    // parent slot once rather than invalidating the second plan's old descriptor.
+    let duplicateParent = false;
+    for (let priorIndex = 0; priorIndex < parentWrites.length; priorIndex += 1) {
+      if (parentWrites[priorIndex].target === plan.unit) {
+        duplicateParent = true;
+        break;
+      }
+    }
+    if (duplicateParent) continue;
+    const beforeDescriptor = plan.effectsDescriptor;
+    effectsAppendArrayValue(parentWrites, {
+      kind: 'effects',
+      target: plan.unit,
+      field: 'effects',
+      beforeDescriptor: beforeDescriptor || null,
+      nextDescriptor: beforeDescriptor
+        ? { ...beforeDescriptor, value: plan.nextEffects }
+        : { value: plan.nextEffects, writable: true, enumerable: true, configurable: true },
+      unitIndex: plan.unitIndex,
+      effectIndex: null
+    });
+  }
+
+  const allWrites = [];
+  for (let index = 0; index < counterWrites.length; index += 1) {
+    effectsAppendArrayValue(allWrites, counterWrites[index]);
+  }
+  for (let index = 0; index < parentWrites.length; index += 1) {
+    effectsAppendArrayValue(allWrites, parentWrites[index]);
+  }
+  const inspectAll = (expectedKey, mismatchReason) => {
+    for (let index = 0; index < allWrites.length; index += 1) {
+      const write = allWrites[index];
+      const failure = inspectTimedModifierCommitDestination(
+        write, write[expectedKey], mismatchReason
+      );
+      if (failure) return failure;
+    }
+    return null;
+  };
+
+  // Reflection traps used during the snapshot phase may have changed an
+  // earlier row or parent after it was first inspected. Recheck the complete
+  // write set before its first mutation.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const failure = inspectAll('beforeDescriptor', 'destination_changed_after_preflight');
+    if (failure) {
+      throw timedModifierStateError(
+        failure.write.unitIndex, failure.write.effectIndex,
+        failure.write.field, failure.reason
+      );
+    }
+  }
+
+  let commitFailure = null;
+  const applyWrites = writes => {
+    for (let index = 0; index < writes.length; index += 1) {
+      const write = writes[index];
+      let accepted = false;
+      try {
+        accepted = EFFECTS_REFLECT_SET(write.target, write.field, write.nextDescriptor.value);
+      } catch (_writeError) {
+        commitFailure = { write, reason: 'write_failure' };
+        return;
+      }
+      if (!accepted) {
+        commitFailure = { write, reason: 'write_failure' };
+        return;
+      }
+      const mismatch = inspectTimedModifierCommitDestination(
+        write, write.nextDescriptor, 'write_failure'
+      );
+      if (mismatch) {
+        commitFailure = mismatch;
+        return;
+      }
+    }
+  };
+
+  applyWrites(counterWrites);
+  if (!commitFailure) applyWrites(parentWrites);
+  if (!commitFailure) {
+    for (let pass = 0; pass < 2; pass += 1) {
+      commitFailure = inspectAll('nextDescriptor', 'write_failure');
+      if (commitFailure) break;
+    }
+  }
+  if (!commitFailure) return;
+
+  // A later Proxy write can invalidate an earlier row or parent. Restore every
+  // captured destination, not just the last attempted write, then verify the
+  // complete original set after all rollback traps have run.
+  for (let index = parentWrites.length - 1; index >= 0; index -= 1) {
+    const write = parentWrites[index];
+    try {
+      if (write.beforeDescriptor) {
+        EFFECTS_REFLECT_DEFINE_PROPERTY(write.target, write.field, write.beforeDescriptor);
+      } else {
+        EFFECTS_REFLECT_DELETE_PROPERTY(write.target, write.field);
+      }
+    } catch (_rollbackError) {
+      // Final descriptor verification classifies rollback success.
+    }
+  }
+  for (let index = counterWrites.length - 1; index >= 0; index -= 1) {
+    const write = counterWrites[index];
+    try {
+      EFFECTS_REFLECT_DEFINE_PROPERTY(write.target, write.field, write.beforeDescriptor);
+    } catch (_rollbackError) {
+      // Final descriptor verification classifies rollback success.
+    }
+  }
+  let rollbackFailure = null;
+  for (let pass = 0; pass < 2; pass += 1) {
+    rollbackFailure = inspectAll('beforeDescriptor', 'rollback_failure');
+    if (rollbackFailure) break;
+  }
+  const failure = rollbackFailure || commitFailure;
+  throw timedModifierStateError(
+    failure.write.unitIndex,
+    failure.write.effectIndex,
+    failure.write.field,
+    rollbackFailure ? 'rollback_failure' : commitFailure.reason
+  );
+}
+
+
 function readTimedModifierOwnField(record, field, unitIndex, effectIndex) {
   let descriptor;
   try {
@@ -9683,7 +10298,10 @@ function advanceApplierAction(units, applierId, {
       }
 
       const nextTurns = turns - 1;
-      effectsAppendArrayValue(counterUpdates, { effect, nextTurns });
+      effectsAppendArrayValue(counterUpdates, {
+        effect, nextTurns, beforeDescriptor: turnsField.descriptor,
+        unitIndex, effectIndex
+      });
       if (nextTurns > 0) {
         effectsAppendArrayValue(nextEffects, effect);
       } else {
@@ -9697,24 +10315,16 @@ function advanceApplierAction(units, applierId, {
         });
       }
     }
-    effectsAppendArrayValue(plans, { unit, nextEffects, counterUpdates });
+    effectsAppendArrayValue(plans, {
+      unit, unitIndex, nextEffects, counterUpdates,
+      effectsDescriptor: effectsField.present ? effectsField.descriptor : null
+    });
   }
 
-  // Commit only after the entire roster passed validation. The Engine's
-  // resolveAttack() runs this consumer once on its detached preview graph
-  // before committing the real exchange, so malformed persisted timers fail
-  // before live participant mutation as well.
-  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
-    const plan = plans[planIndex];
-    for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
-      const update = plan.counterUpdates[updateIndex];
-      update.effect.turns = update.nextTurns;
-    }
-  }
-  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
-    const plan = plans[planIndex];
-    plan.unit.effects = plan.nextEffects;
-  }
+  // Commit only after the entire roster passed validation. Counter and parent
+  // writes share one descriptor-verified transaction: a Proxy may acknowledge a
+  // no-op write or mutate a sibling after that sibling's local check.
+  commitTimedModifierPlans(plans);
 
   // Only the Aegis-aware preview graph is privately branded. Ordinary
   // detached previews with no Engine-owned Aegis participants keep the
