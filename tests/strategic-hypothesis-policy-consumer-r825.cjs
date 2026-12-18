@@ -3748,10 +3748,10 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   assert.equal(decision.rankedActions[0].deterministic.resourceTransition.status, 'applied');
   assert.equal(decision.rankedActions[0].deterministic.resourceTransition.beforeAction, 0);
   assert.equal(decision.rankedActions[0].deterministic.resourceTransition.appliedGain, 25);
-  assert.equal(decision.rankedActions[0]._afterState.find(unit => unit.id === actor.id).resource, 25,
-    'the per-world StrategicPolicy state receives the action-declared +25 resource gain');
-  assert.equal(decision.rankedActions[0]._afterState.find(unit => unit.id === actor.id).tokens, 7,
-    'the resource transition is committed before canonical token debit settlement');
+  assert.equal(decision.rankedActions[0].deterministic.resourceTransition.after, 25,
+    'the report exposes the action-declared +25 resource ledger result');
+  assert.equal(decision.rankedActions[0].deterministic.tokenTransition.after, 7,
+    'the token ledger reflects debit settlement after the advanced-resource transition');
   assert.deepEqual(baseline, baselineBefore,
     'resource and token settlement occur only on the detached simulator state');
 
