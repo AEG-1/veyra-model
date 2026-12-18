@@ -40,7 +40,7 @@ const POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD = 'poisonedCritDamageBonus';
 const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
 const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1';
 const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = 'r387-final-sentence-poisoned-lifesteal-v1';
-const R388_SHIELD_AS_BUFF_SYNERGY_POLICY_VERSION = 'r388-shield-as-buff-target-synergy-v1';
+const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = 'r388-max-hp-rider-target-value-v1';
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
   st_low: 0.485,
@@ -466,6 +466,11 @@ function snapshotTargetPublicState(unit) {
         snapshot.hpNumericKnown = true;
         snapshot.hpNumeric = value;
       }
+      if (field === 'maxHP' && mechanicCountersEligible
+          && typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        snapshot.maxHpNumericKnown = true;
+        snapshot.maxHpNumeric = value;
+      }
     } else if (field === 'shield') {
       const known = mechanicCountersEligible
         && typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -481,6 +486,7 @@ function snapshotTargetPublicState(unit) {
   snapshot.stunTurnsKnown = snapshot.stunTurnsKnown === true;
   snapshot.tauntTurnsRemainingKnown = snapshot.tauntTurnsRemainingKnown === true;
   snapshot.shieldKnown = snapshot.shieldKnown === true;
+  snapshot.maxHpNumericKnown = snapshot.maxHpNumericKnown === true;
   const poisonStatus = snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible);
   snapshot.poisonedKnown = poisonStatus.known;
   if (poisonStatus.known) snapshot.poisoned = poisonStatus.poisoned;
@@ -635,9 +641,9 @@ function skillHasShieldTargetValue(skillName) {
   return typeof multiplier === 'number' && Number.isFinite(multiplier) && multiplier > 1;
 }
 
-function skillHasBuffTargetValue(skillName) {
-  const multiplier = getSkill(skillName)?.riders?.damageVsBuffMultiplier;
-  return typeof multiplier === 'number' && Number.isFinite(multiplier) && multiplier > 1;
+function skillHasMaxHpTargetValue(skillName) {
+  const rate = getSkill(skillName)?.riders?.targetMaxHpDamage;
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0;
 }
 
 function readOwnEnumerablePublicFields(unit, fields) {
@@ -709,6 +715,7 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
     && ['attack', 'atk'].includes(String(row.kind).toLowerCase()));
   let allLegalPoisonStatesKnown = selectedLegal.length > 0;
   let allLegalShieldStatesKnown = selectedLegal.length > 0;
+  let allLegalMaxHpKnown = selectedLegal.length > 0;
   let allLegalTargetHpKnown = selectedLegal.length > 0;
   let maximumLegalTargetHp = 0;
   for (let index = 0; index < selectedLegal.length; index += 1) {
@@ -717,6 +724,7 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
     const publicState = targetUnit ? publicByRef.get(targetRef) : null;
     if (!publicState || publicState.poisonedKnown !== true) allLegalPoisonStatesKnown = false;
     if (!publicState || publicState.shieldKnown !== true) allLegalShieldStatesKnown = false;
+    if (!publicState || publicState.maxHpNumericKnown !== true) allLegalMaxHpKnown = false;
     const targetHp = publicState?.hpNumericKnown === true
       ? publicState.hpNumeric : null;
     if (targetHp === null || targetHp <= 0) allLegalTargetHpKnown = false;
@@ -737,6 +745,8 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       key: row.target,
       hp: publicState.hp,
       hpMax: publicState.maxHP,
+      maxHpNumericKnown: publicState.maxHpNumericKnown === true,
+      ...(publicState.maxHpNumericKnown === true ? { maxHpNumeric: publicState.maxHpNumeric } : {}),
       slot: getUnitSlot(row.target),
       role: targetRoleFromPublicSnapshot(publicState),
       shieldKnown: publicState.shieldKnown === true,
@@ -835,21 +845,34 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
     }
     if (shieldedCandidates.length > 0) candidates = shieldedCandidates;
   }
-  // R388 is deliberately narrower than general buff awareness. In the Engine,
-  // a positive defender shield is one sufficient condition for hasBuff; a zero
-  // shield does not prove the absence of buffs from other channels. Require
-  // known own-data shield values for every current legal target and prefer only
-  // the positive-shield subset for skills with a canonical buff-damage rider.
-  if (configuration.shieldAsBuffTargetPreference === true
-      && allLegalShieldStatesKnown && skillHasBuffTargetValue(chosenSkill)) {
-    const shieldAsBuffCandidates = [];
+  // R388 ranks the Engine's explicit targetMaxHpDamage component only. The
+  // Engine chooses its Poison-conditioned rate from the same own-data Poison
+  // representations snapshotted below. Require every current legal target to
+  // have a positive numeric maxHP and consistent public Poison state; unknown
+  // or malformed inputs preserve the underlying target policy. This ranks one
+  // canonical rider component, not total expected damage after other modifiers.
+  if (configuration.maxHpRiderTargetPreference === true
+      && allLegalMaxHpKnown && allLegalPoisonStatesKnown
+      && skillHasMaxHpTargetValue(chosenSkill)) {
+    const riders = getSkill(chosenSkill)?.riders;
+    const baseRate = riders.targetMaxHpDamage;
+    const poisonedRate = riders.poisonedTargetMaxHpDamage || baseRate;
+    let maximumRiderDamage = -Infinity;
+    const maxHpRiderCandidates = [];
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index];
-      if (candidate.shieldKnown === true && candidate.shield > 0) {
-        shieldAsBuffCandidates.push(candidate);
+      if (candidate.maxHpNumericKnown !== true || candidate.poisonedKnown !== true) continue;
+      const rate = candidate.poisoned === true ? poisonedRate : baseRate;
+      const riderDamage = candidate.maxHpNumeric * rate;
+      if (riderDamage > maximumRiderDamage) {
+        maximumRiderDamage = riderDamage;
+        maxHpRiderCandidates.length = 0;
+        maxHpRiderCandidates.push(candidate);
+      } else if (riderDamage === maximumRiderDamage) {
+        maxHpRiderCandidates.push(candidate);
       }
     }
-    if (shieldAsBuffCandidates.length > 0) candidates = shieldAsBuffCandidates;
+    if (maxHpRiderCandidates.length > 0) candidates = maxHpRiderCandidates;
   }
   // Paired branches reuse the same seed/actor/ply/type variate. Canonicalize
   // its target-index mapping so provider enumeration order cannot change the
@@ -1431,7 +1454,7 @@ function snapshotGameAiConfiguration(configuration) {
     'poisonedTargetSynergyPreference',
     'shieldAwareTargetPreference',
     'finalSentencePoisonedLifestealPreference',
-    'shieldAsBuffTargetPreference'
+    'maxHpRiderTargetPreference'
   ]);
   const snapshot = {};
   for (const key of keys) {
@@ -1542,11 +1565,11 @@ function createGameAiBehaviorPolicy(options = {}) {
     r387ConfigurationError('R387_POLICY_VERSION_MISMATCH',
       'the Final Sentence poisoned-lifesteal preference requires the exact R387 policy version and cannot be disabled under that version');
   }
-  const shieldAsBuffTargetPreferenceEnabled = configuration.shieldAsBuffTargetPreference === true;
-  const isR388ShieldAsBuffSynergyVersion = version === R388_SHIELD_AS_BUFF_SYNERGY_POLICY_VERSION;
-  if (shieldAsBuffTargetPreferenceEnabled !== isR388ShieldAsBuffSynergyVersion) {
+  const maxHpRiderTargetPreferenceEnabled = configuration.maxHpRiderTargetPreference === true;
+  const isR388MaxHpRiderValueVersion = version === R388_MAX_HP_RIDER_VALUE_POLICY_VERSION;
+  if (maxHpRiderTargetPreferenceEnabled !== isR388MaxHpRiderValueVersion) {
     r388ConfigurationError('R388_POLICY_VERSION_MISMATCH',
-      'the shield-as-buff target preference requires the exact R388 policy version and cannot be disabled under that version');
+      'the max-HP rider target preference requires the exact R388 policy version and cannot be disabled under that version');
   }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
@@ -1671,11 +1694,11 @@ function createGameAiBehaviorPolicy(options = {}) {
         shieldAwareTargetQualification: configuration.shieldAwareTargetPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality;aggregate_public_shield_value_only'
           : 'not_applicable',
-        shieldAsBuffTargetPreference: configuration.shieldAsBuffTargetPreference === true
-          ? 'prefer_known_positive_shield_targets_only_for_skills_with_a_canonical_damageVsBuffMultiplier_greater_than_one_and_only_when_every_current_legal_target_has_known_own_data_shield'
+        maxHpRiderTargetPreference: configuration.maxHpRiderTargetPreference === true
+          ? 'prefer_candidates_with_the_largest_known_maxHP_times_the_canonical_poison_conditioned_targetMaxHpDamage_rate_only_when_every_current_legal_target_has_own_positive_numeric_maxHP_and_consistent_public_poison_state'
           : 'disabled',
-        shieldAsBuffTargetQualification: configuration.shieldAsBuffTargetPreference === true
-          ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality;positive_public_shield_is_a_sufficient_hasBuff_condition_but_zero_shield_does_not_establish_no_other_buff'
+        maxHpRiderTargetQualification: configuration.maxHpRiderTargetPreference === true
+          ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality;ranks_only_the_canonical_maxHP_rider_component_not_total_expected_damage_after_other_target_modifiers'
           : 'not_applicable',
         finalSentencePoisonedLifestealPreference: configuration.finalSentencePoisonedLifestealPreference === true
           ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_poison_and_numeric_hp_and_actor_missing_hp_covers_20_percent_of_the_largest_legal_target_hp'
@@ -1685,8 +1708,8 @@ function createGameAiBehaviorPolicy(options = {}) {
           : 'not_applicable',
         policyFamily: configuration.finalSentencePoisonedLifestealPreference === true
           ? 'r387_final_sentence_poisoned_lifesteal'
-          : configuration.shieldAsBuffTargetPreference === true
-            ? 'r388_shield_as_buff_target_synergy'
+          : configuration.maxHpRiderTargetPreference === true
+            ? 'r388_max_hp_rider_target_value'
             : configuration.shieldAwareTargetPreference === true
             ? 'r386_shield_aware_target_synergy'
             : configuration.poisonedTargetSynergyPreference === true
@@ -1842,28 +1865,28 @@ function r388ConfigurationError(code, message) {
   throw error;
 }
 
-function createR388ShieldAsBuffSynergyPolicyDescriptor(options = {}) {
+function createR388MaxHpRiderValuePolicyDescriptor(options = {}) {
   const safeOptions = snapshotGameAiPolicyOptions(options);
   if (safeOptions.version !== undefined
-      && safeOptions.version !== R388_SHIELD_AS_BUFF_SYNERGY_POLICY_VERSION) {
+      && safeOptions.version !== R388_MAX_HP_RIDER_VALUE_POLICY_VERSION) {
     r388ConfigurationError('R388_POLICY_VERSION_MISMATCH',
-      'R388 shield-as-buff policy version is pinned and cannot be overridden');
+      'R388 max-HP rider-value policy version is pinned and cannot be overridden');
   }
   const callerConfiguration = safeOptions.configuration === undefined
     ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
-  if (callerConfiguration.shieldAsBuffTargetPreference === false) {
-    r388ConfigurationError('R388_SHIELD_AS_BUFF_CONFIGURATION_INVALID',
-      'R388 shield-as-buff target preference cannot be disabled');
+  if (callerConfiguration.maxHpRiderTargetPreference === false) {
+    r388ConfigurationError('R388_MAX_HP_CONFIGURATION_INVALID',
+      'R388 max-HP rider-value target preference cannot be disabled');
   }
   const configuration = Object.freeze({
     ...callerConfiguration,
-    shieldAsBuffTargetPreference: true
+    maxHpRiderTargetPreference: true
   });
   const frozenOptions = Object.freeze({
     id: safeOptions.id === undefined
-      ? 'veyra-r388-shield-as-buff-target-synergy-policy'
+      ? 'veyra-r388-max-hp-rider-target-value-policy'
       : safeOptions.id,
-    version: R388_SHIELD_AS_BUFF_SYNERGY_POLICY_VERSION,
+    version: R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
     seed: safeOptions.seed === undefined ? 38801 : safeOptions.seed,
     profiles: safeOptions.profiles === undefined
       ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles'),
@@ -1874,7 +1897,7 @@ function createR388ShieldAsBuffSynergyPolicyDescriptor(options = {}) {
   const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
   return Object.freeze({
     id: firstPolicy.id,
-    version: R388_SHIELD_AS_BUFF_SYNERGY_POLICY_VERSION,
+    version: R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
     configSha256: firstPolicy.configSha256,
     createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
   });
@@ -2032,8 +2055,8 @@ module.exports = {
   R386_SHIELD_SYNERGY_POLICY_VERSION,
   createR387FinalSentencePoisonedLifestealPolicyDescriptor,
   R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
-  createR388ShieldAsBuffSynergyPolicyDescriptor,
-  R388_SHIELD_AS_BUFF_SYNERGY_POLICY_VERSION,
+  createR388MaxHpRiderValuePolicyDescriptor,
+  R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
   assessRotationTraceSource,
   stableJson,
   hashConfig,
