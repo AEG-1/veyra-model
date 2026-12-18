@@ -2791,7 +2791,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   }), 'STRATEGY_TOKEN_STATE_INVALID',
   'the Native catalog must reject an own undefined maximum even when the envelope supplies a cap');
   assert.deepEqual(callbackCounts, { availability: 0, target: 0, envelope: 0 },
-    'an undefined maximum must fail at the pre-clone ledger gate before any provider callback');
+    'an undefined maximum on the controlled actor must fail before any provider callback');
   assert.deepEqual(fixture.roster, before,
     'rejecting an undefined actor maximum must not mutate the candidate source roster');
 }
