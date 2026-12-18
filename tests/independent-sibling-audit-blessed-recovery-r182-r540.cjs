@@ -806,6 +806,161 @@ for (const unsafe of [
     'rollback must preserve the source-array row published during the parent write');
 }
 
+// Array-slot descriptor traps can publish a newer earlier row after that
+// slot was captured. A stale preflight must be rejected without replacing the
+// parent or overwriting the caller-published slot.
+{
+  const owner = fighter({
+    id: 'cleanse-array-preflight-owner', side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-array-preflight-recipient', side: 'ally', className: 'Paladin'
+  });
+  const originalRow = {
+    remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const replacementRow = {
+    remainingDamage: 9, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const rawRows = [
+    originalRow,
+    { remainingDamage: 0, turnsRemaining: 0, totalDamage: 20, turns: 2 }
+  ];
+  let published = false;
+  const rows = new Proxy(rawRows, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '1' && !published) {
+        published = true;
+        Reflect.defineProperty(target, '0', {
+          value: replacementRow, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.defineProperty(recipient, 'frostfireEffects', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.reason === 'read_set_changed');
+  assert.equal(published, true);
+  assert.strictEqual(recipient.frostfireEffects, rows,
+    'a stale slot snapshot must not replace the original parent array');
+  assert.strictEqual(rawRows[0], replacementRow,
+    'the caller-published earlier row must remain reachable after the rejected preflight');
+}
+
+// The parent replacement trap can publish a new slot into the detached source
+// array during commit. Post-write read-set validation must restore our parent
+// pointer but retain the caller-published slot update in that original array.
+{
+  const owner = fighter({
+    id: 'cleanse-array-commit-owner', side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-array-commit-recipient', side: 'ally', className: 'Paladin'
+  });
+  const replacementRow = {
+    remainingDamage: 7, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const rawRows = [
+    { remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2 }
+  ];
+  const rows = new Proxy(rawRows, {
+    getOwnPropertyDescriptor(target, key) {
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.defineProperty(recipient, 'frostfireEffects', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  let published = false;
+  const recipientProxy = new Proxy(recipient, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects' && descriptor.value !== rows && !published) {
+        published = true;
+        Reflect.defineProperty(rawRows, '0', {
+          value: replacementRow, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipientProxy, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.reason === 'read_set_changed');
+  assert.equal(published, true);
+  assert.strictEqual(recipient.frostfireEffects, rows,
+    'the failed post-write validation must restore our original parent pointer');
+  assert.strictEqual(rawRows[0], replacementRow,
+    'rollback must preserve the caller-published source-array update');
+}
+
+// Elemental Dominion and Death Mark pairing decisions are also bound to the
+// exact row fields read during preflight, not just to the parent array identity.
+for (const lateMutation of [
+  {
+    effectName: 'Elemental Dominion',
+    field: 'effects',
+    triggerField: 'turns',
+    mutateField: 'key',
+    mutatedValue: 'not_outgoing_damage',
+    rows: [
+      { source: 'Elemental Dominion', key: 'outgoing_damage',
+        turns: 2, applierId: 'caster-1', multiplier: 0.85 },
+      { source: 'Elemental Dominion', key: 'source_damage_taken',
+        turns: 2, applierId: 'caster-1', multiplier: 1.20 }
+    ]
+  },
+  {
+    effectName: 'Death Mark',
+    field: 'targetMarks',
+    triggerField: 'multiplier',
+    mutateField: 'turns',
+    mutatedValue: 0,
+    rows: [
+      { source: 'Death Mark', turns: 1, multiplier: 1.25, applierId: 'caster-2' }
+    ]
+  }
+]) {
+  const owner = fighter({
+    id: 'cleanse-row-readset-owner-' + lateMutation.effectName,
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-row-readset-recipient-' + lateMutation.effectName,
+    side: 'ally', className: 'Paladin'
+  });
+  const rawRows = lateMutation.rows.map(row => ({ ...row }));
+  let published = false;
+  const proxiedRows = rawRows.map((rawRow, rowIndex) => new Proxy(rawRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (rowIndex === 0 && key === lateMutation.triggerField && !published) {
+        published = true;
+        Reflect.defineProperty(target, lateMutation.mutateField, {
+          value: lateMutation.mutatedValue,
+          writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  }));
+  recipient[lateMutation.field] = proxiedRows;
+  const originalParent = recipient[lateMutation.field];
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, lateMutation.effectName
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && ['read_set_changed', 'snapshot_changed'].includes(error.reason));
+  assert.equal(published, true, lateMutation.effectName + ' must publish a late row-field update');
+  assert.strictEqual(recipient[lateMutation.field], originalParent,
+    lateMutation.effectName + ' must not replace the source parent on stale row state');
+  assert.equal(rawRows[0][lateMutation.mutateField], lateMutation.mutatedValue,
+    lateMutation.effectName + ' must preserve the caller-published row update');
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
