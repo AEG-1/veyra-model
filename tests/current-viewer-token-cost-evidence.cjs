@@ -1550,7 +1550,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   };
   const legal = provider(bridge.roster, bridge.actorId, context);
   assert.ok(legal.length > 0,
-    "an opponent own-undefined maximum must not suppress the owner's valid Fireball candidate");
+    "an opponent own-undefined maximum must not suppress the controlled actor valid Fireball candidate");
   const disposition = legal._nativeDecisionMetadata.skillDispositionReport.find(row =>
     row.skillName === 'Fireball');
   assert.ok(disposition);
