@@ -8,9 +8,15 @@ const path = require('node:path');
 global.__require = id => require(path.resolve(__dirname, '..', id));
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
 const currentViewerSkillDescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const currentViewerTargetProvider = require('../src/actions/current_viewer_target_provider.js');
 const advancedResource = global.__require('src/core/advanced_resource.js');
+const effects = global.__require('src/core/effects.js');
+const combatEngine = global.__require('src/core/engine.js');
+const { RandomStream } = global.__require('src/core/random_triggers.js');
+const combatMath = require('../src/core/combat_math.js');
+const strategicPolicy = global.__require('src/strategy/strategic_policy.js');
 
 function battlePayload() {
   return {
@@ -52,7 +58,7 @@ function battlePayload() {
       },
       enemy: {
         players_by_num: {
-          '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, role: 'Mage' }
+          '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, hp_max: 100, role: 'Mage' }
         }
       }
     },
@@ -1875,6 +1881,341 @@ for (const [field, inheritedValue] of [
   assert.deepEqual(targetSet.unresolvedInputs, [
     'sameSideRoster.reviveShieldAmount', 'sameSideRoster.reviveShieldTurns'
   ], 'a defeated target preserves both missing prior-state blockers');
+}
+
+
+function addCombatProfile(row, values = {}) {
+  const profile = {
+    attack_core_effective: 130,
+    equipment_attack: 50,
+    pet_attack_contribution: 10,
+    defense_core_effective: 80,
+    equipment_defense: 20,
+    pet_defense_contribution: 8,
+    pet_defense_raw_total: 40,
+    ...values
+  };
+  for (const [field, value] of Object.entries(profile)) {
+    Object.defineProperty(row, field, {
+      value, enumerable: true, configurable: true, writable: true
+    });
+  }
+  return row;
+}
+
+// Direct same-response combat channels now reach the exact Native profile
+// consumed by the maintained deterministic Engine. Actor attack fields are
+// never copied from a teammate/opponent row; target rows contribute defense
+// channels only. Exchange-only R246 formula snapshots remain a separate input.
+{
+  const payload = battlePayload();
+  const actorRow = addCombatProfile(payload.teams.ally.players_by_num['1']);
+  const targetRow = addCombatProfile(payload.teams.enemy.players_by_num['1'], {
+    attack_core_effective: 999,
+    equipment_attack: 777,
+    pet_attack_contribution: 555,
+    defense_core_effective: 60,
+    equipment_defense: 15,
+    pet_defense_contribution: 6,
+    pet_defense_raw_total: 30
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  const target = bridge.roster.find(unit => unit.side === 'enemy');
+
+  assert.equal(actor.attackCore, 130);
+  assert.equal(actor.attackEquipment, 50);
+  assert.equal(actor.petAttackContribution, 10);
+  assert.equal(actor.defenseCore, 80);
+  assert.equal(actor.defenseEquipment, 20);
+  assert.equal(actor.petDefenseContribution, 8);
+  assert.equal(actor.petDefenseRaw, 40);
+  assert.deepEqual(actor.currentCombatProfile, {
+    schema: 'veyra.current_viewer_combat_profile.r244.v1',
+    source: 'pvp_battle_state.php',
+    temporalScope: 'current_same_response_roster_snapshot',
+    profileStage: 'current_effective_combat_channels',
+    matchId: 7001,
+    turnNo: 4,
+    lastLogId: 12,
+    actorUnitKey: 'ally:1',
+    actorSide: 'ally',
+    status: 'complete',
+    combatStatChannelsComplete: true,
+    fields: [
+      { engineField: 'attackCore', sourceField: 'attack_core_effective',
+        sourcePath: 'teams.ally.players_by_num.1.attack_core_effective', state: 'number_positive' },
+      { engineField: 'attackEquipment', sourceField: 'equipment_attack',
+        sourcePath: 'teams.ally.players_by_num.1.equipment_attack', state: 'number_positive' },
+      { engineField: 'petAttackContribution', sourceField: 'pet_attack_contribution',
+        sourcePath: 'teams.ally.players_by_num.1.pet_attack_contribution', state: 'number_positive' },
+      { engineField: 'defenseCore', sourceField: 'defense_core_effective',
+        sourcePath: 'teams.ally.players_by_num.1.defense_core_effective', state: 'number_positive' },
+      { engineField: 'defenseEquipment', sourceField: 'equipment_defense',
+        sourcePath: 'teams.ally.players_by_num.1.equipment_defense', state: 'number_positive' },
+      { engineField: 'petDefenseContribution', sourceField: 'pet_defense_contribution',
+        sourcePath: 'teams.ally.players_by_num.1.pet_defense_contribution', state: 'number_positive' },
+      { engineField: 'petDefenseRaw', sourceField: 'pet_defense_raw_total',
+        sourcePath: 'teams.ally.players_by_num.1.pet_defense_raw_total', state: 'number_positive' }
+    ]
+  });
+  assert.equal(actor.sourceFieldStates.attack_core_effective, 'number_positive');
+  assert.equal(actor.sourceFieldStates.pet_defense_raw_total, 'number_positive');
+
+  assert.equal(target.defenseCore, 60);
+  assert.equal(target.defenseEquipment, 15);
+  assert.equal(target.petDefenseContribution, 6);
+  assert.equal(target.petDefenseRaw, 30);
+  assert.equal(Object.hasOwn(target, 'attackCore'), false,
+    'opponent-private attack channels must not be copied into the current-viewer Native roster');
+
+  const attackerProfile = combatMath.makeUnitProfile(actor);
+  const defenderProfile = combatMath.makeUnitProfile(target);
+  const exchange = combatMath.exchangeBase({
+    attacker: attackerProfile,
+    defender: defenderProfile,
+    attackerWins: true,
+    defenseWins: false
+  });
+  assert.equal(exchange.targetBase, 190,
+    'the exact actor profile values feed the maintained Engine attack formula');
+  assert.equal(exchange.retalBase, 31.5,
+    'same-response target defense channels feed the maintained Engine retaliation formula');
+
+  // Exercise the production deterministic resolver, not only its arithmetic
+  // helper. Effects.makeCombatant supplies the simulator-owned shield/status
+  // ledger; all seven current combat channels below come directly from the
+  // R244 bridge, with no cross-actor attack-stat projection.
+  function engineCombatant(unit) {
+    return effects.makeCombatant({
+      id: unit.id,
+      side: unit.side,
+      class: unit.class,
+      hp: unit.hp ?? 100,
+      maxHP: unit.maxHP ?? 100,
+      shield: unit.shield ?? 0,
+      resource: 0,
+      resourceMax: 100,
+      attackCore: unit.attackCore ?? 0,
+      attackEquipment: unit.attackEquipment ?? 0,
+      petAttackContribution: unit.petAttackContribution ?? 0,
+      defenseCore: unit.defenseCore ?? 0,
+      defenseEquipment: unit.defenseEquipment ?? 0,
+      petDefenseContribution: unit.petDefenseContribution ?? 0,
+      petDefenseRaw: unit.petDefenseRaw ?? 0,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      chaosMarks: 0
+    });
+  }
+  const engineActor = engineCombatant(actor);
+  const engineTarget = engineCombatant(target);
+  const engineResult = combatEngine.resolveAttack({
+    attacker: engineActor,
+    defender: engineTarget,
+    skill: { name: 'Slash' },
+    eventKey: 'r244-current-actor-profile-engine-consumption',
+    rng: new RandomStream(9042),
+    procConfig: [],
+    combatants: [engineActor, engineTarget],
+    resourceTransition: null
+  });
+  assert.equal(engineResult.clash.attackerScore, 155);
+  assert.equal(engineResult.clash.defenderScore, 67.5);
+  assert.equal(engineResult.base.targetBase, 190,
+    'the maintained resolveAttack path consumes the bridged attack channels');
+  assert.equal(engineResult.base.retalBase, 31.5,
+    'the maintained resolveAttack path consumes the bridged target defense channels');
+
+  const changedPayload = battlePayload();
+  addCombatProfile(changedPayload.teams.ally.players_by_num['1'], {
+    attack_core_effective: 141
+  });
+  addCombatProfile(changedPayload.teams.enemy.players_by_num['1'], {
+    defense_core_effective: 60,
+    equipment_defense: 15,
+    pet_defense_contribution: 6,
+    pet_defense_raw_total: 30
+  });
+  const changedBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: changedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const changedActor = changedBridge.roster.find(unit => unit.id === changedBridge.actorId);
+  assert.equal(changedActor.attackCore, 141,
+    'the same account/turn with a new response uses the new actor profile rather than a cached prior value');
+  assert.notEqual(changedActor.currentCombatProfile.lastLogId, null);
+  assert.notEqual(changedActor.attackCore, actor.attackCore);
+  const changedEngineActor = engineCombatant(changedActor);
+  const changedEngineTarget = engineCombatant(changedBridge.roster.find(unit => unit.side === 'enemy'));
+  const changedEngineResult = combatEngine.resolveAttack({
+    attacker: changedEngineActor,
+    defender: changedEngineTarget,
+    skill: { name: 'Slash' },
+    eventKey: 'r244-current-actor-profile-engine-consumption-updated',
+    rng: new RandomStream(9042),
+    procConfig: [],
+    combatants: [changedEngineActor, changedEngineTarget],
+    resourceTransition: null
+  });
+  assert.equal(changedEngineResult.base.targetBase, 201,
+    'a new same-response actor attack channel changes the maintained Engine damage base');
+  assert.equal(changedEngineResult.base.retalBase, 31.5,
+    'the unchanged same-response target defense channels preserve retaliation base');
+}
+
+// Missing profile channels are not synthesized as zero. A complete seven-field
+// profile permits the Native combat path; a partial profile remains explicitly
+// incomplete while retaining every observed wire-state distinction.
+{
+  const missingPayload = battlePayload();
+  const missingBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: missingPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const missingActor = missingBridge.roster.find(unit => unit.id === missingBridge.actorId);
+  assert.equal(missingActor.currentCombatProfile.status, 'incomplete');
+  assert.equal(missingActor.currentCombatProfile.combatStatChannelsComplete, false);
+  assert.equal(missingActor.currentCombatProfile.fields[0].state, 'absent');
+  assert.equal(Object.hasOwn(missingActor, 'attackCore'), false);
+  const missingTarget = missingBridge.roster.find(unit => unit.side === 'enemy');
+  const incompleteDecision = strategicPolicy.chooseMechanicsMove({
+    state: { combatants: missingBridge.roster },
+    actorId: missingBridge.actorId,
+    legalActions: [{
+      actorId: missingBridge.actorId,
+      targetId: missingTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(incompleteDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(incompleteDecision.chosenAction, null);
+  assert.equal(incompleteDecision.rankedActions.length, 1);
+  assert.equal(incompleteDecision.rankedActions[0].rankingEligible, false);
+  assert.equal(incompleteDecision.rankedActions[0].deterministic.status, 'outcome_unresolved');
+  assert.equal(incompleteDecision.rankedActions[0].deterministic.reasonCode,
+    'current_viewer_combat_stat_channels_unknown');
+  assert.ok(incompleteDecision.rankedActions[0].deterministic.unresolvedInputs.includes('attacker.attackCore'));
+  assert.ok(incompleteDecision.rankedActions[0].deterministic.unresolvedInputs.includes('defender.defenseCore'));
+
+  const partialTargetPayload = battlePayload();
+  addCombatProfile(partialTargetPayload.teams.ally.players_by_num['1']);
+  const partialTargetRow = addCombatProfile(partialTargetPayload.teams.enemy.players_by_num['1']);
+  delete partialTargetRow.pet_defense_raw_total;
+  const partialTargetBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: partialTargetPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const partialTarget = partialTargetBridge.roster.find(unit => unit.side === 'enemy');
+  const partialTargetDecision = strategicPolicy.chooseMechanicsMove({
+    state: { combatants: partialTargetBridge.roster },
+    actorId: partialTargetBridge.actorId,
+    legalActions: [{
+      actorId: partialTargetBridge.actorId,
+      targetId: partialTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(partialTargetDecision.chosenAction, null);
+  assert.equal(partialTargetDecision.rankedActions[0].rankingEligible, false);
+  assert.ok(partialTargetDecision.rankedActions[0].deterministic.unresolvedInputs.includes(
+    'defender.petDefenseRaw'));
+  assert.equal(partialTarget.sourceFieldStates.pet_defense_raw_total, 'absent');
+
+
+  const partialPayload = battlePayload();
+  addCombatProfile(partialPayload.teams.ally.players_by_num['1'], {
+    attack_core_effective: 0,
+    equipment_attack: null,
+    pet_attack_contribution: '10'
+  });
+  const partialBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: partialPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const partialActor = partialBridge.roster.find(unit => unit.id === partialBridge.actorId);
+  assert.equal(partialActor.currentCombatProfile.status, 'incomplete');
+  assert.equal(partialActor.currentCombatProfile.combatStatChannelsComplete, false);
+  assert.equal(partialActor.sourceFieldStates.attack_core_effective, 'number_zero');
+  assert.equal(partialActor.sourceFieldStates.equipment_attack, 'null');
+  assert.equal(partialActor.sourceFieldStates.pet_attack_contribution, 'nonempty_string');
+  assert.equal(partialActor.attackCore, 0, 'an explicit zero remains a known numeric zero');
+  assert.equal(partialActor.attackEquipment, null, 'explicit null is not coerced into zero');
+  assert.equal(partialActor.petAttackContribution, '10', 'numeric strings are not coerced into stat values');
+}
+
+// Optional profile fields are captured through own descriptors. Accessors are
+// never invoked and inherited values are not accepted as current actor stats.
+{
+  const payload = battlePayload();
+  const actorRow = payload.teams.ally.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(actorRow, 'attack_core_effective', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return 999; }
+  });
+  Object.setPrototypeOf(actorRow, { equipment_attack: 888 });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  const fields = new Map(actor.currentCombatProfile.fields.map(field => [field.sourceField, field]));
+  assert.equal(getterCalls, 0);
+  assert.equal(fields.get('attack_core_effective').state, 'accessor');
+  assert.equal(fields.get('equipment_attack').state, 'inherited');
+  assert.equal(Object.hasOwn(actor, 'attackCore'), false);
+  assert.equal(Object.hasOwn(actor, 'attackEquipment'), false);
+  assert.equal(actor.currentCombatProfile.combatStatChannelsComplete, false);
+}
+
+
+// A Native combat profile is inseparable from the exact response object that
+// the trusted transport normalized before callbacks. Reusing its R244
+// snapshot with another response that happens to share match/turn/log values
+// fails closed; mutating the original payload after the snapshot cannot rewrite
+// the already captured combat-stat values.
+{
+  const payload = battlePayload();
+  addCombatProfile(payload.teams.ally.players_by_num['1']);
+  const normalized = normalize(payload);
+  gameClientState.freezeNormalizedR244State(normalized);
+  assert.equal(
+    SourceResponseIdentity.registerPreCallbackNormalizedR244State(normalized, payload),
+    true,
+    'the pre-callback R244 snapshot must register against the exact response object'
+  );
+
+  payload.teams.ally.players_by_num['1'].attack_core_effective = 999;
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    normalizedState: normalized
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  assert.equal(actor.attackCore, 130,
+    'post-snapshot response mutation cannot replace the captured actor combat profile');
+
+  const nextPayload = battlePayload();
+  addCombatProfile(nextPayload.teams.ally.players_by_num['1'], {
+    attack_core_effective: 141
+  });
+  assert.throws(
+    () => gameClientState.buildGameClientNativeEngineInput({
+      payload: nextPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      normalizedState: normalized
+    }),
+    error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISMATCH',
+    'a prior actor profile cannot be replayed into another same-match/same-turn response'
+  );
 }
 
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
