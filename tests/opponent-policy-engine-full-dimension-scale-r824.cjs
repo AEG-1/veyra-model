@@ -30,7 +30,8 @@ assert.deepEqual(BENCHMARK_MANIFEST.controlledActorHpByBand, [120, 145, 170, 195
 assert.equal(BENCHMARK_MANIFEST.primaryOpponentAttackCore, 30);
 assert.equal(BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp, 1000000);
 assert.deepEqual(BENCHMARK_MANIFEST.preparedRootReuseProbe.stateWorldIndices, [0, 1, 2, 3]);
-assert.deepEqual(BENCHMARK_MANIFEST.decisionChoiceProbe.expectedTerminalUtilities, [0, 0, 1]);assert.deepEqual(Object.keys(BENCHMARK_MANIFEST.workloads).sort(),
+assert.deepEqual(BENCHMARK_MANIFEST.decisionChoiceProbe.expectedTerminalUtilities, [0, 0, 1]);
+assert.deepEqual(Object.keys(BENCHMARK_MANIFEST.workloads).sort(),
   ['stress', 'typical', 'typicalFullHorizon'].sort());
 const ENGINE_MODULE_REGISTRY = JSON.parse(fs.readFileSync(path.join(__dirname,
   '..', 'build', 'module-registry.json'), 'utf8'));
@@ -1110,7 +1111,7 @@ function runUniqueTopDecisionChoiceProbe() {
     issuedContinuationReceipts: result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
     unavailableContinuationReceipts: result.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
     qualification: 'synthetic terminal-outcome comparison only; not optimal-action ground truth or calibrated WPR'
-  }) + '\\n');
+  }) + '\n');
   return pairedDecisionStability;
 }
 
