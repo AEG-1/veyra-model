@@ -808,6 +808,8 @@ const aegisObservedLogIds = [];
   // and make every synthesized ledger an explicit simulator assumption.
   const aegisRosterLedgerHypothesisGroups = [];
   const aegisRosterLedgerScaffoldPatches = [];
+  const aegisRosterLedgerNoForeignPatches = [];
+  const aegisRosterLedgerMaxProtectionPatches = [];
   const aegisRosterLedgerUnknownIds = [];
   const aegisActor = liveMechanicsMapGet(unitsById, actorId);
   const aegisActorSide = readOwnNonemptyText(aegisActor, 'side');
@@ -817,6 +819,31 @@ const aegisObservedLogIds = [];
   }
   if (aegisObservedLogIds.length > 0) {
     const eventRecipientIds = latestAegisByRecipient;
+    const knownLivingSameSidePaladinIds = [];
+    for (let protectorIndex = 0; protectorIndex < currentRoster.length; protectorIndex += 1) {
+      const protector = currentRoster[protectorIndex];
+      if (!protector || typeof protector !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(protector)) return null;
+      const protectorIdValue = readOwnNonemptyText(protector, 'id');
+      const protectorSide = readOwnNonemptyText(protector, 'side');
+      if (!protectorIdValue || !aegisActorSide || protectorSide !== aegisActorSide) continue;
+      const protectorVacant = readOwnDataValue(protector, 'slotVacant');
+      const protectorAlive = readOwnDataValue(protector, 'alive');
+      const protectorHp = readOwnDataValue(protector, 'hp');
+      if ((protectorVacant.present && (!protectorVacant.valid || typeof protectorVacant.value !== 'boolean'))
+          || (protectorVacant.valid && protectorVacant.value === true)
+          || !protectorAlive.valid || protectorAlive.value !== true
+          || !protectorHp.valid || typeof protectorHp.value !== 'number'
+          || !LIVE_MECHANICS_NUMBER_IS_FINITE(protectorHp.value) || protectorHp.value <= 0
+          || readProjectedCombatClass(protector) !== 'Paladin') continue;
+      const protectorId = LIVE_MECHANICS_STRING(protectorIdValue);
+      let duplicate = false;
+      for (let seenIndex = 0; seenIndex < knownLivingSameSidePaladinIds.length; seenIndex += 1) {
+        if (knownLivingSameSidePaladinIds[seenIndex] === protectorId) duplicate = true;
+      }
+      if (!duplicate) liveMechanicsArrayAppend(knownLivingSameSidePaladinIds, protectorId);
+    }
+
+    let anyPossibleForeignProtection = false;
     for (let rosterIndex = 0; rosterIndex < currentRoster.length; rosterIndex += 1) {
       const unit = currentRoster[rosterIndex];
       if (!unit || typeof unit !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(unit)) return null;
@@ -883,8 +910,8 @@ const aegisObservedLogIds = [];
       const side = readOwnNonemptyText(unit, 'side');
       const alive = readOwnDataValue(unit, 'alive');
       const hp = readOwnDataValue(unit, 'hp');
-      const targetable = Boolean(side && aegisActorSide && side === aegisActorSide
-        && unitId !== actorId && alive.valid && alive.value === true
+      const targetableSameSideRecipient = Boolean(side && aegisActorSide && side === aegisActorSide
+        && alive.valid && alive.value === true
         && hp.valid && typeof hp.value === 'number'
         && LIVE_MECHANICS_NUMBER_IS_FINITE(hp.value) && hp.value > 0);
       liveMechanicsArrayAppend(aegisRosterLedgerUnknownIds, unitId);
@@ -909,74 +936,71 @@ const aegisObservedLogIds = [];
         }
         continue;
       }
-      if (!targetable) {
-        // Actor/enemy/defeated rows are not current Aegis recipients, but the
-        // strict shared provider still needs an explicit ledger to validate a
-        // complete roster. This empty ledger is only scenario scaffolding and
-        // is reported below as unmodeled, never as an observed absence.
+      if (!targetableSameSideRecipient) {
+        // Enemy/defeated rows need structural ledgers for strict R423 roster
+        // validation, but those arrays are scenario scaffolding, not evidence
+        // that any current response showed an empty protection state.
         liveMechanicsArrayAppend(aegisRosterLedgerScaffoldPatches, {
           unitId, path: ['aegisProtections'], op: 'set', value: []
         });
         continue;
       }
 
-      const foreignPaladinIds = [];
-      for (let protectorIndex = 0; protectorIndex < currentRoster.length; protectorIndex += 1) {
-        const protector = currentRoster[protectorIndex];
-        if (!protector || typeof protector !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(protector)) continue;
-        const protectorId = readOwnNonemptyText(protector, 'id');
-        const protectorSide = readOwnNonemptyText(protector, 'side');
-        if (!protectorId || protectorId === unitId || protectorId === actorId
-            || protectorSide !== side) continue;
-        const protectorVacant = readOwnDataValue(protector, 'slotVacant');
-        const protectorAlive = readOwnDataValue(protector, 'alive');
-        const protectorHp = readOwnDataValue(protector, 'hp');
-        if ((protectorVacant.valid && protectorVacant.value === true)
-            || !protectorAlive.valid || protectorAlive.value !== true
-            || !protectorHp.valid || typeof protectorHp.value !== 'number'
-            || !LIVE_MECHANICS_NUMBER_IS_FINITE(protectorHp.value) || protectorHp.value <= 0) continue;
-        if (readProjectedCombatClass(protector) === 'Paladin') {
-          liveMechanicsArrayAppend(foreignPaladinIds, LIVE_MECHANICS_STRING(protectorId));
-        }
-      }
-      if (foreignPaladinIds.length === 0) {
-        liveMechanicsArrayAppend(aegisRosterLedgerScaffoldPatches, {
-          unitId, path: ['aegisProtections'], op: 'set', value: []
+      liveMechanicsArrayAppend(aegisRosterLedgerNoForeignPatches, {
+        unitId, path: ['aegisProtections'], op: 'set', value: []
+      });
+      const possibleLinks = [];
+      for (let protectorIndex = 0; protectorIndex < knownLivingSameSidePaladinIds.length; protectorIndex += 1) {
+        const protectorId = knownLivingSameSidePaladinIds[protectorIndex];
+        if (protectorId === unitId) continue;
+        liveMechanicsArrayAppend(possibleLinks, {
+          protectorId,
+          actionsRemaining: 1,
+          sacredOathExtended: false,
+          source: 'Aegis Intervention'
         });
-        continue;
       }
-      const options = [{
-        id: 'no_observed_foreign_protection_assumption',
-        assumption: 'Simulator assumption: no other same-side Paladin currently has an active Aegis link on this recipient. The R244 response does not expose this recipient ledger.',
-        evidenceClass: 'simulator_assumption',
-        confidenceBand: 'unrated',
-        evidenceRefs: aegisEventEvidenceRefs,
-        patches: [{ unitId, path: ['aegisProtections'], op: 'set', value: [] }]
-      }];
-      for (let protectorIndex = 0; protectorIndex < foreignPaladinIds.length; protectorIndex += 1) {
-        const protectorId = foreignPaladinIds[protectorIndex];
-        liveMechanicsArrayAppend(options, {
-          id: 'possible_foreign_protector_' + protectorIndex,
-          assumption: 'Simulator assumption: another same-side Paladin may still own an active Aegis link on this recipient. The one-action clock is only a candidate-availability probe; actual duration, refresh history and simultaneous protector overlap are unobserved.',
-          evidenceClass: 'simulator_assumption',
-          confidenceBand: 'unrated',
-          evidenceRefs: aegisEventEvidenceRefs,
-          patches: [{
-            unitId, path: ['aegisProtections'], op: 'set',
-            value: [{
-              protectorId,
-              actionsRemaining: 1,
-              sacredOathExtended: false,
-              source: 'Aegis Intervention'
-            }]
-          }]
-        });
+      if (possibleLinks.length > 0) anyPossibleForeignProtection = true;
+      liveMechanicsArrayAppend(aegisRosterLedgerMaxProtectionPatches, {
+        unitId, path: ['aegisProtections'], op: 'set', value: possibleLinks
+      });
+    }
+
+    if (anyPossibleForeignProtection) {
+      const noForeignPatches = [];
+      const maxProtectionPatches = [];
+      for (let patchIndex = 0; patchIndex < aegisRosterLedgerScaffoldPatches.length; patchIndex += 1) {
+        liveMechanicsArrayAppend(noForeignPatches, aegisRosterLedgerScaffoldPatches[patchIndex]);
+        liveMechanicsArrayAppend(maxProtectionPatches, aegisRosterLedgerScaffoldPatches[patchIndex]);
+      }
+      for (let patchIndex = 0; patchIndex < aegisRosterLedgerNoForeignPatches.length; patchIndex += 1) {
+        liveMechanicsArrayAppend(noForeignPatches, aegisRosterLedgerNoForeignPatches[patchIndex]);
+      }
+      for (let patchIndex = 0; patchIndex < aegisRosterLedgerMaxProtectionPatches.length; patchIndex += 1) {
+        liveMechanicsArrayAppend(maxProtectionPatches, aegisRosterLedgerMaxProtectionPatches[patchIndex]);
       }
       liveMechanicsArrayAppend(aegisRosterLedgerHypothesisGroups, {
-        id: 'aegis-unprojected-recipient-' + rosterIndex,
-        rationale: 'The R244 roster omits this recipient Aegis ledger. Enumerate the no-foreign-protection case and each known living same-side Paladin as a possible foreign protector; every option remains a simulator assumption.',
+        id: 'aegis-unprojected-whole-roster-ledger-envelope',
+        rationale: 'The R244 roster omits one or more same-response Aegis ledgers. Keep one bounded whole-roster sensitivity dimension: no unprojected same-side recipient has a foreign link versus every known living same-side Paladin could have an active one-action link to each unprojected recipient. Intermediate recipient subsets, single-protector ownership, duration/refresh, self-protection chronology and overlapping-link semantics remain unmodeled; neither option is an observation.',
         evidenceRefs: aegisEventEvidenceRefs,
-        options
+        options: [
+          {
+            id: 'no_unprojected_foreign_protection',
+            assumption: 'Simulator assumption: no unprojected same-side recipient has a foreign Aegis link.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs: aegisEventEvidenceRefs,
+            patches: noForeignPatches
+          },
+          {
+            id: 'maximal_known_paladin_protection_envelope',
+            assumption: 'Simulator sensitivity envelope: every known living same-side Paladin may have an active Aegis link on each unprojected same-side recipient other than itself. This is a conservative boundary world, not a claim that simultaneous links actually exist.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs: aegisEventEvidenceRefs,
+            patches: maxProtectionPatches
+          }
+        ]
       });
     }
   }
@@ -1062,10 +1086,12 @@ const aegisObservedLogIds = [];
     || aegisRosterLedgerHypothesisGroups[0]
     || aegisOverkillPolicyGroups[0]
     || null;
-  if (aegisLedgerCarrierGroup && aegisRosterLedgerScaffoldPatches.length > 0) {
-    // The first Aegis family group is selected in every Cartesian-product
-    // world. Attach actor/enemy/dead-row ledger scaffolding to every option of
-    // that one group so no emitted world reaches R423 with a partial roster.
+  if (aegisLedgerCarrierGroup && aegisRosterLedgerScaffoldPatches.length > 0
+      && aegisRosterLedgerHypothesisGroups.length === 0) {
+    // If there is no foreign-protector alternative (for example a two-unit
+    // match), keep the non-candidate row scaffolding identical across every
+    // option of an existing Aegis group so the strict provider can inspect the
+    // whole cloned roster without creating a duplicate/no-op hypothesis axis.
     for (let optionIndex = 0; optionIndex < aegisLedgerCarrierGroup.options.length; optionIndex += 1) {
       const option = aegisLedgerCarrierGroup.options[optionIndex];
       for (let patchIndex = 0; patchIndex < aegisRosterLedgerScaffoldPatches.length; patchIndex += 1) {
