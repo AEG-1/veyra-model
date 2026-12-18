@@ -69,6 +69,110 @@ assert.equal(set.scenarios.every(row => row.syntheticOnly === false && row.hypot
 assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   'hypothesis generation must not mutate the observed live baseline');
 
+// Taunt hypotheses set only the caster-owned three-field Engine tuple.
+// The logged target is provenance, never the recipient of the aura patch.
+{
+  const tauntBaseline = structuredClone(baselineState);
+  const tauntTuple = (turns, skip, source) => ({
+    tauntTurnsRemaining: turns,
+    tauntSkipNextOwnerEnd: skip,
+    tauntSource: source
+  });
+  const tauntGroups = [{
+    id: 'taunt-caster-owned-current-cursor',
+    rationale: 'A final same-response Taunt candidate event binds the caster and a logged target without proving application.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      {
+        id: 'inactive-or-expired',
+        assumption: 'No active caster-owned Taunt remains at the current cursor.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy',
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: tauntTuple(0, false, null)
+        }]
+      },
+      {
+        id: 'active-caster-owned-taunt',
+        assumption: 'One Engine-shaped caster-owned Taunt action remains.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy',
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: tauntTuple(1, true, 'Taunt')
+        }]
+      }
+    ]
+  }];
+  const tauntSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: tauntBaseline, sourceCursor, hypothesisGroups: tauntGroups
+  });
+  assert.equal(tauntSet.coverage.hypothesisGroupCount, 1);
+  assert.equal(tauntSet.coverage.generatedScenarioCount, 2);
+  assert.equal(tauntSet.hiddenStateSet.probabilitiesAssigned, false);
+  assert.deepEqual(tauntSet.scenarios.map(scenario => ({
+    option: scenario.hypothesisTrace[0].optionId,
+    caster: [
+      scenario.initialState.find(unit => unit.id === 'enemy').tauntTurnsRemaining,
+      scenario.initialState.find(unit => unit.id === 'enemy').tauntSkipNextOwnerEnd,
+      scenario.initialState.find(unit => unit.id === 'enemy').tauntSource
+    ],
+    loggedTargetHasTuple: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']
+      .some(field => Object.hasOwn(scenario.initialState.find(unit => unit.id === 'recipient'), field)),
+    evidenceClass: scenario.hypothesisTrace[0].evidenceClass
+  })), [
+    {
+      option: 'inactive-or-expired',
+      caster: [0, false, null],
+      loggedTargetHasTuple: false,
+      evidenceClass: 'simulator_assumption'
+    },
+    {
+      option: 'active-caster-owned-taunt',
+      caster: [1, true, 'Taunt'],
+      loggedTargetHasTuple: false,
+      evidenceClass: 'simulator_assumption'
+    }
+  ]);
+  assert.deepEqual(tauntBaseline[2], baselineState[2],
+    'Taunt hypothesis generation must not mutate the observed caster baseline');
+
+  const invalidTauntValues = [
+    tauntTuple(1, false, 'Taunt'),
+    tauntTuple(0, true, null),
+    tauntTuple(2, true, 'Taunt'),
+    tauntTuple(1, true, 'Rampage Howl')
+  ];
+  for (const value of invalidTauntValues) {
+    const invalid = structuredClone(tauntGroups);
+    invalid[0].options[1].patches[0].value = value;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: tauntBaseline, sourceCursor, hypothesisGroups: invalid
+    }), TypeError, 'Taunt must reject incoherent or unsupported caster lifecycle tuples');
+  }
+
+  const sourceTupleAlreadyPresent = structuredClone(tauntBaseline);
+  sourceTupleAlreadyPresent[2].tauntTurnsRemaining = 0;
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: sourceTupleAlreadyPresent, sourceCursor, hypothesisGroups: tauntGroups
+  }), error => error?.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+  'Taunt must not overwrite a source-present caster tuple');
+
+  const sidecarSaysTauntKnown = structuredClone(tauntBaseline);
+  sidecarSaysTauntKnown[2].sourceFieldStates = { tauntTurnsRemaining: 'number_zero' };
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: sidecarSaysTauntKnown, sourceCursor, hypothesisGroups: tauntGroups
+  }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+  'a non-absent source Taunt state must block both alternatives');
+}
+
 // Judgment Seal patches are limited to an explicitly source-absent effects
 // field and the exact Engine-shaped one-action source-owned modifier.
 {
