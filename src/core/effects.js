@@ -4314,7 +4314,14 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           { field, index, reason: 'reflection_failure' });
       }
       if (!slot) {
-        rememberRead(array, EFFECTS_STRING_CONSTRUCTOR(index), null);
+        const indexKey = EFFECTS_STRING_CONSTRUCTOR(index);
+        const inherited = effectsHasInheritedOwnDescriptor(array, indexKey);
+        if (inherited.status !== 'absent') {
+          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+            label + '[' + index + '] must not be inherited or uninspectable',
+            { field, index, reason: inherited.status === 'present' ? 'inherited' : 'reflection_failure' });
+        }
+        rememberRead(array, indexKey, null);
         if (sparsePolicy === 'skip') continue;
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           label + '[' + index + '] must be a dense own-data entry',
