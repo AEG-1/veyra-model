@@ -592,4 +592,53 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'source-array drift must be detected before any earlier timer counter is decremented');
 }
 
+// A failed parent commit may itself invoke a caller Proxy trap after the
+// source-array preflight has passed. Revalidate the source read set after
+// rollback callbacks; preserve any caller-published array update while undoing
+// all Engine-owned counter and parent writes.
+{
+  const firstRow = timedRow(2);
+  const firstRows = [firstRow];
+  const first = fighter('timed-applier-rollback-source-first', 'ally', firstRows);
+  const secondRow = timedRow(2);
+  const second = fighter('timed-applier-rollback-source-second', 'enemy', [secondRow]);
+  const appended = timedRow(5);
+  let published = false;
+  const proxySecond = new Proxy(second, {
+    set(target, key, value, receiver) {
+      if (key === 'effects' && !published) {
+        published = true;
+        firstRows.push(appended);
+        return false;
+      }
+      return Reflect.set(target, key, value, receiver);
+    }
+  });
+  const firstParent = first.effects;
+  const secondParent = second.effects;
+  const firstTurns = Object.getOwnPropertyDescriptor(firstRow, 'turns');
+  const secondTurns = Object.getOwnPropertyDescriptor(secondRow, 'turns');
+
+  assert.throws(() => api.effects.advanceApplierAction([first, proxySecond], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === null
+      && error.field === 'effects.length'
+      && error.reason === 'source_changed_during_rollback');
+  assert.equal(published, true,
+    'the later parent write trap publishes the source update during commit');
+  assert.strictEqual(first.effects, firstParent,
+    'rollback restores the original earlier parent pointer');
+  assert.equal(first.effects.length, 2);
+  assert.strictEqual(first.effects[0], firstRow);
+  assert.strictEqual(first.effects[1], appended,
+    'rollback preserves the external source-array append');
+  assert.strictEqual(second.effects, secondParent,
+    'rollback restores the later parent pointer after its rejected write');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRow, 'turns'), firstTurns,
+    'rollback restores the first timer descriptor exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(secondRow, 'turns'), secondTurns,
+    'rollback restores the later timer descriptor exactly');
+}
+
 console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');

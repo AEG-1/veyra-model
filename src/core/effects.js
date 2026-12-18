@@ -10059,9 +10059,14 @@ function commitTimedModifierPlans(plans) {
   const inspectWritesAndSources = (
     expectedKey, writeMismatchReason, sourceMismatchReason = writeMismatchReason
   ) => {
-    const sourceFailure = inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
-    if (sourceFailure) return sourceFailure;
-    return inspectTimedModifierWriteDestinations(allWrites, expectedKey, writeMismatchReason);
+    // Inspect caller-controlled unit/row descriptors first, then validate the
+    // original source arrays last so any reentrant destination trap is covered
+    // by this pass's source read-set check.
+    const writeFailure = inspectTimedModifierWriteDestinations(
+      allWrites, expectedKey, writeMismatchReason
+    );
+    if (writeFailure) return writeFailure;
+    return inspectTimedModifierSourceArrays(plans, sourceMismatchReason);
   };
 
   // Reflection traps used during the snapshot phase may have changed an
@@ -10138,18 +10143,32 @@ function commitTimedModifierPlans(plans) {
     }
   }
   let rollbackFailure = null;
+  let sourceRollbackFailure = null;
   for (let pass = 0; pass < 2; pass += 1) {
     rollbackFailure = inspectTimedModifierWriteDestinations(
       allWrites, 'beforeDescriptor', 'rollback_failure'
     );
     if (rollbackFailure) break;
+    // Source arrays are caller-owned and deliberately not restored. Re-read
+    // their descriptors after all rollback callbacks so a new external update
+    // cannot be silently hidden by restoration of the original parent pointer.
+    sourceRollbackFailure = inspectTimedModifierSourceArrays(
+      plans, 'source_changed_during_rollback'
+    );
+    if (sourceRollbackFailure) break;
   }
-  const failure = rollbackFailure || commitFailure;
+  const alreadyReportedSourceChange = commitFailure.reason === 'source_changed_during_commit';
+  const failure = rollbackFailure
+    || (sourceRollbackFailure && !alreadyReportedSourceChange ? sourceRollbackFailure : null)
+    || commitFailure;
+  const failureReason = rollbackFailure ? 'rollback_failure'
+    : failure === sourceRollbackFailure ? sourceRollbackFailure.reason
+      : commitFailure.reason;
   throw timedModifierStateError(
     failure.write.unitIndex,
     failure.write.effectIndex,
     failure.write.field,
-    rollbackFailure ? 'rollback_failure' : commitFailure.reason
+    failureReason
   );
 }
 
