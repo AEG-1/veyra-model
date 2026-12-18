@@ -71,6 +71,7 @@ for (const file of [
   'tests/live-mechanics-hypothesis-provider-contract.cjs',
   'tests/opponent-runtime-state-belief-contract.cjs',
   'tests/strategic-mechanics-r824-continuation-consumer.cjs',
+  'tests/opponent-policy-engine-poison-synergy-r824.cjs',
 ]) {
   assert.match(lock.sourceSha256[file], /^[a-f0-9]{64}$/);
 }
