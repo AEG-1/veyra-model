@@ -881,7 +881,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
           op: 'set', value: { tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null } }] },
       { id: 'active', assumption: 'One caster-owned action remains.', evidenceClass: 'simulator_assumption',
         patches: [{ unitId: 'recipient', path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
-          op: 'set', value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: true, tauntSource: 'Taunt' } }] }
+          op: 'set', value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' } }] }
     ]
   };
   const validTaunt = LiveHypothesis.buildLiveHypothesisSet({
