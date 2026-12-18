@@ -526,10 +526,22 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     const defender = makeNativeCombatant('native-mechanic-max-sidecar-defender', 'enemy');
     const action = makeNativeAttackAction(actor.id, defender.id);
     const sourceFieldStates = makeStatusTags(defender);
-    for (let index = 0; index < 27; index += 1) {
-      sourceFieldStates['native-source-field-' + index] = 'absent';
+    const r244SourceFieldNames = [
+      'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
+      'advanced_resource', 'advanced_resource_max', 'advanced_resource_name',
+      'advanced_class_name', 'role',
+      'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+      'reviveShieldAmount', 'reviveShieldTurns',
+      'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+      'attack_core_effective', 'equipment_attack', 'pet_attack_contribution',
+      'defense_core_effective', 'equipment_defense',
+      'pet_defense_contribution', 'pet_defense_raw_total', 'alive'
+    ];
+    for (let index = 0; index < r244SourceFieldNames.length; index += 1) {
+      sourceFieldStates[r244SourceFieldNames[index]] = 'absent';
     }
-    assert.equal(Object.keys(sourceFieldStates).length, 32);
+    assert.equal(Object.keys(sourceFieldStates).length, 32,
+      'the positive boundary canary must use the exact 27 R244 tags outside the five R246 mechanic tags');
     defender.sourceFieldStates = sourceFieldStates;
     const result = nativeTransition([actor, defender], action, {
       rng: new api.triggers.RandomStream(55821),
