@@ -101,6 +101,7 @@ const CurrentViewerNativeLegalActionProvider =
   __require('src/actions/current_viewer_native_legal_action_provider.js');
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const NativeTransition = __require('src/core/native_transition.js');
+const NativeTokenTransitionContract = __require('src/core/native_token_transition_contract.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { validateR509SkillCostEvidenceTranche } =
   require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
@@ -1954,6 +1955,89 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     'Native execution must reject ' + testCase.label);
     assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedReadiness,
       testCase.label + ': rejected decision-time readiness must leave the caller-owned roster unchanged');
+  }
+
+  // The generic Native contract deliberately supports simulator-only
+  // gains and after-action debits. A current-viewer R244 candidate must retain
+  // the narrower source-bound envelope that actually admitted it; changing
+  // these ledger fields after admission must fail before any resolver runs.
+  const sourceSettlementTamperCases = [
+    {
+      label: 'invented current-viewer token gain',
+      field: 'tokenTransition.gain',
+      expectedReason: 'unsupported_current_viewer_gain',
+      mutate(action) { action.tokenTransition.gain = 1; }
+    },
+    {
+      label: 'changed current-viewer cost phase',
+      field: 'tokenTransition.costPhase',
+      expectedReason: 'unsupported_current_viewer_cost_phase',
+      mutate(action) { action.tokenTransition.costPhase = 'after_action'; }
+    },
+    {
+      label: 'changed current-viewer gain phase',
+      field: 'tokenTransition.gainPhase',
+      expectedReason: 'unsupported_current_viewer_gain_phase',
+      mutate(action) { action.tokenTransition.gainPhase = 'before_action'; }
+    },
+    {
+      label: 'changed current-viewer alive-gated gain metadata',
+      field: 'tokenTransition.gainOnlyIfActorAlive',
+      expectedReason: 'unsupported_current_viewer_alive_gate',
+      mutate(action) { action.tokenTransition.gainOnlyIfActorAlive = false; }
+    }
+  ];
+  for (const testCase of sourceSettlementTamperCases) {
+    const beforeRejectedLedger = snapshotOwnDescriptorGraph(bridge.roster);
+    const alteredCandidate = structuredClone(candidate);
+    testCase.mutate(alteredCandidate);
+    let resolverCalls = 0;
+    const sourceBoundTransition = NativeTransition.createNativeActionTransition({
+      actionResolvers: {
+        Revive() {
+          resolverCalls += 1;
+          throw new Error('source-bound settlement tampering must fail before the resolver');
+        }
+      }
+    });
+    if (testCase.field === 'tokenTransition.gainPhase') {
+      // The generic Native parser rejects a non-after_action gain phase before
+      // reaching the narrower R244 readiness validator. Assert that public
+      // path is still fail-closed, then invoke the shared validator directly
+      // with its documented reduced execution-ledger input to cover the
+      // R244-specific guard and diagnostic itself.
+      assert.throws(() => sourceBoundTransition(
+        bridge.roster,
+        alteredCandidate,
+        { rng: new RandomStream(1800), eventKey: 'r244-revive-' + testCase.field }
+      ), error => error instanceof TypeError
+        && /tokenTransition\.gainPhase must be after_action/.test(error.message),
+      'Native execution must reject ' + testCase.label + ' in the generic transition parser');
+      const currentActor = bridge.roster.find(unit => String(unit.id) === String(alteredCandidate.actorId));
+      assert.ok(currentActor, 'the source-bound candidate actor must still exist');
+      const before = currentActor.tokens;
+      const cost = alteredCandidate.tokenTransition.cost;
+      assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+        action: alteredCandidate,
+        transition: { before, cost, afterCost: before - cost }
+      }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+        && error.field === testCase.field
+        && error.reason === testCase.expectedReason,
+      'R244 readiness validator must reject ' + testCase.label);
+    } else {
+      assert.throws(() => sourceBoundTransition(
+        bridge.roster,
+        alteredCandidate,
+        { rng: new RandomStream(1800), eventKey: 'r244-revive-' + testCase.field }
+      ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+        && error.field === testCase.field
+        && error.reason === testCase.expectedReason,
+      'Native execution must reject ' + testCase.label);
+    }
+    assert.equal(resolverCalls, 0,
+      testCase.label + ': the resolver must not run after the R244 ledger invariant fails');
+    assert.deepEqual(snapshotOwnDescriptorGraph(bridge.roster), beforeRejectedLedger,
+      testCase.label + ': rejection must leave the caller-owned token/resource/combat ledger unchanged');
   }
 
   const missingDecisionBindingFieldCases = [

@@ -491,6 +491,7 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   const before = transition.before;
   const cost = transition.cost;
   const afterCost = transition.afterCost;
+
   const currentTokens = ownEnumerableDataValue(readiness, 'currentTokens', 'readiness.currentTokens');
   const requiredTokens = ownEnumerableDataValue(readiness, 'requiredTokens', 'readiness.requiredTokens');
   const remainingAfterCost = ownEnumerableDataValue(readiness, 'remainingAfterCost', 'readiness.remainingAfterCost');
@@ -518,6 +519,47 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   if (ownEnumerableDataValue(evidence, '0', 'readiness.evidence[0]') !== 'data/skill_book.json'
       || ownEnumerableDataValue(evidence, '1', 'readiness.evidence[1]') !== 'data/skill_cost_reference_2026-11-06.json') {
     tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
+  }
+
+  // R244's maintained current-viewer envelope has one evidenced settlement
+  // subset today: debit before the action, zero token gain, and the fixed
+  // after-action/alive-gate metadata emitted by the canonical provider. The
+  // generic Native simulator contract intentionally supports other ledgers
+  // for offline experiments; do not let a caller rewrite an R244-bound action
+  // into one of those simulator-only transitions after candidate admission.
+  // The StrategicPolicy caller intentionally passes only a {before,cost,
+  // afterCost} projection here, so read the full ledger from the candidate
+  // action's own-data tokenTransition record, not from that reduced argument.
+  const sourceTokenTransition = ownEnumerableDataValue(
+    action, 'tokenTransition', 'action.tokenTransition'
+  );
+  if (!sourceTokenTransition || typeof sourceTokenTransition !== 'object'
+      || ARRAY_IS_ARRAY(sourceTokenTransition)) {
+    tokenReadinessFailure('tokenTransition', 'missing_or_invalid');
+  }
+  const sourceGain = ownEnumerableDataValue(
+    sourceTokenTransition, 'gain', 'action.tokenTransition.gain'
+  );
+  const sourceCostPhase = ownEnumerableDataValue(
+    sourceTokenTransition, 'costPhase', 'action.tokenTransition.costPhase'
+  );
+  const sourceGainPhase = ownEnumerableDataValue(
+    sourceTokenTransition, 'gainPhase', 'action.tokenTransition.gainPhase'
+  );
+  const sourceAliveGate = ownEnumerableDataValue(
+    sourceTokenTransition, 'gainOnlyIfActorAlive', 'action.tokenTransition.gainOnlyIfActorAlive'
+  );
+  if (sourceGain !== 0) {
+    tokenReadinessFailure('tokenTransition.gain', 'unsupported_current_viewer_gain');
+  }
+  if (sourceCostPhase !== 'before_action') {
+    tokenReadinessFailure('tokenTransition.costPhase', 'unsupported_current_viewer_cost_phase');
+  }
+  if (sourceGainPhase !== 'after_action') {
+    tokenReadinessFailure('tokenTransition.gainPhase', 'unsupported_current_viewer_gain_phase');
+  }
+  if (sourceAliveGate !== true) {
+    tokenReadinessFailure('tokenTransition.gainOnlyIfActorAlive', 'unsupported_current_viewer_alive_gate');
   }
   return true;
 }
