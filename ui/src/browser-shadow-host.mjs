@@ -1221,6 +1221,45 @@ export function createVeyraBrowserShadowHost({
 
   // The browser status path intentionally never exports private skill names,
   // actor/target IDs, request IDs, hypothesis IDs or evidence references.
+  function summarizeCurrentViewerDescriptorField(raw, valueKind) {
+    if (!raw || typeof raw !== 'object' || isDiagnosticArray(raw)) {
+      return HOST_OBJECT_FREEZE({ status: 'unavailable', value: null });
+    }
+    const status = ownDataValue(raw, 'status');
+    const value = ownDataValue(raw, 'value');
+    if (status === 'observed') {
+      if (valueKind === 'boolean' && typeof value === 'boolean') {
+        return HOST_OBJECT_FREEZE({ status, value });
+      }
+      if (valueKind === 'number' && hostNumberIsFinite(value)
+          && value >= 0 && value <= 100000) {
+        return HOST_OBJECT_FREEZE({ status, value });
+      }
+      return HOST_OBJECT_FREEZE({ status: 'invalid_value', value: null });
+    }
+    if (status === 'absent' || status === 'present_without_value'
+        || status === 'multiple_aliases' || status === 'invalid_value') {
+      return HOST_OBJECT_FREEZE({ status, value: null });
+    }
+    return HOST_OBJECT_FREEZE({ status: 'unavailable', value: null });
+  }
+
+  function summarizeCurrentViewerDescriptorObservation(raw) {
+    if (!raw || typeof raw !== 'object' || isDiagnosticArray(raw)
+        || ownDataValue(raw, 'source') !== 'same_response_current_viewer_me_skills'
+        || ownDataValue(raw, 'authority') !== 'observational_only_not_legality') return null;
+    return HOST_OBJECT_FREEZE({
+      source: 'same_response_current_viewer_me_skills',
+      authority: 'observational_only_not_legality',
+      cooldownRemaining: summarizeCurrentViewerDescriptorField(
+        ownDataValue(raw, 'cooldownRemaining'), 'number'),
+      chargesRemaining: summarizeCurrentViewerDescriptorField(
+        ownDataValue(raw, 'chargesRemaining'), 'number'),
+      available: summarizeCurrentViewerDescriptorField(
+        ownDataValue(raw, 'available'), 'boolean')
+    });
+  }
+
   function summarizeHypothesisCandidatePresentation(raw) {
     if (!raw || typeof raw !== 'object' || isDiagnosticArray(raw)) return null;
     const rawActionType = ownDataValue(raw, 'actionType');
@@ -1228,6 +1267,8 @@ export function createVeyraBrowserShadowHost({
     const rawTargetBinding = ownDataValue(raw, 'targetBinding');
     const rawCostEvidence = ownDataValue(raw, 'tokenCostEvidence');
     const rawReadinessStatus = ownDataValue(raw, 'readinessStatus');
+    const currentViewerDescriptorObservation = summarizeCurrentViewerDescriptorObservation(
+      ownDataValue(raw, 'currentViewerDescriptorObservation'));
     const rawGates = ownDataValue(raw, 'readinessGates');
     const readinessGates = {};
     let observedGateCount = 0;
@@ -1262,7 +1303,9 @@ export function createVeyraBrowserShadowHost({
       readinessStatus: rawReadinessStatus === 'ready' || rawReadinessStatus === 'blocked'
           || rawReadinessStatus === 'unknown' || rawReadinessStatus === 'incomplete'
         ? rawReadinessStatus : summarizedReadinessStatus,
-      readinessGates: HOST_OBJECT_FREEZE(readinessGates)
+      readinessGates: HOST_OBJECT_FREEZE(readinessGates),
+      ...(currentViewerDescriptorObservation
+        ? { currentViewerDescriptorObservation } : {})
     });
   }
 

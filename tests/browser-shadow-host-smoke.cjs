@@ -1436,7 +1436,15 @@ async function main() {
                               resourceReadiness:'satisfied',statusRestrictions:'satisfied',
                               modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
                             }
-                          },
+                          ,
+                            currentViewerDescriptorObservation:{
+                              source:'same_response_current_viewer_me_skills',
+                              authority:'observational_only_not_legality',
+                              cooldownRemaining:{status:'observed',value:0},
+                              chargesRemaining:{status:'observed',value:2},
+                              available:{status:'observed',value:false},
+                              privateSkillName:'Slash',privateActorId:'actor-private-identity'
+                            }},
                           candidateDisposition:{
                             status:'available',candidateOrigin:'baseline_current_viewer_candidate',
                             candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
@@ -1673,7 +1681,15 @@ async function main() {
                 resourceReadiness:'satisfied',statusRestrictions:'satisfied',
                 modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
               }
-            },
+            ,
+              currentViewerDescriptorObservation:{
+                source:'same_response_current_viewer_me_skills',
+                authority:'observational_only_not_legality',
+                cooldownRemaining:{status:'observed',value:0},
+                chargesRemaining:{status:'observed',value:2},
+                available:{status:'observed',value:false},
+                privateSkillName:'Slash',privateActorId:'actor-private-identity'
+              }},
             candidateDisposition:{
               status:'available',candidateOrigin:'baseline_current_viewer_candidate',
               candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
@@ -1790,6 +1806,15 @@ async function main() {
   assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.targetCount,2);
   assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.tokenCost,4);
   assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.readinessStatus,'ready');
+  assert.deepEqual(safeCandidate.availabilityByWorld[0].candidatePresentation.currentViewerDescriptorObservation,{
+    source:'same_response_current_viewer_me_skills',
+    authority:'observational_only_not_legality',
+    cooldownRemaining:{status:'observed',value:0},
+    chargesRemaining:{status:'observed',value:2},
+    available:{status:'observed',value:false}
+  });
+  assert.equal(JSON.stringify(safeCandidate).includes('Slash'),false);
+  assert.equal(JSON.stringify(safeCandidate).includes('actor-private-identity'),false);
   assert.equal(safeCandidate.availabilityByWorld[0].candidateDisposition.targetStatus,'eligible');
   assert.equal(safeCandidate.availabilityByWorld[1].candidatePresentation.targetCount,1,
     'the second mechanics world keeps its own target cardinality');
