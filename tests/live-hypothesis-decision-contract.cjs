@@ -3785,6 +3785,8 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     }
   });
   assert.equal(received.length, 4);
+  assert.ok(received.every(row => row.token.actorId === 'actor'),
+    'the private token transition capability remains bound to the issuing controlled actor');
   assert.deepEqual(new Set(received.map(row => row.aegis)), new Set([
     'cap_at_each_participant_hp',
     'redistribute_overflow_to_other_participant'
