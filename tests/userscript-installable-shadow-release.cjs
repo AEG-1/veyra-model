@@ -34,12 +34,17 @@ const prior = new Map(outputNames.map(name => {
 
 try {
   assert.throws(() => builder.buildUserscript({ mode: 'shadow-prerelease' }),
-    /explicit semantic version/,
+    /semantic version with a prerelease identifier/,
   'the prerelease builder refuses to publish without a pinned version');
   assert.throws(() => builder.buildUserscript({
     mode: 'shadow-prerelease',
+    version: '1.0.0'
+  }), /semantic version with a prerelease identifier/,
+  'the prerelease channel rejects a stable SemVer without a prerelease identifier');
+  assert.throws(() => builder.buildUserscript({
+    mode: 'shadow-prerelease',
     version: 'latest/main'
-  }), /explicit semantic version/,
+  }), /semantic version with a prerelease identifier/,
   'the prerelease version cannot inject path segments or a mutable label');
 
   const result = builder.buildUserscript({
