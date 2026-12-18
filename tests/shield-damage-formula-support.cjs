@@ -1055,9 +1055,12 @@ async function main() {
   // Captured numeric/math intrinsics must still finish the existing cleanup.
   {
     const target = makeCombatant('apply-damage-ignore-shield-revive-death-cleanup', {
-      hp: 100, maxHP: 100, shield: 20,
-      reviveShieldAmount: 20, reviveShieldTurns: 1
+      hp: 100, maxHP: 100, shield: 20
     });
+    // makeCombatant only projects the aggregate and Oathshield fields. Attach
+    // the isolated Revive clock explicitly so the death-cleanup path is real.
+    target.reviveShieldAmount = 20;
+    target.reviveShieldTurns = 1;
     const originalAbsDescriptor = Object.getOwnPropertyDescriptor(Math, 'abs');
     let descriptorTrapCalls = 0;
     let poisonedAbsCalls = 0;
