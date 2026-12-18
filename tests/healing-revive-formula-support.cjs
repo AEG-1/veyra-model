@@ -1351,6 +1351,241 @@ async function main() {
   assert.deepEqual(overlappingReviveDeathTarget, overlappingReviveDeathBeforeOwnerEnd,
     'unclassified aggregate residual must survive the lethal path and fail expiry atomically');
 
+  // R401: death cleanup must not discover an accessor-backed Revive clock
+  // after the lethal HP/alive writes. Descriptor-only preflight rejects the
+  // malformed clock without invoking its getter or changing any combat state.
+  const accessorReviveDeathTarget = makeCombatant('accessor-revive-death-cleanup', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  assert.equal(api.effects.reviveUnit(accessorReviveDeathTarget).revived, true);
+  const r401AccessorReviveBefore = {
+    hp: accessorReviveDeathTarget.hp,
+    alive: accessorReviveDeathTarget.alive,
+    shield: accessorReviveDeathTarget.shield,
+    reviveShieldAmount: accessorReviveDeathTarget.reviveShieldAmount
+  };
+  let reviveClockGetterCalls = 0;
+  Object.defineProperty(accessorReviveDeathTarget, 'reviveShieldTurns', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      reviveClockGetterCalls += 1;
+      throw new Error('Revive clock getter must not run during damage preflight');
+    }
+  });
+  const accessorClockDescriptor = Object.getOwnPropertyDescriptor(
+    accessorReviveDeathTarget, 'reviveShieldTurns'
+  );
+  assert.throws(
+    () => api.effects.applyDamage(accessorReviveDeathTarget, 100, {
+      ignoreShield: true,
+      source: 'r401-accessor-revive-clock-preflight',
+      tag: 'death_test'
+    }),
+    error => error.code === 'STRATEGY_REVIVE_SHIELD_DAMAGE_STATE_INVALID'
+      && error.field === 'reviveShieldTurns'
+      && error.reason === 'accessor_or_non_enumerable'
+  );
+  assert.deepEqual({
+    hp: accessorReviveDeathTarget.hp,
+    alive: accessorReviveDeathTarget.alive,
+    shield: accessorReviveDeathTarget.shield,
+    reviveShieldAmount: accessorReviveDeathTarget.reviveShieldAmount
+  }, r401AccessorReviveBefore,
+  'malformed Revive clock must reject before HP, alive, or shield mutation');
+  assert.equal(Object.getOwnPropertyDescriptor(
+    accessorReviveDeathTarget, 'reviveShieldTurns'
+  ).get, accessorClockDescriptor.get);
+  assert.equal(reviveClockGetterCalls, 0,
+    'descriptor preflight must never invoke an imported Revive clock accessor');
+
+  // HP/alive are part of the same incoming-damage transaction as shield
+  // absorption. Reject non-writable destinations before either the generic
+  // shield aggregate or the active Revive layer can be consumed.
+  for (const field of ['hp', 'alive']) {
+    const target = makeCombatant('r402-damage-destination-' + field, 'ally', {
+      hp: 0, maxHP: 1000, className: 'Paladin'
+    });
+    assert.equal(api.effects.reviveUnit(target).revived, true);
+    assert.equal(target.hp, 100);
+    assert.equal(target.shield, 100);
+    assert.equal(target.reviveShieldAmount, 100);
+    assert.equal(target.reviveShieldTurns, 1);
+
+    const original = Object.getOwnPropertyDescriptor(target, field);
+    Object.defineProperty(target, field, { ...original, writable: false });
+    const descriptorsBefore = Object.getOwnPropertyDescriptors(target);
+    const stateBefore = {
+      hp: target.hp, alive: target.alive, shield: target.shield,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns
+    };
+    assert.throws(
+      () => api.effects.applyDamage(target, 125, {
+        source: 'r402-damage-destination-preflight',
+        tag: 'death_test'
+      }),
+      error => error.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+        && error.field === field && error.reason === 'not_writable',
+      field + ' must be rejected before partial shield/HP damage'
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptors(target), descriptorsBefore,
+      field + ' destination rejection must preserve the complete own descriptor graph');
+    assert.deepEqual({
+      hp: target.hp, alive: target.alive, shield: target.shield,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns
+    }, stateBefore,
+    field + ' destination rejection must preserve HP, alive, aggregate shield and Revive ledger');
+  }
+
+  // Descriptor-preflight also rejects a target HP accessor before its
+  // callback can mutate a separately preflighted caller transaction (for
+  // example, Black Sky Rain's caster queue) after the damage has committed.
+  {
+    const target = makeCombatant('r402-damage-hp-accessor', 'ally', {
+      hp: 0, maxHP: 1000, className: 'Paladin'
+    });
+    assert.equal(api.effects.reviveUnit(target).revived, true);
+    const beforeDescriptors = Object.getOwnPropertyDescriptors(target);
+    const beforeState = {
+      alive: target.alive,
+      shield: target.shield,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns
+    };
+    let hpGetterCalls = 0;
+    Object.defineProperty(target, 'hp', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        hpGetterCalls += 1;
+        return 100;
+      }
+    });
+    const accessorDescriptors = Object.getOwnPropertyDescriptors(target);
+    assert.throws(
+      () => api.effects.applyDamage(target, 125, {
+        source: 'r402-damage-hp-accessor-preflight',
+        tag: 'death_test'
+      }),
+      error => error.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+        && error.field === 'hp' && error.reason === 'accessor',
+      'HP accessors must reject before shield absorption or caller-owned callbacks'
+    );
+    assert.equal(hpGetterCalls, 0,
+      'damage preflight must never invoke a target HP getter');
+    assert.deepEqual(Object.getOwnPropertyDescriptors(target), accessorDescriptors,
+      'rejected HP accessor must preserve the complete own descriptor graph');
+    assert.deepEqual({
+      alive: target.alive,
+      shield: target.shield,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns
+    }, beforeState,
+    'HP accessor rejection must preserve alive, shield and Revive ledger state');
+    assert.equal(beforeDescriptors.hp.value, 100,
+      'the fixture starts with a plain data HP value before installing its accessor');
+  }
+
+  // An active Revive tuple on a Proxy wrapper is not Engine-owned identity.
+  // Reject it before any property get trap can run or damage can be applied.
+  const proxiedReviveDeathTarget = makeCombatant('proxied-revive-death-cleanup', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  assert.equal(api.effects.reviveUnit(proxiedReviveDeathTarget).revived, true);
+  const proxiedReviveBefore = {
+    hp: proxiedReviveDeathTarget.hp,
+    alive: proxiedReviveDeathTarget.alive,
+    shield: proxiedReviveDeathTarget.shield,
+    reviveShieldAmount: proxiedReviveDeathTarget.reviveShieldAmount,
+    reviveShieldTurns: proxiedReviveDeathTarget.reviveShieldTurns
+  };
+  let proxiedReviveGetterCalls = 0;
+  const proxiedReviveTarget = new Proxy(proxiedReviveDeathTarget, {
+    get(target, key, receiver) {
+      if (key === 'reviveShieldAmount' || key === 'reviveShieldTurns') {
+        proxiedReviveGetterCalls += 1;
+        throw new Error('Revive clock Proxy get trap must not run');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.throws(
+    () => api.effects.applyDamage(proxiedReviveTarget, 100, {
+      ignoreShield: true,
+      source: 'r401-proxy-revive-clock-preflight',
+      tag: 'death_test'
+    }),
+    error => error.code === 'STRATEGY_REVIVE_SHIELD_DAMAGE_STATE_INVALID'
+      && error.reason === 'active_state_untrusted'
+  );
+  assert.deepEqual({
+    hp: proxiedReviveDeathTarget.hp,
+    alive: proxiedReviveDeathTarget.alive,
+    shield: proxiedReviveDeathTarget.shield,
+    reviveShieldAmount: proxiedReviveDeathTarget.reviveShieldAmount,
+    reviveShieldTurns: proxiedReviveDeathTarget.reviveShieldTurns
+  }, proxiedReviveBefore,
+  'an untrusted active Revive tuple must reject without target mutation');
+  assert.equal(proxiedReviveGetterCalls, 0,
+    'active Revive proxy rejection must be identity-only and trap-free');
+
+  // Miracle Thread is a lethal-after-shield rule. The raw input may
+  // reach current HP while shield absorption leaves a positive HP residual;
+  // descriptor capture must not invoke or require Miracle Thread fields then.
+  const shieldedSaintWithAccessor = makeCombatant('r401-nonlethal-shielded-saint', 'ally', {
+    hp: 100, maxHP: 1000, shield: 50, className: 'Saint'
+  });
+  let nonlethalMiracleGetterCalls = 0;
+  Object.defineProperty(shieldedSaintWithAccessor, 'miracleThreadUsed', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nonlethalMiracleGetterCalls += 1;
+      throw new Error('nonlethal shielded Saint must not read Miracle Thread');
+    }
+  });
+  const shieldedSaintDamage = api.effects.applyDamage(shieldedSaintWithAccessor, 100, {
+    source: 'r401-nonlethal-shielded-saint',
+    tag: 'incoming_damage'
+  });
+  assert.equal(shieldedSaintDamage.blocked, 50);
+  assert.equal(shieldedSaintDamage.dealt, 50);
+  assert.equal(shieldedSaintWithAccessor.hp, 50);
+  assert.equal(shieldedSaintWithAccessor.shield, 0);
+  assert.equal(nonlethalMiracleGetterCalls, 0,
+    'a post-shield nonlethal Saint hit must not invoke Miracle Thread accessors');
+
+  // When the post-shield result is lethal, the same accessor is rejected
+  // before shield/HP mutation by the descriptor-only preflight.
+  const lethalShieldedSaintWithAccessor = makeCombatant('r401-lethal-shielded-saint', 'ally', {
+    hp: 100, maxHP: 1000, shield: 25, className: 'Saint'
+  });
+  let lethalMiracleGetterCalls = 0;
+  Object.defineProperty(lethalShieldedSaintWithAccessor, 'miracleThreadUsed', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      lethalMiracleGetterCalls += 1;
+      throw new Error('lethal Saint Miracle Thread getter must not run');
+    }
+  });
+  assert.throws(
+    () => api.effects.applyDamage(lethalShieldedSaintWithAccessor, 150, {
+      source: 'r401-lethal-shielded-saint',
+      tag: 'incoming_damage'
+    }),
+    error => error.code === 'STRATEGY_MIRACLE_THREAD_DAMAGE_STATE_INVALID'
+      && error.field === 'miracleThreadUsed'
+      && error.reason === 'accessor'
+  );
+  assert.equal(lethalShieldedSaintWithAccessor.hp, 100);
+  assert.equal(lethalShieldedSaintWithAccessor.shield, 25,
+    'lethal Miracle Thread preflight must precede shield commit');
+  assert.equal(lethalMiracleGetterCalls, 0,
+    'lethal Saint preflight rejects by descriptor without invoking Miracle Thread getters');
+
   // An imported dead state with a depleted-but-active Revive clock cannot be
   // treated as a fresh grant: regrant would silently reset an unresolved
   // recipient-owner-turn duration.
