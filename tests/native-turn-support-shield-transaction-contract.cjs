@@ -58,6 +58,133 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   assert.deepEqual(actor, before, label + ': unresolved owner-start must not mutate shield, source ledger or phase state');
 }
 
+
+// The legacy Paladin support-shield grant paths share the same self-applier
+// identity contract as newer source-owned shield grants. A coercible object
+// must not impersonate the recipient, and a missing recipient ID must not be
+// accepted through String(undefined) === 'undefined'.
+{
+  const cases = [
+    {
+      label: 'Radiant Guard',
+      grant: (actor, applierId) => effects.applyRadiantGuardShield(actor, {
+        applierId, connectedHit: true
+      })
+    },
+    {
+      label: 'Sacred Oath',
+      grant: (actor, applierId) => effects.applySacredOathShield(actor, {
+        applierId, connectedHit: true
+      })
+    },
+    {
+      label: 'Radiant Guard/Sacred Oath bundle',
+      grant: (actor, applierId) => effects.applyRadiantGuardSacredOathBundle(actor, {
+        applierId, connectedHit: true
+      })
+    }
+  ];
+  let coercionCalls = 0;
+  for (const row of cases) {
+    const actor = makeActor('r527-shield-applier-' + row.label.replace(/[^a-z]+/gi, '-').toLowerCase());
+    const before = structuredClone(actor);
+    const coercibleApplierId = {
+      toString() {
+        coercionCalls += 1;
+        return actor.id;
+      },
+      valueOf() {
+        coercionCalls += 1;
+        return actor.id;
+      }
+    };
+    assert.throws(() => row.grant(actor, coercibleApplierId), error => {
+      assert.equal(error.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+      assert.equal(error.field, 'applierId');
+      assert.equal(error.reason, 'invalid_identity');
+      return true;
+    }, row.label + ': non-primitive applier identity must be rejected');
+    assert.equal(coercionCalls, 0,
+      row.label + ': rejecting an object identity must not invoke toString/valueOf');
+    assert.deepEqual(actor, before,
+      row.label + ': invalid identity must not publish a shield or source layer');
+  }
+}
+
+{
+  const actor = makeActor('r527-shield-missing-recipient-id');
+  delete actor.id;
+  const before = structuredClone(actor);
+  assert.throws(() => effects.applyRadiantGuardShield(actor, {
+    applierId: 'undefined', connectedHit: true
+  }), error => {
+    assert.equal(error.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+    assert.equal(error.field, 'id');
+    assert.equal(error.reason, 'invalid_identity');
+    return true;
+  }, 'a missing recipient ID cannot be impersonated with the literal string undefined');
+  assert.deepEqual(actor, before,
+    'an invalid recipient identity must be rejected before shield writes');
+}
+
+{
+  const actor = makeActor('r527-shield-valid-explicit-applier-id');
+  const result = effects.applyRadiantGuardShield(actor, {
+    applierId: actor.id, connectedHit: true
+  });
+  assert.equal(result.status, 'granted');
+  assert.equal(result.recipientId, actor.id);
+  assert.equal(actor.radiantGuardShieldLayer.applierId, actor.id,
+    'an explicit matching primitive actor ID retains the existing self-attributed grant');
+}
+
+// The identity snapshot may follow caller-controlled descriptor reflection.
+// Keep String trimming pinned to the Effects module's captured intrinsic.
+{
+  const actor = makeActor('r527-shield-captured-trim');
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const originalTrimDescriptor = nativeGetOwnPropertyDescriptor(String.prototype, 'trim');
+  let poisoned = false;
+  let poisonedCalls = 0;
+  const proxyActor = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, field) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, field);
+      if (field === 'id' && !poisoned) {
+        poisoned = true;
+        nativeDefineProperty(String.prototype, 'trim', {
+          ...originalTrimDescriptor,
+          value() {
+            poisonedCalls += 1;
+            throw new Error('ambient String.prototype.trim must not run after actor reflection');
+          }
+        });
+      }
+      return descriptor;
+    }
+  });
+  let result = null;
+  let failure = null;
+  try {
+    result = effects.applyRadiantGuardShield(proxyActor, {
+      applierId: actor.id, connectedHit: true
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(String.prototype, 'trim', originalTrimDescriptor);
+  }
+  assert.equal(poisoned, true,
+    'the recipient own-ID descriptor trap must poison String.prototype.trim during validation');
+  assert.equal(failure, null,
+    'the shared shield identity validator must use its module-captured trim intrinsic');
+  assert.equal(result?.status, 'granted');
+  assert.equal(poisonedCalls, 0,
+    'no decision-time actor identity path may dispatch through a poisoned ambient trim');
+  assert.deepEqual(nativeGetOwnPropertyDescriptor(String.prototype, 'trim'), originalTrimDescriptor,
+    'the exact original String.prototype.trim descriptor must be restored');
+}
+
 {
   const actor = makeActor('r549-runic-momentum-residual', 'Magic Knight');
   effects.applyRunicMomentumShield(actor, 100, {
