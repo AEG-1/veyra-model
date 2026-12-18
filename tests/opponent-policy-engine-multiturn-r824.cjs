@@ -3113,6 +3113,40 @@ assert.equal(r389CandidateLengthReads, 0,
   'candidate-array length must come from its captured own data descriptor, not a Proxy get trap');
 assert.equal(r389UnitsLengthReads, 0,
   'observation-unit-array length must come from its captured own data descriptor, not a Proxy get trap');
+
+const r389RevokedCandidates = Proxy.revocable([], {});
+r389RevokedCandidates.revoke();
+assert.throws(() => r389DirectPolicy.selectAction({
+  ...r389DirectInput,
+  candidates: r389RevokedCandidates.proxy
+}), error => error?.code === 'R389_CANDIDATE_SET_INVALID',
+'Array.isArray reflection failure on a revoked candidate Proxy must become the typed candidate-set error');
+
+const r389RevokedUnits = Proxy.revocable([], {});
+r389RevokedUnits.revoke();
+const r389RevokedUnitsInput = {
+  observation: {
+    perspective: r389DirectInput.observation.perspective,
+    units: r389RevokedUnits.proxy
+  },
+  candidates: r389DirectInput.candidates
+};
+assert.equal(r389DirectPolicy.selectAction(r389RevokedUnitsInput), 'candidate:0',
+  'Array.isArray reflection failure on revoked observation units must fail closed to the first candidate');
+
+const r389RevokedUnitRow = Proxy.revocable({
+  ref: 'self:archer',
+  public: { resource: 100, resourceMax: 100 }
+}, {});
+r389RevokedUnitRow.revoke();
+assert.equal(r389DirectPolicy.selectAction({
+  observation: {
+    perspective: r389DirectInput.observation.perspective,
+    units: [r389RevokedUnitRow.proxy]
+  },
+  candidates: r389DirectInput.candidates
+}), 'candidate:0',
+'Array.isArray reflection failure on a revoked actor row must fail closed to the first candidate');
 assert.throws(() => r389DirectPolicy.selectAction({
   ...r389DirectInput,
   candidates: [
