@@ -1915,6 +1915,71 @@ function replaceOnceForUpgrade(source, needle, replacement) {
 }
 exerciseUserscriptUpgradeAfterNavigationUsesFreshRealm();
 
+function evaluateLiveCombatObservationWithPoisonedIterator() {
+  const context = vm.createContext({
+    module: { exports: {} },
+    __require(moduleId) {
+      if (moduleId === 'runtime/adapters/source_field_state.js') {
+        return { classifySourceFieldState() { return 'unknown'; } };
+      }
+      if (moduleId === 'runtime/adapters/source_response_identity.js') {
+        return { areSameSourceResponse() { return true; } };
+      }
+      return {};
+    }
+  });
+  vm.runInContext(`
+    globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));
+    globalThis.__VEYRA_R246_ORIGINAL_ITERATOR_DESCRIPTOR__ =
+      Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+    globalThis.__VEYRA_R246_ITERATOR_CALLS__ = 0;
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      configurable: true, enumerable: false, writable: true,
+      value() {
+        globalThis.__VEYRA_R246_ITERATOR_CALLS__ += 1;
+        throw new Error('R246 live combat observation invoked the page Array iterator');
+      }
+    });
+  `, context);
+  const source = fs.readFileSync(
+    path.join(ROOT, 'runtime/adapters/live_combat_stat_observation.js'), 'utf8');
+  try {
+    vm.runInContext(source, context, { timeout: 30000 });
+    const payload = {
+      ok: true,
+      season_match: { id: 90210 },
+      match: { turn_no: 17, ended: false },
+      last_log_id: 1,
+      new_logs: [{
+        id: 1,
+        datetime: 'synthetic-clock-unverified',
+        content: 'synthetic status observation',
+        details: { kind: 'status' }
+      }]
+    };
+    const result = vm.runInContext(
+      'module.exports.extractLiveCombatStatObservationsResearch246('
+        + 'JSON.parse(' + JSON.stringify(JSON.stringify(payload)) + '),'
+        + '{ includeRosterState: false })',
+      context,
+      { timeout: 30000 }
+    );
+    assert.equal(result.logRows.length, 1,
+      'R246 emits its own-data event row while the page iterator remains poisoned');
+    assert.equal(context.__VEYRA_R246_ITERATOR_CALLS__, 0,
+      'R246 import and event projection do not dispatch the page Array iterator');
+  } finally {
+    vm.runInContext(`
+      Object.defineProperty(Array.prototype, Symbol.iterator,
+        globalThis.__VEYRA_R246_ORIGINAL_ITERATOR_DESCRIPTOR__);
+      delete globalThis.__VEYRA_R246_ORIGINAL_ITERATOR_DESCRIPTOR__;
+      delete globalThis.__VEYRA_R246_ITERATOR_CALLS__;
+    `, context);
+  }
+}
+evaluateLiveCombatObservationWithPoisonedIterator();
+
+
 process.stdout.write(
   'Installed userscript page-context boundary passed (' + invalidContexts.length
     + ' URL fail-closed cases + 6 getter-safety cases)\n');
