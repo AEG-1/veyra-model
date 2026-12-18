@@ -442,7 +442,11 @@ function buildLiveMechanicsHypothesisSet({
     }
     nativeByBattleKey.set(battleKey, String(nativeId));
   }
-  const unitsById = new Map(currentRoster.map(unit => [String(unit?.id ?? ''), unit]));
+  const unitsById = new Map();
+  for (let rosterIndex = 0; rosterIndex < currentRoster.length; rosterIndex += 1) {
+    const unit = currentRoster[rosterIndex];
+    unitsById.set(String(unit?.id ?? ''), unit);
+  }
   const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = [];
@@ -1792,7 +1796,11 @@ function createLiveMechanicsHypothesisSession({
       nativeByBattleKey.set(battleKey, String(nativeId));
       battleKeyByNativeId.set(String(nativeId), battleKey);
     }
-    const units = new Map(roster.map(unit => [String(unit?.id ?? ''), unit]));
+    const units = new Map();
+    for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+      const unit = roster[rosterIndex];
+      units.set(String(unit?.id ?? ''), unit);
+    }
     const sourceLogById = indexSourceLogRows(evidence.logRows);
     const recognizedAegisRows = [];
     const recognizedAegisSourceRows = new WeakSet();
