@@ -165,8 +165,8 @@
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 58185,
-      "sha256": "34181c8031e5dbac32629f4d7fbf237699f52a0d446db6782ead136db889dd18"
+      "bytes": 65302,
+      "sha256": "309419596876ec1dabe88b1e6ea5c9e2f8cd8724cfc5d4ecf949f0136532c356"
     },
     {
       "id": "runtime/adapters/live_decision_observation.js",
@@ -473,8 +473,8 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 65907,
-      "sha256": "860432cee01c8391308be5a82424b27047082aeef6e7a90a0fc6c0a0e3ac0637"
+      "bytes": 66108,
+      "sha256": "26020bc20a952e08118d43dee5d4db42d01330de9e89689a88ad9566a3e9add5"
     },
     {
       "id": "src/strategy/strategic_policy.js",
