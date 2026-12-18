@@ -776,6 +776,9 @@ export function createVeyraBrowserShadowHost({
   if (!hostNumberIsInteger(pollIntervalMs) || pollIntervalMs < 250 || pollIntervalMs > 10000) {
     fail('VEYRA_BROWSER_POLL_INTERVAL_INVALID', 'pollIntervalMs must be an integer between 250 and 10000');
   }
+  // A preview is useful only while its own source response is recent. Bound
+  // the age to two poll intervals, with a 1–5 second safety window.
+  const actionableReadAgeLimitMs = hostMathMax(1000, hostMathMin(5000, pollIntervalMs * 2));
   if (typeof AbortControllerImpl !== 'function') {
     fail('VEYRA_BROWSER_ABORT_CONTROLLER_REQUIRED', 'a captured AbortController constructor is required');
   }
@@ -827,6 +830,55 @@ export function createVeyraBrowserShadowHost({
     const now = localNow();
     if (lastStateReadAtMs == null || now == null) return null;
     return hostMathMax(0, hostMathRound(now - lastStateReadAtMs));
+  }
+
+  function lastResultStateReadAgeMs() {
+    const now = localNow();
+    if (lastResultStateReadAtMs == null || now == null) return null;
+    return hostMathMax(0, hostMathRound(now - lastResultStateReadAtMs));
+  }
+
+  function projectLastResultForCurrentFreshness() {
+    if (!lastResult || !lastResult.sourceWatermark
+        || lastResultBaseSourceStatus !== 'same_response_bound') return lastResult;
+    const ageMs = lastResultStateReadAgeMs();
+    if (lastResultFreshnessInvalidatedStatus === null) {
+      if (ageMs === null) lastResultFreshnessInvalidatedStatus = 'freshness_unavailable';
+      else if (ageMs > actionableReadAgeLimitMs) lastResultFreshnessInvalidatedStatus = 'stale_response';
+    }
+    const freshnessStatus = lastResultFreshnessInvalidatedStatus || 'same_response_bound';
+    const sourceWatermark = HOST_OBJECT_FREEZE({
+      ...lastResult.sourceWatermark,
+      status: freshnessStatus,
+      localStateReadAgeMs: ageMs,
+      freshnessLimitMs: actionableReadAgeLimitMs
+    });
+    if (freshnessStatus === 'same_response_bound') {
+      return HOST_OBJECT_FREEZE({ ...lastResult, sourceWatermark });
+    }
+
+    const selectedAction = lastResult.selectedAction && typeof lastResult.selectedAction === 'object'
+      ? HOST_OBJECT_FREEZE({
+        ...lastResult.selectedAction,
+        status: 'withheld_unbound_source',
+        actionType: 'not_observed',
+        candidateHandle: null,
+        selectionBasis: 'not_observed',
+        targetCount: null
+      }) : lastResult.selectedAction;
+    const hypothesis = lastResult.hypothesisAnalysis;
+    const hypothesisAnalysis = hypothesis && typeof hypothesis === 'object'
+      ? HOST_OBJECT_FREEZE({
+        ...hypothesis,
+        recommendation: HOST_OBJECT_FREEZE({
+          ...(hypothesis.recommendation || {}),
+          status: 'withheld_unbound_source',
+          candidateHandle: null,
+          liveSubmissionAuthorized: false
+        }),
+        rankedCandidates: HOST_OBJECT_FREEZE([])
+      }) : hypothesis;
+    return HOST_OBJECT_FREEZE({ ...lastResult, sourceWatermark, selectedAction, hypothesisAnalysis });
   }
 
   function safeDiagnosticCode(value, fallback = 'not_observed') {
@@ -1139,6 +1191,9 @@ export function createVeyraBrowserShadowHost({
   let stateReadNextRetryDelayMs = null;
   let lastStateReadAtMs = null;
   let lastStateReadTurnNo = null;
+  let lastResultStateReadAtMs = null;
+  let lastResultBaseSourceStatus = null;
+  let lastResultFreshnessInvalidatedStatus = null;
   let lastReconciliation = null;
   let lastTurnCycleObservation = null;
   let lastTurnCycleObservationError = null;
@@ -1432,10 +1487,20 @@ export function createVeyraBrowserShadowHost({
     const pageMatchBound = Boolean(pinned && pinned.matchId != null);
     const actorSide = pinned?.myBattleSide === 'ally' || pinned?.myBattleSide === 'enemy'
       ? pinned.myBattleSide : null;
-    const sourceBindingStatus = pageMatchBound && actorSide !== null && hasMappedActor
+    const sourceIdentityStatus = pageMatchBound && actorSide !== null && hasMappedActor
         && resultTurnNo !== null && responseTurnNo !== null
       ? resultTurnNo === responseTurnNo ? 'same_response_bound' : 'turn_mismatch'
       : 'unresolved';
+    const resultReadAgeMs = lastResultStateReadAgeMs();
+    lastResultBaseSourceStatus = sourceIdentityStatus;
+    lastResultFreshnessInvalidatedStatus = null;
+    if (sourceIdentityStatus === 'same_response_bound') {
+      if (resultReadAgeMs === null) lastResultFreshnessInvalidatedStatus = 'freshness_unavailable';
+      else if (resultReadAgeMs > actionableReadAgeLimitMs) lastResultFreshnessInvalidatedStatus = 'stale_response';
+    }
+    const sourceBindingStatus = sourceIdentityStatus === 'same_response_bound'
+      ? lastResultFreshnessInvalidatedStatus || 'same_response_bound'
+      : sourceIdentityStatus;
     const sourceWatermark = HOST_OBJECT_FREEZE({
       status: sourceBindingStatus,
       source: 'same_origin_state_get',
@@ -1443,7 +1508,8 @@ export function createVeyraBrowserShadowHost({
       actorSide,
       responseTurnNo,
       decisionTurnNo: resultTurnNo,
-      localStateReadAgeMs: localStateReadAgeMs()
+      localStateReadAgeMs: resultReadAgeMs,
+      freshnessLimitMs: actionableReadAgeLimitMs
     });
     const decision = ownDataValue(result, 'decision');
     const rawHypothesis = ownDataValue(decision, 'liveHypothesisAnalysis');
@@ -1563,6 +1629,11 @@ export function createVeyraBrowserShadowHost({
 
   function reportResult(result) {
     pollCount += 1;
+    // Bind cached decision age to the successful GET that produced it. A later
+    // poll must not make an older decision appear fresh before it is replaced.
+    lastResultStateReadAtMs = lastStateReadAtMs;
+    lastResultBaseSourceStatus = null;
+    lastResultFreshnessInvalidatedStatus = null;
     lastResult = summarizeResult(result);
     lastError = null;
     try { onResult(lastResult, { pollCount }); } catch (_) { /* callbacks receive only the sanitized summary */ }
@@ -1958,7 +2029,7 @@ export function createVeyraBrowserShadowHost({
         lastReconciliation,
         turnCycleObservation: lastTurnCycleObservation,
         turnCycleObservationError: lastTurnCycleObservationError,
-        lastResult,
+        lastResult: projectLastResultForCurrentFreshness(),
         lastError
       });
     }

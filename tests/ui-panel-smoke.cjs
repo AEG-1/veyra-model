@@ -171,7 +171,8 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
     localStateReadAgeMs:175,
     sourceWatermark:{
       status:'same_response_bound',source:'same_origin_state_get',pageMatchBound:true,
-      actorSide:'ally',responseTurnNo:4,decisionTurnNo:4,localStateReadAgeMs:175
+      actorSide:'ally',responseTurnNo:4,decisionTurnNo:4,localStateReadAgeMs:175,
+      freshnessLimitMs:1300
     },
     candidateAvailability:'available',
     candidateSetStatus:'completeness_unverified',
@@ -499,6 +500,25 @@ for (const expected of [
   assert.equal(decisionPreviewText.textContent.includes('Candidate 1 ('),false,
     'a stale source never renders an actionable-looking candidate ranking');
   assert.equal(decisionPreviewText.textContent.includes('Gameplay action request: not sent.'),true);
+  // Defense in depth: even if a producer leaves the status marked bound,
+  // the panel independently checks the explicit local-age limit.
+  status = {
+    ...boundSnapshot,
+    lastResult: {
+      ...boundSnapshot.lastResult,
+      sourceWatermark: {
+        ...boundSnapshot.lastResult.sourceWatermark,
+        status:'same_response_bound',
+        localStateReadAgeMs:1301,
+        freshnessLimitMs:1300
+      }
+    }
+  };
+  panel.refresh();
+  assert.ok(decisionPreviewText.textContent.includes(
+    'Source watermark: cached state response is stale; ranked candidates and selection withheld.'));
+  assert.equal(decisionPreviewText.textContent.includes('Candidate 1 ('),false,
+    'the panel does not render candidates when a nominally bound source has aged out');
   status = boundSnapshot;
   panel.refresh();
 }

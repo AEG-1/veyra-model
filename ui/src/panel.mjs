@@ -359,14 +359,16 @@ export function mountVeyraStatusPanel({
     if (isDisplayRecord(sourceWatermark)) {
       result.sourceWatermark = {
         status: displayEnum(sourceWatermark, 'status', [
-          'same_response_bound', 'turn_mismatch', 'unresolved'
+          'same_response_bound', 'turn_mismatch', 'stale_response',
+          'freshness_unavailable', 'unresolved'
         ]),
         source: displayEnum(sourceWatermark, 'source', ['same_origin_state_get']),
         pageMatchBound: displayBoolean(sourceWatermark, 'pageMatchBound'),
         actorSide: displayEnum(sourceWatermark, 'actorSide', ['ally', 'enemy']),
         responseTurnNo: boundedDisplayInteger(ownDataValue(sourceWatermark, 'responseTurnNo'), 0, 1000000000),
         decisionTurnNo: boundedDisplayInteger(ownDataValue(sourceWatermark, 'decisionTurnNo'), 0, 1000000000),
-        localStateReadAgeMs: boundedDisplayInteger(ownDataValue(sourceWatermark, 'localStateReadAgeMs'), 0, 86400000)
+        localStateReadAgeMs: boundedDisplayInteger(ownDataValue(sourceWatermark, 'localStateReadAgeMs'), 0, 86400000),
+        freshnessLimitMs: boundedDisplayInteger(ownDataValue(sourceWatermark, 'freshnessLimitMs'), 1, 60000)
       };
     }
 
@@ -520,7 +522,11 @@ export function mountVeyraStatusPanel({
     const sourceStatus = ownDataValue(sourceWatermark, 'status');
     const responseTurn = boundedDisplayInteger(ownDataValue(sourceWatermark, 'responseTurnNo'), 0, 1000000000);
     const decisionTurn = boundedDisplayInteger(ownDataValue(sourceWatermark, 'decisionTurnNo'), 0, 1000000000);
-    const sourceBound = sourceStatus === 'same_response_bound'
+    const localReadAgeMs = boundedDisplayInteger(ownDataValue(sourceWatermark, 'localStateReadAgeMs'), 0, 86400000);
+    const freshnessLimitMs = boundedDisplayInteger(ownDataValue(sourceWatermark, 'freshnessLimitMs'), 1, 60000);
+    const freshnessVerified = localReadAgeMs !== null && freshnessLimitMs !== null
+      && localReadAgeMs <= freshnessLimitMs;
+    const sourceBound = sourceStatus === 'same_response_bound' && freshnessVerified
       && ownDataValue(sourceWatermark, 'source') === 'same_origin_state_get'
       && ownDataValue(sourceWatermark, 'pageMatchBound') === true
       && (ownDataValue(sourceWatermark, 'actorSide') === 'ally'
@@ -532,7 +538,14 @@ export function mountVeyraStatusPanel({
         + String(ownDataValue(sourceWatermark, 'actorSide')) + '; response turn '
         + String(responseTurn) + ' = Engine turn ' + String(decisionTurn) + '.');
     } else {
-      lines.push('Source watermark: not verified for this exact response; ranked candidates and selection withheld.');
+      if (sourceStatus === 'stale_response'
+          || (localReadAgeMs !== null && freshnessLimitMs !== null && localReadAgeMs > freshnessLimitMs)) {
+        lines.push('Source watermark: cached state response is stale; ranked candidates and selection withheld.');
+      } else if (sourceStatus === 'freshness_unavailable' || !freshnessVerified) {
+        lines.push('Source watermark: local freshness cannot be verified; ranked candidates and selection withheld.');
+      } else {
+        lines.push('Source watermark: not verified for this exact response; ranked candidates and selection withheld.');
+      }
       const unboundRequestOutcome = ownDataValue(result, 'requestOutcome');
       if (ownDataValue(unboundRequestOutcome, 'requestSent') === false) {
         lines.push('Gameplay action request: not sent.');

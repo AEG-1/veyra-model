@@ -1584,7 +1584,8 @@ async function main() {
   assert.equal(diagnosticStatus.lastResult.turnNo,4);
   assert.deepEqual({...diagnosticStatus.lastResult.sourceWatermark},{
     status:'same_response_bound',source:'same_origin_state_get',pageMatchBound:true,
-    actorSide:'ally',responseTurnNo:4,decisionTurnNo:4,localStateReadAgeMs:175
+    actorSide:'ally',responseTurnNo:4,decisionTurnNo:4,localStateReadAgeMs:175,
+    freshnessLimitMs:1300
   },'the preview carries the exact page-match, actor-side and same-response turn watermark');
   assert.equal(diagnosticStatus.lastResult.candidateAvailability,'available');
   assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'completeness_unverified',
@@ -1792,6 +1793,49 @@ async function main() {
   assert.equal(mismatchedStatus.requestOutcome.requestSent,false);
   assert.equal(JSON.stringify(mismatchedStatus).includes('private-actor-id'),false);
   assert.equal(JSON.stringify(mismatchedStatus).includes('Taunt'),false);
+
+  // Re-publish a same-turn decision, then age its exact source response past
+  // the poll-cadence limit. The cached ranking must be withdrawn dynamically.
+  diagnosticOnResult({
+    status:'shadow_only',
+    actorId:'private-actor-id',
+    actorBattleKey:'private-battle-key',
+    turnNo:4,
+    legalActionCount:1,
+    chosenAction:{actorId:'private-actor-id',skill:{name:'Taunt'},targetId:'private-target-id'},
+    decision:{
+      liveHypothesisAnalysis:{
+        status:'conditional_live_analysis',
+        worldCount:1,
+        hypothesisSet:{complete:false,assumptions:[]},
+        probabilitiesAssigned:false,
+        recommendation:{
+          status:'conditional_live_candidate_in_incomplete_hypothesis_set',
+          candidateHandle:'candidate:0',liveSubmissionAuthorized:false
+        },
+        rankedCandidates:[{
+          candidateHandle:'candidate:0',status:'ranked',
+          scoreRange:{min:0.5,max:0.5},rankRange:{best:1,worst:1}
+        }]
+      }
+    },
+    submission:{status:'disabled',requestSent:false}
+  });
+  assert.equal(diagnosticHost.getStatus().lastResult.sourceWatermark.status,'same_response_bound',
+    'a recent same-turn result remains visible inside the source freshness window');
+  diagnosticClock=3301;
+  const expiredStatus=diagnosticHost.getStatus().lastResult;
+  assert.equal(expiredStatus.sourceWatermark.localStateReadAgeMs,1301);
+  assert.equal(expiredStatus.sourceWatermark.freshnessLimitMs,1300);
+  assert.equal(expiredStatus.sourceWatermark.status,'stale_response',
+    'cached decisions become stale as local time advances, even without a turn change');
+  assert.equal(expiredStatus.selectedAction.status,'withheld_unbound_source');
+  assert.equal(expiredStatus.selectedAction.candidateHandle,null);
+  assert.equal(expiredStatus.hypothesisAnalysis.recommendation.status,'withheld_unbound_source');
+  assert.equal(expiredStatus.hypothesisAnalysis.recommendation.candidateHandle,null);
+  assert.deepEqual(expiredStatus.hypothesisAnalysis.rankedCandidates,[],
+    'a stale cached result exposes no ranked candidate rows');
+  assert.equal(expiredStatus.requestOutcome.requestSent,false);
 
   assert.equal(diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates.some(
     row=>row.candidateHandle==='candidate:4'),false,
