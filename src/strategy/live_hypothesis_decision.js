@@ -2056,8 +2056,8 @@ function buildLiveHypothesisSet({
       || typeof actorId !== 'string' || !liveProviderStringTrim(actorId)) {
     throw new TypeError('live hypothesis identity requires a positive match, nonnegative turn and actor');
   }
-  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(maxScenarioCount) || maxScenarioCount < 2 || maxScenarioCount > 512) {
-    throw new RangeError('maxScenarioCount must be an integer in [2,512]');
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(maxScenarioCount) || maxScenarioCount < 2 || maxScenarioCount > 256) {
+    throw new RangeError('maxScenarioCount must be an integer in [2,256]');
   }
   if (!sourceCursor || sourceCursor.status !== 'contiguous_response_batch_only'
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(sourceCursor.sinceLogId) || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(sourceCursor.lastLogId)
