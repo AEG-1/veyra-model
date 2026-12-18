@@ -1252,6 +1252,38 @@ function resolveCapturedDamageCombatClass(target) {
   return null;
 }
 
+function captureLethalSaintMiracleThreadResetDestination(target, field, valueType) {
+  const snapshot = captureDamageOwnDataField(target, field);
+  if (snapshot.status !== 'data') {
+    miracleThreadDamageStateFailure(field, snapshot.status);
+  }
+  if (snapshot.descriptor.enumerable !== true) {
+    miracleThreadDamageStateFailure(field, 'non_enumerable');
+  }
+  if (snapshot.descriptor.writable !== true) {
+    miracleThreadDamageStateFailure(field, 'not_writable');
+  }
+  const value = snapshot.value;
+  if (valueType === 'number_nonnegative'
+      && (typeof value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(value) || value < 0)) {
+    miracleThreadDamageStateFailure(field, 'invalid_value');
+  }
+  if (valueType === 'optional_number_nonnegative'
+      && value != null
+      && (typeof value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(value) || value < 0)) {
+    miracleThreadDamageStateFailure(field, 'invalid_value');
+  }
+  if (valueType === 'safe_integer_nonnegative'
+      && (!EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0)) {
+    miracleThreadDamageStateFailure(field, 'invalid_value');
+  }
+  if (valueType === 'optional_safe_integer_nonnegative'
+      && value != null && (!EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0)) {
+    miracleThreadDamageStateFailure(field, 'invalid_value');
+  }
+  return snapshot;
+}
+
 function captureLethalSaintMiracleThreadState(target) {
   const used = captureDamageOwnDataField(target, 'miracleThreadUsed');
   if (used.status !== 'data' && used.status !== 'absent') {
@@ -1261,9 +1293,11 @@ function captureLethalSaintMiracleThreadState(target) {
   if (miracleThreadUsed) {
     return { miracleThreadUsed, maxHP: null };
   }
-  if (used.status !== 'data' || used.descriptor.writable !== true) {
+  if (used.status !== 'data' || used.descriptor.enumerable !== true
+      || used.descriptor.writable !== true) {
     miracleThreadDamageStateFailure('miracleThreadUsed',
-      used.status === 'absent' ? 'missing_own_data' : 'not_writable');
+      used.status !== 'data' ? used.status
+        : used.descriptor.enumerable !== true ? 'non_enumerable' : 'not_writable');
   }
   const maxHP = captureDamageOwnDataField(target, 'maxHP');
   if (maxHP.status !== 'data') {
@@ -1273,6 +1307,31 @@ function captureLethalSaintMiracleThreadState(target) {
   if (typeof maxHP.value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP.value)
       || maxHP.value <= 0) {
     miracleThreadDamageStateFailure('maxHP', 'invalid_value');
+  }
+
+  // Miracle Thread clears the complete shield ledger and writes its heal-cut
+  // marker after the lethal HP transition. Preflight every destination even
+  // when ignoreShield skips ordinary shield-ledger absorption; otherwise a
+  // late non-writable layer can throw after HP, used and shield have changed.
+  const resetDestinations = [
+    ['shield', 'number_nonnegative'],
+    ['reviveShieldAmount', 'optional_number_nonnegative'],
+    ['reviveShieldTurns', 'optional_safe_integer_nonnegative'],
+    ['oathShieldLayer', 'any'],
+    ['manaShieldLayer', 'any'],
+    ['manaShieldTurns', 'safe_integer_nonnegative'],
+    ['divineBarrierLayer', 'any'],
+    ['runicMomentumLayer', 'any'],
+    ['runeboundSlashLayer', 'any'],
+    ['coGrantShieldBundle', 'any'],
+    ['radiantGuardShieldLayer', 'any'],
+    ['sacredOathShieldLayer', 'any'],
+    ['radiantGuardSacredOathBundle', 'any'],
+    ['miracleThreadHealCut', 'number_nonnegative']
+  ];
+  for (let index = 0; index < resetDestinations.length; index += 1) {
+    captureLethalSaintMiracleThreadResetDestination(
+      target, resetDestinations[index][0], resetDestinations[index][1]);
   }
   return { miracleThreadUsed, maxHP: maxHP.value };
 }
