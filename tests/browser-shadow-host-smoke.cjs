@@ -1423,34 +1423,61 @@ async function main() {
                       candidateHandle:'candidate:0',
                       scoreRange:{min:-0.25,max:0.75},
                       rankRange:{best:1,worst:2},
+                      availability:{presentWorldCount:3,totalWorldCount:3},
                       privateTargetId:'private-hypothesis-target',
-                      availabilityByWorld:[{
-                        worldIndex:0,status:'available',
-                        candidatePresentation:{
-                          actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
-                          tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
-                          readinessGates:{
-                            cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
-                            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
-                            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+                      availabilityByWorld:[
+                        {
+                          worldIndex:0,status:'available',
+                          candidatePresentation:{
+                            actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+                            tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+                            readinessGates:{
+                              cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+                            }
+                          },
+                          candidateDisposition:{
+                            status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+                            candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+                            skillStatus:'available',targetDisposition:{status:'eligible'},
+                            availabilityGates:{
+                              cooldown:{status:'satisfied'},charges:{status:'satisfied'},
+                              ultimateReadiness:{status:'not_applicable'},resourceReadiness:{status:'satisfied'},
+                              statusRestrictions:{status:'satisfied'},modeRestrictions:{status:'satisfied'},
+                              skillSpecificRestrictions:{status:'satisfied'}
+                            },
+                            hypothesisAssumptions:[{
+                              assumption:'Poison may be active in this mechanics world.',
+                              evidenceClass:'simulator_assumption',evidenceRefs:['private-event-log-id']
+                            }]
                           }
                         },
-                        candidateDisposition:{
-                          status:'available',candidateOrigin:'baseline_current_viewer_candidate',
-                          candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
-                          skillStatus:'available',targetDisposition:{status:'eligible'},
-                          availabilityGates:{
-                            cooldown:{status:'satisfied'},charges:{status:'satisfied'},
-                            ultimateReadiness:{status:'not_applicable'},resourceReadiness:{status:'satisfied'},
-                            statusRestrictions:{status:'satisfied'},modeRestrictions:{status:'satisfied'},
-                            skillSpecificRestrictions:{status:'satisfied'}
+                        {
+                          worldIndex:1,status:'available',
+                          candidatePresentation:{
+                            actionType:'skill',skillKind:'atk',targetCount:1,targetBinding:'single_target',
+                            tokenCost:0,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'unknown',
+                            readinessGates:{
+                              cooldown:'unknown',charges:'satisfied',ultimateReadiness:'not_applicable',
+                              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+                            }
                           },
-                          hypothesisAssumptions:[{
-                            assumption:'Poison may be active in this mechanics world.',
-                            evidenceClass:'simulator_assumption',evidenceRefs:['private-event-log-id']
-                          }]
+                          candidateDisposition:{
+                            status:'available',candidateOrigin:'hypothesis_modified_candidate',
+                            candidateDerivedFromHypothesis:true,legalityStatus:'conditional_inferred_hypothesis_candidate',
+                            skillStatus:'available',targetDisposition:{status:'eligible'},
+                            availabilityGates:{
+                              cooldown:{status:'unknown'},charges:{status:'satisfied'},
+                              ultimateReadiness:{status:'not_applicable'},resourceReadiness:{status:'satisfied'},
+                              statusRestrictions:{status:'satisfied'},modeRestrictions:{status:'satisfied'},
+                              skillSpecificRestrictions:{status:'satisfied'}
+                            },
+                            hypothesisAssumptions:[]
+                          }
                         }
-                      }]
+                      ]
                     },
                     {
                       candidateHandle:'private-hypothesis-target',
@@ -1731,10 +1758,21 @@ async function main() {
   const safeCandidate = diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates[0];
   assert.equal(safeCandidate.candidatePresentation,undefined,
     'union rows do not flatten the first world action into a global descriptor');
+  assert.deepEqual({ ...safeCandidate.availability }, { presentWorldCount: 3, totalWorldCount: 3 },
+    'the host preserves aggregate candidate presence across modeled worlds');
   assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.skillKind,'atk');
+  assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.targetCount,2);
   assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.tokenCost,4);
   assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.readinessStatus,'ready');
   assert.equal(safeCandidate.availabilityByWorld[0].candidateDisposition.targetStatus,'eligible');
+  assert.equal(safeCandidate.availabilityByWorld[1].candidatePresentation.targetCount,1,
+    'the second mechanics world keeps its own target cardinality');
+  assert.equal(safeCandidate.availabilityByWorld[1].candidatePresentation.tokenCost,0,
+    'the second mechanics world keeps its own fixed-rule cost');
+  assert.equal(safeCandidate.availabilityByWorld[1].candidatePresentation.readinessStatus,'unknown',
+    'the second mechanics world keeps its own unresolved readiness');
+  assert.equal(safeCandidate.availabilityByWorld[1].candidateDisposition.legalityStatus,
+    'conditional_inferred_hypothesis_candidate');
   assert.deepEqual(safeCandidate.availabilityByWorld[0].candidateDisposition.hypothesisAssumptions,[{
     assumption:'Poison may be active in this mechanics world.',evidenceClass:'simulator_assumption'
   }],'per-world assumptions are retained without evidence references or private IDs');
