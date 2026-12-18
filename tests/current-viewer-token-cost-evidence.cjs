@@ -1862,6 +1862,22 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
 
+  // The Engine must revalidate the exact token-readiness receipt that admitted
+  // this same-response candidate. A stale/edited receipt cannot authorize a
+  // debit against a different actor balance or skill cost.
+  const beforeRejectedReadiness = structuredClone(bridge.roster);
+  const staleReadinessCandidate = structuredClone(candidate);
+  staleReadinessCandidate.legalityEvidence.tokenCost.readiness.currentTokens -= 1;
+  assert.throws(() => NativeTransition.createNativeActionTransition()(
+    bridge.roster,
+    staleReadinessCandidate,
+    { rng: new RandomStream(1800), eventKey: 'r244-revive-stale-token-readiness' }
+  ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'readiness.currentTokens',
+  'Native execution must reject a candidate whose decision-time token balance no longer matches the execution actor');
+  assert.deepEqual(bridge.roster, beforeRejectedReadiness,
+    'rejected decision-time token readiness must leave the caller-owned roster unchanged');
+
   const result = NativeTransition.createNativeActionTransition()(
     bridge.roster,
     candidate,
@@ -1882,6 +1898,26 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(event.targetId, candidate.targetId,
     'the emitted settlement event retains the selected recipient identity');
   assert.equal(event.skill, candidate.skill.name);
+  assert.equal(event.tokenSettlement.schema, 'veyra.native_token_settlement.v2');
+  const decisionSourceBinding = event.tokenSettlement.provenance.decisionSourceBinding;
+  const currentViewerIdentity = candidate.legalityEvidence.currentViewerSkillDescriptor.identity;
+  assert.equal(decisionSourceBinding.schema, 'veyra.native_token_settlement_source_binding.v1');
+  assert.deepEqual(decisionSourceBinding.runtimeDecisionBinding,
+    candidate.legalityEvidence.runtimeDecisionBinding,
+    'the settlement event must retain the Engine-issued decision binding');
+  assert.deepEqual(decisionSourceBinding.currentViewerDecisionIdentity, {
+    matchId: currentViewerIdentity.matchId,
+    lastLogId: currentViewerIdentity.lastLogId,
+    turnNo: currentViewerIdentity.turnNo,
+    actorBattleKey: currentViewerIdentity.actorBattleKey,
+    viewerSide: currentViewerIdentity.viewerSide
+  }, 'the settlement event must retain the same match/cursor/turn/actor source identity without copying account IDs');
+  assert.deepEqual(decisionSourceBinding.tokenReadiness,
+    candidate.legalityEvidence.tokenCost.readiness,
+    'the settlement event must retain the exact affordability preflight that admitted this candidate');
+  assert.equal(decisionSourceBinding.tokenReadiness.currentTokens, event.tokenSettlement.before);
+  assert.equal(decisionSourceBinding.tokenReadiness.requiredTokens, event.tokenSettlement.cost);
+  assert.equal(decisionSourceBinding.tokenReadiness.remainingAfterCost, event.tokenSettlement.afterCost);
   assert.deepEqual({
     before: event.tokenSettlement.before,
     cost: event.tokenSettlement.cost,
@@ -2029,7 +2065,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     'the legacy summary alias retains its declared-gain semantics');
   assert.equal(tracedEvent.tokenTransition.eligibleGain, event.tokenSettlement.requestedGain,
     'the counterfactual summary exposes the post-gate eligible gain separately');
-  assert.equal(tracedEvent.tokenTransition.settlementSchema, 'veyra.native_token_settlement.v1');
+  assert.equal(tracedEvent.tokenTransition.settlementSchema, 'veyra.native_token_settlement.v2');
   assert.deepEqual(tracedEvent.tokenTransition.provenance, event.tokenSettlement.provenance,
     'settlement provenance survives the strategic counterfactual trace boundary');
   assert.equal(counterfactualResult.afterState.find(unit => unit.id === bridge.actorId).tokens, 30);
