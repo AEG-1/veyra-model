@@ -1866,4 +1866,59 @@ assert.throws(
   assert.equal(unit.burnActionPending, false);
 }
 
+// Owner-start also protects the DoT inputs, not only the HP/shield write set.
+// A callback during destination preflight that changes a captured source clock
+// or maxHP must abort before any stale tick commits, while preserving the
+// caller's newly published input value.
+for (const mutation of [
+  { field: 'bleedStacks', nextValue: 2, initialValue: 1 },
+  { field: 'maxHP', nextValue: 2000, initialValue: 1000 }
+]) {
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-read-set-' + mutation.field,
+    side: 'enemy',
+    maxHP: mutation.initialValue,
+    hp: 1000,
+    poisonTurns: 0,
+    poisoned: false,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: false
+  });
+  unit.bleedStacks = 1;
+  unit.bleedTurns = 2;
+  let hpDescriptorReads = 0;
+  let injected = false;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(inner, key) {
+      // The transaction root snapshot reads HP once and verifies it twice;
+      // the next HP descriptor is requested by the no-commit damage preflight.
+      if (key === 'hp') {
+        hpDescriptorReads += 1;
+        if (hpDescriptorReads === 4 && !injected) {
+          injected = true;
+          inner[mutation.field] = mutation.nextValue;
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === mutation.field
+      && error.reason === 'read_set_changed_after_preflight');
+  assert.equal(injected, true,
+    mutation.field + ' must change during the callback-capable damage preflight');
+  assert.ok(hpDescriptorReads >= 4);
+  assert.equal(unit.hp, 1000,
+    'no Frostfire, Poison, Burn or Bleed damage may commit from stale input');
+  assert.equal(unit.bleedStacks, mutation.field === 'bleedStacks' ? 2 : 1,
+    'the caller-published Bleed source input is preserved');
+  assert.equal(unit.maxHP, mutation.field === 'maxHP' ? 2000 : 1000,
+    'the caller-published maxHP source input is preserved');
+  assert.equal(unit.bleedTurns, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'an owner-start with a changed read set remains retryable');
+}
+
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');
