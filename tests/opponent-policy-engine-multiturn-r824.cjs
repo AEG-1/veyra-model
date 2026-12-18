@@ -3666,7 +3666,16 @@ try {
 }
 const r389EngineComparison = r389EngineEnvelope.output;
 assert.equal(r389EngineComparison.evaluation.coverage.expectedCellCount, 4);
-assert.equal(r389EngineComparison.evaluation.coverage.completedCellCount, 4);
+assert.equal(
+  r389EngineComparison.evaluation.coverage.completedCellCount,
+  4,
+  'R389 world-policy cells must complete: ' + JSON.stringify({
+    coverage: r389EngineComparison.evaluation.coverage,
+    diagnostics: r389EngineComparison.diagnostics.cells,
+    schedule: r389EngineComparison.diagnostics.performance?.schedule,
+    workload: r389EngineComparison.diagnostics.performance?.workload
+  })
+);
 assert.equal(r389EngineComparison.evaluation.coverage.gridComplete, true);
 assert.equal(r389CapturedRuns.length, 4,
   'R389 must produce a separately identified Engine rollout for every world-policy cell');
