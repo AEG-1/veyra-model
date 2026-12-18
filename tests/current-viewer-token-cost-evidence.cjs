@@ -2026,6 +2026,11 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
       mutate(binding) { binding.invocation = 0; }
     },
     {
+      field: 'runtimeDecisionBinding.decisionKey',
+      reason: 'actor_identity_mismatch',
+      mutate(binding) { binding.invocation += 1; }
+    },
+    {
       field: 'runtimeDecisionBinding.providerConfigSha256',
       reason: 'not_sha256_hex',
       mutate(binding) { binding.providerConfigSha256 = 'not-a-digest'; }
