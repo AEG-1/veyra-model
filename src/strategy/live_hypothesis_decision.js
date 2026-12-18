@@ -1198,6 +1198,67 @@ function unresolvedOutcome(action) {
 }
 
 
+const CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
+const CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
+const CURRENT_VIEWER_DESCRIPTOR_SOURCE = 'same-response pvp_battle_state.php me.skills; viewer-private current actor only';
+
+function currentViewerDescriptorFieldObservation(metadata, sourceFieldsPresent, normalizedField, aliases, valueKind) {
+  let aliasCount = 0;
+  for (let index = 0; index < aliases.length; index += 1) {
+    const alias = aliases[index];
+    for (let fieldIndex = 0; fieldIndex < sourceFieldsPresent.length; fieldIndex += 1) {
+      if (sourceFieldsPresent[fieldIndex] === alias) {
+        aliasCount += 1;
+        break;
+      }
+    }
+  }
+  if (aliasCount === 0) return { status: 'absent', value: null };
+  if (aliasCount > 1) return { status: 'multiple_aliases', value: null };
+  const value = metadata[normalizedField];
+  if (value === null || value === undefined) return { status: 'present_without_value', value: null };
+  if (valueKind === 'boolean') {
+    return typeof value === 'boolean'
+      ? { status: 'observed', value }
+      : { status: 'invalid_value', value: null };
+  }
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100000
+    ? { status: 'observed', value }
+    : { status: 'invalid_value', value: null };
+}
+
+function currentViewerDescriptorObservationForAction(action) {
+  const binding = action?.currentViewerSkillDescriptor;
+  if (!binding || typeof binding !== 'object'
+      || binding.schema !== CURRENT_VIEWER_DESCRIPTOR_BINDING_SCHEMA
+      || binding.source !== CURRENT_VIEWER_DESCRIPTOR_SOURCE) return null;
+  const descriptor = binding.descriptor;
+  const metadata = descriptor && typeof descriptor === 'object'
+    ? descriptor.descriptorMetadata : null;
+  if (!metadata || typeof metadata !== 'object'
+      || metadata.schema !== CURRENT_VIEWER_DESCRIPTOR_METADATA_SCHEMA) return null;
+  const sourceFieldsPresent = metadata.sourceFieldsPresent;
+  if (!Array.isArray(sourceFieldsPresent) || sourceFieldsPresent.length > 256) return null;
+  for (let index = 0; index < sourceFieldsPresent.length; index += 1) {
+    if (typeof sourceFieldsPresent[index] !== 'string') return null;
+  }
+  return {
+    source: 'same_response_current_viewer_me_skills',
+    authority: 'observational_only_not_legality',
+    cooldownRemaining: currentViewerDescriptorFieldObservation(
+      metadata, sourceFieldsPresent, 'cooldownRemaining',
+      ['cooldown_remaining', 'cooldownRemaining'], 'number'
+    ),
+    chargesRemaining: currentViewerDescriptorFieldObservation(
+      metadata, sourceFieldsPresent, 'chargesRemaining',
+      ['charges_remaining', 'chargesRemaining'], 'number'
+    ),
+    available: currentViewerDescriptorFieldObservation(
+      metadata, sourceFieldsPresent, 'available', ['available'], 'boolean'
+    )
+  };
+}
+
 function candidatePresentationForAction(action) {
   const skill = action && action.skill && typeof action.skill === 'object'
     ? action.skill : null;
@@ -1248,6 +1309,7 @@ function candidatePresentationForAction(action) {
     : hasUnknownGate ? 'unknown'
       : observedGateCount === gateNames.length ? 'ready'
         : observedGateCount > 0 ? 'incomplete' : 'not_observed';
+  const currentViewerDescriptorObservation = currentViewerDescriptorObservationForAction(action);
   return {
     actionType: skill ? 'skill' : 'other',
     skillKind,
@@ -1256,7 +1318,9 @@ function candidatePresentationForAction(action) {
     tokenCost,
     tokenCostEvidence,
     readinessStatus,
-    readinessGates
+    readinessGates,
+    ...(currentViewerDescriptorObservation
+      ? { currentViewerDescriptorObservation } : {})
   };
 }
 
