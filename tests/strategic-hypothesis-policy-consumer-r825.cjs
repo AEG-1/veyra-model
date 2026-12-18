@@ -654,8 +654,8 @@ function materialScore(units, weights = {}) {
     });
     assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(input), error =>
       error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
-        && error.unknownInputs.some(row => row.field === 'actor'
-          && row.state === 'missing_actor'));
+        && error.unknownInputs.some(row => row.field === 'state'
+          && row.state === 'accessor'));
     assert.equal(stateGetterCalls, 0,
       'the exported R455 knownness boundary must descriptor-read its state wrapper');
   }
@@ -695,8 +695,8 @@ function materialScore(units, weights = {}) {
     });
     assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(input), error =>
       error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
-        && error.unknownInputs.some(row => row.field === 'actor'
-          && row.state === 'missing_actor'));
+        && error.unknownInputs.some(row => row.field === 'actorId'
+          && row.state === 'accessor'));
     assert.equal(actorIdGetterCalls, 0,
       'the exported R455 knownness boundary must descriptor-read its actor reference');
   }
