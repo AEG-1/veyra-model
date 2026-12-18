@@ -1109,7 +1109,7 @@ function runUniqueTopDecisionChoiceProbe() {
       policyId: cell.opponentPolicyIdentity.id,
       utilities: observedUtilities,
       uniqueTopCandidateHandle: top.candidateHandle,
-      uniqueTopTargetId: legalActions[topIndex].targetId
+      uniqueTopTargetId: probeLegalActions[topIndex].targetId
     };
   });
   const pairedDecisionStability = buildPairedDecisionStabilityReport({
