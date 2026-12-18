@@ -1435,7 +1435,7 @@ const tauntEvidence = {
 // An arbitrary/absent skill name must retain the ordinary one-action Taunt rule.
 const rampageHowlStatusObservation = {
   ...tauntObservation,
-  skill: { name: 'Rampage Howl' },
+  rampageHowl: true,
   logId: 48
 };
 const rampageHowlStatusEvidence = {
