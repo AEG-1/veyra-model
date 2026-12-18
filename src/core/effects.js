@@ -673,6 +673,59 @@ function cloneCombatantsPreservingExistingOwnership(value) {
 // and carries private Effects capabilities only for exact source combatants
 // already issued by this module. Caller-owned rows are detached but never
 // branded as Engine-owned.
+function snapshotInheritedPolicyFields(prototype, field) {
+  const fields = [];
+  const visited = new EFFECTS_WEAKSET_CONSTRUCTOR();
+  let current = prototype;
+  let basePrototype = null;
+  for (let depth = 0; current !== null; depth += 1) {
+    if (current === EFFECTS_OBJECT_PROTOTYPE) {
+      basePrototype = EFFECTS_OBJECT_PROTOTYPE;
+      break;
+    }
+    if (depth >= 64 || effectsWeakSetHas(visited, current)) {
+      aegisEngineSnapshotFailure(field, 'prototype_chain_unbounded');
+    }
+    effectsWeakSetAdd(visited, current);
+    let keys;
+    try {
+      keys = EFFECTS_REFLECT_OWN_KEYS(current);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+    }
+    if (keys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+      aegisEngineSnapshotFailure(field, 'too_many_prototype_members');
+    }
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      let descriptor;
+      try {
+        descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(current, key);
+      } catch (_reflectionError) {
+        aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+      }
+      if (!descriptor) aegisEngineSnapshotFailure(field, 'prototype_descriptor_missing');
+      let alreadyCaptured = false;
+      for (let previousIndex = 0; previousIndex < fields.length; previousIndex += 1) {
+        if (fields[previousIndex] === key) {
+          alreadyCaptured = true;
+          break;
+        }
+      }
+      if (!alreadyCaptured) effectsWriteArrayIndex(fields, fields.length, key);
+    }
+    try {
+      current = EFFECTS_OBJECT_GET_PROTOTYPE_OF(current);
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'prototype_reflection_failed');
+    }
+  }
+  if (fields.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+    aegisEngineSnapshotFailure(field, 'too_many_prototype_members');
+  }
+  return { fields, basePrototype };
+}
+
 function snapshotCombatantRowForPolicy(value, field) {
   let isArray;
   let prototype;
@@ -684,21 +737,13 @@ function snapshotCombatantRowForPolicy(value, field) {
   } catch (_reflectionError) {
     aegisEngineSnapshotFailure(field, 'row_reflection_failed');
   }
-  let ordinaryPrototype = prototype === EFFECTS_OBJECT_PROTOTYPE || prototype === null;
-  if (!ordinaryPrototype) {
-    try {
-      ordinaryPrototype = prototype
-        && EFFECTS_OBJECT_GET_PROTOTYPE_OF(prototype) === null;
-    } catch (_reflectionError) {
-      aegisEngineSnapshotFailure(field, 'row_prototype_reflection_failed');
-    }
-  }
-  if (!value || typeof value !== 'object' || isArray || !ordinaryPrototype) {
+  if (!value || typeof value !== 'object' || isArray) {
     aegisEngineSnapshotFailure(field, 'row_shape_invalid');
   }
   if (!keys || keys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
     aegisEngineSnapshotFailure(field, 'too_many_members');
   }
+  const inherited = snapshotInheritedPolicyFields(prototype, field);
 
   const record = EFFECTS_OBJECT_CREATE(prototype === null ? null : EFFECTS_OBJECT_PROTOTYPE);
   const accessorFields = [];
@@ -740,7 +785,13 @@ function snapshotCombatantRowForPolicy(value, field) {
       };
     }
   }
-  return { record, accessorFields, nonEnumerableDataFields };
+  return {
+    record,
+    accessorFields,
+    nonEnumerableDataFields,
+    inheritedFields: inherited.fields,
+    inheritedBasePrototype: inherited.basePrototype
+  };
 }
 
 function policySnapshotAccessorSentinel() {
@@ -838,6 +889,37 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
         set: policySnapshotAccessorSentinel,
         enumerable: entry.enumerable,
         configurable: true
+      });
+    }
+
+    const inheritedFields = metadata.inheritedFields;
+    if (inheritedFields.length) {
+      const inheritedPrototype = EFFECTS_OBJECT_CREATE(metadata.inheritedBasePrototype);
+      for (let fieldIndex = 0; fieldIndex < inheritedFields.length; fieldIndex += 1) {
+        EFFECTS_OBJECT_DEFINE_PROPERTY(inheritedPrototype, inheritedFields[fieldIndex], {
+          value: undefined, writable: false, enumerable: false, configurable: true
+        });
+      }
+      const inheritedRow = EFFECTS_OBJECT_CREATE(inheritedPrototype);
+      let ownKeys;
+      try {
+        ownKeys = EFFECTS_REFLECT_OWN_KEYS(clonedRow);
+      } catch (_reflectionError) {
+        return null;
+      }
+      for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+        const key = ownKeys[keyIndex];
+        let descriptor;
+        try {
+          descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(clonedRow, key);
+        } catch (_reflectionError) {
+          return null;
+        }
+        if (!descriptor) return null;
+        EFFECTS_OBJECT_DEFINE_PROPERTY(inheritedRow, key, descriptor);
+      }
+      EFFECTS_OBJECT_DEFINE_PROPERTY(cloned, String(index), {
+        value: inheritedRow, writable: true, enumerable: true, configurable: true
       });
     }
   }
