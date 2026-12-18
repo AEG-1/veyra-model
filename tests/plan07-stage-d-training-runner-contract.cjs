@@ -1150,6 +1150,45 @@ assert.equal(unknownFeatures.candidate_kind_known, 0, 'missing kind must remain 
 assert.equal(unknownFeatures.candidate_target_known, 0, 'missing target must remain unknown');
 assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target count must remain unknown');
 
+// Resource aliases must obey the same conflict/unknown semantics as Engine
+// settlement. A valid sibling alias cannot hide an explicit null or conflict.
+{
+  const resourceFeatureObservation = publicValues => ({
+    perspective: { actorRef: 'self:1' },
+    units: [{ ref: 'self:1', side: 'self', public: { alive: true, ...publicValues } }]
+  });
+  const conflict = Runner.buildActionFeatures(
+    resourceFeatureObservation({ resource: 40, advancedResource: 60, resourceMax: 100 }),
+    { skill: 'Slash' }, '1v1', featureNames, skillNames
+  );
+  assert.equal(conflict.actor_resource_known, 0,
+    'conflicting current resource aliases remain unknown instead of selecting the first alias');
+  assert.equal(conflict.actor_resource_fraction, 0);
+
+  const explicitNull = Runner.buildActionFeatures(
+    resourceFeatureObservation({ resource: null, advancedResource: 40, resourceMax: 100 }),
+    { skill: 'Slash' }, '1v1', featureNames, skillNames
+  );
+  assert.equal(explicitNull.actor_resource_known, 0,
+    'an explicit-null resource alias is not hidden by a valid sibling alias');
+  assert.equal(explicitNull.actor_resource_fraction, 0);
+
+  const conflictingMaximum = Runner.buildActionFeatures(
+    resourceFeatureObservation({ resource: 40, resourceMax: 100, advancedResourceMax: 80 }),
+    { skill: 'Slash' }, '1v1', featureNames, skillNames
+  );
+  assert.equal(conflictingMaximum.actor_resource_known, 0,
+    'conflicting current resource maximum aliases remain unknown');
+
+  const alternateCanonicalAliases = Runner.buildActionFeatures(
+    resourceFeatureObservation({ advancedResource: 40, advancedResourceMax: 100 }),
+    { skill: 'Slash' }, '1v1', featureNames, skillNames
+  );
+  assert.equal(alternateCanonicalAliases.actor_resource_known, 1,
+    'a consistent alternate Engine alias pair remains a valid resource observation');
+  assert.equal(alternateCanonicalAliases.actor_resource_fraction, 0.4);
+}
+
 // The action-value model sees the deterministic resource settlement effect of
 // a current Native candidate, computed by the exact shared Engine reducer.
 {

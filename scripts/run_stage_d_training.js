@@ -1732,8 +1732,6 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
     const maxHp = numeric(actor.public?.maxHP);
     const shield = numeric(actor.public?.shield);
     const tokens = numeric(actor.public?.tokens);
-    const resource = numeric(actor.public?.resource ?? actor.public?.advancedResource);
-    const resourceMax = numeric(actor.public?.resourceMax ?? actor.public?.advancedResourceMax);
     if (hp !== null && maxHp !== null && maxHp > 0) {
       values.actor_hp_known = 1;
       values.actor_hp_fraction = Math.max(0, Math.min(1, hp / maxHp));
@@ -1746,9 +1744,18 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
       values.actor_tokens_known = 1;
       values.actor_tokens = tokens;
     }
-    if (resource !== null && resourceMax !== null && resourceMax > 0) {
+    // Resource aliases are one Engine ledger, not independent fallbacks.
+    // Reuse the maintained reducer so conflicting or explicitly unknown
+    // aliases cannot be collapsed into a seemingly valid feature value.
+    try {
+      const resourceState = trainingModules().AdvancedResource.readAdvancedResource(actor.public);
       values.actor_resource_known = 1;
-      values.actor_resource_fraction = Math.max(0, Math.min(1, resource / resourceMax));
+      values.actor_resource_fraction = Math.max(
+        0, Math.min(1, resourceState.value / resourceState.max)
+      );
+    } catch (_unknownResourceState) {
+      // Preserve unknownness for missing, null, malformed, accessor-backed or
+      // conflicting current resource/max observations.
     }
   }
   const tokenCost = numeric(candidate.tokenCost ?? candidate.cost);
