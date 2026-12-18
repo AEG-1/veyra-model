@@ -2326,12 +2326,16 @@ function addCombatProfile(row, values = {}) {
   const originalObjectPrototypeParent = Object.getPrototypeOf(Object.prototype);
   assert.equal(originalObjectPrototypeParent, null,
     'the source-knownness test starts from the normal intrinsic prototype chain');
-  const inheritedPrototypeTags = Object.create(null);
-  Object.defineProperty(inheritedPrototypeTags, 'attack_core_effective', {
+  // Object.prototype has an immutable parent in current Node runtimes. Model
+  // inherited tag pollution by temporarily adding configurable own properties
+  // to the intrinsic object itself, then restore each original descriptor.
+  const originalAttackTag = Object.getOwnPropertyDescriptor(Object.prototype, 'attack_core_effective');
+  const originalProbeTag = Object.getOwnPropertyDescriptor(Object.prototype, 'source_state_probe');
+  let inheritedGetterCalls = 0;
+  Object.defineProperty(Object.prototype, 'attack_core_effective', {
     configurable: true, enumerable: true, writable: false, value: 'number_positive'
   });
-  let inheritedGetterCalls = 0;
-  Object.defineProperty(inheritedPrototypeTags, 'source_state_probe', {
+  Object.defineProperty(Object.prototype, 'source_state_probe', {
     configurable: true, enumerable: true,
     get() {
       inheritedGetterCalls += 1;
@@ -2341,10 +2345,12 @@ function addCombatProfile(row, values = {}) {
 
   let decision;
   try {
-    Object.setPrototypeOf(Object.prototype, inheritedPrototypeTags);
     decision = strategicPolicy.chooseStrategicMove(request);
   } finally {
-    Object.setPrototypeOf(Object.prototype, originalObjectPrototypeParent);
+    if (originalAttackTag) Object.defineProperty(Object.prototype, 'attack_core_effective', originalAttackTag);
+    else delete Object.prototype.attack_core_effective;
+    if (originalProbeTag) Object.defineProperty(Object.prototype, 'source_state_probe', originalProbeTag);
+    else delete Object.prototype.source_state_probe;
   }
 
   assert.equal(decision.chosenAction, null,
