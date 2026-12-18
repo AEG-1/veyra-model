@@ -92,7 +92,8 @@ function ownDataRecord(value, label, allowedKeys = null) {
   }
   const keys = SAFE_REFLECT_OWN_KEYS(descriptors);
   const output = SAFE_OBJECT_CREATE(null);
-  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {\n    const key = keys[keyIndex];
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const key = keys[keyIndex];
     if (typeof key !== 'string') {
       throw new TypeError(label + ' cannot contain symbol keys');
     }
@@ -116,7 +117,9 @@ function ownDataRecord(value, label, allowedKeys = null) {
 }
 
 function normalizePolicyOptions(policyOptions) {
-  const allowed = new Set();\n  safeSetAdd(allowed, 'actionResolvers');\n  safeSetAdd(allowed, 'weights');
+  const allowed = new Set();
+  safeSetAdd(allowed, 'actionResolvers');
+  safeSetAdd(allowed, 'weights');
   const supplied = policyOptions === undefined
     ? SAFE_OBJECT_CREATE(null)
     : ownDataRecord(policyOptions, 'policyOptions', allowed);
@@ -124,7 +127,10 @@ function normalizePolicyOptions(policyOptions) {
   const actionResolvers = SAFE_OBJECT_HAS_OWN(supplied, 'actionResolvers')
     ? ownDataRecord(supplied.actionResolvers, 'policyOptions.actionResolvers')
     : SAFE_OBJECT_CREATE(null);
-  const resolverEntries = safeObjectEntries(actionResolvers);\n  for (let index = 0; index < resolverEntries.length; index += 1) {\n    const name = resolverEntries[index][0];\n    const resolver = resolverEntries[index][1];
+  const resolverEntries = safeObjectEntries(actionResolvers);
+  for (let index = 0; index < resolverEntries.length; index += 1) {
+    const name = resolverEntries[index][0];
+    const resolver = resolverEntries[index][1];
     if (!name.trim() || name === '__proto__' || name === 'constructor'
         || typeof resolver !== 'function') {
       throw new TypeError('policyOptions.actionResolvers must map safe nonempty names to resolver functions');
@@ -134,7 +140,10 @@ function normalizePolicyOptions(policyOptions) {
   const weights = { ...StrategicPolicy.DEFAULT_WEIGHTS };
   if (SAFE_OBJECT_HAS_OWN(supplied, 'weights')) {
     const overrides = ownDataRecord(supplied.weights, 'policyOptions.weights');
-    const weightEntries = safeObjectEntries(overrides);\n    for (let index = 0; index < weightEntries.length; index += 1) {\n      const name = weightEntries[index][0];\n      const value = weightEntries[index][1];
+    const weightEntries = safeObjectEntries(overrides);
+    for (let index = 0; index < weightEntries.length; index += 1) {
+      const name = weightEntries[index][0];
+      const value = weightEntries[index][1];
       if (!SAFE_OBJECT_HAS_OWN(StrategicPolicy.DEFAULT_WEIGHTS, name)) {
         fail('STRATEGIC_HYPOTHESIS_POLICY_WEIGHT_UNSUPPORTED',
           'policyOptions.weights contains an unsupported material weight: ' + name);
@@ -183,7 +192,8 @@ function scorePolicyWorld({
   }
 
   const actionByExecutionKey = new Map();
-  for (let actionIndex = 0; actionIndex < legalActions.length; actionIndex += 1) {\n    const action = legalActions[actionIndex];
+  for (let actionIndex = 0; actionIndex < legalActions.length; actionIndex += 1) {
+    const action = legalActions[actionIndex];
     const executionKey = LiveHypothesis.candidateExecutionIdentity(action);
     if (safeMapHas(actionByExecutionKey, executionKey)) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_CANDIDATE_IDENTITY_LOST',
@@ -195,7 +205,8 @@ function scorePolicyWorld({
   const rankedActions = [];
   const candidateScores = [];
   let nextEligibleRank = 1;
-  for (let rowIndex = 0; rowIndex < decision.rankedActions.length; rowIndex += 1) {\n    const row = decision.rankedActions[rowIndex];
+  for (let rowIndex = 0; rowIndex < decision.rankedActions.length; rowIndex += 1) {
+    const row = decision.rankedActions[rowIndex];
     if (!row || typeof row !== 'object' || SAFE_ARRAY_IS_ARRAY(row)
         || (row.rankingEligible !== true && row.rankingEligible !== false)) {
       fail('STRATEGIC_HYPOTHESIS_POLICY_SCORE_ROW_INVALID',
@@ -252,9 +263,9 @@ function scorePolicyWorld({
         reasonCode: typeof row.deterministic.reasonCode === 'string'
           ? row.deterministic.reasonCode : null,
         unresolvedInputs: SAFE_ARRAY_IS_ARRAY(row.deterministic.unresolvedInputs)
-          ? safeArrayMap(row.deterministic.unresolvedInputs, value => typeof value === 'string'
-            ? value : value && typeof value.field === 'string' ? value.field : null)
-            ).filter(value => typeof value === 'string' && value.trim())
+          ? safeArrayFilter(safeArrayMap(row.deterministic.unresolvedInputs, value => typeof value === 'string'
+            ? value : value && typeof value.field === 'string' ? value.field : null),
+            value => typeof value === 'string' && value.trim())
           : []
       } : null;
 
@@ -372,14 +383,17 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       diagnostic.candidateCount = worldActions.length;
       diagnostic.scoreableCandidateCount = scored.rankedActions.length;
       diagnostic.rankingEligibleCandidateCount =
-        scored.candidateScores.filter(row => row.rankingEligible).length;
+        safeArrayFilter(scored.candidateScores, row => row.rankingEligible).length;
       scoreRowsByWorld[worldIndex] = scored.candidateScores;
       return { rankedActions: scored.rankedActions };
     }
   });
 
-  const handleByExecutionKey = new Map(ranking.rankedCandidates.map(row =>
-    [row.executionKey, row.candidateHandle]));
+  const handleByExecutionKey = new Map();
+  for (let index = 0; index < ranking.rankedCandidates.length; index += 1) {
+    const row = ranking.rankedCandidates[index];
+    safeMapSet(handleByExecutionKey, row.executionKey, row.candidateHandle);
+  }
   const worldPolicyEvaluations = safeArrayMap(worldDiagnostics, (diagnostic, worldIndex) => {
     const coverage = ranking.candidateSetCoverage.allWorlds[worldIndex];
     const candidateScores = safeArrayMap(scoreRowsByWorld[worldIndex], row => ({
@@ -397,8 +411,11 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       // and Engine-input failures. Use the richer disposition: PolicyRuntime's
       // engine_unscorable row is already in candidateScores and must not be
       // duplicated or relabelled as an action-outcome blocker.
-      const unresolvedWorld = candidate.availability?.unresolvedOutcomeWorlds
-        ?.find(row => row.worldIndex === worldIndex);
+      const unresolvedWorld = candidate.availability
+        && SAFE_ARRAY_IS_ARRAY(candidate.availability.unresolvedOutcomeWorlds)
+        ? safeArrayFind(candidate.availability.unresolvedOutcomeWorlds,
+          row => row.worldIndex === worldIndex)
+        : null;
       if (!unresolvedWorld || unresolvedWorld.disposition !== 'action_outcome_unresolved') {
         return [];
       }
@@ -451,10 +468,10 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
       // but a world with any unresolved legal outcome is not a qualified
       // world-level decision. Keep evaluatorQualification for diagnostics;
       // count only fully scored worlds here.
-      qualifiedWorldCount: worldPolicyEvaluations.filter(row =>
+      qualifiedWorldCount: safeArrayFilter(worldPolicyEvaluations, row =>
         row.status === 'scored'
           && row.evaluatorQualification === POLICY_QUALIFICATION).length,
-      abstainedWorldCount: worldPolicyEvaluations.filter(row =>
+      abstainedWorldCount: safeArrayFilter(worldPolicyEvaluations, row =>
         row.status.startsWith('abstained_')).length,
       actionResolverCount: SAFE_OBJECT_KEYS(normalized.actionResolvers).length,
       actionResolverProvenance: SAFE_OBJECT_KEYS(normalized.actionResolvers).length
@@ -468,8 +485,8 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
         ? 'caller_supplied_per_mechanics_world_provider'
         : 'caller_verified_baseline_action_set',
       provenanceAuthenticatedByAdapter: false,
-      worldsWithDispositionMetadata: ranking.candidateSetCoverage.allWorlds
-        .filter(world => world.dispositionsAvailable).length,
+      worldsWithDispositionMetadata: safeArrayFilter(ranking.candidateSetCoverage.allWorlds,
+        world => world.dispositionsAvailable).length,
       totalWorlds: ranking.worldCount
     },
     worldPolicyEvaluations,
