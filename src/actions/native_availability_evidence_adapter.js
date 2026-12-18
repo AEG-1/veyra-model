@@ -128,7 +128,8 @@ function readBooleanLikeAlias(record, fields, label) {
 function captureOwnDataAliasValues(record, fields) {
   const values = Object.create(null);
   const present = [];
-  for (const field of fields) {
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(record, field);
@@ -323,7 +324,9 @@ function resolveBoundCurrentViewerDescriptor(binding, skillName, normalized, con
     && identity.pageUserIdType === typeof context.gameClientPageUserId;
   if (!identityMatches) invalid('identity');
   const snapshot = metadata.rawDescriptor;
-  for (const field of ['id', 'name']) {
+  const identityFields = ['id', 'name'];
+  for (let index = 0; index < identityFields.length; index += 1) {
+    const field = identityFields[index];
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(snapshot, field);
@@ -452,17 +455,48 @@ function resolveModeRestrictions(descriptor, skill, context, roster) {
     if (typeof mode !== 'string' || !mode.trim()) {
       return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'Judgment Bash mode is absent from the decision context');
     }
-    const sideCounts = new Map();
-    for (const unit of roster) {
+    // This provider may run after the page realm poisons Array iteration.
+    // Count the two roster sides by bounded indexed traversal instead of
+    // consuming caller arrays/Map iterators. Sorting the detached numeric
+    // counts is likewise explicit so no page-owned iterator or sort method
+    // participates in the readiness decision.
+    const sideNames = [];
+    const sideCounts = [];
+    for (let index = 0; index < roster.length; index += 1) {
+      const unit = roster[index];
       if (!unit || unit.side == null) {
         return gate('unknown', 'R188/R190 captured Judgment Bash mode/roster scope', 'roster side identity is incomplete');
       }
       const key = String(unit.side);
-      sideCounts.set(key, (sideCounts.get(key) || 0) + 1);
+      let sideIndex = -1;
+      for (let side = 0; side < sideNames.length; side += 1) {
+        if (sideNames[side] === key) {
+          sideIndex = side;
+          break;
+        }
+      }
+      if (sideIndex === -1) {
+        sideIndex = sideNames.length;
+        sideNames[sideIndex] = key;
+        sideCounts[sideIndex] = 0;
+      }
+      sideCounts[sideIndex] += 1;
     }
-    const counts = [...sideCounts.values()].sort((a, b) => a - b);
-    const isSoloScope = mode === 'solo' && sideCounts.size === 2 && counts[0] === 1 && counts[1] === 1;
-    const isTeamScope = ['team', '5v5'].includes(mode) && sideCounts.size === 2 && counts[0] === 5 && counts[1] === 5;
+    const counts = [];
+    for (let index = 0; index < sideCounts.length; index += 1) {
+      counts[index] = sideCounts[index];
+    }
+    for (let index = 1; index < counts.length; index += 1) {
+      const value = counts[index];
+      let cursor = index - 1;
+      while (cursor >= 0 && counts[cursor] > value) {
+        counts[cursor + 1] = counts[cursor];
+        cursor -= 1;
+      }
+      counts[cursor + 1] = value;
+    }
+    const isSoloScope = mode === 'solo' && sideNames.length === 2 && counts[0] === 1 && counts[1] === 1;
+    const isTeamScope = ['team', '5v5'].includes(mode) && sideNames.length === 2 && counts[0] === 5 && counts[1] === 5;
     if (isSoloScope || isTeamScope) {
       return gate('satisfied', `R188/R190 Judgment Bash mode and exact ${isSoloScope ? '1v1' : '5v5'} roster scope`);
     }
