@@ -85,7 +85,7 @@ const { readAdvancedResource } = __require("src/core/advanced_resource.js");
 const { validateAegisProtectionState } = __require("src/core/effects.js");
 const currentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { composeCaptureBackedActionResolvers, createNativeStochasticSearchRuntime } = __require("src/core/native_transition.js");
-const NON_ULTIMATE_RESOURCE_RULE_SETS = Object.freeze([
+const NON_ULTIMATE_RESOURCE_RULE_SETS = TOKEN_BOUNDARY_OBJECT_FREEZE([
   __require("data/nonultimate_advanced_resource_readiness_rules_research182.json"),
   __require("data/nonultimate_advanced_resource_readiness_rules_research187.json"),
   __require("data/nonultimate_advanced_resource_readiness_rules_research188.json"),
@@ -137,43 +137,43 @@ for (let ruleSetIndex = 0; ruleSetIndex < NON_ULTIMATE_RESOURCE_RULE_SETS.length
   }
 }
 
-const ADVANCED_RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'advanced_resource_name']);
+const ADVANCED_RESOURCE_NAME_KEYS = TOKEN_BOUNDARY_OBJECT_FREEZE(['advancedResourceName', 'advanced_resource_name']);
 
 
 
-const CONDITIONAL_ATTACK_OUTCOME_CONTRACTS = Object.freeze({
-  'Spellbreaker Cut': Object.freeze({
+const CONDITIONAL_ATTACK_OUTCOME_CONTRACTS = TOKEN_BOUNDARY_OBJECT_FREEZE({
+  'Spellbreaker Cut': TOKEN_BOUNDARY_OBJECT_FREEZE({
     hypothesisId: 'spellbreaker_cut_buff_removal',
     hypothesisStatus: 'bounded_symbolic_not_scored',
-    hypothesisOptions: Object.freeze([
-      Object.freeze({ id: 'bonus_not_applied', bonusApplied: false, evidenceClass: 'simulator_assumption' }),
-      Object.freeze({ id: 'bonus_applied', bonusApplied: true, bonusWhenBuffRemoved: 0.5,
+    hypothesisOptions: TOKEN_BOUNDARY_OBJECT_FREEZE([
+      TOKEN_BOUNDARY_OBJECT_FREEZE({ id: 'bonus_not_applied', bonusApplied: false, evidenceClass: 'simulator_assumption' }),
+      TOKEN_BOUNDARY_OBJECT_FREEZE({ id: 'bonus_applied', bonusApplied: true, bonusWhenBuffRemoved: 0.5,
         evidenceClass: 'simulator_assumption' })
     ]),
     reasonCode: 'spellbreaker_cut_outcome_unresolved',
-    inputs: Object.freeze(['eventTimeSpellbreakerCutBonusAppliedOutcome'])
+    inputs: TOKEN_BOUNDARY_OBJECT_FREEZE(['eventTimeSpellbreakerCutBonusAppliedOutcome'])
   }),
-  'Blessed Recovery': Object.freeze({
+  'Blessed Recovery': TOKEN_BOUNDARY_OBJECT_FREEZE({
     hypothesisId: 'blessed_recovery_cleanse_and_heal',
     hypothesisStatus: 'symbolic_numeric_outcome_unbounded',
-    hypothesisOptions: Object.freeze([
-      Object.freeze({ id: 'no_cleanse', cleanse: null, recipientHealAmounts: 'unresolved' }),
-      Object.freeze({ id: 'one_supported_cleanse', cleanseEffect: 'one_of_Poison_Frostfire_Elemental_Dominion_Death_Mark',
+    hypothesisOptions: TOKEN_BOUNDARY_OBJECT_FREEZE([
+      TOKEN_BOUNDARY_OBJECT_FREEZE({ id: 'no_cleanse', cleanse: null, recipientHealAmounts: 'unresolved' }),
+      TOKEN_BOUNDARY_OBJECT_FREEZE({ id: 'one_supported_cleanse', cleanseEffect: 'one_of_Poison_Frostfire_Elemental_Dominion_Death_Mark',
         cleanseRecipient: 'unresolved', recipientHealAmounts: 'unresolved' })
     ]),
     reasonCode: 'blessed_recovery_outcome_unresolved',
-    inputs: Object.freeze(['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'])
+    inputs: TOKEN_BOUNDARY_OBJECT_FREEZE(['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'])
   }),
-  'Heaven Mercy': Object.freeze({
+  'Heaven Mercy': TOKEN_BOUNDARY_OBJECT_FREEZE({
     hypothesisId: 'heaven_mercy_caster_and_recipient_heals',
     hypothesisStatus: 'numeric_outcome_unbounded',
-    hypothesisOptions: Object.freeze([
-      Object.freeze({ id: 'no_heal_application', casterHealApplied: 0, recipientHeals: Object.freeze([]) }),
-      Object.freeze({ id: 'heal_application_unbounded', casterHealApplied: 'unknown_positive_amount',
+    hypothesisOptions: TOKEN_BOUNDARY_OBJECT_FREEZE([
+      TOKEN_BOUNDARY_OBJECT_FREEZE({ id: 'no_heal_application', casterHealApplied: 0, recipientHeals: TOKEN_BOUNDARY_OBJECT_FREEZE([]) }),
+      TOKEN_BOUNDARY_OBJECT_FREEZE({ id: 'heal_application_unbounded', casterHealApplied: 'unknown_positive_amount',
         recipientHealAmounts: 'unknown_zero_to_five_positive_amounts' })
     ]),
     reasonCode: 'heaven_mercy_outcome_unresolved',
-    inputs: Object.freeze(['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming'])
+    inputs: TOKEN_BOUNDARY_OBJECT_FREEZE(['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming'])
   })
 });
 function hasCapturedNoAdvancedResourceReadinessRule(skillName, skill) {
@@ -224,10 +224,10 @@ function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context =
   return null;
 }
 
-const REQUIRED_TOKEN_FIELDS = Object.freeze([
+const REQUIRED_TOKEN_FIELDS = TOKEN_BOUNDARY_OBJECT_FREEZE([
   'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
 ]);
-const AVAILABILITY_GATES = Object.freeze([
+const AVAILABILITY_GATES = TOKEN_BOUNDARY_OBJECT_FREEZE([
   'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
   'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
 ]);
@@ -671,18 +671,18 @@ function unitMap(roster) {
   return map;
 }
 
-const ULTIMATE_RESOURCE_KEYS = Object.freeze(['resource', 'advancedResource', 'advanced_resource']);
-const ULTIMATE_RESOURCE_MAX_KEYS = Object.freeze(['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']);
+const ULTIMATE_RESOURCE_KEYS = TOKEN_BOUNDARY_OBJECT_FREEZE(['resource', 'advancedResource', 'advanced_resource']);
+const ULTIMATE_RESOURCE_MAX_KEYS = TOKEN_BOUNDARY_OBJECT_FREEZE(['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']);
 const ULTIMATE_READINESS_EVIDENCE = 'research/ultimate_resource_readiness_research169_parts18-20.json';
 // The skill book is the canonical fixed-cost runtime authority; the named-skill
 // cohort is an independent historical cross-check. Token-proc/refund lifecycle
 // semantics are a separate unresolved mechanic and are not evidence for this gate.
-const TOKEN_AFFORDABILITY_EVIDENCE = Object.freeze([
+const TOKEN_AFFORDABILITY_EVIDENCE = TOKEN_BOUNDARY_OBJECT_FREEZE([
   'data/skill_book.json',
   'data/skill_cost_reference_2026-11-06.json'
 ]);
 
-const STUN_OWNER_START_EVIDENCE = Object.freeze([
+const STUN_OWNER_START_EVIDENCE = TOKEN_BOUNDARY_OBJECT_FREEZE([
   'research/owner_start_dot_stun_cohort_research63.json',
   'research/revive_stun_skip_research117.json'
 ]);
@@ -2336,7 +2336,7 @@ function hashRuntimeDecisionState(roster, actorId, context) {
   return sha256Hex(serialized);
 }
 
-const DECISION_BINDING_FIELDS = Object.freeze([
+const DECISION_BINDING_FIELDS = TOKEN_BOUNDARY_OBJECT_FREEZE([
   'decisionKey', 'decisionStateSha256', 'invocation', 'providerId', 'providerConfigSha256',
   'callbackKind', 'callbackInvocation', 'requestSha256'
 ]);
@@ -4024,20 +4024,20 @@ function createNativeLegalActionProvider({
     const nativeDecisionMetadata = tokenBoundaryDeepFreeze({
       actorId: String(actorId),
       decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
-      decisionBinding: decisionBinding ? Object.freeze(tokenBoundaryClone(decisionBinding)) : null,
+      decisionBinding: decisionBinding ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(decisionBinding)) : null,
       providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
-      runtimeInventory: Object.freeze({
-        skillNames: Object.freeze(runtimeInventory.skillNames.slice()),
-        candidateSkillNames: Object.freeze((runtimeInventory.candidateSkillNames || runtimeInventory.skillNames).slice()),
-        unrecognizedSkillNames: Object.freeze((runtimeInventory.unrecognizedSkillNames || []).slice()),
-        unrecognizedSkillDispositions: Object.freeze(tokenBoundaryClone(runtimeInventory.unrecognizedSkillDispositions || [])),
-        evidence: runtimeInventory.evidence ? Object.freeze(tokenBoundaryClone(runtimeInventory.evidence)) : null,
+      runtimeInventory: TOKEN_BOUNDARY_OBJECT_FREEZE({
+        skillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(runtimeInventory.skillNames.slice()),
+        candidateSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE((runtimeInventory.candidateSkillNames || runtimeInventory.skillNames).slice()),
+        unrecognizedSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE((runtimeInventory.unrecognizedSkillNames || []).slice()),
+        unrecognizedSkillDispositions: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(runtimeInventory.unrecognizedSkillDispositions || [])),
+        evidence: runtimeInventory.evidence ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(runtimeInventory.evidence)) : null,
         mode: runtimeInventory.mode
       }),
-      skillDispositionReport: Object.freeze(classKitSkillNames.map(skillName => {
+      skillDispositionReport: TOKEN_BOUNDARY_OBJECT_FREEZE(classKitSkillNames.map(skillName => {
         const entry = skillDispositionByName.get(skillName);
         if (!entry) {
-          return Object.freeze({
+          return TOKEN_BOUNDARY_OBJECT_FREEZE({
             skillName,
             kind: catalogSnapshot.skills[skillName]?.kind || 'unknown',
             status: 'unresolved',
@@ -4046,7 +4046,7 @@ function createNativeLegalActionProvider({
             evidence: null
           });
         }
-        return Object.freeze(tokenBoundaryClone(entry));
+        return TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(entry));
       }))
     });
     TOKEN_BOUNDARY_DEFINE_PROPERTY(legal, '_nativeDecisionMetadata', {
@@ -4058,7 +4058,7 @@ function createNativeLegalActionProvider({
     // The sidecar is defined before freezing the array so its non-enumerable
     // issuer descriptor is part of the immutable issued candidate set.
     TOKEN_BOUNDARY_OBJECT_FREEZE(legal);
-    tokenBoundaryWeakMapSet(TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS, legal, Object.freeze({
+    tokenBoundaryWeakMapSet(TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS, legal, TOKEN_BOUNDARY_OBJECT_FREEZE({
       actionCount: legal.length,
       metadata: nativeDecisionMetadata
     }));
@@ -4144,24 +4144,24 @@ function createNativeLegalActionProvider({
         if (Number.isFinite(action.resourceCost)) projected.resourceCost = action.resourceCost;
         return projected;
       });
-      const evidence = Object.freeze({
+      const evidence = TOKEN_BOUNDARY_OBJECT_FREEZE({
         kind: 'native_legal_action_provider',
         rulesetId,
         actorClass: String(actor.class),
-        enumeratedCatalogSkillNames: Object.freeze(catalogSnapshot.kits[actor.class].slice()),
-        enumeratedDecisionSkillNames: Object.freeze(decisionSkillInventory.skillNames.slice()),
+        enumeratedCatalogSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(catalogSnapshot.kits[actor.class].slice()),
+        enumeratedDecisionSkillNames: TOKEN_BOUNDARY_OBJECT_FREEZE(decisionSkillInventory.skillNames.slice()),
         runtimeSkillInventoryMode: decisionSkillInventory.mode,
-        runtimeSkillInventoryEvidence: decisionSkillInventory.evidence ? Object.freeze(tokenBoundaryClone(decisionSkillInventory.evidence)) : null,
+        runtimeSkillInventoryEvidence: decisionSkillInventory.evidence ? TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(decisionSkillInventory.evidence)) : null,
         ...(decisionMetadata?.decisionBinding ? {
-          runtimeSkillInventoryDecisionBinding: Object.freeze(tokenBoundaryClone(decisionMetadata.decisionBinding)),
-          runtimeDecisionBinding: Object.freeze(tokenBoundaryClone(decisionMetadata.decisionBinding)),
+          runtimeSkillInventoryDecisionBinding: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(decisionMetadata.decisionBinding)),
+          runtimeDecisionBinding: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(decisionMetadata.decisionBinding)),
           providerCallbackBindingEchoRequired: decisionMetadata.providerCallbackBindingEchoRequired === true
         } : {}),
         ...(decisionMetadata?.skillDispositionReport ? {
           // Preserve rejected/excluded skill candidates alongside legal actions.
           // This is necessary for accepted/rejected parity audits: a validated
           // callback echo must remain traceable even when it produced no action.
-          skillDispositionReport: Object.freeze(tokenBoundaryClone(decisionMetadata.skillDispositionReport))
+          skillDispositionReport: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(decisionMetadata.skillDispositionReport))
         } : {}),
         // Complete is deliberately false when the provider substituted the
         // canonical class kit for a missing decision-time inventory. That list
@@ -4171,14 +4171,14 @@ function createNativeLegalActionProvider({
           : unrecognizedRuntimeSkillDispositions.length ? 'known_candidates_with_unrecognized_runtime_skills'
             : unresolvedActionDispositions.length ? 'known_candidates_with_unresolved_action_exclusions'
               : 'decision_time_skill_inventory_unbound',
-        unresolvedActionDispositions: Object.freeze(unresolvedActionDispositions.map(row => ({
+        unresolvedActionDispositions: TOKEN_BOUNDARY_OBJECT_FREEZE(unresolvedActionDispositions.map(row => ({
           skillName: row.skillName, status: row.status, reasonCode: row.reasonCode || null,
           reason: row.reason || null,
-          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedInputs) ? { unresolvedInputs: Object.freeze(row.unresolvedInputs.slice()) } : {}),
-          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedTargetIds) ? { unresolvedTargetIds: Object.freeze(row.unresolvedTargetIds.slice()) } : {}),
+          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedInputs) ? { unresolvedInputs: TOKEN_BOUNDARY_OBJECT_FREEZE(row.unresolvedInputs.slice()) } : {}),
+          ...(TOKEN_BOUNDARY_ARRAY_IS_ARRAY(row.unresolvedTargetIds) ? { unresolvedTargetIds: TOKEN_BOUNDARY_OBJECT_FREEZE(row.unresolvedTargetIds.slice()) } : {}),
           ...(TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(row.targetCandidateCount) ? { targetCandidateCount: row.targetCandidateCount } : {})
         }))),
-        unrecognizedRuntimeSkillDispositions: Object.freeze(tokenBoundaryClone(unrecognizedRuntimeSkillDispositions)),
+        unrecognizedRuntimeSkillDispositions: TOKEN_BOUNDARY_OBJECT_FREEZE(tokenBoundaryClone(unrecognizedRuntimeSkillDispositions)),
         catalogEnumerationComplete: true,
         skillInventoryBinding: inventoryDecisionBound ? 'decision_bound' : 'class_kit_fallback',
         sourceAuthentication: 'integration_unverified',
@@ -4186,11 +4186,11 @@ function createNativeLegalActionProvider({
         targetContract: 'each generated candidate passed exhaustive evidence-bearing target coverage validation',
         actionCount: legalActions.length
       });
-      return Object.freeze({
+      return TOKEN_BOUNDARY_OBJECT_FREEZE({
         actorId: String(actorId),
         complete: completeActionSet,
         evidence,
-        legalActions: Object.freeze(legalActions),
+        legalActions: TOKEN_BOUNDARY_OBJECT_FREEZE(legalActions),
         actorKnownSkills: tokenBoundaryClone(actorKnownSkills)
       });
     }
