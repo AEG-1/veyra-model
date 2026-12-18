@@ -663,7 +663,9 @@ assert.deepEqual(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.rankedC
   status:'outcome_unresolved',
   scoreRange:null,
   rankRange:null,
-  availability:{presentWorldCount:1,totalWorldCount:2}
+  availability:{presentWorldCount:1,totalWorldCount:2},
+  availabilityByWorldCount:null,
+  availabilityByWorld:[]
 }]);
 assert.equal(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.recommendation.status,
   'withheld_unresolved_action_outcomes');
