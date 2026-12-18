@@ -284,6 +284,35 @@ expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty'
     'an earlier skill callback must be rejected before combatants mutate');
 }
 
+// A skill Proxy can poison Object.defineProperties during descriptor
+// inspection. Skill snapshot materialization must use the module-captured
+// intrinsic, then the rider boundary must detect the constructor mutation.
+{
+  let poisonCalls = 0;
+  const originalDefinePropertiesDescriptor = Object.getOwnPropertyDescriptor(Object, 'defineProperties');
+  const skill = new Proxy({ name: 'Slash' }, {
+    ownKeys(target) {
+      testObjectDefineProperty(Object, 'defineProperties', {
+        ...originalDefinePropertiesDescriptor,
+        value: function () { poisonCalls += 1; return {}; }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  let result;
+  try {
+    result = runAttack({}, 'Slash', skill);
+  } finally {
+    testObjectDefineProperty(Object, 'defineProperties', originalDefinePropertiesDescriptor);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'a skill Proxy that poisons Object.defineProperties must fail closed');
+  assert.equal(poisonCalls, 0,
+    'the poisoned Object.defineProperties intrinsic must not run during skill snapshot materialization');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'constructor mutation must be rejected before combatants mutate');
+}
+
 // Deeply frozen ordinary records and arrays are valid snapshot inputs. The
 // immutable graph reaches the existing semantic key validator unchanged.
 {
