@@ -214,6 +214,41 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   assert.equal(reflectionTrapCalls, 1);
 }
 
+// A caller-owned Proxy trap can poison the same-realm intrinsics that
+// resolveAttack uses immediately after this descriptor snapshot. Reject the
+// graph before Array#filter, Object.keys or participant iterators can alter
+// outcome validation or combatant selection.
+function expectIntrinsicPoisonRejection(label, target, key, makePoison) {
+  let poisonCalls = 0;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(target, key);
+  const replacement = makePoison(() => { poisonCalls += 1; });
+  const outcomes = new Proxy({ unsupportedOutcome: { observed: true } }, {
+    ownKeys(inner) {
+      Object.defineProperty(target, key, { ...originalDescriptor, value: replacement });
+      return Reflect.ownKeys(inner);
+    }
+  });
+  let result;
+  try {
+    result = runAttack(outcomes);
+  } finally {
+    Object.defineProperty(target, key, originalDescriptor);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    label + ': a trap that changes same-realm intrinsics must fail closed');
+  assert.equal(poisonCalls, 0,
+    label + ': no poisoned intrinsic may run after the caller Proxy trap');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    label + ': intrinsic tampering must be rejected before combatants mutate');
+}
+
+expectIntrinsicPoisonRejection('Array.prototype.filter', Array.prototype, 'filter',
+  onCall => function () { onCall(); return []; });
+expectIntrinsicPoisonRejection('Array.prototype iterator', Array.prototype, Symbol.iterator,
+  onCall => function () { onCall(); return { next: () => ({ done: true }) }; });
+expectIntrinsicPoisonRejection('Object.keys', Object, 'keys',
+  onCall => function () { onCall(); return []; });
+
 // Deeply frozen ordinary records and arrays are valid snapshot inputs. The
 // immutable graph reaches the existing semantic key validator unchanged.
 {

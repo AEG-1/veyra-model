@@ -3159,6 +3159,132 @@ function riderSnapshotHasAncestor(ancestors, value) {
   return false;
 }
 
+const RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const RIDER_SNAPSHOT_OBJECT_IS = Object.is;
+const RIDER_SNAPSHOT_INTRINSIC_GLOBAL = globalThis;
+
+function captureRiderSnapshotDescriptorSet(target, label) {
+  const prototype = RIDER_SNAPSHOT_GET_PROTOTYPE_OF(target);
+  const keys = RIDER_SNAPSHOT_REFLECT_OWN_KEYS(target);
+  const descriptors = new RIDER_SNAPSHOT_ARRAY(keys.length);
+  for (let index = 0; index < keys.length; index += 1) {
+    RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(descriptors, RIDER_SNAPSHOT_STRING(index), {
+      value: RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(target, keys[index]),
+      enumerable: true, configurable: true, writable: true
+    });
+  }
+  return { target, prototype, keys, descriptors, label };
+}
+
+const RIDER_SNAPSHOT_GUARDED_PROTOTYPES = [
+  ['Object.prototype', Object.prototype], ['Array.prototype', Array.prototype],
+  ['String.prototype', String.prototype], ['RegExp.prototype', RegExp.prototype],
+  ['Function.prototype', Function.prototype], ['Number.prototype', Number.prototype],
+  ['Boolean.prototype', Boolean.prototype], ['Map.prototype', Map.prototype],
+  ['Set.prototype', Set.prototype], ['Date.prototype', Date.prototype],
+  ['Promise.prototype', Promise.prototype], ['WeakMap.prototype', WeakMap.prototype],
+  ['WeakSet.prototype', WeakSet.prototype], ['Error.prototype', Error.prototype],
+  ['TypeError.prototype', TypeError.prototype], ['RangeError.prototype', RangeError.prototype]
+];
+const RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS = [
+  ['Object', Object], ['Array', Array], ['String', String], ['RegExp', RegExp],
+  ['Function', Function], ['Number', Number], ['Boolean', Boolean], ['Map', Map],
+  ['Set', Set], ['Date', Date], ['Promise', Promise], ['WeakMap', WeakMap],
+  ['WeakSet', WeakSet], ['Math', Math], ['JSON', JSON], ['Reflect', Reflect],
+  ['Symbol', Symbol], ['Error', Error], ['TypeError', TypeError], ['RangeError', RangeError]
+];
+const RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES = [
+  'Object', 'Array', 'String', 'RegExp', 'Function', 'Number', 'Boolean',
+  'Map', 'Set', 'Date', 'Promise', 'WeakMap', 'WeakSet', 'Math', 'JSON',
+  'Reflect', 'Symbol', 'Error', 'TypeError', 'RangeError', 'structuredClone'
+];
+const RIDER_SNAPSHOT_GUARDED_PROTOTYPE_SNAPSHOTS =
+  new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_PROTOTYPES.length);
+for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_PROTOTYPES.length; index += 1) {
+  const row = RIDER_SNAPSHOT_GUARDED_PROTOTYPES[index];
+  RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(RIDER_SNAPSHOT_GUARDED_PROTOTYPE_SNAPSHOTS,
+    RIDER_SNAPSHOT_STRING(index), {
+      value: captureRiderSnapshotDescriptorSet(row[1], row[0]),
+      enumerable: true, configurable: true, writable: true
+    });
+}
+const RIDER_SNAPSHOT_GUARDED_CONSTRUCTOR_SNAPSHOTS =
+  new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS.length);
+for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS.length; index += 1) {
+  const row = RIDER_SNAPSHOT_GUARDED_CONSTRUCTORS[index];
+  RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(RIDER_SNAPSHOT_GUARDED_CONSTRUCTOR_SNAPSHOTS,
+    RIDER_SNAPSHOT_STRING(index), {
+      value: captureRiderSnapshotDescriptorSet(row[1], 'constructor[' + row[0] + ']'),
+      enumerable: true, configurable: true, writable: true
+    });
+}
+const RIDER_SNAPSHOT_GUARDED_GLOBAL_DESCRIPTORS =
+  new RIDER_SNAPSHOT_ARRAY(RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length);
+for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index += 1) {
+  RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(RIDER_SNAPSHOT_GUARDED_GLOBAL_DESCRIPTORS,
+    RIDER_SNAPSHOT_STRING(index), {
+      value: RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(
+        RIDER_SNAPSHOT_INTRINSIC_GLOBAL, RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index]
+      ),
+      enumerable: true, configurable: true, writable: true
+    });
+}
+
+function riderSnapshotSameOwnDescriptor(left, right) {
+  if (!left || !right || left.configurable !== right.configurable
+      || left.enumerable !== right.enumerable) return false;
+  const leftIsData = riderSnapshotHasOwn(left, 'value');
+  const rightIsData = riderSnapshotHasOwn(right, 'value');
+  if (leftIsData !== rightIsData) return false;
+  if (leftIsData) {
+    return RIDER_SNAPSHOT_OBJECT_IS(left.value, right.value)
+      && left.writable === right.writable;
+  }
+  return left.get === right.get && left.set === right.set;
+}
+
+function riderSnapshotDescriptorSetMatches(snapshot) {
+  try {
+    if (RIDER_SNAPSHOT_GET_PROTOTYPE_OF(snapshot.target) !== snapshot.prototype) return false;
+    const currentKeys = RIDER_SNAPSHOT_REFLECT_OWN_KEYS(snapshot.target);
+    if (currentKeys.length !== snapshot.keys.length) return false;
+    for (let index = 0; index < snapshot.keys.length; index += 1) {
+      const key = snapshot.keys[index];
+      let present = false;
+      for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
+        if (currentKeys[currentIndex] === key) { present = true; break; }
+      }
+      if (!present) return false;
+      const current = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
+      if (!riderSnapshotSameOwnDescriptor(current, snapshot.descriptors[index])) return false;
+    }
+    return true;
+  } catch (_reflectionError) {
+    return false;
+  }
+}
+
+function assertRiderSnapshotIntrinsicsUnchanged() {
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_PROTOTYPE_SNAPSHOTS.length; index += 1) {
+    if (!riderSnapshotDescriptorSetMatches(RIDER_SNAPSHOT_GUARDED_PROTOTYPE_SNAPSHOTS[index])) {
+      rejectRiderOutcomeSnapshot();
+    }
+  }
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_CONSTRUCTOR_SNAPSHOTS.length; index += 1) {
+    if (!riderSnapshotDescriptorSetMatches(RIDER_SNAPSHOT_GUARDED_CONSTRUCTOR_SNAPSHOTS[index])) {
+      rejectRiderOutcomeSnapshot();
+    }
+  }
+  for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index += 1) {
+    const current = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(
+      RIDER_SNAPSHOT_INTRINSIC_GLOBAL, RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index]
+    );
+    if (!riderSnapshotSameOwnDescriptor(
+      current, RIDER_SNAPSHOT_GUARDED_GLOBAL_DESCRIPTORS[index]
+    )) rejectRiderOutcomeSnapshot();
+  }
+}
+
 const RIDER_OUTCOME_SNAPSHOT_FAILURE = Symbol('riderOutcomeSnapshotFailure');
 
 function rejectRiderOutcomeSnapshot() {
@@ -3260,13 +3386,17 @@ function snapshotRiderOutcomes(value) {
   // Consumers can project it before Engine resolution; resolveAttack then
   // reuses the exact same detached value rather than traversing the caller's
   // original Proxy graph a second time.
-  if (value && typeof value === 'object'
-      && RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_HAS, RIDER_OUTCOME_SNAPSHOTS, [value])) return value;
   try {
+    if (value && typeof value === 'object'
+        && RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_HAS, RIDER_OUTCOME_SNAPSHOTS, [value])) {
+      assertRiderSnapshotIntrinsicsUnchanged();
+      return value;
+    }
     if (!value || typeof value !== 'object' || RIDER_SNAPSHOT_ARRAY_IS_ARRAY(value)) {
       rejectRiderOutcomeSnapshot();
     }
     const snapshot = snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: [] }, 0);
+    assertRiderSnapshotIntrinsicsUnchanged();
     RIDER_SNAPSHOT_REFLECT_APPLY(RIDER_SNAPSHOT_WEAKSET_ADD, RIDER_OUTCOME_SNAPSHOTS, [snapshot]);
     return snapshot;
   } catch (error) {
