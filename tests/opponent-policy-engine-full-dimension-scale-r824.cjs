@@ -1797,17 +1797,23 @@ assert.ok(stress.cellLatencyMs.p50 >= 0
 // candidate mode. Each world-policy cell still performs its own exact root
 // preflight; only repeated branch-local enumeration for the first forced
 // action may be skipped, and only on the exact prepared-state digest.
-const reuseWorlds = reuseProbeWorlds.filter(world => world.scenario.benchmarkStateIndex < 2);
+const reuseWorlds = reuseProbeWorlds.slice();
 const reuseCandidateSetByWorldId = new Map(reuseProbeCandidateSets.map(row => [row.worldId, row]));
 const reuseCandidateSets = reuseWorlds.map(world => reuseCandidateSetByWorldId.get(world.worldId));
-assert.equal(reuseWorlds.length, 4);
+assert.equal(reuseWorlds.length,
+  mechanicsWorlds.length * reuseProbeManifest.stateWorldIndices.length,
+  'prepared-root reuse must cover every manifest-pinned probe state in every mechanics world');
 assert.ok(reuseCandidateSets.every(Boolean));
 const reuseDecisionPointIdentity = createDecisionPointIdentity(reuseWorlds[0], reuseCandidateSets[0]);
 const reusePolicies = policies.slice(0, 2);
+const reuseExpectedCellCount = reuseWorlds.length * reusePolicies.length;
+assert.equal(reuseExpectedCellCount, 16,
+  'the four states × two mechanics worlds × two policies must produce 16 reuse cells');
 const expectedReuseCandidateOutcomes = reuseCandidateSets.reduce(
   (total, row) => total + row.legalActions.length * reusePolicies.length, 0
 );
-assert.equal(expectedReuseCandidateOutcomes, 36);
+assert.equal(expectedReuseCandidateOutcomes, 72,
+  'prepared-root reuse must retain the full 72-branch candidate × policy receipt population');
 function createReuseAuditProvider() {
   const calls = { rootPreflight: 0, forcedRootSimulation: 0, otherSimulation: 0 };
   const provider = (roster, currentActorId, context = {}) => {
@@ -1835,7 +1841,7 @@ function makeReuseSettings(provider, reusePrevalidatedRootActionSet) {
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
     maxCandidates: 32,
-    maxCells: 8,
+    maxCells: reuseExpectedCellCount,
     maxTotalBranches: 800,
     enableCellResultCache: true,
     cellResultCacheMaxEntries: 16,
@@ -1846,26 +1852,26 @@ function makeReuseSettings(provider, reusePrevalidatedRootActionSet) {
 const defaultReuseAudit = createReuseAuditProvider();
 const defaultReuseResult = Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(defaultReuseAudit.provider, false));
 assert.equal(defaultReuseResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, false);
-assert.equal(defaultReuseResult.evaluation.worldCells.length, 8);
-assert.equal(defaultReuseResult.diagnostics.performance.workload.completedCellCount, 8);
+assert.equal(defaultReuseResult.evaluation.worldCells.length, reuseExpectedCellCount);
+assert.equal(defaultReuseResult.diagnostics.performance.workload.completedCellCount, reuseExpectedCellCount);
 assert.equal(defaultReuseResult.evaluation.continuationReceiptCoverage.expectedReceiptCount, expectedReuseCandidateOutcomes);
 assert.equal(defaultReuseResult.evaluation.continuationReceiptCoverage.issuedReceiptCount, expectedReuseCandidateOutcomes);
 assert.equal(defaultReuseResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
-assert.equal(defaultReuseAudit.calls.rootPreflight, 8);
+assert.equal(defaultReuseAudit.calls.rootPreflight, reuseExpectedCellCount);
 assert.equal(defaultReuseAudit.calls.forcedRootSimulation, expectedReuseCandidateOutcomes);
-assert.equal(defaultReuseResult.diagnostics.performance.cellResultCache.misses, 8);
+assert.equal(defaultReuseResult.diagnostics.performance.cellResultCache.misses, reuseExpectedCellCount);
 const enabledReuseAudit = createReuseAuditProvider();
 const enabledReuseResult = Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(enabledReuseAudit.provider, true));
 assert.equal(enabledReuseResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, true);
 assert.notEqual(enabledReuseResult.diagnostics.rolloutConfigurationSha256, defaultReuseResult.diagnostics.rolloutConfigurationSha256);
-assert.equal(enabledReuseResult.evaluation.worldCells.length, 8);
-assert.equal(enabledReuseResult.diagnostics.performance.workload.completedCellCount, 8);
+assert.equal(enabledReuseResult.evaluation.worldCells.length, reuseExpectedCellCount);
+assert.equal(enabledReuseResult.diagnostics.performance.workload.completedCellCount, reuseExpectedCellCount);
 assert.equal(enabledReuseResult.evaluation.continuationReceiptCoverage.expectedReceiptCount, expectedReuseCandidateOutcomes);
 assert.equal(enabledReuseResult.evaluation.continuationReceiptCoverage.issuedReceiptCount, expectedReuseCandidateOutcomes);
 assert.equal(enabledReuseResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 0);
-assert.equal(enabledReuseAudit.calls.rootPreflight, 8);
+assert.equal(enabledReuseAudit.calls.rootPreflight, reuseExpectedCellCount);
 assert.equal(enabledReuseAudit.calls.forcedRootSimulation, 0);
-assert.equal(enabledReuseResult.diagnostics.performance.cellResultCache.misses, 8);
+assert.equal(enabledReuseResult.diagnostics.performance.cellResultCache.misses, reuseExpectedCellCount);
 function reuseSemanticFingerprint(result) {
   return result.evaluation.worldCells.map(cell => ({
     worldId: cell.worldId,
@@ -1896,9 +1902,9 @@ function reuseSemanticFingerprint(result) {
 assert.deepEqual(reuseSemanticFingerprint(enabledReuseResult), reuseSemanticFingerprint(defaultReuseResult));
 const enabledReplayAudit = createReuseAuditProvider();
 const enabledReplay = Ensemble.runOpponentPolicyEnsemble(makeReuseSettings(enabledReplayAudit.provider, true));
-assert.equal(enabledReplay.diagnostics.performance.cellResultCache.hits, 8);
+assert.equal(enabledReplay.diagnostics.performance.cellResultCache.hits, reuseExpectedCellCount);
 assert.equal(enabledReplay.diagnostics.performance.cellResultCache.misses, 0);
-assert.equal(enabledReplay.diagnostics.performance.workload.cachedCellCount, 8);
+assert.equal(enabledReplay.diagnostics.performance.workload.cachedCellCount, reuseExpectedCellCount);
 assert.equal(enabledReplayAudit.calls.rootPreflight, 0);
 assert.equal(enabledReplayAudit.calls.forcedRootSimulation, 0);
 
@@ -1914,8 +1920,8 @@ const changedHorizonResult = Ensemble.runOpponentPolicyEnsemble(changedHorizonSe
 assert.equal(changedHorizonResult.diagnostics.rolloutConfiguration.horizonPlies, 31);
 assert.equal(changedHorizonResult.diagnostics.performance.cellResultCache.hits, 0,
   'a 31-ply schedule must not reuse 32-ply world-policy cells');
-assert.equal(changedHorizonResult.diagnostics.performance.cellResultCache.misses, 8);
-assert.equal(changedHorizonResult.evaluation.worldCells.length, 8);
+assert.equal(changedHorizonResult.diagnostics.performance.cellResultCache.misses, reuseExpectedCellCount);
+assert.equal(changedHorizonResult.evaluation.worldCells.length, reuseExpectedCellCount);
 assert.ok(changedHorizonResult.evaluation.worldCells.every(cell =>
   cell.horizonPlies === 31
     && cell.candidateOutcomes.every(row =>
@@ -1923,7 +1929,7 @@ assert.ok(changedHorizonResult.evaluation.worldCells.every(cell =>
 ));
 assert.equal(changedHorizonResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
   expectedReuseCandidateOutcomes);
-assert.equal(changedHorizonAudit.calls.rootPreflight, 8,
+assert.equal(changedHorizonAudit.calls.rootPreflight, reuseExpectedCellCount,
   'different-horizon cache misses must rerun exact root preflight');
 assert.equal(changedHorizonAudit.calls.forcedRootSimulation, 0,
   'prepared-root reuse remains independent of full-cell cache identity');
