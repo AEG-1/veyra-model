@@ -199,17 +199,17 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
           scoreRange:{min:-0.25,max:0.75},
           rankRange:{best:1,worst:2},
           availability:{presentWorldCount:3,totalWorldCount:3},
-          candidatePresentation:{
-            actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
-            tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
-            readinessGates:{
-              cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
-              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
-              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
-            }
-          },
           availabilityByWorld:[{
             worldIndex:0,status:'available',
+            resentation:{
+              actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+              tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+              readinessGates:{
+                cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+              }
+            },,
             candidateDisposition:{
               status:'available',candidateOrigin:'baseline_current_viewer_candidate',
               candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
@@ -313,8 +313,8 @@ for (const expected of [
   'Any hypothesis recommendation is conditional on an incomplete set of modeled mechanics.',
   'Modeled candidate summaries (rank and score ranges across the analyzed set):',
   'Candidate 1 (preview selection): rank 1–2; score -0.25 to 0.75; availability 3/3 modeled worlds.',
-  'Candidate 1 action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
-  'Candidate 1 readiness gates: cooldown=satisfied, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
+  'Candidate 1 world 1 action: attack skill; 2 targets (target IDs hidden); token cost 4 (canonical fixed rule); readiness ready.',
+  'Candidate 1 world 1 readiness gates: cooldown=satisfied, charges=satisfied, ultimateReadiness=not_applicable, resourceReadiness=satisfied, statusRestrictions=satisfied, modeRestrictions=satisfied, skillSpecificRestrictions=satisfied.',
   'Candidate 1 world 1: available; baseline candidate; legality verified by current-viewer provider; target eligible.',
   'Candidate 1 assumption (simulator assumption): Poison may be active in this mechanics world.',
   'Candidate 2: rank 2–4; score -0.2 to 0.3; availability 2/3 modeled worlds; ranges cover present worlds only.',
@@ -563,18 +563,18 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
       scoreRange:{min:-0.25,max:0.75},
       rankRange:{best:1,worst:2},
       availability:{presentWorldCount:3,totalWorldCount:3},
-      candidatePresentation:{
-        actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
-        tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
-        readinessGates:{
-          cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
-          resourceReadiness:'satisfied',statusRestrictions:'satisfied',
-          modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
-        }
-      },
       availabilityByWorldCount:null,
       availabilityByWorld:[{
         worldIndex:0,status:'available',
+        atePresentation:{
+          actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+          tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+          readinessGates:{
+            cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          }
+        },,
         candidateDisposition:{
           status:'available',candidateOrigin:'baseline_current_viewer_candidate',
           candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
