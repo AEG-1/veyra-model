@@ -39,6 +39,7 @@ const POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS = Object.freeze([
 const POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD = 'poisonedCritDamageBonus';
 const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
 const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1';
+const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = 'r387-final-sentence-poisoned-lifesteal-v1';
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
   st_low: 0.485,
@@ -460,6 +461,10 @@ function snapshotTargetPublicState(unit) {
     } else if (field === 'hp' || field === 'maxHP') {
       const number = targetNumberFromPublicSnapshot(value);
       if (Number.isFinite(number)) snapshot[field] = number;
+      if (field === 'hp' && typeof value === 'number' && Number.isFinite(value)) {
+        snapshot.hpNumericKnown = true;
+        snapshot.hpNumeric = value;
+      }
     } else if (field === 'shield') {
       const known = mechanicCountersEligible
         && typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -629,6 +634,60 @@ function skillHasShieldTargetValue(skillName) {
   return typeof multiplier === 'number' && Number.isFinite(multiplier) && multiplier > 1;
 }
 
+function readOwnEnumerablePublicFields(unit, fields) {
+  let wrapperDescriptor;
+  try {
+    wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (!wrapperDescriptor || wrapperDescriptor.enumerable !== true
+      || !Object.prototype.hasOwnProperty.call(wrapperDescriptor, 'value')
+      || !isRecord(wrapperDescriptor.value)) return null;
+  const output = Object.create(null);
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    let fieldDescriptor;
+    try {
+      fieldDescriptor = Object.getOwnPropertyDescriptor(wrapperDescriptor.value, field);
+    } catch (_reflectionError) {
+      return null;
+    }
+    if (!fieldDescriptor || fieldDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')) return null;
+    output[field] = fieldDescriptor.value;
+  }
+  return output;
+}
+
+function actorCanAcceptFinalSentenceLifesteal(input, maximumTargetHp) {
+  const actorRef = input?.observation?.perspective?.actorRef;
+  const units = input?.observation?.units;
+  if (typeof actorRef !== 'string' || !Array.isArray(units)
+      || typeof maximumTargetHp !== 'number' || !Number.isFinite(maximumTargetHp)
+      || maximumTargetHp <= 0) return false;
+  let actor = null;
+  for (let index = 0; index < units.length; index += 1) {
+    if (units[index]?.ref === actorRef) {
+      actor = units[index];
+      break;
+    }
+  }
+  if (!actor || actor.side !== 'self') return false;
+  const actorPublic = readOwnEnumerablePublicFields(actor, ['alive', 'hp', 'maxHP']);
+  if (!actorPublic || actorPublic.alive !== true) return false;
+  const hp = actorPublic.hp;
+  const maxHP = actorPublic.maxHP;
+  if (typeof hp !== 'number' || !Number.isFinite(hp)
+      || typeof maxHP !== 'number' || !Number.isFinite(maxHP)
+      || maxHP <= 0 || hp < 0 || hp > maxHP
+      || actorPublic.alive !== (hp > 0)) return false;
+  // Engine.resolveAttack caps primary HP damage at the target's current HP.
+  // Therefore 20% of the largest legal target HP upper-bounds poisoned
+  // Final Sentence lifesteal without pretending to predict exact damage.
+  return maxHP - hp >= 0.20 * maximumTargetHp;
+}
+
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const observation = input.observation;
   const byRef = new Map(observation.units.map(unit => [unit.ref, unit]));
@@ -644,12 +703,18 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
     && ['attack', 'atk'].includes(String(row.kind).toLowerCase()));
   let allLegalPoisonStatesKnown = selectedLegal.length > 0;
   let allLegalShieldStatesKnown = selectedLegal.length > 0;
+  let allLegalTargetHpKnown = selectedLegal.length > 0;
+  let maximumLegalTargetHp = 0;
   for (let index = 0; index < selectedLegal.length; index += 1) {
     const targetRef = selectedLegal[index].target;
-    const publicState = byRef.has(targetRef) ? publicByRef.get(targetRef) : null;
+    const targetUnit = byRef.get(targetRef);
+    const publicState = targetUnit ? publicByRef.get(targetRef) : null;
     if (!publicState || publicState.poisonedKnown !== true) allLegalPoisonStatesKnown = false;
     if (!publicState || publicState.shieldKnown !== true) allLegalShieldStatesKnown = false;
-    if (!allLegalPoisonStatesKnown && !allLegalShieldStatesKnown) break;
+    const targetHp = publicState?.hpNumericKnown === true
+      ? publicState.hpNumeric : null;
+    if (targetHp === null || targetHp <= 0) allLegalTargetHpKnown = false;
+    else if (targetHp > maximumLegalTargetHp) maximumLegalTargetHp = targetHp;
   }
   // Candidate references missing from the observation are unresolved legal
   // targets, not proof that their state is irrelevant. Keep them in the
@@ -728,6 +793,22 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   if (configuration.poisonedTargetSynergyPreference === true
       && allLegalPoisonStatesKnown
       && skillHasPoisonedTargetValue(chosenSkill, input)) {
+    const poisonedCandidates = [];
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (candidate.poisoned === true) poisonedCandidates.push(candidate);
+    }
+    if (poisonedCandidates.length > 0) candidates = poisonedCandidates;
+  }
+  // R387 is a separate Final Sentence lifesteal alternative. It uses Poison
+  // only when every current legal target has known status and numeric HP, and
+  // the actor can accept the 20% worst-case heal bound (target HP × 0.20) for
+  // the largest legal target. This is a cap-safety bound, not a damage preview.
+  if (configuration.finalSentencePoisonedLifestealPreference === true
+      && chosenSkill === 'Final Sentence'
+      && allLegalPoisonStatesKnown
+      && allLegalTargetHpKnown
+      && actorCanAcceptFinalSentenceLifesteal(input, maximumLegalTargetHp)) {
     const poisonedCandidates = [];
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index];
@@ -1326,7 +1407,8 @@ function snapshotGameAiConfiguration(configuration) {
     'stunAvoidanceTargetPreference',
     'retiredClientBacklineGuardHypothesis',
     'poisonedTargetSynergyPreference',
-    'shieldAwareTargetPreference'
+    'shieldAwareTargetPreference',
+    'finalSentencePoisonedLifestealPreference'
   ]);
   const snapshot = {};
   for (const key of keys) {
@@ -1426,6 +1508,16 @@ function createGameAiBehaviorPolicy(options = {}) {
   if (shieldAwareTargetPreferenceEnabled !== isR386ShieldSynergyVersion) {
     r386ConfigurationError('R386_POLICY_VERSION_MISMATCH',
       'the shield-aware target preference requires the exact R386 policy version and cannot be disabled under that version');
+  }
+  if (configuration.finalSentencePoisonedLifestealPreference != null
+      && typeof configuration.finalSentencePoisonedLifestealPreference !== 'boolean') {
+    throw new TypeError('configuration.finalSentencePoisonedLifestealPreference must be boolean when supplied');
+  }
+  const finalSentencePoisonedLifestealEnabled = configuration.finalSentencePoisonedLifestealPreference === true;
+  const isR387FinalSentenceLifestealVersion = version === R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION;
+  if (finalSentencePoisonedLifestealEnabled !== isR387FinalSentenceLifestealVersion) {
+    r387ConfigurationError('R387_POLICY_VERSION_MISMATCH',
+      'the Final Sentence poisoned-lifesteal preference requires the exact R387 policy version and cannot be disabled under that version');
   }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
@@ -1550,11 +1642,19 @@ function createGameAiBehaviorPolicy(options = {}) {
         shieldAwareTargetQualification: configuration.shieldAwareTargetPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality;aggregate_public_shield_value_only'
           : 'not_applicable',
-        policyFamily: configuration.shieldAwareTargetPreference === true
-          ? 'r386_shield_aware_target_synergy'
-          : configuration.poisonedTargetSynergyPreference === true
-            ? 'r384_poisoned_target_synergy'
-            : 'r376_game_managed_rotation',
+        finalSentencePoisonedLifestealPreference: configuration.finalSentencePoisonedLifestealPreference === true
+          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_poison_and_numeric_hp_and_actor_missing_hp_covers_20_percent_of_the_largest_legal_target_hp'
+          : 'disabled',
+        finalSentencePoisonedLifestealQualification: configuration.finalSentencePoisonedLifestealPreference === true
+          ? 'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor'
+          : 'not_applicable',
+        policyFamily: configuration.finalSentencePoisonedLifestealPreference === true
+          ? 'r387_final_sentence_poisoned_lifesteal'
+          : configuration.shieldAwareTargetPreference === true
+            ? 'r386_shield_aware_target_synergy'
+            : configuration.poisonedTargetSynergyPreference === true
+              ? 'r384_poisoned_target_synergy'
+              : 'r376_game_managed_rotation',
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
           : 'disabled_default_not_server_legality',
@@ -1650,6 +1750,50 @@ function createR386ShieldSynergyPolicyDescriptor(options = {}) {
   return Object.freeze({
     id: firstPolicy.id,
     version: R386_SHIELD_SYNERGY_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
+
+function r387ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+
+function createR387FinalSentencePoisonedLifestealPolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined
+      && safeOptions.version !== R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION) {
+    r387ConfigurationError('R387_POLICY_VERSION_MISMATCH',
+      'R387 Final Sentence lifesteal policy version is pinned and cannot be overridden');
+  }
+  const callerConfiguration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  if (callerConfiguration.finalSentencePoisonedLifestealPreference === false) {
+    r387ConfigurationError('R387_POLICY_CONFIGURATION_INVALID',
+      'R387 Final Sentence lifesteal preference cannot be disabled');
+  }
+  const configuration = Object.freeze({
+    ...callerConfiguration,
+    finalSentencePoisonedLifestealPreference: true
+  });
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined
+      ? 'veyra-r387-final-sentence-poisoned-lifesteal-policy'
+      : safeOptions.id,
+    version: R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 38701 : safeOptions.seed,
+    profiles: safeOptions.profiles === undefined
+      ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles'),
+    defaultProfile: safeOptions.defaultProfile === undefined
+      ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile'),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id,
+    version: R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
     configSha256: firstPolicy.configSha256,
     createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
   });
@@ -1805,6 +1949,8 @@ module.exports = {
   R384_POISON_SYNERGY_POLICY_VERSION,
   createR386ShieldSynergyPolicyDescriptor,
   R386_SHIELD_SYNERGY_POLICY_VERSION,
+  createR387FinalSentencePoisonedLifestealPolicyDescriptor,
+  R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
   assessRotationTraceSource,
   stableJson,
   hashConfig,
