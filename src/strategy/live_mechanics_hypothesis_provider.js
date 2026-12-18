@@ -6,6 +6,9 @@ const Effects = __require('src/core/effects.js');
 // or Proxy trap is inspected in the Taunt hypothesis path.
 const LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const LIVE_MECHANICS_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS = Object.getOwnPropertyDescriptors;
+const LIVE_MECHANICS_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const LIVE_MECHANICS_DEFINE_PROPERTY = Object.defineProperty;
 const LIVE_MECHANICS_ARRAY_IS_ARRAY = Array.isArray;
 const LIVE_MECHANICS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const LIVE_MECHANICS_REFLECT_APPLY = Reflect.apply;
@@ -1146,6 +1149,74 @@ const seenAegisLogIds = new Set();
     return states.value;
   }
 
+  // The hypothesis materializer takes a structuredClone snapshot. Never pass
+  // caller-owned row prototypes, source-sidecar accessors or inherited tags
+  // through that boundary: copy only own enumerable data descriptors, and
+  // retain a sidecar only when its prototype is plain/null. The Taunt reducer
+  // has already required exact source tags for rows that may receive a tuple;
+  // invalid sidecars remain absent and their effect stays in unmodeled coverage.
+  function snapshotRosterForHypothesisMaterializer(roster) {
+    if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(roster)) return null;
+    const output = new Array(roster.length);
+    for (let rowIndex = 0; rowIndex < roster.length; rowIndex += 1) {
+      const rowDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(roster, String(rowIndex));
+      if (!rowDescriptor || !hasOwnDataDescriptorValue(rowDescriptor)
+          || !rowDescriptor.value || typeof rowDescriptor.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(rowDescriptor.value)) return null;
+      const row = rowDescriptor.value;
+      let descriptors;
+      try {
+        descriptors = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS(row);
+      } catch (_rowError) {
+        return null;
+      }
+      const snapshot = {};
+      const keys = LIVE_MECHANICS_REFLECT_OWN_KEYS(descriptors);
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const key = keys[keyIndex];
+        const descriptor = descriptors[key];
+        if (key === 'sourceFieldStates') {
+          if (!descriptor || !hasOwnDataDescriptorValue(descriptor)
+              || descriptor.enumerable !== true
+              || !descriptor.value || typeof descriptor.value !== 'object'
+              || LIVE_MECHANICS_ARRAY_IS_ARRAY(descriptor.value)) continue;
+          let sidecarPrototype;
+          let sidecarDescriptors;
+          try {
+            sidecarPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(descriptor.value);
+            if (sidecarPrototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE && sidecarPrototype !== null) {
+              continue;
+            }
+            sidecarDescriptors = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS(descriptor.value);
+          } catch (_sidecarError) {
+            continue;
+          }
+          const sidecarSnapshot = {};
+          const sidecarKeys = LIVE_MECHANICS_REFLECT_OWN_KEYS(sidecarDescriptors);
+          for (let sidecarIndex = 0; sidecarIndex < sidecarKeys.length; sidecarIndex += 1) {
+            const sidecarKey = sidecarKeys[sidecarIndex];
+            const sidecarField = sidecarDescriptors[sidecarKey];
+            if (!sidecarField || !hasOwnDataDescriptorValue(sidecarField)
+                || sidecarField.enumerable !== true) continue;
+            LIVE_MECHANICS_DEFINE_PROPERTY(sidecarSnapshot, sidecarKey, {
+              value: sidecarField.value, enumerable: true, configurable: true, writable: true
+            });
+          }
+          LIVE_MECHANICS_DEFINE_PROPERTY(snapshot, key, {
+            value: sidecarSnapshot, enumerable: true, configurable: true, writable: true
+          });
+          continue;
+        }
+        if (!descriptor || !hasOwnDataDescriptorValue(descriptor) || !descriptor.enumerable) continue;
+        LIVE_MECHANICS_DEFINE_PROPERTY(snapshot, key, {
+          value: descriptor.value, enumerable: true, configurable: true, writable: true
+        });
+      }
+      output[rowIndex] = snapshot;
+    }
+    return output;
+  }
+
   function hasExactSourceStateTag(stateMap, field, expected) {
     try {
       const tag = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(stateMap, field);
@@ -1476,11 +1547,13 @@ const seenAegisLogIds = new Set();
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
   }
+  const materializerBaseline = snapshotRosterForHypothesisMaterializer(currentRoster);
+  if (!materializerBaseline) return null;
   return decisionModule.buildLiveHypothesisSet({
     matchId,
     turnNo,
     actorId,
-    baselineState: currentRoster,
+    baselineState: materializerBaseline,
     sourceCursor: eventEvidence.cursor,
     hypothesisGroups,
     unmodeledMechanics,
