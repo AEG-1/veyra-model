@@ -431,9 +431,19 @@ export function createUnattendedMatchmakingController({
 
   function applyResult(result, operation, requestId, matchId = null) {
     if (!result) return;
-    queueState = result.status;
     lastErrorCode = null;
 
+    if (result.status === 'rejected' && operation === 'reconcile' && pending) {
+      // The reconciliation endpoint rejected its own request; it did not
+      // establish the queue state or reject the original possibly-sent write.
+      // Preserve the last queue observation with the pending operation identity.
+      status = 'ambiguous_reconciliation_required';
+      lastErrorCode = 'MATCHMAKING_RECONCILIATION_REJECTED';
+      lastRequestOutcome = 'ambiguous';
+      return;
+    }
+
+    queueState = result.status;
     if (result.status === 'unavailable') {
       if (operation === 'join' || operation === 'start') {
         pending = MATCHMAKING_OBJECT_FREEZE({ operation, requestId, matchId });
