@@ -9832,8 +9832,30 @@ function advanceOwnerTurn(unit) {
     tauntSource: tauntStateAfter.source,
     effects: recipientTimedEffectPlan ? recipientTimedEffectPlan.nextEffects.length : 0 };
 }
+function isValidTimedModifierApplierId(value) {
+  return (typeof value === 'string'
+      && EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, value, []).length > 0)
+    || (typeof value === 'number' && EFFECTS_NUMBER_IS_FINITE(value));
+}
+
+function assertTimedModifierApplierId(value) {
+  if (isValidTimedModifierApplierId(value)) return value;
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Timed modifier applier ID must be a nonempty string or finite number'
+  );
+  error.code = 'STRATEGY_TIMED_MODIFIER_APPLIER_ID_INVALID';
+  error.field = 'applierId';
+  error.reason = 'invalid_identity';
+  throw error;
+}
+
+function timedModifierApplierIdKey(value) {
+  return typeof value === 'string' ? value : EFFECTS_STRING_CONSTRUCTOR(value);
+}
+
 function applyTimedModifier(unit, key, multiplier, turns, source = 'unknown', applierId = null) {
   if (!key || (!key.endsWith('_add') && !(multiplier >= 0)) || !EFFECTS_NUMBER_IS_FINITE(multiplier) || !EFFECTS_NUMBER_IS_SAFE_INTEGER(turns) || turns < 1) throw new TypeError('Invalid timed modifier');
+  if (applierId != null) assertTimedModifierApplierId(applierId);
   unit.effects = unit.effects || [];
   unit.effects.push({ key, multiplier, turns, source, applierId });
   return unit.effects[unit.effects.length - 1];
@@ -10293,6 +10315,9 @@ function prepareRecipientOwnedTimedEffectPlan(unit) {
 
     const applierField = readTimedModifierOwnField(effect, 'applierId', unitIndex, effectIndex);
     if (applierField.value != null) {
+      if (!isValidTimedModifierApplierId(applierField.value)) {
+        throw timedModifierStateError(unitIndex, effectIndex, 'applierId', 'invalid_identity');
+      }
       nextEffects.push(effect);
       continue;
     }
@@ -10318,6 +10343,7 @@ function advanceApplierAction(units, applierId, {
   if (typeof advanceAegis !== 'boolean') {
     throw new TypeError('advanceAegis must be boolean');
   }
+  assertTimedModifierApplierId(applierId);
   let unitList;
   if (EFFECTS_ARRAY_IS_ARRAY(units)) {
     unitList = [];
@@ -10329,7 +10355,7 @@ function advanceApplierAction(units, applierId, {
   }
   const expired = [];
   const plans = [];
-  const applierKey = String(applierId);
+  const applierKey = timedModifierApplierIdKey(applierId);
 
   // Validate every stored timer and every destination before changing the
   // first row. This also covers imported/legacy rows that bypassed
@@ -10404,12 +10430,16 @@ function advanceApplierAction(units, applierId, {
 
       const applierField = readTimedModifierOwnField(effect, 'applierId', unitIndex, effectIndex);
       const ownerId = applierField.value;
+      if (ownerId != null && !isValidTimedModifierApplierId(ownerId)) {
+        throw timedModifierStateError(unitIndex, effectIndex, 'applierId', 'invalid_identity');
+      }
       // Native non-attack resolvers may create a new timed modifier during
       // this action. Their caller can restrict advancement to the exact row
       // objects present before resolver execution so a new grant keeps its
       // full first-action duration.
       const existedBeforeAction = eligibleEffectRows === null || eligibleEffectRows.has(effect);
-      const advances = existedBeforeAction && ownerId != null && String(ownerId) === applierKey;
+      const advances = existedBeforeAction && ownerId != null
+        && timedModifierApplierIdKey(ownerId) === applierKey;
       if (!advances) {
         effectsAppendArrayValue(nextEffects, effect);
         continue;
