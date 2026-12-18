@@ -1325,6 +1325,47 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     candidate_resource_transition_preview_blocked_by_actor_state: 1
   }, { alive: true });
 
+  // The actor resource fraction and a candidate's transition preview must
+  // describe one read set. A late alive-descriptor callback may mutate a
+  // previously captured meter alias; do not keep the earlier full-meter
+  // fraction while marking only the transition preview unavailable.
+  {
+    const backingPublic = { alive: true, resource: 100, resourceMax: 100 };
+    let published = false;
+    const publicState = new Proxy(backingPublic, {
+      getOwnPropertyDescriptor(target, key) {
+        const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+        if (key === 'alive' && !published) {
+          published = true;
+          nativeDefineProperty(target, 'resource', {
+            ...nativeGetOwnPropertyDescriptor(target, 'resource'),
+            value: 75
+          });
+        }
+        return descriptor;
+      }
+    });
+    const coherentFeatures = Runner.buildActionFeatures({
+      perspective: { actorRef: 'self:1' },
+      units: [{ ref: 'self:1', side: 'self', public: publicState }]
+    }, {
+      skill: 'Slash', kind: 'attack',
+      resourceTransition: validTransition
+    }, '1v1', featureNames, skillNames);
+    assert.equal(published, true,
+      'the alive descriptor trap must run within the combined resource preview snapshot');
+    assert.equal(backingPublic.resource, 75,
+      'the caller-published resource update remains visible');
+    assert.equal(coherentFeatures.actor_resource_known, 0,
+      'a failed combined snapshot cannot leave an earlier actor resource fraction in the feature vector');
+    assert.equal(coherentFeatures.actor_resource_fraction, 0);
+    assert.equal(coherentFeatures.candidate_resource_transition_state_own_data_valid, 1,
+      'actor snapshot drift does not misclassify the valid transition descriptor');
+    assert.equal(coherentFeatures.candidate_resource_transition_preview_blocked_by_actor_state, 1,
+      'the Engine reports the drift as an actor-state preview block');
+    assert.equal(coherentFeatures.candidate_resource_transition_delta_known, 0);
+  }
+
   const inheritedAction = Object.assign(Object.create({
     resourceTransition: validTransition
   }), baseAction());
