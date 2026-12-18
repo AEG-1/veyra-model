@@ -245,6 +245,16 @@ function exerciseInvalidStart({ label, href, code }) {
       delete globalThis.__VEYRA_TEST_POISON_ITERATOR_CALLS__;
     `, context);
   }
+  assert.deepEqual(
+    vm.runInContext("Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty')", context),
+    originalHasOwnPropertyDescriptor,
+    label + ': cleanup restores the exact original hasOwnProperty descriptor'
+  );
+  assert.deepEqual(
+    vm.runInContext("Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)", context),
+    originalArrayIteratorDescriptor,
+    label + ': cleanup restores the exact original Array iterator descriptor'
+  );
 }
 
 const invalidContexts = [
