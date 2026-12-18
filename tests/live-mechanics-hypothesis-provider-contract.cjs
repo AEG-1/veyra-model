@@ -4269,6 +4269,48 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     'a non-enumerable Frostfire absence sidecar cannot authorize sensitivity worlds');
   assert.equal(nonEnumerableStateResult.coverage.generatedScenarioCount, 1,
     'a non-enumerable sidecar leaves only the unchanged baseline world');
+
+  // The provider snapshots caller rosters into plain data before the stricter
+  // LiveHypothesisDecision clone preflight. It must not drop inherited Frostfire
+  // state while retaining an own R244 "absent" marker.
+  const inheritedLedgerRoster = structuredClone(roster);
+  const inheritedLedgerRecipient = inheritedLedgerRoster.find(unit => unit.id === 'warrior-2');
+  Object.setPrototypeOf(inheritedLedgerRecipient, {
+    frostfireEffects: [{ remainingDamage: 12, totalDamage: 12, turns: 2, turnsRemaining: 2 }]
+  });
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: inheritedLedgerRoster, eventEvidence: frostfireEvidence
+  }), null,
+  'an inherited active Frostfire ledger must not disappear into an apparently empty materializer baseline');
+
+  // The legacy sourceFieldStates map is also part of the Frostfire absence
+  // proof. Inherited or accessor-backed nested tags cannot be dropped by the
+  // provider snapshot while the top-level sidecar still says "absent".
+  const inheritedLegacyMapRoster = structuredClone(roster);
+  const inheritedLegacyRecipient = inheritedLegacyMapRoster.find(unit => unit.id === 'warrior-2');
+  inheritedLegacyRecipient.sourceFieldStates = Object.create({ frostfireEffects: 'present' });
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: inheritedLegacyMapRoster, eventEvidence: frostfireEvidence
+  }), null,
+  'an inherited legacy Frostfire presence tag must not be lost during provider materialization');
+
+  const accessorLegacyMapRoster = structuredClone(roster);
+  const accessorLegacyRecipient = accessorLegacyMapRoster.find(unit => unit.id === 'warrior-2');
+  let legacyFrostfireGetterCalls = 0;
+  Object.defineProperty(accessorLegacyRecipient.sourceFieldStates, 'frostfireEffects', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      legacyFrostfireGetterCalls += 1;
+      return 'present';
+    }
+  });
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, currentRoster: accessorLegacyMapRoster, eventEvidence: frostfireEvidence
+  }), null,
+  'an accessor-backed legacy Frostfire tag cannot be erased while retaining a top-level absence marker');
+  assert.equal(legacyFrostfireGetterCalls, 0,
+    'the provider must classify nested Frostfire source accessors without invoking them');
 }
 
 // The formula descriptor callback is caller-controlled and can poison page
