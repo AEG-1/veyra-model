@@ -6765,7 +6765,8 @@ function normalizeShieldGrantIdentity(value, field) {
     shieldGrantIdentityFailure(field);
   }
   return EFFECTS_STRING_CONSTRUCTOR(value);
-}function resolveShieldGrantIdentity(snapshotId, suppliedApplierId) {
+}
+function resolveShieldGrantIdentity(snapshotId, suppliedApplierId) {
   const recipientId = normalizeShieldGrantIdentity(snapshotId, 'id');
   const resolvedApplierId = suppliedApplierId === undefined ? snapshotId : suppliedApplierId;
   const applierId = normalizeShieldGrantIdentity(resolvedApplierId, 'applierId');
@@ -7661,7 +7662,8 @@ function applyRadiantGuardShield(owner, { applierId, connectedHit = false } = {}
   return { status: 'granted', shieldAdded: amount, shieldAfter: owner.shield,
     recipientId: identity.recipientId, rate: 0.12, base: snapshot.maxHP,
     expiryClock: 'recipient_owner_turn_start', layer: { ...owner.radiantGuardShieldLayer } };
-}function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
+}
+function expireRadiantGuardShieldAtOwnerTurnStart(unit) {
   const state = validateRadiantGuardShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
 
@@ -7720,7 +7722,8 @@ function applySacredOathShield(owner, { applierId, connectedHit = false } = {}) 
     recipientId: identity.recipientId, rate: 0.18, base: snapshot.maxHP,
     recipientOwnerTurnsRemaining: 1, expiryClock: 'recipient_owner_turn_start',
     layer: { ...owner.sacredOathShieldLayer } };
-}function applyRadiantGuardSacredOathBundle(owner, { applierId, connectedHit = false } = {}) {
+}
+function applyRadiantGuardSacredOathBundle(owner, { applierId, connectedHit = false } = {}) {
   if (!owner || typeof owner !== 'object') {
     const error = new Error('Radiant Guard/Sacred Oath composite requires a living Paladin, connected hit, and self attribution');
     error.code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_OUTCOME_UNRESOLVED'; throw error;
@@ -7755,7 +7758,8 @@ function applySacredOathShield(owner, { applierId, connectedHit = false } = {}) 
     recipientId: identity.recipientId, components, componentAllocation: 'unresolved',
     expiryClock: 'recipient_owner_turn_start',
     bundle: { ...owner.radiantGuardSacredOathBundle, components: components.map(component => ({ ...component })) } };
-}function expireSacredOathAtOwnerTurnStart(unit) {
+}
+function expireSacredOathAtOwnerTurnStart(unit) {
   const state = validateSacredOathShieldLayerState(unit, { allowAbsent: false });
   if (!state) return { expired: false, shieldRemoved: 0, shieldAfter: Number(unit.shield) || 0 };
   if (Math.abs(unit.shield - state.remaining) > SHIELD_EPSILON) {
