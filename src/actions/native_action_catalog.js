@@ -2007,6 +2007,13 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
     fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a safe-integer token balance compatible with ${skill.name}`);
   }
+  const actorTokensMaxDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'tokensMax');
+  if (actorTokensMaxDescriptor && tokenBoundaryHasOwn(actorTokensMaxDescriptor, 'value')
+      && actorTokensMaxDescriptor.value === undefined) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      `actor ${actor.id} token maximum is present as undefined rather than a valid value or nullable sentinel`,
+      { field: 'tokensMax', reason: 'undefined_own_data' });
+  }
   if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
     fail('STRATEGY_TOKEN_MAX_MISMATCH', `actor ${actor.id} token maximum conflicts with ${skill.name} ledger`);
   }
