@@ -2898,11 +2898,9 @@ async function runGameClientEngineTurn({
         })),
         effectObservations: observed.effectObservations.map(row => ({
           ...actorTarget(row, { includeSkill: false }),
-          // Taunt can be the rider of an explicitly named skill such as
-          // Rampage Howl. Preserve only that narrow skill name for Taunt rows;
-          // the raw support/effect detail graph remains excluded.
-          ...(row.effect === 'Taunt' && row.skill && row.skill.name === 'Rampage Howl'
-            ? { skill: { name: row.skill.name } } : {}),
+          // Preserve only a boolean indicator for the one recognized Taunt
+          // skill family. Never forward the raw skill name from an effect row.
+          rampageHowl: row.effect === 'Taunt' && row.skill?.name === 'Rampage Howl',
           // Preserve only the typed event identity needed by the same-match
           // hypothesis consumer. Raw details, formulas, names and account
           // fields remain out of provider input.
