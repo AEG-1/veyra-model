@@ -7015,12 +7015,20 @@ async function main() {
     assert.deepEqual(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedPoisonHypothesisSet.coverage.unmodeledMechanics);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.status,
-      'baseline_diagnostic_only_unmodeled_mechanics');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
-    assert.equal(Object.hasOwn(
-      poisonTransportResult.decision.liveHypothesisAnalysis.recommendation, 'conditionalModeledScore'
-    ), false);
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
+      'conditional_candidate_with_unmodeled_mechanics');
+    const conditionalRecommendation =
+      poisonTransportResult.decision.liveHypothesisAnalysis.recommendation;
+    assert.equal(typeof conditionalRecommendation.candidateHandle, 'string');
+    assert.ok(Number.isFinite(conditionalRecommendation.conditionalModeledScore));
+    assert.equal(conditionalRecommendation.mechanicCoverageComplete, false);
+    assert.equal(conditionalRecommendation.modeledWorldCount, 2);
+    assert.equal(conditionalRecommendation.qualification,
+      'conditional_on_enumerated_mechanics_unmodeled_states_remain');
+    assert.deepEqual(conditionalRecommendation.unmodeledMechanics,
+      capturedPoisonHypothesisSet.coverage.unmodeledMechanics);
+    assert.equal(Object.hasOwn(conditionalRecommendation, 'worstCaseScore'), false,
+      'unmodeled Poison state must prevent any robust/worst-case score claim');
+    assert.equal(conditionalRecommendation.liveSubmissionAuthorized, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
     assert.deepEqual(poisonHypothesisWorldTurns, [null, null],
