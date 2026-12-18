@@ -688,11 +688,16 @@ let presentationRanking;
         id: 12345,
         name: 'Slash',
         descriptorMetadata: {
-          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v1',
+          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
           cooldownRemaining: null,
           chargesRemaining: 0,
           available: null,
-          sourceFieldsPresent: ['cooldownRemaining', 'chargesRemaining', 'available']
+          sourceFieldsPresent: ['cooldownRemaining', 'chargesRemaining', 'available'],
+          readinessSourceStates: {
+            cooldownRemaining: 'null',
+            chargesRemaining: 'number_zero',
+            available: 'null'
+          }
         }
       }
     }
@@ -707,10 +712,10 @@ let presentationRanking;
   });
   const nullFields = nullRanking.rankedCandidates[0].availabilityByWorld[0]
     .candidatePresentation.currentViewerDescriptorObservation;
-  assert.deepEqual(nullFields.cooldownRemaining,{status:'present_without_value',value:null});
-  assert.deepEqual(nullFields.chargesRemaining,{status:'observed',value:0},
+  assert.deepEqual(nullFields.cooldownRemaining,{status:'present_without_value',value:null,sourceState:'null'});
+  assert.deepEqual(nullFields.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'}, 
     'explicit zero charge count remains an observation');
-  assert.deepEqual(nullFields.available,{status:'present_without_value',value:null});
+  assert.deepEqual(nullFields.available,{status:'present_without_value',value:null,sourceState:'null'});
   assert.equal(nullRanking.rankedCandidates[0].status,'ranked',
     'null and zero UI descriptor observations remain non-authoritative');
 
