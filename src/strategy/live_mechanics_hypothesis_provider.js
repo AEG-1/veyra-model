@@ -91,20 +91,20 @@ function isProjectedFrostfireSourceFieldState(value) {
 
 function inspectProjectedOwnField(unit, field) {
   try {
-    const valueDescriptor = Object.getOwnPropertyDescriptor(unit, field);
+    const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
     if (valueDescriptor && !Object.prototype.hasOwnProperty.call(valueDescriptor, 'value')) {
       return { valid: false, present: true, value: undefined };
     }
-    const stateMapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+    const stateMapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
     if (!stateMapDescriptor
         || !Object.prototype.hasOwnProperty.call(stateMapDescriptor, 'value')) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
     const stateMap = stateMapDescriptor.value;
-    if (!stateMap || typeof stateMap !== 'object' || Array.isArray(stateMap)) {
+    if (!stateMap || typeof stateMap !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(stateMap)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
-    const stateDescriptor = Object.getOwnPropertyDescriptor(stateMap, field);
+    const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(stateMap, field);
     if (!stateDescriptor
         || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
         || typeof stateDescriptor.value !== 'string'
@@ -161,11 +161,11 @@ function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
 
 function readProjectedSourceFieldState(unit, field) {
   try {
-    const mapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+    const mapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
     if (!mapDescriptor || !Object.prototype.hasOwnProperty.call(mapDescriptor, 'value')
         || !mapDescriptor.value || typeof mapDescriptor.value !== 'object'
-        || Array.isArray(mapDescriptor.value)) return null;
-    const fieldDescriptor = Object.getOwnPropertyDescriptor(mapDescriptor.value, field);
+        || LIVE_MECHANICS_ARRAY_IS_ARRAY(mapDescriptor.value)) return null;
+    const fieldDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(mapDescriptor.value, field);
     return fieldDescriptor && Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
       && typeof fieldDescriptor.value === 'string' ? fieldDescriptor.value : null;
   } catch (_) {
@@ -186,17 +186,17 @@ function hasVerifiedDeadLifeState(unit) {
 
 function inspectJudgmentSealEffectProjection(unit) {
   try {
-    const effectsDescriptor = Object.getOwnPropertyDescriptor(unit, 'effects');
-    const presentDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldPresent');
-    const stateDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldState');
+    const effectsDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effects');
+    const presentDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effectsFieldPresent');
+    const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effectsFieldState');
     if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
         || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
         || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
         || presentDescriptor.value !== false || stateDescriptor.value !== 'missing'
-        || !Array.isArray(effectsDescriptor.value)) {
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(effectsDescriptor.value)) {
       return { valid: false, sourceMissing: false };
     }
-    const descriptors = Object.getOwnPropertyDescriptors(effectsDescriptor.value);
+    const descriptors = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS(effectsDescriptor.value);
     const keys = Reflect.ownKeys(descriptors);
     const length = descriptors.length;
     if (!length || !Object.prototype.hasOwnProperty.call(length, 'value')
@@ -211,10 +211,10 @@ function inspectJudgmentSealEffectProjection(unit) {
 }
 
 function readObservationUnitKey(participant) {
-  if (!participant || typeof participant !== 'object' || Array.isArray(participant)) return null;
+  if (!participant || typeof participant !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(participant)) return null;
   try {
-    const primary = Object.getOwnPropertyDescriptor(participant, 'unitKey');
-    const legacy = Object.getOwnPropertyDescriptor(participant, 'key');
+    const primary = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'unitKey');
+    const legacy = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'key');
     const descriptors = [primary, legacy];
     for (let descriptorIndex = 0; descriptorIndex < descriptors.length; descriptorIndex += 1) {
       const descriptor = descriptors[descriptorIndex];
@@ -235,8 +235,8 @@ const SESSION_RETAINED_AEGIS_ROWS = new WeakSet();
 function readOwnDataValue(value, field) {
   if (!value || typeof value !== 'object') return { valid: false, present: false };
   try {
-    if (Array.isArray(value)) return { valid: false, present: false };
-    const descriptor = Object.getOwnPropertyDescriptor(value, field);
+    if (LIVE_MECHANICS_ARRAY_IS_ARRAY(value)) return { valid: false, present: false };
+    const descriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(value, field);
     if (!descriptor) return { valid: false, present: false };
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       return { valid: false, present: true };
@@ -284,7 +284,7 @@ function reconcileAegisSessionActionRows({
   logRows, attackObservations, supportObservations, cursor, recognizedAegisRows,
   actionIntervals
 }) {
-  if (!Array.isArray(actionIntervals)) return null;
+  if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(actionIntervals)) return null;
   const intervalStarts = actionIntervals.map(interval => interval?.afterLogId);
   if (!intervalStarts.every(logId => Number.isSafeInteger(logId))) return null;
   const relevantToAnyRelation = logId => intervalStarts.some(afterLogId => logId > afterLogId);
@@ -375,7 +375,7 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
   const skillRecord = readOwnDataValue(row, 'skill');
   if (!skillRecord.present) return { recognized: false };
   if (!skillRecord.valid || !skillRecord.value
-      || typeof skillRecord.value !== 'object' || Array.isArray(skillRecord.value)) return invalid();
+      || typeof skillRecord.value !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(skillRecord.value)) return invalid();
   const skillNameValue = readOwnDataValue(skillRecord.value, 'name');
   if (!skillNameValue.present) return { recognized: false };
   if (!skillNameValue.valid) return invalid();
@@ -428,9 +428,9 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
       || !protectorAlive.valid || protectorAlive.value !== true
       || !recipientAlive.valid || recipientAlive.value !== true
       || !protectorHp.valid || typeof protectorHp.value !== 'number'
-      || !Number.isFinite(protectorHp.value) || protectorHp.value <= 0
+      || !LIVE_MECHANICS_NUMBER_IS_FINITE(protectorHp.value) || protectorHp.value <= 0
       || !recipientHp.valid || typeof recipientHp.value !== 'number'
-      || !Number.isFinite(recipientHp.value) || recipientHp.value <= 0) return invalid();
+      || !LIVE_MECHANICS_NUMBER_IS_FINITE(recipientHp.value) || recipientHp.value <= 0) return invalid();
 
   // This count is not part of the R246 source projection. It is derived
   // only by this session after counting same-protector actions across
@@ -453,13 +453,13 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
 }
 
 function readProjectedCombatClass(unit) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return null;
+  if (!unit || typeof unit !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(unit)) return null;
   const fieldNames = ['advanced_class_name', 'advancedClassName', 'class', 'role'];
   for (let fieldIndex = 0; fieldIndex < fieldNames.length; fieldIndex += 1) {
     const field = fieldNames[fieldIndex];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      descriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
     } catch (_) {
       return null;
     }
@@ -484,7 +484,7 @@ function buildLiveMechanicsHypothesisSet({
   if (typeof actorId !== 'string' || !actorId.trim()) {
     throw new TypeError('live hypothesis provider requires the bound current actor id');
   }
-  if (!Array.isArray(currentRoster) || currentRoster.length === 0
+  if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(currentRoster) || currentRoster.length === 0
       || !nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object'
       || !eventEvidence || typeof eventEvidence !== 'object') {
     throw new TypeError('live hypothesis provider requires the current roster, native/page mapping and same-response event evidence');
@@ -495,12 +495,12 @@ function buildLiveMechanicsHypothesisSet({
       || eventEvidence.cursor.sinceLogId > eventEvidence.cursor.lastLogId
       || LIVE_MECHANICS_STRING(eventEvidence.matchId) !== LIVE_MECHANICS_STRING(matchId)
       || Number(eventEvidence.turnNo) !== Number(turnNo)
-      || !Array.isArray(eventEvidence.logRows)
-      || !Array.isArray(eventEvidence.supportObservations)
+      || !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.logRows)
+      || !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.supportObservations)
       || (eventEvidence.effectObservations != null
-        && !Array.isArray(eventEvidence.effectObservations))
+        && !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.effectObservations))
       || (eventEvidence.attackObservations != null
-        && !Array.isArray(eventEvidence.attackObservations))) return null;
+        && !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.attackObservations))) return null;
 
   const nativeByBattleKey = new Map();
   const nativeMappingEntries = Object.entries(nativeIdToBattleKey);
@@ -1847,7 +1847,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         || !Number.isSafeInteger(row.logId)
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
-        || !Array.isArray(row.formulaFieldsPresent)
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
         || typeof skillName !== 'string' || !skillName.trim()
         || !actor || !target || !recipientId || !targetId || recipientId === targetId
         || !['ally', 'enemy'].includes(row.actor?.side)
@@ -1890,7 +1890,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         || !Number.isSafeInteger(row.logId)
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
-        || !Array.isArray(row.formulaFieldsPresent)
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
         || !readObservationUnitKey(row.actor)
         || !readObservationUnitKey(row.target)
         || !['ally', 'enemy'].includes(row.actor.side)
@@ -1907,7 +1907,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
 
     judgmentSealAttackCandidateCount += 1;
     const applierAlive = actor.alive === true
-      && Number.isFinite(actor.hp) && actor.hp > 0;
+      && LIVE_MECHANICS_NUMBER_IS_FINITE(actor.hp) && actor.hp > 0;
     const applierDead = hasVerifiedDeadLifeState(actor);
     const applierLifeState = applierAlive ? 'alive'
       : applierDead ? 'dead' : 'unresolved';
@@ -1947,7 +1947,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     sensitivity.patchEligible = sensitivity.patchEligible
       && effectsState.valid && effectsState.sourceMissing
       && applierLifeState !== 'unresolved'
-      && recipient.alive === true && Number.isFinite(recipient.hp) && recipient.hp > 0;
+      && recipient.alive === true && LIVE_MECHANICS_NUMBER_IS_FINITE(recipient.hp) && recipient.hp > 0;
   }
   // Exactly one same-response Judgment Seal attack row can support an
   // application sensitivity only when no same-response status observation
@@ -2210,10 +2210,10 @@ function createLiveMechanicsHypothesisSession({
         || LIVE_MECHANICS_STRING(evidence.matchId) !== matchId
         || !actorId
         || Number(evidence.turnNo) !== Number(input.turnNo)
-        || !Array.isArray(evidence.logRows)
-        || !Array.isArray(evidence.supportObservations)
-        || !Array.isArray(evidence.attackObservations)
-        || (evidence.effectObservations != null && !Array.isArray(evidence.effectObservations))) {
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.logRows)
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.supportObservations)
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.attackObservations)
+        || (evidence.effectObservations != null && !LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.effectObservations))) {
       return rejectUnverifiableInput('aegis_session_evidence_unverifiable', verifiedOwnerChanged);
     }
     const cursorDiscontinuity = !sessionOwnerChanged && lastCursor != null
@@ -2231,7 +2231,7 @@ function createLiveMechanicsHypothesisSession({
     activeMatchId = matchId;
     activeActorId = actorId;
 
-    const roster = Array.isArray(input.currentRoster) ? input.currentRoster : [];
+    const roster = LIVE_MECHANICS_ARRAY_IS_ARRAY(input.currentRoster) ? input.currentRoster : [];
     const nativeByBattleKey = new Map();
     const battleKeyByNativeId = new Map();
     const nativeMappingEntries = Object.entries(input.nativeIdToBattleKey || {});
@@ -2411,7 +2411,7 @@ function createLiveMechanicsHypothesisSession({
     }
     lastCursor = cursor.lastLogId;
     throwIfCoverageIncomplete();
-    const effectObservations = Array.isArray(evidence.effectObservations)
+    const effectObservations = LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.effectObservations)
       ? evidence.effectObservations : [];
     if (relations.size === 0 && effectObservations.length === 0) return null;
 
