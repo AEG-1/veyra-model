@@ -513,6 +513,49 @@ function snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible) {
     return { known: false };
   }
 
+  // The actor-observation projection deliberately omits malformed runtime
+  // values. Without the source-state labels, a malformed poisonTurns counter
+  // followed by a valid compatibility boolean would look like a legitimate
+  // boolean-only legacy record. When labels are available, require them to
+  // agree with both projected values and true absence before using Poison.
+  let knownnessDescriptor;
+  try {
+    knownnessDescriptor = Object.getOwnPropertyDescriptor(publicSource, 'poisonStatusKnownness');
+  } catch (_reflectionError) {
+    return { known: false };
+  }
+  if (knownnessDescriptor !== undefined) {
+    if (!isEnumerableOwnData(knownnessDescriptor)
+        || !knownnessDescriptor.value || typeof knownnessDescriptor.value !== 'object'
+        || Array.isArray(knownnessDescriptor.value)) {
+      return { known: false };
+    }
+    const knownness = knownnessDescriptor.value;
+    let turnsStateDescriptor;
+    let poisonedStateDescriptor;
+    try {
+      turnsStateDescriptor = Object.getOwnPropertyDescriptor(knownness, 'poisonTurns');
+      poisonedStateDescriptor = Object.getOwnPropertyDescriptor(knownness, 'poisoned');
+    } catch (_reflectionError) {
+      return { known: false };
+    }
+    if (!isEnumerableOwnData(turnsStateDescriptor)
+        || !isEnumerableOwnData(poisonedStateDescriptor)
+        || typeof turnsStateDescriptor.value !== 'string'
+        || typeof poisonedStateDescriptor.value !== 'string') {
+      return { known: false };
+    }
+    const validTurnsState = turnsPresent
+      ? turnsStateDescriptor.value === 'number_zero'
+        || turnsStateDescriptor.value === 'number_positive'
+      : turnsStateDescriptor.value === 'absent';
+    const validPoisonedState = poisonedPresent
+      ? poisonedStateDescriptor.value === 'boolean_true'
+        || poisonedStateDescriptor.value === 'boolean_false'
+      : poisonedStateDescriptor.value === 'absent';
+    if (!validTurnsState || !validPoisonedState) return { known: false };
+  }
+
   const turns = turnsPresent ? turnsDescriptor.value : undefined;
   const poisoned = poisonedPresent ? poisonedDescriptor.value : undefined;
   if (turnsPresent && (!Number.isSafeInteger(turns) || turns < 0)) {
