@@ -699,6 +699,7 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   const second = fighter('timed-applier-terminal-destination-source-second', 'enemy', [secondRow]);
   const appended = timedRow(5, 'other-caster');
   let effectsDescriptorReads = 0;
+  let publishedAtRead = null;
   let published = false;
   const proxySecond = new Proxy(second, {
     getOwnPropertyDescriptor(target, key) {
@@ -709,6 +710,7 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
         // the second sweep's source-array check has already completed.
         if (effectsDescriptorReads === 3 && !published) {
           published = true;
+          publishedAtRead = effectsDescriptorReads;
           firstRows.push(appended);
         }
       }
@@ -728,8 +730,10 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
       && error.reason === 'source_changed_after_preflight');
   assert.equal(published, true,
     'the final destination descriptor callback must publish the source update');
-  assert.equal(effectsDescriptorReads, 3,
+  assert.equal(publishedAtRead, 3,
     'the one-shot mutation must occur on the second preflight destination sweep');
+  assert.equal(effectsDescriptorReads, 4,
+    'the third confirmation sweep must re-read the destination after the mutation');
   assert.strictEqual(first.effects, firstParent,
     'the stale filtered parent must not replace the original source array');
   assert.strictEqual(first.effects[1], appended,
@@ -751,6 +755,7 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   const second = fighter('timed-applier-terminal-commit-source-second', 'enemy', [secondRow]);
   const appended = timedRow(5, 'other-caster');
   let effectsDescriptorReads = 0;
+  let publishedAtRead = null;
   let published = false;
   const proxySecond = new Proxy(second, {
     getOwnPropertyDescriptor(target, key) {
@@ -762,6 +767,7 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
         // its source scan has completed.
         if (effectsDescriptorReads === 7 && !published) {
           published = true;
+          publishedAtRead = effectsDescriptorReads;
           firstRows.push(appended);
         }
       }
@@ -781,8 +787,10 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
       && error.reason === 'source_changed_during_commit');
   assert.equal(published, true,
     'the final post-commit destination callback must publish the source update');
-  assert.equal(effectsDescriptorReads, 7,
+  assert.equal(publishedAtRead, 7,
     'the one-shot mutation must occur on the second post-commit destination sweep');
+  assert.equal(effectsDescriptorReads, 8,
+    'the third confirmation sweep must re-read the destination after the mutation');
   assert.strictEqual(first.effects, firstParent,
     'rollback restores the original source parent pointer');
   assert.strictEqual(first.effects[1], appended,
