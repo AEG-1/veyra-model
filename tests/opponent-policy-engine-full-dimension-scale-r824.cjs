@@ -635,8 +635,17 @@ function runWorkload({
   maxCells,
   horizonPlies,
   maxTotalBranches = BENCHMARK_MANIFEST.defaultMaxTotalBranches,
-  reusePrevalidatedRootActionSet = false
+  reusePrevalidatedRootActionSet = false,
+  expectedUnavailableReceiptCount = 0,
+  unavailableReceiptReason = null
 }) {
+  assert.ok(Number.isSafeInteger(expectedUnavailableReceiptCount)
+    && expectedUnavailableReceiptCount >= 0,
+    'expected unavailable continuation receipts must be a nonnegative safe integer');
+  assert.ok(expectedUnavailableReceiptCount === 0
+    ? unavailableReceiptReason == null
+    : typeof unavailableReceiptReason === 'string' && unavailableReceiptReason.length > 0,
+  'a nonzero unavailable continuation count must pin its exact reason');
   const selectedWorldIds = selectedWorlds.map(world => world.worldId);
   assert.ok(selectedWorlds.some(world => world.worldId.includes('-mechanics-baseline-')),
     'every paired mechanics workload must include the baseline mechanics world');
@@ -940,9 +949,19 @@ function runWorkload({
       }))
   );
   assert.equal(candidateOutcomeCount, expectedCandidateOutcomes);
-  assert.equal(issuedReceipts.length, expectedCandidateOutcomes,
-    'every candidate × state × mechanics × policy branch must issue its terminal continuation receipt; unavailable=' + JSON.stringify(unavailableReceiptDiagnostics));
-  assert.equal(unavailableReceipts.length, 0);
+  assert.equal(unavailableReceipts.length, expectedUnavailableReceiptCount,
+    'every candidate branch must have its expected continuation disposition; unavailable=' + JSON.stringify(unavailableReceiptDiagnostics));
+  assert.equal(issuedReceipts.length, expectedCandidateOutcomes - expectedUnavailableReceiptCount,
+    'every branch with a later same-actor decision must issue its simulator-created continuation receipt');
+  assert.ok(unavailableReceipts.every(row => row.continuationReceiptStatus === 'unavailable'
+    && row.continuationReceipt == null
+    && row.continuationReceiptUnavailableReason === unavailableReceiptReason
+    && row.complete === true
+    && row.terminal === true
+    && row.terminalOutcome
+    && ['policy_side_win', 'opponent_side_win', 'draw'].includes(row.terminalOutcome.outcome)
+    && row.terminalOutcome.terminalStateSha256 === row.finalStateSha256),
+  'an unavailable continuation must be a completed, known terminal branch with the manifest-pinned no-later-actor reason');
   assert.equal(providerCalls.rootPreflight, expectedCellCount,
     'each world-policy cell must still independently preflight its exact root candidate set');
   assert.equal(providerCalls.forcedRootSimulation,
@@ -1075,7 +1094,8 @@ function runWorkload({
       max: Math.max(...completedPlies),
       maxHorizonUtilization: Math.max(...completedPlies) / horizonPlies
     },
-    expectedContinuationReceiptCount: expectedCandidateOutcomes,
+    expectedContinuationReceiptCount: expectedCandidateOutcomes - expectedUnavailableReceiptCount,
+    expectedUnavailableContinuationReceiptCount: expectedUnavailableReceiptCount,
     issuedContinuationReceiptCount: issuedReceipts.length,
     unavailableContinuationReceiptCount: unavailableReceipts.length,
     rolloutHorizonPlies: horizonPlies,
@@ -1491,7 +1511,9 @@ const uniqueTopDecisionChoiceProbe = runUniqueTopDecisionChoiceProbe();
 const typical = runWorkload({
   label: 'typical', selectedWorlds: typicalWorlds, selectedCandidateSets: typicalCandidateSets,
   selectedPolicies: typicalPolicies, maxCells: typicalWorkload.maxCells,
-  horizonPlies: typicalWorkload.horizonPlies, maxTotalBranches: typicalWorkload.maxTotalBranches
+  horizonPlies: typicalWorkload.horizonPlies, maxTotalBranches: typicalWorkload.maxTotalBranches,
+  expectedUnavailableReceiptCount: typicalWorkload.expectedUnavailableContinuationReceiptCount,
+  unavailableReceiptReason: typicalWorkload.unavailableContinuationReceiptReason
 });
 assert.equal(typical.mechanicsWorldCount, mechanicsWorlds.length);
 assert.equal(typical.rolloutHorizonPlies, typicalWorkload.horizonPlies);
@@ -1520,7 +1542,9 @@ const typicalFullHorizon = runWorkload({
   selectedCandidateSets: candidateSetsForWorlds(typicalFullHorizonWorlds),
   selectedPolicies: typicalPolicies, maxCells: typicalFullHorizonWorkload.maxCells,
   horizonPlies: typicalFullHorizonWorkload.horizonPlies,
-  maxTotalBranches: typicalFullHorizonWorkload.maxTotalBranches
+  maxTotalBranches: typicalFullHorizonWorkload.maxTotalBranches,
+  expectedUnavailableReceiptCount: typicalFullHorizonWorkload.expectedUnavailableContinuationReceiptCount,
+  unavailableReceiptReason: typicalFullHorizonWorkload.unavailableContinuationReceiptReason
 });
 assert.equal(typicalFullHorizon.rolloutHorizonPlies, typicalFullHorizonWorkload.horizonPlies);
 assert.equal(typicalFullHorizon.expectedCellCount, typical.expectedCellCount);
@@ -1528,7 +1552,10 @@ assert.equal(typicalFullHorizon.completedCellCount, typical.completedCellCount);
 assert.equal(typicalFullHorizon.candidateOutcomeCount, typical.candidateOutcomeCount);
 assert.equal(typicalFullHorizon.terminalSemanticsSha256, typical.terminalSemanticsSha256,
   'raising the cap from 16 to 32 plies must not alter completed branches that terminalize by ply 8');
+assert.equal(typicalFullHorizon.expectedContinuationReceiptCount, typical.expectedContinuationReceiptCount);
+assert.equal(typicalFullHorizon.expectedUnavailableContinuationReceiptCount, typical.expectedUnavailableContinuationReceiptCount);
 assert.equal(typicalFullHorizon.issuedContinuationReceiptCount, typical.issuedContinuationReceiptCount);
+assert.equal(typicalFullHorizon.unavailableContinuationReceiptCount, typical.unavailableContinuationReceiptCount);
 
 const stressWorkload = BENCHMARK_MANIFEST.workloads.stress;
 assert.equal(stressWorkload.stateWorldsPerMechanics, stateWorldCountPerMechanics);
