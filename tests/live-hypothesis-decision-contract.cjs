@@ -1796,6 +1796,60 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 
   {
+    const outerSidecarRoster = structuredClone(frostfireBaseline);
+    const recipient = outerSidecarRoster.find(unit => unit.id === 'recipient');
+    delete recipient.sourceFieldStates;
+    let outerGetterCalls = 0;
+    Object.defineProperty(recipient, 'sourceFieldStates', {
+      enumerable: true,
+      get() {
+        outerGetterCalls += 1;
+        return { frostfireEffects: 'present' };
+      }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: outerSidecarRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an uninspectable legacy source-state map must not be replaced with an empty map before Frostfire validation');
+    assert.equal(outerGetterCalls, 0,
+      'legacy source-state map accessors must not execute during snapshot preflight');
+  }
+
+  {
+    const nestedSidecarRoster = structuredClone(frostfireBaseline);
+    const recipient = nestedSidecarRoster.find(unit => unit.id === 'recipient');
+    let legacyGetterCalls = 0;
+    Object.defineProperty(recipient.sourceFieldStates, 'frostfireEffects', {
+      enumerable: true,
+      get() {
+        legacyGetterCalls += 1;
+        return 'present';
+      }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: nestedSidecarRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an accessor-backed legacy Frostfire source tag must not disappear during sidecar detachment');
+    assert.equal(legacyGetterCalls, 0,
+      'legacy Frostfire source tag accessors must not execute during snapshot preflight');
+  }
+
+  {
+    const inheritedMapRoster = structuredClone(frostfireBaseline);
+    const recipient = inheritedMapRoster.find(unit => unit.id === 'recipient');
+    Object.setPrototypeOf(recipient, {
+      sourceFieldStates: { frostfireEffects: 'present' }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: inheritedMapRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an inherited legacy source-state map must not be erased while retaining a Frostfire absence marker');
+  }
+
+  {
     const inheritedLedgerRoster = structuredClone(frostfireBaseline);
     const recipient = inheritedLedgerRoster.find(unit => unit.id === 'recipient');
     Object.setPrototypeOf(recipient, {
