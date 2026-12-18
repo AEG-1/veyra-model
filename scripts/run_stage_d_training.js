@@ -479,6 +479,7 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'config/engine-module-inventory.json',
   'src/core/native_token_transition_contract.js',
   'src/core/native_transition.js',
+  'src/core/engine.js',
   'tests/current-viewer-token-cost-evidence.cjs',
   'tests/native-action-target-identity-contract-r817.cjs',
   'tests/native-token-ledger-settlement-transaction-contract.cjs',
