@@ -10,6 +10,9 @@ global.__require = id => require(path.join(__dirname, '..', id));
 global.__nativeRequire = require;
 global.nativeRequire = require;
 const StrategicCounterfactualRunner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const api = Object.freeze({
+  effects: global.__require('src/core/effects.js')
+});
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const { createGameClientActionTransport } = require('../runtime/adapters/game_client_action_transport.js');
@@ -1879,6 +1882,7 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     petDefenseRaw: 0,
     critChance: 0,
     critMultiplier: 1,
+    armorPenBuff: 0,
     retaliationCritChance: 0,
     retaliationCritMultiplier: 1,
     evadeChance: 0
