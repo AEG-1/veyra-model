@@ -555,6 +555,66 @@ assert.deepEqual(readAdvancedResource({ resource: 25 }, { max: 100 }), {
   }
 }
 
+// The shared read-set parameter is an implementation detail, not a public
+// validation bypass. Extra caller arguments must not disable standalone
+// source consistency checks on either exported snapshot API.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const actorBacking = { resource: 100, resourceMax: 100 };
+  let actorChanged = false;
+  const actor = new Proxy(actorBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'resourceMax' && !actorChanged) {
+        actorChanged = true;
+        nativeDefineProperty(target, 'resource', {
+          ...nativeGetOwnPropertyDescriptor(target, 'resource'),
+          value: 75
+        });
+      }
+      return descriptor;
+    }
+  });
+  assert.throws(
+    () => readAdvancedResource(actor, {}, []),
+    error => error?.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownResourceFields.includes('resource'),
+    'a caller-supplied third argument must not bypass resource alias validation'
+  );
+  assert.equal(actorChanged, true);
+  assert.equal(actorBacking.resource, 75,
+    'the caller-published resource value remains visible after rejection');
+
+  const transitionBacking = {
+    gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+  };
+  let transitionChanged = false;
+  const transition = new Proxy(transitionBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'gainOnlyIfAlive' && !transitionChanged) {
+        transitionChanged = true;
+        nativeDefineProperty(target, 'gain', {
+          ...nativeGetOwnPropertyDescriptor(target, 'gain'),
+          value: 10
+        });
+      }
+      return descriptor;
+    }
+  });
+  assert.throws(
+    () => snapshotResourceTransition(transition, []),
+    error => error?.code === 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID'
+      && error.field === 'gain'
+      && error.reason === 'source_changed_during_snapshot',
+    'a caller-supplied second argument must not bypass transition operand validation'
+  );
+  assert.equal(transitionChanged, true);
+  assert.equal(transitionBacking.gain, 10,
+    'the caller-published transition value remains visible after rejection');
+}
+
 // Resource aliases are one decision snapshot. A later alias descriptor
 // callback cannot change an earlier captured value and still produce a
 // successful canonical read.
