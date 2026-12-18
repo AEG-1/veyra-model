@@ -13,6 +13,8 @@ const DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558
 const CELL_ERROR_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const CELL_ERROR_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const CELL_ERROR_REFLECT_APPLY = Reflect.apply;
+const CELL_ERROR_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const CELL_ERROR_STRING_SLICE = String.prototype.slice;
 
 function safeCellErrorField(error, field) {
   if (!error || (typeof error !== 'object' && typeof error !== 'function')) return null;
@@ -21,7 +23,7 @@ function safeCellErrorField(error, field) {
     if (!descriptor
         || !CELL_ERROR_REFLECT_APPLY(CELL_ERROR_HAS_OWN_PROPERTY, descriptor, ['value'])
         || typeof descriptor.value !== 'string') return null;
-    return descriptor.value.slice(0, 120);
+    return CELL_ERROR_REFLECT_APPLY(CELL_ERROR_STRING_SLICE, descriptor.value, [0, 120]);
   } catch (_reflectionError) {
     return null;
   }
@@ -33,7 +35,7 @@ function safeCellErrorIndex(error, field) {
     const descriptor = CELL_ERROR_GET_OWN_PROPERTY_DESCRIPTOR(error, field);
     if (!descriptor
         || !CELL_ERROR_REFLECT_APPLY(CELL_ERROR_HAS_OWN_PROPERTY, descriptor, ['value'])
-        || !Number.isSafeInteger(descriptor.value) || descriptor.value < -1) return null;
+        || !CELL_ERROR_NUMBER_IS_SAFE_INTEGER(descriptor.value) || descriptor.value < -1) return null;
     return descriptor.value;
   } catch (_reflectionError) {
     return null;
