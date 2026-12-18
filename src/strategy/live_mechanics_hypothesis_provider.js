@@ -100,6 +100,41 @@ function hasInheritedFrostfireMaterializerField(prototype, fields) {
     for (let index = 0; index < fields.length; index += 1) {
       if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(current, fields[index])) return true;
     }
+
+    // sourceFieldStates is a generic ledger. Its inherited presence alone is
+    // not Frostfire evidence: inspect the map descriptor and its own/prototype
+    // Frostfire tags, and quarantine only when that map actually hides a
+    // Frostfire field or cannot be safely inspected.
+    const inheritedMapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+      current, 'sourceFieldStates'
+    );
+    if (inheritedMapDescriptor) {
+      if (!LIVE_MECHANICS_REFLECT_APPLY(
+        LIVE_MECHANICS_HAS_OWN_PROPERTY, inheritedMapDescriptor, ['value'])
+          || inheritedMapDescriptor.enumerable !== true
+          || !inheritedMapDescriptor.value
+          || typeof inheritedMapDescriptor.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(inheritedMapDescriptor.value)) return true;
+      const inheritedMap = inheritedMapDescriptor.value;
+      const inheritedMapPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(inheritedMap);
+      if ((inheritedMapPrototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE
+          && inheritedMapPrototype !== null)
+          || hasInheritedFrostfireMaterializerField(
+            inheritedMapPrototype, ['frostfireEffects', 'frostfireEffectsFieldState']
+          )) return true;
+      const legacyFrostfireDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        inheritedMap, 'frostfireEffects'
+      );
+      if (legacyFrostfireDescriptor
+          && (!LIVE_MECHANICS_REFLECT_APPLY(
+            LIVE_MECHANICS_HAS_OWN_PROPERTY, legacyFrostfireDescriptor, ['value'])
+            || legacyFrostfireDescriptor.enumerable !== true
+            || legacyFrostfireDescriptor.value !== 'absent')) return true;
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        inheritedMap, 'frostfireEffectsFieldState'
+      )) return true;
+    }
+
     current = LIVE_MECHANICS_GET_PROTOTYPE_OF(current);
   }
   return false;
