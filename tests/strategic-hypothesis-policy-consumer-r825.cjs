@@ -1069,9 +1069,9 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
     });
   };
   const hostileOptions = new Proxy(policyOptionsBacking, {
-    getPrototypeOf(target) {
+    getOwnPropertyDescriptor(target, key) {
       poisonRealm();
-      return Reflect.getPrototypeOf(target);
+      return Object.getOwnPropertyDescriptor(target, key);
     }
   });
   let poisonedResult;
