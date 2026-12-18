@@ -566,6 +566,10 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
       observedState = actorObservableInheritedFieldState(unit, field);
     } else if (!actorObservationHasOwn(descriptor, 'value')) {
       observedState = 'accessor';
+    } else if (descriptor.enumerable !== true) {
+      // A non-enumerable runtime member is own data, but not a source-visible
+      // public observation. Do not promote it to the same certainty as JSON data.
+      observedState = 'non_enumerable';
     } else {
       present = true;
       value = descriptor.value;
@@ -638,8 +642,13 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
     if (typeof key !== 'string' || !actorObservationHasOwn(allowedFields, key)) continue;
     const entry = snapshot.descriptors[key];
     if (!entry) continue;
+    const isRuntimeStateField = actorObservationHasOwn(
+      ACTOR_OBSERVABLE_RUNTIME_STATE_FIELD_TYPES, key
+    );
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeSource, key, {
-      configurable: true, enumerable: true, writable: true,
+      configurable: true,
+      enumerable: isRuntimeStateField ? entry.enumerable === true : true,
+      writable: true,
       value: actorObservationHasOwn(entry, 'value') ? entry.value : undefined
     });
   }
