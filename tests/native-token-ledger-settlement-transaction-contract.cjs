@@ -138,7 +138,11 @@ function noMutationResolver({ state }) {
   const supplied = action();
   supplied.legalityEvidence = {
     runtimeDecisionBinding: {
-      providerId: 'veyra-r244-current-viewer-me-skills-v1'
+      decisionKey: 'policy-token-readiness:decision:1:token-ledger-owner:aaaaaaaaaaaaaaaaaaaaaaaa',
+      decisionStateSha256: 'a'.repeat(64),
+      invocation: 1,
+      providerId: 'veyra-r244-current-viewer-me-skills-v1',
+      providerConfigSha256: 'b'.repeat(64)
     },
     currentViewerSkillDescriptor: {
       source: 'test-fixture/current-viewer-descriptor',
