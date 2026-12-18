@@ -12,6 +12,9 @@ const SourceResponseIdentity = require('../runtime/adapters/source_response_iden
 const currentViewerSkillDescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const currentViewerTargetProvider = require('../src/actions/current_viewer_target_provider.js');
 const advancedResource = global.__require('src/core/advanced_resource.js');
+const effects = global.__require('src/core/effects.js');
+const combatEngine = global.__require('src/core/engine.js');
+const { RandomStream } = global.__require('src/core/random_triggers.js');
 const combatMath = require('../src/core/combat_math.js');
 
 function battlePayload() {
@@ -1980,9 +1983,63 @@ function addCombatProfile(row, values = {}) {
   assert.equal(exchange.retalBase, 31.5,
     'same-response target defense channels feed the maintained Engine retaliation formula');
 
+  // Exercise the production deterministic resolver, not only its arithmetic
+  // helper. Effects.makeCombatant supplies the simulator-owned shield/status
+  // ledger; all seven current combat channels below come directly from the
+  // R244 bridge, with no cross-actor attack-stat projection.
+  function engineCombatant(unit) {
+    return effects.makeCombatant({
+      id: unit.id,
+      side: unit.side,
+      class: unit.class,
+      hp: unit.hp ?? 100,
+      maxHP: unit.maxHP ?? 100,
+      shield: unit.shield ?? 0,
+      resource: 0,
+      resourceMax: 100,
+      attackCore: unit.attackCore ?? 0,
+      attackEquipment: unit.attackEquipment ?? 0,
+      petAttackContribution: unit.petAttackContribution ?? 0,
+      defenseCore: unit.defenseCore ?? 0,
+      defenseEquipment: unit.defenseEquipment ?? 0,
+      petDefenseContribution: unit.petDefenseContribution ?? 0,
+      petDefenseRaw: unit.petDefenseRaw ?? 0,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      chaosMarks: 0
+    });
+  }
+  const engineActor = engineCombatant(actor);
+  const engineTarget = engineCombatant(target);
+  const engineResult = combatEngine.resolveAttack({
+    attacker: engineActor,
+    defender: engineTarget,
+    skill: { name: 'Slash' },
+    eventKey: 'r244-current-actor-profile-engine-consumption',
+    rng: new RandomStream(9042),
+    procConfig: [],
+    combatants: [engineActor, engineTarget],
+    resourceTransition: null
+  });
+  assert.equal(engineResult.clash.attackerScore, 155);
+  assert.equal(engineResult.clash.defenderScore, 67.5);
+  assert.equal(engineResult.base.targetBase, 190,
+    'the maintained resolveAttack path consumes the bridged attack channels');
+  assert.equal(engineResult.base.retalBase, 31.5,
+    'the maintained resolveAttack path consumes the bridged target defense channels');
+
   const changedPayload = battlePayload();
   addCombatProfile(changedPayload.teams.ally.players_by_num['1'], {
     attack_core_effective: 141
+  });
+  addCombatProfile(changedPayload.teams.enemy.players_by_num['1'], {
+    defense_core_effective: 60,
+    equipment_defense: 15,
+    pet_defense_contribution: 6,
+    pet_defense_raw_total: 30
   });
   const changedBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: changedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
@@ -1992,6 +2049,20 @@ function addCombatProfile(row, values = {}) {
     'the same account/turn with a new response uses the new actor profile rather than a cached prior value');
   assert.notEqual(changedActor.currentCombatProfile.lastLogId, null);
   assert.notEqual(changedActor.attackCore, actor.attackCore);
+  const changedEngineResult = combatEngine.resolveAttack({
+    attacker: engineCombatant(changedActor),
+    defender: engineCombatant(changedBridge.roster.find(unit => unit.side === 'enemy')),
+    skill: { name: 'Slash' },
+    eventKey: 'r244-current-actor-profile-engine-consumption-updated',
+    rng: new RandomStream(9042),
+    procConfig: [],
+    combatants: changedBridge.roster.map(engineCombatant),
+    resourceTransition: null
+  });
+  assert.equal(changedEngineResult.base.targetBase, 201,
+    'a new same-response actor attack channel changes the maintained Engine damage base');
+  assert.equal(changedEngineResult.base.retalBase, 31.5,
+    'the unchanged same-response target defense channels preserve retaliation base');
 }
 
 // Missing profile channels are not synthesized as zero. A complete seven-field
