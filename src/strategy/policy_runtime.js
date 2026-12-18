@@ -2,6 +2,7 @@
 const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   reflectApply: Reflect.apply,
   arrayIsArray: Array.isArray,
+  arrayConstructor: Array,
   arrayMap: Array.prototype.map,
   arrayFilter: Array.prototype.filter,
   arrayFlatMap: Array.prototype.flatMap,
@@ -84,11 +85,11 @@ function policySnapshotDenseArray(value) {
     return { status: 'invalid_length', value: [] };
   }
 
-  const snapshot = new Array(lengthDescriptor.value);
+  const snapshot = new POLICY_RUNTIME_INTRINSICS.arrayConstructor(lengthDescriptor.value);
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
     let descriptor;
     try {
-      descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, String(index));
+      descriptor = POLICY_RUNTIME_INTRINSICS.objectGetOwnPropertyDescriptor(value, `${index}`);
     } catch (_reflectionError) {
       return { status: 'reflection_failure', value: [] };
     }
