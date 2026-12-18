@@ -3885,7 +3885,7 @@ for (const configure of [
     assert.deepEqual(builderCalls, [5],
       'four recipient lifecycle groups plus the shared two-option allocation-policy group reach the decision builder');
     assert.ok(expandedAegisSet,
-      'the complete 162-world Aegis lifecycle/allocation product fits under the 256-world ceiling');
+      'the complete 162-world Aegis lifecycle/allocation product fits under the 512-world ceiling');
     assert.equal(expandedAegisSet.coverage.hypothesisGroupCount, 5);
     assert.equal(expandedAegisSet.coverage.generatedScenarioCount, 162);
     assert.equal(expandedAegisSet.coverage.optionCoverageComplete, true);
@@ -3926,9 +3926,9 @@ for (const configure of [
         }
       }
     });
-    assert.deepEqual(overBudgetCalls, [{ groupCount: 8, maxScenarioCount: 256 }]);
+    assert.deepEqual(overBudgetCalls, [{ groupCount: 8, maxScenarioCount: 512 }]);
     assert.equal(overBudgetSet, null,
-      'the 6,480-world Aegis/status cross-product is withheld instead of truncating below the 256-world ceiling');
+      'the 6,480-world Aegis/status cross-product is withheld instead of truncating below the 512-world ceiling');
   }
 
   // Six unresolved Aegis recipients (three on each side) each have two
