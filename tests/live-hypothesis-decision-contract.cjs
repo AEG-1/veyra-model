@@ -360,7 +360,7 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   // The direct materializer also uses module-captured reflection primitives
   // when a source-owned Proxy poisons page globals during descriptor reads.
   {
-    const poisonRoster = structuredClone(tauntBaseline ? baselineState : baselineState);
+    const poisonRoster = structuredClone(baselineState);
     poisonRoster[2].alive = true;
     poisonRoster[2].hp = 90;
     const baseTags = {
@@ -407,11 +407,40 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
       }
     });
     poisonRoster[2].sourceFieldStates = proxyTags;
+    const poisonGroups = [{
+      id: 'taunt-source-reflection-poison',
+      rationale: 'The direct materializer must retain the same exact own-data Taunt boundary under poisoned page reflection intrinsics.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'inactive',
+          assumption: 'No active caster-owned Taunt remains.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'enemy',
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null }
+          }]
+        },
+        {
+          id: 'active',
+          assumption: 'One post-cast caster-owned Taunt action remains.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'enemy',
+            path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+            op: 'set',
+            value: { tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
+          }]
+        }
+      ]
+    }];
     let poisonedResult;
     try {
       poisonedResult = LiveHypothesis.buildLiveHypothesisSet({
         matchId: 7001, turnNo: 4, actorId: 'actor',
-        baselineState: poisonRoster, sourceCursor, hypothesisGroups: tauntGroups
+        baselineState: poisonRoster, sourceCursor, hypothesisGroups: poisonGroups
       });
     } finally {
       for (let index = 0; index < poisonedTargets.length; index += 1) {
