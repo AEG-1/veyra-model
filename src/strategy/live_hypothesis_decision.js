@@ -504,18 +504,40 @@ function candidateIdentity(action) {
   return stableJson(material);
 }
 function rosterIdentity(roster) {
-  if (!Array.isArray(roster) || roster.length === 0) throw new TypeError('hypothesis world requires a nonempty roster');
-  const ids = new Set();
-  return roster.map((unit, index) => {
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(roster) || roster.length === 0) {
+    throw new TypeError('hypothesis world requires a nonempty roster');
+  }
+  // This identity pass runs after caller-owned provider traps may have
+  // executed. Use indexed reads and a bounded insertion sort rather than
+  // ambient Array/Set prototype methods from the mutable page realm.
+  const identity = new LIVE_EMPTY_ARRAY_CONSTRUCTOR(roster.length);
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
     record(unit, 'world roster unit ' + index);
     const id = String(unit.id ?? '');
     const side = String(unit.side ?? '');
-    if (!id || !['ally', 'enemy'].includes(side) || ids.has(id)) {
+    if (!id || (side !== 'ally' && side !== 'enemy')) {
       throw new TypeError('hypothesis world roster requires unique ids and ally/enemy sides');
     }
-    ids.add(id);
-    return { id, side, position: unit.position ?? unit.slot ?? null };
-  }).sort((a, b) => a.id.localeCompare(b.id));
+    for (let prior = 0; prior < index; prior += 1) {
+      if (identity[prior].id === id) {
+        throw new TypeError('hypothesis world roster requires unique ids and ally/enemy sides');
+      }
+    }
+    identity[index] = { id, side, position: unit.position ?? unit.slot ?? null };
+  }
+  // Roster sizes are bounded by the game team capacity. A simple insertion
+  // sort avoids dispatch through caller-poisonable Array.prototype.sort.
+  for (let index = 1; index < identity.length; index += 1) {
+    const value = identity[index];
+    let cursor = index;
+    while (cursor > 0 && identity[cursor - 1].id > value.id) {
+      identity[cursor] = identity[cursor - 1];
+      cursor -= 1;
+    }
+    identity[cursor] = value;
+  }
+  return identity;
 }
 function validateAegisPatch({ roster, unitId, path, op, value }) {
   if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'aegisProtections' || op !== 'set') {
