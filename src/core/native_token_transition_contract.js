@@ -24,6 +24,8 @@ const TYPE_ERROR = TypeError;
 const ERROR = Error;
 const RANGE_ERROR = RangeError;
 const STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
+const STRING_SLICE = String.prototype.slice;
+const STRING_ENDS_WITH = String.prototype.endsWith;
 const STRING_TRIM = String.prototype.trim;
 
 function hasOwn(value, key) {
@@ -324,6 +326,15 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
         decisionBinding, 'decisionStateSha256', 'runtimeDecisionBinding.decisionStateSha256');
       if (!isSha256Hex(decisionStateSha256)) {
         tokenReadinessFailure('runtimeDecisionBinding.decisionStateSha256', 'not_sha256_hex');
+      }
+      const actionActorId = ownEnumerableDataValue(action, 'actorId', 'action.actorId');
+      if (typeof actionActorId !== 'string' || !actionActorId.trim()) {
+        tokenReadinessFailure('action.actorId', 'missing_or_invalid');
+      }
+      const expectedDecisionKeySuffix = ':' + actionActorId + ':'
+        + REFLECT_APPLY(STRING_SLICE, decisionStateSha256, [0, 24]);
+      if (!REFLECT_APPLY(STRING_ENDS_WITH, decisionKey, [expectedDecisionKeySuffix])) {
+        tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'actor_identity_mismatch');
       }
       const invocation = ownEnumerableDataValue(
         decisionBinding, 'invocation', 'runtimeDecisionBinding.invocation');
