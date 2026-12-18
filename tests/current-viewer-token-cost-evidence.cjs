@@ -19,6 +19,7 @@ const CurrentViewerNativeLegalActionProvider =
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const NativeTransition = __require('src/core/native_transition.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
+const StrategicCounterfactualRunner = __require('src/strategy/strategic_counterfactual_runner.js');
 const { validateR509SkillCostEvidenceTranche } =
   require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
 
@@ -1734,6 +1735,27 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     costRuleAuthority: 'canonical_fixed_game_rule',
     currentViewerCostFieldPresent: true
   }, 'the real legal candidate provenance and exact token delta reach the default Native outcome event');
+
+  const counterfactualTrace = [];
+  const counterfactualResult = StrategicCounterfactualRunner.resolveAction(
+    bridge.roster,
+    { ...candidate, skill: candidate.skill.name },
+    'r244-revive-token-settlement-counterfactual',
+    counterfactualTrace
+  );
+  assert.equal(counterfactualTrace.length, 1);
+  const tracedEvent = counterfactualResult.event;
+  assert.deepEqual(tracedEvent.tokenSettlement, event.tokenSettlement,
+    'the paired counterfactual runner must carry the exact Native settlement record');
+  assert.equal(tracedEvent.tokenTransition.cost, event.tokenSettlement.cost);
+  assert.equal(tracedEvent.tokenTransition.requestedGain, event.tokenSettlement.declaredGain,
+    'the legacy summary alias retains its declared-gain semantics');
+  assert.equal(tracedEvent.tokenTransition.eligibleGain, event.tokenSettlement.requestedGain,
+    'the counterfactual summary exposes the post-gate eligible gain separately');
+  assert.equal(tracedEvent.tokenTransition.settlementSchema, 'veyra.native_token_settlement.v1');
+  assert.deepEqual(tracedEvent.tokenTransition.provenance, event.tokenSettlement.provenance,
+    'settlement provenance survives the strategic counterfactual trace boundary');
+  assert.equal(counterfactualResult.afterState.find(unit => unit.id === bridge.actorId).tokens, 30);
 }
 
 (async () => {
