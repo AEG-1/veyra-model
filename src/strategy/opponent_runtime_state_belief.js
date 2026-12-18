@@ -2514,6 +2514,10 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
       if (readinessSourceState === 'undefined' && !sourceField) {
         throw new TypeError(label + ' undefined readiness state is missing its source field: ' + spec.field);
       }
+      if (readinessSourceState === 'multiple_aliases'
+          && arraySome(spec.sourceFields, field => !sourcePresent.has(field))) {
+        throw new TypeError(label + ' readiness alias conflict is missing a declared alias: ' + spec.field);
+      }
       fields[spec.field] = {
         value: null,
         knownness: readinessKnownness,
@@ -2527,10 +2531,6 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceR
         sourceWireState: readinessSourceState
       };
       continue;
-    }
-    if (readinessSourceState === 'multiple_aliases'
-        && !spec.sourceFields.every(field => sourcePresent.has(field))) {
-      throw new TypeError(label + ' readiness alias conflict is missing a declared alias: ' + spec.field);
     }
     if (!sourceField) {
       fields[spec.field] = {
