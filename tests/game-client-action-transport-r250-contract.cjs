@@ -6438,10 +6438,20 @@ async function main() {
           !Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')), true,
         'the base R244 adapter remains honest about its missing Aegis ledger projection');
         for (const unit of input.roster) {
+          // Keep the observed event recipient (ally:2) unprojected so its
+          // event-backed active/expired duration hypotheses remain available.
+          // Every other row receives only a synthetic explicit-empty ledger;
+          // this prevents unrelated unprojected recipient envelopes without
+          // converting the event recipient into a known-empty source ledger.
+          if (bridge.nativeIdToBattleKey[unit.id] === 'ally:2') continue;
           Object.defineProperty(unit, 'aegisProtections', {
             value: [], enumerable: true, writable: true, configurable: true
           });
         }
+        assert.equal(input.roster.find(unit =>
+          bridge.nativeIdToBattleKey[unit.id] === 'ally:2'
+        )?.aegisProtections, undefined,
+        'the observed Aegis event recipient remains unprojected for its own duration hypotheses');
         return input;
       },
       legalActionsProvider(roster, actorId, context) {
@@ -6496,7 +6506,7 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
       JSON.stringify(liveResult.decision.liveHypothesisAnalysisStatus));
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 240,
-      'the synthetic Engine-input fixture explicitly models every Aegis ledger, so the complete 3 × 2 × 2 × 4 × 5 Aegis/status product stays within the 256-world bound');
+      'the synthetic Engine-input fixture models every non-event-recipient ledger and preserves the event-backed recipient duration axis, yielding the complete 3 × 2 × 2 × 4 × 5 product within the 256-world bound');
     const liveScenarioGroups = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
       .scenarioCoverage.optionCoverageByGroup;
     assert.equal(Object.keys(liveScenarioGroups).length, 5,
@@ -6507,7 +6517,7 @@ async function main() {
       'the live Engine path must retain its independent Aegis allocation uncertainty');
     assert.equal(Object.keys(liveScenarioGroups).some(groupId =>
       groupId === 'aegis-unprojected-whole-roster-ledger-envelope'), false,
-    'the whole-roster envelope is reserved for unprojected recipients; the positive fixture supplies explicit own-data ledgers for every row');
+    'the event recipient remains the only intentionally unprojected living ally; all other rows have synthetic explicit own-data ledgers so no foreign-recipient envelope is needed');
     assert.deepEqual(aegisAllocationGroup[1], [
       'cap_each_participant_at_available_hp',
       'redistribute_overflow_to_other_participant'
