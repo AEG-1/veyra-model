@@ -149,6 +149,96 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   assert.deepEqual(tauntBaseline[2], tauntBaselineBefore[2],
     'Taunt hypothesis generation must not mutate the source-bound caster baseline');
 
+  const nullPrototypeSidecar = structuredClone(tauntBaseline);
+  nullPrototypeSidecar[2].sourceFieldStates = Object.assign(Object.create(null), {
+    alive: 'boolean_true',
+    hp: 'number_positive',
+    tauntTurnsRemaining: 'absent',
+    tauntSkipNextOwnerEnd: 'absent',
+    tauntSource: 'absent'
+  });
+  const nullPrototypeResult = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: nullPrototypeSidecar, sourceCursor, hypothesisGroups: tauntGroups
+  });
+  assert.equal(nullPrototypeResult.coverage.hypothesisGroupCount, 1,
+    'a complete null-prototype sidecar is a valid own-data representation');
+
+  // Reflection traps mutate the page realm after the initial snapshot. The
+  // Taunt validator must continue using its module-captured intrinsics.
+  {
+    const poisonedBaseline = structuredClone(tauntBaseline);
+    const originalObjectGetOwn = Object.getOwnPropertyDescriptor;
+    const originalObjectGetProto = Object.getOwnPropertyDescriptor(Object, 'getPrototypeOf');
+    const nativeReflectGetOwn = Reflect.getOwnPropertyDescriptor;
+    const nativeReflectGetProto = Reflect.getPrototypeOf;
+    let poisonedCalls = 0;
+    let poisoned = false;
+    const poison = () => {
+      poisonedCalls += 1;
+      throw new Error('ambient reflection intrinsic must not run after Taunt source trap');
+    };
+    const sidecar = new Proxy({
+      alive: 'boolean_true',
+      hp: 'number_positive',
+      tauntTurnsRemaining: 'absent',
+      tauntSkipNextOwnerEnd: 'absent',
+      tauntSource: 'absent'
+    }, {
+      getPrototypeOf(target) {
+        if (!poisoned) {
+          poisoned = true;
+          Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+            configurable: true, writable: true, value: poison
+          });
+          Object.defineProperty(Object, 'getPrototypeOf', {
+            configurable: true, writable: true, value: poison
+          });
+        }
+        return nativeReflectGetProto(target);
+      },
+      ownKeys(target) {
+        if (!poisoned) {
+          poisoned = true;
+          Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+            configurable: true, writable: true, value: poison
+          });
+          Object.defineProperty(Object, 'getPrototypeOf', {
+            configurable: true, writable: true, value: poison
+          });
+        }
+        return Reflect.ownKeys(target);
+      },
+      getOwnPropertyDescriptor(target, key) {
+        if (!poisoned) {
+          poisoned = true;
+          Object.defineProperty(Object, 'getOwnPropertyDescriptor', {
+            configurable: true, writable: true, value: poison
+          });
+          Object.defineProperty(Object, 'getPrototypeOf', {
+            configurable: true, writable: true, value: poison
+          });
+        }
+        return nativeReflectGetOwn(target, key);
+      }
+    });
+    poisonedBaseline[2].sourceFieldStates = sidecar;
+    let poisonedResult;
+    try {
+      poisonedResult = LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001, turnNo: 4, actorId: 'actor',
+        baselineState: poisonedBaseline, sourceCursor, hypothesisGroups: tauntGroups
+      });
+    } finally {
+      Object.defineProperty(Object, 'getOwnPropertyDescriptor', originalObjectGetOwn);
+      Object.defineProperty(Object, 'getPrototypeOf', originalObjectGetProto);
+    }
+    assert.equal(poisoned, true);
+    assert.equal(poisonedCalls, 0,
+      'Taunt validation must not re-read mutable page reflection functions after source proxies');
+    assert.equal(poisonedResult.coverage.hypothesisGroupCount, 1);
+  }
+
   const missingSourceLedger = structuredClone(tauntBaseline);
   delete missingSourceLedger[2].sourceFieldStates;
   assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
