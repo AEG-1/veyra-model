@@ -638,15 +638,19 @@ function normalizeContext(value, label) {
     // Capture exact source-array identity before detaching. A copied
     // non-enumerable metadata property is not issuer proof: NativeActionCatalog
     // keeps a private WeakMap brand for each exact issued action array.
+    let sourceResultDescriptors = null;
     let sourceActionsDescriptor = null;
     let sourceIssuerMetadataDescriptor = null;
     let sourceIssuerVerified = false;
     if (result !== null && typeof result === 'object'
         && !R824_CAPTURED_ARRAY_IS_ARRAY(result)) {
-      sourceActionsDescriptor = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
-        result, 'actions'
-      );
+      // Capture the provider result's entire own-descriptor set once. The
+      // exact actions descriptor used for issuer verification is also the
+      // descriptor set supplied to snapshotPlainDataTree below; do not let a
+      // second Proxy reflection sweep substitute a different action array.
+      sourceResultDescriptors = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(result);
       assertR824CallerIntrinsicsIntact();
+      sourceActionsDescriptor = sourceResultDescriptors.actions;
       if (sourceActionsDescriptor
           && R824_CAPTURED_REFLECT_APPLY(
             R824_CAPTURED_OBJECT_HAS_OWN_PROPERTY, sourceActionsDescriptor, ['value']
@@ -672,7 +676,9 @@ function normalizeContext(value, label) {
     // Detach provider output before R173 performs any reads or validation.
     // A lazy Proxy may defer its ownKeys/descriptor traps until downstream;
     // materializing here ensures those traps run inside this guarded boundary.
-    const detached = snapshotPlainDataTree(result, label + '.legalActionsProvider result');
+    const detached = snapshotPlainDataTree(
+      result, label + '.legalActionsProvider result', { nodes: 0 }, 0, sourceResultDescriptors
+    );
     if (R824_CAPTURED_ARRAY_IS_ARRAY(detached?.actions)) {
       const actionsMetadataDescriptor = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
         detached.actions, '_nativeDecisionMetadata'
@@ -729,7 +735,9 @@ function normalizeContext(value, label) {
   };
 }
 
-function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
+function snapshotPlainDataTree(
+  value, label, state = { nodes: 0 }, depth = 0, preloadedOwnDescriptors = null
+) {
   state.nodes += 1;
   if (state.nodes > 100000 || depth > 20) {
     throw new R824_CAPTURED_TYPE_ERROR(label + ' exceeds the bounded world snapshot size');
@@ -749,7 +757,8 @@ function snapshotPlainDataTree(value, label, state = { nodes: 0 }, depth = 0) {
   try {
     isArray = R824_CAPTURED_ARRAY_IS_ARRAY(value);
     prototype = R824_CAPTURED_OBJECT_GET_PROTOTYPE_OF(value);
-    descriptors = R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    descriptors = preloadedOwnDescriptors
+      || R824_CAPTURED_OBJECT_GET_OWN_PROPERTY_DESCRIPTORS(value);
     // Scan once after all caller-controlled reflection traps for this object.
     assertR824CallerIntrinsicsIntact();
   } catch (_error) {
