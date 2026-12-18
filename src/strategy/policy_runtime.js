@@ -21,7 +21,7 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
 });
 function runtimeArrayIsArray(value) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(
-    POLICY_RUNTIME_INTRINSICS.arrayIsArray, Array, [value]);
+    POLICY_RUNTIME_INTRINSICS.arrayIsArray, null, [value]);
 }
 function policyIsArray(value) {
   try {
