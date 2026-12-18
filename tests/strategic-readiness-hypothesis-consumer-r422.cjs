@@ -292,6 +292,49 @@ const unavailableResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses(
 assert.equal(unavailableResult.readinessHypotheses.find(row =>
   row.id === 'explicit_unavailable_blocks').status, 'withheld_all_candidates_blocked');
 
+// Boolean availability is known only when the wire-state label agrees with
+// the own-data value. Both contradiction directions must remain unknown.
+for (const [label, value, sourceState] of [
+  ['false_labeled_true', false, 'boolean_true'],
+  ['true_labeled_false', true, 'boolean_false']
+]) {
+  const contradictoryAvailability = descriptorAction({
+    cooldownRemaining: 0,
+    cooldownSourceState: 'number_zero',
+    chargesRemaining: 2,
+    chargesSourceState: 'number_positive',
+    available: value,
+    availableSourceState: sourceState
+  });
+  const contradictoryResult = Consumer.scoreStrategicMovesAcrossReadinessHypotheses({
+    hypothesisSet,
+    actorId: 'actor',
+    legalActions: [contradictoryAvailability],
+    candidateSetProvider: () => ({
+      legalActions: [contradictoryAvailability],
+      complete: true
+    }),
+    policyOptions
+  });
+  assert.equal(contradictoryResult.observationCoverage.complete, false, label);
+  assert.equal(contradictoryResult.recommendation.status,
+    'withheld_incomplete_readiness_evidence', label);
+  const explicitUnavailableProfile = contradictoryResult.readinessHypotheses.find(row =>
+    row.id === 'explicit_unavailable_blocks');
+  assert.equal(explicitUnavailableProfile.status,
+    'withheld_incomplete_readiness_evidence', label);
+  assert.deepEqual(explicitUnavailableProfile.blockedCandidateHandles, [], label);
+  assert.equal(explicitUnavailableProfile.unknownCandidateHandles.length, 1, label);
+  const anyObservedBlockProfile = contradictoryResult.readinessHypotheses.find(row =>
+    row.id === 'any_observed_block');
+  assert.equal(anyObservedBlockProfile.status,
+    'withheld_incomplete_readiness_evidence', label);
+  assert.deepEqual(anyObservedBlockProfile.blockedCandidateHandles, [], label);
+  assert.equal(anyObservedBlockProfile.unknownCandidateHandles.length, 1, label);
+  assert.ok(anyObservedBlockProfile.unknownFields.some(row =>
+    row.field === 'available'), label);
+}
+
 const staleBinding = descriptorAction({
   cooldownRemaining: 2,
   cooldownSourceState: 'number_positive',
