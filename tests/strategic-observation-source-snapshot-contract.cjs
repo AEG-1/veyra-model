@@ -161,6 +161,59 @@ function projectedOpponent(input) {
   assert.equal(nestedGetterCalls, 0);
 }
 
+// Exercise the actual selector-input wrapper: it clones raw actions before
+// their final legal-action projection, so resourceTransition must be sanitized
+// before that clone can invoke an outer or nested getter.
+{
+  function selectorInputFor(action) {
+    return buildActorObservableSelectorInput({
+      roster: makeRoster(),
+      actorId: 'ally-1',
+      perspectiveSide: 'ally',
+      legalActions: [action],
+      ply: 0
+    });
+  }
+  let outerGetterCalls = 0;
+  const outerAccessorAction = {
+    actorId: 'ally-1', targetId: 'enemy-1',
+    skill: { name: 'Slash', kind: 'atk' }, kind: 'atk'
+  };
+  Object.defineProperty(outerAccessorAction, 'resourceTransition', {
+    enumerable: true,
+    get() {
+      outerGetterCalls += 1;
+      return { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true };
+    }
+  });
+  const outerInput = selectorInputFor(outerAccessorAction);
+  assert.equal(outerInput.candidates.length, 1,
+    'an outer transition accessor cannot remove an otherwise-valid selector candidate');
+  assert.equal(Object.prototype.hasOwnProperty.call(outerInput.candidates[0], 'resourceTransition'), false);
+  assert.equal(outerGetterCalls, 0,
+    'the selector wrapper sanitizes an outer transition accessor before structuredClone');
+
+  let nestedGetterCalls = 0;
+  const nestedTransition = {};
+  Object.defineProperty(nestedTransition, 'gain', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 25;
+    }
+  });
+  const nestedInput = selectorInputFor({
+    actorId: 'ally-1', targetId: 'enemy-1',
+    skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+    resourceTransition: nestedTransition
+  });
+  assert.equal(nestedInput.candidates.length, 1,
+    'nested transition accessors cannot abort or remove selector candidates');
+  assert.equal(Object.prototype.hasOwnProperty.call(nestedInput.candidates[0], 'resourceTransition'), false);
+  assert.equal(nestedGetterCalls, 0,
+    'the selector wrapper does not clone an unsafe nested transition object');
+}
+
 // Public event observations must not expose the private skill that produced
 // a passive/status effect. Action events retain their skill label, and an
 // already-public own skillName field remains distinct from a skill-derived name.

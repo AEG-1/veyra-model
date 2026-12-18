@@ -1190,6 +1190,48 @@ function deepFreezeSelectorInput(value) {
 // The selector boundary is shared by counterfactual training and the live
 // decision path. Native identities/action metadata are replaced by structural
 // refs/handles before any learned feature callback is invoked.
+function cloneActorObservableLegalAction(action) {
+  if (!action || typeof action !== 'object') return structuredClone(action);
+
+  // structuredClone reads enumerable getters. Snapshot the transition slot
+  // first, omit it from the clone source, then reattach only validated reducer
+  // operands. This keeps outer/nested resourceTransition accessors out of the
+  // pre-projection clone boundary while retaining the established clone
+  // semantics for the action's other fields.
+  let safeResourceTransition;
+  let hasSafeResourceTransition = false;
+  let transitionDescriptor;
+  try {
+    transitionDescriptor =
+      ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, 'resourceTransition');
+  } catch (_transitionDescriptorError) {
+    transitionDescriptor = null;
+  }
+  if (transitionDescriptor && transitionDescriptor.enumerable
+      && actorObservationHasOwn(transitionDescriptor, 'value')
+      && transitionDescriptor.value !== undefined) {
+    try {
+      safeResourceTransition = snapshotResourceTransition(transitionDescriptor.value);
+      hasSafeResourceTransition = true;
+    } catch (_invalidTransitionError) {
+      // Invalid transition metadata is unknown and does not remove a candidate.
+    }
+  }
+
+  const cloneSource = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  const keys = ACTOR_OBSERVATION_OBJECT_KEYS(action);
+  for (const key of keys) {
+    if (key === 'resourceTransition') continue;
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
+    if (!descriptor || !descriptor.enumerable) continue;
+    cloneSource[key] = actorObservationHasOwn(descriptor, 'value')
+      ? descriptor.value : action[key];
+  }
+  const safe = structuredClone(cloneSource);
+  if (hasSafeResourceTransition) safe.resourceTransition = safeResourceTransition;
+  return safe;
+}
+
 function buildActorObservableSelectorInput({ roster, actorId, legalActions, perspectiveSide, ply, schedulerState = null }) {
   if (!Array.isArray(roster) || !Array.isArray(legalActions)) throw new TypeError('roster and legalActions arrays are required');
   const sideCounts = new Map();
@@ -1224,7 +1266,7 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
   const safeActorId = idMap.get(String(actorId));
   if (!safeActorId) throw new RangeError('actor-observable selector could not map the active actor');
   const safeActions = legalActions.map(action => {
-    const safe = structuredClone(action);
+    const safe = cloneActorObservableLegalAction(action);
     safe.actorId = idMap.get(String(action.actorId ?? actorId));
     if (safe.actorId == null) throw new RangeError('actor-observable legal action has an unmapped actor');
     if (action.targetId != null) {
