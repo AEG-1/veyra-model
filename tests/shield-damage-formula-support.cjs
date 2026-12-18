@@ -406,6 +406,52 @@ async function main() {
       'a discarded layer write leaves the captured layer descriptor unchanged');
   }
 
+  // A nested Proxy trap can mutate a later aggregate destination before
+  // its staged write has run. Rollback must restore the full captured write
+  // set, including that not-yet-attempted root destination.
+  {
+    let unit = null;
+    let aggregateSideEffect = false;
+    const layerTarget = { remaining: 20, capacity: 30, turnsRemaining: 1 };
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(layerTarget, 'remaining');
+    let remainingWriteCalls = 0;
+    const layer = new Proxy(layerTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      defineProperty(target, key, descriptor) {
+        if (key === 'remaining' && descriptor.value === 10) {
+          remainingWriteCalls += 1;
+          const aggregate = Object.getOwnPropertyDescriptor(unit, 'shield');
+          Object.defineProperty(unit, 'shield', { ...aggregate, value: 5 });
+          aggregateSideEffect = true;
+          return true; // Discard the layer write after corrupting the future root write.
+        }
+        return Reflect.defineProperty(target, key, descriptor);
+      }
+    });
+    unit = makeCombatant('apply-damage-proxy-mutates-unattempted-aggregate', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    unit.oathShieldLayer = layer;
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(unit, 'shield');
+    assert.throws(
+      () => api.effects.applyDamage(unit, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'postcondition_mismatch'
+        && error.rollbackVerified === true,
+      'the commit must roll back a later destination changed by an earlier Proxy side effect'
+    );
+    assert.equal(aggregateSideEffect, true);
+    assert.equal(remainingWriteCalls, 2,
+      'the failed layer write and its defensive restore both execute');
+    assert.equal(unit.hp, 100);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(unit, 'shield'), originalShieldDescriptor,
+      'rollback must restore the not-yet-attempted aggregate destination');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), originalLayerDescriptor,
+      'rollback must restore the nested layer descriptor as well');
+  }
+
   // If a later aggregate write throws after a layer has changed, rollback
   // restores the earlier layer before returning a typed failure. A rejected
   // no-op restore of the already-original aggregate is verified by descriptor.

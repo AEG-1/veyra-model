@@ -6257,7 +6257,10 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
     // while rejecting an unnecessary restore of a destination that never
     // changed. The final descriptor sweep determines whether rollback is
     // actually proven.
-    for (let index = attemptedWrites - 1; index >= 0; index -= 1) {
+    // A descriptor trap can mutate any staged destination as a side
+    // effect, including one whose own write has not yet been attempted.
+    // Restore the entire captured write set, not only the committed prefix.
+    for (let index = writes.length - 1; index >= 0; index -= 1) {
       const write = writes[index];
       try {
         EFFECTS_OBJECT_DEFINE_PROPERTY(write.owner, write.key, write.descriptor);
