@@ -273,7 +273,7 @@ assert.equal(roster.every(unit =>
   });
   assert.ok(recipientSets.some(sets => sets.includes('paladin-3|warrior-2')
       && sets.includes('paladin-3|warrior-4')),
-    'a no-foreign-protection alternative retains the second eligible ally');
+    'the no-foreign-protection alternative retains both eligible allies in pair candidates');
   assert.ok(recipientSets.some(sets => !sets.some(ids => ids.split('|').includes('warrior-4'))),
     'a foreign-protector alternative removes only the protected recipient from the candidate domain');
   assert.ok(expandedAegis.coverage.unmodeledMechanics.some(row =>
