@@ -131,6 +131,182 @@ async function main() {
     activeLayers: []
   });
 
+  // Shield inspection is a read-only projection. It must consume own data
+  // descriptors and reject accessor/inherited state without executing it.
+  {
+    const accessorUnit = makeCombatant('shield-ledger-top-level-accessor', {
+      hp: 100, maxHP: 100, shield: 15
+    });
+    let getterCalls = 0;
+    Object.defineProperty(accessorUnit, 'shield', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 15; }
+    });
+    const accessorDescriptor = Object.getOwnPropertyDescriptor(accessorUnit, 'shield');
+    assert.throws(
+      () => api.shieldLedger.inspectShieldLedger(accessorUnit),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'shield'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'top-level shield accessors are never invoked during inspection');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(accessorUnit, 'shield'), accessorDescriptor,
+      'rejected top-level accessors remain unchanged');
+  }
+
+  {
+    const nestedAccessorUnit = makeCombatant('shield-ledger-nested-accessor', {
+      hp: 100, maxHP: 100, shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 20, turnsRemaining: 1 }
+    });
+    let getterCalls = 0;
+    Object.defineProperty(nestedAccessorUnit.oathShieldLayer, 'remaining', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 20; }
+    });
+    assert.throws(
+      () => api.shieldLedger.inspectShieldLedger(nestedAccessorUnit),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'oathShieldLayer.remaining'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'nested shield accessors are never invoked during inspection');
+  }
+
+  {
+    const inheritedUnit = makeCombatant('shield-ledger-inherited', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    delete inheritedUnit.shield;
+    const prototype = Object.create(Object.getPrototypeOf(inheritedUnit));
+    Object.defineProperty(prototype, 'shield', {
+      configurable: true,
+      enumerable: true,
+      value: 20,
+      writable: true
+    });
+    Object.setPrototypeOf(inheritedUnit, prototype);
+    assert.throws(
+      () => api.shieldLedger.inspectShieldLedger(inheritedUnit),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'shield'
+        && error.reason === 'inherited_property'
+    );
+  }
+
+  {
+    const proxyTarget = makeCombatant('shield-ledger-reflection-failure', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    const proxy = new Proxy(proxyTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'shield') throw new Error('injected shield descriptor failure');
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    assert.throws(
+      () => api.shieldLedger.inspectShieldLedger(proxy),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'shield'
+        && error.reason === 'reflection_failure'
+        && error.cause instanceof Error
+    );
+  }
+
+  {
+    const bundleUnit = makeCombatant('shield-ledger-bundle-accessor', {
+      hp: 100, maxHP: 100, shield: 30
+    });
+    bundleUnit.radiantGuardSacredOathBundle = {
+      remaining: 30,
+      grantedTotal: 30,
+      applierId: bundleUnit.id,
+      expiryClock: 'recipient_owner_turn_start',
+      componentAllocation: 'unresolved',
+      components: [
+        { source: 'radiant_guard', rate: 0.12, granted: 12 },
+        { source: 'sacred_oath', rate: 0.18, granted: 18 }
+      ]
+    };
+    let getterCalls = 0;
+    Object.defineProperty(bundleUnit.radiantGuardSacredOathBundle.components[0], 'granted', {
+      configurable: true,
+      enumerable: true,
+      get() { getterCalls += 1; return 12; }
+    });
+    assert.throws(
+      () => api.shieldLedger.inspectShieldLedger(bundleUnit),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'radiantGuardSacredOathBundle.components[0].granted'
+        && error.reason === 'own_accessor'
+    );
+    assert.equal(getterCalls, 0, 'component accessors are never invoked during bundle inspection');
+  }
+
+  {
+    // Each source field is captured once; later reads cannot replace the
+    // aggregate value used to reconcile a co-grant bundle.
+    const backing = makeCombatant('shield-ledger-single-snapshot', {
+      hp: 100, maxHP: 100, shield: 30
+    });
+    backing.radiantGuardSacredOathBundle = {
+      remaining: 30,
+      grantedTotal: 30,
+      applierId: backing.id,
+      expiryClock: 'recipient_owner_turn_start',
+      componentAllocation: 'unresolved',
+      components: [
+        { source: 'radiant_guard', rate: 0.12, granted: 12 },
+        { source: 'sacred_oath', rate: 0.18, granted: 18 }
+      ]
+    };
+    let shieldDescriptorReads = 0;
+    const proxy = new Proxy(backing, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'shield') {
+          shieldDescriptorReads += 1;
+          if (shieldDescriptorReads > 1) {
+            throw new Error('shield descriptor was re-read');
+          }
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const ledger = api.shieldLedger.inspectShieldLedger(proxy);
+    assert.equal(ledger.aggregate, 30);
+    assert.equal(ledger.trackedTotal, 30);
+    assert.equal(shieldDescriptorReads, 1,
+      'bundle reconciliation reuses the original aggregate snapshot');
+  }
+
+  {
+    const iteratorUnit = makeCombatant('shield-ledger-poisoned-array-iterator', {
+      hp: 100, maxHP: 100, shield: 20
+    });
+    const originalIterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+    let iteratorCalls = 0;
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      configurable: true,
+      enumerable: originalIterator.enumerable,
+      writable: true,
+      value() {
+        iteratorCalls += 1;
+        throw new Error('poisoned page Array iterator');
+      }
+    });
+    let iteratorLedger;
+    try {
+      iteratorLedger = api.shieldLedger.inspectShieldLedger(iteratorUnit);
+    } finally {
+      Object.defineProperty(Array.prototype, Symbol.iterator, originalIterator);
+    }
+    assert.equal(iteratorCalls, 0, 'shield inspection must not dispatch through the page Array iterator');
+    assert.equal(iteratorLedger.aggregate, 20);
+    assert.equal(iteratorLedger.genericRemaining, 20);
+  }
+
   // With exactly one active Oathshield source, a known damage transaction
   // consumes only that layer and reports shield-blocked vs HP-removed amounts.
   const oath = makeCombatant('oath-shield', {
