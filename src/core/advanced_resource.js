@@ -653,10 +653,26 @@ const CAPTURED_RESOURCE_FORMULA_FIELDS = Object.freeze([
   'before', 'after', 'max', 'consumed_before_gain'
 ]);
 
-function invalidResourceTransitionInput(field) {
+function invalidResourceTransitionInput(field, reason = 'malformed') {
   const error = new TypeError('resourceTransition ' + field + ' must be an own data property');
-  error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
-  error.field = field;
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID',
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'field', {
+    value: field,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'reason', {
+    value: reason,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
   throw error;
 }
 
@@ -667,7 +683,7 @@ function readOwnResourceTransitionField(record, field, path) {
   } catch (_reflectionError) {
     // Proxy reflection traps can execute here, but their exceptions are
     // normalized without reading caller-controlled error properties.
-    invalidResourceTransitionInput(path);
+    invalidResourceTransitionInput(path, 'reflection_failed');
   }
   if (!descriptor) {
     let inherited;
@@ -675,13 +691,13 @@ function readOwnResourceTransitionField(record, field, path) {
       inherited = field in record;
     } catch (_reflectionError) {
       // The `in` operator can also invoke a Proxy has trap.
-      invalidResourceTransitionInput(path);
+      invalidResourceTransitionInput(path, 'reflection_failed');
     }
-    if (inherited) invalidResourceTransitionInput(path);
+    if (inherited) invalidResourceTransitionInput(path, 'inherited');
     return { present: false, value: undefined };
   }
   if (!resourceTransitionHasOwn(descriptor, 'value')) {
-    invalidResourceTransitionInput(path);
+    invalidResourceTransitionInput(path, 'accessor');
   }
   return { present: true, value: descriptor.value };
 }
