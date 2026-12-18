@@ -412,7 +412,17 @@ const originalRunCounterfactualActionComparison = runner.runCounterfactualAction
 let evaluation;
 try {
   runner.runCounterfactualActionComparison = function captureR824ReviveComparison(args) {
-    const comparison = originalRunCounterfactualActionComparison(args);
+    let comparison;
+    try {
+      comparison = originalRunCounterfactualActionComparison(args);
+    } catch (error) {
+      // The ensemble records a typed omission for a failed cell. Preserve the
+      // originating call stack in CI output so lifecycle/ownership regressions
+      // can be traced to the exact preview or committed Engine consumer.
+      process.stderr.write('[R824 Revive counterfactual stack]\\n'
+        + String(error && error.stack || error) + '\\n');
+      throw error;
+    }
     capturedRuns.push({
       scenarioId: args.scenarios[0].scenarioId,
       policyId: args.opponentPolicyId,
