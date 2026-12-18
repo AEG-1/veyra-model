@@ -485,76 +485,69 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
 // Taunt option extraction happens after target preflight and uses data
 // descriptors only. Own/inherited getters must not execute before the tuple
 // transaction, while inherited data-backed options retain ordinary semantics.
-for (const probe of [
-  {
-    label: 'own source accessor',
-    expectedField: 'source',
-    expectedReason: 'own_accessor',
-    makeOptions() {
-      const options = { turns: 1 };
-      Object.defineProperty(options, 'source', {
-        enumerable: true,
-        get() { this.getterCalls += 1; return 'Taunt'; }
-      });
-      return options;
-    }
-  },
-  {
-    label: 'inherited turns accessor',
-    expectedField: 'turns',
-    expectedReason: 'inherited_accessor',
-    makeOptions() {
-      const prototype = {};
-      Object.defineProperty(prototype, 'turns', {
-        enumerable: true,
-        get() { this.getterCalls += 1; return 2; }
-      });
-      return Object.create(prototype);
-    }
-  }
-]) {
-  const actor = makeActor('native-taunt-options-' + probe.label.replace(/ /g, '-'));
+{
+  const actor = makeActor('native-taunt-options-own-source-accessor');
   const before = {
     turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
     skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
     source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
   };
-  const options = probe.makeOptions();
   let getterCalls = 0;
-  Object.defineProperty(options, 'getterCalls', {
-    value: 0, writable: true, enumerable: false, configurable: true
+  const options = { turns: 1 };
+  Object.defineProperty(options, 'source', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 'Taunt';
+    }
   });
-  // The accessors close over this object only to count attempted invocation.
-  if (probe.label === 'own source accessor') {
-    const descriptor = Object.getOwnPropertyDescriptor(options, 'source');
-    Object.defineProperty(options, 'source', {
-      enumerable: true,
-      configurable: true,
-      get() { getterCalls += 1; return descriptor.get.call(options); }
-    });
-  } else {
-    const prototype = Object.getPrototypeOf(options);
-    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'turns');
-    Object.defineProperty(prototype, 'turns', {
-      enumerable: true,
-      configurable: true,
-      get() { getterCalls += 1; return descriptor.get.call(options); }
-    });
-  }
-
   assert.throws(
     () => effects.applyTaunt(actor, options),
     error => error.code === 'STRATEGY_TAUNT_OPTIONS_INVALID'
-      && error.field === probe.expectedField
-      && error.reason === probe.expectedReason,
-    probe.label + ' must be rejected by descriptor inspection'
+      && error.field === 'source'
+      && error.reason === 'own_accessor',
+    'an own source accessor must be rejected by descriptor inspection'
   );
-  assert.equal(getterCalls, 0, probe.label + ' must never execute');
+  assert.equal(getterCalls, 0, 'own source getter must never execute');
   assert.deepEqual({
     turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
     skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
     source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
-  }, before, probe.label + ' must preserve the full Taunt tuple');
+  }, before, 'own source accessor must preserve the full Taunt tuple');
+}
+
+{
+  const actor = makeActor('native-taunt-options-inherited-turns-accessor');
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  let getterCalls = 0;
+  const prototype = { source: 'Taunt' };
+  Object.defineProperty(prototype, 'turns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 2;
+    }
+  });
+  const options = Object.create(prototype);
+  assert.throws(
+    () => effects.applyTaunt(actor, options),
+    error => error.code === 'STRATEGY_TAUNT_OPTIONS_INVALID'
+      && error.field === 'turns'
+      && error.reason === 'inherited_accessor',
+    'an inherited turns accessor must be rejected by descriptor inspection'
+  );
+  assert.equal(getterCalls, 0, 'inherited turns getter must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, 'inherited turns accessor must preserve the full Taunt tuple');
 }
 
 {
