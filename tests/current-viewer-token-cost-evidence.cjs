@@ -1634,6 +1634,21 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     advanced_resource_name: 'Rage'
   };
 
+  // The paired counterfactual runner validates the complete mechanics state
+  // for every simulated combatant. These are explicit fixture-only current
+  // observations, not production defaults for missing client fields.
+  for (const unit of [
+    payload.teams.ally.players_by_num['1'],
+    payload.teams.enemy.players_by_num['1'],
+    payload.teams.ally.players_by_num['2']
+  ]) {
+    unit.chaosMarks = 0;
+    unit.stunTurns = 0;
+    unit.burnTurns = 0;
+    unit.burnDamagePenaltyActive = false;
+    unit.burnActionPending = false;
+  }
+
   const normalized = gameClientState.normalizeGameClientBattleState(payload, {
     pageUserId: 'u-1',
     myBattleSide: 'ally'
