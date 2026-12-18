@@ -9833,7 +9833,8 @@ function advanceOwnerTurn(unit) {
     effects: recipientTimedEffectPlan ? recipientTimedEffectPlan.nextEffects.length : 0 };
 }
 function isValidTimedModifierApplierId(value) {
-  return (typeof value === 'string' && value.length > 0)
+  return (typeof value === 'string'
+      && EFFECTS_REFLECT_APPLY(EFFECTS_STRING_TRIM, value, []).length > 0)
     || (typeof value === 'number' && EFFECTS_NUMBER_IS_SAFE_INTEGER(value));
 }
 
