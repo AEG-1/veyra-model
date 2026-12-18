@@ -50,6 +50,9 @@ function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
     petDefenseRaw: 0
   });
   unit.position = position;
+  // R244 sidecar is observation metadata, independent of the simulator-owned
+  // Frostfire ledger. This synthetic row explicitly supplies no source field.
+  unit.frostfireEffectsFieldState = 'absent';
   return unit;
 }
 
@@ -95,6 +98,65 @@ assert.ok(baseScenario.initialState.every(unit =>
   'all ten combatants must start alive with bounded HP and durable test-only defense');
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'ally').length, 5);
 assert.equal(baseScenario.initialState.filter(unit => unit.side === 'enemy').length, 5);
+
+// R244 Frostfire knownness is a separate observational sidecar. It must be
+// preserved and validated independently of the strict timed-effect ledger.
+{
+  const explicitEmpty = structuredClone(baseScenario);
+  explicitEmpty.initialState[0].frostfireEffectsFieldState = 'empty_array';
+  assert.doesNotThrow(() => Runner.validateScenario(explicitEmpty, 0),
+    'an explicit source empty-array state agrees with the simulator-owned empty Frostfire ledger');
+
+  const absentWithLedger = structuredClone(baseScenario);
+  absentWithLedger.initialState[0].frostfireEffects = [{
+    remainingDamage: 10, turnsRemaining: 1, totalDamage: 10, turns: 2
+  }];
+  assert.throws(() => Runner.validateScenario(absentWithLedger, 0),
+    /R244 Frostfire source state conflicts with a nonempty ledger/,
+  'R244 absent knownness cannot conceal an active simulator Frostfire ledger');
+
+  const presentWithoutLedger = structuredClone(baseScenario);
+  presentWithoutLedger.initialState[0].frostfireEffectsFieldState = 'nonempty_array';
+  assert.throws(() => Runner.validateScenario(presentWithoutLedger, 0),
+    /R244 nonempty Frostfire source state requires the explicit ledger/,
+  'a nonempty R244 Frostfire source cannot be defaulted to the simulator empty ledger');
+
+  let getterCalls = 0;
+  const accessorSidecar = structuredClone(baseScenario);
+  delete accessorSidecar.initialState[0].frostfireEffectsFieldState;
+  Object.defineProperty(accessorSidecar.initialState[0], 'frostfireEffectsFieldState', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 'absent';
+    }
+  });
+  assert.throws(() => Runner.validateScenario(accessorSidecar, 0),
+    /frostfireEffectsFieldState must be an own enumerable data property/,
+  'R824 must reject accessor-backed Frostfire source-state metadata');
+  assert.equal(getterCalls, 0,
+    'R824 must inspect the Frostfire sidecar descriptor without invoking its getter');
+
+  const nonEnumerableSidecar = structuredClone(baseScenario);
+  Object.defineProperty(nonEnumerableSidecar.initialState[0], 'frostfireEffectsFieldState', {
+    value: 'absent', enumerable: false, configurable: true
+  });
+  assert.throws(() => Runner.validateScenario(nonEnumerableSidecar, 0),
+    /frostfireEffectsFieldState must be an own enumerable data property/,
+  'R824 must reject non-enumerable Frostfire absence metadata');
+
+  const inheritedSidecar = structuredClone(baseScenario);
+  const inheritedRow = inheritedSidecar.initialState[0];
+  delete inheritedRow.frostfireEffectsFieldState;
+  Object.setPrototypeOf(inheritedRow, Object.create(Object.prototype, {
+    frostfireEffectsFieldState: {
+      value: 'absent', enumerable: true, configurable: true
+    }
+  }));
+  assert.throws(() => Runner.validateScenario(inheritedSidecar, 0),
+    /frostfireEffectsFieldState must be an own enumerable data property/,
+  'R824 must not accept an inherited Frostfire absence marker');
+}
 
 const nativeEmptyActionDescriptorReadCounts = [];
 
