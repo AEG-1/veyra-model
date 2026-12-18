@@ -1895,6 +1895,57 @@ async function main() {
     'the diagnostic host Stop engages its R245 transport kill switch');
   assert.equal(diagnosticHost.getStatus().killSwitchEngaged, true);
 
+  function clockBoundEngineApi(killSwitch) {
+    return {
+      ...diagnosticEngineApi,
+      createGameClientActionTransport(options) {
+        return {
+          ...diagnosticEngineApi.createGameClientActionTransport(options),
+          killSwitch
+        };
+      }
+    };
+  }
+  async function exerciseClockFreshness(label, readClock, afterFreshRead) {
+    const killSwitch = createTestKillSwitch();
+    const clockHost = createVeyraBrowserShadowHost({
+      engineApi:clockBoundEngineApi(killSwitch),
+      locationRef:{href:pageHref},URLCtor:URL,URLSearchParamsCtor:URLSearchParams,
+      fetchImpl:async url=>({
+        ok:true,status:200,redirected:false,type:'basic',url,
+        json:async()=>battlePayload()
+      }),
+      getStartContext:()=>({
+        matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
+        engineInputProvider:async()=>({})
+      }),
+      setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:readClock
+    });
+    assert.equal(clockHost.startShadow(),true,label+': the read-only shadow host remains available');
+    await new Promise(resolve=>setTimeout(resolve,0));
+    const initiallyBound = clockHost.getStatus().lastResult;
+    assert.equal(initiallyBound.sourceWatermark.status,'same_response_bound',
+      label+': a usable monotonic clock binds a fresh decision');
+    assert.equal(initiallyBound.hypothesisAnalysis.rankedCandidates.length > 0,true);
+    afterFreshRead();
+    const invalidated = clockHost.getStatus().lastResult;
+    assert.equal(invalidated.sourceWatermark.status,'freshness_unavailable',
+      label+': invalid monotonic time fails freshness closed');
+    assert.equal(invalidated.selectedAction.status,'withheld_unbound_source');
+    assert.equal(invalidated.selectedAction.candidateHandle,null);
+    assert.equal(invalidated.hypothesisAnalysis.recommendation.candidateHandle,null);
+    assert.deepEqual(invalidated.hypothesisAnalysis.rankedCandidates,[],
+      label+': invalid monotonic time withdraws every cached candidate row');
+    assert.equal(invalidated.requestOutcome.requestSent,false);
+    clockHost.stop();
+  }
+
+  let rollbackClock = 2000;
+  await exerciseClockFreshness('monotonic clock rollback',()=>rollbackClock,()=>{
+    rollbackClock = 1999;
+  });
+  await exerciseClockFreshness('unavailable monotonic clock',()=>null,()=>{});
+
   // An incomplete live-mechanics hypothesis set must remain visible to the
   // browser UI with a fixed cause category, while hostile lookalike codes are
   // collapsed and the baseline candidate remains observable.

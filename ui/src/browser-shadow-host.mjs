@@ -11,7 +11,6 @@ const HOST_WEAK_SET = WeakSet;
 const HOST_STRING = String;
 const HOST_NUMBER = Number;
 const HOST_MATH = Math;
-const HOST_DATE = Date;
 const HOST_PROMISE = Promise;
 const HOST_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const HOST_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -44,7 +43,6 @@ const HOST_NUMBER_IS_FINITE = Number.isFinite;
 const HOST_MATH_MAX = Math.max;
 const HOST_MATH_MIN = Math.min;
 const HOST_MATH_ROUND = Math.round;
-const HOST_DATE_NOW = Date.now;
 const HOST_PROMISE_RESOLVE = Promise.resolve;
 const HOST_PROMISE_THEN = Promise.prototype.then;
 // Read ambient APIs only through own data descriptors. An accessor installed
@@ -753,7 +751,7 @@ export function createVeyraBrowserShadowHost({
   setTimeoutImpl = HOST_SET_TIMEOUT,
   clearTimeoutImpl = HOST_CLEAR_TIMEOUT,
   nowImpl = () => typeof HOST_PERFORMANCE_NOW === 'function'
-    ? hostApply(HOST_PERFORMANCE_NOW, HOST_PERFORMANCE, []) : hostApply(HOST_DATE_NOW, HOST_DATE, []),
+    ? hostApply(HOST_PERFORMANCE_NOW, HOST_PERFORMANCE, []) : null,
   onResult = () => {},
   onError = () => {},
   matchmakingApi = null,
@@ -789,11 +787,27 @@ export function createVeyraBrowserShadowHost({
     fail('VEYRA_BROWSER_CLOCK_REQUIRED', 'nowImpl must provide a local monotonic clock');
   }
 
+  let lastObservedMonotonicNow = null;
+  let monotonicClockInvalidated = false;
+
   function localNow() {
+    if (monotonicClockInvalidated) return null;
     try {
       const value = nowImpl();
-      return typeof value === 'number' && hostNumberIsFinite(value) ? value : null;
+      if (typeof value !== 'number' || !hostNumberIsFinite(value)) {
+        monotonicClockInvalidated = true;
+        return null;
+      }
+      // A rollback is loss of the freshness clock, not zero elapsed time.
+      // Once violated, this clock cannot re-authorize cached decisions.
+      if (lastObservedMonotonicNow !== null && value < lastObservedMonotonicNow) {
+        monotonicClockInvalidated = true;
+        return null;
+      }
+      lastObservedMonotonicNow = value;
+      return value;
     } catch {
+      monotonicClockInvalidated = true;
       return null;
     }
   }

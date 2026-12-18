@@ -238,10 +238,10 @@
   const performanceSnapshot = readDataProperty(root, 'performance');
   const performanceNowImpl = performanceSnapshot.status === 'valid'
     ? captureObjectMethod(performanceSnapshot.value, 'now') : null;
-  const dateSnapshot = readDataProperty(root, 'Date');
-  const dateNowImpl = dateSnapshot.status === 'valid'
-    ? captureObjectMethod(dateSnapshot.value, 'now') : null;
-  const nowImpl = performanceNowImpl || dateNowImpl;
+  // Wall-clock time is not a freshness authority: clock corrections can move
+  // it backward. Without performance.now(), keep the host mounted but make
+  // source freshness unavailable so the host withholds ranked candidates.
+  const nowImpl = performanceNowImpl || (() => null);
   const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
   const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
