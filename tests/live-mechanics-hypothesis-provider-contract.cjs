@@ -80,6 +80,11 @@ const set = buildLiveMechanicsHypothesisSet(input);
   } finally {
     Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
   }
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    originalIteratorDescriptor,
+    'the poisoned Array iterator is restored with its exact original descriptor'
+  );
   assert.equal(failure, null,
     'live mechanics hypothesis construction completes with the page iterator poisoned');
   assert.equal(iteratorCalls, 0,

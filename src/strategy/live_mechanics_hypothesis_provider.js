@@ -282,7 +282,7 @@ function reconcileAegisSessionActionRows({
         || typeof observation.actorKey !== 'string' || !observation.actorKey.trim()
         || typeof observation.skillName !== 'string' || !observation.skillName.trim()) return null;
 
-    if (recognizedAegisLogIds.has(logId)) {
+    if (liveMechanicsSetHas(recognizedAegisLogIds, logId)) {
       // A recognized Aegis Intervention is validated by its dedicated
       // resolver and is deliberately not counted as a protector-owned action.
       if (sourceKind !== 'support' || observation.skillName !== 'Aegis Intervention') return null;
@@ -448,7 +448,7 @@ function buildLiveMechanicsHypothesisSet({
   const sourcePresentActiveAegisEvidenceRefs = [];
   const statusSensitivityByMechanicRecipient = new Map();
   const tauntCandidateEvents = [];
-  const incompleteStatusRecipients = new Set();
+  const incompleteStatusRecipients = new LIVE_MECHANICS_SET();
   let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new Map();
   let judgmentSealAttackCandidateCount = 0;
@@ -532,7 +532,7 @@ function buildLiveMechanicsHypothesisSet({
   // R246 same-response support rows bind actor, target, skill and log cursor.
   // Use only the maintained Aegis mechanic with an explicit Engine state
   // contract; do not invent arbitrary effect objects from untyped page fields.
-const seenAegisLogIds = new Set();
+const seenAegisLogIds = new LIVE_MECHANICS_SET();
   for (let rowIndex = 0; rowIndex < eventEvidence.supportObservations.length; rowIndex += 1) {
     const row = eventEvidence.supportObservations[rowIndex];
     const resolved = resolveAegisInterventionRow(
@@ -542,8 +542,8 @@ const seenAegisLogIds = new Set();
     // incomplete identity, duplicate cursor or unmappable participant
     // invalidates the full set; it cannot be silently skipped while other
     // rows generate a partial Aegis/Party AP scenario product.
-    if (!resolved.valid || seenAegisLogIds.has(resolved.logId)) return null;
-    seenAegisLogIds.add(resolved.logId);
+    if (!resolved.valid || liveMechanicsSetHas(seenAegisLogIds, resolved.logId)) return null;
+    liveMechanicsSetAdd(seenAegisLogIds, resolved.logId);
     const {
       logId, protectorId, recipientId, skillName, observedProtectorActions,
       protector, recipient
@@ -743,7 +743,7 @@ const seenAegisLogIds = new Set();
     const pair = judgmentSealStatusObservationPairs.find(candidate => candidate.logId === row.logId);
     if (!pair) return false;
     if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
-    else incompleteStatusRecipients.add(pair.targetId);
+    else liveMechanicsSetAdd(incompleteStatusRecipients, pair.targetId);
     const knownMechanic = !forceUnclassified && [
       'Poison', 'Bleed', 'Burn', 'Judgment Seal', 'Taunt', 'Frostfire'
     ].includes(pair.effectName)
@@ -1066,7 +1066,7 @@ const seenAegisLogIds = new Set();
   if (hasUnscopedIncompleteStatusObservation) return null;
   const statusHypothesisGroups = [];
   for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
-      if (incompleteStatusRecipients.has(sensitivity.recipientId)
+      if (liveMechanicsSetHas(incompleteStatusRecipients, sensitivity.recipientId)
           || !sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
       const event = sensitivity.events[0];
       const evidenceRefs = [event.evidenceRef];
@@ -1796,17 +1796,17 @@ function createLiveMechanicsHypothesisSession({
     const sourceLogById = indexSourceLogRows(evidence.logRows);
     const recognizedAegisRows = [];
     const recognizedAegisSourceRows = new WeakSet();
-    const seenAegisLogIds = new Set();
+    const seenAegisLogIds = new LIVE_MECHANICS_SET();
     for (let rowIndex = 0; rowIndex < evidence.supportObservations.length; rowIndex += 1) {
       const row = evidence.supportObservations[rowIndex];
       const resolved = resolveAegisInterventionRow(
         row, cursor, sourceLogById, nativeByBattleKey, units);
       if (!resolved.recognized) continue;
-      if (!resolved.valid || seenAegisLogIds.has(resolved.logId)) {
+      if (!resolved.valid || liveMechanicsSetHas(seenAegisLogIds, resolved.logId)) {
         markCoverageIncomplete('aegis_event_identity_unresolved');
         throwIfCoverageIncomplete();
       }
-      seenAegisLogIds.add(resolved.logId);
+      liveMechanicsSetAdd(seenAegisLogIds, resolved.logId);
       recognizedAegisSourceRows.add(row);
       recognizedAegisRows.push(resolved);
     }
