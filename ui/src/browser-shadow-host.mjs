@@ -1189,6 +1189,162 @@ export function createVeyraBrowserShadowHost({
     });
   }
 
+  const HYPOTHESIS_DISPLAY_GATE_NAMES = HOST_OBJECT_FREEZE([
+    'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+    'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+  ]);
+
+  function summarizeHypothesisReadinessGates(raw) {
+    if (!raw || typeof raw !== 'object' || isDiagnosticArray(raw)) return null;
+    const gates = {};
+    let observedCount = 0;
+    let hasBlocked = false;
+    let hasUnknown = false;
+    for (let index = 0; index < HYPOTHESIS_DISPLAY_GATE_NAMES.length; index += 1) {
+      const name = HYPOTHESIS_DISPLAY_GATE_NAMES[index];
+      const status = ownDataValue(ownDataValue(raw, name), 'status');
+      if (status !== 'satisfied' && status !== 'blocked'
+          && status !== 'not_applicable' && status !== 'unknown') continue;
+      gates[name] = status;
+      observedCount += 1;
+      if (status === 'blocked') hasBlocked = true;
+      if (status === 'unknown') hasUnknown = true;
+    }
+    if (observedCount === 0) return null;
+    return HOST_OBJECT_FREEZE({
+      status: hasBlocked ? 'blocked' : hasUnknown ? 'unknown'
+        : observedCount === HYPOTHESIS_DISPLAY_GATE_NAMES.length ? 'ready' : 'incomplete',
+      observedCount,
+      gates: HOST_OBJECT_FREEZE(gates)
+    });
+  }
+
+  // The browser status path intentionally never exports private skill names,
+  // actor/target IDs, request IDs, hypothesis IDs or evidence references.
+  function summarizeHypothesisCandidatePresentation(raw) {
+    if (!raw || typeof raw !== 'object' || isDiagnosticArray(raw)) return null;
+    const rawActionType = ownDataValue(raw, 'actionType');
+    const rawSkillKind = ownDataValue(raw, 'skillKind');
+    const rawTargetBinding = ownDataValue(raw, 'targetBinding');
+    const rawCostEvidence = ownDataValue(raw, 'tokenCostEvidence');
+    const rawReadinessStatus = ownDataValue(raw, 'readinessStatus');
+    const readiness = summarizeHypothesisReadinessGates(ownDataValue(raw, 'readinessGates'));
+    return HOST_OBJECT_FREEZE({
+      actionType: rawActionType === 'skill' || rawActionType === 'other' ? rawActionType : 'not_observed',
+      skillKind: rawSkillKind === 'atk' || rawSkillKind === 'heal'
+          || rawSkillKind === 'revive' || rawSkillKind === 'support'
+        ? rawSkillKind : 'unknown',
+      targetCount: boundedDiagnosticInteger(ownDataValue(raw, 'targetCount'), 0, 512),
+      targetBinding: rawTargetBinding === 'single_target' || rawTargetBinding === 'multiple_targets'
+          || rawTargetBinding === 'count_only' || rawTargetBinding === 'none'
+        ? rawTargetBinding : 'not_observed',
+      tokenCost: boundedDiagnosticInteger(ownDataValue(raw, 'tokenCost'), 0, 100000),
+      tokenCostEvidence: rawCostEvidence === 'canonical_fixed_game_rule'
+        ? 'canonical_fixed_game_rule' : 'not_observed',
+      readinessStatus: rawReadinessStatus === 'ready' || rawReadinessStatus === 'blocked'
+          || rawReadinessStatus === 'unknown' || rawReadinessStatus === 'incomplete'
+        ? rawReadinessStatus : readiness?.status ?? 'not_observed',
+      readinessGates: readiness?.gates ?? HOST_OBJECT_FREEZE({})
+    });
+  }
+
+  function summarizeHypothesisWorld(raw) {
+    if (!raw || typeof raw !== 'object' || isDiagnosticArray(raw)) return null;
+    const candidate = ownDataValue(raw, 'candidateDisposition');
+    const rawTargetDisposition = ownDataValue(candidate, 'targetDisposition');
+    const rawAssumptions = ownDataValue(candidate, 'hypothesisAssumptions');
+    const assumptionsLength = boundedDiagnosticArrayLength(rawAssumptions, 8);
+    const assumptions = [];
+    if (assumptionsLength !== null) {
+      for (let index = 0; index < Math.min(assumptionsLength, 3); index += 1) {
+        const assumption = ownDataValue(ownDataValue(rawAssumptions, HOST_STRING(index)), 'assumption');
+        const evidenceClass = ownDataValue(ownDataValue(rawAssumptions, HOST_STRING(index)), 'evidenceClass');
+        if (typeof assumption !== 'string') continue;
+        assumptions.push(HOST_OBJECT_FREEZE({
+          assumption: hostApply(HOST_STRING_SLICE, assumption, [0, 240]),
+          evidenceClass: evidenceClass === 'observed_context'
+              || evidenceClass === 'cross_source_inference'
+              || evidenceClass === 'simulator_assumption'
+            ? evidenceClass : 'unavailable'
+        }));
+      }
+    }
+    const origin = ownDataValue(candidate, 'candidateOrigin');
+    const legality = ownDataValue(candidate, 'legalityStatus');
+    const targetStatus = ownDataValue(rawTargetDisposition, 'status');
+    const disposition = HOST_OBJECT_FREEZE({
+      status: safeDiagnosticCode(ownDataValue(candidate, 'status'), 'not_observed'),
+      candidateOrigin: origin === 'baseline_current_viewer_candidate'
+          || origin === 'hypothesis_modified_candidate'
+          || origin === 'hypothesis_generated_candidate'
+          || origin === 'unattributed_per_world_provider_candidate'
+        ? origin : 'not_observed',
+      candidateDerivedFromHypothesis: ownDataValue(candidate, 'candidateDerivedFromHypothesis') === true,
+      legalityStatus: legality === 'verified_current_viewer_provider'
+          || legality === 'conditional_inferred_hypothesis_candidate'
+          || legality === 'not_available_in_world'
+          || legality === 'unattributed_per_world_provider_candidate'
+        ? legality : 'not_observed',
+      skillStatus: safeDiagnosticCode(ownDataValue(candidate, 'skillStatus'), 'not_observed'),
+      targetStatus: targetStatus === 'eligible' || targetStatus === 'excluded'
+          || targetStatus === 'not_materialized'
+        ? targetStatus : 'not_observed',
+      readinessGates: summarizeHypothesisReadinessGates(ownDataValue(candidate, 'availabilityGates'))?.gates
+        ?? HOST_OBJECT_FREEZE({}),
+      hypothesisAssumptions: HOST_OBJECT_FREEZE(assumptions)
+    });
+    const worldStatus = ownDataValue(raw, 'status');
+    return HOST_OBJECT_FREEZE({
+      worldIndex: boundedDiagnosticInteger(ownDataValue(raw, 'worldIndex'), 0, 255),
+      status: worldStatus === 'available' || worldStatus === 'not_available'
+          || worldStatus === 'outcome_unresolved'
+        ? worldStatus : 'not_observed',
+      reasonCode: safeDiagnosticCode(ownDataValue(raw, 'reasonCode'), 'not_observed'),
+      candidateDisposition: disposition
+    });
+  }
+
+  function summarizeHypothesisCandidate(raw) {
+    if (!raw || typeof raw !== 'object' || isDiagnosticArray(raw)) return null;
+    const candidateHandle = ownDataValue(raw, 'candidateHandle');
+    const scoreRange = ownDataValue(raw, 'scoreRange');
+    const rankRange = ownDataValue(raw, 'rankRange');
+    const outcomeUnresolved = ownDataValue(raw, 'status') === 'outcome_unresolved';
+    const summary = {
+      candidateHandle: typeof candidateHandle === 'string'
+          && hostRegExpTest(/^candidate:[0-9]+$/, candidateHandle)
+        ? candidateHandle : null,
+      ...(outcomeUnresolved ? { status: 'outcome_unresolved' } : {}),
+      scoreRange: !outcomeUnresolved && scoreRange
+          && hostNumberIsFinite(ownDataValue(scoreRange, 'min'))
+          && hostNumberIsFinite(ownDataValue(scoreRange, 'max'))
+        ? HOST_OBJECT_FREEZE({
+          min: ownDataValue(scoreRange, 'min'), max: ownDataValue(scoreRange, 'max')
+        }) : null,
+      rankRange: !outcomeUnresolved && rankRange
+          && hostNumberIsSafeInteger(ownDataValue(rankRange, 'best'))
+          && hostNumberIsSafeInteger(ownDataValue(rankRange, 'worst'))
+        ? HOST_OBJECT_FREEZE({
+          best: ownDataValue(rankRange, 'best'), worst: ownDataValue(rankRange, 'worst')
+        }) : null
+    };
+    const presentation = summarizeHypothesisCandidatePresentation(
+      ownDataValue(raw, 'candidatePresentation'));
+    if (presentation) summary.candidatePresentation = presentation;
+    const rawWorlds = ownDataValue(raw, 'availabilityByWorld');
+    const worldCount = boundedDiagnosticArrayLength(rawWorlds, 256);
+    if (worldCount !== null) {
+      const worlds = [];
+      for (let index = 0; index < Math.min(worldCount, 16); index += 1) {
+        const world = summarizeHypothesisWorld(ownDataValue(rawWorlds, HOST_STRING(index)));
+        if (world) worlds.push(world);
+      }
+      summary.availabilityByWorldCount = worldCount;
+      summary.availabilityByWorld = HOST_OBJECT_FREEZE(worlds);
+    }
+    return HOST_OBJECT_FREEZE(summary);
+  }
+
   function summarizeResult(result) {
     const chosenAction = result?.chosenAction != null && typeof result.chosenAction === 'object';
     const selectedSkill = result?.chosenAction?.skill != null;
@@ -1200,6 +1356,24 @@ export function createVeyraBrowserShadowHost({
       : result?.chosenAction?.targetId == null ? 0 : 1;
     const hasMappedActor = typeof result?.actorId === 'string' && result.actorId.length > 0
       && typeof result?.actorBattleKey === 'string' && result.actorBattleKey.length > 0;
+    const resultTurnNo = boundedDiagnosticInteger(result?.turnNo, 0, 1000000000);
+    const responseTurnNo = boundedDiagnosticInteger(lastStateReadTurnNo, 0, 1000000000);
+    const pageMatchBound = Boolean(pinned && pinned.matchId != null);
+    const actorSide = pinned?.myBattleSide === 'ally' || pinned?.myBattleSide === 'enemy'
+      ? pinned.myBattleSide : null;
+    const sourceBindingStatus = pageMatchBound && actorSide !== null && hasMappedActor
+        && resultTurnNo !== null && responseTurnNo !== null
+      ? resultTurnNo === responseTurnNo ? 'same_response_bound' : 'turn_mismatch'
+      : 'unresolved';
+    const sourceWatermark = HOST_OBJECT_FREEZE({
+      status: sourceBindingStatus,
+      source: 'same_origin_state_get',
+      pageMatchBound,
+      actorSide,
+      responseTurnNo,
+      decisionTurnNo: resultTurnNo,
+      localStateReadAgeMs: localStateReadAgeMs()
+    });
     const decision = ownDataValue(result, 'decision');
     const rawHypothesis = ownDataValue(decision, 'liveHypothesisAnalysis');
     const rawHypothesisStatus = ownDataValue(decision, 'liveHypothesisAnalysisStatus');
@@ -1216,27 +1390,18 @@ export function createVeyraBrowserShadowHost({
         hypothesisSetComplete: rawHypothesis.hypothesisSet?.complete === true,
         probabilitiesAssigned: rawHypothesis.probabilitiesAssigned === true,
         recommendation: HOST_OBJECT_FREEZE({
-          status: safeDiagnosticCode(rawHypothesis.recommendation?.status, 'not_observed'),
-          candidateHandle: typeof rawHypothesis.recommendation?.candidateHandle === 'string'
-            && hostRegExpTest(/^candidate:[0-9]+$/, rawHypothesis.recommendation.candidateHandle)
-            ? rawHypothesis.recommendation.candidateHandle : null,
-          liveSubmissionAuthorized: rawHypothesis.recommendation?.liveSubmissionAuthorized === true
+          status: sourceBindingStatus === 'same_response_bound'
+            ? safeDiagnosticCode(ownDataValue(ownDataValue(rawHypothesis, 'recommendation'), 'status'), 'not_observed')
+            : 'withheld_unbound_source',
+          candidateHandle: sourceBindingStatus === 'same_response_bound'
+              && hostRegExpTest(/^candidate:[0-9]+$/, ownDataValue(ownDataValue(rawHypothesis, 'recommendation'), 'candidateHandle') || '')
+            ? ownDataValue(ownDataValue(rawHypothesis, 'recommendation'), 'candidateHandle') : null,
+          liveSubmissionAuthorized: false
         }),
-        rankedCandidates: HOST_OBJECT_FREEZE(hostArrayMap((hostArrayIsArray(rawHypothesis.rankedCandidates)
-          ? hostApply(HOST_ARRAY_SLICE, rawHypothesis.rankedCandidates, [0, 5]) : []), row => {
-          const outcomeUnresolved = row?.status === 'outcome_unresolved';
-          return HOST_OBJECT_FREEZE({
-            candidateHandle: typeof row?.candidateHandle === 'string' && hostRegExpTest(/^candidate:[0-9]+$/, row.candidateHandle)
-              ? row.candidateHandle : null,
-            ...(outcomeUnresolved ? { status: 'outcome_unresolved' } : {}),
-            scoreRange: !outcomeUnresolved && row?.scoreRange && hostNumberIsFinite(row.scoreRange.min)
-              && hostNumberIsFinite(row.scoreRange.max)
-              ? HOST_OBJECT_FREEZE({ min: row.scoreRange.min, max: row.scoreRange.max }) : null,
-            rankRange: !outcomeUnresolved && row?.rankRange && hostNumberIsSafeInteger(row.rankRange.best)
-              && hostNumberIsSafeInteger(row.rankRange.worst)
-              ? HOST_OBJECT_FREEZE({ best: row.rankRange.best, worst: row.rankRange.worst }) : null
-          });
-        })),
+        rankedCandidates: HOST_OBJECT_FREEZE(hostArrayMap((
+          sourceBindingStatus === 'same_response_bound' && hostArrayIsArray(ownDataValue(rawHypothesis, 'rankedCandidates'))
+            ? hostApply(HOST_ARRAY_SLICE, ownDataValue(rawHypothesis, 'rankedCandidates'), [0, 5]) : []
+        ), summarizeHypothesisCandidate)),
         assumptions: HOST_OBJECT_FREEZE(hostArrayMap((hostArrayIsArray(rawHypothesis.hypothesisSet?.assumptions)
           ? hostApply(HOST_ARRAY_SLICE, rawHypothesis.hypothesisSet.assumptions, [0, 8]) : []), row => HOST_OBJECT_FREEZE({
           assumption: typeof row?.assumption === 'string' ? hostApply(HOST_STRING_SLICE, row.assumption, [0, 240]) : 'unavailable',
@@ -1300,14 +1465,16 @@ export function createVeyraBrowserShadowHost({
       candidateSetStatus: candidateSetCoverage?.status
         ?? (legalActionCount == null ? 'not_observed' : 'completeness_unverified'),
       candidateSetCoverage,
+      sourceWatermark,
       selectedAction: HOST_OBJECT_FREEZE({
-        status: chosenAction ? 'selected'
-          : unresolvedOutcomeAbstention ? 'withheld_unresolved_outcome' : 'not_selected',
-        actionType: chosenAction
+        status: sourceBindingStatus !== 'same_response_bound' ? 'withheld_unbound_source'
+          : chosenAction ? 'selected'
+            : unresolvedOutcomeAbstention ? 'withheld_unresolved_outcome' : 'not_selected',
+        actionType: sourceBindingStatus === 'same_response_bound' && chosenAction
           ? selectedSkill ? 'skill' : 'other' : 'not_observed',
-        candidateHandle: selectedCandidateHandle,
-        selectionBasis,
-        targetCount
+        candidateHandle: sourceBindingStatus === 'same_response_bound' ? selectedCandidateHandle : null,
+        selectionBasis: sourceBindingStatus === 'same_response_bound' ? selectionBasis : 'not_observed',
+        targetCount: sourceBindingStatus === 'same_response_bound' ? targetCount : null
       }),
       requestOutcome: HOST_OBJECT_FREEZE({
         status: safeDiagnosticCode(result?.submission?.status, 'not_attempted'),

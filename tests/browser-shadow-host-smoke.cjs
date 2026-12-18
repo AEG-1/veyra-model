@@ -1423,7 +1423,34 @@ async function main() {
                       candidateHandle:'candidate:0',
                       scoreRange:{min:-0.25,max:0.75},
                       rankRange:{best:1,worst:2},
-                      privateTargetId:'private-hypothesis-target'
+                      privateTargetId:'private-hypothesis-target',
+                      candidatePresentation:{
+                        actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+                        tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+                        readinessGates:{
+                          cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+                          resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+                          modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+                        }
+                      },
+                      availabilityByWorld:[{
+                        worldIndex:0,status:'available',
+                        candidateDisposition:{
+                          status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+                          candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+                          skillStatus:'available',targetDisposition:{status:'eligible'},
+                          availabilityGates:{
+                            cooldown:{status:'satisfied'},charges:{status:'satisfied'},
+                            ultimateReadiness:{status:'not_applicable'},resourceReadiness:{status:'satisfied'},
+                            statusRestrictions:{status:'satisfied'},modeRestrictions:{status:'satisfied'},
+                            skillSpecificRestrictions:{status:'satisfied'}
+                          },
+                          hypothesisAssumptions:[{
+                            assumption:'Poison may be active in this mechanics world.',
+                            evidenceClass:'simulator_assumption',evidenceRefs:['private-event-log-id']
+                          }]
+                        }
+                      }]
                     },
                     {
                       candidateHandle:'private-hypothesis-target',
@@ -1520,6 +1547,10 @@ async function main() {
   assert.equal(diagnosticStatus.lastReconciliation.status,'no_pending_submission');
   assert.equal(diagnosticStatus.lastResult.actorTurnStatus,'current_viewer_actor_verified');
   assert.equal(diagnosticStatus.lastResult.turnNo,4);
+  assert.deepEqual({...diagnosticStatus.lastResult.sourceWatermark},{
+    status:'same_response_bound',source:'same_origin_state_get',pageMatchBound:true,
+    actorSide:'ally',responseTurnNo:4,decisionTurnNo:4,localStateReadAgeMs:175
+  },'the preview carries the exact page-match, actor-side and same-response turn watermark');
   assert.equal(diagnosticStatus.lastResult.candidateAvailability,'available');
   assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'completeness_unverified',
     'an observed candidate count is not itself a completeness receipt');
@@ -1601,7 +1632,34 @@ async function main() {
       {
         candidateHandle:'candidate:0',
         scoreRange:{min:-0.25,max:0.75},
-        rankRange:{best:1,worst:2}
+        rankRange:{best:1,worst:2},
+        candidatePresentation:{
+          actionType:'skill',skillKind:'atk',targetCount:2,targetBinding:'multiple_targets',
+          tokenCost:4,tokenCostEvidence:'canonical_fixed_game_rule',readinessStatus:'ready',
+          readinessGates:{
+            cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+            resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+            modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          }
+        },
+        availabilityByWorldCount:1,
+        availabilityByWorld:[{
+          worldIndex:0,status:'available',reasonCode:'not_observed',
+          candidateDisposition:{
+            status:'available',candidateOrigin:'baseline_current_viewer_candidate',
+            candidateDerivedFromHypothesis:false,legalityStatus:'verified_current_viewer_provider',
+            skillStatus:'available',targetStatus:'eligible',
+            readinessGates:{
+              cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
+              resourceReadiness:'satisfied',statusRestrictions:'satisfied',
+              modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+            },
+            hypothesisAssumptions:[{
+              assumption:'Poison may be active in this mechanics world.',
+              evidenceClass:'simulator_assumption'
+            }]
+          }
+        }]
       },
       {
         candidateHandle:null,
@@ -1629,9 +1687,55 @@ async function main() {
     'the browser status bounds visible candidate ranges to five');
   assert.equal(diagnosticStatus.lastResult.hypothesisAnalysis.assumptions.length,8,
     'the browser status bounds visible assumption traces to eight');
+  // A decision whose Engine turn does not equal the turn watermark from the
+  // same-response GET is withheld, even if the Engine returned a candidate.
+  diagnosticOnResult({
+    status:'shadow_only',
+    actorId:'private-actor-id',
+    actorBattleKey:'private-battle-key',
+    turnNo:5,
+    legalActionCount:1,
+    chosenAction:{actorId:'private-actor-id',skill:{name:'Taunt'},targetId:'private-target-id'},
+    decision:{
+      liveHypothesisAnalysis:{
+        status:'conditional_live_analysis',
+        worldCount:1,
+        hypothesisSet:{complete:false,assumptions:[]},
+        probabilitiesAssigned:false,
+        recommendation:{
+          status:'conditional_live_candidate_in_incomplete_hypothesis_set',
+          candidateHandle:'candidate:0',liveSubmissionAuthorized:false
+        },
+        rankedCandidates:[{
+          candidateHandle:'candidate:0',status:'ranked',
+          scoreRange:{min:0.5,max:0.5},rankRange:{best:1,worst:1}
+        }]
+      }
+    },
+    submission:{status:'disabled',requestSent:false}
+  });
+  const mismatchedStatus=diagnosticHost.getStatus().lastResult;
+  assert.equal(mismatchedStatus.sourceWatermark.status,'turn_mismatch');
+  assert.equal(mismatchedStatus.selectedAction.status,'withheld_unbound_source');
+  assert.equal(mismatchedStatus.hypothesisAnalysis.recommendation.status,'withheld_unbound_source');
+  assert.equal(mismatchedStatus.hypothesisAnalysis.recommendation.candidateHandle,null);
+  assert.equal(mismatchedStatus.hypothesisAnalysis.rankedCandidates.length,0,
+    'a stale or mismatched source watermark cannot expose an actionable ranked candidate');
+  assert.equal(mismatchedStatus.requestOutcome.requestSent,false);
+  assert.equal(JSON.stringify(mismatchedStatus).includes('private-actor-id'),false);
+  assert.equal(JSON.stringify(mismatchedStatus).includes('Taunt'),false);
+
   assert.equal(diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates.some(
     row=>row.candidateHandle==='candidate:4'),false,
     'candidates beyond the diagnostic display cap are not emitted');
+  const safeCandidate = diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates[0];
+  assert.equal(safeCandidate.candidatePresentation.skillKind,'atk');
+  assert.equal(safeCandidate.candidatePresentation.tokenCost,4);
+  assert.equal(safeCandidate.candidatePresentation.readinessStatus,'ready');
+  assert.equal(safeCandidate.availabilityByWorld[0].candidateDisposition.targetStatus,'eligible');
+  assert.deepEqual(safeCandidate.availabilityByWorld[0].candidateDisposition.hypothesisAssumptions,[{
+    assumption:'Poison may be active in this mechanics world.',evidenceClass:'simulator_assumption'
+  }],'per-world assumptions are retained without evidence references or private IDs');
   assert.equal(submitCalls,0,'the diagnostic transport is never asked to submit in shadow mode');
   const serializedDiagnostics=JSON.stringify(diagnosticStatus);
   const serializedCallback=JSON.stringify(reportedDiagnostics);
