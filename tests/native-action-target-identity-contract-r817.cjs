@@ -2795,7 +2795,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(candidate.legalityEvidence.tokenCost.source, 'data/skill_book.json',
     'the candidate must retain the maintained canonical fixed-cost provenance');
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
-  assert.equal(candidate.legalityEvidence.tokenCost.readiness.status, 'affordable');
+  assert.equal(candidate.legalityEvidence.tokenCost.readiness.status, 'satisfied');
   assert.deepEqual(fixture.roster, before,
     'candidate generation must not mutate the source roster');
 
