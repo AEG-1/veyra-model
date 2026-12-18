@@ -1949,6 +1949,16 @@ function evaluateLiveCombatObservationWithPoisonedIterator() {
       ok: true,
       season_match: { id: 90210 },
       match: { turn_no: 17, ended: false },
+      teams: {
+        ally: { players_by_num: {
+          '1': { key: 'ally:1', username: 'Alpha', role: 'Mage',
+            hp: 1000, hp_max: 1000, alive: true, tokens: 40, tokens_max: 100 }
+        } },
+        enemy: { players_by_num: {
+          '1': { key: 'enemy:1', username: 'Beta', role: 'Warrior',
+            hp: 900, hp_max: 1200, alive: true, tokens: 40, tokens_max: 100 }
+        } }
+      },
       last_log_id: 1,
       new_logs: [{
         id: 1,
@@ -1960,14 +1970,20 @@ function evaluateLiveCombatObservationWithPoisonedIterator() {
     const result = vm.runInContext(
       'module.exports.extractLiveCombatStatObservationsResearch246('
         + 'JSON.parse(' + JSON.stringify(JSON.stringify(payload)) + '),'
-        + '{ includeRosterState: false })',
+        + '{ includeRosterState: true })',
       context,
       { timeout: 30000 }
     );
     assert.equal(result.logRows.length, 1,
       'R246 emits its own-data event row while the page iterator remains poisoned');
+    assert.equal(result.rosterState.length, 2,
+      'R246 normalizes both team rosters while the page iterator remains poisoned');
+    assert.deepEqual(result.rosterState.map(unit => unit.unitKey).sort(), ['ally:1', 'enemy:1'],
+      'R246 preserves both source roster identities in the indexed projection');
+    assert.equal(result.rosterState.find(unit => unit.unitKey === 'ally:1').fields.hp, 1000,
+      'R246 preserves own-data HP values through the page-safe object projection');
     assert.equal(context.__VEYRA_R246_ITERATOR_CALLS__, 0,
-      'R246 import and event projection do not dispatch the page Array iterator');
+      'R246 import, event extraction and roster projection do not dispatch the page Array iterator');
   } finally {
     vm.runInContext(`
       Object.defineProperty(Array.prototype, Symbol.iterator,
