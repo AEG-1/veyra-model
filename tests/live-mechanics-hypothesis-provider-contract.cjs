@@ -4588,7 +4588,13 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       logId: 43,
       effect: 'Frostfire',
       actor: { key: 'enemy:1', side: 'enemy' },
-      target: { key: 'ally:2', side: 'ally' }
+      target: { key: 'ally:2', side: 'ally' },
+      // This cross-mechanic isolation fixture keeps Frostfire explicitly
+      // unmodeled now that only non-Aegis rows may seed rate sensitivities.
+      formula: {
+        target_damage_dealt: 1000,
+        aegis_redirected_protector_post_shield_hp_damage: 250
+      }
     }]
   };
   const frostfireWithSeal = buildLiveMechanicsHypothesisSet({
