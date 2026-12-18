@@ -63,7 +63,11 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
   const cell = section(trainingRunner, 'function runPreparedCell(api, cell, options) {', 'function parseArgs(argv) {', 'Stage 1 cell runner');
   const run = section(trainingRunner, 'async function runTrainingRun(', 'function LearningDigest(', 'Stage 1 runner');
   const lock = section(trainingRunner, 'function createTrainingRunLock(', 'async function validateTrainingRunLock(', 'Stage D preregistration lock');
-  const prepare = section(trainingRunner, 'async function prepareTrainingRunInputs(', 'function prepareTrainingRunInputsForIntegrationTest(', 'production Stage 1 input preparation');
+  const legacyPrepare = section(trainingRunner, 'async function prepareTrainingRunInputs() {', '\n}\n\n/**', 'legacy public Stage 1 preparation API');
+  const main = section(trainingRunner, 'async function main(', 'if (require.main === module)', 'Stage D CLI execution boundary');
+  const legacyPreparationApiFailClosed = legacyPrepare.includes('STAGE_D_EXECUTION_EXPLICIT_REQUIRED')
+    && legacyPrepare.includes('fail(')
+    && !legacyPrepare.includes('prepareTrainingRunInputsInternal(');
   const coverageLoader = section(trainingRunner,
     'async function loadCandidateCoverageForDevelopment(', 'function buildTrainingOnlyRootBundle(',
     'R489 coverage disposition loader');
@@ -83,12 +87,9 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
       'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ])
     && run.includes('allowKnownSubsetDiagnostic: !candidateCoverage')
-    && sourceMarkersAppearInOrder(prepare, [
-      'validateTrainingRunLock(',
-      'loadCandidateCoverageForDevelopment(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
-    ])
-    && prepare.includes('allowKnownSubsetDiagnostic: !candidateCoverage');
+    && legacyPreparationApiFailClosed
+    && main.includes('options.executeTrainingCount === 1')
+    && main.includes('runTrainingRun(require(BUNDLE_PATH), options, TRAINING_EXECUTION_CAPABILITY)');
   if (!candidateCoverageGateBeforeRootPreparation) {
     fail('both production Stage 1 entry paths must resolve #488 and #489 coverage disposition before root preparation; absent R509 is explicitly diagnostic-only and invalid R509 fails closed',
       'R494_AUDIT_CANDIDATE_COVERAGE_ENTRY_GATE_MISSING');
@@ -132,12 +133,11 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
       'loadCandidateCoverageForDevelopment(',
       'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
     ])
-    && sourceMarkersAppearInOrder(prepare, [
-      'validateTrainingRunLock(',
-      'validateLockedCandidateWprBudget(trainingLock)',
-      'loadCandidateCoverageForDevelopment(',
-      'prepareTrainingRunInputsInternal(api, candidateCoverage, {'
-    ]);
+    && sourceMarkersAppearInOrder(main, [
+      'options.executeTrainingCount === 1',
+      'runTrainingRun(require(BUNDLE_PATH), options, TRAINING_EXECUTION_CAPABILITY)'
+    ])
+    && legacyPreparationApiFailClosed;
   const candidateWprBudgetFrozen = lock.includes('candidateWpr:');
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
   const wprFits = count(cell, 'Learning.trainWpr({');
@@ -246,9 +246,10 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule, mode
     trainingRunExecuted: false,
     candidateGenerationExecuted: false,
     candidateCoverageGateBeforeRootPreparation: true,
+    legacyPreparationApiFailClosed,
     candidateCoverageAbsentUsesKnownSubsetDiagnostic: coverageLoader.includes('if (!fs.existsSync(receiptPath)) return null;')
       && run.includes('allowKnownSubsetDiagnostic: !candidateCoverage')
-      && prepare.includes('allowKnownSubsetDiagnostic: !candidateCoverage'),
+      && legacyPreparationApiFailClosed,
     candidateCoverageInvalidReceiptFailsClosed: coverageLoader.includes('return validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);')
       && internalPreparation.includes('STAGE_D_CANDIDATE_COVERAGE_NOT_VALIDATED'),
     actionValueFitCallsPerCell: actionFits,
