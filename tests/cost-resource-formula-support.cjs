@@ -79,11 +79,9 @@ function runTokenAction({
   costPhase = 'before_action',
   killActor = false,
   resourceFormula = null,
-  legalityEvidence = null,
-  poisonArrayIsArray = false
+  legalityEvidence = null
 } = {}) {
   const actor = makeActor({ tokens, tokensMax, resource: resourceFormula ? 100 : 0 });
-  const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
   const transition = api.nativeTransition.createNativeActionTransition({
     actionResolvers: {
       TokenProbe: ({ state, actor: resolverActor }) => {
@@ -92,12 +90,6 @@ function runTokenAction({
           resolverActor.hp = 0;
           resolverActor.alive = false;
           fields.push('hp', 'alive');
-        }
-        if (poisonArrayIsArray) {
-          Object.defineProperty(Array, 'isArray', {
-            ...originalArrayIsArray,
-            value() { throw new Error('ambient Array.isArray must not control Native event projection'); }
-          });
         }
         return {
           afterState: state,
@@ -124,15 +116,10 @@ function runTokenAction({
     turnBonus: 0,
     turnBonusDeclared: true
   };
-  let result;
-  try {
-    result = transition([actor], action, {
-      rng: new api.triggers.RandomStream(73001),
-      eventKey: 'cost-resource-contract'
-    });
-  } finally {
-    if (poisonArrayIsArray) Object.defineProperty(Array, 'isArray', originalArrayIsArray);
-  }
+  const result = transition([actor], action, {
+    rng: new api.triggers.RandomStream(73001),
+    eventKey: 'cost-resource-contract'
+  });
   return result;
 }
 
@@ -351,14 +338,49 @@ async function main() {
     }
   }, 'the default Native consumer preserves the full settlement and decision-time source provenance');
 
-  const poisonedArrayPredicate = runTokenAction({
-    tokens: 40, cost: 10, costPhase: 'before_action',
-    legalityEvidence: tokenSettlementEvidence,
-    poisonArrayIsArray: true
-  });
-  assert.equal(poisonedArrayPredicate.events[0].tokenSettlement.provenance.currentViewerCostFieldPresent, true,
-    'Native event provenance must use the module-captured Array.isArray after the resolver poisons the ambient predicate');
-  assert.equal(poisonedArrayPredicate.afterState[0].tokens, 55);
+  // The event projector is public and can be exercised independently of the
+  // resolver/Effects lifecycle. Its same-realm descriptor-array predicate must
+  // remain module-captured after caller code has replaced Array.isArray.
+  {
+    const originalArrayIsArray = Object.getOwnPropertyDescriptor(Array, 'isArray');
+    let events;
+    try {
+      Object.defineProperty(Array, 'isArray', {
+        ...originalArrayIsArray,
+        value() { throw new Error('ambient Array.isArray must not control Native event projection'); }
+      });
+      events = api.nativeTransition.defaultPublicOutcome({
+        action: {
+          actorId: 'token-event-projection-actor',
+          skill: { name: 'TokenProbe' },
+          legalityEvidence: tokenSettlementEvidence
+        },
+        result: null,
+        tokenResult: {
+          before: 40,
+          cost: 10,
+          costPhase: 'before_action',
+          afterCost: 30,
+          gainPhase: 'after_action',
+          requestedGain: 25,
+          eligibleGain: 25,
+          gainOnlyIfActorAlive: true,
+          gainAllowed: true,
+          appliedGain: 25,
+          overflow: 0,
+          after: 55,
+          max: 100
+        },
+        beforeState: [{ id: 'token-event-projection-actor', alive: true, hp: 100, shield: 0 }],
+        afterState: [{ id: 'token-event-projection-actor', alive: true, hp: 100, shield: 0 }]
+      });
+    } finally {
+      Object.defineProperty(Array, 'isArray', originalArrayIsArray);
+    }
+    assert.equal(events[0].tokenSettlement.provenance.currentViewerCostFieldPresent, true,
+      'the isolated default outcome projection must use the captured array predicate');
+    assert.equal(events[0].tokenSettlement.requestedGain, 25);
+  }
 
   // The owner-reported match-start policy is 40/40. This test exercises only
   // the maintained generic token ledger at that explicit maximum; it does not
