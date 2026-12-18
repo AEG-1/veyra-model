@@ -7,9 +7,33 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 global.__require = id => require(path.join(__dirname, '..', id));
-global.__nativeRequire = require;
-global.nativeRequire = require;
-const StrategicCounterfactualRunner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+
+// The counterfactual runner is a Node-only module with one captured native
+// dependency (crypto). Install that bridge only for module initialization and
+// restore the caller's exact global descriptor immediately afterward.
+const previousNativeRequireDescriptor = Object.getOwnPropertyDescriptor(global, '__nativeRequire');
+if (previousNativeRequireDescriptor
+    && !previousNativeRequireDescriptor.configurable
+    && !previousNativeRequireDescriptor.writable
+    && previousNativeRequireDescriptor.value !== require) {
+  throw new TypeError('global.__nativeRequire is non-configurable and cannot load the counterfactual runner');
+}
+let StrategicCounterfactualRunner;
+try {
+  Object.defineProperty(global, '__nativeRequire', {
+    value: require,
+    writable: previousNativeRequireDescriptor?.writable ?? true,
+    enumerable: previousNativeRequireDescriptor?.enumerable ?? false,
+    configurable: previousNativeRequireDescriptor?.configurable ?? true
+  });
+  StrategicCounterfactualRunner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+} finally {
+  if (previousNativeRequireDescriptor) {
+    Object.defineProperty(global, '__nativeRequire', previousNativeRequireDescriptor);
+  } else {
+    delete global.__nativeRequire;
+  }
+}
 const api = Object.freeze({
   effects: global.__require('src/core/effects.js')
 });
