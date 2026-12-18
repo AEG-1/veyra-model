@@ -584,8 +584,8 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
 // select the known unstunned target.
 {
   const input = makeTauntStunCompositionInput(
-    { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1, stunTurns: 0 },
-    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, stunTurns: 1 }
+    { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt', stunTurns: 0 },
+    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null, stunTurns: 1 }
   );
   assert.equal(selectTauntStunCompositionTarget({
     tauntAwareTargetPreference: true
@@ -617,8 +617,8 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
 // Stun counter is unknown, not active, and must likewise remain eligible.
 {
   const stunnedTaunterInput = makeTauntStunCompositionInput(
-    { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1, stunTurns: 1 },
-    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, stunTurns: 0 }
+    { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt', stunTurns: 1 },
+    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null, stunTurns: 0 }
   );
   assert.equal(selectTauntStunCompositionTarget({
     tauntAwareTargetPreference: true,
@@ -627,7 +627,7 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
   'when all Taunt-preferred candidates are stunned, avoidance must preserve the Taunt subset');
 
   let stunGetterCalls = 0;
-  const taunterPublic = { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1 };
+  const taunterPublic = { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' };
   Object.defineProperty(taunterPublic, 'stunTurns', {
     enumerable: true,
     get() {
@@ -637,7 +637,7 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
   });
   const unknownStunInput = makeTauntStunCompositionInput(
     taunterPublic,
-    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, stunTurns: 0 }
+    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null, stunTurns: 0 }
   );
   assert.equal(selectTauntStunCompositionTarget({
     tauntAwareTargetPreference: true,
@@ -646,6 +646,156 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
   'accessor-backed unknown Stun must not remove the active Taunter from its preferred subset');
   assert.equal(stunGetterCalls, 0,
     'R376 target projection must not invoke caller-controlled Stun accessors');
+}
+
+// A positive timer is not sufficient by itself. The complete Engine tuple
+// must be present, correctly typed and internally consistent before R376
+// narrows the current legal targets to Taunters.
+{
+  const inactive = {
+    alive: true, hp: 100000, maxHP: 100000,
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
+  };
+  const malformedRows = [
+    {
+      label: 'missing fresh-owner-end latch',
+      public: { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1 }
+    },
+    {
+      label: 'missing source tag',
+      public: { alive: true, hp: 220000, maxHP: 240000,
+        tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false }
+    },
+    {
+      label: 'inactive clock with stale fresh-owner-end latch',
+      public: { alive: true, hp: 220000, maxHP: 240000,
+        tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: true, tauntSource: 'Taunt' }
+    },
+    {
+      label: 'inactive clock with stale source',
+      public: { alive: true, hp: 220000, maxHP: 240000,
+        tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
+    },
+    {
+      label: 'unsupported source enum',
+      public: { alive: true, hp: 220000, maxHP: 240000,
+        tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Unknown' }
+    },
+    {
+      label: 'malformed fresh-owner-end latch',
+      public: { alive: true, hp: 220000, maxHP: 240000,
+        tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: 1, tauntSource: 'Taunt' }
+    },
+    {
+      label: 'timer outside the Engine duration range',
+      public: { alive: true, hp: 220000, maxHP: 240000,
+        tauntTurnsRemaining: 3, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt' }
+    }
+  ];
+  const nonEnumerableTuple = {
+    alive: true, hp: 220000, maxHP: 240000,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false
+  };
+  Object.defineProperty(nonEnumerableTuple, 'tauntSource', {
+    value: 'Taunt', enumerable: false
+  });
+  malformedRows.push({
+    label: 'non-enumerable source tag',
+    public: nonEnumerableTuple
+  });
+  const inheritedTuple = Object.create({
+    tauntTurnsRemaining: 1,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt'
+  });
+  Object.assign(inheritedTuple, { alive: true, hp: 220000, maxHP: 240000 });
+  malformedRows.push({
+    label: 'inherited Taunt tuple',
+    public: inheritedTuple
+  });
+
+  for (let index = 0; index < malformedRows.length; index += 1) {
+    const row = malformedRows[index];
+    const input = makeTauntStunCompositionInput(row.public, inactive);
+    assert.equal(selectTauntStunCompositionTarget({
+      tauntAwareTargetPreference: true
+    }, input, 'r824-taunt-invalid-tuple-' + index), 'opponent:2',
+    row.label + ' must not remove a legal non-Taunter from the candidate set');
+  }
+
+  const activeNullableSource = makeTauntStunCompositionInput({
+    alive: true, hp: 220000, maxHP: 240000,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: null
+  }, inactive);
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true
+  }, activeNullableSource, 'r824-taunt-active-nullable-source'), 'opponent:1',
+  'the Engine nullable_taunt_source contract permits an active tuple with no known source label');
+
+  let sourceGetterCalls = 0;
+  const accessorTuple = {
+    alive: true, hp: 220000, maxHP: 240000,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false
+  };
+  Object.defineProperty(accessorTuple, 'tauntSource', {
+    enumerable: true,
+    get() {
+      sourceGetterCalls += 1;
+      return 'Taunt';
+    }
+  });
+  const accessorInput = makeTauntStunCompositionInput(accessorTuple, inactive);
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true
+  }, accessorInput, 'r824-taunt-accessor-source'), 'opponent:2',
+  'an accessor-backed source tag is unknown and must not confer a Taunt preference');
+  assert.equal(sourceGetterCalls, 0,
+    'R376 must not invoke an accessor while snapshotting the Taunt tuple');
+
+  const freshRampage = makeTauntStunCompositionInput({
+    alive: true, hp: 220000, maxHP: 240000,
+    tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: true, tauntSource: 'Rampage Howl'
+  }, inactive);
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true
+  }, freshRampage, 'r824-taunt-fresh-rampage'), 'opponent:1',
+  'a valid fresh Rampage Howl tuple remains active while its caster-end latch is set');
+
+  const observedTuple = makeTauntStunCompositionInput({
+    alive: true, hp: 220000, maxHP: 240000,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Observed'
+  }, inactive);
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true
+  }, observedTuple, 'r824-taunt-observed-source'), 'opponent:1',
+  'the Engine-supported Observed source enum remains a valid active Taunt tuple');
+}
+
+// Distinct Taunters must all remain in the Taunt-preferred subset. Ordinary
+// target priors still rank only among those existing current legal candidates.
+{
+  const input = makeTauntStunCompositionInput({
+    alive: true, hp: 220000, maxHP: 240000,
+    tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt'
+  }, {
+    alive: true, hp: 100000, maxHP: 100000,
+    tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null
+  });
+  input.observation.units.push({
+    ref: 'opponent:3',
+    side: 'opponent',
+    public: {
+      alive: true, hp: 190000, maxHP: 210000,
+      tauntTurnsRemaining: 2, tauntSkipNextOwnerEnd: true, tauntSource: 'Rampage Howl'
+    }
+  });
+  input.candidates.push({
+    handle: 'candidate:2', skill: 'Slash', kind: 'atk', target: 'opponent:3'
+  });
+  assert.equal(selectTauntStunCompositionTarget({
+    tauntAwareTargetPreference: true
+  }, input, 'r824-taunt-simultaneous-casters'), 'opponent:3',
+  'the policy keeps both active Taunters in its candidate subset, then applies its HP prior within that subset');
 }
 
 console.log(
