@@ -528,7 +528,9 @@ function currentViewerReadinessObservation(candidate) {
       first = observation;
       continue;
     }
-    for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
+    const readinessFields = ['cooldownRemaining', 'chargesRemaining', 'available'];
+    for (let fieldIndex = 0; fieldIndex < readinessFields.length; fieldIndex += 1) {
+      const field = readinessFields[fieldIndex];
       const left = first[field];
       const right = observation[field];
       if (!left || !right || left.status !== right.status
@@ -570,7 +572,9 @@ function currentViewerReadinessBlocks(observation, hypothesisId) {
 
 function readinessUnknownFields(candidateHandle, observation) {
   const fields = [];
-  for (const field of ['cooldownRemaining', 'chargesRemaining', 'available']) {
+  const readinessFields = ['cooldownRemaining', 'chargesRemaining', 'available'];
+  for (let fieldIndex = 0; fieldIndex < readinessFields.length; fieldIndex += 1) {
+    const field = readinessFields[fieldIndex];
     const row = observation && observation[field];
     if (!currentViewerReadinessFieldKnown(observation, field)) {
       safeArrayPush(fields, {
