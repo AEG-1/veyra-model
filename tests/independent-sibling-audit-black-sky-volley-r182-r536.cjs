@@ -271,6 +271,28 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.equal(owner.blackSkyRainQueue,undefined);
 }
 
+// A present own queue slot must contain an array. Do not silently replace a
+// corrupt scalar/object queue after immediate damage; retain both the invalid
+// source value and target state when the transaction is rejected.
+{
+ const owner=fighter({id:'black-sky-malformed-queue-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-malformed-queue-target',side:'enemy',className:'Paladin'});
+ const malformedQueue={unexpected:'restored-corrupt-state'};
+ Object.defineProperty(owner,'blackSkyRainQueue',{
+  value:malformedQueue,writable:true,enumerable:true,configurable:true
+ });
+ const hpBefore=target.hp;
+ const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
+ assert.throws(()=>api.effects.addRain(owner,target,25),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='queue_shape_invalid');
+ assert.equal(target.hp,hpBefore,
+  'a present non-array Rain queue must be rejected before target HP mutation');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue'),queueDescriptor,
+  'a malformed own queue destination must remain unchanged after rejection');
+ assert.strictEqual(owner.blackSkyRainQueue,malformedQueue);
+}
+
 // An inherited queue destination is rejected before the getter can run.
 {
  const owner=fighter({id:'black-sky-inherited-queue-owner',side:'ally',className:'Archer'});
