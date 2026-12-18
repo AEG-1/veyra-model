@@ -393,11 +393,13 @@ assert.equal(directNativeEmptySummary.status, 'explicit_complete_native_empty_se
 const nonEmptyNativeCatalog = structuredClone(SkillRules.skillBook());
 nonEmptyNativeCatalog.kits.Paladin = [rootSkill];
 const nonEmptyNativeEvidence = 'synthetic Native immutable-candidate fixture only';
+let nativeFixtureRosterIds = [];
 let poisonedNativeObjectFreezeCalls = 0;
 let poisonedNativeArraySliceCalls = 0;
 let poisonedNativeArrayMapCalls = 0;
+let poisonedNativeMapGetCalls = 0;
 const poisonedNativeCollectionCalls = Object.create(null);
-const nativeCollectionMethods = ['filter', 'some', 'every', 'find', 'includes', 'sort', 'join', 'push', 'flatMap'];
+const nativeCollectionMethods = ['filter', 'some', 'every', 'find', 'includes', 'sort', 'join', 'push', 'splice', 'entries', 'flatMap'];
 const originalNativeCollectionDescriptors = Object.create(null);
 for (const method of nativeCollectionMethods) {
   poisonedNativeCollectionCalls[method] = 0;
@@ -406,6 +408,7 @@ for (const method of nativeCollectionMethods) {
 const originalNativeObjectFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
 const originalNativeArraySliceDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'slice');
 const originalNativeArrayMapDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
+const originalNativeMapGetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'get');
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
   catalog: nonEmptyNativeCatalog,
   availabilityProvider() {
@@ -452,6 +455,7 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
       const excludedUnits = [];
       for (let index = 0; index < roster.length; index += 1) {
         const unit = roster[index];
+        nativeFixtureRosterIds[index] = unit.id;
         evaluatedUnitIds[evaluatedUnitIds.length] = unit.id;
         if (String(unit.id) !== targetId) {
           excludedUnits[excludedUnits.length] = {
@@ -476,6 +480,13 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
         }
       });
     }
+    Object.defineProperty(Map.prototype, 'get', {
+      ...originalNativeMapGetDescriptor,
+      value() {
+        poisonedNativeMapGetCalls += 1;
+        throw new Error('Native post-target validation must use captured Map.prototype.get');
+      }
+    });
     return { complete: true, evidence: nonEmptyNativeEvidence, targets: [{ targetId }], coverage };
   },
   actionEnvelopeProvider({ actor, skill }) {
@@ -507,6 +518,7 @@ try {
   Object.defineProperty(Object, 'freeze', originalNativeObjectFreezeDescriptor);
   Object.defineProperty(Array.prototype, 'slice', originalNativeArraySliceDescriptor);
   Object.defineProperty(Array.prototype, 'map', originalNativeArrayMapDescriptor);
+  Object.defineProperty(Map.prototype, 'get', originalNativeMapGetDescriptor);
   for (const method of nativeCollectionMethods) {
     Object.defineProperty(Array.prototype, method, originalNativeCollectionDescriptors[method]);
   }
@@ -521,10 +533,22 @@ for (const method of nativeCollectionMethods) {
   assert.equal(poisonedNativeCollectionCalls[method], 0,
     'Native post-callback validation must use captured Array.prototype.' + method);
 }
+assert.equal(poisonedNativeMapGetCalls, 0,
+  'Native post-target validation and projection must use the captured Map.prototype.get intrinsic');
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];
 const originalNativeActionSnapshot = structuredClone(originalNativeAction);
+const issuedTargetCoverage = originalNativeAction.legalityEvidence.targetCoverage;
+assert.deepEqual(issuedTargetCoverage.evaluatedUnitIds, nativeFixtureRosterIds,
+  'poisoned collection methods cannot skip or reorder any evaluated roster member');
+assert.deepEqual(issuedTargetCoverage.eligibleUnitIds, ['enemy-paladin-1'],
+  'the explicit target eligibility remains unchanged after poisoned collection methods');
+assert.equal(issuedTargetCoverage.excludedUnits.length, nativeFixtureRosterIds.length - 1,
+  'every non-selected roster member remains represented by an explicit exclusion');
+assert.ok(issuedTargetCoverage.excludedUnits.every(row =>
+  row.reason === 'not the selected synthetic opponent target' && row.evidence === nonEmptyNativeEvidence),
+  'exclusion reasons and evidence remain intact after poisoned collection methods');
 const nativeIssuedMetadata = Object.getOwnPropertyDescriptor(
   nonEmptyNativeIssued, '_nativeDecisionMetadata'
 )?.value;
@@ -773,7 +797,7 @@ for (const malformed of [
   const metadata = Object.getOwnPropertyDescriptor(issued, '_nativeDecisionMetadata')?.value;
   let disposition = null;
   for (let index = 0; index < metadata.skillDispositionReport.length; index += 1) {
-    if (metadata.skillDispositionReport[index].skillName === rootSkill.name) {
+    if (metadata.skillDispositionReport[index].skillName === rootSkill) {
       disposition = metadata.skillDispositionReport[index];
       break;
     }
