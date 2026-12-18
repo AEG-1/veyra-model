@@ -1813,6 +1813,7 @@ function unresolvedOutcome(action) {
     throw new TypeError('legal action has malformed unresolved-outcome metadata');
   }
   const uniqueInputs = new LIVE_PROVIDER_SET();
+  let uniqueInputCount = 0;
   for (let index = 0; index < inputs.length; index += 1) {
     const value = inputs[index];
     if (typeof value !== 'string' || !liveProviderStringTrim(value)
@@ -1820,8 +1821,9 @@ function unresolvedOutcome(action) {
       throw new TypeError('legal action has malformed unresolved-outcome metadata');
     }
     liveProviderSetAdd(uniqueInputs, value);
+    uniqueInputCount += 1;
   }
-  if (uniqueInputs.size !== inputs.length) {
+  if (uniqueInputCount !== inputs.length) {
     throw new TypeError('legal action has malformed unresolved-outcome metadata');
   }
   return {
@@ -2546,10 +2548,11 @@ function scoreLiveCandidatesAcrossHypotheses({
       let aggregate = liveProviderMapGet(union, executionKey);
       if (!aggregate) {
         aggregate = {
-          handle: 'candidate:' + union.size,
+          handle: 'candidate:' + unionRows.length,
           executionKey,
-          inputOrder: union.size,
+          inputOrder: unionRows.length,
           contractKeys: new LIVE_PROVIDER_SET(),
+          contractKeyCount: 0,
           presentWorldIndexes: [],
           scores: [],
           ranks: [],
@@ -2559,7 +2562,10 @@ function scoreLiveCandidatesAcrossHypotheses({
         liveProviderMapSet(union, executionKey, aggregate);
         unionRows[unionRows.length] = aggregate;
       }
-      liveProviderSetAdd(aggregate.contractKeys, contractKey);
+      if (!liveProviderSetHas(aggregate.contractKeys, contractKey)) {
+        liveProviderSetAdd(aggregate.contractKeys, contractKey);
+        aggregate.contractKeyCount += 1;
+      }
       liveProviderArrayPush(aggregate.presentWorldIndexes, worldIndex);
       const unresolved = unresolvedOutcome(action);
       if (unresolved) {
@@ -2661,6 +2667,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     }
     const scoredRows = [];
     const seen = new LIVE_PROVIDER_SET();
+    let seenExecutionKeyCount = 0;
     for (let rankedIndex = 0; rankedIndex < result.rankedActions.length; rankedIndex += 1) {
       const row = result.rankedActions[rankedIndex];
       if (!row || !row.action) {
@@ -2680,6 +2687,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         fail('LIVE_HYPOTHESIS_SCORE_CONTRACT_MISMATCH', 'live hypothesis world changed the outcome-resolvable world candidate set');
       }
       liveProviderSetAdd(seen, executionKey);
+      seenExecutionKeyCount += 1;
       if (row.rankingEligible === false) {
         const decisionBasis = typeof row.decisionBasis === 'string' && liveProviderStringTrim(row.decisionBasis)
           ? row.decisionBasis : null;
@@ -2723,7 +2731,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       }
       liveProviderArrayPush(scoredRows, { executionKey, score: row.decisionScore });
     }
-    if (seen.size !== scoreableRows.length) {
+    if (seenExecutionKeyCount !== scoreableRows.length) {
       fail('LIVE_HYPOTHESIS_SCORE_COVERAGE_INCOMPLETE', 'live hypothesis world omitted or duplicated an outcome-resolvable candidate');
     }
     worldCandidateSet.scoredCandidateCount = scoredRows.length;
@@ -2755,7 +2763,7 @@ function scoreLiveCandidatesAcrossHypotheses({
         liveProviderArrayPush(absentWorldIndexes, worldIndex);
       }
     }
-    const contractStable = row.contractKeys.size === 1;
+    const contractStable = row.contractKeyCount === 1;
     const scoreComplete = row.scores.length === worldCount && presentWorldCount === worldCount;
     const scoredEveryAvailableWorld = presentWorldCount > 0
       && row.scores.length === presentWorldCount
