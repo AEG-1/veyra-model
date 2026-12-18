@@ -52,6 +52,7 @@ function makeRoster({ tokensMax = 40 } = {}) {
   };
   const participants = [participant];
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let setterCalls = 0;
   let cloned = null;
   let failure = null;
@@ -70,6 +71,7 @@ function makeRoster({ tokensMax = 40 } = {}) {
     } else {
       delete Array.prototype[0];
     }
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
   }
 
   assert.equal(failure, null,
@@ -92,6 +94,8 @@ function makeRoster({ tokensMax = 40 } = {}) {
     'the cloned ledger is valid and branded for the detached Engine preview');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
     'restore the exact original inherited numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after the temporary numeric index setter');
 }
 
 function action() {
@@ -130,7 +134,149 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
- // The current-viewer candidate producer and Native Engine share this exact
+// StrategicPolicy has a separate deterministic simulator settlement path.
+// It must enforce the same R244 decision-time readiness receipt before its
+// resolver can see the working roster; it must not rank a stale candidate.
+{
+  const roster = makeRoster();
+  const supplied = action();
+  supplied.legalityEvidence = {
+    runtimeDecisionBinding: {
+      decisionKey: 'policy-token-readiness:decision:1:token-ledger-owner:aaaaaaaaaaaaaaaaaaaaaaaa',
+      decisionStateSha256: 'a'.repeat(64),
+      invocation: 1,
+      providerId: 'veyra-r244-current-viewer-me-skills-v1',
+      providerConfigSha256: 'b'.repeat(64)
+    },
+    currentViewerSkillDescriptor: {
+      source: 'test-fixture/current-viewer-descriptor',
+      identity: {
+        matchId: 'policy-token-readiness',
+        lastLogId: 12,
+        turnNo: 4,
+        actorBattleKey: 'ally:1',
+        viewerSide: 'ally'
+      }
+    },
+    tokenCost: {
+      source: 'data/skill_book.json',
+      authority: 'canonical_fixed_game_rule',
+      readiness: {
+        status: 'satisfied',
+        currentTokens: 9,
+        requiredTokens: 5,
+        remainingAfterCost: 4,
+        evidence: [
+          'data/skill_book.json',
+          'data/skill_cost_reference_2026-11-06.json'
+        ]
+      }
+    }
+  };
+  let resolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [supplied],
+    actionResolvers: {
+      Heal(args) {
+        resolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'readiness.currentTokens',
+  'deterministic policy must reject a stale R244 readiness receipt before simulation');
+  assert.equal(resolverCalls, 0,
+    'a stale decision-time token receipt must not invoke the deterministic policy resolver');
+  assert.equal(roster[0].tokens, 10,
+    'rejected policy readiness must leave the input roster untouched');
+
+  // A null token ledger must not short-circuit partial-pair validation. This
+  // regression isolates the identity-only half after the Engine binding has
+  // been stripped: StrategicPolicy must reject before invoking a resolver.
+  const identityOnlyWithoutLedger = structuredClone(supplied);
+  identityOnlyWithoutLedger.tokenTransition = null;
+  delete identityOnlyWithoutLedger.legalityEvidence.runtimeDecisionBinding;
+  let partialResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [identityOnlyWithoutLedger],
+    actionResolvers: {
+      Heal(args) {
+        partialResolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'a null-ledger action retaining only the current-viewer identity must fail closed');
+  assert.equal(partialResolverCalls, 0,
+    'identity-only partial binding must be rejected before any deterministic policy resolver runs');
+  assert.equal(roster[0].tokens, 10,
+    'identity-only partial binding must leave the policy input roster unchanged');
+
+  const bindingOnlyWithoutLedger = structuredClone(supplied);
+  bindingOnlyWithoutLedger.tokenTransition = null;
+  delete bindingOnlyWithoutLedger.legalityEvidence.currentViewerSkillDescriptor.identity;
+  let bindingOnlyResolverCalls = 0;
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: roster },
+    actorId: 'token-ledger-owner',
+    legalActions: [bindingOnlyWithoutLedger],
+    actionResolvers: {
+      Heal(args) {
+        bindingOnlyResolverCalls += 1;
+        return noMutationResolver(args);
+      }
+    },
+    luckSamples: 0
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'decisionSourceBinding'
+    && error.reason === 'partial_current_viewer_binding',
+  'a null-ledger action retaining only the Engine decision binding must fail closed');
+  assert.equal(bindingOnlyResolverCalls, 0,
+    'decision-binding-only partial provenance must be rejected before the deterministic policy resolver runs');
+  assert.equal(roster[0].tokens, 10,
+    'decision-binding-only partial provenance must leave the policy input roster unchanged');
+
+  assert.equal(NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+    action: supplied,
+    transition: { before: 9, cost: 5, afterCost: 4 }
+  }), true, 'the exact decision key must validate for the actor that generated the R244 candidate');
+
+  const reboundActorAction = structuredClone(supplied);
+  reboundActorAction.actorId = 'token-ledger-target';
+  assert.throws(() => NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+    action: reboundActorAction,
+    transition: { before: 9, cost: 5, afterCost: 4 }
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'runtimeDecisionBinding.decisionKey'
+    && error.reason === 'actor_identity_mismatch',
+  'a decision-time R244 receipt cannot be rebound to another Engine-local actor');
+
+  const reboundNativeRoster = makeRoster();
+  let reboundNativeResolverCalls = 0;
+  assert.throws(() => transitionWith(args => {
+    reboundNativeResolverCalls += 1;
+    return noMutationResolver(args);
+  })(reboundNativeRoster, reboundActorAction, {
+    rng: new RandomStream(731), eventKey: 'native-token-actor-rebinding'
+  }), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+    && error.field === 'runtimeDecisionBinding.decisionKey'
+    && error.reason === 'actor_identity_mismatch',
+  'NativeTransition must reject a current-viewer receipt moved onto another actor');
+  assert.equal(reboundNativeResolverCalls, 0,
+    'actor-rebound readiness must fail before the Native action resolver runs');
+  assert.equal(reboundNativeRoster[1].tokens, 20,
+    'actor-rebound readiness must not mutate the other actor token ledger');
+}
+
+// The current-viewer candidate producer and Native Engine share this exact
  // detached ledger contract. The helper reports affordability without choosing
  // whether the caller excludes a candidate or rejects an attempted execution.
 {
@@ -3359,6 +3505,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     poisonedStacks[method] = [];
   }
   const originalArrayZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let inheritedIndexSetterCalls = 0;
   let inheritedIndexSetterStack = null;
   let ownKeysCalls = 0;
@@ -3441,6 +3588,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     } else {
       delete Array.prototype[0];
     }
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
     roster[1] = originalLaterRow;
   }
 
@@ -3469,6 +3617,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   }], 'the public lifecycle event must retain the correct branded Aegis expiry identity');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalArrayZeroDescriptor,
     'restore the exact original Array.prototype[0] descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after installing a numeric index setter');
   for (let index = 0; index < methodNames.length; index += 1) {
     const method = methodNames[index];
     assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, method), originalDescriptors[method],
@@ -3501,6 +3651,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     originals[method] = Object.getOwnPropertyDescriptor(Array.prototype, method);
   }
   const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let ownKeysCalls = 0;
   let failure = null;
   roster[1] = new Proxy(originalLaterRow, {
@@ -3538,6 +3689,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     }
     if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
     else delete Array.prototype[0];
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
     roster[1] = originalLaterRow;
   }
 
@@ -3552,6 +3704,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'restore the exact Array.prototype.every descriptor');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
     'restore the exact inherited numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'restore Array.prototype length after restoring the numeric-index descriptor');
 }
 
 // The exported combatant validator and stochastic runtime factory are
@@ -3789,6 +3943,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   const sourceLedger = recipient.aegisProtections;
   const sourceLink = sourceLedger[0];
   const originalZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   let setterCalls = 0;
   let cloned = null;
   let failure = null;
@@ -3806,6 +3961,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   } finally {
     if (originalZero) Object.defineProperty(Array.prototype, '0', originalZero);
     else delete Array.prototype[0];
+    Object.defineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
   }
 
   assert.equal(failure, null,
@@ -3814,6 +3970,8 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
     'the outer participant array and nested Aegis ledger must use own-data index creation');
   assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalZero,
     'the direct clone regression restores the exact original numeric-index descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'), originalArrayLengthDescriptor,
+    'the direct clone regression restores Array.prototype length as well as its index descriptor');
   assert.equal(Array.isArray(cloned), true);
   assert.equal(cloned.length, 2);
   assert.notEqual(cloned, source, 'the Engine owns a detached participant roster');
