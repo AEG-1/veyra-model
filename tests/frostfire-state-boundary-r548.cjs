@@ -1887,15 +1887,16 @@ for (const mutation of [
   });
   unit.bleedStacks = 1;
   unit.bleedTurns = 2;
-  let hpDescriptorReads = 0;
+  let shieldDescriptorReads = 0;
   let injected = false;
   const proxy = new Proxy(unit, {
     getOwnPropertyDescriptor(inner, key) {
-      // The transaction root snapshot reads HP once and verifies it twice;
-      // the next HP descriptor is requested by the no-commit damage preflight.
-      if (key === 'hp') {
-        hpDescriptorReads += 1;
-        if (hpDescriptorReads === 4 && !injected) {
+      // The owner-start write-set snapshot reads the shield destination once
+      // and verifies it twice. The next shield descriptor belongs to the
+      // no-commit damage preflight; mutate the DoT read set from that callback.
+      if (key === 'shield') {
+        shieldDescriptorReads += 1;
+        if (shieldDescriptorReads === 4 && !injected) {
           injected = true;
           inner[mutation.field] = mutation.nextValue;
         }
@@ -1909,7 +1910,7 @@ for (const mutation of [
       && error.reason === 'read_set_changed_after_preflight');
   assert.equal(injected, true,
     mutation.field + ' must change during the callback-capable damage preflight');
-  assert.ok(hpDescriptorReads >= 4);
+  assert.ok(shieldDescriptorReads >= 4);
   assert.equal(unit.hp, 1000,
     'no Frostfire, Poison, Burn or Bleed damage may commit from stale input');
   assert.equal(unit.bleedStacks, mutation.field === 'bleedStacks' ? 2 : 1,
@@ -1919,6 +1920,43 @@ for (const mutation of [
   assert.equal(unit.bleedTurns, 2);
   assert.equal(unit.dotOwnerStartTicksApplied, false,
     'an owner-start with a changed read set remains retryable');
+}
+
+// A Proxy may lie about maxHP through ordinary property reads while the
+// own-data descriptor remains unchanged. Burn must use the exact maxHP scalar
+// already included in the cumulative damage preflight, never a fresh [[Get]].
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-burn-captured-maxhp',
+    side: 'enemy',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 0,
+    poisoned: false,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  unit.bleedStacks = 0;
+  unit.bleedTurns = 0;
+  let maxHPGetCalls = 0;
+  const proxy = new Proxy(unit, {
+    get(inner, key, receiver) {
+      if (key === 'maxHP') {
+        maxHPGetCalls += 1;
+        return 2000;
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const events = api.effects.tickStartOfOwnerTurn(proxy);
+  const burnEvent = events.find(event => event.source === 'burn' && event.tag === 'burn_tick');
+  assert.ok(burnEvent);
+  assert.equal(burnEvent.dealt, 10,
+    'Burn uses the captured 1% of descriptor maxHP (1000), not the Proxy get value (2000)');
+  assert.equal(unit.hp, 990);
+  assert.equal(maxHPGetCalls, 0,
+    'the owner-start Burn resolver must not reread maxHP after preflight');
 }
 
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');
