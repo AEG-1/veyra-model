@@ -131,24 +131,6 @@ function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
 }
 
-// R244's explicit Frostfire knownness is a bounded source tag. The Native
-// action snapshot must preserve it without treating absence as an active
-// effect or rejecting the extended provenance contract.
-{
-  const roster = makeRoster();
-  roster[0].sourceFieldStates = { frostfireEffects: 'absent' };
-  roster[1].sourceFieldStates = { frostfireEffects: 'absent' };
-  const transition = transitionWith(noMutationResolver);
-  assert.doesNotThrow(() => transition(roster, action(), {
-    rng: new RandomStream(731),
-    eventKey: 'native-frostfire-knownness-source-snapshot'
-  }), 'NativeTransition must accept the R244 Frostfire knownness sidecar');
-  assert.deepEqual(roster.map(unit => unit.sourceFieldStates), [
-    { frostfireEffects: 'absent' },
-    { frostfireEffects: 'absent' }
-  ], 'Frostfire source knownness remains provenance and is not rewritten by token settlement');
-}
-
 // NativeTransition is an independent settlement boundary, not a trust pass
 // for the candidate catalog. Reject a forged action cost and a forged ledger
 // cost against skill_book.json before any action resolver or token write.

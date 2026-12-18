@@ -1201,6 +1201,8 @@ for (const [label, configure, path] of [
   const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
   assert.equal(enemy.frostfireEffectsFieldState, 'absent');
   assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
+  assert.equal(Object.hasOwn(enemy.sourceFieldStates, 'frostfireEffects'), false,
+    'Frostfire knownness must remain outside NativeTransition’s strict Stun/Burn sourceFieldStates schema');
 }
 
 {
