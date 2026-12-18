@@ -12,7 +12,15 @@ global.nativeRequire = require;
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const PolicyRuntime = require('../src/strategy/policy_runtime.js');
-const Consumer = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
+const ConsumerModule = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
+const DecisionKernel = require('../src/entry/player_decision_kernel.js');
+const Consumer = DecisionKernel.strategicHypothesisPolicy;
+assert.ok(Consumer && typeof Consumer === 'object',
+  'the browser/headless decision kernel exposes the mechanics-hypothesis policy consumer');
+assert.equal(Consumer.RESULT_SCHEMA, ConsumerModule.RESULT_SCHEMA);
+assert.equal(Consumer.scoreStrategicMovesAcrossMechanicsHypotheses,
+  ConsumerModule.scoreStrategicMovesAcrossMechanicsHypotheses,
+  'the public kernel delegates to the maintained consumer implementation');
 const SourceEffects = require('../src/core/effects.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 
