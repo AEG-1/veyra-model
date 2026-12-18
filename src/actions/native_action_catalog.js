@@ -47,6 +47,10 @@ const TOKEN_BOUNDARY_SET_HAS = Set.prototype.has;
 const TOKEN_BOUNDARY_WEAK_MAP_CONSTRUCTOR = WeakMap;
 const TOKEN_BOUNDARY_WEAK_MAP_GET = WeakMap.prototype.get;
 const TOKEN_BOUNDARY_WEAK_MAP_SET = WeakMap.prototype.set;
+const TOKEN_BOUNDARY_WEAK_SET_CONSTRUCTOR = WeakSet;
+const TOKEN_BOUNDARY_WEAK_SET_ADD = WeakSet.prototype.add;
+const TOKEN_BOUNDARY_WEAK_SET_HAS = WeakSet.prototype.has;
+const TOKEN_BOUNDARY_WEAK_SET_DELETE = WeakSet.prototype.delete;
 const TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS = new TOKEN_BOUNDARY_WEAK_MAP_CONSTRUCTOR();
 
 function tokenBoundaryWeakMapGet(map, key) {
@@ -55,6 +59,18 @@ function tokenBoundaryWeakMapGet(map, key) {
 
 function tokenBoundaryWeakMapSet(map, key, value) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_WEAK_MAP_SET, map, [key, value]);
+}
+
+function tokenBoundaryWeakSetAdd(set, value) {
+  TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_WEAK_SET_ADD, set, [value]);
+}
+
+function tokenBoundaryWeakSetHas(set, value) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_WEAK_SET_HAS, set, [value]);
+}
+
+function tokenBoundaryWeakSetDelete(set, value) {
+  TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_WEAK_SET_DELETE, set, [value]);
 }
 
 function tokenBoundaryArrayMap(array, callback) {
@@ -1520,7 +1536,7 @@ function snapshotTargetProviderResult(value, skillName) {
       skillName + ' targetProvider must return an own-data result record');
   }
 
-  const active = new WeakSet();
+  const active = new TOKEN_BOUNDARY_WEAK_SET_CONSTRUCTOR();
   const metadataGraphRoots = [];
   let nodeCount = 0;
   const maxNodes = 4096;
@@ -1607,8 +1623,8 @@ function snapshotTargetProviderResult(value, skillName) {
     if (depth > maxDepth) failResult(path, 'exceeds the descriptor-graph depth limit');
     nodeCount += 1;
     if (nodeCount > maxNodes) failResult(path, 'exceeds the descriptor-graph node limit');
-    if (tokenBoundarySetHas(active, node)) failResult(path, 'contains a cyclic data graph');
-    active.add(node);
+    if (tokenBoundaryWeakSetHas(active, node)) failResult(path, 'contains a cyclic data graph');
+    tokenBoundaryWeakSetAdd(active, node);
 
     let isArray;
     try {
@@ -1742,7 +1758,7 @@ function snapshotTargetProviderResult(value, skillName) {
       }
     }
 
-    active.delete(node);
+    tokenBoundaryWeakSetDelete(active, node);
     return result;
   }
 
