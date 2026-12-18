@@ -40,7 +40,7 @@ function runAttack(riderOutcomes, skillName = 'Slash', skillOverride = null) {
   }
 }
 
-function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
+function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expectedIntegrityField = null) {
   const result = runAttack(riderOutcomes);
   assert.ok(result.error, label + ': malformed outcome graph must be rejected');
   assert.equal(result.error.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
@@ -48,6 +48,10 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   assert.equal(result.error.message,
     'riderOutcomes must be a bounded JSON-like own-data record/array graph',
     label + ': caller-controlled values are not reflected in the rejection message');
+  if (expectedIntegrityField !== null) {
+    assert.equal(result.error.integrityField, expectedIntegrityField,
+      label + ': error exposes only the Engine-authored failing path');
+  }
   assert.equal(readCount(), 0, label + ': accessors must never be invoked');
   assert.deepEqual([result.attacker, result.defender], result.before,
     label + ': rejection must occur before any exchange participant mutates');
@@ -63,7 +67,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       throw new Error('private top-level rider outcome getter');
     }
   });
-  expectSnapshotRejection('own top-level accessor', outcomes, () => getterReads);
+  expectSnapshotRejection('own top-level accessor', outcomes, () => getterReads, 'riderOutcomes.entries[0]');
 }
 
 {
@@ -75,7 +79,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       throw new Error('private inherited rider outcome getter');
     }
   });
-  expectSnapshotRejection('inherited supported outcome', Object.create(prototype), () => getterReads);
+  expectSnapshotRejection('inherited supported outcome', Object.create(prototype), () => getterReads, 'riderOutcomes.prototype');
 }
 
 {
@@ -88,7 +92,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
       throw new Error('private nested rider outcome getter');
     }
   });
-  expectSnapshotRejection('nested record accessor', { radiantGuardReduction: nested }, () => getterReads);
+  expectSnapshotRejection('nested record accessor', { radiantGuardReduction: nested }, () => getterReads, 'riderOutcomes.entries[0].entries[0]');
 }
 
 {
