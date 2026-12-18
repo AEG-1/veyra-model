@@ -89,6 +89,22 @@ function isProjectedFrostfireSourceFieldState(value) {
   return value === 'uninspectable' || isProjectedSourceFieldState(value);
 }
 
+// A Frostfire "absent" sidecar is usable only when no relevant source
+// provenance is hidden on the row or its legacy sourceFieldStates map.
+// Keep this descriptor-only walk shared by patch eligibility and the later
+// materializer snapshot so the two stages cannot disagree about absence.
+function hasInheritedFrostfireMaterializerField(prototype, fields) {
+  let current = prototype;
+  for (let depth = 0; current !== null; depth += 1) {
+    if (depth >= 64) return true;
+    for (let index = 0; index < fields.length; index += 1) {
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(current, fields[index])) return true;
+    }
+    current = LIVE_MECHANICS_GET_PROTOTYPE_OF(current);
+  }
+  return false;
+}
+
 function inspectProjectedOwnField(unit, field) {
   try {
     const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
@@ -130,6 +146,15 @@ function inspectProjectedOwnField(unit, field) {
 
 function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
   try {
+    const relevantSourceFields = [
+      'frostfireEffects', 'frostfireEffectsFieldState', 'sourceFieldStates'
+    ];
+    if (hasInheritedFrostfireMaterializerField(
+      LIVE_MECHANICS_GET_PROTOTYPE_OF(unit), relevantSourceFields
+    )) {
+      return { valid: false, present: false, value: undefined };
+    }
+
     const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
     if (valueDescriptor
         && (!LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
@@ -144,6 +169,46 @@ function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
         || !isProjectedFrostfireSourceFieldState(stateDescriptor.value)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
+
+    // The older sourceFieldStates map is a separate, optional representation.
+    // If supplied, it must not conceal a Frostfire ledger/state on its own or
+    // through its prototype. A conflicting legacy tag makes the current
+    // Frostfire state unknown even when the dedicated sidecar says "absent".
+    const sourceStatesDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+      unit, 'sourceFieldStates'
+    );
+    if (sourceStatesDescriptor) {
+      if (!LIVE_MECHANICS_REFLECT_APPLY(
+        LIVE_MECHANICS_HAS_OWN_PROPERTY, sourceStatesDescriptor, ['value'])
+          || sourceStatesDescriptor.enumerable !== true
+          || !sourceStatesDescriptor.value
+          || typeof sourceStatesDescriptor.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
+        return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+      }
+      const sourceStates = sourceStatesDescriptor.value;
+      if (hasInheritedFrostfireMaterializerField(
+        LIVE_MECHANICS_GET_PROTOTYPE_OF(sourceStates), relevantSourceFields
+      )) {
+        return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+      }
+      const legacyFrostfireDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        sourceStates, 'frostfireEffects'
+      );
+      if (legacyFrostfireDescriptor
+          && (!LIVE_MECHANICS_REFLECT_APPLY(
+            LIVE_MECHANICS_HAS_OWN_PROPERTY, legacyFrostfireDescriptor, ['value'])
+            || legacyFrostfireDescriptor.enumerable !== true
+            || legacyFrostfireDescriptor.value !== 'absent')) {
+        return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+      }
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        sourceStates, 'frostfireEffectsFieldState'
+      )) {
+        return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+      }
+    }
+
     const sourceState = stateDescriptor.value;
     if (sourceState === 'accessor' || sourceState === 'inherited'
         || sourceState === 'uninspectable') {
@@ -1462,18 +1527,6 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
   // retain a sidecar only when its prototype is plain/null. The Taunt reducer
   // has already required exact source tags for rows that may receive a tuple;
   // invalid sidecars remain absent and their effect stays in unmodeled coverage.
-  function inheritedFrostfireMaterializerField(prototype, fields) {
-    let current = prototype;
-    for (let depth = 0; current !== null; depth += 1) {
-      if (depth >= 64) return true;
-      for (let index = 0; index < fields.length; index += 1) {
-        if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(current, fields[index])) return true;
-      }
-      current = LIVE_MECHANICS_GET_PROTOTYPE_OF(current);
-    }
-    return false;
-  }
-
   function frostfireMaterializerStateIsUncopyable(row, descriptors) {
     const ledger = descriptors.frostfireEffects;
     const sidecar = descriptors.frostfireEffectsFieldState;
