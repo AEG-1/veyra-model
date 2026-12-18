@@ -516,9 +516,6 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'training/wpr/policy_win_features_r557_v2.js',
   'tests/public-state-win-features-r557-v2-contract.cjs',
   'tests/strategic-observation-source-snapshot-contract.cjs',
-  // These regressions bind the reducer and the R389 continuation policy
-  // contracts consumed by the supported R557/Engine feature environment.
-  'tests/advanced-resource-alias-consistency.cjs',
   'tests/opponent-policy-engine-multiturn-r824.cjs'
 ]);
 function lockedSourcePathsForProtocol() {
