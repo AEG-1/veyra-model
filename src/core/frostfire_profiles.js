@@ -6,6 +6,13 @@
 // research workflows; the live combat engine needs only this Frostfire rate.
 const FROSTFIRE_PROFILES = __require("data/unit_frostfire_profiles.json");
 
+// This helper is invoked from the live mechanics provider after caller-owned
+// roster/event descriptors have been inspected. Keep its bounded historical
+// sensitivity projection independent of later page-realm intrinsic changes.
+const FROSTFIRE_OBJECT_KEYS = Object.keys;
+const FROSTFIRE_NUMBER_IS_FINITE = Number.isFinite;
+const FROSTFIRE_OBJECT_FREEZE = Object.freeze;
+
 function observedFrostfireRate(unitId) {
   const profile = FROSTFIRE_PROFILES.units[String(unitId)] || null;
   if (!profile) return { status: 'not_observed', unitId: String(unitId) };
@@ -50,13 +57,13 @@ function runtimeFrostfireRate(unitId) {
 // identity, a probability distribution, or permission for runtime Engine use.
 function historicalFrostfireRateCandidates() {
   const units = FROSTFIRE_PROFILES.units || {};
-  const unitIds = Object.keys(units);
+  const unitIds = FROSTFIRE_OBJECT_KEYS(units);
   const rates = [];
   let resolvedUnitCount = 0;
   for (let index = 0; index < unitIds.length; index += 1) {
     const profile = units[unitIds[index]];
     if (!profile || profile.status !== 'resolved_unique_observed_rate'
-        || typeof profile.rate !== 'number' || !Number.isFinite(profile.rate)
+        || typeof profile.rate !== 'number' || !FROSTFIRE_NUMBER_IS_FINITE(profile.rate)
         || profile.rate <= 0) continue;
     resolvedUnitCount += 1;
     let seen = false;
@@ -65,10 +72,20 @@ function historicalFrostfireRateCandidates() {
     }
     if (!seen) rates[rates.length] = profile.rate;
   }
-  rates.sort((left, right) => left - right);
-  return Object.freeze({
+  // Keep the result order deterministic without dispatching through a
+  // page-replaced Array.prototype.sort after source callbacks have run.
+  for (let index = 1; index < rates.length; index += 1) {
+    const value = rates[index];
+    let insertion = index;
+    while (insertion > 0 && rates[insertion - 1] > value) {
+      rates[insertion] = rates[insertion - 1];
+      insertion -= 1;
+    }
+    rates[insertion] = value;
+  }
+  return FROSTFIRE_OBJECT_FREEZE({
     schema: 'veyra.frostfire.historical_rate_candidates.v1',
-    rates: Object.freeze(rates),
+    rates: FROSTFIRE_OBJECT_FREEZE(rates),
     resolvedUnitCount,
     unitCount: unitIds.length,
     historical: true,
