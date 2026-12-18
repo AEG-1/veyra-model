@@ -57,6 +57,7 @@ for (const file of [
   'src/core/native_transition.js',
   'src/core/engine.js',
   'tests/current-viewer-token-cost-evidence.cjs',
+  'tests/cost-resource-formula-support.cjs',
   'tests/native-action-target-identity-contract-r817.cjs',
   'tests/native-token-ledger-settlement-transaction-contract.cjs',
   'tests/engine-rider-outcome-own-data-contract.cjs',
