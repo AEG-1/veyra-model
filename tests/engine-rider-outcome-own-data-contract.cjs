@@ -3,6 +3,7 @@
 require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
+const testObjectDefineProperty = Object.defineProperty;
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const { getSkill } = global.__require('src/core/skill_rules.js');
 
@@ -224,7 +225,7 @@ function expectIntrinsicPoisonRejection(label, target, key, makePoison) {
   const replacement = makePoison(() => { poisonCalls += 1; });
   const outcomes = new Proxy({ unsupportedOutcome: { observed: true } }, {
     ownKeys(inner) {
-      Object.defineProperty(target, key, { ...originalDescriptor, value: replacement });
+      testObjectDefineProperty(target, key, { ...originalDescriptor, value: replacement });
       return Reflect.ownKeys(inner);
     }
   });
@@ -232,7 +233,7 @@ function expectIntrinsicPoisonRejection(label, target, key, makePoison) {
   try {
     result = runAttack(outcomes);
   } finally {
-    Object.defineProperty(target, key, originalDescriptor);
+    testObjectDefineProperty(target, key, originalDescriptor);
   }
   assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
     label + ': a trap that changes same-realm intrinsics must fail closed');
