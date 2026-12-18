@@ -200,6 +200,70 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
 }
 
 {
+  const actor = makeActor('r526-rg-top-level-accessor-first-read');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const originalLayer = actor.radiantGuardShieldLayer;
+  const originalShield = actor.shield;
+  const originalHp = actor.hp;
+  const originalDotMarker = actor.dotOwnerStartTicksApplied;
+  let getterCalls = 0;
+  Object.defineProperty(actor, 'radiantGuardShieldLayer', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return originalLayer;
+    }
+  });
+  const accessorDescriptor = Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer');
+
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, 'radiantGuardShieldLayer');
+    assert.equal(error.reason, 'accessor');
+    return true;
+  });
+  assert.equal(getterCalls, 0, 'owner-turn preflight must reject top-level layer accessors before legacy validators');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer'), accessorDescriptor);
+  assert.equal(actor.shield, originalShield);
+  assert.equal(actor.hp, originalHp);
+  assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker);
+}
+
+{
+  const actor = makeActor('r526-rg-nested-accessor-first-read');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const originalLayer = actor.radiantGuardShieldLayer;
+  const originalRemaining = originalLayer.remaining;
+  const originalShield = actor.shield;
+  const originalHp = actor.hp;
+  const originalDotMarker = actor.dotOwnerStartTicksApplied;
+  let getterCalls = 0;
+  Object.defineProperty(originalLayer, 'remaining', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return originalRemaining;
+    }
+  });
+  const accessorDescriptor = Object.getOwnPropertyDescriptor(originalLayer, 'remaining');
+
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, 'radiantGuardShieldLayer.remaining');
+    assert.equal(error.reason, 'accessor');
+    return true;
+  });
+  assert.equal(getterCalls, 0, 'owner-turn preflight must reject nested layer accessors before legacy validators');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(originalLayer, 'remaining'), accessorDescriptor);
+  assert.equal(actor.radiantGuardShieldLayer, originalLayer);
+  assert.equal(actor.shield, originalShield);
+  assert.equal(actor.hp, originalHp);
+  assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker);
+}
+
+{
   const actor = makeActor('r526-rg-readonly-shield');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
   makeReadOnlyOwnData(actor, 'shield');

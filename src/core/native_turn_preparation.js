@@ -48,7 +48,53 @@ function validateCounter(unit, key) {
   return { value, writable: descriptor.writable === true };
 }
 
+function preflightOwnerShieldLedger(actor) {
+  try {
+    // This must be the first shield read on the owner-turn path. Legacy semantic
+    // validators below retain their established codes, but they may only run
+    // after every shield input has been proven to be own data.
+    effects.inspectShieldLedger(actor);
+  } catch (error) {
+    const field = error && error.field;
+    const shieldLayerFields = [
+      'oathShieldLayer',
+      'manaShieldLayer',
+      'divineBarrierLayer',
+      'runicMomentumLayer',
+      'runeboundSlashLayer',
+      'coGrantShieldBundle',
+      'radiantGuardShieldLayer',
+      'sacredOathShieldLayer',
+      'radiantGuardSacredOathBundle'
+    ];
+    let shieldLayerField = false;
+    if (typeof field === 'string') {
+      for (let index = 0; index < shieldLayerFields.length; index += 1) {
+        const root = shieldLayerFields[index];
+        if (field === root || field.startsWith(root + '.')) {
+          shieldLayerField = true;
+          break;
+        }
+      }
+    }
+    const shieldLayerAccessor = error?.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.reason === 'own_accessor'
+      && shieldLayerField;
+    if (shieldLayerAccessor) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        String(actor.id) + '.' + field + ' must be an own data shield layer before owner-turn expiry',
+        { actorId: String(actor.id), field, reason: 'accessor', causeCode: error.code });
+    }
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id} has invalid canonical shield ledger state`, {
+      actorId: String(actor.id), field: error.field || 'shieldLedger',
+      causeCode: error.code || null, shield: actor.shield,
+      reviveShieldAmount: actor.reviveShieldAmount
+    });
+  }
+}
+
 function validateOwnerEndState(actor) {
+  preflightOwnerShieldLedger(actor);
   for (const key of [
     'miracleThreadHealCut', 'oathShieldCooldown', 'manaShieldTurns',
     'reviveShieldTurns', 'partyArmorPenTurns'
@@ -160,32 +206,7 @@ function validateOwnerEndState(actor) {
       shield: actor.shield
     });
   }
-  try {
-    effects.inspectShieldLedger(actor);
-  } catch (error) {
-    const field = error && error.field;
-    const shieldLayerAccessor = error?.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
-      && error.reason === 'own_accessor'
-      && (field === 'oathShieldLayer'
-        || field === 'manaShieldLayer'
-        || field === 'divineBarrierLayer'
-        || field === 'runicMomentumLayer'
-        || field === 'runeboundSlashLayer'
-        || field === 'coGrantShieldBundle'
-        || field === 'radiantGuardShieldLayer'
-        || field === 'sacredOathShieldLayer'
-        || field === 'radiantGuardSacredOathBundle');
-    if (shieldLayerAccessor) {
-      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
-        String(actor.id) + '.' + field + ' must be an own data shield layer before owner-turn expiry',
-        { actorId: String(actor.id), field, reason: 'accessor', causeCode: error.code });
-    }
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id} has invalid canonical shield ledger state`, {
-      actorId: String(actor.id), field: error.field || 'shieldLedger',
-      causeCode: error.code || null, shield: actor.shield,
-      reviveShieldAmount: actor.reviveShieldAmount
-    });
-  }
+
   if (typeof actor.partyArmorPenSkipNextOwnerEnd !== 'boolean') {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.partyArmorPenSkipNextOwnerEnd must be explicitly boolean`, {
       actorId: String(actor.id), field: 'partyArmorPenSkipNextOwnerEnd'
