@@ -15,6 +15,7 @@ const EFFECTS_ARRAY_CONSTRUCTOR = Array;
 const EFFECTS_ARRAY_IS_ARRAY = Array.isArray;
 const EFFECTS_ARRAY_FROM = Array.from;
 const EFFECTS_OBJECT_CREATE = Object.create;
+const EFFECTS_OBJECT_CONSTRUCTOR = Object;
 const EFFECTS_OBJECT_PROTOTYPE = Object.prototype;
 const EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const EFFECTS_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -903,13 +904,56 @@ function inspectTauntRecipientId(unit) {
   return EFFECTS_STRING_CONSTRUCTOR(value);
 }
 
-function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
+function inspectTauntOption(options, field, defaultValue) {
+  const fail = reason => {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Taunt option ' + field + ' must be a data property'
+    );
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: 'STRATEGY_TAUNT_OPTIONS_INVALID', writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+      value: field, writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+      value: reason, writable: true, enumerable: true, configurable: true
+    });
+    throw error;
+  };
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(options, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (descriptor) {
+    if (!effectsHasOwnProperty(descriptor, 'value')) fail('own_accessor');
+    return descriptor.value;
+  }
+  const inherited = effectsHasInheritedOwnDescriptor(options, field);
+  if (inherited.status === 'reflection_failure') fail('reflection_failure');
+  if (inherited.present) {
+    if (!inherited.descriptor || !effectsHasOwnProperty(inherited.descriptor, 'value')) {
+      fail('inherited_accessor');
+    }
+    return inherited.descriptor.value;
+  }
+  return defaultValue;
+}
+
+function applyTaunt(unit, options = {}) {
   assertRealCombatantTarget(unit, 'Taunt');
   if (!unit || typeof unit !== 'object' || EFFECTS_ARRAY_IS_ARRAY(unit)) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt requires a combatant object');
   }
-  // The target preflight may execute a caller Proxy descriptor trap. Do not
-  // consult mutable page-realm intrinsics or ordinary target getters after it.
+  // The target preflight may execute a caller Proxy descriptor trap. Read the
+  // options only afterward and only through own/inherited data descriptors.
+  if (options === null) {
+    throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt options must be an object');
+  }
+  const optionRecord = EFFECTS_OBJECT_CONSTRUCTOR(options);
+  const source = inspectTauntOption(optionRecord, 'source', 'Taunt');
+  const turns = inspectTauntOption(optionRecord, 'turns', 1);
   if (source !== 'Taunt' && source !== 'Rampage Howl') {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Taunt source must be Taunt or Rampage Howl');
   }
@@ -924,8 +968,7 @@ function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
     tauntSource: source
   }, before);
   return { recipientId, source, turns, expiryClock: 'caster_owner_action_end_after_full_opposing_turn' };
-}
-function makeCombatant(options = {}) {
+}function makeCombatant(options = {}) {
   if (!options || typeof options !== 'object' || EFFECTS_ARRAY_IS_ARRAY(options)) {
     throw new TypeError('Combatant options must be an object');
   }
