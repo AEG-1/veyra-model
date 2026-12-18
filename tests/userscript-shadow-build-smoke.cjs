@@ -571,6 +571,9 @@ async function runScenario({
   const enginePageUserIdTypes = [];
   const engineActorClasses = [];
   const engineActorResources = [];
+  // Test-only: retain a bounded own-data code from the canonical Native provider
+  // before the browser host deliberately sanitizes unknown runtime failures.
+  const nativeProviderFailureCodes = [];
   const responsePayload = makeBattlePayload({
     meUserId, omitMeUserId, turnUserId, turnRosterUserId, turnSide, duplicateTurnKey,
     duplicateTurnKeyAcrossSides, teamMode,
@@ -708,6 +711,32 @@ async function runScenario({
     if (!seedSyntheticProfile) return canonicalEngineApi;
 
     const syntheticEngineApi = Object.create(canonicalEngineApi);
+    const canonicalNativeProviderFactory =
+      canonicalEngineApi.createCurrentViewerNativeLegalActionProvider.bind(canonicalEngineApi);
+    Object.defineProperty(syntheticEngineApi, 'createCurrentViewerNativeLegalActionProvider', {
+      value: (...args) => {
+        const provider = canonicalNativeProviderFactory(...args);
+        return new Proxy(provider, {
+          apply(target, thisArg, callArgs) {
+            try {
+              return Reflect.apply(target, thisArg, callArgs);
+            } catch (error) {
+              let code = 'uninspectable_thrown_value';
+              try {
+                const descriptor = Object.getOwnPropertyDescriptor(error, 'code');
+                if (descriptor && Object.hasOwn(descriptor, 'value')
+                    && typeof descriptor.value === 'string'
+                    && /^[A-Z][A-Z0-9_]{0,95}$/.test(descriptor.value)) {
+                  code = descriptor.value;
+                }
+              } catch (_) {}
+              nativeProviderFailureCodes.push(code);
+              throw error;
+            }
+          }
+        });
+      }
+    });
     Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInput', {
       value: options => {
         // Count before delegating so a callback that throws immediately
@@ -1343,7 +1372,8 @@ async function runScenario({
       'independently established legal recipient candidates remain diagnosable');
   } else {
     assert.equal(observedStatus.lastError, null,
-      'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
+      'the account/side pin is assessed from fresh state without an internal runtime error; nativeProviderFailureCodes='
+        + JSON.stringify(nativeProviderFailureCodes) + '; status=' + JSON.stringify(observedStatus));
     assert.ok(observedStatus.lastResult,
       'the poller completes its fresh-state eligibility assessment before the smoke assertion');
   }
