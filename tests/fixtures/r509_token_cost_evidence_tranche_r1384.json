@@ -5418,7 +5418,7 @@
       "authenticatedCurrentActorLoadout": false,
       "targetDomain": {
         "status": "conditional",
-        "consumer": "src/actions/current_viewer_target_provider.js"
+        "consumer": "src/actions/aegis_recipient_sets_shared.js + src/actions/current_viewer_action_envelope_provider.js"
       },
       "resourceReadiness": {
         "status": "unresolved",
@@ -5441,7 +5441,7 @@
       "authenticatedCurrentActorLoadout": false,
       "targetDomain": {
         "status": "conditional",
-        "consumer": "src/actions/current_viewer_target_provider.js"
+        "consumer": "src/actions/aegis_recipient_sets_shared.js + src/actions/current_viewer_action_envelope_provider.js"
       },
       "resourceReadiness": {
         "status": "conditional",
