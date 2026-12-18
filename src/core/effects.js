@@ -9950,6 +9950,62 @@ function inspectTimedModifierCommitDestination(write, expectedDescriptor, mismat
   return null;
 }
 
+function inspectTimedModifierSourceArrays(plans, mismatchReason) {
+  for (let planIndex = 0; planIndex < plans.length; planIndex += 1) {
+    const plan = plans[planIndex];
+    if (!plan.sourceEffectsArray) continue;
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+        plan.sourceEffectsArray, 'length'
+      );
+    } catch (_reflectionError) {
+      return {
+        write: { unitIndex: plan.unitIndex, effectIndex: null, field: 'effects.length' },
+        reason: mismatchReason
+      };
+    }
+    if (!timedModifierDescriptorMatches(lengthDescriptor, plan.sourceEffectsLengthDescriptor)) {
+      return {
+        write: { unitIndex: plan.unitIndex, effectIndex: null, field: 'effects.length' },
+        reason: mismatchReason
+      };
+    }
+    for (let slotIndex = 0; slotIndex < plan.sourceEffectsSlots.length; slotIndex += 1) {
+      const expected = plan.sourceEffectsSlots[slotIndex];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(
+          plan.sourceEffectsArray, expected.field
+        );
+      } catch (_reflectionError) {
+        return {
+          write: { unitIndex: plan.unitIndex, effectIndex: expected.effectIndex, field: 'effects[' + expected.field + ']' },
+          reason: mismatchReason
+        };
+      }
+      if (!timedModifierDescriptorMatches(current, expected.descriptor)) {
+        return {
+          write: { unitIndex: plan.unitIndex, effectIndex: expected.effectIndex, field: 'effects[' + expected.field + ']' },
+          reason: mismatchReason
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function inspectTimedModifierWriteDestinations(allWrites, expectedKey, mismatchReason) {
+  for (let index = 0; index < allWrites.length; index += 1) {
+    const write = allWrites[index];
+    const failure = inspectTimedModifierCommitDestination(
+      write, write[expectedKey], mismatchReason
+    );
+    if (failure) return failure;
+  }
+  return null;
+}
+
 function commitTimedModifierPlans(plans) {
   const counterWrites = [];
   const parentWrites = [];
@@ -10000,22 +10056,17 @@ function commitTimedModifierPlans(plans) {
   for (let index = 0; index < parentWrites.length; index += 1) {
     effectsAppendArrayValue(allWrites, parentWrites[index]);
   }
-  const inspectAll = (expectedKey, mismatchReason) => {
-    for (let index = 0; index < allWrites.length; index += 1) {
-      const write = allWrites[index];
-      const failure = inspectTimedModifierCommitDestination(
-        write, write[expectedKey], mismatchReason
-      );
-      if (failure) return failure;
-    }
-    return null;
+  const inspectWritesAndSources = (expectedKey, mismatchReason) => {
+    const sourceFailure = inspectTimedModifierSourceArrays(plans, mismatchReason);
+    if (sourceFailure) return sourceFailure;
+    return inspectTimedModifierWriteDestinations(allWrites, expectedKey, mismatchReason);
   };
 
   // Reflection traps used during the snapshot phase may have changed an
   // earlier row or parent after it was first inspected. Recheck the complete
   // write set before its first mutation.
   for (let pass = 0; pass < 2; pass += 1) {
-    const failure = inspectAll('beforeDescriptor', 'destination_changed_after_preflight');
+    const failure = inspectWritesAndSources('beforeDescriptor', 'source_changed_after_preflight');
     if (failure) {
       throw timedModifierStateError(
         failure.write.unitIndex, failure.write.effectIndex,
@@ -10053,7 +10104,8 @@ function commitTimedModifierPlans(plans) {
   if (!commitFailure) applyWrites(parentWrites);
   if (!commitFailure) {
     for (let pass = 0; pass < 2; pass += 1) {
-      commitFailure = inspectAll('nextDescriptor', 'write_failure');
+      commitFailure = inspectWritesAndSources('nextDescriptor', 'source_changed_during_commit')
+        || inspectTimedModifierWriteDestinations(allWrites, 'nextDescriptor', 'write_failure');
       if (commitFailure) break;
     }
   }
@@ -10084,7 +10136,9 @@ function commitTimedModifierPlans(plans) {
   }
   let rollbackFailure = null;
   for (let pass = 0; pass < 2; pass += 1) {
-    rollbackFailure = inspectAll('beforeDescriptor', 'rollback_failure');
+    rollbackFailure = inspectTimedModifierWriteDestinations(
+      allWrites, 'beforeDescriptor', 'rollback_failure'
+    );
     if (rollbackFailure) break;
   }
   const failure = rollbackFailure || commitFailure;
@@ -10252,8 +10306,14 @@ function advanceApplierAction(units, applierId, {
 
     const nextEffects = [];
     const counterUpdates = [];
+    const sourceEffectsSlots = [];
+    const sourceEffectsArray = effects != null && EFFECTS_ARRAY_IS_ARRAY(effects)
+      ? effectRows : null;
     for (let effectIndex = 0; effectIndex < lengthDescriptor.value; effectIndex += 1) {
       const slot = readTimedModifierOwnField(effectRows, String(effectIndex), unitIndex, effectIndex);
+      effectsAppendArrayValue(sourceEffectsSlots, {
+        field: String(effectIndex), effectIndex, descriptor: slot.descriptor
+      });
       if (!slot.present) {
         throw timedModifierStateError(unitIndex, effectIndex, 'effects', 'missing_array_slot');
       }
@@ -10310,7 +10370,10 @@ function advanceApplierAction(units, applierId, {
     }
     effectsAppendArrayValue(plans, {
       unit, unitIndex, nextEffects, counterUpdates,
-      effectsDescriptor: effectsField.present ? effectsField.descriptor : null
+      effectsDescriptor: effectsField.present ? effectsField.descriptor : null,
+      sourceEffectsArray,
+      sourceEffectsLengthDescriptor: sourceEffectsArray ? lengthDescriptor : null,
+      sourceEffectsSlots
     });
   }
 
