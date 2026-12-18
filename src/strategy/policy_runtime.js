@@ -482,12 +482,6 @@ function buildActionValueFeatures(observation, candidate) {
     : declaredTargetCount !== null ? declaredTargetCount : target.length > 0 ? 1 : 0;
   throwActorFeatureKnownnessError(unknownInputs);
 
-  const target = String(candidate?.target || '');
-  const targetCount = runtimeArrayIsArray(candidate?.targets) && candidate.targets.length > 0
-    ? candidate.targets.length
-    : POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(candidate?.targetCount) && candidate.targetCount >= 0
-      ? candidate.targetCount
-      : typeof candidate?.target === 'string' && candidate.target.length > 0 ? 1 : 0;
   const features = {
     // The canonical native action catalog encodes attack skills as "atk".
     // Keep the R455 feature vocabulary's attack/native distinction aligned
