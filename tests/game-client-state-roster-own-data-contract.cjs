@@ -74,6 +74,89 @@ function normalize(payload) {
   });
 }
 
+
+// R422 preserves exact readiness descriptor wire states on the normalized
+// same-response skill metadata. These values are informational, not legality.
+{
+  const normalizeMetadata = descriptor =>
+    currentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(descriptor, 0);
+
+  const explicitStates = normalizeMetadata({
+    cooldown_remaining: null,
+    charges_remaining: undefined,
+    available: ''
+  });
+  assert.equal(explicitStates.readinessSourceStates.cooldownRemaining, 'null');
+  assert.equal(explicitStates.readinessSourceStates.chargesRemaining, 'undefined');
+  assert.equal(explicitStates.readinessSourceStates.available, 'empty_string');
+  assert.equal(explicitStates.cooldownRemaining, null);
+  assert.equal(explicitStates.chargesRemaining, null);
+  assert.equal(explicitStates.available, null);
+
+  const primitiveStates = normalizeMetadata({
+    cooldown_remaining: 0,
+    charges_remaining: 2,
+    available: false
+  });
+  assert.deepEqual(primitiveStates.readinessSourceStates, {
+    cooldownRemaining: 'number_zero',
+    chargesRemaining: 'number_positive',
+    available: 'boolean_false'
+  });
+
+  const coercedStates = normalizeMetadata({
+    cooldown_remaining: '0',
+    charges_remaining: '2',
+    available: '1'
+  });
+  assert.deepEqual(coercedStates.readinessSourceStates, {
+    cooldownRemaining: 'numeric_string_zero',
+    chargesRemaining: 'numeric_string_positive',
+    available: 'numeric_string_positive'
+  });
+  assert.equal(coercedStates.cooldownRemaining, 0);
+  assert.equal(coercedStates.chargesRemaining, 2);
+  assert.equal(coercedStates.available, true);
+
+  const duplicateAliases = normalizeMetadata({
+    cooldown_remaining: 1,
+    cooldownRemaining: 2
+  });
+  assert.equal(duplicateAliases.readinessSourceStates.cooldownRemaining, 'multiple_aliases');
+
+  let inheritedGetterCalls = 0;
+  const inheritedPrototype = {};
+  Object.defineProperty(inheritedPrototype, 'cooldown_remaining', {
+    enumerable: true,
+    get() {
+      inheritedGetterCalls += 1;
+      throw new Error('inherited cooldown descriptor getter must not execute');
+    }
+  });
+  const inheritedDescriptor = Object.create(inheritedPrototype);
+  const inheritedMetadata = normalizeMetadata(inheritedDescriptor);
+  assert.equal(inheritedMetadata.readinessSourceStates.cooldownRemaining, 'inherited');
+  assert.equal(inheritedMetadata.cooldownRemaining, null);
+  assert.equal(inheritedGetterCalls, 0,
+    'inherited readiness descriptors are classified without executing getters');
+
+  let ownGetterCalls = 0;
+  const accessorDescriptor = {};
+  Object.defineProperty(accessorDescriptor, 'cooldown_remaining', {
+    enumerable: true,
+    get() {
+      ownGetterCalls += 1;
+      throw new Error('own cooldown descriptor getter must not execute');
+    }
+  });
+  assert.throws(() => normalizeMetadata(accessorDescriptor),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].cooldown_remaining'
+      && error.valueType === 'accessor');
+  assert.equal(ownGetterCalls, 0,
+    'own readiness descriptor accessors are rejected without getter execution');
+}
+
 // R244 must remain usable after its same-realm caller has poisoned Array
 // iteration. Exercise both the normalized decision snapshot and Native roster
 // projection under a throwing iterator, then verify the exact original is

@@ -2,13 +2,15 @@
   const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
 
   const SCHEMA = 'veyra.current_viewer_skill_descriptor_binding.r420.v1';
-  const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
+  const METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v2';
 
   const R420_SET = Set;
   const R420_SET_ADD = R420_SET.prototype.add;
   const R420_REFLECT_APPLY = Reflect.apply;
   const R420_REFLECT_OWN_KEYS = Reflect.ownKeys;
   const R420_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+  const R420_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+  const R420_SET_HAS = R420_SET.prototype.has;
   const R420_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
   const R420_ERROR = Error;
   const R420_DEFINE_PROPERTY = Object.defineProperty;
@@ -60,6 +62,108 @@
     return { present: false, key: null, value: null };
   }
   
+
+  // R422 readiness descriptors are observations, not authorization. Preserve
+  // their original source-wire class so a normalized null cannot erase the
+  // distinction between JSON null, own undefined, empty string, or absence.
+  function readinessWireValueState(value) {
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
+    if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return 'number_nonfinite';
+      return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
+    }
+    if (typeof value === 'string') {
+      if (value === '') return 'empty_string';
+      if (value.trim() === '') return 'whitespace_string';
+      const numeric = Number(value);
+      if (Number.isFinite(numeric)) {
+        return numeric === 0 ? 'numeric_string_zero'
+          : numeric > 0 ? 'numeric_string_positive' : 'numeric_string_negative';
+      }
+      return 'non_numeric_string';
+    }
+    return typeof value === 'object' ? 'object'
+      : typeof value === 'function' ? 'function'
+        : typeof value === 'symbol' ? 'symbol' : 'malformed_type';
+  }
+
+  function readinessReflectionFailure(index, field, operation, reason = 'reflection_error') {
+    const path = `me.skills[${index}].${field}`;
+    throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+      `${path} ${operation} could not be inspected`, {
+        field: path, path, present: false, valueType: reason
+      });
+  }
+
+  function readinessFieldSourceState(raw, aliases, index) {
+    let ownMatches = 0;
+    let ownDescriptor = null;
+    for (let aliasIndex = 0; aliasIndex < aliases.length; aliasIndex += 1) {
+      const alias = aliases[aliasIndex];
+      let descriptor;
+      try {
+        descriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(raw, alias);
+      } catch (_reflectionError) {
+        readinessReflectionFailure(index, alias, 'own descriptor');
+      }
+      if (!descriptor) continue;
+      if (!own(descriptor, 'value')) {
+        const path = `me.skills[${index}].${alias}`;
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${path} must be an own data property`, {
+            field: path, path, present: true, valueType: 'accessor'
+          });
+      }
+      ownMatches += 1;
+      ownDescriptor = descriptor;
+    }
+    if (ownMatches > 1) return 'multiple_aliases';
+    if (ownMatches === 1) {
+      return ownDescriptor.enumerable === true
+        ? readinessWireValueState(ownDescriptor.value) : 'non_enumerable';
+    }
+
+    let prototype;
+    try {
+      prototype = R420_GET_PROTOTYPE_OF(raw);
+    } catch (_reflectionError) {
+      readinessReflectionFailure(index, aliases[0], 'prototype chain');
+    }
+    const seen = new R420_SET();
+    R420_REFLECT_APPLY(R420_SET_ADD, seen, [raw]);
+    let depth = 0;
+    let inheritedMatches = 0;
+    while (prototype !== null) {
+      if (R420_REFLECT_APPLY(R420_SET_HAS, seen, [prototype])) {
+        readinessReflectionFailure(index, aliases[0], 'prototype chain', 'prototype_cycle');
+      }
+      if (depth >= 128) {
+        readinessReflectionFailure(index, aliases[0], 'prototype chain', 'prototype_depth_limit');
+      }
+      R420_REFLECT_APPLY(R420_SET_ADD, seen, [prototype]);
+      depth += 1;
+      for (let aliasIndex = 0; aliasIndex < aliases.length; aliasIndex += 1) {
+        let descriptor;
+        try {
+          descriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(prototype, aliases[aliasIndex]);
+        } catch (_reflectionError) {
+          readinessReflectionFailure(index, aliases[aliasIndex], 'inherited descriptor');
+        }
+        if (descriptor) inheritedMatches += 1;
+      }
+      if (inheritedMatches > 1) return 'multiple_aliases';
+      if (inheritedMatches === 1) return 'inherited';
+      try {
+        prototype = R420_GET_PROTOTYPE_OF(prototype);
+      } catch (_reflectionError) {
+        readinessReflectionFailure(index, aliases[0], 'prototype chain');
+      }
+    }
+    return 'absent';
+  }
+
   // Numeric metadata accepts the existing JavaScript primitive conversion
   // domain, but must never invoke caller-controlled object/function coercion.
   // Descriptor access is checked by firstOwn(); this is the value-type guard
@@ -311,6 +415,13 @@
     const cooldownRemaining = numeric('cooldownRemaining', ['cooldown_remaining', 'cooldownRemaining'], { min: 0 });
     const chargesRemaining = numeric('chargesRemaining', ['charges_remaining', 'chargesRemaining'], { min: 0 });
     const available = flag('available', ['available']);
+    const readinessSourceStates = {
+      cooldownRemaining: readinessFieldSourceState(raw,
+        ['cooldown_remaining', 'cooldownRemaining'], index),
+      chargesRemaining: readinessFieldSourceState(raw,
+        ['charges_remaining', 'chargesRemaining'], index),
+      available: readinessFieldSourceState(raw, ['available'], index)
+    };
     const allowedModes = firstOwn(raw, ['allowed_modes', 'modes'], index);
     let normalizedModes = null;
     if (allowedModes.present && allowedModes.value != null) {
@@ -369,6 +480,7 @@
       cooldownRemaining: cooldownRemaining.value,
       chargesRemaining: chargesRemaining.value,
       available: available.value,
+      readinessSourceStates,
       allowedModes: normalizedModes,
       sourceFieldsPresent: presentFields,
       // R422: lossless JSON observation, not a rule or legality input.
