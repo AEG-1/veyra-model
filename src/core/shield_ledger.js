@@ -80,7 +80,7 @@ function shieldRecord(value, field, unitId) {
 
 // Missing optional fields remain undefined, but inherited values are not
 // treated as observations. Descriptor failures and accessors fail closed.
-function readOwnData(value, key, field, unitId) {
+function readOwnData(value, key, field, unitId, capture = null) {
   let descriptor;
   try {
     descriptor = SHIELD_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
@@ -88,6 +88,7 @@ function readOwnData(value, key, field, unitId) {
     rejectShieldInput(unitId, field, 'reflection_failure', cause);
   }
 
+  if (capture) capture.descriptor = descriptor || null;
   if (!descriptor) {
     let prototype;
     try {
@@ -142,13 +143,18 @@ function numericAmount(value, field, unitId) {
   return value;
 }
 
-function addLayer(layers, key, recordValue, metadataKeys, unitId, fieldPath = key) {
+function addLayer(layers, key, recordValue, metadataKeys, unitId, fieldPath = key, sourceCapture = null) {
   const record = shieldRecord(recordValue, fieldPath, unitId);
+  const remainingCapture = {};
   const remaining = numericAmount(
-    readOwnData(record, 'remaining', fieldPath + '.remaining', unitId),
+    readOwnData(record, 'remaining', fieldPath + '.remaining', unitId, remainingCapture),
     fieldPath + '.remaining',
     unitId
   );
+  if (sourceCapture) {
+    sourceCapture.record = record;
+    sourceCapture.remainingDescriptor = remainingCapture.descriptor;
+  }
   const layer = { key, remaining, active: remaining > SHIELD_EPSILON };
   for (let index = 0; index < metadataKeys.length; index += 1) {
     const metadataKey = metadataKeys[index];
@@ -193,11 +199,16 @@ function validPositiveNumber(value) {
   return typeof value === 'number' && SHIELD_NUMBER_IS_FINITE(value) && value > 0;
 }
 
-function inspectRadiantGuardSacredOathBundle(value, aggregateRaw, unitId, unitIdText, layers) {
+function inspectRadiantGuardSacredOathBundle(value, aggregateRaw, unitId, unitIdText, layers, sourceCapture = null) {
   const field = 'radiantGuardSacredOathBundle';
   const code = 'STRATEGY_SUPPORT_SHIELD_COGRANT_BUNDLE_INVALID';
   const bundle = shieldRecord(value, field, unitId);
-  const remaining = readOwnData(bundle, 'remaining', field + '.remaining', unitId);
+  const remainingCapture = {};
+  const remaining = readOwnData(bundle, 'remaining', field + '.remaining', unitId, remainingCapture);
+  if (sourceCapture) {
+    sourceCapture.record = bundle;
+    sourceCapture.remainingDescriptor = remainingCapture.descriptor;
+  }
   const grantedTotal = readOwnData(bundle, 'grantedTotal', field + '.grantedTotal', unitId);
   const applierId = readOwnData(bundle, 'applierId', field + '.applierId', unitId);
   const expiryClock = readOwnData(bundle, 'expiryClock', field + '.expiryClock', unitId);
@@ -233,12 +244,17 @@ function inspectRadiantGuardSacredOathBundle(value, aggregateRaw, unitId, unitId
   }, ['grantedTotal', 'applierId', 'components', 'componentAllocation', 'expiryClock'], unitId, field);
 }
 
-function inspectRunicSkillCoGrantBundle(value, aggregateRaw, unitId, unitIdText, layers) {
+function inspectRunicSkillCoGrantBundle(value, aggregateRaw, unitId, unitIdText, layers, sourceCapture = null) {
   const field = 'coGrantShieldBundle';
   const code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_INVALID';
   const bundle = shieldRecord(value, field, unitId);
   const kind = readOwnData(bundle, 'kind', field + '.kind', unitId);
-  const remaining = readOwnData(bundle, 'remaining', field + '.remaining', unitId);
+  const remainingCapture = {};
+  const remaining = readOwnData(bundle, 'remaining', field + '.remaining', unitId, remainingCapture);
+  if (sourceCapture) {
+    sourceCapture.record = bundle;
+    sourceCapture.remainingDescriptor = remainingCapture.descriptor;
+  }
   const grantedTotal = readOwnData(bundle, 'grantedTotal', field + '.grantedTotal', unitId);
   const applierId = readOwnData(bundle, 'applierId', field + '.applierId', unitId);
   const expiryClock = readOwnData(bundle, 'expiryClock', field + '.expiryClock', unitId);
@@ -283,16 +299,28 @@ function inspectRunicSkillCoGrantBundle(value, aggregateRaw, unitId, unitIdText,
   }, ['grantedTotal', 'applierId', 'kind', 'components', 'componentAllocation', 'expiryClock'], unitId, field);
 }
 
-function inspectShieldLedger(unit) {
+function inspectShieldLedger(unit, includeSourceReferences = false) {
   if (!unit || typeof unit !== 'object' || shieldIsArray(unit, 'unit', null)) {
     throw new SHIELD_ERROR('Shield ledger inspection requires a combatant record');
   }
 
-  const idValue = readOwnData(unit, 'id', 'id', null);
+  const rootDescriptors = includeSourceReferences ? Object.create(null) : null;
+  const layerReferences = includeSourceReferences ? Object.create(null) : null;
+  const idCapture = {};
+  const idValue = readOwnData(unit, 'id', 'id', null, includeSourceReferences ? idCapture : null);
+  if (includeSourceReferences) rootDescriptors.id = idCapture.descriptor;
   const unitId = normalizeUnitId(idValue);
   const unitIdText = unitId;
-  const shieldValue = readOwnData(unit, 'shield', 'shield', unitId);
+  const shieldCapture = {};
+  const shieldValue = readOwnData(unit, 'shield', 'shield', unitId,
+    includeSourceReferences ? shieldCapture : null);
+  if (includeSourceReferences) rootDescriptors.shield = shieldCapture.descriptor;
   const aggregate = numericAmount(shieldValue == null ? 0 : shieldValue, 'shield', unitId);
+  if (includeSourceReferences) {
+    const manaTurnsCapture = {};
+    readOwnData(unit, 'manaShieldTurns', 'manaShieldTurns', unitId, manaTurnsCapture);
+    rootDescriptors.manaShieldTurns = manaTurnsCapture.descriptor;
+  }
   const layers = [];
 
   const layerFields = [
@@ -314,23 +342,47 @@ function inspectShieldLedger(unit) {
     const field = layerField[0];
     const key = layerField[1];
     const metadataKeys = layerField[2];
-    const value = readOwnData(unit, field, field, unitId);
-    if (value != null) addLayer(layers, key, value, metadataKeys, unitId, field);
+    const fieldCapture = {};
+    const value = readOwnData(unit, field, field, unitId,
+      includeSourceReferences ? fieldCapture : null);
+    if (includeSourceReferences) rootDescriptors[field] = fieldCapture.descriptor;
+    if (value != null) {
+      const layerCapture = includeSourceReferences ? {} : null;
+      addLayer(layers, key, value, metadataKeys, unitId, field, layerCapture);
+      if (includeSourceReferences) layerReferences[field] = layerCapture;
+    }
   }
 
+  const radiantBundleCapture = {};
   const radiantBundle = readOwnData(
-    unit, 'radiantGuardSacredOathBundle', 'radiantGuardSacredOathBundle', unitId);
+    unit, 'radiantGuardSacredOathBundle', 'radiantGuardSacredOathBundle', unitId,
+    includeSourceReferences ? radiantBundleCapture : null);
+  if (includeSourceReferences) rootDescriptors.radiantGuardSacredOathBundle = radiantBundleCapture.descriptor;
   if (radiantBundle != null) {
-    inspectRadiantGuardSacredOathBundle(radiantBundle, shieldValue, unitId, unitIdText, layers);
+    const bundleCapture = includeSourceReferences ? {} : null;
+    inspectRadiantGuardSacredOathBundle(
+      radiantBundle, shieldValue, unitId, unitIdText, layers, bundleCapture);
+    if (includeSourceReferences) layerReferences.radiantGuardSacredOathBundle = bundleCapture;
   }
 
-  const runicBundle = readOwnData(unit, 'coGrantShieldBundle', 'coGrantShieldBundle', unitId);
+  const runicBundleCapture = {};
+  const runicBundle = readOwnData(unit, 'coGrantShieldBundle', 'coGrantShieldBundle', unitId,
+    includeSourceReferences ? runicBundleCapture : null);
+  if (includeSourceReferences) rootDescriptors.coGrantShieldBundle = runicBundleCapture.descriptor;
   if (runicBundle != null) {
-    inspectRunicSkillCoGrantBundle(runicBundle, shieldValue, unitId, unitIdText, layers);
+    const bundleCapture = includeSourceReferences ? {} : null;
+    inspectRunicSkillCoGrantBundle(runicBundle, shieldValue, unitId, unitIdText, layers, bundleCapture);
+    if (includeSourceReferences) layerReferences.coGrantShieldBundle = bundleCapture;
   }
 
-  const reviveTurnsRaw = readOwnData(unit, 'reviveShieldTurns', 'reviveShieldTurns', unitId);
-  const reviveAmountRaw = readOwnData(unit, 'reviveShieldAmount', 'reviveShieldAmount', unitId);
+  const reviveTurnsCapture = {};
+  const reviveTurnsRaw = readOwnData(unit, 'reviveShieldTurns', 'reviveShieldTurns', unitId,
+    includeSourceReferences ? reviveTurnsCapture : null);
+  if (includeSourceReferences) rootDescriptors.reviveShieldTurns = reviveTurnsCapture.descriptor;
+  const reviveAmountCapture = {};
+  const reviveAmountRaw = readOwnData(unit, 'reviveShieldAmount', 'reviveShieldAmount', unitId,
+    includeSourceReferences ? reviveAmountCapture : null);
+  if (includeSourceReferences) rootDescriptors.reviveShieldAmount = reviveAmountCapture.descriptor;
   const reviveTurns = reviveTurnsRaw == null ? 0 : reviveTurnsRaw;
   const reviveAmount = reviveAmountRaw == null ? 0 : reviveAmountRaw;
   if (!SHIELD_NUMBER_IS_INTEGER(reviveTurns) || reviveTurns < 0) {
@@ -366,7 +418,7 @@ function inspectShieldLedger(unit) {
       { unitId, aggregateShield: aggregate, trackedTotal, layers: layerSummary });
   }
   const genericRemaining = SHIELD_MATH_MAX(0, aggregate - trackedTotal);
-  return {
+  const snapshot = {
     unitId,
     aggregate,
     trackedTotal,
@@ -375,6 +427,26 @@ function inspectShieldLedger(unit) {
     activeLayers,
     reconciled: SHIELD_MATH_ABS(aggregate - trackedTotal - genericRemaining) <= SHIELD_EPSILON
   };
+  if (includeSourceReferences) {
+    let hasSupportLayers = radiantBundle != null;
+    for (let index = 0; index < layers.length; index += 1) {
+      if (layers[index].key === 'radiant_guard' || layers[index].key === 'sacred_oath') {
+        hasSupportLayers = true;
+        break;
+      }
+    }
+    if (hasSupportLayers) {
+      const maxHPCapture = {};
+      readOwnData(unit, 'maxHP', 'maxHP', unitId, maxHPCapture);
+      rootDescriptors.maxHP = maxHPCapture.descriptor;
+    }
+    snapshot.sourceReferences = {
+      root: unit,
+      rootDescriptors,
+      layerReferences
+    };
+  }
+  return snapshot;
 }
 
 module.exports = { SHIELD_EPSILON, inspectShieldLedger };
