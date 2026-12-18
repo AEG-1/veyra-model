@@ -1878,6 +1878,26 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.deepEqual(bridge.roster, beforeRejectedReadiness,
     'rejected decision-time token readiness must leave the caller-owned roster unchanged');
 
+  for (const partialBindingCase of ['missingDecisionBinding', 'missingCurrentViewerIdentity']) {
+    const partialCandidate = structuredClone(candidate);
+    if (partialBindingCase === 'missingDecisionBinding') {
+      delete partialCandidate.legalityEvidence.runtimeDecisionBinding;
+    } else {
+      delete partialCandidate.legalityEvidence.currentViewerSkillDescriptor.identity;
+    }
+    const partialBefore = structuredClone(bridge.roster);
+    assert.throws(() => NativeTransition.createNativeActionTransition()(
+      bridge.roster,
+      partialCandidate,
+      { rng: new RandomStream(1800), eventKey: 'r244-revive-partial-binding-' + partialBindingCase }
+    ), error => error?.code === 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH'
+      && error.field === 'decisionSourceBinding'
+      && error.reason === 'partial_current_viewer_binding',
+    'Native execution must reject a partial R244 decision/descriptor identity pair: ' + partialBindingCase);
+    assert.deepEqual(bridge.roster, partialBefore,
+      'a partial R244 binding must be rejected before token or recipient state mutates');
+  }
+
   const result = NativeTransition.createNativeActionTransition()(
     bridge.roster,
     candidate,
