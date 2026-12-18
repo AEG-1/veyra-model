@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const effects = require('../src/core/effects.js');
 const NativeTransition = require('../src/core/native_transition.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const CurrentViewerSkillDescriptorMetadataR422 = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
@@ -2804,11 +2805,10 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   // fixture. The Engine consumes a separate Native-ready simulation snapshot
   // with its explicit own-data attack state; do not weaken the Engine contract
   // or alter the source roster used by the candidate provider.
-  const engineRoster = structuredClone(fixture.roster);
-  for (const unit of engineRoster) {
-    unit.class = 'Warrior';
-    unit.chaosMarks = 0;
-  }
+  const engineRoster = fixture.roster.map(unit => effects.makeCombatant({
+    ...unit,
+    class: 'Warrior'
+  }));
   const engineRosterBefore = structuredClone(engineRoster);
   const transition = NativeTransition.createNativeActionTransition();
   const result = transition(engineRoster, candidate, {
