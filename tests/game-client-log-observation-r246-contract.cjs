@@ -246,4 +246,78 @@ for (const [input, expected] of [
   assert.equal(result.records[0].datetime, expected);
 }
 
+// The display projection must not invoke caller-owned details.skill or
+// nested skill-member accessors. rawDetails keeps the exact source container
+// so downstream capture readers can still report accessor/reflection states.
+{
+  const row = makeLog(1);
+  const details = row.details;
+  let containerGetterCalls = 0;
+  Object.defineProperty(details, 'skill', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      containerGetterCalls += 1;
+      throw new Error('R246 must not invoke details.skill');
+    }
+  });
+  const result = extractGameClientLogObservationsResearch246(makePayload({
+    last_log_id: 1,
+    new_logs: [row]
+  }), { afterLogId: 0 });
+  assert.equal(containerGetterCalls, 0);
+  assert.equal(result.records[0].skill, null,
+    'an accessor-backed skill container is not projected as an observed skill');
+  assert.equal(result.records[0].rawDetails, details,
+    'the raw event details object remains available for source-specific descriptor inspection');
+}
+
+{
+  const row = makeLog(1);
+  const skill = row.details.skill;
+  let memberGetterCalls = 0;
+  Object.defineProperty(skill, 'name', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      memberGetterCalls += 1;
+      throw new Error('R246 must not invoke details.skill.name');
+    }
+  });
+  const result = extractGameClientLogObservationsResearch246(makePayload({
+    last_log_id: 1,
+    new_logs: [row]
+  }), { afterLogId: 0 });
+  assert.equal(memberGetterCalls, 0);
+  assert.deepEqual(result.records[0].skill, {
+    id: null,
+    name: null,
+    sourceName: null,
+    cost: null,
+    isSupportFollowup: null
+  }, 'accessor-backed skill members remain unprojected without executing getters');
+}
+
+{
+  const row = makeLog(1);
+  let descriptorTrapCalls = 0;
+  row.details = new Proxy(row.details, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'skill') {
+        descriptorTrapCalls += 1;
+        throw new Error('skill descriptor is unavailable');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const result = extractGameClientLogObservationsResearch246(makePayload({
+    last_log_id: 1,
+    new_logs: [row]
+  }), { afterLogId: 0 });
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(result.records[0].skill, null,
+    'an unavailable skill descriptor remains unprojected rather than escaping the adapter');
+  assert.equal(result.records[0].rawDetails, row.details);
+}
+
 console.log('R246 log observation contract passed: strict ID typing, cursor-bounded gaps, fail-closed ordering, read-only event projection and opaque datetime preservation');

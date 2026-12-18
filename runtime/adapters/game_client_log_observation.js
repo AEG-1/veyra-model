@@ -12,6 +12,32 @@
  * combatant state or mutate the V4 simulator input.
  */
 
+/*
+ * The R246 projection may be called with a caller-owned response object before
+ * later evidence adapters inspect its rawDetails. Never invoke the skill
+ * container/member accessors while making the display projection; retain the
+ * original details object so downstream descriptor readers can preserve its
+ * exact source knownness.
+ */
+const GAME_CLIENT_LOG_ARRAY_IS_ARRAY = Array.isArray;
+const GAME_CLIENT_LOG_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const GAME_CLIENT_LOG_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const GAME_CLIENT_LOG_REFLECT_APPLY = Reflect.apply;
+
+function readOwnDataProperty(record, key) {
+  let descriptor;
+  try {
+    descriptor = GAME_CLIENT_LOG_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', value: undefined };
+  }
+  if (!descriptor) return { status: 'absent', value: undefined };
+  if (!GAME_CLIENT_LOG_REFLECT_APPLY(GAME_CLIENT_LOG_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+    return { status: 'accessor', value: undefined };
+  }
+  return { status: 'data', value: descriptor.value };
+}
+
 function fail(code, message, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -20,7 +46,9 @@ function fail(code, message, details = {}) {
 }
 
 function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try { return !GAME_CLIENT_LOG_ARRAY_IS_ARRAY(value); }
+  catch (_reflectionError) { return false; }
 }
 
 function requireRecord(value, path) {
@@ -114,6 +142,23 @@ function participantRef(participant, path) {
   };
 }
 
+function projectSkill(details) {
+  const skillRead = readOwnDataProperty(details, 'skill');
+  if (skillRead.status !== 'data' || !isRecord(skillRead.value)) return null;
+  const skill = skillRead.value;
+  const field = key => {
+    const read = readOwnDataProperty(skill, key);
+    return read.status === 'data' ? read.value : undefined;
+  };
+  return {
+    id: field('id') ?? null,
+    name: optionalString(field('name')),
+    sourceName: optionalString(field('source_name')),
+    cost: field('cost') ?? null,
+    isSupportFollowup: field('is_support_followup') ?? null
+  };
+}
+
 function exchangeOutcome(details, formula) {
   const actor = details.actor || {};
   const target = details.target || {};
@@ -152,13 +197,7 @@ function projectDetailedLog(log, matchId) {
     detailsPresent: Boolean(details),
     actor: details ? participantRef(details.actor, `new_logs[${logId}].details.actor`) : null,
     target: details ? participantRef(details.target, `new_logs[${logId}].details.target`) : null,
-    skill: details && isRecord(details.skill) ? {
-      id: details.skill.id ?? null,
-      name: optionalString(details.skill.name),
-      sourceName: optionalString(details.skill.source_name),
-      cost: details.skill.cost ?? null,
-      isSupportFollowup: details.skill.is_support_followup ?? null
-    } : null,
+    skill: details ? projectSkill(details) : null,
     formula: details && isRecord(details.formula) ? details.formula : {},
     rawDetails: details
   };
