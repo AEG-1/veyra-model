@@ -1584,6 +1584,7 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
 // preserved; partial counters, extra fields and accessors are never normalized.
 {
   const frostfireBaseline = structuredClone(baselineState);
+  frostfireBaseline.find(unit => unit.id === 'recipient').frostfireEffectsFieldState = 'absent';
   const frostfireGroups = [{
     id: 'frostfire-application-state',
     rationale: 'Historical rates support bounded application alternatives, but the current actor/loadout remains unauthenticated.',
@@ -1685,7 +1686,59 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     matchId: 7001, turnNo: 4, actorId: 'actor',
     baselineState: sourceStateRoster, sourceCursor, hypothesisGroups: frostfireGroups
   }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
-  'a sourceFieldStates entry other than absent also blocks a Frostfire patch');
+  'a legacy sourceFieldStates entry other than absent also blocks a Frostfire patch');
+
+  // The R244 top-level sidecar is the source-knownness authority. Never infer
+  // absence from a missing sidecar, and never let accessor/inherited/null or
+  // otherwise unknown states authorize a caller-supplied Frostfire patch.
+  for (const state of ['accessor', 'inherited', 'null', 'uninspectable', 'array_empty', 'nonempty_array']) {
+    const sidecarRoster = structuredClone(frostfireBaseline);
+    sidecarRoster.find(unit => unit.id === 'recipient').frostfireEffectsFieldState = state;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: sidecarRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'non-absent R244 Frostfire sidecar state must block a patch: ' + state);
+  }
+
+  {
+    const missingSidecarRoster = structuredClone(frostfireBaseline);
+    delete missingSidecarRoster.find(unit => unit.id === 'recipient').frostfireEffectsFieldState;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: missingSidecarRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'missing R244 Frostfire sidecar must not be treated as explicit absence');
+  }
+
+  {
+    const accessorRoster = structuredClone(frostfireBaseline);
+    const recipient = accessorRoster.find(unit => unit.id === 'recipient');
+    delete recipient.frostfireEffectsFieldState;
+    let sidecarGetterCalls = 0;
+    Object.defineProperty(recipient, 'frostfireEffectsFieldState', {
+      enumerable: true,
+      get() { sidecarGetterCalls += 1; return 'absent'; }
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: accessorRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'accessor-backed R244 Frostfire sidecar must not authorize a patch');
+    assert.equal(sidecarGetterCalls, 0, 'sidecar accessors are never invoked');
+  }
+
+  {
+    const inheritedRoster = structuredClone(frostfireBaseline);
+    const recipient = inheritedRoster.find(unit => unit.id === 'recipient');
+    delete recipient.frostfireEffectsFieldState;
+    Object.setPrototypeOf(recipient, { frostfireEffectsFieldState: 'absent' });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: inheritedRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'inherited R244 Frostfire sidecar must not authorize a patch');
+  }
 
   const invalidValues = [
     [], [{ remainingDamage: 1, totalDamage: 2, turns: 2, turnsRemaining: 2 }],
