@@ -124,6 +124,32 @@ function inspectProjectedOwnField(unit, field) {
   }
 }
 
+function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
+  try {
+    const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+    if (valueDescriptor && !LIVE_MECHANICS_HAS_OWN_PROPERTY.call(valueDescriptor, 'value')) {
+      return { valid: false, present: true, value: undefined };
+    }
+    const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, stateField);
+    if (!stateDescriptor || !LIVE_MECHANICS_HAS_OWN_PROPERTY.call(stateDescriptor, 'value')
+        || typeof stateDescriptor.value !== 'string'
+        || !isProjectedSourceFieldState(stateDescriptor.value)) {
+      return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+    }
+    const sourceState = stateDescriptor.value;
+    if (sourceState === 'accessor' || sourceState === 'inherited') {
+      return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+    }
+    const present = Boolean(valueDescriptor);
+    if ((sourceState === 'absent') === present) {
+      return { valid: false, present, value: valueDescriptor?.value };
+    }
+    return { valid: true, present, value: valueDescriptor?.value };
+  } catch (_) {
+    return { valid: false, present: false, value: undefined };
+  }
+}
+
 function readProjectedSourceFieldState(unit, field) {
   try {
     const mapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
@@ -1001,8 +1027,11 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         evidenceRef: liveRef(matchId, row.logId)
       });
 
-      const frostfireSourceState = readProjectedSourceFieldState(recipient, 'frostfireEffects');
-      const frostfireState = inspectProjectedOwnField(recipient, 'frostfireEffects');
+      const frostfireState = inspectProjectedOwnFieldWithStateField(
+        recipient, 'frostfireEffects', 'frostfireEffectsFieldState'
+      );
+      const frostfireSourceState = frostfireState.valid
+        ? (frostfireState.present ? 'source_present' : 'absent') : 'unknown';
       const durationIsSupported = durationSource?.status === 'single_field'
         && ['duration_full_turns', 'duration_turns'].includes(durationSource.field)
         && durationSource.fieldState === 'number_positive'

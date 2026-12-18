@@ -17,9 +17,9 @@ const roster = [
     sourceFieldStates: {
       poisonTurns: 'absent', poisoned: 'absent',
       bleedStacks: 'absent', bleedTurns: 'absent',
-      burnTurns: 'absent', burnDamagePenaltyActive: 'absent', burnActionPending: 'absent',
-      frostfireEffects: 'absent'
+      burnTurns: 'absent', burnDamagePenaltyActive: 'absent', burnActionPending: 'absent'
     },
+    frostfireEffectsFieldState: 'absent',
     effects: [], effectsFieldPresent: false, effectsFieldState: 'missing'
   },
   { id: 'rogue-1', side: 'enemy', position: 1, hp: 90, alive: true }
@@ -4283,7 +4283,7 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     effectObservations: [frostfireObservation]
   };
   const sourceStateRoster = structuredClone(roster);
-  sourceStateRoster.find(unit => unit.id === 'warrior-2').sourceFieldStates.frostfireEffects = 'nonempty_array';
+  sourceStateRoster.find(unit => unit.id === 'warrior-2').frostfireEffectsFieldState = 'nonempty_array';
   const result = buildLiveMechanicsHypothesisSet({
     ...input, currentRoster: sourceStateRoster, eventEvidence: frostfireEvidence
   });

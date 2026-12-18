@@ -1199,7 +1199,7 @@ for (const [label, configure, path] of [
     payload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
-  assert.equal(enemy.sourceFieldStates.frostfireEffects, 'absent');
+  assert.equal(enemy.frostfireEffectsFieldState, 'absent');
   assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
 }
 
@@ -1219,7 +1219,7 @@ for (const [label, configure, path] of [
     payload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
-  assert.equal(enemy.sourceFieldStates.frostfireEffects, 'accessor');
+  assert.equal(enemy.frostfireEffectsFieldState, 'accessor');
   assert.equal(Object.hasOwn(enemy, 'frostfireEffects'), false);
   assert.equal(getterCalls, 0);
 }

@@ -1817,7 +1817,6 @@ function buildGameClientNativeEngineInput({
       sourceFieldStates.bleedTurns = bleedTurnsSource.state;
       sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
       sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
-      sourceFieldStates.frostfireEffects = frostfireEffectsSource.state;
       for (let stateIndex = 0; stateIndex < mechanicStateFields.length; stateIndex += 1) {
         const field = mechanicStateFields[stateIndex];
         sourceFieldStates[field] = mechanicStateSources[field].state;
@@ -1851,6 +1850,9 @@ function buildGameClientNativeEngineInput({
         // their ownership and expiry semantics are not mapped into this contract.
         effects: [],
         sourceFieldStates,
+        // Frostfire ledger knownness is separate from the strict Stun/Burn
+        // sourceFieldStates contract consumed by NativeTransition.
+        frostfireEffectsFieldState: frostfireEffectsSource.state,
         effectsFieldPresent: unit.effectsFieldPresent === true,
         effectsFieldState: unit.effectsFieldState || 'unknown'
       };
