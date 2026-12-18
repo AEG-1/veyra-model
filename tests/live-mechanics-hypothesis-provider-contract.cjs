@@ -280,6 +280,9 @@ assert.equal(roster.every(unit =>
     row.mechanic === 'Aegis Intervention'
       && row.disposition === 'whole_roster_aegis_ledgers_not_projected'),
   'the candidate domain is not promoted to source-complete or fully modeled');
+  assert.equal(expandedRoster.every(unit =>
+    !Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')), true,
+  'hypothesis ledger patches never mutate the current-response roster');
 }
 
 // observedProtectorActions is derived only by the stateful session across
