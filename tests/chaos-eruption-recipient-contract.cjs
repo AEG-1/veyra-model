@@ -689,6 +689,75 @@ function assertChaosTargetShieldAccessor({ nested }) {
 assertChaosTargetShieldAccessor({ nested: false });
 assertChaosTargetShieldAccessor({ nested: true });
 
+// Defeated recipients remain represented in the provider's roster identity
+// context, but their unused shield/Revive properties must not be cloned. These
+// enumerable root and nested accessors would run under structuredClone(roster)
+// if the dead row were passed through unchanged.
+{
+  const owner = combatant('PRIVATE_CHAOS_DEAD_SHIELD_OWNER', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const deadTarget = combatant('PRIVATE_CHAOS_DEAD_SHIELD_TARGET', 'enemy');
+  api.effects.applyRadiantGuardShield(deadTarget, { connectedHit: true });
+  deadTarget.alive = false;
+  deadTarget.hp = 0;
+  const originalHp = deadTarget.hp;
+  const layer = deadTarget.radiantGuardShieldLayer;
+  const originalRemaining = layer.remaining;
+  let getterCalls = 0;
+  let providerCalls = 0;
+  let providerRoster = null;
+  let providerEnemies = null;
+  Object.defineProperty(deadTarget, 'shield', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('dead Chaos target aggregate shield getter must not run');
+    }
+  });
+  Object.defineProperty(layer, 'remaining', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('dead Chaos target nested layer getter must not run');
+    }
+  });
+  const shieldDescriptor = Object.getOwnPropertyDescriptor(deadTarget, 'shield');
+  const remainingDescriptor = Object.getOwnPropertyDescriptor(layer, 'remaining');
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider(input) {
+      providerCalls += 1;
+      providerRoster = input.roster;
+      providerEnemies = input.enemies;
+      return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  assert.doesNotThrow(() => lifecycle.prepareActorTurn([owner, deadTarget], owner.id));
+  assert.equal(providerCalls, 1);
+  assert.equal(getterCalls, 0,
+    'provider cloning must omit unused enumerable HP/shield ledgers on defeated recipients');
+  assert.deepEqual(providerRoster[1], {
+    id: deadTarget.id, side: 'enemy', alive: false
+  }, 'the roster projection retains the dead recipient identity and liveness only');
+  assert.deepEqual(providerEnemies[0], {
+    id: deadTarget.id, side: 'enemy', alive: false
+  }, 'the enemy projection preserves dead-recipient exclusion without its shield ledger');
+  assert.equal(Object.prototype.hasOwnProperty.call(providerRoster[1], 'shield'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(providerRoster[1], 'radiantGuardShieldLayer'), false);
+  assert.equal(deadTarget.hp, originalHp);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(deadTarget, 'shield'), shieldDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), remainingDescriptor);
+  assert.equal(getterCalls, 0);
+  assert.equal(owner.chaosRecoveryChains.length, 0);
+}
+
 // The shared shield projection also owns the two top-level Revive fields.
 // Exercise each through the real Chaos Eruption owner-start consumer so the
 // preflight cannot accidentally protect aggregate shield while leaving a
