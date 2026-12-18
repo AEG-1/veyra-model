@@ -1729,9 +1729,11 @@ async function main() {
     row=>row.candidateHandle==='candidate:4'),false,
     'candidates beyond the diagnostic display cap are not emitted');
   const safeCandidate = diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates[0];
-  assert.equal(safeCandidate.candidatePresentation.skillKind,'atk');
-  assert.equal(safeCandidate.candidatePresentation.tokenCost,4);
-  assert.equal(safeCandidate.candidatePresentation.readinessStatus,'ready');
+  assert.equal(safeCandidate.candidatePresentation,undefined,
+    'union rows do not flatten the first world action into a global descriptor');
+  assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.skillKind,'atk');
+  assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.tokenCost,4);
+  assert.equal(safeCandidate.availabilityByWorld[0].candidatePresentation.readinessStatus,'ready');
   assert.equal(safeCandidate.availabilityByWorld[0].candidateDisposition.targetStatus,'eligible');
   assert.deepEqual(safeCandidate.availabilityByWorld[0].candidateDisposition.hypothesisAssumptions,[{
     assumption:'Poison may be active in this mechanics world.',evidenceClass:'simulator_assumption'
