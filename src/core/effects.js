@@ -8992,7 +8992,13 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
 
   const originalQueue = ownerDescriptor && EFFECTS_ARRAY_IS_ARRAY(ownerDescriptor.value)
     ? ownerDescriptor.value : null;
+  if (originalQueue
+      && !effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, originalQueue)) {
+    blackSkyRainQueueFailure('queue_untrusted',
+      'Black Sky rain queue must be an Engine-issued queue or a preserved Engine preview clone');
+  }
   const stagedQueue = new EFFECTS_ARRAY_CONSTRUCTOR();
+  effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, stagedQueue);
   let prior = null;
   let priorDescriptors = null;
   if (originalQueue) {
@@ -9028,9 +9034,13 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
           'Black Sky rain queue rows must be dense own-data entries');
       }
       const row = slot.value;
-      if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)) {
-        blackSkyRainQueueFailure('queue_row_invalid',
-          'Black Sky rain queue rows must be ordinary own-data records');
+      // Test exact private identity before asking any object/proxy for a
+      // prototype or field descriptor. A wrapper around an Engine-issued row
+      // is not trusted and cannot run a defineProperty trap during refresh.
+      if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)
+          || !effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_ROWS, row)) {
+        blackSkyRainQueueFailure('queue_row_untrusted',
+          'Black Sky rain rows must be exact Engine-issued row identities');
       }
       let rowPrototype;
       try {
@@ -9160,6 +9170,7 @@ function commitBlackSkyRainQueue(owner, prepared) {
   // participant and this own slot is writable (or safely creatable). The
   // captured defineProperty therefore has no caller Proxy/setter path.
   EFFECTS_OBJECT_DEFINE_PROPERTY(owner, field, nextDescriptor);
+  effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, prepared.stagedQueue);
   prepared.ownerCommitted = true;
 }
 function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, applyImmediately = true } = {}) {
@@ -9179,6 +9190,7 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   const targetPoisoned = isPoisonActive(target);
   const targetId = EFFECTS_STRING_CONSTRUCTOR(targetIdDescriptor.value);
   const effect = { targetId, damage: amount, turnsRemaining: turns, poisonedMultiplier };
+  effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_ROWS, effect);
   const preparedQueue = prepareBlackSkyRainQueueCommit(owner, targetId, effect);
   let immediate = null;
   try {
@@ -9213,7 +9225,9 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
     }
     effect.turnsRemaining--;
   }
-  owner.blackSkyRainQueue = owner.blackSkyRainQueue.filter(effect => effect.turnsRemaining > 0);
+  const remainingQueue = owner.blackSkyRainQueue.filter(effect => effect.turnsRemaining > 0);
+  effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES, remainingQueue);
+  owner.blackSkyRainQueue = remainingQueue;
   return events;
 }
 
