@@ -547,4 +547,49 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   assert.equal(descriptor.configurable, true);
 }
 
+
+// The source effects array is part of the timer transaction read set, not only
+// its parent pointer and the individual turns counters. A later unit's
+// descriptor trap must not append a new row to an earlier already-scanned
+// source array and have the stale filtered replacement silently discard it.
+{
+  const firstRow = timedRow(2);
+  const first = fighter('timed-applier-source-array-first', 'ally', [firstRow]);
+  const firstEffects = first.effects;
+  const firstTurns = Object.getOwnPropertyDescriptor(firstRow, 'turns');
+  const publishedRow = timedRow(4, 'other-caster');
+  const second = fighter('timed-applier-source-array-second', 'enemy');
+  let published = false;
+  const proxySecond = new Proxy(second, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'effects' && !published) {
+        published = true;
+        Object.defineProperty(firstEffects, '1', {
+          value: publishedRow,
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceApplierAction([first, proxySecond], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === null
+      && error.field === 'effects.length'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true,
+    'the later unit reflection trap must append a row after the earlier array was captured');
+  assert.strictEqual(first.effects, firstEffects,
+    'the stale filtered parent must not replace the earlier source array');
+  assert.strictEqual(first.effects[0], firstRow);
+  assert.strictEqual(first.effects[1], publishedRow,
+    'the caller-published row must remain reachable after the transaction aborts');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRow, 'turns'), firstTurns,
+    'source-array drift must be detected before any earlier timer counter is decremented');
+}
+
 console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');
