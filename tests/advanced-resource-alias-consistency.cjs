@@ -71,15 +71,23 @@ const {
 // the preview result must remain valid without invoking either replacement.
 {
   const actor = { resource: 40, resourceMax: 100, alive: true };
+  const originalDefineProperty = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
   const originalFreeze = Object.getOwnPropertyDescriptor(Object, 'freeze');
   const originalIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
   const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const nativeDefineProperty = Object.defineProperty;
-  const poisonedCalls = { freeze: 0, isFinite: 0 };
+  const poisonedCalls = { defineProperty: 0, freeze: 0, isFinite: 0 };
   let poisoned = false;
   const poisonPreviewIntrinsics = () => {
     if (poisoned) return;
     poisoned = true;
+    nativeDefineProperty(Object, 'defineProperty', {
+      ...originalDefineProperty,
+      value() {
+        poisonedCalls.defineProperty += 1;
+        throw new Error('resource preview must use captured Object.defineProperty');
+      }
+    });
     nativeDefineProperty(Object, 'freeze', {
       ...originalFreeze,
       value() {
@@ -114,6 +122,7 @@ const {
   } catch (error) {
     failure = error;
   } finally {
+    nativeDefineProperty(Object, 'defineProperty', originalDefineProperty);
     nativeDefineProperty(Object, 'freeze', originalFreeze);
     nativeDefineProperty(Number, 'isFinite', originalIsFinite);
   }
@@ -121,7 +130,7 @@ const {
     'the transition descriptor callback must poison preview finalization intrinsics');
   assert.equal(failure, null,
     'the Engine preview must complete after a caller transition descriptor callback');
-  assert.deepEqual(poisonedCalls, { freeze: 0, isFinite: 0 },
+  assert.deepEqual(poisonedCalls, { defineProperty: 0, freeze: 0, isFinite: 0 },
     'preview output freezing and numeric checks must use captured intrinsics');
   assert.deepEqual(preview, {
     status: 'applied',
@@ -138,6 +147,75 @@ const {
     'the preview result remains immutable after the caller intrinsics are restored');
   assert.deepEqual(actor, { resource: 40, resourceMax: 100, alive: true },
     'intrinsic hardening must preserve preview immutability for caller state');
+}
+
+// The conflict/unknownness path runs after source descriptor traps too.
+// Capture the Error constructor, descriptor writer and RangeError class so a
+// same-realm callback cannot replace diagnostic code writes or constructor
+// dispatch and turn a typed alias conflict into a poisoned exception.
+{
+  const backing = { resource: 25, advancedResource: 30, resourceMax: 100 };
+  const originalRangeError = Object.getOwnPropertyDescriptor(globalThis, 'RangeError');
+  const originalDefineProperty = Object.getOwnPropertyDescriptor(Object, 'defineProperty');
+  const originalCode = Object.getOwnPropertyDescriptor(Error.prototype, 'code');
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const NativeRangeError = RangeError;
+  const NativeError = Error;
+  const poisonedCalls = { rangeError: 0, defineProperty: 0, codeSetter: 0 };
+  let poisoned = false;
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'resource' && !poisoned) {
+        poisoned = true;
+        nativeDefineProperty(globalThis, 'RangeError', {
+          ...originalRangeError,
+          value() {
+            poisonedCalls.rangeError += 1;
+            throw new NativeError('poisoned RangeError constructor');
+          }
+        });
+        nativeDefineProperty(Object, 'defineProperty', {
+          ...originalDefineProperty,
+          value() {
+            poisonedCalls.defineProperty += 1;
+            throw new NativeError('poisoned Object.defineProperty');
+          }
+        });
+        nativeDefineProperty(Error.prototype, 'code', {
+          configurable: true,
+          enumerable: false,
+          set() {
+            poisonedCalls.codeSetter += 1;
+            throw new NativeError('poisoned inherited Error.code setter');
+          }
+        });
+      }
+      return descriptor;
+    }
+  });
+  let failure = null;
+  try {
+    readAdvancedResource(unit);
+  } catch (error) {
+    failure = error;
+  } finally {
+    nativeDefineProperty(globalThis, 'RangeError', originalRangeError);
+    nativeDefineProperty(Object, 'defineProperty', originalDefineProperty);
+    if (originalCode) nativeDefineProperty(Error.prototype, 'code', originalCode);
+    else delete Error.prototype.code;
+  }
+  assert.equal(poisoned, true,
+    'resource alias reflection must poison the later typed conflict constructor/descriptor path');
+  assert.ok(failure instanceof NativeRangeError,
+    'resource conflict keeps the captured RangeError class');
+  assert.equal(failure.code, 'RESOURCE_STATE_ALIAS_CONFLICT',
+    'resource conflict code is an own data property');
+  assert.deepEqual(failure.resourceFields, { resource: 25, advancedResource: 30 },
+    'conflict diagnostics preserve every observed alias value');
+  assert.deepEqual(poisonedCalls, { rangeError: 0, defineProperty: 0, codeSetter: 0 },
+    'typed resource diagnostics never call the poisoned constructor, descriptor writer or inherited setter');
 }
 
 const MAX_KEYS = [
