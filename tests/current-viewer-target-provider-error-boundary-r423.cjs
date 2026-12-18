@@ -179,7 +179,10 @@ function installR423PageIntrinsicPoison() {
   };
 }
 
-function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identity = null, contextMode = null }) {
+function runPoisonedR423Fixture({
+  skillName, skillKind, targetType, rows, identity = null, contextMode = null,
+  beforeProvider = null
+}) {
   const allyRows = [];
   const enemyRows = [];
   const roster = [];
@@ -229,6 +232,10 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
     }
   });
   const actor = roster[0];
+  if (beforeProvider !== null) {
+    assert.equal(typeof beforeProvider, 'function');
+    beforeProvider({ roster, actor });
+  }
   try {
     result = provider({
       roster,
@@ -557,13 +564,29 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
       },
       {
         id: 'stale-provider-recipient', key: 'stale-provider-recipient-key',
-        side: 'ally', hp: 80, alive: true, aegisProtections: [link]
+        side: 'ally', hp: 80, alive: true, aegisProtections: []
       },
       {
         id: 'stale-provider-enemy', key: 'stale-provider-enemy-key',
         side: 'enemy', hp: 100, alive: true, aegisProtections: []
       }
-    ]
+    ],
+    beforeProvider({ roster, actor }) {
+      assert.strictEqual(actor, roster[0],
+        'the exact Engine actor passed to the provider is also the helper actor');
+      const recipient = roster[1];
+      assert.equal(recipient.id, 'stale-provider-recipient');
+      // Attach the Proxy to the exact native roster object that the provider
+      // will pass to listAegisRecipientSets, after fixture row construction.
+      NativeReflect.defineProperty(recipient, 'aegisProtections', {
+        value: [link], enumerable: true, writable: true, configurable: true
+      });
+      const ledgerDescriptor = NativeReflect.getOwnPropertyDescriptor(
+        recipient, 'aegisProtections'
+      );
+      assert.strictEqual(ledgerDescriptor.value[0], link,
+        'the original Proxy link must be the exact source element at provider entry');
+    }
   });
   assert.equal(descriptorReads > 0, true,
     'the original source-link descriptor trap must execute through the provider');
