@@ -9,6 +9,7 @@ const path = require('node:path');
 global.__require = id => require(path.join(__dirname, '..', id));
 global.__nativeRequire = require;
 global.nativeRequire = require;
+const StrategicCounterfactualRunner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const { createGameClientActionTransport } = require('../runtime/adapters/game_client_action_transport.js');
@@ -21,7 +22,6 @@ const CurrentViewerNativeLegalActionProvider =
 const CurrentViewerActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const NativeTransition = __require('src/core/native_transition.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
-const StrategicCounterfactualRunner = __require('src/strategy/strategic_counterfactual_runner.js');
 const { validateR509SkillCostEvidenceTranche } =
   require('../scripts/validate_r509_skill_cost_evidence_tranche_r1384.js');
 
