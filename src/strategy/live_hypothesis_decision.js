@@ -444,7 +444,7 @@ function snapshotLiveCandidateProviderResult(providerResult, integrityBaseline =
   }
   const snapshot = snapshotLiveProviderData(
     providerResult, 'candidateSetProvider result', state, 0, integrityBaseline);
-  assertLiveProviderIntrinsicsIntact('candidateSetProvider result');
+  assertLiveProviderIntrinsicsIntact('candidateSetProvider result', integrityBaseline);
   if (!snapshot || typeof snapshot !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(snapshot)) {
     throw new LIVE_PROVIDER_TYPE_ERROR(
       'candidateSetProvider must return an action array or an own-data {legalActions, complete} record');
