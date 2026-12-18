@@ -334,6 +334,7 @@ async function main() {
       costRuleAuthority: 'test_fixture_contract',
       currentViewerDescriptorSource: 'test-fixture/current-viewer-descriptor',
       currentViewerCostFieldPresent: true,
+      currentViewerTokenDescriptorObservations: null,
       transitionEvidence: 'test fixture declares a cost and after-action gain in its action envelope'
     }
   }, 'the default Native consumer preserves the full settlement and decision-time source provenance');
@@ -357,6 +358,15 @@ async function main() {
         action: {
           actorId: 'token-event-projection-actor',
           skill: { name: 'TokenProbe' },
+        currentViewerSkillDescriptor: {
+          descriptor: {
+            descriptorMetadata: {
+              descriptorSchema: 'rich_base',
+              sourceFieldsPresent: ['cost', 'free_token_chance'],
+              rawDescriptor: { cost: 10, free_token_chance: 0.2 }
+            }
+          }
+        },
           legalityEvidence: tokenSettlementEvidence
         },
         result: null,
@@ -384,6 +394,24 @@ async function main() {
     assert.equal(events[0].tokenSettlement.provenance.currentViewerCostFieldPresent, true,
       'the isolated default outcome projection must use the captured array predicate');
     assert.equal(events[0].tokenSettlement.requestedGain, 25);
+    assert.deepEqual(
+      events[0].tokenSettlement.provenance.currentViewerTokenDescriptorObservations.fields,
+      [
+        { field: 'cost', sourcePresent: true, rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true, sourcePresenceMatchesSnapshot: true, valueType: 'number', value: 10 },
+        { field: 'cost_base', sourcePresent: false, rawOwnPropertyPresent: false,
+          rawOwnDataPresent: false, sourcePresenceMatchesSnapshot: true, valueType: 'absent', value: null },
+        { field: 'cost_scaled', sourcePresent: false, rawOwnPropertyPresent: false,
+          rawOwnDataPresent: false, sourcePresenceMatchesSnapshot: true, valueType: 'absent', value: null },
+        { field: 'cost_multiplier', sourcePresent: false, rawOwnPropertyPresent: false,
+          rawOwnDataPresent: false, sourcePresenceMatchesSnapshot: true, valueType: 'absent', value: null },
+        { field: 'free_token_chance', sourcePresent: true, rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true, sourcePresenceMatchesSnapshot: true, valueType: 'number', value: 0.2 },
+        { field: 'free_token_chance_mode', sourcePresent: false, rawOwnPropertyPresent: false,
+          rawOwnDataPresent: false, sourcePresenceMatchesSnapshot: true, valueType: 'absent', value: null }
+      ],
+      'the Array.isArray poison case still projects only the fixed token descriptor fields and preserves absent fields'
+    );
   }
 
   // The owner-reported match-start policy is 40/40. This test exercises only
@@ -484,6 +512,7 @@ async function main() {
       costRuleAuthority: null,
       currentViewerDescriptorSource: null,
       currentViewerCostFieldPresent: null,
+      currentViewerTokenDescriptorObservations: null,
       transitionEvidence: null
     }
   }, 'after-action debit chronology remains explicit and unbound direct actions do not fabricate provenance');
