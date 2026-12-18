@@ -2095,7 +2095,13 @@ function preflightResolverTokenLedgerDescriptors(roster) {
   }
 }
 
-function snapshotNativeCombatantRoster(roster) {
+function snapshotNativeCombatantRoster(roster, { requiredOwnDataFields = [] } = {}) {
+  function isRequiredOwnDataField(field) {
+    for (let index = 0; index < requiredOwnDataFields.length; index += 1) {
+      if (requiredOwnDataFields[index] === field) return true;
+    }
+    return false;
+  }
   let isArray;
   try {
     isArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(roster);
@@ -2302,11 +2308,17 @@ function snapshotNativeCombatantRoster(roster) {
       const mechanicField = isMechanicField(key);
       if (!descriptor.enumerable) {
         if (ledgerField) nativeLedgerStateFailure(key, 'non_enumerable');
+        if (isRequiredOwnDataField(key)) {
+          throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', key, 'non_enumerable');
+        }
         if (mechanicField) nativeMechanicStateFailure(key, 'accessor_or_non_enumerable');
         continue;
       }
       if (!nativeSnapshotHasOwn(descriptor, 'value')) {
         if (ledgerField) nativeLedgerStateFailure(key, 'accessor');
+        if (isRequiredOwnDataField(key)) {
+          throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', key, 'accessor');
+        }
         if (mechanicField) nativeMechanicStateFailure(key, 'accessor_or_non_enumerable');
         nativeActionInputFailure('roster[' + unitIndex + '].' + key, 'accessor');
       }
@@ -2322,6 +2334,13 @@ function snapshotNativeCombatantRoster(roster) {
         enumerable: true,
         configurable: preserveTokenDescriptor ? descriptor.configurable === true : true
       });
+    }
+
+    for (let requiredIndex = 0; requiredIndex < requiredOwnDataFields.length; requiredIndex += 1) {
+      const field = requiredOwnDataFields[requiredIndex];
+      if (!nativeSnapshotHasOwn(descriptors, field)) {
+        throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', field, 'missing_own_data');
+      }
     }
 
     // Structured clone used to drop inherited token/resource and mechanic
@@ -2637,8 +2656,9 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // replace the resolver's actual output: Engine-owned Aegis participants
       // and any private state brands remain attached to the returned graph.
       preflightResolverTokenLedgerDescriptors(output.afterState);
-      const resolverAfterStateForComparison =
-        snapshotNativeCombatantRoster(output.afterState).detachedRoster;
+      const resolverAfterStateForComparison = snapshotNativeCombatantRoster(output.afterState, {
+        requiredOwnDataFields: token?.gainOnlyIfActorAlive === true ? ['alive'] : []
+      }).detachedRoster;
       validateResolverMutation(resolverBefore, resolverAfterStateForComparison, output, action, token);
       // Match the attack resolver's source-action clock at the post-action
       // boundary. Restrict it to pre-existing rows so an effect granted by
