@@ -3079,7 +3079,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   });
 
   const suppliedAction = action();
-  suppliedAction.skill = { name: 'Aegis Snapshot Method Probe', kind: 'support' };
+  suppliedAction.skill = { name: 'Aegis Snapshot Method Probe', kind: 'support', cost: 0 };
   const resolver = ({ state }) => {
     resolverCalls += 1;
     // This resolver leaves the working roster unchanged. Returning it directly
