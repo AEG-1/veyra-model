@@ -8,6 +8,7 @@ const path = require('node:path');
 global.__require = id => require(path.resolve(__dirname, '..', id));
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
 const currentViewerSkillDescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const currentViewerTargetProvider = require('../src/actions/current_viewer_target_provider.js');
 const advancedResource = global.__require('src/core/advanced_resource.js');
@@ -2050,6 +2051,50 @@ function addCombatProfile(row, values = {}) {
   assert.equal(Object.hasOwn(actor, 'attackCore'), false);
   assert.equal(Object.hasOwn(actor, 'attackEquipment'), false);
   assert.equal(actor.currentCombatProfile.combatStatChannelsComplete, false);
+}
+
+
+// A Native combat profile is inseparable from the exact response object that
+// the trusted transport normalized before callbacks. Reusing its R244
+// snapshot with another response that happens to share match/turn/log values
+// fails closed; mutating the original payload after the snapshot cannot rewrite
+// the already captured combat-stat values.
+{
+  const payload = battlePayload();
+  addCombatProfile(payload.teams.ally.players_by_num['1']);
+  const normalized = normalize(payload);
+  gameClientState.freezeNormalizedR244State(normalized);
+  assert.equal(
+    SourceResponseIdentity.registerPreCallbackNormalizedR244State(normalized, payload),
+    true,
+    'the pre-callback R244 snapshot must register against the exact response object'
+  );
+
+  payload.teams.ally.players_by_num['1'].attack_core_effective = 999;
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    normalizedState: normalized
+  });
+  const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
+  assert.equal(actor.attackCore, 130,
+    'post-snapshot response mutation cannot replace the captured actor combat profile');
+
+  const nextPayload = battlePayload();
+  addCombatProfile(nextPayload.teams.ally.players_by_num['1'], {
+    attack_core_effective: 141
+  });
+  assert.throws(
+    () => gameClientState.buildGameClientNativeEngineInput({
+      payload: nextPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      normalizedState: normalized
+    }),
+    error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISMATCH',
+    'a prior actor profile cannot be replayed into another same-match/same-turn response'
+  );
 }
 
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
