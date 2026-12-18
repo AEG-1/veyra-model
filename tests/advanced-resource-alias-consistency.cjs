@@ -708,9 +708,9 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   assert.equal(unit.advancedResource, 50, 'read-only alias remains unchanged');
 }
 
-// Descriptor-backed aliases are captured during preflight and carried
-// through commit. A present alias is inspected once for preflight and once
-// after the full alias write set has committed.
+// Descriptor-backed aliases are captured once, revalidated by the
+// three bounded read-set confirmation sweeps, and checked once after the
+// full alias write set has committed.
 {
   const descriptorReads = new Map();
   const backing = {
@@ -731,7 +731,7 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
       if (aliases.includes(key)) {
         const reads = (descriptorReads.get(key) || 0) + 1;
         descriptorReads.set(key, reads);
-        if (reads > 2) throw new Error('resource alias descriptor was read more than twice');
+        if (reads > 5) throw new Error('resource alias descriptor exceeded snapshot, confirmation and commit-read bounds');
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
@@ -740,8 +740,8 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   assert.equal(transition.after, 75);
   for (const key of aliases) {
     assert.equal(backing[key], key.toLowerCase().includes('max') ? 100 : 75);
-    assert.equal(descriptorReads.get(key), 2,
-      key + ' descriptor is read once for preflight and once for commit verification');
+    assert.equal(descriptorReads.get(key), 5,
+      key + ' descriptor is read once for capture, three times for bounded read-set confirmation, and once for commit verification');
   }
 }
 
