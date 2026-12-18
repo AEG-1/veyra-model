@@ -249,9 +249,10 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.equal(setCalls,0,'later ticks never execute caller Proxy set traps');
  assert.equal(unrelatedTarget.hp,hpBefore-4,
   'the detached row ticks its captured target and damage, not its mutable caller alias');
- assert.equal(target.hp,newTargetHpBeforeTick,
-  'the unrelated tick must not retarget through the changed caller alias');
- assert.equal(tickEvents[0].input,4);
+ assert.equal(target.hp,newTargetHpBeforeTick-25,
+  'only the newly queued 25-damage Rain entry may tick on this target');
+ assert.deepEqual(tickEvents.map(event=>event.input),[4,25],
+  'the detached unrelated row retains its original 4-damage target instead of following the mutated 999-damage alias');
 }
 
 // A queue destination that cannot be committed is rejected before damage.
