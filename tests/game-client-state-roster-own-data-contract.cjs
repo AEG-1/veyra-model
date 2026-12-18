@@ -2103,6 +2103,32 @@ function addCombatProfile(row, values = {}) {
   assert.ok(incompleteDecision.rankedActions[0].deterministic.unresolvedInputs.includes('attacker.attackCore'));
   assert.ok(incompleteDecision.rankedActions[0].deterministic.unresolvedInputs.includes('defender.defenseCore'));
 
+  const partialTargetPayload = battlePayload();
+  addCombatProfile(partialTargetPayload.teams.ally.players_by_num['1']);
+  const partialTargetRow = addCombatProfile(partialTargetPayload.teams.enemy.players_by_num['1']);
+  delete partialTargetRow.pet_defense_raw_total;
+  const partialTargetBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: partialTargetPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const partialTarget = partialTargetBridge.roster.find(unit => unit.side === 'enemy');
+  const partialTargetDecision = strategicPolicy.chooseMechanicsMove({
+    state: { combatants: partialTargetBridge.roster },
+    actorId: partialTargetBridge.actorId,
+    legalActions: [{
+      actorId: partialTargetBridge.actorId,
+      targetId: partialTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(partialTargetDecision.chosenAction, null);
+  assert.equal(partialTargetDecision.rankedActions[0].rankingEligible, false);
+  assert.ok(partialTargetDecision.rankedActions[0].deterministic.unresolvedInputs.includes(
+    'defender.petDefenseRaw'));
+  assert.equal(partialTarget.sourceFieldStates.pet_defense_raw_total, 'absent');
+
+
   const partialPayload = battlePayload();
   addCombatProfile(partialPayload.teams.ally.players_by_num['1'], {
     attack_core_effective: 0,
