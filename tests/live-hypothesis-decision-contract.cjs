@@ -278,6 +278,20 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   assert.equal(inheritedAccessorCalls, 0,
     'inherited accessor-backed Taunt tags must be rejected without getter execution');
 
+  let casterAliveGetterCalls = 0;
+  const accessorCaster = structuredClone(tauntBaseline);
+  Object.defineProperty(accessorCaster[2], 'alive', {
+    enumerable: true,
+    get() { casterAliveGetterCalls += 1; throw new Error('Taunt caster alive getter must not execute'); }
+  });
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: accessorCaster, sourceCursor, hypothesisGroups: tauntGroups
+  }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+  'the direct materializer preflights caster state before structuredClone');
+  assert.equal(casterAliveGetterCalls, 0,
+    'direct materializer caster alive accessors are rejected without getter execution');
+
   let accessorCalls = 0;
   const accessorSidecar = structuredClone(tauntBaseline);
   const accessorTags = {
