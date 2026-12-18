@@ -2995,6 +2995,41 @@ function makeR824IntrinsicGuardContext(overrides = {}) {
   };
 }
 
+// R244 Frostfire knownness is observational provenance, not part of the
+// controlled-side Engine state. Hypothesis snapshotting may safely normalize a
+// contradictory simulator/source sidecar to uninspectable; that metadata delta
+// must not hide a real same-side gameplay-state mutation such as HP.
+{
+  const metadataOnlyContext = makeR824IntrinsicGuardContext();
+  const controlled = metadataOnlyContext.worlds[1].scenario.initialState.find(
+    unit => String(unit.id) === actorId
+  );
+  controlled.frostfireEffectsFieldState = 'uninspectable';
+  const metadataOnlyResult = MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() { return metadataOnlyContext; }
+  });
+  assert.equal(metadataOnlyResult.schema, MechanicsR824.RESULT_SCHEMA,
+    'a Frostfire provenance-only sidecar difference must not change controlled-side Engine state identity');
+}
+
+{
+  const changedGameStateContext = makeR824IntrinsicGuardContext();
+  const controlled = changedGameStateContext.worlds[1].scenario.initialState.find(
+    unit => String(unit.id) === actorId
+  );
+  controlled.hp -= 1;
+  assert.throws(() => MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
+    hypothesisSet,
+    actorId,
+    baselineLegalActions,
+    rolloutContextProvider() { return changedGameStateContext; }
+  }), error => error && error.code === 'STRATEGIC_R824_CONTROLLED_SIDE_STATE_MISMATCH',
+  'a real controlled-side HP change must still be rejected after provenance fields are excluded');
+}
+
 function runR824LazyProxyPoisonCase(buildContext, label, propertyKey = 'includes') {
   const originalDefineProperty = Object.defineProperty;
   const originalGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
