@@ -1491,7 +1491,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     let rowPrototype;
     try {
       rowPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(row);
-      if (inheritedFrostfireMaterializerField(rowPrototype, [
+      if (hasInheritedFrostfireMaterializerField(rowPrototype, [
         'frostfireEffects', 'frostfireEffectsFieldState', 'sourceFieldStates'
       ])) return true;
     } catch (_prototypeError) {
@@ -1507,7 +1507,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     const legacyMap = legacyDescriptor.value;
     try {
       const legacyPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(legacyMap);
-      if (inheritedFrostfireMaterializerField(legacyPrototype, [
+      if (hasInheritedFrostfireMaterializerField(legacyPrototype, [
         'frostfireEffects', 'frostfireEffectsFieldState', 'sourceFieldStates'
       ])) return true;
       const legacyFrostfire = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
