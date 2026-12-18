@@ -1376,12 +1376,16 @@ function createLiveCombatStatObservationLedgerResearch246() {
       }
       state.attacksByLogId.set(attack.logId, attack);
     }
-    for (const [collection, observations] of [
+    const settlementCollections = [
       ['effectsByLogId', batch.effectObservations],
       ['resourcesByLogId', batch.resourceObservations],
       ['supportByLogId', batch.supportObservations]
-    ]) {
-      for (const observation of observations) {
+    ];
+    for (let collectionIndex = 0; collectionIndex < settlementCollections.length; collectionIndex += 1) {
+      const collection = settlementCollections[collectionIndex][0];
+      const observations = settlementCollections[collectionIndex][1];
+      for (let observationIndex = 0; observationIndex < observations.length; observationIndex += 1) {
+        const observation = observations[observationIndex];
         const prior = state[collection].get(observation.logId);
         if (prior && JSON.stringify(prior) !== JSON.stringify(observation)) {
           fail('R246_EVENT_OBSERVATION_CONFLICT', `detailed event ${observation.logId} changed`, {
