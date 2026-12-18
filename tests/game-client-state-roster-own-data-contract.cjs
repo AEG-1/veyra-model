@@ -16,6 +16,7 @@ const effects = global.__require('src/core/effects.js');
 const combatEngine = global.__require('src/core/engine.js');
 const { RandomStream } = global.__require('src/core/random_triggers.js');
 const combatMath = require('../src/core/combat_math.js');
+const strategicPolicy = global.__require('src/strategy/strategic_policy.js');
 
 function battlePayload() {
   return {
@@ -57,7 +58,7 @@ function battlePayload() {
       },
       enemy: {
         players_by_num: {
-          '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, role: 'Mage' }
+          '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, hp_max: 100, role: 'Mage' }
         }
       }
     },
@@ -2080,6 +2081,27 @@ function addCombatProfile(row, values = {}) {
   assert.equal(missingActor.currentCombatProfile.combatStatChannelsComplete, false);
   assert.equal(missingActor.currentCombatProfile.fields[0].state, 'absent');
   assert.equal(Object.hasOwn(missingActor, 'attackCore'), false);
+  const missingTarget = missingBridge.roster.find(unit => unit.side === 'enemy');
+  const incompleteDecision = strategicPolicy.chooseMechanicsMove({
+    state: { combatants: missingBridge.roster },
+    actorId: missingBridge.actorId,
+    legalActions: [{
+      actorId: missingBridge.actorId,
+      targetId: missingTarget.id,
+      skill: { name: 'Slash', kind: 'atk' },
+      kind: 'atk'
+    }],
+    luckSamples: 0
+  });
+  assert.equal(incompleteDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(incompleteDecision.chosenAction, null);
+  assert.equal(incompleteDecision.rankedActions.length, 1);
+  assert.equal(incompleteDecision.rankedActions[0].rankingEligible, false);
+  assert.equal(incompleteDecision.rankedActions[0].deterministic.status, 'outcome_unresolved');
+  assert.equal(incompleteDecision.rankedActions[0].deterministic.reasonCode,
+    'current_viewer_combat_stat_channels_unknown');
+  assert.ok(incompleteDecision.rankedActions[0].deterministic.unresolvedInputs.includes('attacker.attackCore'));
+  assert.ok(incompleteDecision.rankedActions[0].deterministic.unresolvedInputs.includes('defender.defenseCore'));
 
   const partialPayload = battlePayload();
   addCombatProfile(partialPayload.teams.ally.players_by_num['1'], {
