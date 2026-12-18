@@ -876,8 +876,8 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   assert.deepEqual(Object.getOwnPropertyDescriptor(backing, 'resourceMax'), {
     value: 100, writable: true, enumerable: true, configurable: true
   });
-  assert.deepEqual(descriptorReads, { resource: 2, resourceMax: 2 },
-    'both existing and newly created descriptors are verified after commit');
+  assert.deepEqual(descriptorReads, { resource: 5, resourceMax: 5 },
+    'each existing or newly created alias is captured once, confirmed in three bounded read-set sweeps, and verified after commit');
 }
 
 // A Proxy may acknowledge creation of a missing canonical maximum
