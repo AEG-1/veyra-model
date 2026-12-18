@@ -52,6 +52,17 @@ const SKILL_ACTIVATION_GATE_RULE_FIELDS = Object.freeze([
 // The canonical skill and rider books are the rules authority for activation.
 // Passive effect clocks (notably Oathshield) live under nonSkillEffects and are
 // intentionally not mistaken for active-skill cooldowns or charges.
+// Build diagnostic maps with indexed writes. Object.fromEntries(array.map(...))
+// consumes the page-owned Array iterator, which may be poisoned before this
+// lazily imported provider is called.
+function projectAliasValues(present, values) {
+  const result = Object.create(null);
+  for (let index = 0; index < present.length; index += 1) {
+    result[present[index]] = values[index];
+  }
+  return result;
+}
+
 function assertCanonicalSkillActivationGateInventory(skillName) {
   const row = skillBook().skills[skillName];
   if (!row) fail('R441_CANONICAL_SKILL_RULE_MISSING', `canonical skill rules do not define ${skillName}`);
@@ -97,7 +108,7 @@ function readNumericAlias(record, fields, label, { integer = false, min = 0 } = 
   });
   if (values.some(value => value !== values[0])) {
     fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
-      fields: Object.fromEntries(present.map((field, index) => [field, record[field]]))
+      fields: projectAliasValues(present, values)
     });
   }
   return { present: true, value: values[0], fields: present };
@@ -116,7 +127,7 @@ function readBooleanLikeAlias(record, fields, label) {
   });
   if (values.some(value => value !== values[0])) {
     fail('R385_AVAILABILITY_ALIAS_CONFLICT', `${label} aliases disagree`, {
-      fields: Object.fromEntries(present.map((field, index) => [field, record[field]]))
+      fields: projectAliasValues(present, values)
     });
   }
   return { present: true, value: values[0], fields: present };
