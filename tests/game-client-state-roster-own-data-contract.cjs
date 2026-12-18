@@ -2031,6 +2031,10 @@ function addCombatProfile(row, values = {}) {
     'the maintained resolveAttack path consumes the bridged attack channels');
   assert.equal(engineResult.base.retalBase, 31.5,
     'the maintained resolveAttack path consumes the bridged target defense channels');
+  assert.equal(engineResult.armor.defenderChannels.raw.pet, target.petDefenseRaw,
+    'the target row petDefenseRaw reaches the Engine armor-channel projection independently of contribution');
+  assert.equal(engineResult.armor.defenderChannels.used.pet, target.petDefenseRaw,
+    'the unpenetrated target pet-defense raw value remains visible in the Engine used-channel receipt');
 
   const changedPayload = battlePayload();
   addCombatProfile(changedPayload.teams.ally.players_by_num['1'], {
@@ -2040,7 +2044,7 @@ function addCombatProfile(row, values = {}) {
     defense_core_effective: 60,
     equipment_defense: 15,
     pet_defense_contribution: 6,
-    pet_defense_raw_total: 30
+    pet_defense_raw_total: 35
   });
   const changedBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: changedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
@@ -2066,6 +2070,8 @@ function addCombatProfile(row, values = {}) {
     'a new same-response actor attack channel changes the maintained Engine damage base');
   assert.equal(changedEngineResult.base.retalBase, 31.5,
     'the unchanged same-response target defense channels preserve retaliation base');
+  assert.equal(changedEngineResult.armor.defenderChannels.raw.pet, 35,
+    'a changed same-response pet-defense raw value updates the Engine armor-channel projection');
 }
 
 // Missing profile channels are not synthesized as zero. A complete seven-field
