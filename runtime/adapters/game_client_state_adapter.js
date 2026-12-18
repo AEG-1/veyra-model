@@ -963,6 +963,9 @@ function normalizeClientUnitMap(rawMap, side) {
       NATIVE_STATUS_SOURCE_FIELDS.map(field => [
         field, inspectOwnStatusSourceField(raw, field, rowPath)
       ]));
+    // Frostfire knownness is a separate Native sidecar, not an R246
+    // sourceFieldStates member. Capture the caller descriptor exactly once.
+    const frostfireEffectsSource = inspectOwnStatusSourceField(raw, 'frostfireEffects', rowPath);
     const nativeCombatProfileSourceFields = clientStateObjectFromEntries(
       NATIVE_COMBAT_PROFILE_FIELDS.map(spec => [
         spec.sourceField, inspectOwnStatusSourceField(raw, spec.sourceField, rowPath)
@@ -1097,10 +1100,14 @@ function normalizeClientUnitMap(rawMap, side) {
     };
     R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
     R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
+    const nativeStatusFieldSnapshots = NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+      field, Object.freeze({ ...nativeStatusSourceFields[field] })
+    ]);
+    nativeStatusFieldSnapshots[nativeStatusFieldSnapshots.length] = [
+      'frostfireEffects', Object.freeze({ ...frostfireEffectsSource })
+    ];
     R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
-      clientStateObjectFromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
-        field, Object.freeze({ ...nativeStatusSourceFields[field] })
-      ]))));
+      clientStateObjectFromEntries(nativeStatusFieldSnapshots)));
     R244_NORMALIZED_COMBAT_PROFILE_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
       clientStateObjectFromEntries(NATIVE_COMBAT_PROFILE_FIELDS.map(spec => [
         spec.sourceField, Object.freeze({ ...nativeCombatProfileSourceFields[spec.sourceField] })
@@ -1772,6 +1779,7 @@ function buildGameClientNativeEngineInput({
       // source-state proof from the value copied into the Native roster.
       const reviveShieldAmountSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldAmount');
       const reviveShieldTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldTurns');
+      const frostfireEffectsSource = readNormalizedR244StatusFieldSnapshot(unit, 'frostfireEffects');
       const mechanicStateFields = [
         'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
       ];
@@ -1849,6 +1857,9 @@ function buildGameClientNativeEngineInput({
         // their ownership and expiry semantics are not mapped into this contract.
         effects: [],
         sourceFieldStates,
+        // Frostfire ledger knownness is separate from the strict Stun/Burn
+        // sourceFieldStates contract consumed by NativeTransition.
+        frostfireEffectsFieldState: frostfireEffectsSource.state,
         effectsFieldPresent: unit.effectsFieldPresent === true,
         effectsFieldState: unit.effectsFieldState || 'unknown'
       };

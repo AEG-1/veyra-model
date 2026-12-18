@@ -1,6 +1,7 @@
 'use strict';
 
 const Effects = __require('src/core/effects.js');
+const FrostfireProfiles = __require('src/core/frostfire_profiles.js');
 
 // Capture page-realm reflection primitives before any source-owned descriptor
 // or Proxy trap is inspected in the Taunt hypothesis path.
@@ -22,6 +23,8 @@ const LIVE_MECHANICS_OBJECT_PROTOTYPE = Object.prototype;
 const LIVE_MECHANICS_NUMBER = Number;
 const LIVE_MECHANICS_NUMBER_IS_FINITE = Number.isFinite;
 const LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const LIVE_MECHANICS_MATH_FLOOR = Math.floor;
+const LIVE_MECHANICS_MATH_ROUND = Math.round;
 const LIVE_MECHANICS_SET = Set;
 const LIVE_MECHANICS_SET_ADD = LIVE_MECHANICS_SET.prototype.add;
 const LIVE_MECHANICS_SET_HAS = LIVE_MECHANICS_SET.prototype.has;
@@ -82,23 +85,87 @@ function isProjectedSourceFieldState(value) {
   }
   return false;
 }
+function isProjectedFrostfireSourceFieldState(value) {
+  return value === 'uninspectable' || isProjectedSourceFieldState(value);
+}
 
+// A Frostfire "absent" sidecar is usable only when no relevant source
+// provenance is hidden on the row or its legacy sourceFieldStates map.
+// Keep this descriptor-only walk shared by patch eligibility and the later
+// materializer snapshot so the two stages cannot disagree about absence.
+function hasInheritedDirectFrostfireMaterializerField(prototype, fields) {
+  let current = prototype;
+  for (let depth = 0; current !== null; depth += 1) {
+    if (depth >= 64) return true;
+    for (let index = 0; index < fields.length; index += 1) {
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(current, fields[index])) return true;
+    }
+    current = LIVE_MECHANICS_GET_PROTOTYPE_OF(current);
+  }
+  return false;
+}
+
+function hasInheritedFrostfireMaterializerField(prototype, fields) {
+  let current = prototype;
+  for (let depth = 0; current !== null; depth += 1) {
+    if (depth >= 64) return true;
+    for (let index = 0; index < fields.length; index += 1) {
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(current, fields[index])) return true;
+    }
+
+    // sourceFieldStates is generic provenance: its inherited presence alone
+    // is not Frostfire evidence. Inspect the descriptor-backed map and its
+    // Frostfire-specific tags without recursively following arbitrary values.
+    const inheritedMapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+      current, 'sourceFieldStates'
+    );
+    if (inheritedMapDescriptor) {
+      if (!LIVE_MECHANICS_REFLECT_APPLY(
+        LIVE_MECHANICS_HAS_OWN_PROPERTY, inheritedMapDescriptor, ['value'])
+          || inheritedMapDescriptor.enumerable !== true
+          || !inheritedMapDescriptor.value
+          || typeof inheritedMapDescriptor.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(inheritedMapDescriptor.value)) return true;
+      const inheritedMap = inheritedMapDescriptor.value;
+      const inheritedMapPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(inheritedMap);
+      if ((inheritedMapPrototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE
+          && inheritedMapPrototype !== null)
+          || hasInheritedDirectFrostfireMaterializerField(
+            inheritedMapPrototype, ['frostfireEffects', 'frostfireEffectsFieldState']
+          )) return true;
+      const legacyFrostfireDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        inheritedMap, 'frostfireEffects'
+      );
+      if (legacyFrostfireDescriptor
+          && (!LIVE_MECHANICS_REFLECT_APPLY(
+            LIVE_MECHANICS_HAS_OWN_PROPERTY, legacyFrostfireDescriptor, ['value'])
+            || legacyFrostfireDescriptor.enumerable !== true
+            || legacyFrostfireDescriptor.value !== 'absent')) return true;
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        inheritedMap, 'frostfireEffectsFieldState'
+      )) return true;
+    }
+
+    current = LIVE_MECHANICS_GET_PROTOTYPE_OF(current);
+  }
+  return false;
+}
 function inspectProjectedOwnField(unit, field) {
   try {
-    const valueDescriptor = Object.getOwnPropertyDescriptor(unit, field);
+    const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
     if (valueDescriptor && !Object.prototype.hasOwnProperty.call(valueDescriptor, 'value')) {
       return { valid: false, present: true, value: undefined };
     }
-    const stateMapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+    const stateMapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
     if (!stateMapDescriptor
         || !Object.prototype.hasOwnProperty.call(stateMapDescriptor, 'value')) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
     const stateMap = stateMapDescriptor.value;
-    if (!stateMap || typeof stateMap !== 'object' || Array.isArray(stateMap)) {
+    if (!stateMap || typeof stateMap !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(stateMap)) {
       return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
-    const stateDescriptor = Object.getOwnPropertyDescriptor(stateMap, field);
+    const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(stateMap, field);
     if (!stateDescriptor
         || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
         || typeof stateDescriptor.value !== 'string'
@@ -122,13 +189,44 @@ function inspectProjectedOwnField(unit, field) {
   }
 }
 
+function inspectProjectedOwnFieldWithStateField(unit, field, stateField) {
+  try {
+    const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+    if (valueDescriptor
+        && (!LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
+          || valueDescriptor.enumerable !== true)) {
+      return { valid: false, present: true, value: undefined };
+    }
+    const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, stateField);
+    if (!stateDescriptor
+        || !LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_HAS_OWN_PROPERTY, stateDescriptor, ['value'])
+        || stateDescriptor.enumerable !== true
+        || typeof stateDescriptor.value !== 'string'
+        || !isProjectedFrostfireSourceFieldState(stateDescriptor.value)) {
+      return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+    }
+    const sourceState = stateDescriptor.value;
+    if (sourceState === 'accessor' || sourceState === 'inherited'
+        || sourceState === 'uninspectable') {
+      return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+    }
+    const present = Boolean(valueDescriptor);
+    if ((sourceState === 'absent') === present) {
+      return { valid: false, present, value: valueDescriptor?.value };
+    }
+    return { valid: true, present, value: valueDescriptor?.value };
+  } catch (_) {
+    return { valid: false, present: false, value: undefined };
+  }
+}
+
 function readProjectedSourceFieldState(unit, field) {
   try {
-    const mapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+    const mapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
     if (!mapDescriptor || !Object.prototype.hasOwnProperty.call(mapDescriptor, 'value')
         || !mapDescriptor.value || typeof mapDescriptor.value !== 'object'
-        || Array.isArray(mapDescriptor.value)) return null;
-    const fieldDescriptor = Object.getOwnPropertyDescriptor(mapDescriptor.value, field);
+        || LIVE_MECHANICS_ARRAY_IS_ARRAY(mapDescriptor.value)) return null;
+    const fieldDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(mapDescriptor.value, field);
     return fieldDescriptor && Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')
       && typeof fieldDescriptor.value === 'string' ? fieldDescriptor.value : null;
   } catch (_) {
@@ -149,17 +247,17 @@ function hasVerifiedDeadLifeState(unit) {
 
 function inspectJudgmentSealEffectProjection(unit) {
   try {
-    const effectsDescriptor = Object.getOwnPropertyDescriptor(unit, 'effects');
-    const presentDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldPresent');
-    const stateDescriptor = Object.getOwnPropertyDescriptor(unit, 'effectsFieldState');
+    const effectsDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effects');
+    const presentDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effectsFieldPresent');
+    const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'effectsFieldState');
     if (!effectsDescriptor || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')
         || !presentDescriptor || !Object.prototype.hasOwnProperty.call(presentDescriptor, 'value')
         || !stateDescriptor || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
         || presentDescriptor.value !== false || stateDescriptor.value !== 'missing'
-        || !Array.isArray(effectsDescriptor.value)) {
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(effectsDescriptor.value)) {
       return { valid: false, sourceMissing: false };
     }
-    const descriptors = Object.getOwnPropertyDescriptors(effectsDescriptor.value);
+    const descriptors = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTORS(effectsDescriptor.value);
     const keys = Reflect.ownKeys(descriptors);
     const length = descriptors.length;
     if (!length || !Object.prototype.hasOwnProperty.call(length, 'value')
@@ -174,10 +272,10 @@ function inspectJudgmentSealEffectProjection(unit) {
 }
 
 function readObservationUnitKey(participant) {
-  if (!participant || typeof participant !== 'object' || Array.isArray(participant)) return null;
+  if (!participant || typeof participant !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(participant)) return null;
   try {
-    const primary = Object.getOwnPropertyDescriptor(participant, 'unitKey');
-    const legacy = Object.getOwnPropertyDescriptor(participant, 'key');
+    const primary = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'unitKey');
+    const legacy = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(participant, 'key');
     const descriptors = [primary, legacy];
     for (let descriptorIndex = 0; descriptorIndex < descriptors.length; descriptorIndex += 1) {
       const descriptor = descriptors[descriptorIndex];
@@ -198,8 +296,8 @@ const SESSION_RETAINED_AEGIS_ROWS = new WeakSet();
 function readOwnDataValue(value, field) {
   if (!value || typeof value !== 'object') return { valid: false, present: false };
   try {
-    if (Array.isArray(value)) return { valid: false, present: false };
-    const descriptor = Object.getOwnPropertyDescriptor(value, field);
+    if (LIVE_MECHANICS_ARRAY_IS_ARRAY(value)) return { valid: false, present: false };
+    const descriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(value, field);
     if (!descriptor) return { valid: false, present: false };
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       return { valid: false, present: true };
@@ -247,7 +345,7 @@ function reconcileAegisSessionActionRows({
   logRows, attackObservations, supportObservations, cursor, recognizedAegisRows,
   actionIntervals
 }) {
-  if (!Array.isArray(actionIntervals)) return null;
+  if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(actionIntervals)) return null;
   const intervalStarts = actionIntervals.map(interval => interval?.afterLogId);
   if (!intervalStarts.every(logId => Number.isSafeInteger(logId))) return null;
   const relevantToAnyRelation = logId => intervalStarts.some(afterLogId => logId > afterLogId);
@@ -338,7 +436,7 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
   const skillRecord = readOwnDataValue(row, 'skill');
   if (!skillRecord.present) return { recognized: false };
   if (!skillRecord.valid || !skillRecord.value
-      || typeof skillRecord.value !== 'object' || Array.isArray(skillRecord.value)) return invalid();
+      || typeof skillRecord.value !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(skillRecord.value)) return invalid();
   const skillNameValue = readOwnDataValue(skillRecord.value, 'name');
   if (!skillNameValue.present) return { recognized: false };
   if (!skillNameValue.valid) return invalid();
@@ -391,9 +489,9 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
       || !protectorAlive.valid || protectorAlive.value !== true
       || !recipientAlive.valid || recipientAlive.value !== true
       || !protectorHp.valid || typeof protectorHp.value !== 'number'
-      || !Number.isFinite(protectorHp.value) || protectorHp.value <= 0
+      || !LIVE_MECHANICS_NUMBER_IS_FINITE(protectorHp.value) || protectorHp.value <= 0
       || !recipientHp.valid || typeof recipientHp.value !== 'number'
-      || !Number.isFinite(recipientHp.value) || recipientHp.value <= 0) return invalid();
+      || !LIVE_MECHANICS_NUMBER_IS_FINITE(recipientHp.value) || recipientHp.value <= 0) return invalid();
 
   // This count is not part of the R246 source projection. It is derived
   // only by this session after counting same-protector actions across
@@ -416,13 +514,13 @@ function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleK
 }
 
 function readProjectedCombatClass(unit) {
-  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return null;
+  if (!unit || typeof unit !== 'object' || LIVE_MECHANICS_ARRAY_IS_ARRAY(unit)) return null;
   const fieldNames = ['advanced_class_name', 'advancedClassName', 'class', 'role'];
   for (let fieldIndex = 0; fieldIndex < fieldNames.length; fieldIndex += 1) {
     const field = fieldNames[fieldIndex];
     let descriptor;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      descriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
     } catch (_) {
       return null;
     }
@@ -447,7 +545,7 @@ function buildLiveMechanicsHypothesisSet({
   if (typeof actorId !== 'string' || !actorId.trim()) {
     throw new TypeError('live hypothesis provider requires the bound current actor id');
   }
-  if (!Array.isArray(currentRoster) || currentRoster.length === 0
+  if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(currentRoster) || currentRoster.length === 0
       || !nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object'
       || !eventEvidence || typeof eventEvidence !== 'object') {
     throw new TypeError('live hypothesis provider requires the current roster, native/page mapping and same-response event evidence');
@@ -458,12 +556,12 @@ function buildLiveMechanicsHypothesisSet({
       || eventEvidence.cursor.sinceLogId > eventEvidence.cursor.lastLogId
       || LIVE_MECHANICS_STRING(eventEvidence.matchId) !== LIVE_MECHANICS_STRING(matchId)
       || Number(eventEvidence.turnNo) !== Number(turnNo)
-      || !Array.isArray(eventEvidence.logRows)
-      || !Array.isArray(eventEvidence.supportObservations)
+      || !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.logRows)
+      || !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.supportObservations)
       || (eventEvidence.effectObservations != null
-        && !Array.isArray(eventEvidence.effectObservations))
+        && !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.effectObservations))
       || (eventEvidence.attackObservations != null
-        && !Array.isArray(eventEvidence.attackObservations))) return null;
+        && !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.attackObservations))) return null;
 
   const nativeByBattleKey = new Map();
   const nativeMappingEntries = Object.entries(nativeIdToBattleKey);
@@ -484,9 +582,11 @@ function buildLiveMechanicsHypothesisSet({
     liveMechanicsMapSet(unitsById, LIVE_MECHANICS_STRING(unit?.id ?? ''), unit);
   }
   const sourceLogById = indexSourceLogRows(eventEvidence.logRows);
+  const historicalFrostfireRates = FrostfireProfiles.historicalFrostfireRateCandidates().rates;
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = [];
   const statusSensitivityByMechanicRecipient = new Map();
+  const frostfireSensitivityByRecipient = new Map();
   const tauntCandidateEvents = [];
   const incompleteStatusRecipients = new LIVE_MECHANICS_SET();
   let hasUnscopedIncompleteStatusObservation = false;
@@ -871,7 +971,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
-        || row.effect === 'Judgment Seal' || row.effect === 'Taunt'
+        || row.effect === 'Judgment Seal' || row.effect === 'Taunt' || row.effect === 'Frostfire'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -985,8 +1085,68 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       if (!sourceActor || !recipient
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
+
+      let sensitivity = liveMechanicsMapGet(frostfireSensitivityByRecipient, recipientId);
+      if (!sensitivity) {
+        sensitivity = { recipientId, events: [], patchEligible: true };
+        liveMechanicsMapSet(frostfireSensitivityByRecipient, recipientId, sensitivity);
+      }
+      liveMechanicsArrayAppend(sensitivity.events, {
+        sourceActorId,
+        logId: row.logId,
+        evidenceRef: liveRef(matchId, row.logId)
+      });
+
+      const frostfireState = inspectProjectedOwnFieldWithStateField(
+        recipient, 'frostfireEffects', 'frostfireEffectsFieldState'
+      );
+      const frostfireSourceState = frostfireState.valid
+        ? (frostfireState.present ? 'source_present' : 'absent') : 'unknown';
+      const durationIsSupported = durationSource?.status === 'single_field'
+        && ['duration_full_turns', 'duration_turns'].includes(durationSource.field)
+        && durationSource.fieldState === 'number_positive'
+        && row.durationFullTurns === 2;
+      const formulaField = readOwnDataValue(row, 'formula');
+      let formulaIsPlain = false;
+      if (formulaField.valid && formulaField.value
+          && typeof formulaField.value === 'object' && !LIVE_MECHANICS_ARRAY_IS_ARRAY(formulaField.value)) {
+        try {
+          formulaIsPlain = LIVE_MECHANICS_GET_PROTOTYPE_OF(formulaField.value) === LIVE_MECHANICS_OBJECT_PROTOTYPE;
+        } catch (_) {
+          formulaIsPlain = false;
+        }
+      }
+      const formula = formulaIsPlain ? formulaField.value : null;
+      const targetDamage = formula ? readOwnDataValue(formula, 'target_damage_dealt') : { valid: false };
+      const aegisRedirect = formula
+        ? readOwnDataValue(formula, 'aegis_redirected_protector_post_shield_hp_damage')
+        : { valid: false, present: false };
+      let damageBasisAmount = null;
+      // The shared source/formula contract does not bind target_damage_dealt
+      // to a stage that can be combined with the protector field as a
+      // subtractive partition. Any captured Aegis redirect field therefore
+      // makes the Frostfire denominator unresolved; retain only the supported
+      // non-Aegis sensitivity path instead of assuming aggregate arithmetic.
+      if (formula && !aegisRedirect.present
+          && targetDamage.valid && targetDamage.present
+          && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(targetDamage.value) && targetDamage.value > 0) {
+        damageBasisAmount = targetDamage.value;
+      }
+
+      // Only an explicitly absent target ledger may be materialized. The
+      // historical source corpus supplies rates, not current actor loadout or
+      // the number of recipient owner-turn ticks since application.
+      if (frostfireSourceState !== 'absent' || !frostfireState.valid || frostfireState.present
+          || !durationIsSupported || !LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(damageBasisAmount)
+          || damageBasisAmount < 1 || historicalFrostfireRates.length === 0) {
+        sensitivity.patchEligible = false;
+      } else {
+        sensitivity.events[sensitivity.events.length - 1].damageBasisAmount = damageBasisAmount;
+        sensitivity.events[sensitivity.events.length - 1].durationFullTurns = 2;
+      }
+
       recordUnmodeledMechanic('Frostfire', recipientId, row.logId,
-        'A same-response Frostfire application/refresh event binds its source actor, recipient, match and log cursor. Its application-time duration is not a current remaining clock. The event does not establish the per-event total damage or a current-loadout-confirmed rate; historical per-unit rates remain research evidence only. The Engine requires an explicit positive safe-integer total damage before it can build the target-scoped Frostfire ledger, so no Frostfire state patch or candidate is emitted.',
+        'A same-response Frostfire application/refresh binds the source actor, recipient, match and log cursor. The historical corpus contributes unweighted 6%–15% per-unit rate sensitivities over the captured damage denominator only for non-Aegis rows; any Aegis redirect remains unmodeled because the source contract does not establish the target/protector formula-stage relationship. This still does not establish the current actor loadout, exact rate, or remaining owner-turn clock.',
         sourceActorId, 'application_total_damage_and_current_loadout_unresolved');
       continue;
     }
@@ -1240,6 +1400,88 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         options
       });
     }
+  // The source event is real, but historical per-unit rates are not a
+  // current actor/loadout fact. Preserve an expired baseline and one active
+  // simulator alternative per distinct rate observed in the pinned corpus.
+  const frostfireHypothesisGroups = [];
+  for (const sensitivity of frostfireSensitivityByRecipient.values()) {
+    if (!sensitivity.patchEligible || sensitivity.events.length !== 1) continue;
+    const event = sensitivity.events[0];
+    const evidenceRefs = [event.evidenceRef, 'data/unit_frostfire_profiles.json',
+      'src/core/effects.js#addFrostfire'];
+    const options = [{
+      id: 'expired-before-decision-cursor',
+      assumption: 'Simulator alternative: the same-response Frostfire application has expired before this decision cursor; no current remaining ledger is assumed.',
+      evidenceClass: 'simulator_assumption',
+      confidenceBand: 'unrated',
+      evidenceRefs,
+      patches: []
+    }];
+    for (let rateIndex = 0; rateIndex < historicalFrostfireRates.length; rateIndex += 1) {
+      const rate = historicalFrostfireRates[rateIndex];
+      const totalDamage = LIVE_MECHANICS_MATH_FLOOR(event.damageBasisAmount * rate);
+      if (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(totalDamage) || totalDamage < 1) continue;
+      const rateLabel = LIVE_MECHANICS_STRING(LIVE_MECHANICS_MATH_ROUND(rate * 10000));
+      const firstTickDamage = LIVE_MECHANICS_MATH_ROUND(totalDamage / 2);
+      const remainingAfterFirstTick = totalDamage - firstTickDamage;
+      liveMechanicsArrayAppend(options, {
+        id: 'active-historical-rate-' + rateLabel,
+        assumption: 'Simulator alternative: no recipient owner-start tick has yet consumed this two-owner-turn Frostfire ledger at historical corpus rate '
+          + LIVE_MECHANICS_STRING(rate) + ' over the captured ' + LIVE_MECHANICS_STRING(event.damageBasisAmount)
+          + ' HP-damage denominator. The rate is not this actor current-loadout fact and no probability is assigned.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs,
+        patches: [{
+          unitId: sensitivity.recipientId,
+          path: ['frostfireEffects'],
+          op: 'set',
+          value: [{
+            remainingDamage: totalDamage,
+            totalDamage,
+            turns: 2,
+            turnsRemaining: 2
+          }]
+        }]
+      });
+      // One elapsed recipient owner-start tick leaves the exact residual
+      // under Effects' captured Math.round split; this is distinct from both
+      // the untouched two-turn world and the expired baseline.
+      if (remainingAfterFirstTick > 0) {
+        liveMechanicsArrayAppend(options, {
+          id: 'active-historical-rate-' + rateLabel + '-one-turn-remaining',
+          assumption: 'Simulator alternative: exactly one recipient owner-start Frostfire tick has elapsed. The Engine tick consumes Math.round(totalDamage / 2) and leaves '
+            + LIVE_MECHANICS_STRING(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.',
+          evidenceClass: 'simulator_assumption',
+          confidenceBand: 'unrated',
+          evidenceRefs,
+          patches: [{
+            unitId: sensitivity.recipientId,
+            path: ['frostfireEffects'],
+            op: 'set',
+            value: [{
+              remainingDamage: remainingAfterFirstTick,
+              totalDamage,
+              turns: 2,
+              turnsRemaining: 1
+            }]
+          }]
+        });
+      }
+    }
+    if (options.length > 1) {
+      liveMechanicsArrayAppend(frostfireHypothesisGroups, {
+        id: 'frostfire-recipient-' + LIVE_MECHANICS_STRING(sensitivity.recipientId)
+          + '-log-' + LIVE_MECHANICS_STRING(event.logId),
+        rationale: 'One joined event binds source actor ' + LIVE_MECHANICS_STRING(event.sourceActorId)
+          + ', recipient ' + LIVE_MECHANICS_STRING(sensitivity.recipientId)
+          + ', response cursor and positive damage denominator. Distinct historical per-unit rates are sensitivity bounds only; no actor/loadout identity or owner-turn chronology is inferred.',
+        evidenceRefs,
+        options
+      });
+    }
+  }
+
   // A Taunt event is useful for conditional target reasoning even though
   // it does not prove application. The Engine's known rule is caster-owned:
   // compare the explicit inactive tuple with the one-owner-action active
@@ -1281,6 +1523,54 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
   // retain a sidecar only when its prototype is plain/null. The Taunt reducer
   // has already required exact source tags for rows that may receive a tuple;
   // invalid sidecars remain absent and their effect stays in unmodeled coverage.
+  function frostfireMaterializerStateIsUncopyable(row, descriptors) {
+    const ledger = descriptors.frostfireEffects;
+    const sidecar = descriptors.frostfireEffectsFieldState;
+    // Never erase an accessor/non-enumerable own ledger or knownness sidecar:
+    // both would turn an unknown current status into an apparently empty
+    // Engine baseline after the row is detached.
+    if (ledger && (!hasOwnDataDescriptorValue(ledger) || ledger.enumerable !== true)) return true;
+    if (sidecar && (!hasOwnDataDescriptorValue(sidecar) || sidecar.enumerable !== true
+        || typeof sidecar.value !== 'string')) return true;
+
+    let rowPrototype;
+    try {
+      rowPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(row);
+      if (hasInheritedFrostfireMaterializerField(rowPrototype, [
+        'frostfireEffects', 'frostfireEffectsFieldState', 'sourceFieldStates'
+      ])) return true;
+    } catch (_prototypeError) {
+      return true;
+    }
+
+    const legacyDescriptor = descriptors.sourceFieldStates;
+    if (!legacyDescriptor) return false;
+    if (!hasOwnDataDescriptorValue(legacyDescriptor) || legacyDescriptor.enumerable !== true
+        || !legacyDescriptor.value || typeof legacyDescriptor.value !== 'object'
+        || LIVE_MECHANICS_ARRAY_IS_ARRAY(legacyDescriptor.value)) return true;
+
+    const legacyMap = legacyDescriptor.value;
+    try {
+      const legacyPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(legacyMap);
+      if (hasInheritedFrostfireMaterializerField(legacyPrototype, [
+        'frostfireEffects', 'frostfireEffectsFieldState', 'sourceFieldStates'
+      ])) return true;
+      const legacyFrostfire = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        legacyMap, 'frostfireEffects'
+      );
+      if (legacyFrostfire) {
+        if (!hasOwnDataDescriptorValue(legacyFrostfire) || legacyFrostfire.enumerable !== true
+            || legacyFrostfire.value !== 'absent') return true;
+      }
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(legacyMap, 'frostfireEffectsFieldState')) {
+        return true;
+      }
+    } catch (_legacyReflectionError) {
+      return true;
+    }
+    return false;
+  }
+
   function snapshotRosterForHypothesisMaterializer(roster) {
     if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(roster)) return null;
     const output = new Array(roster.length);
@@ -1296,6 +1586,13 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       } catch (_rowError) {
         return null;
       }
+      // The later materializer receives a plain descriptor snapshot. Before
+      // discarding the source prototype/map, classify any hidden Frostfire
+      // ledger or contradictory legacy knownness tag. Keep the unrelated
+      // baseline and other mechanics, but overwrite only the Frostfire
+      // knownness sidecar with an explicit uninspectable marker.
+      const frostfireKnownnessUninspectable =
+        frostfireMaterializerStateIsUncopyable(row, descriptors);
       const snapshot = {};
       const keys = LIVE_MECHANICS_REFLECT_OWN_KEYS(descriptors);
       for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
@@ -1333,9 +1630,15 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
           });
           continue;
         }
+        if (frostfireKnownnessUninspectable && key === 'frostfireEffectsFieldState') continue;
         if (!descriptor || !hasOwnDataDescriptorValue(descriptor) || !descriptor.enumerable) continue;
         LIVE_MECHANICS_DEFINE_PROPERTY(snapshot, key, {
           value: descriptor.value, enumerable: true, configurable: true, writable: true
+        });
+      }
+      if (frostfireKnownnessUninspectable) {
+        LIVE_MECHANICS_DEFINE_PROPERTY(snapshot, 'frostfireEffectsFieldState', {
+          value: 'uninspectable', enumerable: true, configurable: true, writable: true
         });
       }
       output[rowIndex] = snapshot;
@@ -1593,7 +1896,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         || !Number.isSafeInteger(row.logId)
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
-        || !Array.isArray(row.formulaFieldsPresent)
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
         || typeof skillName !== 'string' || !skillName.trim()
         || !actor || !target || !recipientId || !targetId || recipientId === targetId
         || !['ally', 'enemy'].includes(row.actor?.side)
@@ -1636,7 +1939,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         || !Number.isSafeInteger(row.logId)
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
-        || !Array.isArray(row.formulaFieldsPresent)
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(row.formulaFieldsPresent)
         || !readObservationUnitKey(row.actor)
         || !readObservationUnitKey(row.target)
         || !['ally', 'enemy'].includes(row.actor.side)
@@ -1653,7 +1956,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
 
     judgmentSealAttackCandidateCount += 1;
     const applierAlive = actor.alive === true
-      && Number.isFinite(actor.hp) && actor.hp > 0;
+      && LIVE_MECHANICS_NUMBER_IS_FINITE(actor.hp) && actor.hp > 0;
     const applierDead = hasVerifiedDeadLifeState(actor);
     const applierLifeState = applierAlive ? 'alive'
       : applierDead ? 'dead' : 'unresolved';
@@ -1693,7 +1996,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     sensitivity.patchEligible = sensitivity.patchEligible
       && effectsState.valid && effectsState.sourceMissing
       && applierLifeState !== 'unresolved'
-      && recipient.alive === true && Number.isFinite(recipient.hp) && recipient.hp > 0;
+      && recipient.alive === true && LIVE_MECHANICS_NUMBER_IS_FINITE(recipient.hp) && recipient.hp > 0;
   }
   // Exactly one same-response Judgment Seal attack row can support an
   // application sensitivity only when no same-response status observation
@@ -1785,9 +2088,68 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       || LIVE_MECHANICS_STRING(a.recipientId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.recipientId ?? ''))
       || LIVE_MECHANICS_STRING(a.sourceActorId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.sourceActorId ?? '')));
 
+  // The strict hypothesis materializer validates Frostfire patches against
+  // this detached baseline, not the original event-time roster. Bind patch
+  // eligibility to the exact own-data absence proof that will cross that
+  // boundary. If source/prototype detachment made a recipient unknown, retain
+  // its already-recorded unmodeled evidence and suppress only its Frostfire
+  // sensitivity group; never weaken LiveHypothesisDecision's validator.
+  const materializerBaseline = snapshotRosterForHypothesisMaterializer(currentRoster);
+  if (!materializerBaseline) return null;
+  const detachedFrostfireAbsentIds = new LIVE_MECHANICS_SET();
+  for (let index = 0; index < materializerBaseline.length; index += 1) {
+    const unit = materializerBaseline[index];
+    if (!unit || typeof unit !== 'object') continue;
+    const idDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+    const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+      unit, 'frostfireEffectsFieldState'
+    );
+    const ledgerDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'frostfireEffects');
+    if (!idDescriptor || !hasOwnDataDescriptorValue(idDescriptor)
+        || idDescriptor.enumerable !== true
+        || typeof idDescriptor.value !== 'string'
+        || !stateDescriptor || !hasOwnDataDescriptorValue(stateDescriptor)
+        || stateDescriptor.enumerable !== true || stateDescriptor.value !== 'absent'
+        || ledgerDescriptor) continue;
+    const legacyDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
+    if (legacyDescriptor) {
+      if (!hasOwnDataDescriptorValue(legacyDescriptor) || legacyDescriptor.enumerable !== true
+          || !legacyDescriptor.value || typeof legacyDescriptor.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(legacyDescriptor.value)) continue;
+      const legacyPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(legacyDescriptor.value);
+      if (legacyPrototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE && legacyPrototype !== null) continue;
+      const legacyTag = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        legacyDescriptor.value, 'frostfireEffects'
+      );
+      if (legacyTag && (!hasOwnDataDescriptorValue(legacyTag)
+          || legacyTag.enumerable !== true || legacyTag.value !== 'absent')) continue;
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        legacyDescriptor.value, 'frostfireEffectsFieldState'
+      )) continue;
+    }
+    liveMechanicsSetAdd(detachedFrostfireAbsentIds, idDescriptor.value);
+  }
+  const eligibleFrostfireHypothesisGroups = [];
+  for (let groupIndex = 0; groupIndex < frostfireHypothesisGroups.length; groupIndex += 1) {
+    const group = frostfireHypothesisGroups[groupIndex];
+    let recipientId = null;
+    for (let optionIndex = 0; optionIndex < group.options.length && recipientId === null; optionIndex += 1) {
+      const patches = group.options[optionIndex].patches;
+      for (let patchIndex = 0; patchIndex < patches.length; patchIndex += 1) {
+        if (patches[patchIndex].path?.[0] === 'frostfireEffects') {
+          recipientId = patches[patchIndex].unitId;
+          break;
+        }
+      }
+    }
+    if (recipientId !== null && liveMechanicsSetHas(detachedFrostfireAbsentIds, recipientId)) {
+      liveMechanicsArrayAppend(eligibleFrostfireHypothesisGroups, group);
+    }
+  }
+
   const hypothesisGroupArrays = [
     aegisHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
-    judgmentSealHypothesisGroups, tauntHypothesisGroups
+    eligibleFrostfireHypothesisGroups, judgmentSealHypothesisGroups, tauntHypothesisGroups
   ];
   const hypothesisGroups = [];
   for (let groupArrayIndex = 0; groupArrayIndex < hypothesisGroupArrays.length; groupArrayIndex += 1) {
@@ -1801,8 +2163,6 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
   }
-  const materializerBaseline = snapshotRosterForHypothesisMaterializer(currentRoster);
-  if (!materializerBaseline) return null;
   return decisionModule.buildLiveHypothesisSet({
     matchId,
     turnNo,
@@ -1899,10 +2259,10 @@ function createLiveMechanicsHypothesisSession({
         || LIVE_MECHANICS_STRING(evidence.matchId) !== matchId
         || !actorId
         || Number(evidence.turnNo) !== Number(input.turnNo)
-        || !Array.isArray(evidence.logRows)
-        || !Array.isArray(evidence.supportObservations)
-        || !Array.isArray(evidence.attackObservations)
-        || (evidence.effectObservations != null && !Array.isArray(evidence.effectObservations))) {
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.logRows)
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.supportObservations)
+        || !LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.attackObservations)
+        || (evidence.effectObservations != null && !LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.effectObservations))) {
       return rejectUnverifiableInput('aegis_session_evidence_unverifiable', verifiedOwnerChanged);
     }
     const cursorDiscontinuity = !sessionOwnerChanged && lastCursor != null
@@ -1920,7 +2280,7 @@ function createLiveMechanicsHypothesisSession({
     activeMatchId = matchId;
     activeActorId = actorId;
 
-    const roster = Array.isArray(input.currentRoster) ? input.currentRoster : [];
+    const roster = LIVE_MECHANICS_ARRAY_IS_ARRAY(input.currentRoster) ? input.currentRoster : [];
     const nativeByBattleKey = new Map();
     const battleKeyByNativeId = new Map();
     const nativeMappingEntries = Object.entries(input.nativeIdToBattleKey || {});
@@ -2100,7 +2460,7 @@ function createLiveMechanicsHypothesisSession({
     }
     lastCursor = cursor.lastLogId;
     throwIfCoverageIncomplete();
-    const effectObservations = Array.isArray(evidence.effectObservations)
+    const effectObservations = LIVE_MECHANICS_ARRAY_IS_ARRAY(evidence.effectObservations)
       ? evidence.effectObservations : [];
     if (relations.size === 0 && effectObservations.length === 0) return null;
 
