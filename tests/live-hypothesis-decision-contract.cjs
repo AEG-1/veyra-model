@@ -595,11 +595,16 @@ let presentationRanking;
       descriptor: {
         id: 12345, name: 'Slash',
         descriptorMetadata: {
-          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v1',
+          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
           cooldownRemaining: 0,
           chargesRemaining: 2,
           available: false,
           sourceFieldsPresent: ['cooldown_remaining', 'chargesRemaining', 'available'],
+          readinessSourceStates: {
+            cooldownRemaining: 'number_zero',
+            chargesRemaining: 'number_positive',
+            available: 'boolean_false'
+          },
           rawDescriptor: { name: 'Slash', id: 12345, private: 'must-not-export' }
         }
       }
@@ -639,9 +644,9 @@ let presentationRanking;
     currentViewerDescriptorObservation: {
       source: 'same_response_current_viewer_me_skills',
       authority: 'observational_only_not_legality',
-      cooldownRemaining: { status: 'observed', value: 0 },
-      chargesRemaining: { status: 'observed', value: 2 },
-      available: { status: 'observed', value: false }
+      cooldownRemaining: { status: 'observed', value: 0, sourceState: 'number_zero' },
+      chargesRemaining: { status: 'observed', value: 2, sourceState: 'number_positive' },
+      available: { status: 'observed', value: false, sourceState: 'boolean_false' }
     }
   }, 'the ranked candidate carries only bounded, non-identity action display evidence');
   const presentationJson = JSON.stringify(presentation);
