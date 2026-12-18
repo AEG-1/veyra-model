@@ -699,8 +699,13 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
       'a hypothesis may not overwrite an explicitly observed Aegis ledger, including null or an empty array');
   }
-  const ids = new Map(roster.map(unit => [String(unit.id), unit]));
-  for (const [index, link] of value.entries()) {
+  const ids = new LIVE_PROVIDER_MAP();
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    const unit = roster[rosterIndex];
+    liveProviderMapSet(ids, String(unit.id), unit);
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    const link = value[index];
     record(link, 'aegisProtections[' + index + ']');
     const protector = ids.get(String(link.protectorId ?? ''));
     if (!protector || protector.side !== recipient.side || String(protector.id) === String(recipient.id)
@@ -820,7 +825,8 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
   } catch (_reflectionError) {
     throw new TypeError('Burn source-field descriptors must be safely readable');
   }
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     const descriptor = sourceDescriptors[field];
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || !descriptor.enumerable || descriptor.value !== 'absent') {
@@ -850,7 +856,8 @@ function validateBurnStatePatch({ roster, unitId, path, op, value }) {
       || keys.some(key => typeof key !== 'string' || !fields.includes(key))) {
     throw new TypeError('Burn hypothesis patch value requires exactly three own-data fields');
   }
-  for (const field of fields) {
+  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+    const field = fields[fieldIndex];
     const descriptor = valueDescriptors[field];
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || !descriptor.enumerable) {
@@ -920,7 +927,8 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
     throw new TypeError('Frostfire effect requires exactly remainingDamage, totalDamage, turns and turnsRemaining');
   }
   const effect = {};
-  for (const key of expectedKeys) {
+  for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+    const key = expectedKeys[keyIndex];
     const descriptor = recordDescriptors[key];
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       throw new TypeError('Frostfire effect fields must be own data properties');
@@ -1057,7 +1065,8 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     throw new TypeError('Judgment Seal effect requires exactly applierId, key, multiplier, source and turns');
   }
   const normalized = {};
-  for (const key of expectedKeys) {
+  for (let keyIndex = 0; keyIndex < expectedKeys.length; keyIndex += 1) {
+    const key = expectedKeys[keyIndex];
     const descriptor = effectDescriptors[key];
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || !descriptor.enumerable) {
