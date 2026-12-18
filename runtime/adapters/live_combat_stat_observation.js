@@ -348,9 +348,9 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
   // the actual prototype chain through descriptors instead. Only own values
   // are ever materialized; any inherited field the adapter may consume makes
   // the whole log graph invalid, regardless of the prototype's realm.
-  const inheritedFields = setFromIndexedValues(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
+  const inheritedFields = liveObservationSetFromIndexedValues(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
     !Object.prototype.hasOwnProperty.call(descriptors, field)));
-  const prototypeSeen = setFromIndexedValues([value]);
+  const prototypeSeen = liveObservationSetFromIndexedValues([value]);
   let prototypeDepth = 0;
   while (prototype !== null) {
     if (liveObservationSetHas(prototypeSeen, prototype) || prototypeDepth >= 128) {
@@ -739,7 +739,7 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
     prototype = null;
   }
 
-  const seen = setFromIndexedValues([rawUnit]);
+  const seen = liveObservationSetFromIndexedValues([rawUnit]);
   let depth = 0;
   while (!prototypeFailure && prototype !== null) {
     if (liveObservationSetHas(seen, prototype) || depth >= 128) {
@@ -1122,7 +1122,7 @@ function auditBatchCursor(logIds, sinceLogId, lastLogId) {
     expected += 1;
   }
   const inRangeIds = logIds.filter(id => id > since && id <= lastLogId);
-  const observedInRange = setFromIndexedValues(inRangeIds).size;
+  const observedInRange = liveObservationSetFromIndexedValues(inRangeIds).size;
   const contiguous = missingLogIds.length === 0 && observedInRange === expectedLogCount;
   return {
     assessed: true,
