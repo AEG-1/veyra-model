@@ -17,6 +17,7 @@ const R389_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const R389_NUMBER_IS_FINITE = Number.isFinite;
 const R389_OBJECT_FREEZE = Object.freeze;
 const R389_OBJECT_IS = Object.is;
+const R389_MAX_SOURCE_READ_SET = 2048;
 const R389_REFLECT_APPLY = Reflect.apply;
 const R389_TYPE_ERROR = TypeError;
 const R389_DEFINE_PROPERTY = Object.defineProperty;
@@ -64,7 +65,8 @@ function r389SupportedUltimateHas(skillName) {
 }
 
 function r389AppendSourceRead(readSet, target, field, descriptor) {
-  if (!readSet) return;
+  if (!readSet) return true;
+  if (readSet.length >= R389_MAX_SOURCE_READ_SET) return false;
   const hasValue = descriptor !== undefined && descriptor !== null
     && r389HasOwn(descriptor, 'value');
   const snapshot = descriptor == null
@@ -85,6 +87,7 @@ function r389AppendSourceRead(readSet, target, field, descriptor) {
     enumerable: true,
     writable: true
   });
+  return true;
 }
 
 function r389OwnEnumerableDataValue(record, key, readSet = null) {
@@ -97,7 +100,9 @@ function r389OwnEnumerableDataValue(record, key, readSet = null) {
   } catch (_reflectionError) {
     return { known: false, value: undefined };
   }
-  r389AppendSourceRead(readSet, record, key, descriptor);
+  if (!r389AppendSourceRead(readSet, record, key, descriptor)) {
+    return { known: false, value: undefined };
+  }
   if (!descriptor || descriptor.enumerable !== true || !r389HasOwn(descriptor, 'value')) {
     return { known: false, value: undefined };
   }
@@ -160,7 +165,7 @@ function r389OwnArrayLength(array, maximumLength, label, readSet = null) {
   } catch (_reflectionError) {
     return null;
   }
-  r389AppendSourceRead(readSet, array, 'length', descriptor);
+  if (!r389AppendSourceRead(readSet, array, 'length', descriptor)) return null;
   if (!descriptor || descriptor.enumerable !== false
       || !r389HasOwn(descriptor, 'value')
       || !R389_NUMBER_IS_SAFE_INTEGER(descriptor.value)

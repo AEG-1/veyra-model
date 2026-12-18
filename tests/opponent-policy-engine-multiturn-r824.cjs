@@ -3385,6 +3385,88 @@ assert.equal(r389UnitsLengthReads, 0,
     'the caller-published candidate change remains visible after fallback');
 }
 
+// Candidate-array slots are decision inputs too. A later slot descriptor trap
+// can replace an earlier candidate after the detached row was copied; the
+// policy must reject that mixed candidate-set snapshot.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const firstCandidate = { handle: 'candidate:0', skill: 'Slash' };
+  const replacementCandidate = {
+    handle: 'candidate:0',
+    skill: 'Sanctified Verdict'
+  };
+  const laterCandidate = new Proxy({
+    handle: 'candidate:1',
+    skill: 'Piercing Starshot'
+  }, {});
+  const rawCandidates = [firstCandidate, laterCandidate];
+  let changed = false;
+  const candidates = new Proxy(rawCandidates, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === '1' && !changed) {
+        changed = true;
+        nativeDefineProperty(target, '0', {
+          value: replacementCandidate,
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      }
+      return descriptor;
+    }
+  });
+  const input = {
+    observation: r389DirectInput.observation,
+    candidates
+  };
+  assert.equal(r389DirectPolicy.selectAction(input), 'candidate:0',
+    'a candidate-array slot mutation must discard stale candidate ranking and use the first positional handle');
+  assert.equal(changed, true,
+    'the later candidate slot descriptor trap must replace the earlier slot');
+  assert.strictEqual(rawCandidates[0], replacementCandidate,
+    'the source candidate array retains the caller-published slot replacement');
+}
+
+// Candidate and readiness sources share one read set. A later actor-state
+// descriptor trap must invalidate a candidate classification already copied
+// from the earlier candidate scan.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const firstCandidate = { handle: 'candidate:0', skill: 'Slash' };
+  const secondCandidate = { handle: 'candidate:1', skill: 'Piercing Starshot' };
+  const rawPublic = { resource: 100, resourceMax: 100 };
+  let changed = false;
+  const publicProxy = new Proxy(rawPublic, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'resourceMax' && !changed) {
+        changed = true;
+        nativeDefineProperty(firstCandidate, 'skill', {
+          ...nativeGetOwnPropertyDescriptor(firstCandidate, 'skill'),
+          value: 'Sanctified Verdict'
+        });
+      }
+      return descriptor;
+    }
+  });
+  const input = {
+    observation: {
+      perspective: { actorRef: 'self:archer' },
+      units: [{ ref: 'self:archer', public: publicProxy }]
+    },
+    candidates: [firstCandidate, secondCandidate]
+  };
+  assert.equal(r389DirectPolicy.selectAction(input), 'candidate:0',
+    'an actor reflection callback must invalidate candidate fields already copied by the same decision');
+  assert.equal(changed, true,
+    'the actor meter descriptor trap must mutate the earlier candidate source');
+  assert.equal(firstCandidate.skill, 'Sanctified Verdict',
+    'the candidate source retains the actor callback mutation');
+}
+
 let r389RevokedCandidateGets = 0;
 const r389RevokedCandidates = Proxy.revocable([], {
   get() {
