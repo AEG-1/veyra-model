@@ -923,6 +923,7 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
     );
     if (knownnessDescriptor
         && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, knownnessDescriptor, ['value'])
+        && knownnessDescriptor.enumerable === true
         && knownnessDescriptor.value === 'absent'
         && !ledgerDescriptor) {
       sourcePresent = false;
