@@ -943,4 +943,57 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
     'the exact original Number.isFinite descriptor is restored');
 }
 
+// A resource descriptor trap can replace the shared page String binding
+// before local alias arrays are populated. Scratch-array writes must not
+// dispatch through that mutable binding after the source snapshot boundary.
+{
+  const originalString = Object.getOwnPropertyDescriptor(globalThis, 'String');
+  assert.ok(originalString && typeof originalString.value === 'function');
+  let poisoned = false;
+  let poisonedCalls = 0;
+  let result;
+  let failure = null;
+  const backing = {
+    resource: 25,
+    resourceMax: 100,
+    sourceFieldStates: {
+      advanced_resource: 'number_positive',
+      advanced_resource_max: 'number_positive'
+    }
+  };
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'sourceFieldStates' && !poisoned) {
+        poisoned = true;
+        Object.defineProperty(globalThis, 'String', {
+          value() {
+            poisonedCalls += 1;
+            throw new Error('poisoned page String binding');
+          },
+          writable: originalString.writable,
+          enumerable: originalString.enumerable,
+          configurable: originalString.configurable
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    result = readAdvancedResource(unit);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(globalThis, 'String', originalString);
+  }
+  assert.equal(poisoned, true,
+    'the resource source descriptor trap must poison String after module initialization');
+  assert.equal(failure, null,
+    'resource alias normalization must finish after the source descriptor trap');
+  assert.deepEqual(result, { value: 25, max: 100, sourceKey: 'resource' });
+  assert.equal(poisonedCalls, 0,
+    'resource scratch-array index writes must not call the poisoned global String');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'String'), originalString,
+    'the exact original global String descriptor is restored');
+}
+
 console.log('advanced-resource alias and source-wire-type consistency guard passed');
