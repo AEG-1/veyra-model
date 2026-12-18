@@ -4582,4 +4582,51 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
 }
 
 
+// Same-response Native token balance/max are observed inputs; settlement
+// timing, free-proc/refund and death gains remain explicit unweighted Engine
+// assumptions in the existing per-world hypothesis path.
+{
+  const tokenRoster = structuredClone(roster);
+  const tokenActor = tokenRoster.find(unit => unit.id === 'paladin-1');
+  tokenActor.tokens = 20;
+  tokenActor.tokensMax = 40;
+  tokenActor.sourceFieldStates = {
+    tokens: 'number_positive',
+    tokensMax: 'number_positive'
+  };
+  const tokenSet = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: tokenRoster
+  });
+  assert.ok(tokenSet, 'a known same-response actor token ledger should produce settlement worlds');
+  assert.equal(tokenSet.coverage.probabilitiesAssigned, false);
+  assert.equal(tokenSet.coverage.mechanicCoverageComplete, false);
+  const policyRows = [];
+  for (const scenario of tokenSet.scenarios) {
+    const row = scenario.hypothesisTrace.find(trace =>
+      trace.engineAssumptions && trace.engineAssumptions.tokenTransitionPolicy);
+    assert.ok(row, 'every cross-product world must retain its typed token settlement assumption');
+    policyRows.push(row.engineAssumptions.tokenTransitionPolicy);
+    assert.equal(scenario.initialState.find(unit => unit.id === 'paladin-1').tokens, 20,
+      'token assumptions must not patch the observed actor balance');
+    assert.equal(scenario.initialState.find(unit => unit.id === 'paladin-1').tokensMax, 40,
+      'token assumptions must not patch the observed actor maximum');
+  }
+  const signature = policy => [
+    policy.costMode, policy.costPhase, policy.gainMode, policy.gainOnlyIfActorAlive
+  ].join('|');
+  const distinct = [...new Set(policyRows.map(signature))];
+  assert.deepEqual(distinct.sort(), [
+    'canonical|after_action|none|true',
+    'canonical|before_action|none|true',
+    'canonical|before_action|refund_cost|false',
+    'canonical|before_action|refund_cost|true',
+    'free_proc|before_action|none|true'
+  ].sort(), 'the provider emits the bounded five-world Native settlement grid without probabilities');
+  assert.ok(tokenSet.scenarios.every(scenario => scenario.hypothesisTrace
+    .some(row => row.evidenceRefs.some(ref => ref ===
+      'live-response:7001:cursor:41:actor:paladin-1:token-ledger'))),
+  'each Engine settlement alternative must retain its exact same-response actor ledger reference');
+}
+ 
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
