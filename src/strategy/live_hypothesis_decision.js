@@ -1447,7 +1447,11 @@ function preflightSourceFieldStatesForClone(roster) {
     // sourceFieldStates. Detach accessor/non-enumerable/inherited forms before
     // structuredClone so an untrusted baseline getter can never become a
     // forged data property whose value is then mistaken for explicit absence.
-    let frostfireKnownnessUnknown = !rowPrototypeInspectable;
+    // Any own ledger descriptor is source-present, including accessors and
+    // non-enumerable data. Do not let row detachment erase that evidence and
+    // leave an otherwise-valid own "absent" sidecar behind.
+    let frostfireKnownnessUnknown = !rowPrototypeInspectable
+      || Boolean(rowDescriptors.frostfireEffects);
     const frostfireKnownnessDescriptor = rowDescriptors.frostfireEffectsFieldState;
     if (frostfireKnownnessDescriptor
         && (!hasValueDescriptor(frostfireKnownnessDescriptor)
