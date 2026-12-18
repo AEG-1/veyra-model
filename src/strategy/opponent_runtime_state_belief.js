@@ -44,7 +44,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.10.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.11.0';
 const ISSUED_BELIEFS = new WeakSet();
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -2732,6 +2732,8 @@ function normalizeCurrentActorSkillInventory(observation, {
     turnNo,
     observedAtLogId: lastLogId,
     actorRef: actorSide + ':' + actorUnitKey,
+    actorUnitKey,
+    actorSide,
     decisionEligible: false,
     serverActionAcceptance: 'not_established_by_skill_descriptor',
     inventoryRevision: sha256(safeEnvelope),
@@ -4457,8 +4459,44 @@ function projectOpponentRuntimeStateFeatures(belief) {
       if (!Array.isArray(skillRows)) {
         throw new TypeError('controlled actor skill inventory must contain an array of skills');
       }
+      const inventoryObserved = inventory.status === 'observed_empty'
+        || inventory.status === 'observed_nonempty';
+      if (inventoryObserved
+          && (inventory.evidenceClass !== 'observed_context'
+            || inventory.temporalScope !== 'current_same_response_actor_inventory'
+            || inventory.decisionEligible !== false
+            || inventory.descriptorProjectionSchema !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
+            || inventory.source !== SOURCE
+            || inventory.sourcePath !== 'me.skills'
+            || inventory.matchId !== String(belief.matchId)
+            || inventory.turnNo !== belief.decisionCursor.turnNo
+            || inventory.observedAtLogId !== responseLastLogId
+            || inventory.actorSide !== actor.side
+            || typeof inventory.actorUnitKey !== 'string'
+            || !inventory.actorUnitKey.trim()
+            || inventory.actorRef !== inventory.actorSide + ':' + inventory.actorUnitKey
+            || inventory.evidenceRef !== 'live-response:' + String(belief.matchId)
+              + ':me.skills@last_log_id:' + responseLastLogId
+            || typeof inventory.inventoryRevision !== 'string'
+            || !/^[0-9a-f]{64}$/i.test(inventory.inventoryRevision))) {
+        throw new TypeError('controlled actor skill inventory must remain bound to the exact same-response actor descriptor observation');
+      }
+      if (!inventoryObserved && skillRows.length !== 0) {
+        throw new TypeError('unbound controlled actor skill inventory may not expose skill rows');
+      }
       for (let skillIndex = 0; skillIndex < skillRows.length; skillIndex += 1) {
         const skill = skillRows[skillIndex];
+        if (!isRecord(skill) || skill.index !== skillIndex
+            || !isRecord(skill.descriptorMetadata)
+            || skill.descriptorMetadata.schema !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
+            || skill.descriptorMetadata.temporalScope !== inventory.temporalScope
+            || skill.descriptorMetadata.evidenceClass !== 'observed_context'
+            || skill.descriptorMetadata.decisionEligible !== false
+            || skill.descriptorMetadata.serverActionAcceptance !== 'not_established_by_skill_descriptor'
+            || !isRecord(skill.descriptorMetadata.fields)
+            || !Array.isArray(skill.descriptorMetadata.unmodeledSourceFields)) {
+          throw new TypeError('controlled actor skill descriptor metadata must retain its R422 observation contract');
+        }
         const skillItems = {
           id: { value: skill.id, knownness: 'observed_text' },
           name: { value: skill.name, knownness: 'observed_text' },
@@ -4480,12 +4518,104 @@ function projectOpponentRuntimeStateFeatures(belief) {
             field: 'actor_skill.' + skill.index + '.' + field,
             value: item.value,
             knownness: item.knownness,
-            evidenceClass: inventory.evidenceClass || 'observed_context',
-            temporalScope: 'current_same_response_actor_inventory',
-            sourcePath: inventory.sourcePath || 'me.skills',
-            inventoryRevision: inventory.inventoryRevision || null
+            evidenceClass: inventory.evidenceClass,
+            temporalScope: inventory.temporalScope,
+            sourcePath: inventory.sourcePath,
+            inventoryRevision: inventory.inventoryRevision || null,
+            evidenceRef: inventory.evidenceRef,
+            sourceActorRef: inventory.actorRef,
+            sourceActorUnitKey: inventory.actorUnitKey,
+            sourceActorSide: inventory.actorSide,
+            matchId: inventory.matchId,
+            turnNo: inventory.turnNo,
+            observedAtLogId: inventory.observedAtLogId,
+            decisionEligible: false
           });
         }
+
+        const descriptorMetadata = skill.descriptorMetadata;
+        arrayPush(features, {
+          actorRef: actor.ref,
+          actorRole,
+          field: 'actor_skill.' + skill.index + '.descriptor.schema',
+          value: descriptorMetadata.descriptorSchema,
+          knownness: 'observed_text',
+          evidenceClass: descriptorMetadata.evidenceClass,
+          temporalScope: descriptorMetadata.temporalScope,
+          sourcePath: descriptorMetadata.sourcePath,
+          evidenceRef: inventory.evidenceRef,
+          inventoryRevision: inventory.inventoryRevision,
+          sourceActorRef: inventory.actorRef,
+          sourceActorUnitKey: inventory.actorUnitKey,
+          sourceActorSide: inventory.actorSide,
+          matchId: inventory.matchId,
+          turnNo: inventory.turnNo,
+          observedAtLogId: inventory.observedAtLogId,
+          decisionEligible: false,
+          serverActionAcceptance: descriptorMetadata.serverActionAcceptance
+        });
+        const descriptorFields = Object.keys(descriptorMetadata.fields);
+        for (let descriptorFieldIndex = 0;
+          descriptorFieldIndex < descriptorFields.length; descriptorFieldIndex += 1) {
+          const field = descriptorFields[descriptorFieldIndex];
+          const item = descriptorMetadata.fields[field];
+          const expectedEvidenceClass = typeof item?.knownness === 'string'
+            && item.knownness.startsWith('observed_') ? 'observed_context' : 'unknown';
+          if (!isRecord(item)
+              || typeof item.knownness !== 'string'
+              || typeof item.sourcePath !== 'string'
+              || !item.sourcePath.startsWith('me.skills[' + skillIndex + '].')
+              || item.temporalScope !== inventory.temporalScope
+              || item.decisionEligible !== false
+              || item.evidenceRef !== inventory.evidenceRef
+              || item.evidenceClass !== expectedEvidenceClass) {
+            throw new TypeError('controlled actor descriptor feature is not bound to the exact current skill inventory');
+          }
+          arrayPush(features, {
+            actorRef: actor.ref,
+            actorRole,
+            field: 'actor_skill.' + skill.index + '.descriptor.' + field,
+            value: item.value,
+            knownness: item.knownness,
+            sourceField: item.sourceField,
+            sourceValueType: item.sourceValueType,
+            evidenceClass: item.evidenceClass,
+            temporalScope: item.temporalScope,
+            sourcePath: item.sourcePath,
+            matchId: belief.matchId,
+            turnNo: belief.decisionCursor.turnNo,
+            observedAtLogId: responseLastLogId,
+            evidenceRef: item.evidenceRef,
+            inventoryRevision: inventory.inventoryRevision,
+            sourceActorRef: inventory.actorRef,
+            sourceActorUnitKey: inventory.actorUnitKey,
+            sourceActorSide: inventory.actorSide,
+            decisionEligible: false,
+            serverActionAcceptance: descriptorMetadata.serverActionAcceptance
+          });
+        }
+        const unmodeledSourceFields = descriptorMetadata.unmodeledSourceFields;
+        arrayPush(features, {
+          actorRef: actor.ref,
+          actorRole,
+          field: 'actor_skill.' + skill.index + '.descriptor.unmodeledSourceFields',
+          value: arraySlice(unmodeledSourceFields),
+          knownness: unmodeledSourceFields.length === 0
+            ? 'observed_empty_array' : 'observed_nonempty_array',
+          evidenceClass: descriptorMetadata.evidenceClass,
+          temporalScope: descriptorMetadata.temporalScope,
+          sourcePath: descriptorMetadata.sourcePath,
+          evidenceRef: inventory.evidenceRef,
+          inventoryRevision: inventory.inventoryRevision,
+          sourceActorRef: inventory.actorRef,
+          sourceActorUnitKey: inventory.actorUnitKey,
+          sourceActorSide: inventory.actorSide,
+          matchId: inventory.matchId,
+          turnNo: inventory.turnNo,
+          observedAtLogId: inventory.observedAtLogId,
+          decisionEligible: false,
+          serverActionAcceptance: descriptorMetadata.serverActionAcceptance
+        });
       }
     } else {
       arrayPush(features, {
