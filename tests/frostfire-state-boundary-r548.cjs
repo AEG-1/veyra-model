@@ -1567,6 +1567,32 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
   assert.equal(unit.dotOwnerStartTicksApplied, false);
 }
 
+// A scheduled Frostfire tick can round to zero before its final remainder.
+// applyDamage(0) still validates HP/alive write destinations, so the zero tick
+// must not consume its owner-start clock ahead of that validation.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-zero-rounded-tick-preflight',
+    side: 'enemy', maxHP: 1, hp: 1
+  });
+  addFrostfire(unit, 1, 3);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
+  Object.defineProperty(unit, 'hp', {
+    value: 1, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1);
+  assert.strictEqual(unit.frostfireEffects, originalParent,
+    'a zero-rounded tick must not consume the Frostfire parent before HP preflight');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 1);
+  assert.equal(originalRow.turnsRemaining, 3);
+}
+
 // The full ordered owner-start sequence preflights its later DoT damage before
 // the earlier Frostfire tick can publish a replacement parent or marker.
 {
@@ -1594,6 +1620,29 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
     'the later Poison state remains unchanged when the shared owner-start preflight fails');
   assert.equal(unit.poisoned, true);
   assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// Poison owner-start can also produce an explicit zero-damage event for a
+// tiny-HP target. The phase still executes applyDamage(0), so its destination
+// validation must happen before the phase marker or any earlier effect writes.
+{
+  const unit = makeCombatant({
+    id: 'poison-owner-start-zero-rounded-tick-preflight',
+    side: 'enemy', maxHP: 1, hp: 1
+  });
+  api.effects.addPoison(unit, 2);
+  Object.defineProperty(unit, 'hp', {
+    value: 1, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1);
+  assert.equal(unit.poisonTurns, 2);
+  assert.equal(unit.poisoned, true);
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'a zero-rounded Poison tick must not consume the shared owner-start marker');
 }
 
 // A parent defineProperty trap may re-enter and invalidate HP after the initial
