@@ -188,16 +188,22 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     const before = structuredClone(actor);
     let changed = false;
     let trapCalls = 0;
+    let shieldDescriptorReads = 0;
     const proxy = new Proxy(actor, {
       getOwnPropertyDescriptor(target, field) {
         trapCalls += 1;
         const descriptor = nativeGetOwnPropertyDescriptor(target, field);
-        if (field === 'shield' && !changed) {
-          changed = true;
-          nativeDefineProperty(target, 'id', {
-            ...nativeGetOwnPropertyDescriptor(target, 'id'),
-            value: 'r527-mutated-recipient-id'
-          });
+        if (field === 'shield') {
+          shieldDescriptorReads += 1;
+          // Four reads belong to the initial snapshot plus its three
+          // confirmation sweeps. The fifth is the later write-target preflight.
+          if (shieldDescriptorReads === 5 && !changed) {
+            changed = true;
+            nativeDefineProperty(target, 'id', {
+              ...nativeGetOwnPropertyDescriptor(target, 'id'),
+              value: 'r527-mutated-recipient-id'
+            });
+          }
         }
         return descriptor;
       }
@@ -209,7 +215,9 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
       return true;
     }, row.label + ': changed recipient identity must invalidate the whole grant snapshot');
     assert.equal(changed, true,
-      row.label + ': the fixture must mutate recipient ID during later shield descriptor reflection');
+      row.label + ': the write-target descriptor trap must mutate ID after the initial source snapshot');
+    assert.equal(shieldDescriptorReads, 5,
+      row.label + ': the identity mutation must occur during the fifth shield descriptor read');
     assert.ok(trapCalls > 0);
     assert.equal(actor.id, 'r527-mutated-recipient-id',
       row.label + ': the only state change observed is the caller-published Proxy mutation');
