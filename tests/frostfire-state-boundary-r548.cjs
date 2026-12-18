@@ -1872,7 +1872,8 @@ assert.throws(
 // caller's newly published input value.
 for (const mutation of [
   { field: 'bleedStacks', nextValue: 2, initialValue: 1000 },
-  { field: 'maxHP', nextValue: 2000, initialValue: 1000 }
+  { field: 'maxHP', nextValue: 2000, initialValue: 1000 },
+  { field: 'burnActionPending', nextValue: true, initialValue: 1000 }
 ]) {
   const unit = makeCombatant({
     id: 'frostfire-owner-start-read-set-' + mutation.field,
@@ -1881,8 +1882,8 @@ for (const mutation of [
     hp: 1000,
     poisonTurns: 0,
     poisoned: false,
-    burnTurns: 0,
-    burnDamagePenaltyActive: false,
+    burnTurns: mutation.field === 'burnActionPending' ? 1 : 0,
+    burnDamagePenaltyActive: mutation.field === 'burnActionPending',
     burnActionPending: false
   });
   unit.bleedStacks = 1;
@@ -1896,11 +1897,13 @@ for (const mutation of [
       // then read again at the end of validation pass 1. Mutating bleedStacks
       // at that boundary means pass 2 detects it after pass 1 already checked
       // the original Bleed descriptor.
-      if (mutation.field === 'bleedStacks' && key === 'maxHP') {
+      if (key === 'maxHP'
+          && (mutation.field === 'bleedStacks' || mutation.field === 'burnActionPending')) {
         maxHPDescriptorReads += 1;
-        if (maxHPDescriptorReads === 2 && !injected) {
+        const triggerRead = mutation.field === 'bleedStacks' ? 2 : 4;
+        if (maxHPDescriptorReads === triggerRead && !injected) {
           injected = true;
-          inner.bleedStacks = mutation.nextValue;
+          inner[mutation.field] = mutation.nextValue;
         }
       }
       // For the maxHP case, Bleed is inspected before the read-set is checked.
@@ -1922,10 +1925,12 @@ for (const mutation of [
       && error.reason === 'read_set_changed_after_preflight');
   assert.equal(injected, true,
     mutation.field + ' must change during the callback-capable damage preflight');
-  assert.ok(
-    mutation.field === 'bleedStacks' ? maxHPDescriptorReads >= 2 : bleedTurnsDescriptorReads >= 2,
-    mutation.field + ' mutation must occur at the intended read-set validation boundary'
-  );
+  const triggerReached = mutation.field === 'maxHP'
+    ? bleedTurnsDescriptorReads >= 2
+    : mutation.field === 'bleedStacks' ? maxHPDescriptorReads >= 2
+      : maxHPDescriptorReads >= 4;
+  assert.equal(triggerReached, true,
+    mutation.field + ' mutation must occur at the intended read-set validation boundary');
   assert.equal(unit.hp, 1000,
     'no Frostfire, Poison, Burn or Bleed damage may commit from stale input');
   assert.equal(unit.bleedStacks, mutation.field === 'bleedStacks' ? 2 : 1,
@@ -1933,6 +1938,9 @@ for (const mutation of [
   assert.equal(unit.maxHP, mutation.field === 'maxHP' ? 2000 : 1000,
     'the caller-published maxHP source input is preserved');
   assert.equal(unit.bleedTurns, 2);
+  assert.equal(unit.burnActionPending, mutation.field === 'burnActionPending',
+    'a re-entrant Burn action-latch input is preserved even though it is also a transaction destination');
+  assert.equal(unit.burnTurns, mutation.field === 'burnActionPending' ? 1 : 0);
   assert.equal(unit.dotOwnerStartTicksApplied, false,
     'an owner-start with a changed read set remains retryable');
 }
