@@ -140,6 +140,30 @@ function normalize(payload) {
   assert.equal(inheritedGetterCalls, 0,
     'inherited readiness descriptors are classified without executing getters');
 
+  const repeatedAliasParent = Object.create(null);
+  Object.defineProperty(repeatedAliasParent, 'cooldown_remaining', {
+    value: 9, enumerable: true
+  });
+  const repeatedAliasChild = Object.create(repeatedAliasParent);
+  Object.defineProperty(repeatedAliasChild, 'cooldown_remaining', {
+    value: 4, enumerable: true
+  });
+  const repeatedAlias = normalizeMetadata(Object.create(repeatedAliasChild));
+  assert.equal(repeatedAlias.readinessSourceStates.cooldownRemaining, 'inherited',
+    'the same inherited alias at multiple prototype depths remains inherited, not conflicting');
+
+  const splitAliasParent = Object.create(null);
+  Object.defineProperty(splitAliasParent, 'cooldown_remaining', {
+    value: 9, enumerable: true
+  });
+  const splitAliasChild = Object.create(splitAliasParent);
+  Object.defineProperty(splitAliasChild, 'cooldownRemaining', {
+    value: 4, enumerable: true
+  });
+  const splitAliases = normalizeMetadata(Object.create(splitAliasChild));
+  assert.equal(splitAliases.readinessSourceStates.cooldownRemaining, 'multiple_aliases',
+    'distinct inherited snake/camel aliases remain a conflict');
+
   let ownGetterCalls = 0;
   const accessorDescriptor = {};
   Object.defineProperty(accessorDescriptor, 'cooldown_remaining', {
