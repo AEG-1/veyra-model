@@ -471,6 +471,11 @@ assert.throws(() => { nonEmptyNativeIssued[0] = {}; }, TypeError,
   'a caller cannot replace a candidate while retaining the branded array identity');
 assert.throws(() => { originalNativeAction.targetId = 'enemy-paladin-2'; }, TypeError,
   'a caller cannot retarget an issued action');
+assert.throws(() => { originalNativeAction.targetIds.push('enemy-paladin-2'); }, TypeError,
+  'a caller cannot extend the nested target set of an issued action');
+assert.throws(() => {
+  originalNativeAction.legalityEvidence.targetCoverage.eligibleUnitIds.push('enemy-paladin-2');
+}, TypeError, 'a caller cannot mutate nested target-coverage evidence');
 assert.throws(() => { originalNativeAction.tokenTransition.cost = 0; }, TypeError,
   'a caller cannot change the issued token/resource transition');
 assert.throws(() => { originalNativeAction.legalityEvidence.targets = 'forged'; }, TypeError,
