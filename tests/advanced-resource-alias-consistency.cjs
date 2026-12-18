@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const {
   readAdvancedResource,
+  snapshotResourceTransition,
   applyAdvancedResourceAction,
   previewResourceTransition
 } = require('../src/core/advanced_resource.js');
