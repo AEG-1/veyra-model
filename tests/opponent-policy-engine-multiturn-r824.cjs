@@ -2920,7 +2920,8 @@ const r389ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
       return { state: 'accessor' };
     }
     if (descriptor.value === null) return { state: 'null' };
-    if (!Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+    if (!Number.isSafeInteger(descriptor.value) || descriptor.value < 0
+        || (key === 'tokensMax' && descriptor.value === 0)) {
       return { state: 'malformed' };
     }
     return { state: 'known', value: descriptor.value };
