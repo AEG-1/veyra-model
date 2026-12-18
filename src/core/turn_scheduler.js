@@ -15,6 +15,16 @@ const TURN_SCHEDULER_STRING_TRIM = String.prototype.trim;
 const TURN_SCHEDULER_TYPE_ERROR = TypeError;
 const TURN_SCHEDULER_ERROR = Error;
 
+// Internal scheduler state copies must preserve the Effects module's private
+// Engine marker for participants already issued by that exact module. Rows
+// without that prior identity continue through the existing structuredClone
+// boundary; this does not confer ownership on caller records or Proxies.
+const { cloneCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
+function cloneSchedulerRoster(value) {
+  const ownedSnapshot = cloneCombatantsPreservingExistingOwnership(value);
+  return ownedSnapshot === null ? structuredClone(value) : ownedSnapshot;
+}
+
 /**
  * Construct the per-side roster-position interleave used by the historical 2.9.21 5v5
  * adapter: side A position 1, side B position 1, side A position 2, side B position 2, ...
@@ -397,7 +407,7 @@ function createInterleavedTurnProvider({
 
   function turnProvider(rosterInput, context = {}) {
     if (!Array.isArray(rosterInput)) throw new TypeError('turnProvider requires a roster array');
-    let roster = structuredClone(rosterInput);
+    let roster = cloneSchedulerRoster(rosterInput);
     const byId = () => new Map(roster.map(unit => [String(unit.id), unit]));
     let map = byId();
     const previousId = context.lastAction?.actorId == null ? null : String(context.lastAction.actorId);
@@ -413,7 +423,7 @@ function createInterleavedTurnProvider({
       });
       if (!outcome || outcome.terminal !== true) return null;
       return {
-        actorId: String(actorId), legalActions: [], preparedState: structuredClone(roster),
+        actorId: String(actorId), legalActions: [], preparedState: cloneSchedulerRoster(roster),
         skippedActorIds: skippedActorIds.slice(), events: preparationEvents.slice(),
         ...(schedulerState == null ? {} : {
           cycleDeferredActorIds: normalizedOrder.filter(id => !new Set(schedulerState.eligibleActorIds).has(id)),
@@ -478,7 +488,7 @@ function createInterleavedTurnProvider({
         }
         if (prep.afterState != null) {
           if (!Array.isArray(prep.afterState)) throw new TypeError('prepareActorTurn.afterState must be a roster array');
-          roster = structuredClone(prep.afterState);
+          roster = cloneSchedulerRoster(prep.afterState);
           map = byId();
         }
         if (prep.skip === true) {
@@ -621,7 +631,7 @@ function createInterleavedTurnProvider({
               }
               if (prep.afterState != null) {
                 if (!Array.isArray(prep.afterState)) throw new TypeError('prepareActorTurn.afterState must be a roster array');
-                roster = structuredClone(prep.afterState);
+                roster = cloneSchedulerRoster(prep.afterState);
                 map = byId();
               }
               if (prep.skip != null && typeof prep.skip !== 'boolean') {
@@ -691,7 +701,7 @@ function createInterleavedTurnProvider({
         }
         if (prep.afterState != null) {
           if (!Array.isArray(prep.afterState)) throw new TypeError('prepareActorTurn.afterState must be a roster array');
-          roster = structuredClone(prep.afterState);
+          roster = cloneSchedulerRoster(prep.afterState);
           map = byId();
         }
         const activeCycleState = makeCycleState(cursor, cycleNumber, [...eligible]);
@@ -772,7 +782,7 @@ function createInterleavedTurnProvider({
       }
       if (prep.afterState != null) {
         if (!Array.isArray(prep.afterState)) throw new TypeError('prepareActorTurn.afterState must be a roster array');
-        roster = structuredClone(prep.afterState);
+        roster = cloneSchedulerRoster(prep.afterState);
         map = byId();
       }
       const terminalStop = terminalStopFor(actorId, null, { visit });
