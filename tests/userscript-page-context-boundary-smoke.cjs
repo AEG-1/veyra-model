@@ -456,13 +456,16 @@ exerciseUrlApiAccessorRejectedAtBootstrap('URLSearchParams');
 // reject the same payload first.
 function exerciseBootstrapIdentityOwnDataBoundary() {
   let activePayload;
+  let activeNormalizedState;
   let engineInputCalls = 0;
+  let engineInputOptions = null;
   let client;
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
   const engineApi = {
-    buildGameClientNativeEngineInput() {
+    buildGameClientNativeEngineInput(options) {
       engineInputCalls += 1;
+      engineInputOptions = options;
       return Object.freeze({ built: true });
     }
   };
@@ -474,7 +477,8 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
           return startContext.engineInputProvider({
             payload: activePayload,
             pageUserId: startContext.pageUserId,
-            myBattleSide: startContext.myBattleSide
+            myBattleSide: startContext.myBattleSide,
+            normalizedState: activeNormalizedState
           });
         },
         stop() { return true; },
@@ -528,8 +532,13 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
   });
 
   activePayload = validPayload();
+  activeNormalizedState = Object.freeze({ snapshot: 'transport-registered-r244' });
   assert.deepEqual(client.startShadow(pin), { built: true });
   assert.equal(engineInputCalls, 1, 'a valid own-data identity chain reaches the Engine builder');
+  assert.equal(engineInputOptions.normalizedState, activeNormalizedState,
+    'the userscript passes the transport-owned pre-callback R244 snapshot into the Native bridge');
+  assert.equal(engineInputOptions.payload, activePayload,
+    'the Native bridge receives the exact same response object as its registered R244 snapshot');
 
   const accessorCases = [
     ['me.user_id', (payload, getter) => Object.defineProperty(payload.me, 'user_id', {
