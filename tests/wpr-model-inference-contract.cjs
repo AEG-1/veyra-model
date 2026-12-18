@@ -747,7 +747,9 @@ assert.equal(projectedMatrix.probabilityRange.min, matrix.probabilityRange.min);
 assert.equal(projectedMatrix.probabilityRange.max, matrix.probabilityRange.max);
 assert.equal(projectedMatrix.simulatorTrainingBinding.modelVersion, 6);
 assert.equal(projectedMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
-assert.deepEqual(projectedMatrix.simulatorTrainingBinding.runtimeDescriptorFieldsCompared, ['version']);
+assert.deepEqual(projectedMatrix.simulatorTrainingBinding.runtimeDescriptorFieldsCompared,
+  ['id', 'version', 'configSha256', 'sourceSha256'],
+  'v6 compares the full runtime descriptor across cells even though training binds only its version');
 assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
