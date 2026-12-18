@@ -163,6 +163,23 @@ function validateOwnerEndState(actor) {
   try {
     effects.inspectShieldLedger(actor);
   } catch (error) {
+    const field = error && error.field;
+    const shieldLayerAccessor = error?.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.reason === 'own_accessor'
+      && (field === 'oathShieldLayer'
+        || field === 'manaShieldLayer'
+        || field === 'divineBarrierLayer'
+        || field === 'runicMomentumLayer'
+        || field === 'runeboundSlashLayer'
+        || field === 'coGrantShieldBundle'
+        || field === 'radiantGuardShieldLayer'
+        || field === 'sacredOathShieldLayer'
+        || field === 'radiantGuardSacredOathBundle');
+    if (shieldLayerAccessor) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        String(actor.id) + '.' + field + ' must be an own data shield layer before owner-turn expiry',
+        { actorId: String(actor.id), field, reason: 'accessor', causeCode: error.code });
+    }
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id} has invalid canonical shield ledger state`, {
       actorId: String(actor.id), field: error.field || 'shieldLedger',
       causeCode: error.code || null, shield: actor.shield,
