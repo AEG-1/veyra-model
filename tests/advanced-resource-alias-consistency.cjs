@@ -646,6 +646,30 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
     'the failing resource alias retains its original descriptor');
 }
 
+// A Proxy can throw a nullish value. The typed commit failure still
+// retains that exact thrown value as an own cause field while restoring state.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw undefined;
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.field === 'advancedResource'
+      && Object.hasOwn(error, 'cause')
+      && error.cause === undefined
+      && Object.hasOwn(error, 'causeCode')
+      && error.causeCode === null,
+  'nullish thrown values remain explicit in typed resource commit diagnostics');
+  assert.equal(backing.resource, 50,
+    'a nullish thrown value still triggers exact resource rollback');
+  assert.equal(backing.advancedResource, 50,
+    'the failing alias remains at its original value');
+}
+
 // A source descriptor trap can mutate the shared page realm before the
 // resource reader finishes. Alias normalization must not dispatch through
 // Array methods or inherited numeric setters after that boundary.
