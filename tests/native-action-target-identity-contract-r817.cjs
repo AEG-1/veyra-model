@@ -2796,6 +2796,36 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     'rejecting an undefined actor maximum must not mutate the candidate source roster');
 }
 
+// An unused non-actor token maximum must not suppress the controlled
+// actor's valid decision. Roster-wide descriptor shape remains checked for
+// safe cloning, but token values are decision-scoped to the current actor.
+{
+  const fixture = baseRoster();
+  const nonActor = fixture.roster.find(unit => unit.id !== fixture.actorId);
+  assert.ok(nonActor, 'fixture must contain a non-actor roster member');
+  Object.defineProperty(nonActor, 'tokensMax', {
+    value: undefined,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  const before = structuredClone(fixture.roster);
+  const callbackCounts = { availability: 0, target: 0, envelope: 0 };
+  const actions = makeProvider({
+    ...fixture,
+    skillName: 'Power Slash',
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    callbackCounts
+  });
+  assert.equal(actions.length, 1,
+    'an unused opponent maximum must not block the controlled actor candidate');
+  assert.deepEqual(callbackCounts, { availability: 1, target: 1, envelope: 1 },
+    'valid controlled-actor state still follows the normal candidate provider path');
+  assert.deepEqual(fixture.roster, before,
+    'ignoring an unused non-actor value must not mutate the source roster');
+}
+
 // The controlled actor's token balance and any concrete maximum must
 // be internally valid before any provider callback. Otherwise malformed state
 // can trigger runtime inventory/availability/target/envelope work even though
