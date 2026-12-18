@@ -1351,6 +1351,97 @@ async function main() {
   assert.deepEqual(overlappingReviveDeathTarget, overlappingReviveDeathBeforeOwnerEnd,
     'unclassified aggregate residual must survive the lethal path and fail expiry atomically');
 
+  // R401: death cleanup must not discover an accessor-backed Revive clock
+  // after the lethal HP/alive writes. Descriptor-only preflight rejects the
+  // malformed clock without invoking its getter or changing any combat state.
+  const accessorReviveDeathTarget = makeCombatant('accessor-revive-death-cleanup', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  assert.equal(api.effects.reviveUnit(accessorReviveDeathTarget).revived, true);
+  const accessorReviveBefore = {
+    hp: accessorReviveDeathTarget.hp,
+    alive: accessorReviveDeathTarget.alive,
+    shield: accessorReviveDeathTarget.shield,
+    reviveShieldAmount: accessorReviveDeathTarget.reviveShieldAmount
+  };
+  let reviveClockGetterCalls = 0;
+  Object.defineProperty(accessorReviveDeathTarget, 'reviveShieldTurns', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      reviveClockGetterCalls += 1;
+      throw new Error('Revive clock getter must not run during damage preflight');
+    }
+  });
+  const accessorClockDescriptor = Object.getOwnPropertyDescriptor(
+    accessorReviveDeathTarget, 'reviveShieldTurns'
+  );
+  assert.throws(
+    () => api.effects.applyDamage(accessorReviveDeathTarget, 100, {
+      ignoreShield: true,
+      source: 'r401-accessor-revive-clock-preflight',
+      tag: 'death_test'
+    }),
+    error => error.code === 'STRATEGY_REVIVE_SHIELD_DAMAGE_STATE_INVALID'
+      && error.field === 'reviveShieldTurns'
+      && error.reason === 'accessor_or_non_enumerable'
+  );
+  assert.deepEqual({
+    hp: accessorReviveDeathTarget.hp,
+    alive: accessorReviveDeathTarget.alive,
+    shield: accessorReviveDeathTarget.shield,
+    reviveShieldAmount: accessorReviveDeathTarget.reviveShieldAmount
+  }, accessorReviveBefore,
+  'malformed Revive clock must reject before HP, alive, or shield mutation');
+  assert.equal(Object.getOwnPropertyDescriptor(
+    accessorReviveDeathTarget, 'reviveShieldTurns'
+  ).get, accessorClockDescriptor.get);
+  assert.equal(reviveClockGetterCalls, 0,
+    'descriptor preflight must never invoke an imported Revive clock accessor');
+
+  // An active Revive tuple on a Proxy wrapper is not Engine-owned identity.
+  // Reject it before any property get trap can run or damage can be applied.
+  const proxiedReviveDeathTarget = makeCombatant('proxied-revive-death-cleanup', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  assert.equal(api.effects.reviveUnit(proxiedReviveDeathTarget).revived, true);
+  const proxiedReviveBefore = {
+    hp: proxiedReviveDeathTarget.hp,
+    alive: proxiedReviveDeathTarget.alive,
+    shield: proxiedReviveDeathTarget.shield,
+    reviveShieldAmount: proxiedReviveDeathTarget.reviveShieldAmount,
+    reviveShieldTurns: proxiedReviveDeathTarget.reviveShieldTurns
+  };
+  let proxiedReviveGetterCalls = 0;
+  const proxiedReviveTarget = new Proxy(proxiedReviveDeathTarget, {
+    get(target, key, receiver) {
+      if (key === 'reviveShieldAmount' || key === 'reviveShieldTurns') {
+        proxiedReviveGetterCalls += 1;
+        throw new Error('Revive clock Proxy get trap must not run');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.throws(
+    () => api.effects.applyDamage(proxiedReviveTarget, 100, {
+      ignoreShield: true,
+      source: 'r401-proxy-revive-clock-preflight',
+      tag: 'death_test'
+    }),
+    error => error.code === 'STRATEGY_REVIVE_SHIELD_DAMAGE_STATE_INVALID'
+      && error.reason === 'active_state_untrusted'
+  );
+  assert.deepEqual({
+    hp: proxiedReviveDeathTarget.hp,
+    alive: proxiedReviveDeathTarget.alive,
+    shield: proxiedReviveDeathTarget.shield,
+    reviveShieldAmount: proxiedReviveDeathTarget.reviveShieldAmount,
+    reviveShieldTurns: proxiedReviveDeathTarget.reviveShieldTurns
+  }, proxiedReviveBefore,
+  'an untrusted active Revive tuple must reject without target mutation');
+  assert.equal(proxiedReviveGetterCalls, 0,
+    'active Revive proxy rejection must be identity-only and trap-free');
+
   // An imported dead state with a depleted-but-active Revive clock cannot be
   // treated as a fresh grant: regrant would silently reset an unresolved
   // recipient-owner-turn duration.
