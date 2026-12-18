@@ -245,10 +245,10 @@ function scorePolicyWorld({
       fail('STRATEGIC_HYPOTHESIS_POLICY_ABSTENTION_INVALID',
         'a policy input abstention must preserve every candidate without assigning a score');
     }
-    const decisionBasis = typeof row.decisionBasis === 'string' && row.decisionBasis.trim()
+    const decisionBasis = typeof row.decisionBasis === 'string' && safeStringTrim(row.decisionBasis)
       ? row.decisionBasis : null;
     const uncertainty = SAFE_ARRAY_IS_ARRAY(row.procResolutionUncertainty)
-      ? safeArrayFilter(row.procResolutionUncertainty, value => typeof value === 'string' && value.trim())
+      ? safeArrayFilter(row.procResolutionUncertainty, value => typeof value === 'string' && safeStringTrim(value))
       : [];
     const validation = row.inputValidation && typeof row.inputValidation === 'object'
       && !SAFE_ARRAY_IS_ARRAY(row.inputValidation)
@@ -273,7 +273,7 @@ function scorePolicyWorld({
         unresolvedInputs: SAFE_ARRAY_IS_ARRAY(row.deterministic.unresolvedInputs)
           ? safeArrayFilter(safeArrayMap(row.deterministic.unresolvedInputs, value => typeof value === 'string'
             ? value : value && typeof value.field === 'string' ? value.field : null),
-            value => typeof value === 'string' && value.trim())
+            value => typeof value === 'string' && safeStringTrim(value))
           : []
       } : null;
 
@@ -320,7 +320,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
   candidateSetProvider = null,
   policyOptions
 } = {}) {
-  if (typeof actorId !== 'string' || !actorId.trim()) {
+  if (typeof actorId !== 'string' || !safeStringTrim(actorId)) {
     throw new TypeError('actorId must be a nonempty current-viewer actor identity');
   }
   if (!SAFE_ARRAY_IS_ARRAY(legalActions)) {
