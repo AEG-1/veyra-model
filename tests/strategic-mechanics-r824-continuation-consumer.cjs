@@ -396,6 +396,13 @@ const nonEmptyNativeEvidence = 'synthetic Native immutable-candidate fixture onl
 let poisonedNativeObjectFreezeCalls = 0;
 let poisonedNativeArraySliceCalls = 0;
 let poisonedNativeArrayMapCalls = 0;
+const poisonedNativeCollectionCalls = Object.create(null);
+const nativeCollectionMethods = ['filter', 'some', 'every', 'find', 'includes', 'sort', 'join', 'push', 'flatMap'];
+const originalNativeCollectionDescriptors = Object.create(null);
+for (const method of nativeCollectionMethods) {
+  poisonedNativeCollectionCalls[method] = 0;
+  originalNativeCollectionDescriptors[method] = Object.getOwnPropertyDescriptor(Array.prototype, method);
+}
 const originalNativeObjectFreezeDescriptor = Object.getOwnPropertyDescriptor(Object, 'freeze');
 const originalNativeArraySliceDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'slice');
 const originalNativeArrayMapDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'map');
@@ -440,27 +447,36 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
   },
   targetProvider({ roster }) {
     const targetId = 'enemy-paladin-1';
-    return {
-      complete: true,
-      evidence: nonEmptyNativeEvidence,
-      targets: [{ targetId }],
-      coverage: (() => {
-        const evaluatedUnitIds = [];
-        const excludedUnits = [];
-        for (let index = 0; index < roster.length; index += 1) {
-          const unit = roster[index];
-          evaluatedUnitIds[evaluatedUnitIds.length] = unit.id;
-          if (String(unit.id) !== targetId) {
-            excludedUnits[excludedUnits.length] = {
-              unitId: unit.id,
-              reason: 'not the selected synthetic opponent target',
-              evidence: nonEmptyNativeEvidence
-            };
-          }
+    const coverage = (() => {
+      const evaluatedUnitIds = [];
+      const excludedUnits = [];
+      for (let index = 0; index < roster.length; index += 1) {
+        const unit = roster[index];
+        evaluatedUnitIds[evaluatedUnitIds.length] = unit.id;
+        if (String(unit.id) !== targetId) {
+          excludedUnits[excludedUnits.length] = {
+            unitId: unit.id,
+            reason: 'not the selected synthetic opponent target',
+            evidence: nonEmptyNativeEvidence
+          };
         }
-        return { evaluatedUnitIds, eligibleUnitIds: [targetId], excludedUnits };
-      })()
-    };
+      }
+      return { evaluatedUnitIds, eligibleUnitIds: [targetId], excludedUnits };
+    })();
+    // The first untrusted provider has returned. Poison every common Array
+    // collection method before Native validates/normalizes its output and
+    // before the action-envelope callback executes.
+    for (const method of nativeCollectionMethods) {
+      const original = originalNativeCollectionDescriptors[method];
+      Object.defineProperty(Array.prototype, method, {
+        ...original,
+        value() {
+          poisonedNativeCollectionCalls[method] += 1;
+          throw new Error('Native validation must use captured Array.prototype.' + method);
+        }
+      });
+    }
+    return { complete: true, evidence: nonEmptyNativeEvidence, targets: [{ targetId }], coverage };
   },
   actionEnvelopeProvider({ actor, skill }) {
     return {
@@ -491,6 +507,9 @@ try {
   Object.defineProperty(Object, 'freeze', originalNativeObjectFreezeDescriptor);
   Object.defineProperty(Array.prototype, 'slice', originalNativeArraySliceDescriptor);
   Object.defineProperty(Array.prototype, 'map', originalNativeArrayMapDescriptor);
+  for (const method of nativeCollectionMethods) {
+    Object.defineProperty(Array.prototype, method, originalNativeCollectionDescriptors[method]);
+  }
 }
 assert.equal(poisonedNativeObjectFreezeCalls, 0,
   'Native metadata and issued action freezing must not dispatch through mutable Object.freeze');
@@ -498,6 +517,10 @@ assert.equal(poisonedNativeArraySliceCalls, 0,
   'Native post-callback array copies must use the module-captured Array.prototype.slice');
 assert.equal(poisonedNativeArrayMapCalls, 0,
   'Native issuer metadata must use the module-captured Array.prototype.map');
+for (const method of nativeCollectionMethods) {
+  assert.equal(poisonedNativeCollectionCalls[method], 0,
+    'Native post-callback validation must use captured Array.prototype.' + method);
+}
 assert.equal(nonEmptyNativeIssued.length, 1,
   'the Native immutability fixture must issue one real candidate');
 const originalNativeAction = nonEmptyNativeIssued[0];
