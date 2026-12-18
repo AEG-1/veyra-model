@@ -1442,6 +1442,61 @@ async function main() {
   assert.equal(proxiedReviveGetterCalls, 0,
     'active Revive proxy rejection must be identity-only and trap-free');
 
+  // Miracle Thread is a lethal-after-shield rule. The raw input may
+  // reach current HP while shield absorption leaves a positive HP residual;
+  // descriptor capture must not invoke or require Miracle Thread fields then.
+  const shieldedSaintWithAccessor = makeCombatant('r401-nonlethal-shielded-saint', 'ally', {
+    hp: 100, maxHP: 1000, shield: 50, className: 'Saint'
+  });
+  let nonlethalMiracleGetterCalls = 0;
+  Object.defineProperty(shieldedSaintWithAccessor, 'miracleThreadUsed', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nonlethalMiracleGetterCalls += 1;
+      throw new Error('nonlethal shielded Saint must not read Miracle Thread');
+    }
+  });
+  const shieldedSaintDamage = api.effects.applyDamage(shieldedSaintWithAccessor, 100, {
+    source: 'r401-nonlethal-shielded-saint',
+    tag: 'incoming_damage'
+  });
+  assert.equal(shieldedSaintDamage.blocked, 50);
+  assert.equal(shieldedSaintDamage.dealt, 50);
+  assert.equal(shieldedSaintWithAccessor.hp, 50);
+  assert.equal(shieldedSaintWithAccessor.shield, 0);
+  assert.equal(nonlethalMiracleGetterCalls, 0,
+    'a post-shield nonlethal Saint hit must not invoke Miracle Thread accessors');
+
+  // When the post-shield result is lethal, the same accessor is rejected
+  // before shield/HP mutation by the descriptor-only preflight.
+  const lethalShieldedSaintWithAccessor = makeCombatant('r401-lethal-shielded-saint', 'ally', {
+    hp: 100, maxHP: 1000, shield: 25, className: 'Saint'
+  });
+  let lethalMiracleGetterCalls = 0;
+  Object.defineProperty(lethalShieldedSaintWithAccessor, 'miracleThreadUsed', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      lethalMiracleGetterCalls += 1;
+      throw new Error('lethal Saint Miracle Thread getter must not run');
+    }
+  });
+  assert.throws(
+    () => api.effects.applyDamage(lethalShieldedSaintWithAccessor, 150, {
+      source: 'r401-lethal-shielded-saint',
+      tag: 'incoming_damage'
+    }),
+    error => error.code === 'STRATEGY_MIRACLE_THREAD_DAMAGE_STATE_INVALID'
+      && error.field === 'miracleThreadUsed'
+      && error.reason === 'accessor'
+  );
+  assert.equal(lethalShieldedSaintWithAccessor.hp, 100);
+  assert.equal(lethalShieldedSaintWithAccessor.shield, 25,
+    'lethal Miracle Thread preflight must precede shield commit');
+  assert.equal(lethalMiracleGetterCalls, 0,
+    'lethal Saint preflight rejects by descriptor without invoking Miracle Thread getters');
+
   // An imported dead state with a depleted-but-active Revive clock cannot be
   // treated as a fresh grant: regrant would silently reset an unresolved
   // recipient-owner-turn duration.

@@ -1162,6 +1162,75 @@ function captureReviveShieldDamageState(target) {
   return { amount: amount.value, turns: turns.value };
 }
 
+function captureDamageOwnDataField(target, field) {
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
+  } catch (_reflectionError) {
+    return { status: 'reflection_failure', descriptor: null, value: undefined };
+  }
+  if (!descriptor) {
+    const inherited = effectsHasInheritedOwnDescriptor(target, field);
+    return inherited.status === 'absent'
+      ? { status: 'absent', descriptor: null, value: undefined }
+      : { status: inherited.status === 'reflection_failure' ? 'reflection_failure' : 'inherited',
+          descriptor: null, value: undefined };
+  }
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    return { status: 'accessor', descriptor, value: undefined };
+  }
+  return { status: 'data', descriptor, value: descriptor.value };
+}
+
+function miracleThreadDamageStateFailure(field, reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Lethal Saint damage requires safely captured Miracle Thread state: ' + field
+  );
+  error.code = 'STRATEGY_MIRACLE_THREAD_DAMAGE_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function resolveCapturedDamageCombatClass(target) {
+  const fields = ['advanced_class_name', 'advancedClassName', 'class', 'role'];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    const snapshot = captureDamageOwnDataField(target, field);
+    if (snapshot.status === 'absent') continue;
+    if (snapshot.status !== 'data') {
+      miracleThreadDamageStateFailure(field, snapshot.status);
+    }
+    if (snapshot.value) return snapshot.value;
+  }
+  return null;
+}
+
+function captureLethalSaintMiracleThreadState(target) {
+  const used = captureDamageOwnDataField(target, 'miracleThreadUsed');
+  if (used.status !== 'data' && used.status !== 'absent') {
+    miracleThreadDamageStateFailure('miracleThreadUsed', used.status);
+  }
+  const miracleThreadUsed = used.value;
+  if (miracleThreadUsed) {
+    return { miracleThreadUsed, maxHP: null };
+  }
+  if (used.status !== 'data' || used.descriptor.writable !== true) {
+    miracleThreadDamageStateFailure('miracleThreadUsed',
+      used.status === 'absent' ? 'missing_own_data' : 'not_writable');
+  }
+  const maxHP = captureDamageOwnDataField(target, 'maxHP');
+  if (maxHP.status !== 'data') {
+    miracleThreadDamageStateFailure('maxHP',
+      maxHP.status === 'absent' ? 'missing_own_data' : maxHP.status);
+  }
+  if (typeof maxHP.value !== 'number' || !EFFECTS_NUMBER_IS_FINITE(maxHP.value)
+      || maxHP.value <= 0) {
+    miracleThreadDamageStateFailure('maxHP', 'invalid_value');
+  }
+  return { miracleThreadUsed, maxHP: maxHP.value };
+}
+
 function applyDamage(target, amount, options = {}) {
   const failDamageOptions = (code, message) => {
     const error = new TypeError(message);
@@ -1179,13 +1248,6 @@ function applyDamage(target, amount, options = {}) {
   // after the damage transaction has partially committed.
   captureReviveShieldDamageState(target);
   const before = target.hp;
-  // Mirror the existing lethal-path short circuit: non-Saint targets must
-  // never read their private Miracle Thread clock.
-  const targetCombatClass = amount >= before ? resolveCombatClass(target) : null;
-  const miracleThreadUsedBeforeDamage = targetCombatClass === 'Saint'
-    ? target.miracleThreadUsed : false;
-  const miracleThreadMaxHp = targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage
-    ? target.maxHP : null;
   let left = amount, blocked = 0, shieldAllocation = null;
   let shieldDamageSnapshot = null;
   if (!ignoreShield) {
@@ -1197,6 +1259,39 @@ function applyDamage(target, amount, options = {}) {
     if (amount > 0) shieldAllocation = assertShieldDamageResolvable(validationTarget);
     else validateShieldDamageProjection(validationTarget);
   }
+  // Determine the shield absorption result without mutating the target.
+  // Miracle Thread is relevant only if HP remains lethal after that exact
+  // shield allocation; raw incoming damage alone is not a lethal predicate.
+  let plannedBlocked = 0;
+  if (!ignoreShield && shieldDamageSnapshot.aggregate > 0 && left > 0
+      && shieldAllocation && shieldAllocation.activeSource) {
+    let availableShield = 0;
+    if (shieldAllocation.activeSource === 'generic') {
+      availableShield = shieldAllocation.genericRemaining;
+    } else {
+      for (let index = 0; index < shieldAllocation.layers.length; index += 1) {
+        if (shieldAllocation.layers[index].key === shieldAllocation.activeSource) {
+          availableShield = shieldAllocation.layers[index].remaining;
+          break;
+        }
+      }
+    }
+    plannedBlocked = EFFECTS_MATH_MIN(availableShield, left);
+  }
+  const expectedHpAfter = EFFECTS_MATH_MAX(0, before - (left - plannedBlocked));
+  let targetCombatClass = null;
+  let miracleThreadUsedBeforeDamage = false;
+  let miracleThreadMaxHp = null;
+  if (expectedHpAfter <= 0) {
+    targetCombatClass = resolveCapturedDamageCombatClass(target);
+    if (targetCombatClass === 'Saint') {
+      const miracleState = captureLethalSaintMiracleThreadState(target);
+      miracleThreadUsedBeforeDamage = Boolean(miracleState.miracleThreadUsed);
+      miracleThreadMaxHp = miracleState.maxHP;
+    }
+  }
+  // All lethal Saint inputs are now descriptor-captured before any shield
+  // write. Commit exactly the previously calculated shield allocation next.
   if (!ignoreShield && shieldDamageSnapshot.aggregate > 0 && left > 0) {
     const allocation = consumeShieldDamageFromSnapshot(shieldDamageSnapshot, shieldAllocation, left);
     blocked = allocation.blocked;
@@ -1206,7 +1301,6 @@ function applyDamage(target, amount, options = {}) {
   // transition. Re-read only own data descriptors after absorption, then
   // snapshot the post-absorption ledger before any HP/alive write.
   const reviveShieldStateAtDamage = captureReviveShieldDamageState(target);
-  const expectedHpAfter = EFFECTS_MATH_MAX(0, before - left);
   const miracleThreadWillTrigger = expectedHpAfter <= 0
     && targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage;
   let reviveShieldDeathLedger = null;
