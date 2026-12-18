@@ -645,7 +645,6 @@ function assertChaosTargetShieldAccessor({ nested }) {
   const target = combatant('PRIVATE_CHAOS_SHIELD_TARGET', 'enemy');
   const originalHp = target.hp;
   api.effects.applyRadiantGuardShield(target, { connectedHit: true });
-  const originalShield = target.shield;
   const layer = target.radiantGuardShieldLayer;
   let getterCalls = 0;
   if (nested) {
@@ -657,9 +656,11 @@ function assertChaosTargetShieldAccessor({ nested }) {
   } else {
     Object.defineProperty(target, 'shield', {
       configurable: true, enumerable: true,
-      get() { getterCalls += 1; return originalShield; }
+      get() { getterCalls += 1; throw new Error('Chaos target shield getter must not run'); }
     });
   }
+  const shieldDescriptor = Object.getOwnPropertyDescriptor(target, 'shield');
+  const remainingDescriptor = Object.getOwnPropertyDescriptor(layer, 'remaining');
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
     chaosEruptionInputsProvider() {
       return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
@@ -677,7 +678,8 @@ function assertChaosTargetShieldAccessor({ nested }) {
   });
   assert.equal(getterCalls, 0, 'Chaos Eruption must not invoke target shield accessors');
   assert.equal(target.hp, originalHp);
-  assert.equal(target.shield, originalShield);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), shieldDescriptor);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), remainingDescriptor);
   assert.equal(owner.chaosMarks, 9);
   assert.equal(owner.chaosRecoveryChains.length, 0);
 }

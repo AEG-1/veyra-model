@@ -184,7 +184,7 @@ assert.equal(missing.owner.meteorQueue.length,0);
 function assertMeteorTargetShieldAccessor({ nested }) {
  const queued=cast({seed:nested?53527:53526,resource:0});
  const owner=queued.owner, target=queued.target;
- const originalHp=target.hp, originalShield=target.shield;
+ const originalHp=target.hp;
  const originalQueue=structuredClone(owner.meteorQueue);
  api.effects.applyRadiantGuardShield(target,{connectedHit:true});
  const shieldAfterLayer=target.shield;
@@ -194,8 +194,10 @@ function assertMeteorTargetShieldAccessor({ nested }) {
   const originalRemaining=layer.remaining;
   Object.defineProperty(layer,'remaining',{configurable:true,enumerable:true,get(){getterCalls+=1;return originalRemaining;}});
  }else{
-  Object.defineProperty(target,'shield',{configurable:true,enumerable:true,get(){getterCalls+=1;return shieldAfterLayer;}});
+  Object.defineProperty(target,'shield',{configurable:true,enumerable:true,get(){getterCalls+=1;throw new Error('Meteor target shield getter must not run');}});
  }
+ const shieldDescriptor=Object.getOwnPropertyDescriptor(target,'shield');
+ const remainingDescriptor=Object.getOwnPropertyDescriptor(layer,'remaining');
  assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle()
   .prepareActorTurn([owner,target],owner.id),error=>{
    assert.equal(error.code,nested?'NATIVE_TURN_SHIELD_LAYER_UNRESOLVED':'NATIVE_TURN_METEOR_INPUT_INVALID');
@@ -205,7 +207,8 @@ function assertMeteorTargetShieldAccessor({ nested }) {
  assert.equal(getterCalls,0,'Meteor Sigil must reject target shield accessors before shield/Revive reads');
  assert.equal(target.hp,originalHp);
  assert.deepEqual(owner.meteorQueue,originalQueue);
- assert.equal(Object.getOwnPropertyDescriptor(target,'shield').get!==undefined,!nested);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'shield'),shieldDescriptor);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(layer,'remaining'),remainingDescriptor);
 }
 assertMeteorTargetShieldAccessor({nested:false});
 assertMeteorTargetShieldAccessor({nested:true});

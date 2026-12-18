@@ -247,7 +247,7 @@ function assertBlackSkyTargetShieldAccessor({ nested }) {
  const target=fighter({id:'black-sky-accessor-target',side:'enemy',className:'Paladin',resource:25});
  owner.blackSkyRainQueue=[{targetId:target.id,damage:10,turnsRemaining:2,poisonedMultiplier:1.5}];
  api.effects.applyRadiantGuardShield(target,{connectedHit:true});
- const originalShield=target.shield, originalHp=target.hp, originalQueue=structuredClone(owner.blackSkyRainQueue);
+ const originalHp=target.hp, originalQueue=structuredClone(owner.blackSkyRainQueue);
  const layer=target.radiantGuardShieldLayer;
  let getterCalls=0;
  if(nested){
@@ -256,6 +256,8 @@ function assertBlackSkyTargetShieldAccessor({ nested }) {
  }else{
   Object.defineProperty(target,'shield',{configurable:true,enumerable:true,get(){getterCalls+=1;return originalShield;}});
  }
+ const shieldDescriptor=Object.getOwnPropertyDescriptor(target,'shield');
+ const remainingDescriptor=Object.getOwnPropertyDescriptor(layer,'remaining');
  assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle()
   .prepareActorTurn([owner,target],owner.id),error=>{
    assert.equal(error.code,nested?'NATIVE_TURN_SHIELD_LAYER_UNRESOLVED':'NATIVE_TURN_BLACK_SKY_INPUT_INVALID');
@@ -265,7 +267,8 @@ function assertBlackSkyTargetShieldAccessor({ nested }) {
  assert.equal(getterCalls,0,'Black Sky must reject top-level and nested shield accessors without invoking them');
  assert.equal(target.hp,originalHp);
  assert.deepEqual(owner.blackSkyRainQueue,originalQueue);
- assert.equal(target.shield,originalShield);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'shield'),shieldDescriptor);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(layer,'remaining'),remainingDescriptor);
 }
 assertBlackSkyTargetShieldAccessor({nested:false});
 assertBlackSkyTargetShieldAccessor({nested:true});
