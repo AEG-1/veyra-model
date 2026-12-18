@@ -618,7 +618,7 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
 {
   const stunnedTaunterInput = makeTauntStunCompositionInput(
     { alive: true, hp: 220000, maxHP: 240000, tauntTurnsRemaining: 1, tauntSkipNextOwnerEnd: false, tauntSource: 'Taunt', stunTurns: 1 },
-    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, stunTurns: 0 }
+    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null, stunTurns: 0 }
   );
   assert.equal(selectTauntStunCompositionTarget({
     tauntAwareTargetPreference: true,
@@ -637,7 +637,7 @@ function selectTauntStunCompositionTarget(configuration, input, policyId) {
   });
   const unknownStunInput = makeTauntStunCompositionInput(
     taunterPublic,
-    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, stunTurns: 0 }
+    { alive: true, hp: 100000, maxHP: 100000, tauntTurnsRemaining: 0, tauntSkipNextOwnerEnd: false, tauntSource: null, stunTurns: 0 }
   );
   assert.equal(selectTauntStunCompositionTarget({
     tauntAwareTargetPreference: true,
