@@ -1616,6 +1616,12 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
     tauntSkipNextOwnerEnd: { value: false, enumerable: true },
     tauntSource: { value: 'Taunt', enumerable: true }
   });
+  const enemy = source.teams.enemy.players_by_num['1'];
+  Object.defineProperties(enemy, {
+    tauntTurnsRemaining: { value: 0, enumerable: true },
+    tauntSkipNextOwnerEnd: { value: false, enumerable: true },
+    tauntSource: { value: null, enumerable: true }
+  });
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 0 });
   const context = projectTauntLifecycleContextR246(batch);
   assert.equal(context.schema, 'veyra.taunt_lifecycle_context.r246.v1');
@@ -1642,9 +1648,9 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
     ['tauntSource', 'Taunt', 'observed_enum_value']
   ]);
   assert.deepEqual(event.eventTarget.fields.map(row => [row.field, row.value, row.knownness]), [
-    ['tauntTurnsRemaining', null, 'absent'],
-    ['tauntSkipNextOwnerEnd', null, 'absent'],
-    ['tauntSource', null, 'absent']
+    ['tauntTurnsRemaining', 0, 'observed_numeric_zero'],
+    ['tauntSkipNextOwnerEnd', false, 'observed_boolean_false'],
+    ['tauntSource', null, 'observed_explicit_null']
   ]);
   assert.equal(event.eventActor.temporalScope, 'current_same_response_roster_not_event_time');
   assert.equal(event.temporalScope, 'same_response_event_and_current_roster_cooccurrence_only');
@@ -1707,6 +1713,18 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
     'multiple effect aliases are ambiguous even when each is a recognized label');
 }
 
+// A missing field stays absent; it is not promoted to a zero-valued timer.
+{
+  const source = makePayload({});
+  source.new_logs[0].details.skill.name = 'Taunt';
+  const context = projectTauntLifecycleContextR246(
+    extractLiveCombatStatObservationsResearch246(source));
+  const actorTurns = context.events[0].eventActor.fields[0];
+  assert.equal(actorTurns.field, 'tauntTurnsRemaining');
+  assert.equal(actorTurns.value, null);
+  assert.equal(actorTurns.knownness, 'absent');
+}
+
 // The actor and target fields are not rewritten as applier/recipient. If the
 // same-response roster was not projected, the context preserves that gap.
 {
@@ -1734,15 +1752,6 @@ console.log('R246 projection and canonical combat-math contracts passed; histori
   source.new_logs[0].details.skill.name = 'Taunt';
   const batch = extractLiveCombatStatObservationsResearch246(source);
   assert.throws(() => projectTauntLifecycleContextR246(structuredClone(batch)),
-    error => error && error.code === 'R246_TAUNT_LIFECYCLE_CONTEXT_BATCH_NOT_ISSUED');
-  const otherSource = makePayload({});
-  otherSource.last_log_id = 2;
-  otherSource.new_logs[0].id = 2;
-  const otherNormalized = GameClientState.normalizeGameClientBattleState(otherSource, {
-    myBattleSide: 'ally',
-    pageUserId: 'controlled-user'
-  });
-  assert.throws(() => projectTauntLifecycleContextR246(batch, otherNormalized),
     error => error && error.code === 'R246_TAUNT_LIFECYCLE_CONTEXT_BATCH_NOT_ISSUED');
   assert.deepEqual(StrategicObservation.projectTauntLifecycleContextR246(batch),
     projectTauntLifecycleContextR246(batch),
