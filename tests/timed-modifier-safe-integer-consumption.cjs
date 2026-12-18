@@ -762,9 +762,8 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
       if (key === 'effects') {
         effectsDescriptorReads += 1;
         // One initial snapshot + four preflight destination sweeps + one
-        // per-write parent postcondition + two post-commit destination sweeps.
-        // Mutate on the final destination read of post-commit sweep 2, after
-        // its source scan has completed.
+        // per-write parent postcondition. Mutate on the second post-commit
+        // destination sweep; later sweeps/rollback confirm the external row.
         if (effectsDescriptorReads === 8 && !published) {
           published = true;
           publishedAtRead = effectsDescriptorReads;
@@ -787,7 +786,7 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
       && error.reason === 'source_changed_during_commit');
   assert.equal(published, true,
     'the final post-commit destination callback must publish the source update');
-  assert.equal(publishedAtRead, 7,
+  assert.equal(publishedAtRead, 8,
     'the one-shot mutation must occur on the second post-commit destination sweep');
   assert.equal(effectsDescriptorReads, 9,
     'the third write→source confirmation sweep re-reads the destination after the mutation');
