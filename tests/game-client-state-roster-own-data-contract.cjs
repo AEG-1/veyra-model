@@ -2239,6 +2239,7 @@ function addCombatProfile(row, values = {}) {
   const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
   const target = bridge.roster.find(unit => unit.side === 'enemy');
   const ownStates = actor.sourceFieldStates;
+  let inheritedGetterCalls = 0;
   const inheritedSourceTags = {
     attack_core_effective: ownStates.attack_core_effective,
     equipment_attack: ownStates.equipment_attack,
@@ -2248,6 +2249,14 @@ function addCombatProfile(row, values = {}) {
     pet_defense_contribution: ownStates.pet_defense_contribution,
     pet_defense_raw_total: ownStates.pet_defense_raw_total
   };
+  Object.defineProperty(inheritedSourceTags, 'poisoned_probe', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      inheritedGetterCalls += 1;
+      throw new Error('inherited source-state prototype getter must never execute');
+    }
+  });
   const inheritedStates = Object.create(inheritedSourceTags);
   for (const key of Object.keys(ownStates)) {
     if (Object.prototype.hasOwnProperty.call(inheritedSourceTags, key)) continue;
@@ -2283,6 +2292,8 @@ function addCombatProfile(row, values = {}) {
     'current_viewer_combat_stat_channels_unknown');
   assert.ok(decision.rankedActions[0].deterministic.unresolvedInputs.includes(
     'attacker.sourceFieldStates'));
+  assert.equal(inheritedGetterCalls, 0,
+    'prototype validation and fail-closed snapshotting must never invoke inherited getters');
 }
 
 // Optional profile fields are captured through own descriptors. Accessors are
