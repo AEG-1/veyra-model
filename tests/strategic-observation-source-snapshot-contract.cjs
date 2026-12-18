@@ -256,6 +256,49 @@ function projectedOpponent(input) {
       originalStructuredCloneDescriptor,
       'the hostile intrinsic canary restores the exact original global descriptor');
   }
+
+  // A transition descriptor callback must not be followed by ambient array
+  // iteration after the page realm has been modified. The selector rejects
+  // the poisoned iterator before traversing Object.keys(action)'s result.
+  {
+    const originalIteratorDescriptor =
+      Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+    assert.ok(originalIteratorDescriptor
+      && typeof originalIteratorDescriptor.value === 'function');
+    let poisonedIteratorCalls = 0;
+    let poisoned = false;
+    const poisonIteratorAction = new Proxy({
+      actorId: 'ally-1', targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+      resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true }
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'resourceTransition' && !poisoned) {
+          poisoned = true;
+          Object.defineProperty(Array.prototype, Symbol.iterator, {
+            ...originalIteratorDescriptor,
+            value: function(...args) {
+              poisonedIteratorCalls += 1;
+              return Reflect.apply(originalIteratorDescriptor.value, this, args);
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      assert.throws(() => selectorInputFor(poisonIteratorAction),
+        /actor-observable snapshot intrinsic changed during caller reflection/);
+      assert.equal(poisoned, true);
+      assert.equal(poisonedIteratorCalls, 0,
+        'the selector must detect a poisoned iterator before ambient traversal');
+    } finally {
+      Object.defineProperty(Array.prototype, Symbol.iterator, originalIteratorDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+      originalIteratorDescriptor,
+      'the hostile iterator canary restores the exact original descriptor');
+  }
 }
 
 // Public event observations must not expose the private skill that produced

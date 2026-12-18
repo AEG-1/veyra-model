@@ -1209,6 +1209,7 @@ function cloneActorObservableLegalAction(action) {
   } catch (_transitionDescriptorError) {
     transitionDescriptor = null;
   }
+  actorObservationAssertIntrinsicsIntact();
   if (transitionDescriptor && transitionDescriptor.enumerable
       && actorObservationHasOwn(transitionDescriptor, 'value')
       && transitionDescriptor.value !== undefined) {
@@ -1219,12 +1220,18 @@ function cloneActorObservableLegalAction(action) {
       // Invalid transition metadata is unknown and does not remove a candidate.
     }
   }
+  // The reducer snapshot also executes caller Proxy reflection traps. Do not
+  // traverse another source value until captured realm intrinsics are checked.
+  actorObservationAssertIntrinsicsIntact();
 
   const cloneSource = ACTOR_OBSERVATION_OBJECT_CREATE(null);
   const keys = ACTOR_OBSERVATION_OBJECT_KEYS(action);
-  for (const key of keys) {
+  actorObservationAssertIntrinsicsIntact();
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
     if (key === 'resourceTransition') continue;
     const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
+    actorObservationAssertIntrinsicsIntact();
     if (!descriptor || !descriptor.enumerable) continue;
     cloneSource[key] = actorObservationHasOwn(descriptor, 'value')
       ? descriptor.value : action[key];
