@@ -745,7 +745,7 @@ let presentationRanking;
     .candidatePresentation.currentViewerDescriptorObservation;
   assert.equal(cooldownGetterCalls, 0,
     'descriptor presentation must not execute an accessor-backed normalized value');
-  assert.deepEqual(accessorObservation.cooldownRemaining,{status:'invalid_value',value:null});
+  assert.deepEqual(accessorObservation.cooldownRemaining,{status:'invalid_value',value:null,sourceState:'null'});
   assert.equal(accessorRanking.rankedCandidates[0].status,'ranked');
 
   let sourceFieldGetCalls = 0;
@@ -780,9 +780,9 @@ let presentationRanking;
     .candidatePresentation.currentViewerDescriptorObservation;
   assert.equal(sourceFieldGetCalls, 0,
     'source-field alias resolution must consume own descriptors, not array [[Get]]');
-  assert.deepEqual(proxiedObservation.cooldownRemaining,{status:'present_without_value',value:null});
-  assert.deepEqual(proxiedObservation.chargesRemaining,{status:'observed',value:0});
-  assert.deepEqual(proxiedObservation.available,{status:'present_without_value',value:null});
+  assert.deepEqual(proxiedObservation.cooldownRemaining,{status:'present_without_value',value:null,sourceState:'null'});
+  assert.deepEqual(proxiedObservation.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'});
+  assert.deepEqual(proxiedObservation.available,{status:'present_without_value',value:null,sourceState:'null'});
 
 
   const conflictAction = {
@@ -808,8 +808,8 @@ let presentationRanking;
   });
   const conflict = conflictRanking.rankedCandidates[0].availabilityByWorld[0]
     .candidatePresentation.currentViewerDescriptorObservation;
-  assert.deepEqual(conflict.cooldownRemaining,{status:'multiple_aliases',value:null});
-  assert.deepEqual(conflict.chargesRemaining,{status:'observed',value:0});
+  assert.deepEqual(conflict.cooldownRemaining,{status:'multiple_aliases',value:null,sourceState:'null'});
+  assert.deepEqual(conflict.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'});
 
   const absentAction = {
     ...baseAction,
@@ -819,9 +819,12 @@ let presentationRanking;
         id: 12345,
         name: 'Slash',
         descriptorMetadata: {
-          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v1',
+          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
           cooldownRemaining: null, chargesRemaining: null, available: null,
-          sourceFieldsPresent: ['unrelated_field']
+          sourceFieldsPresent: ['unrelated_field'],
+          readinessSourceStates: {
+            cooldownRemaining: 'absent', chargesRemaining: 'absent', available: 'absent'
+          }
         }
       }
     }
@@ -834,9 +837,9 @@ let presentationRanking;
   });
   const absent = absentRanking.rankedCandidates[0].availabilityByWorld[0]
     .candidatePresentation.currentViewerDescriptorObservation;
-  assert.deepEqual(absent.cooldownRemaining,{status:'absent',value:null});
-  assert.deepEqual(absent.chargesRemaining,{status:'absent',value:null});
-  assert.deepEqual(absent.available,{status:'absent',value:null});
+  assert.deepEqual(absent.cooldownRemaining,{status:'absent',value:null,sourceState:'absent'});
+  assert.deepEqual(absent.chargesRemaining,{status:'absent',value:null,sourceState:'absent'});
+  assert.deepEqual(absent.available,{status:'absent',value:null,sourceState:'absent'});
 
   // Descriptor display is bound to the exact current hypothesis response and
   // candidate skill. Stale or transplanted R420 identity withholds only the
