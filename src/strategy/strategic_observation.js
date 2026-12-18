@@ -2,6 +2,7 @@
 'use strict';
 
 const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } = __require("src/strategy/opponent_runtime_state_belief.js");
+const { snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const ACTOR_OBSERVATION_OBJECT = Object;
@@ -970,6 +971,20 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
     for (const field of ['mode', 'variant', 'targetCount', 'cost', 'tokenCost', 'resourceCost']) {
       const value = safeScalar(action[field] ?? action.skill?.[field]);
       if (value !== undefined) projected[field] = value;
+    }
+    // Carry only the own-data operands the shared AdvancedResource reducer
+    // consumes. Explicit null means a known no-transition action; missing,
+    // inherited and accessor-backed slots remain unknown. Evidence strings
+    // and unrelated action metadata never enter the actor-observable view.
+    const resourceTransition = actorObservationOwnDataValue(action, 'resourceTransition');
+    if (resourceTransition !== undefined) {
+      try {
+        projected.resourceTransition = snapshotResourceTransition(resourceTransition);
+      } catch (_invalidTransitionError) {
+        // Resource-transition metadata does not determine whether the
+        // caller-certified candidate is legal. Keep malformed/accessor-backed
+        // transition operands unknown without rejecting the whole action set.
+      }
     }
     if (Array.isArray(action.targetIds)) {
       projected.targets = action.targetIds.map(id => targetRef(id, refs)).filter(Boolean);

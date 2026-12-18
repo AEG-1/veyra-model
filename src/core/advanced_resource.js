@@ -761,6 +761,55 @@ function applyResourceTransition(unit, transition) {
   return applyAdvancedResourceAction(unit, transition);
 }
 
+/**
+ * Preview an action's deterministic Advanced Resource transition without
+ * mutating the caller-owned combatant. The same own-data snapshotter and
+ * reducer used by Native/StrategicPolicy are reused so training features do
+ * not maintain a second copy of consume-at-cap, gain, or captured-formula
+ * semantics.
+ */
+function previewResourceTransition(unit, transition) {
+  if (transition == null) return null;
+  const safeTransition = snapshotResourceTransition(transition);
+  const formula = safeTransition && safeTransition.formula;
+  const maxOverride = formula && typeof formula === 'object'
+    ? formula.max ?? null
+    : (formula ? null : safeTransition.max ?? null);
+  const before = readAdvancedResource(unit, { max: maxOverride });
+  let alive;
+  let aliveDescriptor;
+  try {
+    aliveDescriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'alive') || null;
+  } catch (_reflectionError) {
+    throw new TypeError('Combatant alive field could not be safely snapshotted for resource preview');
+  }
+  if (aliveDescriptor && resourceTransitionHasOwn(aliveDescriptor, 'value')) {
+    alive = aliveDescriptor.value;
+  }
+  const previewUnit = {
+    resource: before.value,
+    resourceMax: before.max,
+    alive
+  };
+  const transitionResult = applyResourceTransition(previewUnit, safeTransition);
+  const after = readAdvancedResource(previewUnit);
+  return Object.freeze({
+    status: transitionResult?.status ?? 'applied',
+    before: before.value,
+    after: after.value,
+    delta: after.value - before.value,
+    max: after.max,
+    consumedBeforeGain: typeof transitionResult?.consumedBeforeGain === 'boolean'
+      ? transitionResult.consumedBeforeGain : null,
+    gainAllowed: typeof transitionResult?.gainAllowed === 'boolean'
+      ? transitionResult.gainAllowed : null,
+    requestedGain: typeof transitionResult?.requestedGain === 'number'
+      && Number.isFinite(transitionResult.requestedGain) ? transitionResult.requestedGain : null,
+    appliedGain: typeof transitionResult?.appliedGain === 'number'
+      && Number.isFinite(transitionResult.appliedGain) ? transitionResult.appliedGain : null
+  });
+}
+
 module.exports = {
   readAdvancedResource,
   previewInquisitorZealOwnerTurnGain,
@@ -768,6 +817,7 @@ module.exports = {
   applyAdvancedResourceAction,
   applyCapturedAdvancedResourceTransition,
   snapshotResourceTransition,
-  applyResourceTransition
+  applyResourceTransition,
+  previewResourceTransition
 };
 
