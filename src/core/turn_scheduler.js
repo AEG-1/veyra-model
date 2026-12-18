@@ -19,7 +19,7 @@ const TURN_SCHEDULER_ERROR = Error;
 // Engine marker for participants already issued by that exact module. Rows
 // without that prior identity continue through the existing structuredClone
 // boundary; this does not confer ownership on caller records or Proxies.
-const { cloneCombatantsPreservingExistingOwnership } = __require("src/core/effects.js");
+const { cloneCombatantsPreservingExistingOwnership } = require('./effects.js');
 function cloneSchedulerRoster(value) {
   const ownedSnapshot = cloneCombatantsPreservingExistingOwnership(value);
   return ownedSnapshot === null ? structuredClone(value) : ownedSnapshot;
