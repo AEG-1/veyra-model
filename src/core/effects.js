@@ -4894,6 +4894,10 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
       effectsAppendArrayValue(events,
         applyDamage(unit, bleedTickAmount, { source: 'bleed', tag: 'bleed_tick' }));
     }
+    // Bleed is the final ordered tick, so there is no following lifecycle
+    // boundary to detect a callback that changed its own source while the
+    // final damage transaction was preflighting/committing.
+    assertDotOwnerStartReadSetUnchanged(ownerStartReadSet);
     return events;
   } catch (ownerStartError) {
     rollbackDotOwnerStartTransaction(ownerStartSnapshot, ownerStartError);
