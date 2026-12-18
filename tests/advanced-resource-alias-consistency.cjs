@@ -502,6 +502,64 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
     'the deliberately failed restore leaves the original descriptor visibly unrecovered');
 }
 
+
+ 
+// A resource Proxy can poison Error.prototype.code during the first write and
+// then reject a later alias. Commit diagnostics must bypass the inherited
+// setter so the rollback still completes and the typed cause is preserved.
+{
+  const NativeError = Error;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDeleteProperty = Reflect.deleteProperty;
+  const originalCodeDescriptor = nativeGetOwnPropertyDescriptor(NativeError.prototype, 'code');
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const writeFailure = new NativeError('injected alias failure after prototype poison');
+  let setterCalls = 0;
+  let poisonInstalled = false;
+  let failure = null;
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'resource' && descriptor?.value === 75 && !poisonInstalled) {
+        poisonInstalled = true;
+        nativeDefineProperty(NativeError.prototype, 'code', {
+          configurable: true,
+          set() {
+            setterCalls += 1;
+            throw new NativeError('poisoned Error.prototype.code setter');
+          }
+        });
+      }
+      if (key === 'advancedResource' && descriptor?.value === 75) throw writeFailure;
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  try {
+    applyAdvancedResourceAction(unit);
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalCodeDescriptor) {
+      nativeDefineProperty(NativeError.prototype, 'code', originalCodeDescriptor);
+    } else {
+      nativeDeleteProperty(NativeError.prototype, 'code');
+    }
+  }
+  assert.ok(failure instanceof NativeError,
+    'resource commit failure retains the module-captured Error constructor');
+  assert.equal(failure.code, 'RESOURCE_TRANSITION_COMMIT_FAILED',
+    'commit diagnostics use an own data code instead of the poisoned inherited setter');
+  assert.equal(failure.field, 'advancedResource');
+  assert.strictEqual(failure.cause, writeFailure);
+  assert.equal(poisonInstalled, true);
+  assert.equal(setterCalls, 0, 'resource commit errors never dispatch through Error.prototype.code');
+  assert.equal(backing.resource, 50, 'prototype poisoning does not interrupt resource rollback');
+  assert.equal(backing.advancedResource, 50, 'the failed alias retains its original value');
+  assert.deepEqual(nativeGetOwnPropertyDescriptor(NativeError.prototype, 'code'), originalCodeDescriptor,
+    'the exact original Error.prototype.code descriptor is restored');
+}
+
+
 {
   let getterReads = 0;
   const unit = { resource: 25, resourceMax: 100 };
