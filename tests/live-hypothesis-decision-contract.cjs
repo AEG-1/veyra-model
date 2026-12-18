@@ -917,6 +917,63 @@ let presentationRanking;
     missingIdentityRanking.rankedCandidates[0].availabilityByWorld[0].candidatePresentation,
     'currentViewerDescriptorObservation'
   ), false, 'a schema label without full R420 identity must not be displayed');
+  const inheritedReadinessAction = {
+    ...baseAction,
+    currentViewerSkillDescriptor: {
+      ...baseAction.currentViewerSkillDescriptor,
+      descriptor: {
+        ...baseAction.currentViewerSkillDescriptor.descriptor,
+        descriptorMetadata: {
+          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
+          cooldownRemaining: null, chargesRemaining: null, available: null,
+          sourceFieldsPresent: ['unrelated_field'],
+          readinessSourceStates: {
+            cooldownRemaining: 'inherited', chargesRemaining: 'absent', available: 'absent'
+          }
+        }
+      }
+    }
+  };
+  const inheritedRanking = rankDescriptorAction(inheritedReadinessAction);
+  const inheritedObservation = inheritedRanking.rankedCandidates[0].availabilityByWorld[0]
+    .candidatePresentation.currentViewerDescriptorObservation;
+  assert.deepEqual(inheritedObservation.cooldownRemaining,
+    { status: 'inherited', value: null, sourceState: 'inherited' },
+    'inherited readiness fields remain distinct from absent fields');
+  assert.equal(inheritedRanking.rankedCandidates[0].status, 'ranked',
+    'inherited informational readiness fields do not alter candidate disposition');
+  assert.deepEqual(inheritedRanking.rankedCandidates[0].scoreRange, validScoreRange,
+    'inherited informational readiness fields do not alter policy scores');
+
+  for (const sourceState of ['undefined', 'empty_string']) {
+    const wireStateAction = {
+      ...baseAction,
+      currentViewerSkillDescriptor: {
+        ...baseAction.currentViewerSkillDescriptor,
+        descriptor: {
+          ...baseAction.currentViewerSkillDescriptor.descriptor,
+          descriptorMetadata: {
+            ...baseAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata,
+            cooldownRemaining: null,
+            readinessSourceStates: {
+              cooldownRemaining: sourceState,
+              chargesRemaining: 'number_zero',
+              available: 'null'
+            }
+          }
+        }
+      }
+    };
+    const wireStateRanking = rankDescriptorAction(wireStateAction);
+    const wireStateObservation = wireStateRanking.rankedCandidates[0].availabilityByWorld[0]
+      .candidatePresentation.currentViewerDescriptorObservation;
+    assert.deepEqual(wireStateObservation.cooldownRemaining,
+      { status: 'present_without_value', value: null, sourceState },
+      'null-normalized cooldown descriptors retain their distinct ' + sourceState + ' wire state');
+    assert.equal(wireStateRanking.rankedCandidates[0].status, 'ranked');
+    assert.deepEqual(wireStateRanking.rankedCandidates[0].scoreRange, validScoreRange);
+  }
+
 }
 // Direct-consumer boundary: unresolved legal candidates remain in the
 // published identity set, but never cross the policy scorer callback.
