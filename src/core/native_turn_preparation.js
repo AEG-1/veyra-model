@@ -725,6 +725,12 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
     providerEnemies[providerEnemies.length] = unit;
   }
 
+  // Preserve a separate sanitized snapshot for the later Recovery projection.
+  // That consumer also clones a roster after the Eruption provider returns;
+  // cloning the original roster there would re-enter unused dead-recipient
+  // shield accessors even though the first provider boundary was safe.
+  const recoveryProjectionRoster = structuredClone(providerRoster);
+
   let supplied;
   try {
     supplied = provider({
@@ -885,7 +891,10 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
       }
     }
   }
-  return { slashBase, turnBonus, evasionRolls: copiedEvasionRolls, enemies };
+  return {
+    slashBase, turnBonus, evasionRolls: copiedEvasionRolls, enemies,
+    recoveryProjectionRoster
+  };
 }
 
 function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider, {
@@ -896,7 +905,10 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
   // Build the exact owner-start projection on clones. The multiplier is
   // requested after target-owned DOTs (and after a due Eruption has created
   // its chain), but before the real branch has consumed any status or queue.
-  const projectedRoster = structuredClone(roster);
+  const recoverySourceRoster = hasChaosEruption && chaosEruptionInput?.recoveryProjectionRoster
+    ? chaosEruptionInput.recoveryProjectionRoster
+    : roster;
+  const projectedRoster = structuredClone(recoverySourceRoster);
   const projectedActor = byId(projectedRoster, actor.id);
   effects.tickStartOfOwnerTurn(projectedActor, { burnOutgoingPenaltyForAction: false });
   if (!projectedActor.alive || !(projectedActor.hp > 0)) return [];
