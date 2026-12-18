@@ -1630,11 +1630,39 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(recipient.alive, false);
   assert.equal(recipient.hp, 0);
 
+  const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorBattleKey: normalized.turn.key,
+    viewerUserId: normalized.me.userId,
+    viewerSide: normalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    skills: payload.me.skills.map((skill, index) => ({
+      id: skill.id,
+      name: skill.name,
+      targetType: skill.target,
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: R420.normalizeDescriptorMetadata(skill, index)
+    }))
+  });
   const provider = CurrentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider();
   const context = {
-    ...bridge.context,
+    rootConstruction: {
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
+    },
+    currentViewerSkillDescriptorBinding: descriptorBinding,
     gameClientState: payload,
     gameClientNormalizedState: normalized,
+    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
     gameClientBattleSide: 'ally',
     gameClientActorBattleKey: bridge.actorBattleKey,
     gameClientActorId: bridge.actorId,
