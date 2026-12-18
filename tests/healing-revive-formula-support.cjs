@@ -1439,6 +1439,56 @@ async function main() {
     field + ' destination rejection must preserve HP, alive, aggregate shield and Revive ledger');
   }
 
+  // A lethal Miracle Thread hit resets every shield source, including
+  // when ordinary absorption is bypassed. Reject any non-writable reset
+  // destination before HP, the Miracle Thread latch, or the shield ledger is
+  // changed.
+  {
+    const target = makeCombatant('r402-miracle-thread-reset-destination', 'ally', {
+      hp: 100, maxHP: 1000, className: 'Saint'
+    });
+    const originalLayer = Object.getOwnPropertyDescriptor(target, 'manaShieldLayer');
+    Object.defineProperty(target, 'manaShieldLayer', {
+      ...originalLayer,
+      writable: false
+    });
+    const descriptorsBefore = Object.getOwnPropertyDescriptors(target);
+    const stateBefore = {
+      hp: target.hp,
+      alive: target.alive,
+      shield: target.shield,
+      miracleThreadUsed: target.miracleThreadUsed,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns,
+      manaShieldLayer: target.manaShieldLayer,
+      miracleThreadHealCut: target.miracleThreadHealCut
+    };
+    assert.throws(
+      () => api.effects.applyDamage(target, 100, {
+        ignoreShield: true,
+        source: 'r402-miracle-thread-reset-destination',
+        tag: 'incoming_damage'
+      }),
+      error => error.code === 'STRATEGY_MIRACLE_THREAD_DAMAGE_STATE_INVALID'
+        && error.field === 'manaShieldLayer'
+        && error.reason === 'not_writable',
+      'a non-writable Miracle Thread reset destination must reject before mutation'
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptors(target), descriptorsBefore,
+      'the complete Miracle Thread destination preflight must preserve every own descriptor');
+    assert.deepEqual({
+      hp: target.hp,
+      alive: target.alive,
+      shield: target.shield,
+      miracleThreadUsed: target.miracleThreadUsed,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns,
+      manaShieldLayer: target.manaShieldLayer,
+      miracleThreadHealCut: target.miracleThreadHealCut
+    }, stateBefore,
+    'a failed Miracle Thread reset must leave HP, latches and shield state unchanged');
+  }
+
   // Descriptor-preflight also rejects a target HP accessor before its
   // callback can mutate a separately preflighted caller transaction (for
   // example, Black Sky Rain's caster queue) after the damage has committed.
