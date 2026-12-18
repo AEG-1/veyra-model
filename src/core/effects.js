@@ -4129,7 +4129,80 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     throw error;
   };
 
-  const ownData = (record, field, label, required = true) => {
+  const readSet = new EFFECTS_ARRAY_CONSTRUCTOR();
+  const sameDescriptor = (left, right) => {
+    if (left === null || right === null) return left === right;
+    const leftData = effectsHasOwnProperty(left, 'value');
+    const rightData = effectsHasOwnProperty(right, 'value');
+    return leftData === rightData
+      && left.enumerable === right.enumerable
+      && left.configurable === right.configurable
+      && (leftData
+        ? left.writable === right.writable && EFFECTS_OBJECT_IS(left.value, right.value)
+        : left.get === right.get && left.set === right.set);
+  };
+  const rememberRead = (record, field, descriptor) => {
+    const expected = descriptor || null;
+    for (let index = 0; index < readSet.length; index += 1) {
+      const entry = readSet[index];
+      if (entry.record !== record || entry.field !== field) continue;
+      if (!sameDescriptor(entry.descriptor, expected)) {
+        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+          'A cleanse input changed while its read set was being captured',
+          { field: EFFECTS_STRING_CONSTRUCTOR(field), reason: 'snapshot_changed' });
+      }
+      return;
+    }
+    if (readSet.length >= EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH
+        * EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+        'Blessed Recovery cleanse read set exceeded its bound',
+        { field: EFFECTS_STRING_CONSTRUCTOR(field), reason: 'read_set_limit' });
+    }
+    effectsAppendArrayValue(readSet, { record, field, descriptor: expected });
+  };
+  const validateReadSet = () => {
+    for (let index = 0; index < readSet.length; index += 1) {
+      const entry = readSet[index];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.field) || null;
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!sameDescriptor(current, entry.descriptor)) return false;
+    }
+    return true;
+  };
+  const restoreReadSet = () => {
+    for (let index = 0; index < readSet.length; index += 1) {
+      const entry = readSet[index];
+      let current;
+      try {
+        current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.field) || null;
+      } catch (_reflectionError) {
+        current = null;
+      }
+      if (sameDescriptor(current, entry.descriptor)) continue;
+      try {
+        if (entry.descriptor === null) {
+          EFFECTS_REFLECT_DELETE_PROPERTY(entry.record, entry.field);
+        } else {
+          EFFECTS_REFLECT_DEFINE_PROPERTY(entry.record, entry.field, entry.descriptor);
+        }
+      } catch (_rollbackError) {
+        // Verify the complete set below; a Proxy may reject a restore while
+        // leaving the original own descriptor intact.
+      }
+    }
+    if (!validateReadSet()) {
+      reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ROLLBACK_FAILED',
+        'Blessed Recovery cleanse read set could not be restored after a late mutation',
+        { reason: 'read_set_rollback_failed' });
+    }
+  };
+
+  const ownData = (record, field, label, required = true, track = true) => {
     if (!record || (typeof record !== 'object' && typeof record !== 'function')) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         label + ' must be an object with own data fields', { field });
@@ -4148,7 +4221,10 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           label + '.' + field + ' must not be inherited or uninspectable',
           { field, reason: inherited.status === 'present' ? 'inherited' : 'reflection_failure' });
       }
-      if (!required) return { present: false, value: undefined, descriptor: null };
+      if (!required) {
+        if (track) rememberRead(record, field, null);
+        return { present: false, value: undefined, descriptor: null };
+      }
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         label + '.' + field + ' requires an own data property', { field, reason: 'missing_own_data' });
     }
@@ -4156,6 +4232,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         label + '.' + field + ' must be an own data property', { field, reason: 'accessor' });
     }
+    if (track) rememberRead(record, field, descriptor);
     return { present: true, value: descriptor.value, descriptor };
   };
 
@@ -4198,7 +4275,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   }
 
   const snapshotParentArray = (field, label, sparsePolicy) => {
-    const parent = ownData(recipient, field, 'recipient');
+    const parent = ownData(recipient, field, 'recipient', true, false);
     const array = parent.value;
     let isArray;
     try {
@@ -4225,6 +4302,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         label + ' length must be an own bounded safe integer', { field, reason: 'invalid_length' });
     }
+    rememberRead(array, 'length', lengthDescriptor);
     const entries = new EFFECTS_ARRAY_CONSTRUCTOR();
     for (let index = 0; index < lengthDescriptor.value; index += 1) {
       let slot;
@@ -4236,6 +4314,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           { field, index, reason: 'reflection_failure' });
       }
       if (!slot) {
+        rememberRead(array, EFFECTS_STRING_CONSTRUCTOR(index), null);
         if (sparsePolicy === 'skip') continue;
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           label + '[' + index + '] must be a dense own-data entry',
@@ -4246,6 +4325,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           label + '[' + index + '] must be an own data property',
           { field, index, reason: 'accessor' });
       }
+      rememberRead(array, EFFECTS_STRING_CONSTRUCTOR(index), slot);
       effectsAppendArrayValue(entries, { index, value: slot.value });
     }
     return { field, label, parentDescriptor: parent.descriptor, array, entries };
