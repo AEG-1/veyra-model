@@ -192,6 +192,27 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
     'the direct hypothesis builder must reject Proxy source sidecars before structuredClone can inspect them');
   }
 
+  // structuredClone discards custom prototypes. Reject an inherited Taunt
+  // tuple on the original caster before that inherited source state vanishes.
+  let inheritedCasterGetterCalls = 0;
+  const inheritedCaster = structuredClone(tauntBaseline);
+  const inheritedCasterPrototype = {};
+  Object.defineProperty(inheritedCasterPrototype, 'tauntTurnsRemaining', {
+    enumerable: true,
+    get() {
+      inheritedCasterGetterCalls += 1;
+      throw new Error('Inherited caster Taunt getter must not execute');
+    }
+  });
+  Object.setPrototypeOf(inheritedCaster[2], inheritedCasterPrototype);
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: inheritedCaster, sourceCursor, hypothesisGroups: tauntGroups
+  }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+  'an inherited caster Taunt field must be rejected before structuredClone normalizes its prototype');
+  assert.equal(inheritedCasterGetterCalls, 0,
+    'the direct materializer must reject inherited caster Taunt state without invoking its getter');
+
   const missingSourceLedger = structuredClone(tauntBaseline);
   delete missingSourceLedger[2].sourceFieldStates;
   assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
