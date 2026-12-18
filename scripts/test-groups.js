@@ -173,7 +173,8 @@ const TEST_GROUPS = Object.freeze({
   'historical-data': Object.freeze([
     'tests/raw-event-actor-target-skill-crosswalk.cjs',
     'tests/capture-manifest-loadout-evidence-r247-r439.cjs',
-    'tests/capture-token-balance-reconciliation-r430.cjs'
+    'tests/capture-token-balance-reconciliation-r430.cjs',
+    'tests/r509-token-cost-evidence-tranche-contract.cjs'
   ]),
   'repository-build-integrity': Object.freeze([
     'tests/repository-structure-audit.cjs',
