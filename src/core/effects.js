@@ -7356,6 +7356,77 @@ function inspectMiracleThreadHealCut(unit, {
   return value;
 }
 
+// Taunt and Bleed each commit their own verified tuple. Owner-end also
+// commits the Party AP ledger, whose final source recheck can still reject
+// after either tuple has been written (for example, a later Proxy descriptor
+// trap can change the Party AP source). Keep those earlier lifecycle writes
+// inside the same failure boundary: if the following ledger commit rejects,
+// restore both tuples to their exact pre-owner-end descriptors.
+function restoreOwnerTurnStatusDescriptors(unit, tauntState, bleedStatus, cause) {
+  let rollbackFailureField = null;
+  const restore = (field, descriptor) => {
+    try {
+      EFFECTS_REFLECT_DEFINE_PROPERTY(unit, field, descriptor);
+    } catch (_rollbackError) {
+      // The two complete descriptor sweeps below decide whether rollback
+      // actually succeeded; a Proxy's Boolean acknowledgement is insufficient.
+    }
+  };
+
+  for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+    const field = TAUNT_STATUS_FIELDS[fieldIndex];
+    restore(field, tauntState.descriptors[field]);
+  }
+  restore('bleedStacks', bleedStatus.stacksDescriptor);
+  restore('bleedTurns', bleedStatus.turnsDescriptor);
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let fieldIndex = 0; fieldIndex < TAUNT_STATUS_FIELDS.length; fieldIndex += 1) {
+      const field = TAUNT_STATUS_FIELDS[fieldIndex];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+      } catch (_reflectionError) {
+        if (rollbackFailureField === null) rollbackFailureField = field;
+        continue;
+      }
+      if (!sameTauntOwnDataDescriptor(actual, tauntState.descriptors[field])
+          && rollbackFailureField === null) {
+        rollbackFailureField = field;
+      }
+    }
+
+    const bleedFields = ['bleedStacks', 'bleedTurns'];
+    const bleedDescriptors = [
+      bleedStatus.stacksDescriptor, bleedStatus.turnsDescriptor
+    ];
+    for (let fieldIndex = 0; fieldIndex < bleedFields.length; fieldIndex += 1) {
+      const field = bleedFields[fieldIndex];
+      let actual;
+      try {
+        actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+      } catch (_reflectionError) {
+        if (rollbackFailureField === null) rollbackFailureField = field;
+        continue;
+      }
+      if (!sameBleedOwnDataDescriptor(actual, bleedDescriptors[fieldIndex])
+          && rollbackFailureField === null) {
+        rollbackFailureField = field;
+      }
+    }
+  }
+
+  if (rollbackFailureField !== null) {
+    const error = new EFFECTS_ERROR_CONSTRUCTOR(
+      'Owner-turn lifecycle rollback failed after a later ledger commit rejected'
+    );
+    error.code = 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED';
+    error.field = rollbackFailureField;
+    error.cause = cause;
+    throw error;
+  }
+}
+
 function advanceOwnerTurn(unit) {
   const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
@@ -7446,36 +7517,38 @@ function advanceOwnerTurn(unit) {
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
-  // Commit the caster-owned Taunt tuple before other owner-end writes. A
-  // swallowed or re-entrant Proxy setter must not leave its aura active after
-  // the Engine reports that this owner turn has advanced.
-  if (tauntStateBefore.turns > 0) {
-    writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
-  }
-  // Consume the Bleed owner-end clock through the same verified paired
-  // transaction used by application. Place it before unrelated owner-turn
-  // writes so a no-op or re-entrant counter setter cannot silently preserve an
-  // active clock or leave the stack/clock pair half-expired.
-  if (dotOwnerTurnWasPrepared && bleedTurnsBefore > 0) {
-    const bleedWrites = [{
-      field: 'bleedTurns',
-      value: bleedTurnsAfter,
-      beforeDescriptor: bleedStatus.turnsDescriptor
-    }];
-    if (bleedTurnsAfter === 0) {
-      effectsAppendArrayValue(bleedWrites, {
-        field: 'bleedStacks',
-        value: bleedStacksAfter,
-        beforeDescriptor: bleedStatus.stacksDescriptor
-      });
+  // These three writes form one owner-end prelude. Taunt and Bleed each
+  // verify their own tuple, while Party AP performs a final source/destination
+  // reflection pass after those writes. If that later pass rejects, restore the
+  // already-written Taunt and Bleed tuples before returning the error; a failed
+  // owner-end must not consume one effect clock while leaving the other ledger
+  // unadvanced.
+  try {
+    if (tauntStateBefore.turns > 0) {
+      writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
     }
-    writeBleedDataFields(unit, bleedWrites);
+    if (dotOwnerTurnWasPrepared && bleedTurnsBefore > 0) {
+      const bleedWrites = [{
+        field: 'bleedTurns',
+        value: bleedTurnsAfter,
+        beforeDescriptor: bleedStatus.turnsDescriptor
+      }];
+      if (bleedTurnsAfter === 0) {
+        effectsAppendArrayValue(bleedWrites, {
+          field: 'bleedStacks',
+          value: bleedStacksAfter,
+          beforeDescriptor: bleedStatus.stacksDescriptor
+        });
+      }
+      writeBleedDataFields(unit, bleedWrites);
+    }
+    partyArmorPenOwnerTurnPlan.commit();
+  } catch (ownerTurnCommitError) {
+    restoreOwnerTurnStatusDescriptors(
+      unit, tauntStateBefore, bleedStatus, ownerTurnCommitError
+    );
+    throw ownerTurnCommitError;
   }
-
-  // Complete the Party AP destination reflection pass and final source
-  // recheck before any unrelated owner-turn field is mutated. Proxy descriptor
-  // traps must not turn a rejected AP expiry into a partially advanced turn.
-  partyArmorPenOwnerTurnPlan.commit();
   if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
   }

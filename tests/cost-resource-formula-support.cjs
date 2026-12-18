@@ -100,7 +100,7 @@ function runTokenAction({
   });
   const action = {
     actorId: actor.id,
-    skill: { name: 'TokenProbe', kind: 'utility', cost: 0 },
+    skill: { name: 'TokenProbe', kind: 'utility', cost },
     tokenTransition: {
       cost,
       gain,

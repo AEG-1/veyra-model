@@ -1530,9 +1530,16 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     myBattleSide: 'ally'
   });
   const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
-  assert.ok(actor);
+  const opponent = bridge.roster.find(unit => unit.side === 'enemy');
+  assert.ok(actor && opponent);
   assert.equal(actor.class, 'Mage');
   assert.equal(actor.tokens, 0);
+  // The opponent's token maximum is not part of the actor's affordability
+  // decision. Keep an own-undefined opponent value while the production R244
+  // provider reports the actor's independently unaffordable Fireball.
+  Object.defineProperty(opponent, 'tokensMax', {
+    value: undefined, enumerable: true, configurable: true, writable: true
+  });
 
   // Use the public production composition exactly as the browser does:
   // its catalog and R385/R423/R447 providers are owned, not test-injected.
