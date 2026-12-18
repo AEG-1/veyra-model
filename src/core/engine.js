@@ -3257,24 +3257,29 @@ function riderSnapshotSameOwnDescriptor(left, right) {
   return left.get === right.get && left.set === right.set;
 }
 
-function riderSnapshotDescriptorSetMatches(snapshot) {
+function riderSnapshotDescriptorSetMismatch(snapshot) {
   try {
-    if (RIDER_SNAPSHOT_GET_PROTOTYPE_OF(snapshot.target) !== snapshot.prototype) return false;
+    if (RIDER_SNAPSHOT_GET_PROTOTYPE_OF(snapshot.target) !== snapshot.prototype) return 'prototype';
     const currentKeys = RIDER_SNAPSHOT_REFLECT_OWN_KEYS(snapshot.target);
-    if (currentKeys.length !== snapshot.keys.length) return false;
+    if (currentKeys.length !== snapshot.keys.length) {
+      return 'own_keys_length:' + currentKeys.length + ':expected:' + snapshot.keys.length;
+    }
     for (let index = 0; index < snapshot.keys.length; index += 1) {
       const key = snapshot.keys[index];
       let present = false;
       for (let currentIndex = 0; currentIndex < currentKeys.length; currentIndex += 1) {
         if (currentKeys[currentIndex] === key) { present = true; break; }
       }
-      if (!present) return false;
+      const safeKey = typeof key === 'symbol' ? 'symbol:' + (key.description || 'unnamed') : 'string:' + key;
+      if (!present) return 'missing_key:' + safeKey;
       const current = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
-      if (!riderSnapshotSameOwnDescriptor(current, snapshot.descriptors[index])) return false;
+      if (!riderSnapshotSameOwnDescriptor(current, snapshot.descriptors[index])) {
+        return 'descriptor:' + safeKey;
+      }
     }
-    return true;
+    return null;
   } catch (_reflectionError) {
-    return false;
+    return 'reflection_failure';
   }
 }
 
@@ -3282,15 +3287,13 @@ function assertRiderSnapshotIntrinsicsUnchanged() {
   const guard = initializeRiderSnapshotIntrinsicGuard();
   for (let index = 0; index < guard.prototypeSnapshots.length; index += 1) {
     const snapshot = guard.prototypeSnapshots[index];
-    if (!riderSnapshotDescriptorSetMatches(snapshot)) {
-      rejectRiderOutcomeSnapshot('prototype:' + snapshot.label);
-    }
+    const mismatch = riderSnapshotDescriptorSetMismatch(snapshot);
+    if (mismatch !== null) rejectRiderOutcomeSnapshot('prototype:' + snapshot.label + ':' + mismatch);
   }
   for (let index = 0; index < guard.constructorSnapshots.length; index += 1) {
     const snapshot = guard.constructorSnapshots[index];
-    if (!riderSnapshotDescriptorSetMatches(snapshot)) {
-      rejectRiderOutcomeSnapshot('constructor:' + snapshot.label);
-    }
+    const mismatch = riderSnapshotDescriptorSetMismatch(snapshot);
+    if (mismatch !== null) rejectRiderOutcomeSnapshot('constructor:' + snapshot.label + ':' + mismatch);
   }
   for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index += 1) {
     const name = RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index];
