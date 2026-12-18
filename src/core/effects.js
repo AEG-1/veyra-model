@@ -4502,7 +4502,13 @@ function captureDotOwnerStartTransaction(unit) {
   }
   for (let index = 0; index < DOT_OWNER_START_LAYER_FIELDS.length; index += 1) {
     const key = DOT_OWNER_START_LAYER_FIELDS[index];
-    const parent = rootEntries.find(entry => entry.key === key);
+    let parent = null;
+    for (let rootIndex = 0; rootIndex < rootEntries.length; rootIndex += 1) {
+      if (rootEntries[rootIndex].key === key) {
+        parent = rootEntries[rootIndex];
+        break;
+      }
+    }
     if (!parent || !parent.descriptor
         || !effectsHasOwnProperty(parent.descriptor, 'value')
         || !parent.descriptor.value || typeof parent.descriptor.value !== 'object') continue;
