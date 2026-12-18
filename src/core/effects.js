@@ -684,8 +684,16 @@ function snapshotCombatantRowForPolicy(value, field) {
   } catch (_reflectionError) {
     aegisEngineSnapshotFailure(field, 'row_reflection_failed');
   }
-  if (!value || typeof value !== 'object' || isArray
-      || (prototype !== EFFECTS_OBJECT_PROTOTYPE && prototype !== null)) {
+  let ordinaryPrototype = prototype === EFFECTS_OBJECT_PROTOTYPE || prototype === null;
+  if (!ordinaryPrototype) {
+    try {
+      ordinaryPrototype = prototype
+        && EFFECTS_OBJECT_GET_PROTOTYPE_OF(prototype) === null;
+    } catch (_reflectionError) {
+      aegisEngineSnapshotFailure(field, 'row_prototype_reflection_failed');
+    }
+  }
+  if (!value || typeof value !== 'object' || isArray || !ordinaryPrototype) {
     aegisEngineSnapshotFailure(field, 'row_shape_invalid');
   }
   if (!keys || keys.length > EFFECTS_NATIVE_SNAPSHOT_MAX_MEMBERS) {
