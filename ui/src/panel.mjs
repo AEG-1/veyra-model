@@ -423,7 +423,7 @@ export function mountVeyraStatusPanel({
     ]);
     if (statusValue !== null) result.status = statusValue;
     const actorTurnStatus = displayEnum(value, 'actorTurnStatus', [
-      'current_viewer_actor_verified', 'not_eligible', 'unverified', 'unresolved'
+      'current_viewer_actor_verified', 'not_eligible', 'not_observed', 'unverified', 'unresolved'
     ]);
     if (actorTurnStatus !== null) result.actorTurnStatus = actorTurnStatus;
     const eligibilityReasons = displayArrayRows(
@@ -443,7 +443,8 @@ export function mountVeyraStatusPanel({
       };
     }
     const partyLeadershipStatus = displayEnum(value, 'partyLeadershipStatus', [
-      'not_required', 'verified', 'not_verified', 'unresolved'
+      'not_required_1v1', 'verified_match_leader', 'not_match_leader',
+      'match_leader_status_unavailable', 'not_observed'
     ]);
     if (partyLeadershipStatus !== null) result.partyLeadershipStatus = partyLeadershipStatus;
     const numericDisplayFields = [
@@ -459,10 +460,11 @@ export function mountVeyraStatusPanel({
       if (number !== null) result[key] = number;
     }
     const enumDisplayFields = [
-      ['candidateAvailability', ['available', 'unavailable', 'unresolved']],
+      ['candidateAvailability', ['available', 'none', 'not_observed']],
       ['candidateSetStatus', [
-        'complete_for_current_viewer_inventory', 'completeness_unverified',
-        'incomplete', 'unresolved'
+        'complete_for_current_viewer_inventory',
+        'complete_for_current_viewer_inventory_no_candidates',
+        'completeness_unverified', 'not_observed'
       ]]
     ];
     for (let fieldIndex = 0; fieldIndex < enumDisplayFields.length; fieldIndex += 1) {
@@ -512,7 +514,7 @@ export function mountVeyraStatusPanel({
     if (isDisplayRecord(requestOutcome)) {
       result.requestOutcome = {
         status: displayEnum(requestOutcome, 'status', [
-          'disabled', 'not_sent', 'pending', 'accepted', 'rejected', 'ambiguous'
+          'disabled', 'not_attempted', 'not_sent', 'pending', 'accepted', 'rejected', 'ambiguous'
         ]),
         requestSent: displayBoolean(requestOutcome, 'requestSent')
       };
@@ -520,7 +522,8 @@ export function mountVeyraStatusPanel({
     const reconciliation = ownDataValue(value, 'reconciliation');
     if (isDisplayRecord(reconciliation)) {
       const reconciliationStatus = displayEnum(reconciliation, 'status', [
-        'no_pending_submission', 'reconciled', 'pending', 'ambiguous', 'not_required'
+        'no_pending_submission', 'reconciled', 'pending', 'ambiguous', 'not_required',
+        'not_observed', 'reconciliation_error'
       ]);
       if (reconciliationStatus !== null) result.reconciliation = { status: reconciliationStatus };
     }
@@ -529,7 +532,9 @@ export function mountVeyraStatusPanel({
     if (isDisplayRecord(hypothesis)) {
       const projectedHypothesis = {
         status: displayEnum(hypothesis, 'status', [
-          'conditional_live_analysis', 'complete_live_analysis', 'unresolved', 'not_available'
+          'conditional_live_analysis', 'complete_live_analysis', 'incomplete_coverage',
+          'not_configured', 'no_actionable_hypothesis_worlds', 'unavailable',
+          'not_observed', 'unresolved', 'not_available'
         ]),
         worldCount: boundedDisplayInteger(ownDataValue(hypothesis, 'worldCount'), 0, 256),
         hypothesisSetComplete: displayBoolean(hypothesis, 'hypothesisSetComplete'),
@@ -543,6 +548,7 @@ export function mountVeyraStatusPanel({
             'withheld_unresolved_action_outcomes',
             'withheld_unbound_source',
             'no_recommendation',
+            'not_observed',
             'selected'
           ]),
           liveSubmissionAuthorized: displayBoolean(recommendation, 'liveSubmissionAuthorized')
@@ -575,8 +581,8 @@ export function mountVeyraStatusPanel({
         missingCellCount: boundedDisplayInteger(ownDataValue(multiWorld, 'missingCellCount'), 0, 65536),
         horizonPlies: boundedDisplayInteger(ownDataValue(multiWorld, 'horizonPlies'), 0, 160),
         recommendationStatus: displayEnum(multiWorld, 'recommendationStatus', [
-          'conditional_robust_candidate', 'robust_tie', 'withheld_unresolved_outcomes',
-          'withheld_incomplete_grid', 'not_available'
+          'conditional_robust_candidate', 'withheld_robust_tie', 'not_observed',
+          'robust_tie', 'withheld_unresolved_outcomes', 'withheld_incomplete_grid', 'not_available'
         ]),
         qualification: displayEnum(multiWorld, 'qualification', ['research_only_unqualified']),
         liveSubmissionAuthorized: displayBoolean(multiWorld, 'liveSubmissionAuthorized')
@@ -672,12 +678,18 @@ export function mountVeyraStatusPanel({
     }
 
     const candidateCount = boundedDisplayInteger(ownDataValue(result, 'legalActionCount'));
+    const coverageStatus = ownDataValue(result, 'candidateSetStatus');
+    const completeEmptyCandidateSet = candidateCount === 0
+      && coverageStatus === 'complete_for_current_viewer_inventory_no_candidates';
     if (candidateCount !== null) {
-      const coverageStatus = ownDataValue(result, 'candidateSetStatus');
-      const coverage = coverageStatus === 'complete_for_current_viewer_inventory'
-        ? 'same-response inventory coverage verified'
-        : 'candidate-set completeness unverified';
-      lines.push('Engine candidates: ' + String(candidateCount) + ' returned; ' + coverage + '.');
+      if (completeEmptyCandidateSet) {
+        lines.push('Engine candidates: none; same-response inventory coverage verified; no eligible actions.');
+      } else {
+        const coverage = coverageStatus === 'complete_for_current_viewer_inventory'
+          ? 'same-response inventory coverage verified'
+          : 'candidate-set completeness unverified';
+        lines.push('Engine candidates: ' + String(candidateCount) + ' returned; ' + coverage + '.');
+      }
     } else {
       lines.push('Engine candidates: count not observed.');
     }
@@ -689,7 +701,9 @@ export function mountVeyraStatusPanel({
     const plannerRecommendationStatus = ownDataValue(multiWorld, 'recommendationStatus');
     const selectedAction = ownDataValue(result, 'selectedAction');
     const selectedStatus = ownDataValue(selectedAction, 'status');
-    if (selectedStatus === 'selected') {
+    if (completeEmptyCandidateSet) {
+      lines.push('Engine selection: unavailable because the verified inventory contains no eligible actions.');
+    } else if (selectedStatus === 'selected') {
       const actionType = ownDataValue(selectedAction, 'actionType');
       const actionLabel = actionType === 'skill' ? 'skill action'
         : actionType === 'other' ? 'other action' : 'action type not observed';

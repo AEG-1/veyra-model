@@ -1616,6 +1616,150 @@ assert.throws(
 }
 
 
+// Damage destination validation is part of the Frostfire owner-start
+// transaction. A readonly HP slot must reject before the parent ledger is
+// replaced, even though the Frostfire rows themselves are valid and writable.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-readonly-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
+  Object.defineProperty(unit, 'hp', {
+    value: 1000, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1000);
+  assert.strictEqual(unit.frostfireEffects, originalParent,
+    'invalid HP destination must not consume or replace the Frostfire parent');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// A scheduled Frostfire tick can round to zero before its final remainder.
+// applyDamage(0) still validates HP/alive write destinations, so the zero tick
+// must not consume its owner-start clock ahead of that validation.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-owner-start-zero-rounded-tick-preflight',
+    side: 'enemy', maxHP: 1, hp: 1
+  });
+  addFrostfire(unit, 1, 3);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
+  Object.defineProperty(unit, 'hp', {
+    value: 1, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1);
+  assert.strictEqual(unit.frostfireEffects, originalParent,
+    'a zero-rounded tick must not consume the Frostfire parent before HP preflight');
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 1);
+  assert.equal(originalRow.turnsRemaining, 3);
+}
+
+// The full ordered owner-start sequence preflights its later DoT damage before
+// the earlier Frostfire tick can publish a replacement parent or marker.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-poison-owner-start-readonly-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(unit, 100, 2);
+  api.effects.addPoison(unit, 2);
+  const originalParent = unit.frostfireEffects;
+  const originalRow = originalParent[0];
+  Object.defineProperty(unit, 'hp', {
+    value: 1000, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1000);
+  assert.strictEqual(unit.frostfireEffects, originalParent);
+  assert.strictEqual(unit.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(unit.poisonTurns, 2,
+    'the later Poison state remains unchanged when the shared owner-start preflight fails');
+  assert.equal(unit.poisoned, true);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+// Poison owner-start can also produce an explicit zero-damage event for a
+// tiny-HP target. The phase still executes applyDamage(0), so its destination
+// validation must happen before the phase marker or any earlier effect writes.
+{
+  const unit = makeCombatant({
+    id: 'poison-owner-start-zero-rounded-tick-preflight',
+    side: 'enemy', maxHP: 1, hp: 1
+  });
+  api.effects.addPoison(unit, 2);
+  Object.defineProperty(unit, 'hp', {
+    value: 1, enumerable: true, configurable: true, writable: false
+  });
+
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(unit.hp, 1);
+  assert.equal(unit.poisonTurns, 2);
+  assert.equal(unit.poisoned, true);
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'a zero-rounded Poison tick must not consume the shared owner-start marker');
+}
+
+// A parent defineProperty trap may re-enter and invalidate HP after the initial
+// read-side check. The post-publication preflight must restore the old parent
+// before reporting the new destination failure.
+{
+  const backing = makeCombatant({
+    id: 'frostfire-owner-start-parent-reentry-hp-preflight',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  addFrostfire(backing, 100, 2);
+  const originalParent = backing.frostfireEffects;
+  const originalRow = originalParent[0];
+  let hpRewritten = false;
+  const proxy = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects' && !hpRewritten) {
+        hpRewritten = true;
+        const hpDescriptor = Object.getOwnPropertyDescriptor(target, 'hp');
+        Object.defineProperty(target, 'hp', {
+          ...hpDescriptor,
+          writable: false
+        });
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  assert.throws(() => tickFrostfireWhenDue(proxy), error =>
+    error?.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(hpRewritten, true);
+  assert.equal(backing.hp, 1000);
+  assert.strictEqual(backing.frostfireEffects, originalParent,
+    'a re-entrant invalidation must roll the just-published Frostfire parent back');
+  assert.strictEqual(backing.frostfireEffects[0], originalRow);
+  assert.equal(originalRow.remainingDamage, 100);
+  assert.equal(originalRow.turnsRemaining, 2);
+  assert.equal(backing.dotOwnerStartTicksApplied, false);
+}
+
 // The same cross-tick rollback includes nested source-owned shield balances.
 // Frostfire and Poison consume the Oath layer to 40 before the Burn HP
 // descriptor fails; both the aggregate shield and original layer object must
