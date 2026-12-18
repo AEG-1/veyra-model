@@ -626,6 +626,67 @@ function materialScore(units, weights = {}) {
       'R455 observation feature extraction must not read a unit public accessor');
   }
 
+  {
+    let stateGetterCalls = 0;
+    const knownActor = r455ActorFeatureRecord();
+    const input = { actorId: knownActor.id };
+    Object.defineProperty(input, 'state', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        stateGetterCalls += 1;
+        throw new Error('R455 knownness state getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(input), error =>
+      error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+        && error.unknownInputs.some(row => row.field === 'actor'
+          && row.state === 'missing_actor'));
+    assert.equal(stateGetterCalls, 0,
+      'the exported R455 knownness boundary must descriptor-read its state wrapper');
+  }
+
+  {
+    let actorIdGetterCalls = 0;
+    const knownActor = r455ActorFeatureRecord();
+    const input = { state: { combatants: [knownActor] } };
+    Object.defineProperty(input, 'actorId', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        actorIdGetterCalls += 1;
+        throw new Error('R455 knownness actorId getter must not execute');
+      }
+    });
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(input), error =>
+      error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+        && error.unknownInputs.some(row => row.field === 'actor'
+          && row.state === 'missing_actor'));
+    assert.equal(actorIdGetterCalls, 0,
+      'the exported R455 knownness boundary must descriptor-read its actor reference');
+  }
+
+  {
+    let idCoercionCalls = 0;
+    const coerciveId = {};
+    Object.defineProperty(coerciveId, 'toString', {
+      get() {
+        idCoercionCalls += 1;
+        throw new Error('R455 actor id coercion must not execute');
+      }
+    });
+    const actor = r455ActorFeatureRecord();
+    actor.id = coerciveId;
+    assert.throws(() => PolicyRuntime.assertActorFeatureKnownness({
+      state: { combatants: [actor] },
+      actorId: 'r455-knownness-actor'
+    }), error => error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE'
+      && error.unknownInputs.some(row => row.field === 'actor'
+        && row.state === 'missing_actor'));
+    assert.equal(idCoercionCalls, 0,
+      'actor identity normalization must reject object IDs without coercion hooks');
+  }
+
   let poisonGetterCalls = 0;
   const poisonSource = materialUnit('material-ally', 'ally', { poisonTurns: 2 });
   const poisonProxy = new Proxy(poisonSource, {
