@@ -23,6 +23,7 @@ const ARRAY_JOIN = Array.prototype.join;
 const TYPE_ERROR = TypeError;
 const ERROR = Error;
 const RANGE_ERROR = RangeError;
+const STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 
 function hasOwn(value, key) {
   return REFLECT_APPLY(HAS_OWN_PROPERTY, value, [key]);
@@ -238,6 +239,17 @@ function tokenReadinessFailure(field, reason) {
     'Native token ledger readiness failed its ' + reason + ' contract', { field, reason });
 }
 
+function isSha256Hex(value) {
+  if (typeof value !== 'string' || value.length !== 64) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = REFLECT_APPLY(STRING_CHAR_CODE_AT, value, [index]);
+    if (!((code >= 48 && code <= 57)
+        || (code >= 65 && code <= 70)
+        || (code >= 97 && code <= 102))) return false;
+  }
+  return true;
+}
+
 function ownEnumerableDataValue(record, field, label) {
   let descriptor;
   try {
@@ -295,6 +307,28 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
     providerId = ownEnumerableDataValue(decisionBinding, 'providerId', 'runtimeDecisionBinding.providerId');
     if (typeof providerId !== 'string' || !providerId.trim()) {
       tokenReadinessFailure('runtimeDecisionBinding.providerId', 'missing_or_invalid');
+    }
+    if (providerId === CURRENT_VIEWER_TOKEN_PROVIDER_ID) {
+      const decisionKey = ownEnumerableDataValue(
+        decisionBinding, 'decisionKey', 'runtimeDecisionBinding.decisionKey');
+      if (typeof decisionKey !== 'string' || decisionKey.length === 0) {
+        tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'missing_or_invalid');
+      }
+      const decisionStateSha256 = ownEnumerableDataValue(
+        decisionBinding, 'decisionStateSha256', 'runtimeDecisionBinding.decisionStateSha256');
+      if (!isSha256Hex(decisionStateSha256)) {
+        tokenReadinessFailure('runtimeDecisionBinding.decisionStateSha256', 'not_sha256_hex');
+      }
+      const invocation = ownEnumerableDataValue(
+        decisionBinding, 'invocation', 'runtimeDecisionBinding.invocation');
+      if (!NUMBER_IS_SAFE_INTEGER(invocation) || invocation < 1) {
+        tokenReadinessFailure('runtimeDecisionBinding.invocation', 'not_positive_safe_integer');
+      }
+      const providerConfigSha256 = ownEnumerableDataValue(
+        decisionBinding, 'providerConfigSha256', 'runtimeDecisionBinding.providerConfigSha256');
+      if (!isSha256Hex(providerConfigSha256)) {
+        tokenReadinessFailure('runtimeDecisionBinding.providerConfigSha256', 'not_sha256_hex');
+      }
     }
   }
 
