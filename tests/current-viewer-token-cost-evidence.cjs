@@ -1764,8 +1764,14 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   assert.equal(candidate.actorId, bridge.actorId);
   assert.equal(candidate.targetId, recipient.id);
   assert.equal(candidate.skill.name, 'Revive');
-  assert.equal(candidate.tokenTransition.cost, 10);
-  assert.equal(candidate.tokenTransition.gain, 0);
+  assert.deepEqual(candidate.tokenTransition, {
+    cost: 10,
+    gain: 0,
+    max: 40,
+    costPhase: 'before_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  }, 'the issued Native candidate must retain the shared contract ledger unchanged');
   assert.equal(candidate.legalityEvidence.tokenCost.source, 'data/skill_book.json');
   assert.equal(candidate.legalityEvidence.tokenCost.authority, 'canonical_fixed_game_rule');
   assert.equal(candidate.legalityEvidence.currentViewerSkillDescriptor.sourceFieldsPresent.includes('cost'), true);
