@@ -8,6 +8,7 @@
     "build:decision": "node scripts/build-headless-runtime.js decision",
     "build:release": "node scripts/build-release.js",
     "test:smoke": "node scripts/run-test-groups.js all",
+    "test:smoke:fast": "node scripts/run-test-groups.js fast",
     "verify:source": "node tests/verify-source-integrity-contract.cjs && node scripts/verify-source-integrity.js",
     "build:kernel": "node scripts/build-headless-runtime.js kernel",
     "test:browser": "node tests/browser-decision-kernel-smoke.cjs",

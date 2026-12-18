@@ -582,7 +582,7 @@ function makeBelief(source, options = {}) {
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -678,7 +678,7 @@ function makeBelief(source, options = {}) {
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -711,6 +711,119 @@ function makeBelief(source, options = {}) {
   assert.deepEqual(source, before, 'belief projection must not mutate the response');
   assert.equal(batch.attackObservations.length, 2);
 }
+
+
+{
+  // R420 descriptor fields are same-response controlled-actor observations.
+  // These synthetic descriptor values exercise the projection contract only;
+  // they do not establish mechanic semantics, action legality or acceptance.
+  const descriptorSource = payload({
+    skillInventory: [{
+      id: 'live-skill-1',
+      name: 'Slash',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: false,
+      advanced_skill_id: 0,
+      skill_numeric_id: 117,
+      type: 'attack',
+      effect_id: 902,
+      rate: 0.25,
+      free_token_chance: 0.15,
+      free_token_chance_mode: 'per_hit',
+      advanced_effect_json: { kind: 'synthetic_effect_descriptor', multiplier: 1.25 },
+      charges_remaining: null,
+      available: true,
+      allowed_modes: ['ranked', 'duel'],
+      mystery_descriptor_flag: true
+    }]
+  });
+  const before = structuredClone(descriptorSource);
+  const belief = makeBelief(descriptorSource);
+  const features = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
+
+  const row = (actorRef, field) => features.features.find(item =>
+    item.actorRef === actorRef && item.field === field);
+  const freeTokenChance = row('ally:1', 'actor_skill.0.descriptor.freeTokenChance');
+  assert.equal(freeTokenChance.value, 0.15);
+  assert.equal(freeTokenChance.knownness, 'observed_numeric');
+  assert.equal(freeTokenChance.sourceField, 'free_token_chance');
+  assert.equal(freeTokenChance.sourcePath, 'me.skills[0].free_token_chance');
+  assert.equal(freeTokenChance.matchId, '7001');
+  assert.equal(freeTokenChance.turnNo, 7);
+  assert.equal(freeTokenChance.observedAtLogId, 5);
+  assert.equal(freeTokenChance.temporalScope, 'current_same_response_actor_inventory');
+  assert.equal(freeTokenChance.evidenceClass, 'observed_context');
+  assert.equal(freeTokenChance.evidenceRef,
+    'live-response:7001:me.skills@last_log_id:5');
+  assert.equal(freeTokenChance.sourceActorRef, 'ally:ally-key-1');
+  assert.equal(freeTokenChance.sourceActorUnitKey, 'ally-key-1');
+  assert.equal(freeTokenChance.sourceActorSide, 'ally');
+  assert.equal(freeTokenChance.decisionEligible, false);
+  assert.equal(freeTokenChance.serverActionAcceptance, 'not_established_by_skill_descriptor');
+
+  const explicitNull = row('ally:1', 'actor_skill.0.descriptor.chargesRemaining');
+  assert.equal(explicitNull.value, null);
+  assert.equal(explicitNull.knownness, 'explicit_null');
+  assert.equal(explicitNull.sourceField, 'charges_remaining');
+  assert.equal(explicitNull.sourcePath, 'me.skills[0].charges_remaining');
+
+  const absentCooldown = row('ally:1', 'actor_skill.0.descriptor.cooldownRemaining');
+  assert.equal(absentCooldown.value, null);
+  assert.equal(absentCooldown.knownness, 'source_field_absent');
+  assert.equal(absentCooldown.sourceField, null);
+  assert.equal(absentCooldown.sourcePath, 'me.skills[0].cooldown_remaining');
+
+  const advancedEffect = row('ally:1', 'actor_skill.0.descriptor.advancedEffectJson');
+  assert.deepEqual(advancedEffect.value, {
+    kind: 'synthetic_effect_descriptor', multiplier: 1.25
+  });
+  assert.equal(advancedEffect.knownness, 'observed_nonempty_object');
+  assert.equal(advancedEffect.sourcePath, 'me.skills[0].advanced_effect_json');
+
+  const allowedModes = row('ally:1', 'actor_skill.0.descriptor.allowedModes');
+  assert.deepEqual(allowedModes.value, ['duel', 'ranked'],
+    'R420 canonicalizes descriptor mode arrays lexically before feature projection');
+  assert.equal(allowedModes.knownness, 'observed_nonempty_array');
+
+  const unmodeled = row('ally:1', 'actor_skill.0.descriptor.unmodeledSourceFields');
+  assert.ok(unmodeled.value.includes('mystery_descriptor_flag'));
+  assert.equal(unmodeled.knownness, 'observed_nonempty_array');
+  assert.equal(unmodeled.decisionEligible, false);
+
+  const descriptorFeatures = features.features.filter(item =>
+    item.field.startsWith('actor_skill.0.descriptor.'));
+  assert.ok(descriptorFeatures.length >= 20);
+  assert.equal(descriptorFeatures.every(item => item.actorRef === 'ally:1'
+    && item.actorRole === 'controlled_actor'
+    && item.temporalScope === 'current_same_response_actor_inventory'
+    && ['observed_context', 'unknown'].includes(item.evidenceClass)
+    && item.evidenceRef === 'live-response:7001:me.skills@last_log_id:5'
+    && item.sourceActorRef === 'ally:ally-key-1'
+    && item.sourceActorUnitKey === 'ally-key-1'
+    && item.sourceActorSide === 'ally'
+    && item.decisionEligible === false
+    && item.serverActionAcceptance === 'not_established_by_skill_descriptor'), true);
+
+  assert.equal(features.features.some(item => item.actorRef !== 'ally:1'
+    && item.field.startsWith('actor_skill.')), false,
+  'private descriptor features must never be projected for teammates or opponents');
+  assert.ok(row('enemy:1', 'private_skill_inventory.status'));
+  assert.equal(row('enemy:1', 'private_skill_inventory.status').knownness,
+    'not_observed_private_opponent_inventory');
+
+  assert.equal(features.decisionPointReady, false);
+  assert.equal(features.wprReady, false);
+  assert.equal(features.decisionPointIdentity, null);
+  assert.equal(features.worldObservations.length, 0);
+  assert.equal(descriptorFeatures.some(item => item.decisionEligible === true), false,
+    'descriptor observations must not become decision-time eligibility evidence');
+  assert.deepEqual(descriptorSource, before,
+    'descriptor feature projection must not mutate the source response');
+}
+
 
 {
   const original = makeBelief(payload());
@@ -1185,7 +1298,7 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
