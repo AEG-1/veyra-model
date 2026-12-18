@@ -1300,13 +1300,29 @@ function currentViewerTokenDescriptorObservations(currentViewerSkillDescriptor) 
 function projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence) {
   const evidence = legalityEvidence && typeof legalityEvidence === 'object'
     && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(legalityEvidence) ? legalityEvidence : null;
-  const runtimeBinding = evidence?.runtimeDecisionBinding;
-  const currentViewerIdentity = evidence?.currentViewerSkillDescriptor?.identity;
-  const readiness = evidence?.tokenCost?.readiness;
-
-  const runtimeDecisionBinding = runtimeBinding && typeof runtimeBinding === 'object'
-      && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(runtimeBinding)
-    ? {
+  if (!evidence) return null;
+  const runtimeBinding = evidence.runtimeDecisionBinding;
+  const currentViewerDescriptor = evidence.currentViewerSkillDescriptor;
+  const currentViewerIdentity = currentViewerDescriptor && typeof currentViewerDescriptor === 'object'
+      && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(currentViewerDescriptor)
+    ? currentViewerDescriptor.identity : null;
+  const isCurrentViewerDecision = runtimeBinding?.providerId
+    === 'veyra-r244-current-viewer-me-skills-v1' || currentViewerIdentity != null;
+  if (!isCurrentViewerDecision) return null;
+  if (!runtimeBinding || typeof runtimeBinding !== 'object'
+      || runtimeBinding.providerId !== 'veyra-r244-current-viewer-me-skills-v1'
+      || !currentViewerDescriptor || typeof currentViewerDescriptor !== 'object'
+      || !currentViewerIdentity || typeof currentViewerIdentity !== 'object') {
+    const error = new Error('current-viewer token settlement requires paired decision binding and descriptor identity');
+    error.code = 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH';
+    error.field = 'decisionSourceBinding';
+    error.reason = 'partial_current_viewer_binding';
+    throw error;
+  }
+  const readiness = evidence.tokenCost?.readiness;
+  return {
+    schema: NATIVE_TOKEN_SETTLEMENT_SOURCE_BINDING_SCHEMA,
+    runtimeDecisionBinding: {
       decisionKey: typeof runtimeBinding.decisionKey === 'string' ? runtimeBinding.decisionKey : null,
       decisionStateSha256: typeof runtimeBinding.decisionStateSha256 === 'string'
         ? runtimeBinding.decisionStateSha256 : null,
@@ -1315,11 +1331,8 @@ function projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence) {
       providerId: typeof runtimeBinding.providerId === 'string' ? runtimeBinding.providerId : null,
       providerConfigSha256: typeof runtimeBinding.providerConfigSha256 === 'string'
         ? runtimeBinding.providerConfigSha256 : null
-    } : null;
-
-  const currentViewerDecisionIdentity = currentViewerIdentity && typeof currentViewerIdentity === 'object'
-      && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(currentViewerIdentity)
-    ? {
+    },
+    currentViewerDecisionIdentity: {
       matchId: typeof currentViewerIdentity.matchId === 'string'
           || NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(currentViewerIdentity.matchId)
         ? currentViewerIdentity.matchId : null,
@@ -1331,30 +1344,22 @@ function projectNativeTokenSettlementDecisionSourceBinding(legalityEvidence) {
         ? currentViewerIdentity.actorBattleKey : null,
       viewerSide: typeof currentViewerIdentity.viewerSide === 'string'
         ? currentViewerIdentity.viewerSide : null
-    } : null;
-
-  const tokenReadiness = readiness && typeof readiness === 'object'
-      && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness)
-    ? {
-      status: typeof readiness.status === 'string' ? readiness.status : null,
-      currentTokens: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.currentTokens)
-        ? readiness.currentTokens : null,
-      requiredTokens: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.requiredTokens)
-        ? readiness.requiredTokens : null,
-      remainingAfterCost: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.remainingAfterCost)
-        ? readiness.remainingAfterCost : null,
-      evidence: NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness.evidence)
-        ? nativeSnapshotCopyArrayValues(readiness.evidence) : null
-    } : null;
-
-  return {
-    schema: NATIVE_TOKEN_SETTLEMENT_SOURCE_BINDING_SCHEMA,
-    runtimeDecisionBinding,
-    currentViewerDecisionIdentity,
-    tokenReadiness
+    },
+    tokenReadiness: readiness && typeof readiness === 'object'
+        && !NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness)
+      ? {
+        status: typeof readiness.status === 'string' ? readiness.status : null,
+        currentTokens: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.currentTokens)
+          ? readiness.currentTokens : null,
+        requiredTokens: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.requiredTokens)
+          ? readiness.requiredTokens : null,
+        remainingAfterCost: NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.remainingAfterCost)
+          ? readiness.remainingAfterCost : null,
+        evidence: NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness.evidence)
+          ? nativeSnapshotCopyArrayValues(readiness.evidence) : null
+      } : null
   };
 }
-
 function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterState }) {
   const actorBefore = byId(beforeState, action.actorId, 'pre-action actor');
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
