@@ -1609,6 +1609,11 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   payload.teams.ally.players_by_num['1'].shield = 0;
   payload.teams.ally.players_by_num['1'].reviveShieldAmount = 0;
   payload.teams.ally.players_by_num['1'].reviveShieldTurns = 0;
+  payload.teams.ally.players_by_num['1'].chaosMarks = 0;
+  payload.teams.ally.players_by_num['1'].stunTurns = 0;
+  payload.teams.ally.players_by_num['1'].burnTurns = 0;
+  payload.teams.ally.players_by_num['1'].burnDamagePenaltyActive = false;
+  payload.teams.ally.players_by_num['1'].burnActionPending = false;
   // Native models the complete combatant ledger even for non-acting rows;
   // give the unrelated public enemy row an explicit fixture balance too.
   payload.teams.enemy.players_by_num['1'].tokens = 20;
@@ -1616,6 +1621,11 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   payload.teams.enemy.players_by_num['1'].advanced_resource = 0;
   payload.teams.enemy.players_by_num['1'].advanced_resource_max = 100;
   payload.teams.enemy.players_by_num['1'].advanced_resource_name = 'Rage';
+  payload.teams.enemy.players_by_num['1'].chaosMarks = 0;
+  payload.teams.enemy.players_by_num['1'].stunTurns = 0;
+  payload.teams.enemy.players_by_num['1'].burnTurns = 0;
+  payload.teams.enemy.players_by_num['1'].burnDamagePenaltyActive = false;
+  payload.teams.enemy.players_by_num['1'].burnActionPending = false;
   payload.teams.ally.players_by_num['2'] = {
     key: 'ally:2',
     username: 'Revive Recipient',
@@ -1625,6 +1635,11 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     shield: 0,
     reviveShieldAmount: 0,
     reviveShieldTurns: 0,
+    chaosMarks: 0,
+    stunTurns: 0,
+    burnTurns: 0,
+    burnDamagePenaltyActive: false,
+    burnActionPending: false,
     role: 'Warrior',
     advanced_class_name: 'Warrior',
     tokens: 20,
