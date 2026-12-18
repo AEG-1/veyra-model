@@ -482,6 +482,114 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   }, before, 'recipient id accessor rejection preserves the complete Taunt tuple');
 }
 
+// Taunt option extraction happens after target preflight and uses data
+// descriptors only. Own/inherited getters must not execute before the tuple
+// transaction, while inherited data-backed options retain ordinary semantics.
+for (const probe of [
+  {
+    label: 'own source accessor',
+    expectedField: 'source',
+    expectedReason: 'own_accessor',
+    makeOptions() {
+      const options = { turns: 1 };
+      Object.defineProperty(options, 'source', {
+        enumerable: true,
+        get() { this.getterCalls += 1; return 'Taunt'; }
+      });
+      return options;
+    }
+  },
+  {
+    label: 'inherited turns accessor',
+    expectedField: 'turns',
+    expectedReason: 'inherited_accessor',
+    makeOptions() {
+      const prototype = {};
+      Object.defineProperty(prototype, 'turns', {
+        enumerable: true,
+        get() { this.getterCalls += 1; return 2; }
+      });
+      return Object.create(prototype);
+    }
+  }
+]) {
+  const actor = makeActor('native-taunt-options-' + probe.label.replace(/ /g, '-'));
+  const before = {
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  };
+  const options = probe.makeOptions();
+  let getterCalls = 0;
+  Object.defineProperty(options, 'getterCalls', {
+    value: 0, writable: true, enumerable: false, configurable: true
+  });
+  // The accessors close over this object only to count attempted invocation.
+  if (probe.label === 'own source accessor') {
+    const descriptor = Object.getOwnPropertyDescriptor(options, 'source');
+    Object.defineProperty(options, 'source', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return descriptor.get.call(options); }
+    });
+  } else {
+    const prototype = Object.getPrototypeOf(options);
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'turns');
+    Object.defineProperty(prototype, 'turns', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return descriptor.get.call(options); }
+    });
+  }
+
+  assert.throws(
+    () => effects.applyTaunt(actor, options),
+    error => error.code === 'STRATEGY_TAUNT_OPTIONS_INVALID'
+      && error.field === probe.expectedField
+      && error.reason === probe.expectedReason,
+    probe.label + ' must be rejected by descriptor inspection'
+  );
+  assert.equal(getterCalls, 0, probe.label + ' must never execute');
+  assert.deepEqual({
+    turns: Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'),
+    skip: Object.getOwnPropertyDescriptor(actor, 'tauntSkipNextOwnerEnd'),
+    source: Object.getOwnPropertyDescriptor(actor, 'tauntSource')
+  }, before, probe.label + ' must preserve the full Taunt tuple');
+}
+
+{
+  const actor = makeActor('native-taunt-inherited-data-options');
+  const options = Object.create({ source: 'Rampage Howl', turns: 2 });
+  const result = effects.applyTaunt(actor, options);
+  assert.equal(result.source, 'Rampage Howl');
+  assert.equal(result.turns, 2);
+  assert.equal(actor.tauntTurnsRemaining, 2);
+  assert.equal(actor.tauntSkipNextOwnerEnd, true);
+  assert.equal(actor.tauntSource, 'Rampage Howl',
+    'inherited data-backed source and duration remain compatible');
+}
+
+{
+  const actor = makeActor('native-taunt-options-proxy-no-get');
+  const before = Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining');
+  let optionGetCalls = 0;
+  const options = new Proxy({ source: 'Taunt', turns: 1 }, {
+    get(target, key, receiver) {
+      if (key === 'source' || key === 'turns') {
+        optionGetCalls += 1;
+        throw new Error('Taunt option snapshot must not invoke Proxy [[Get]]');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const result = effects.applyTaunt(actor, options);
+  assert.equal(optionGetCalls, 0);
+  assert.equal(result.source, 'Taunt');
+  assert.equal(result.turns, 1);
+  assert.equal(actor.tauntTurnsRemaining, 1);
+  assert.notDeepEqual(Object.getOwnPropertyDescriptor(actor, 'tauntTurnsRemaining'), before);
+}
+
 // applyTaunt performs a target check before validating duration. A Proxy
 // descriptor trap in that target check can poison the ambient Number predicate, so the
 // duration check must use the module-captured safe-integer intrinsic as well.
