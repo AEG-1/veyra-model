@@ -648,6 +648,123 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
     'the failing resource alias retains its original descriptor');
 }
 
+// A caller-thrown Proxy may spoof the public commit error code. Its
+// descriptor is diagnostic data only; provenance must come from the
+// module-private brand, and the external Proxy is always wrapped.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const hostileWriteError = new Error('caller supplied a spoofed commit code');
+  let codeGetterCalls = 0;
+  let codeDescriptorCalls = 0;
+  const hostileCause = new Proxy(hostileWriteError, {
+    get(target, key, receiver) {
+      if (key === 'code') {
+        codeGetterCalls += 1;
+        throw new Error('spoofed cause code getter must never run');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'code') {
+        codeDescriptorCalls += 1;
+        return {
+          value: 'RESOURCE_TRANSITION_COMMIT_FAILED',
+          configurable: true,
+          enumerable: true,
+          writable: true
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw hostileCause;
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  let failure;
+  try { applyAdvancedResourceAction(unit); } catch (error) { failure = error; }
+  assert.ok(failure instanceof Error,
+    'a caller-thrown Proxy is wrapped in a module-created Error');
+  assert.notStrictEqual(failure, hostileCause,
+    'a spoofed public code never grants internal error provenance');
+  assert.equal(failure.code, 'RESOURCE_TRANSITION_COMMIT_FAILED');
+  assert.equal(failure.field, 'advancedResource');
+  assert.strictEqual(failure.cause, hostileCause,
+    'the exact caller-thrown object remains available as the cause');
+  assert.equal(failure.causeCode, 'RESOURCE_TRANSITION_COMMIT_FAILED',
+    'the spoofed descriptor may be retained as diagnostic metadata only');
+  assert.equal(codeGetterCalls, 0,
+    'provenance classification never reads the caller Proxy code getter');
+  assert.equal(codeDescriptorCalls, 1,
+    'the external cause code is inspected once for metadata only');
+  assert.equal(backing.resource, 50);
+  assert.equal(backing.advancedResource, 50);
+  assert.equal(backing.resourceMax, 100);
+}
+
+// The same spoofed code cannot interrupt rollback-failure reporting. A no-op
+// restore is deliberately rejected, and the resulting error uses the locally
+// known commit code rather than reading code from the caller's Proxy.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const hostileWriteError = new Error('caller supplied a spoofed commit code');
+  let codeGetterCalls = 0;
+  let codeDescriptorCalls = 0;
+  let restoreAcknowledgedWithoutWrite = false;
+  const hostileCause = new Proxy(hostileWriteError, {
+    get(target, key, receiver) {
+      if (key === 'code') {
+        codeGetterCalls += 1;
+        throw new Error('spoofed cause code getter must never run');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'code') {
+        codeDescriptorCalls += 1;
+        return {
+          value: 'RESOURCE_TRANSITION_COMMIT_FAILED',
+          configurable: true,
+          enumerable: true,
+          writable: true
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw hostileCause;
+      if (key === 'resource' && descriptor?.value === 50 && target.resource === 75) {
+        restoreAcknowledgedWithoutWrite = true;
+        return true;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_ROLLBACK_FAILED'
+      && error.field === 'resource'
+      && error.cause?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.cause?.cause === hostileCause
+      && error.cause?.causeCode === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.causeCode === 'RESOURCE_TRANSITION_COMMIT_FAILED',
+  'rollback failure is locally typed even when the original Proxy spoofs the commit code');
+  assert.equal(restoreAcknowledgedWithoutWrite, true);
+  assert.equal(codeGetterCalls, 0,
+    'rollback diagnostics never invoke the spoofed Proxy code getter');
+  assert.equal(codeDescriptorCalls, 1,
+    'rollback diagnostics reuse the single captured external cause code');
+  assert.equal(backing.resource, 75,
+    'the no-op restore remains visible as the intentional rollback-failed condition');
+  assert.equal(backing.advancedResource, 50);
+  assert.equal(backing.resourceMax, 100);
+}
+
 // A Proxy can throw a nullish value. The typed commit failure still
 // retains that exact thrown value as an own cause field while restoring state.
 {
