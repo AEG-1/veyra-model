@@ -20,8 +20,12 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   objectGetPrototypeOf: Object.getPrototypeOf,
   objectDefineProperty: Object.defineProperty,
   reflectOwnKeys: Reflect.ownKeys,
-  objectHasOwnProperty: Object.prototype.hasOwnProperty
+  objectHasOwnProperty: Object.prototype.hasOwnProperty,
+  weakMapConstructor: WeakMap,
+  weakMapGet: WeakMap.prototype.get,
+  weakMapSet: WeakMap.prototype.set
 });
+const POLICY_SNAPSHOT_INHERITED_FIELDS = new POLICY_RUNTIME_INTRINSICS.weakMapConstructor();
 function runtimeArrayIsArray(value) {
   return POLICY_RUNTIME_INTRINSICS.reflectApply(
     POLICY_RUNTIME_INTRINSICS.arrayIsArray, null, [value]);
@@ -195,6 +199,23 @@ function policyReadOwnDataField(record, field) {
     return { status: 'reflection_failure', value: undefined };
   }
   if (!descriptor) {
+    // The shared Effects row snapshot removes caller prototypes before Engine
+    // materialization. Restore the original inherited-vs-missing distinction
+    // only in this private knownness channel; never reattach the caller chain.
+    if (POLICY_SNAPSHOT_INHERITED_FIELDS) {
+      const inheritedFields = POLICY_RUNTIME_INTRINSICS.reflectApply(
+        POLICY_RUNTIME_INTRINSICS.weakMapGet,
+        POLICY_SNAPSHOT_INHERITED_FIELDS,
+        [record]
+      );
+      if (inheritedFields) {
+        for (let index = 0; index < inheritedFields.length; index += 1) {
+          if (inheritedFields[index] === field) {
+            return { status: 'inherited', value: undefined };
+          }
+        }
+      }
+    }
     const inherited = policyInheritedFieldStatus(record, field);
     return {
       status: inherited === 'absent' ? 'missing' : inherited,
@@ -605,16 +626,37 @@ function capturePolicyDecisionRequest(input) {
           unknownInputs.push({ field: 'combatants', state: rosterSnapshot.status });
           policyDefineDataField(stateSnapshot.value, 'combatants', []);
         } else {
-          let detachedRoster = null;
+          let detachedSnapshot = null;
           try {
-            detachedRoster = snapshotCombatantsPreservingExistingOwnership(rosterSnapshot.value);
+            detachedSnapshot = snapshotCombatantsPreservingExistingOwnership(rosterSnapshot.value);
           } catch (_snapshotError) {
-            detachedRoster = null;
+            detachedSnapshot = null;
           }
-          if (!detachedRoster) {
+          const detachedRoster = detachedSnapshot && detachedSnapshot.combatants;
+          const inheritedFields = detachedSnapshot && detachedSnapshot.inheritedFields;
+          const detachedArrayCheck = policyIsArray(detachedRoster);
+          const inheritedArrayCheck = policyIsArray(inheritedFields);
+          if (!detachedSnapshot
+              || detachedArrayCheck.status !== 'data' || detachedArrayCheck.value !== true
+              || inheritedArrayCheck.status !== 'data' || inheritedArrayCheck.value !== true
+              || detachedRoster.length !== rosterSnapshot.value.length
+              || inheritedFields.length !== detachedRoster.length) {
             unknownInputs.push({ field: 'combatants', state: 'snapshot_failure' });
             policyDefineDataField(stateSnapshot.value, 'combatants', []);
           } else {
+            for (let index = 0; index < detachedRoster.length; index += 1) {
+              const row = detachedRoster[index];
+              const names = inheritedFields[index];
+              if (!row || typeof row !== 'object' || !Array.isArray(names)) {
+                unknownInputs.push({ field: 'combatants', state: 'snapshot_failure' });
+                continue;
+              }
+              POLICY_RUNTIME_INTRINSICS.reflectApply(
+                POLICY_RUNTIME_INTRINSICS.weakMapSet,
+                POLICY_SNAPSHOT_INHERITED_FIELDS,
+                [row, names]
+              );
+            }
             policyDefineDataField(stateSnapshot.value, 'combatants', detachedRoster);
           }
         }
