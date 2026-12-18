@@ -6555,7 +6555,19 @@ async function main() {
           }
         }
       });
+      const conditionalAnalysisStatus = conditionalResult.decision.liveHypothesisAnalysisStatus;
+      assert.equal(conditionalAnalysisStatus?.status, 'evaluated',
+        'conditional mechanics-world analysis must be evaluated before worldCount is read: '
+          + JSON.stringify({
+            status: conditionalResult.status,
+            analysisStatus: conditionalAnalysisStatus,
+            selectionStatus: conditionalResult.decision.selectionStatus,
+            blockers: conditionalResult.decision.selectionBlockers
+          }));
       const conditionalAnalysis = conditionalResult.decision.liveHypothesisAnalysis;
+      assert.ok(conditionalAnalysis,
+        'the conditional-world analysis must be present: '
+          + JSON.stringify(conditionalResult.decision.liveHypothesisAnalysisStatus));
       assert.equal(conditionalAnalysis.worldCount, 2);
       assert.ok([
         'conditional_live_candidate_world_subset',
@@ -9755,6 +9767,79 @@ async function main() {
     assert.equal(submitCalls, 0);
     assert.equal(result.submission.requestSent, false,
       'event propagation remains read-only/shadow-only');
+  }
+
+  // A typed Taunt status observation may originate from a named skill rider.
+  // The R246 adapter must carry only that skill name into the sanitized event
+  // projection so the maintained provider can distinguish Rampage Howl's
+  // base/empowered duration alternatives from ordinary Taunt.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    payload.last_log_id = 13;
+    payload.new_logs = [{
+      id: 13,
+      datetime: 'synthetic-rampage-howl-taunt-status',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy' },
+        target: { key: 'ally:1', side: 'ally' },
+        skill: { name: 'Rampage Howl' },
+        formula: { effect: 'Taunt' }
+      }
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    let capturedEventEvidence = null;
+    let hypothesisCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      hypothesisAnalysisProvider(options) {
+        hypothesisCalls += 1;
+        capturedEventEvidence = options.eventEvidence;
+        return null;
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent this test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(hypothesisCalls, 1);
+    const tauntEvent = capturedEventEvidence?.effectObservations?.find(row => row.logId === 13);
+    assert.ok(tauntEvent, 'the same-response Rampage Howl Taunt status row reaches the hypothesis consumer');
+    assert.equal(tauntEvent.effect, 'Taunt');
+    assert.deepEqual(tauntEvent.skill, { name: 'Rampage Howl' },
+      'the sanitized event projection preserves only the rider skill name needed by the Taunt consumer');
+    assert.equal(tauntEvent.source, 'pvp_battle_state.php');
+    assert.equal(tauntEvent.kind, 'status');
+    assert.equal(tauntEvent.matchId, 7001);
+    assert.equal(tauntEvent.temporalScope, 'event_application_or_refresh_requires_lifecycle_reducer');
+    assert.equal(submitCalls, 0);
+    assert.equal(result.submission.requestSent, false);
   }
 
   // The R246 adapter recognizes both Poison and Bleed, and the browser

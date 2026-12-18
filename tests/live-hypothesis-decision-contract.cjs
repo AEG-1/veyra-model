@@ -224,7 +224,10 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
     tauntTuple(1, true, 'Taunt'),
     tauntTuple(0, true, null),
     tauntTuple(2, true, 'Taunt'),
-    tauntTuple(1, true, 'Rampage Howl')
+    tauntTuple(1, true, 'Rampage Howl'),
+    tauntTuple(0, false, 'Rampage Howl'),
+    tauntTuple(3, false, 'Rampage Howl'),
+    tauntTuple(1, false, 'Observed')
   ];
   for (const value of invalidTauntValues) {
     const invalid = structuredClone(tauntGroups);
@@ -234,6 +237,61 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
       baselineState: tauntBaseline, sourceCursor, hypothesisGroups: invalid
     }), TypeError, 'Taunt must reject incoherent or unsupported caster lifecycle tuples');
   }
+
+  const rampageHowlGroups = [{
+    id: 'rampage-howl-caster-owned-duration',
+    rationale: 'The candidate skill does not establish full Rage consumption or application.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      {
+        id: 'rampage-howl-inactive',
+        assumption: 'No Rampage Howl aura remains.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy',
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: tauntTuple(0, false, null)
+        }]
+      },
+      {
+        id: 'rampage-howl-base',
+        assumption: 'The base one-action Rampage Howl aura remains on its caster.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy',
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: tauntTuple(1, false, 'Rampage Howl')
+        }]
+      },
+      {
+        id: 'rampage-howl-empowered',
+        assumption: 'The empowered two-action Rampage Howl aura remains on its caster.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'enemy',
+          path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+          op: 'set',
+          value: tauntTuple(2, false, 'Rampage Howl')
+        }]
+      }
+    ]
+  }];
+  const validRampageHowl = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: tauntBaseline, sourceCursor, hypothesisGroups: rampageHowlGroups
+  });
+  assert.equal(validRampageHowl.coverage.hypothesisGroupCount, 1);
+  assert.equal(validRampageHowl.coverage.generatedScenarioCount, 3);
+  assert.deepEqual(validRampageHowl.scenarios.map(scenario => {
+    const caster = scenario.initialState.find(unit => unit.id === 'enemy');
+    return [caster.tauntTurnsRemaining, caster.tauntSkipNextOwnerEnd, caster.tauntSource];
+  }), [
+    [0, false, null],
+    [1, false, 'Rampage Howl'],
+    [2, false, 'Rampage Howl']
+  ], 'the materializer admits the exact inactive/base/empowered Engine Taunt states');
 
   const sourceTupleAlreadyPresent = structuredClone(tauntBaseline);
   sourceTupleAlreadyPresent[2].tauntTurnsRemaining = 0;
