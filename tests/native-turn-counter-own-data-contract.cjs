@@ -328,7 +328,7 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
     get(target, key, receiver) {
       if (key === 'tauntTurnsRemaining' || key === 'tauntSkipNextOwnerEnd' || key === 'tauntSource') {
         getterCalls += 1;
-        throw new Error('owner-end must use the validated Taunt tuple snapshot');
+        throw new Error('owner-end reread Taunt field through Proxy [[Get]]: ' + String(key));
       }
       return Reflect.get(target, key, receiver);
     }

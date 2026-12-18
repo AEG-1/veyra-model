@@ -15,7 +15,7 @@ const ROOT = path.resolve(__dirname, '..');
 const stageDWorkflow = fs.readFileSync(
   path.join(ROOT, '.github', 'workflows', 'plan07-stage-d-training.yml'), 'utf8');
 const stageDValidationJob = stageDWorkflow.split('  training-evaluation-validation:\n')[1]
-  ?.split('\n  # R557.3 is retired:')[0] || '';
+  ?.split('\n  training-root-development:')[0] || '';
 const expectedValidationCondition = 'if: $' + '{{ github.event_name == \'push\' || (github.event_name == \'pull_request\' && !github.event.pull_request.draft) }}';
 
 const pullRequestTrigger = stageDWorkflow.split('  pull_request:\n')[1]
@@ -24,7 +24,7 @@ assert.ok(pullRequestTrigger.includes('types: [opened, synchronize, reopened, re
   'marking a Draft PR ready for review must trigger the full Stage-D matrix');
 assert.ok(stageDValidationJob.includes(expectedValidationCondition),
   'the full Stage-D matrix must run on main and review-ready PRs, not every intermediate Draft push');
-const pushOnlyCondition = 'if: $' + "{{ github.event_name == 'push' }}";
+const pushOnlyCondition = 'if: ' + String.fromCharCode(36) + "{{ github.event_name == 'push' }}";
 assert.ok(stageDValidationJob.includes(
   '- name: Exercise live mechanics, Engine action and browser lifecycle contracts\n'
     + '        ' + pushOnlyCondition + '\n'
@@ -35,12 +35,39 @@ assert.ok(stageDValidationJob.includes(
     + '        ' + pushOnlyCondition + '\n'
     + '        env:'
 ), 'PRs must not duplicate training-evaluation tests already owned by Engine validation');
-assert.ok(stageDValidationJob.includes('Generate exact v3 training preregistration'),
+assert.ok(stageDValidationJob.includes('Generate exact R557.4 training preregistration'),
   'Stage-D PRs must retain their unique exact-source preregistration check');
+const trainingExecutionJob = stageDWorkflow.split('  training-root-development:\n')[1] || '';
+const expectedExecutionCondition = "if: $" + "{{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}";
+assert.ok(trainingExecutionJob.includes(expectedExecutionCondition),
+  'the 20-root producer must execute only on protected-main pushes');
 const apiPath = path.join(ROOT, 'dist', 'veyra-headless-runtime-r508.cjs');
 assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained headless runtime before this contract runs');
 
 const api = require(apiPath);
+
+// Instrument the source-root producer before the runner lazily imports its
+// training module stack. Validation may inventory protocol inputs, but this
+// registered contract forbids either source or population root generation.
+global.nativeRequire = require;
+global.__nativeRequire = require;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+const rootSourceModulePath = require.resolve('../training/pipeline/engine_simulator_root_source.js');
+const rootSourceImplementation = require(rootSourceModulePath);
+let sourceRootGenerationRequests = 0;
+let populationRootGenerationRequests = 0;
+const instrumentedRootSource = Object.freeze({
+  ...rootSourceImplementation,
+  generateSourceRoot(...args) {
+    sourceRootGenerationRequests += 1;
+    throw new Error('PR validation must not generate R557 source roots');
+  },
+  generatePopulationRoot(...args) {
+    populationRootGenerationRequests += 1;
+    throw new Error('PR validation must not generate population roots');
+  }
+});
+require.cache[rootSourceModulePath].exports = instrumentedRootSource;
 const Runner = require('../scripts/run_stage_d_training.js');
 
 // Training receipts are persisted as JSON and then re-read by R494. The
@@ -1001,12 +1028,19 @@ const originalGithubToken = process.env.GITHUB_TOKEN;
 let unexpectedGithubReads = 0;
 let rootProviderInitializations = 0;
 const rootGuardApi = Object.create(api);
+const guardedLegalProviderFactory = (...args) => {
+  rootProviderInitializations += 1;
+  return Reflect.apply(api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501, api, args);
+};
+Object.defineProperties(guardedLegalProviderFactory, {
+  providerId: { value: api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501.providerId },
+  providerConfigSha256: {
+    value: api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501.providerConfigSha256
+  }
+});
 Object.defineProperty(rootGuardApi, 'createVeyraOfflineSelfPlayNativeLegalActionProviderR501', {
   configurable: true,
-  value: (...args) => {
-    rootProviderInitializations += 1;
-    return Reflect.apply(api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501, api, args);
-  }
+  value: guardedLegalProviderFactory
 });
 globalThis.fetch = async () => {
   unexpectedGithubReads += 1;
@@ -1026,21 +1060,33 @@ try {
   assert.equal(coverageAbsent, null,
     'an absent R509 receipt means known-subset development, not no training');
 
-  const knownSubsetPrepared = await Runner.prepareTrainingRunInputs(
-    rootGuardApi, dualGateLockPath, missingReceiptPath
-  );
-  assert.equal(knownSubsetPrepared.preparedCells.length, 6);
-  assert.equal(knownSubsetPrepared.trainingSeeds.length, 12);
-  assert.equal(knownSubsetPrepared.candidateCoverageScope, 'known_subset_diagnostic');
-  assert.equal(knownSubsetPrepared.candidateCoverageReceiptSha256, null);
-  for (const cell of knownSubsetPrepared.preparedCells) {
-    assert.equal(cell.candidateCoverage.scope, 'known_subset_diagnostic');
-    assert.equal(cell.candidateCoverage.completeness, 'not_established');
+  const inventoryRequestsBefore = sourceRootGenerationRequests + populationRootGenerationRequests;
+  const originalActions = process.env.GITHUB_ACTIONS;
+  const originalEvent = process.env.GITHUB_EVENT_NAME;
+  try {
+    for (const eventName of ['pull_request', 'push']) {
+      process.env.GITHUB_ACTIONS = 'true';
+      process.env.GITHUB_EVENT_NAME = eventName;
+      assert.throws(() => Runner.prepareTrainingRunInputsForIntegrationTest(rootGuardApi),
+        error => error?.code === 'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED');
+      await assert.rejects(Runner.prepareTrainingRunInputs(rootGuardApi, dualGateLockPath, missingReceiptPath),
+        error => error?.code === 'STAGE_D_EXECUTION_EXPLICIT_REQUIRED');
+      await assert.rejects(Runner.runTrainingRun(rootGuardApi, {
+        lockPath: dualGateLockPath, candidateCoverageReceiptPath: missingReceiptPath
+      }), error => error?.code === 'STAGE_D_EXECUTION_EXPLICIT_REQUIRED');
+    }
+  } finally {
+    if (originalActions == null) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = originalActions;
+    if (originalEvent == null) delete process.env.GITHUB_EVENT_NAME;
+    else process.env.GITHUB_EVENT_NAME = originalEvent;
   }
+  assert.equal(sourceRootGenerationRequests + populationRootGenerationRequests, inventoryRequestsBefore,
+    'no PR/push preparation API may request or generate a root');
   assert.equal(unexpectedGithubReads, 0,
-    'known-subset development does not need a GitHub owner or peer-approval comment');
-  assert.ok(rootProviderInitializations > 0,
-    'development preparation constructs the maintained providers and source-bound training roots');
+    'root-free preregistration validation does not need a GitHub owner or peer-approval comment');
+  assert.equal(rootProviderInitializations, 0,
+    'lock validation reads static native provider identity without constructing legal-action providers');
 } finally {
   globalThis.fetch = originalGlobalFetch;
   if (originalGithubToken == null) delete process.env.GITHUB_TOKEN;
@@ -1053,11 +1099,11 @@ if (!fs.existsSync(lockPath)) {
     error => error?.code === 'STAGE_D_LOCK_MISSING',
     'training requires the exact automatically generated preregistration');
   await assert.rejects(Runner.prepareTrainingRunInputs(api),
-    error => error?.code === 'STAGE_D_LOCK_MISSING',
-    'root production must fail closed until the preregistration is available');
+    error => error?.code === 'STAGE_D_EXECUTION_EXPLICIT_REQUIRED',
+    'the public preparation API must never create roots outside the explicit execution path');
   await assert.rejects(Runner.runTrainingRun(api),
-    error => error?.code === 'STAGE_D_LOCK_MISSING',
-    'the execution entrypoint must fail before root preparation when no preregistration exists');
+    error => error?.code === 'STAGE_D_EXECUTION_EXPLICIT_REQUIRED',
+    'the execution entrypoint must require a private capability before any lock or root access');
   console.log('VEYRA_TRAINING_LOCK_BEGIN');
   console.log(JSON.stringify(proposedLock));
   console.log('VEYRA_TRAINING_LOCK_END');
@@ -1068,30 +1114,22 @@ if (!fs.existsSync(lockPath)) {
   assert.equal(approvedLock.identitySha256, proposedLock.identitySha256);
   await assert.rejects(
     Runner.prepareTrainingRunInputs(api, lockPath, missingReceiptPath),
-    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'a missing R509 receipt remains an unaccepted candidate-coverage qualification receipt'
+    error => error?.code === 'STAGE_D_EXECUTION_EXPLICIT_REQUIRED',
+    'the public preparation API must remain disabled even when a valid lock exists'
   );
   await assert.rejects(
     Runner.runTrainingRun(api, { lockPath, candidateCoverageReceiptPath: missingReceiptPath }),
-    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'runTrainingRun must enforce R489 before invoking the R557 preparer'
+    error => error?.code === 'STAGE_D_EXECUTION_EXPLICIT_REQUIRED',
+    'runTrainingRun must reject without its private execution capability before any data access'
   );
 }
 
-const originalActions = process.env.GITHUB_ACTIONS;
-const originalEvent = process.env.GITHUB_EVENT_NAME;
-try {
-  process.env.GITHUB_ACTIONS = 'true';
-  process.env.GITHUB_EVENT_NAME = 'push';
-  assert.throws(() => Runner.prepareTrainingRunInputsForIntegrationTest(api),
-    error => error?.code === 'STAGE_D_TEST_ONLY_ROOT_PREPARATION_NOT_AUTHORIZED',
-    'the PR-only known-subset harness must not run on push/main');
-} finally {
-  if (originalActions == null) delete process.env.GITHUB_ACTIONS;
-  else process.env.GITHUB_ACTIONS = originalActions;
-  if (originalEvent == null) delete process.env.GITHUB_EVENT_NAME;
-  else process.env.GITHUB_EVENT_NAME = originalEvent;
-}
+assert.equal(sourceRootGenerationRequests, 0,
+  'the registered runner suite must not generate any R557 source roots');
+assert.equal(populationRootGenerationRequests, 0,
+  'the registered runner suite must not generate any population-root scenarios');
+assert.equal(rootProviderInitializations, 0,
+  'R557 lock validation must not instantiate the runtime legal-action provider');
 
 const featureSkillBook = require('../data/skill_book.json');
 const skillNames = Object.keys(featureSkillBook.skills).sort();
