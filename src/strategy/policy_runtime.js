@@ -321,16 +321,40 @@ function buildActionValueFeatures(observation, candidate) {
 }
 
 function assertActorFeatureKnownness(input) {
-  const roster = input.state?.combatants;
-  const actorId = input.actorId == null ? '' : String(input.actorId);
-  const matches = runtimeArrayIsArray(roster) ? runtimeArrayFilter(roster, unit => {
-    const idField = policyReadOwnDataField(unit, 'id');
-    return idField.status === 'data' && String(idField.value) === actorId;
-  }) : [];
+  // This API is exported through the browser/headless decision kernel. Its
+  // wrapper is caller data too: capture the state, roster and actor reference
+  // rather than dereferencing them before the actor-level descriptor guard.
+  const stateField = policyReadOwnDataField(input, 'state');
+  const rosterField = stateField.status === 'data'
+    ? policyReadOwnDataField(stateField.value, 'combatants')
+    : { status: stateField.status, value: undefined };
+  const actorIdField = policyReadOwnDataField(input, 'actorId');
+  const normalizeIdentifier = value => {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' && POLICY_RUNTIME_INTRINSICS.numberIsFinite(value)) {
+      // Interpolation only coerces a primitive number; it cannot call an
+      // attacker-provided toString/valueOf hook.
+      return `${value}`;
+    }
+    return null;
+  };
+  const actorId = actorIdField.status === 'data'
+    ? normalizeIdentifier(actorIdField.value) : null;
+  const roster = rosterField.status === 'data' ? rosterField.value : null;
+  const matches = actorId !== null && runtimeArrayIsArray(roster)
+    ? runtimeArrayFilter(roster, unit => {
+      const idField = policyReadOwnDataField(unit, 'id');
+      return idField.status === 'data'
+        && normalizeIdentifier(idField.value) === actorId;
+    })
+    : [];
   const actor = matches.length === 1 ? matches[0] : null;
   const unknownInputs = collectUnknownActorFeatureInputs(actor);
   if (matches.length !== 1) {
-    unknownInputs.push({ field: 'actor', state: matches.length ? 'ambiguous_actor_id' : 'missing_actor' });
+    unknownInputs.push({
+      field: 'actor',
+      state: matches.length ? 'ambiguous_actor_id' : 'missing_actor'
+    });
   }
   throwActorFeatureKnownnessError(unknownInputs);
 }
