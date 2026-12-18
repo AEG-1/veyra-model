@@ -1302,6 +1302,262 @@ function validateHypothesisPatch(patch) {
     'live hypothesis patches permit only modeled Aegis, status, Taunt, Frostfire and Judgment Seal state transitions');
 }
 
+
+const CURRENT_VIEWER_COMBAT_PROFILE_FIELDS = Object.freeze([
+  Object.freeze({ engineField: 'attackCore', sourceField: 'attack_core_effective' }),
+  Object.freeze({ engineField: 'attackEquipment', sourceField: 'equipment_attack' }),
+  Object.freeze({ engineField: 'petAttackContribution', sourceField: 'pet_attack_contribution' }),
+  Object.freeze({ engineField: 'defenseCore', sourceField: 'defense_core_effective' }),
+  Object.freeze({ engineField: 'defenseEquipment', sourceField: 'equipment_defense' }),
+  Object.freeze({ engineField: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
+  Object.freeze({ engineField: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
+]);
+const CURRENT_VIEWER_COMBAT_PROFILE_RECORD_FIELDS = Object.freeze([
+  'schema', 'source', 'temporalScope', 'profileStage', 'matchId', 'turnNo',
+  'lastLogId', 'actorUnitKey', 'actorSide', 'status',
+  'combatStatChannelsComplete', 'fields'
+]);
+const CURRENT_VIEWER_COMBAT_PROFILE_FIELD_RECORD_FIELDS = Object.freeze([
+  'engineField', 'sourceField', 'sourcePath', 'state'
+]);
+
+function snapshotCurrentViewerCombatProfileForClone(rowDescriptors, rowPrototype) {
+  // This marker is internal to the snapshot boundary; a supplied marker is
+  // never accepted as proof about the original profile.
+  if (rowDescriptors.currentCombatProfileSourceState) {
+    return { present: true, status: 'invalid', value: null };
+  }
+  const descriptor = rowDescriptors.currentCombatProfile;
+  if (!descriptor) {
+    let prototype = rowPrototype;
+    try {
+      for (let depth = 0; prototype !== null; depth += 1) {
+        if (depth >= 64) return { present: true, status: 'reflection_error', value: null };
+        if (LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(prototype, 'currentCombatProfile')) {
+          return { present: true, status: 'inherited', value: null };
+        }
+        prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(prototype);
+      }
+    } catch (_reflectionError) {
+      return { present: true, status: 'reflection_error', value: null };
+    }
+    return { present: false, status: 'absent', value: null };
+  }
+  if (!descriptor.enumerable) return { present: true, status: 'non_enumerable', value: null };
+  if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+    return { present: true, status: 'accessor', value: null };
+  }
+  const profile = descriptor.value;
+  if (!profile || typeof profile !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(profile)) {
+    return { present: true, status: 'invalid', value: null };
+  }
+
+  try {
+    const prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(profile);
+    if (prototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && prototype !== null) {
+      return { present: true, status: 'invalid', value: null };
+    }
+    const profileDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(profile);
+    const profileKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(profileDescriptors);
+    if (profileKeys.length !== CURRENT_VIEWER_COMBAT_PROFILE_RECORD_FIELDS.length) {
+      return { present: true, status: 'invalid', value: null };
+    }
+    const safeProfile = LIVE_PROVIDER_OBJECT_CREATE(null);
+    for (let index = 0; index < CURRENT_VIEWER_COMBAT_PROFILE_RECORD_FIELDS.length; index += 1) {
+      const field = CURRENT_VIEWER_COMBAT_PROFILE_RECORD_FIELDS[index];
+      const fieldDescriptor = profileDescriptors[field];
+      if (!fieldDescriptor || fieldDescriptor.enumerable !== true
+          || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, fieldDescriptor, ['value'])) {
+        return { present: true, status: 'invalid', value: null };
+      }
+      if (field !== 'fields') {
+        const value = fieldDescriptor.value;
+        const valueType = typeof value;
+        if (value !== null && valueType !== 'string' && valueType !== 'number' && valueType !== 'boolean') {
+          return { present: true, status: 'invalid', value: null };
+        }
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeProfile, field, {
+          value, enumerable: true, configurable: true, writable: true
+        });
+      }
+    }
+
+    const fields = profileDescriptors.fields.value;
+    if (!LIVE_EMPTY_ARRAY_IS_ARRAY(fields)
+        || LIVE_EMPTY_GET_PROTOTYPE_OF(fields) !== LIVE_EMPTY_ARRAY_PROTOTYPE) {
+      return { present: true, status: 'invalid', value: null };
+    }
+    const fieldDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(fields);
+    const fieldKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(fieldDescriptors);
+    const lengthDescriptor = fieldDescriptors.length;
+    if (!lengthDescriptor
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+        || lengthDescriptor.value !== CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length
+        || fieldKeys.length !== CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length + 1) {
+      return { present: true, status: 'invalid', value: null };
+    }
+    const safeFields = new LIVE_PROVIDER_ARRAY(CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length);
+    for (let index = 0; index < CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length; index += 1) {
+      const rowDescriptor = fieldDescriptors[LIVE_EMPTY_STRING(index)];
+      if (!rowDescriptor || rowDescriptor.enumerable !== true
+          || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, rowDescriptor, ['value'])) {
+        return { present: true, status: 'invalid', value: null };
+      }
+      const row = rowDescriptor.value;
+      if (!row || typeof row !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(row)) {
+        return { present: true, status: 'invalid', value: null };
+      }
+      const rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(row);
+      if (rowPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && rowPrototype !== null) {
+        return { present: true, status: 'invalid', value: null };
+      }
+      const rowDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(row);
+      const rowKeys = LIVE_EMPTY_REFLECT_OWN_KEYS(rowDescriptors);
+      if (rowKeys.length !== CURRENT_VIEWER_COMBAT_PROFILE_FIELD_RECORD_FIELDS.length) {
+        return { present: true, status: 'invalid', value: null };
+      }
+      const safeRow = LIVE_PROVIDER_OBJECT_CREATE(null);
+      for (let fieldIndex = 0; fieldIndex < CURRENT_VIEWER_COMBAT_PROFILE_FIELD_RECORD_FIELDS.length; fieldIndex += 1) {
+        const field = CURRENT_VIEWER_COMBAT_PROFILE_FIELD_RECORD_FIELDS[fieldIndex];
+        const valueDescriptor = rowDescriptors[field];
+        if (!valueDescriptor || valueDescriptor.enumerable !== true
+            || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
+            || typeof valueDescriptor.value !== 'string') {
+          return { present: true, status: 'invalid', value: null };
+        }
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, field, {
+          value: valueDescriptor.value, enumerable: true, configurable: true, writable: true
+        });
+      }
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeFields, LIVE_EMPTY_STRING(index), {
+        value: safeRow, enumerable: true, configurable: true, writable: true
+      });
+    }
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeProfile, 'fields', {
+      value: safeFields, enumerable: true, configurable: true, writable: true
+    });
+    return { present: true, status: 'observed', value: safeProfile };
+  } catch (_reflectionError) {
+    return { present: true, status: 'reflection_error', value: null };
+  }
+}
+
+function currentViewerCombatProfileObservationForActor(roster, actorId, matchId, turnNo, sourceCursor) {
+  let actor = null;
+  for (let index = 0; index < roster.length; index += 1) {
+    if (roster[index] && roster[index].id === actorId) {
+      actor = roster[index];
+      break;
+    }
+  }
+  if (!actor) return null;
+  const statusDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'currentCombatProfileSourceState');
+  const profileDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'currentCombatProfile');
+  if (statusDescriptor && LIVE_EMPTY_REFLECT_APPLY(
+    LIVE_EMPTY_HAS_OWN_PROPERTY, statusDescriptor, ['value'])) {
+    return {
+      schema: 'veyra.current_viewer_combat_profile_preview.r244.v1',
+      source: 'pvp_battle_state.php',
+      authority: 'observational_only_not_legality',
+      status: typeof statusDescriptor.value === 'string' ? statusDescriptor.value : 'invalid',
+      knownFieldCount: 0,
+      fieldCount: CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length,
+      actorUnitKey: null,
+      fields: []
+    };
+  }
+  if (!profileDescriptor || profileDescriptor.enumerable !== true
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, profileDescriptor, ['value'])) return null;
+  const profile = profileDescriptor.value;
+  if (!profile || typeof profile !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(profile)) return null;
+
+  const invalid = status => ({
+    schema: 'veyra.current_viewer_combat_profile_preview.r244.v1',
+    source: 'pvp_battle_state.php',
+    authority: 'observational_only_not_legality',
+    status,
+    knownFieldCount: 0,
+    fieldCount: CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length,
+    actorUnitKey: typeof profile.actorUnitKey === 'string' ? profile.actorUnitKey : null,
+    fields: []
+  });
+  const profileField = field => {
+    const descriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(profile, field);
+    return descriptor && descriptor.enumerable === true
+        && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])
+      ? descriptor.value : undefined;
+  };
+  if (profileField('schema') !== 'veyra.current_viewer_combat_profile.r244.v1'
+      || profileField('source') !== 'pvp_battle_state.php'
+      || profileField('temporalScope') !== 'current_same_response_roster_snapshot'
+      || profileField('profileStage') !== 'current_effective_combat_channels'
+      || LIVE_EMPTY_STRING(profileField('matchId')) !== LIVE_EMPTY_STRING(matchId)
+      || profileField('turnNo') !== turnNo
+      || profileField('lastLogId') !== sourceCursor.lastLogId
+      || profileField('actorSide') !== actor.side
+      || typeof profileField('actorUnitKey') !== 'string'
+      || !liveProviderStringTrim(profileField('actorUnitKey'))) {
+    return invalid('stale_or_mismatched');
+  }
+  const position = actor.position;
+  if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(position) || position < 1 || position > 5
+      || (actor.side !== 'ally' && actor.side !== 'enemy')) return invalid('invalid');
+
+  const sourceStatesDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'sourceFieldStates');
+  if (!sourceStatesDescriptor || sourceStatesDescriptor.enumerable !== true
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, sourceStatesDescriptor, ['value'])
+      || !sourceStatesDescriptor.value || typeof sourceStatesDescriptor.value !== 'object'
+      || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) return invalid('invalid');
+  const sourceStateDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(sourceStatesDescriptor.value);
+  const profileFields = profileField('fields');
+  if (!LIVE_EMPTY_ARRAY_IS_ARRAY(profileFields)
+      || profileFields.length !== CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length) return invalid('invalid');
+
+  const fields = [];
+  let knownFieldCount = 0;
+  for (let index = 0; index < CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length; index += 1) {
+    const spec = CURRENT_VIEWER_COMBAT_PROFILE_FIELDS[index];
+    const row = profileFields[index];
+    const expectedPath = 'teams.' + actor.side + '.players_by_num.' + LIVE_EMPTY_STRING(position) + '.' + spec.sourceField;
+    if (!row || row.engineField !== spec.engineField
+        || row.sourceField !== spec.sourceField || row.sourcePath !== expectedPath
+        || typeof row.state !== 'string') return invalid('invalid');
+    const sourceStateDescriptor = sourceStateDescriptors[spec.sourceField];
+    if (!sourceStateDescriptor || sourceStateDescriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, sourceStateDescriptor, ['value'])
+        || sourceStateDescriptor.value !== row.state) return invalid('invalid');
+
+    const field = { engineField: spec.engineField, sourceField: spec.sourceField, sourceState: row.state };
+    if (row.state === 'number_zero' || row.state === 'number_positive') {
+      const valueDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(actor, spec.engineField);
+      if (!valueDescriptor || valueDescriptor.enumerable !== true
+          || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, valueDescriptor, ['value'])
+          || typeof valueDescriptor.value !== 'number'
+          || !LIVE_PROVIDER_NUMBER_IS_FINITE(valueDescriptor.value)
+          || valueDescriptor.value < 0
+          || (row.state === 'number_zero' ? valueDescriptor.value !== 0 : valueDescriptor.value <= 0)) {
+        return invalid('invalid');
+      }
+      field.value = valueDescriptor.value;
+      knownFieldCount += 1;
+    }
+    liveProviderArrayPush(fields, field);
+  }
+  const complete = knownFieldCount === CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length;
+  if (profileField('status') !== (complete ? 'complete' : 'incomplete')
+      || profileField('combatStatChannelsComplete') !== complete) return invalid('invalid');
+  return {
+    schema: 'veyra.current_viewer_combat_profile_preview.r244.v1',
+    source: 'pvp_battle_state.php',
+    authority: 'observational_only_not_legality',
+    status: complete ? 'complete' : 'incomplete',
+    knownFieldCount,
+    fieldCount: CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length,
+    actorUnitKey: profileField('actorUnitKey'),
+    fields
+  };
+}
+
 function preflightSourceFieldStatesForClone(roster) {
   let isArray;
   try {
@@ -1388,6 +1644,9 @@ function preflightSourceFieldStatesForClone(roster) {
     } catch (_rowPrototypeError) {
       tauntUnknown = true;
     }
+    const currentCombatProfileSnapshot = snapshotCurrentViewerCombatProfileForClone(
+      rowDescriptors, rowPrototype
+    );
 
     // A safely inspectable own data tuple is source-present, including
     // zero/false. Preserve it for the direct validator to reject as already
@@ -1493,7 +1752,7 @@ function preflightSourceFieldStatesForClone(roster) {
     // If no sidecar or inherited Taunt state needs detaching, keep the original
     // row. Otherwise build a plain own-data row so clone cannot erase inherited
     // Taunt state before the explicit 'unverified' tags are materialized.
-    if (!safeSidecar) {
+    if (!safeSidecar && !currentCombatProfileSnapshot.present) {
       detachedRoster[rowIndex] = row;
       continue;
     }
@@ -1503,6 +1762,7 @@ function preflightSourceFieldStatesForClone(roster) {
     for (let keyIndex = 0; keyIndex < rowKeys.length; keyIndex += 1) {
       const key = rowKeys[keyIndex];
       if (typeof key !== 'string' || key === 'sourceFieldStates'
+          || key === 'currentCombatProfile' || key === 'currentCombatProfileSourceState'
           || (isTauntField(key) && (!sourceTuplePresent || tauntUnknown))) continue;
       const descriptor = rowDescriptors[key];
       if (!descriptor || descriptor.enumerable !== true) continue;
@@ -1515,9 +1775,20 @@ function preflightSourceFieldStatesForClone(roster) {
         value: descriptor.value, enumerable: true, configurable: true, writable: true
       });
     }
-    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
-      value: safeSidecar, enumerable: true, configurable: true, writable: true
-    });
+    if (safeSidecar) {
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'sourceFieldStates', {
+        value: safeSidecar, enumerable: true, configurable: true, writable: true
+      });
+    }
+    if (currentCombatProfileSnapshot.status === 'observed') {
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'currentCombatProfile', {
+        value: currentCombatProfileSnapshot.value, enumerable: true, configurable: true, writable: true
+      });
+    } else if (currentCombatProfileSnapshot.present) {
+      LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeRow, 'currentCombatProfileSourceState', {
+        value: currentCombatProfileSnapshot.status, enumerable: true, configurable: true, writable: true
+      });
+    }
     detachedRoster[rowIndex] = safeRow;
     changed = true;
   }
@@ -1557,6 +1828,9 @@ function buildLiveHypothesisSet({
   if (!baselineIdentity.some(unit => unit.id === actorId)) {
     throw new TypeError('live hypothesis actor must exist in the observed baseline roster');
   }
+  const actorCombatProfileObservation = currentViewerCombatProfileObservationForActor(
+    baseline, actorId, matchId, turnNo, sourceCursor
+  );
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(unmodeledMechanics)) {
     throw new TypeError('unmodeledMechanics must be an array');
   }
@@ -1799,6 +2073,7 @@ function buildLiveHypothesisSet({
     matchId: LIVE_EMPTY_STRING(matchId),
     turnNo: LIVE_EMPTY_NUMBER(turnNo),
     actorSide: baselineIdentity.find(unit => unit.id === actorId)?.side ?? null,
+    actorCombatProfileObservation,
     hypothesisSetId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + LIVE_EMPTY_STRING(sourceCursor.lastLogId),
     hiddenStateSet: {
       schema: 'veyra.research.hidden_state_completion_set.r267.v1',
@@ -2118,6 +2393,8 @@ function currentViewerDescriptorObservationForAction(action, hypothesisSet, acto
   return {
     source: 'same_response_current_viewer_me_skills',
     authority: 'observational_only_not_legality',
+    // Internal-only actor key; candidate presentation strips it before export.
+    actorBattleKey: currentViewerDescriptorOwnDataValue(identityDescriptors, 'actorBattleKey'),
     cooldownRemaining: currentViewerDescriptorFieldObservation(
       metadataDescriptors, sourceFieldsPresent, readinessSourceStateDescriptors,
       'cooldownRemaining', ['cooldown_remaining', 'cooldownRemaining'], 'number'
@@ -2185,6 +2462,28 @@ function candidatePresentationForAction(action, hypothesisSet, actorSide) {
   const currentViewerDescriptorObservation = currentViewerDescriptorObservationForAction(
     action, hypothesisSet, actorSide
   );
+  const actorCombatProfile = hypothesisSet?.actorCombatProfileObservation;
+  const actorCombatProfileIsBound = actorCombatProfile
+    && typeof actorCombatProfile.actorUnitKey === 'string'
+    && typeof currentViewerDescriptorObservation?.actorBattleKey === 'string'
+    && currentViewerDescriptorObservation.actorBattleKey === actorCombatProfile.actorUnitKey;
+  const actorCombatProfileObservation = actorCombatProfile ? {
+    schema: 'veyra.current_viewer_combat_profile_preview.r244.v1',
+    source: 'pvp_battle_state.php',
+    authority: 'observational_only_not_legality',
+    status: actorCombatProfile.actorUnitKey && !actorCombatProfileIsBound
+      ? 'actor_binding_mismatch' : actorCombatProfile.status,
+    knownFieldCount: actorCombatProfileIsBound ? actorCombatProfile.knownFieldCount : 0,
+    fieldCount: CURRENT_VIEWER_COMBAT_PROFILE_FIELDS.length,
+    fields: actorCombatProfileIsBound ? actorCombatProfile.fields : []
+  } : null;
+  const safeCurrentViewerDescriptorObservation = currentViewerDescriptorObservation ? {
+    source: currentViewerDescriptorObservation.source,
+    authority: currentViewerDescriptorObservation.authority,
+    cooldownRemaining: currentViewerDescriptorObservation.cooldownRemaining,
+    chargesRemaining: currentViewerDescriptorObservation.chargesRemaining,
+    available: currentViewerDescriptorObservation.available
+  } : null;
   return {
     actionType: skill ? 'skill' : 'other',
     skillKind,
@@ -2194,8 +2493,9 @@ function candidatePresentationForAction(action, hypothesisSet, actorSide) {
     tokenCostEvidence,
     readinessStatus,
     readinessGates,
-    ...(currentViewerDescriptorObservation
-      ? { currentViewerDescriptorObservation } : {})
+    ...(safeCurrentViewerDescriptorObservation
+      ? { currentViewerDescriptorObservation: safeCurrentViewerDescriptorObservation } : {}),
+    ...(actorCombatProfileObservation ? { actorCombatProfileObservation } : {})
   };
 }
 

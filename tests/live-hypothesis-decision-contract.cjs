@@ -551,6 +551,105 @@ assert.equal(ranking.recommendation.liveSubmissionAuthorized, false);
 assert.equal(ranking.liveSubmissionAuthorized, false);
 
 
+
+let currentViewerProfileHypothesisSet = null;
+// The R244 profile sidecar is bound to the exact response/actor and carries
+// zero separately from missing/unknown values into each per-world candidate.
+{
+  const specs = [
+    ['attackCore','attack_core_effective',0],
+    ['attackEquipment','equipment_attack',12],
+    ['petAttackContribution','pet_attack_contribution',3],
+    ['defenseCore','defense_core_effective',25],
+    ['defenseEquipment','equipment_defense',0],
+    ['petDefenseContribution','pet_defense_contribution',8],
+    ['petDefenseRaw','pet_defense_raw_total',9]
+  ];
+  const makeProfileRoster = () => {
+    const roster = structuredClone(baselineState);
+    const actor = roster.find(unit => unit.id === 'actor');
+    actor.position = 1;
+    actor.side = 'ally';
+    actor.currentCombatProfile = {
+      schema: 'veyra.current_viewer_combat_profile.r244.v1',
+      source: 'pvp_battle_state.php',
+      temporalScope: 'current_same_response_roster_snapshot',
+      profileStage: 'current_effective_combat_channels',
+      matchId: 7001,
+      turnNo: 4,
+      lastLogId: 41,
+      actorUnitKey: 'ally:1',
+      actorSide: 'ally',
+      status: 'complete',
+      combatStatChannelsComplete: true,
+      fields: specs.map(([engineField, sourceField, value]) => ({
+        engineField, sourceField,
+        sourcePath: 'teams.ally.players_by_num.1.' + sourceField,
+        state: value === 0 ? 'number_zero' : 'number_positive'
+      }))
+    };
+    actor.sourceFieldStates = Object.fromEntries(specs.map(([engineField, sourceField, value]) => [
+      sourceField, value === 0 ? 'number_zero' : 'number_positive'
+    ]));
+    for (const [engineField, , value] of specs) actor[engineField] = value;
+    return roster;
+  };
+  currentViewerProfileHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: makeProfileRoster(), sourceCursor, hypothesisGroups: groups
+  });
+  assert.equal(currentViewerProfileHypothesisSet.actorCombatProfileObservation.status, 'complete');
+  assert.equal(currentViewerProfileHypothesisSet.actorCombatProfileObservation.knownFieldCount, 7);
+  assert.equal(currentViewerProfileHypothesisSet.actorCombatProfileObservation.fields[0].value, 0,
+    'an observed numeric zero remains a known channel value');
+
+  const partialRoster = makeProfileRoster();
+  const partialActor = partialRoster.find(unit => unit.id === 'actor');
+  delete partialActor.petDefenseRaw;
+  partialActor.sourceFieldStates.pet_defense_raw_total = 'absent';
+  partialActor.currentCombatProfile.fields[6].state = 'absent';
+  partialActor.currentCombatProfile.status = 'incomplete';
+  partialActor.currentCombatProfile.combatStatChannelsComplete = false;
+  const partialSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: partialRoster, sourceCursor, hypothesisGroups: groups
+  });
+  assert.equal(partialSet.actorCombatProfileObservation.status, 'incomplete');
+  assert.equal(partialSet.actorCombatProfileObservation.knownFieldCount, 6);
+  assert.equal(Object.hasOwn(partialSet.actorCombatProfileObservation.fields[6], 'value'), false,
+    'an explicitly absent combat channel is not defaulted to zero');
+
+  const staleRoster = makeProfileRoster();
+  staleRoster.find(unit => unit.id === 'actor').currentCombatProfile.lastLogId = 40;
+  const staleSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: staleRoster, sourceCursor, hypothesisGroups: groups
+  });
+  assert.equal(staleSet.actorCombatProfileObservation.status, 'stale_or_mismatched');
+  assert.equal(staleSet.actorCombatProfileObservation.knownFieldCount, 0);
+
+  const accessorRoster = makeProfileRoster();
+  const accessorActor = accessorRoster.find(unit => unit.id === 'actor');
+  delete accessorActor.currentCombatProfile;
+  let profileGetterCalls = 0;
+  Object.defineProperty(accessorActor, 'currentCombatProfile', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      profileGetterCalls += 1;
+      throw new Error('current combat profile accessor must never execute');
+    }
+  });
+  const accessorSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: accessorRoster, sourceCursor, hypothesisGroups: groups
+  });
+  assert.equal(profileGetterCalls, 0,
+    'the pre-clone boundary must detach an accessor-backed profile without invoking it');
+  assert.equal(accessorSet.actorCombatProfileObservation.status, 'accessor');
+  assert.equal(accessorSet.actorCombatProfileObservation.knownFieldCount, 0);
+}
+
 // Browser presentation receives a reduced action descriptor: no actor/target
 // identifiers or private skill names, but enough identity, target, cost and
 // readiness evidence to distinguish candidates within this response.
@@ -649,6 +748,69 @@ let presentationRanking;
       available: { status: 'observed', value: false, sourceState: 'boolean_false' }
     }
   }, 'the ranked candidate carries only bounded, non-identity action display evidence');
+
+  const profileRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: currentViewerProfileHypothesisSet,
+    actorId: 'actor',
+    legalActions: [presentationAction],
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 0.4 })) };
+    }
+  });
+  const actorProfilePresentation = profileRanking.rankedCandidates[0]
+    .availabilityByWorld[0].candidatePresentation.actorCombatProfileObservation;
+  assert.deepEqual({
+    status: actorProfilePresentation.status,
+    knownFieldCount: actorProfilePresentation.knownFieldCount,
+    fieldCount: actorProfilePresentation.fieldCount,
+    firstField: actorProfilePresentation.fields[0]
+  }, {
+    status: 'complete',
+    knownFieldCount: 7,
+    fieldCount: 7,
+    firstField: {
+      engineField: 'attackCore',
+      sourceField: 'attack_core_effective',
+      sourceState: 'number_zero',
+      value: 0
+    }
+  }, 'the candidate preview joins the exact current-viewer actor key and preserves zero-valued combat channels');
+  const mismatchedActorAction = {
+    ...presentationAction,
+    currentViewerSkillDescriptor: {
+      ...presentationAction.currentViewerSkillDescriptor,
+      identity: {
+        ...presentationAction.currentViewerSkillDescriptor.identity,
+        actorBattleKey: 'ally:2'
+      }
+    },
+    legalityEvidence: {
+      ...presentationAction.legalityEvidence,
+      currentViewerSkillDescriptor: {
+        ...presentationAction.legalityEvidence.currentViewerSkillDescriptor,
+        identity: {
+          ...presentationAction.legalityEvidence.currentViewerSkillDescriptor.identity,
+          actorBattleKey: 'ally:2'
+        }
+      }
+    }
+  };
+  const mismatchedActorRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: currentViewerProfileHypothesisSet, actorId: 'actor',
+    legalActions: [mismatchedActorAction],
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 0.4 })) };
+    }
+  });
+  const mismatchedProfile = mismatchedActorRanking.rankedCandidates[0]
+    .availabilityByWorld[0].candidatePresentation.actorCombatProfileObservation;
+  assert.equal(mismatchedProfile.status, 'actor_binding_mismatch');
+  assert.equal(mismatchedProfile.knownFieldCount, 0);
+  assert.deepEqual(mismatchedProfile.fields, [],
+    'profile values are withheld when the same-response descriptor belongs to another actor key');
+  assert.equal(mismatchedActorRanking.rankedCandidates[0].scoreRange.min, 0.4,
+    'the informational profile mismatch does not alter candidate scoring');
+
   const presentationJson = JSON.stringify(presentation);
   for (const privateValue of [
     'private-target-identity', 'private-match-identity', 'private-actor-key',
