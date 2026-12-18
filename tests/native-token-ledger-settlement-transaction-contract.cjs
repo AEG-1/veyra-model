@@ -5,6 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const effects = require('../src/core/effects.js');
 const NativeTransition = require('../src/core/native_transition.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const skillRules = require('../src/core/skill_rules.js');
 const { RandomStream } = require('../src/core/random_triggers.js');
 const { readAdvancedResource } = require('../src/core/advanced_resource.js');
@@ -128,6 +129,289 @@ function execute(resolver, options = {}) {
 
 function noMutationResolver({ state }) {
   return { afterState: state.slice(), mutations: [], uncertainty: [] };
+}
+
+// NativeTransition is an independent settlement boundary, not a trust pass
+// for the candidate catalog. Reject a forged action cost and a forged ledger
+// cost against skill_book.json before any action resolver or token write.
+{
+  const cases = [
+    {
+      skillCost: 1, ledgerCost: 1,
+      code: 'STRATEGY_SKILL_COST_RULE_MISMATCH',
+      actualCost: 1,
+      label: 'understated action skill and ledger'
+    },
+    {
+      skillCost: 5, ledgerCost: 1,
+      code: 'STRATEGY_SKILL_COST_MISMATCH',
+      actualCost: 1,
+      label: 'understated tokenTransition ledger'
+    },
+    {
+      skillCost: 5, ledgerCost: 6,
+      code: 'STRATEGY_SKILL_COST_MISMATCH',
+      actualCost: 6,
+      label: 'overstated tokenTransition ledger'
+    },
+    {
+      skillCost: undefined, ledgerCost: 4,
+      code: 'STRATEGY_SKILL_COST_MISMATCH',
+      actualCost: 4,
+      label: 'omitted action skill cost cannot excuse a forged ledger'
+    }
+  ];
+  for (let index = 0; index < cases.length; index += 1) {
+    const testCase = cases[index];
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    const forgedAction = action();
+    forgedAction.skill = { ...forgedAction.skill, cost: testCase.skillCost };
+    forgedAction.tokenTransition.cost = testCase.ledgerCost;
+    let resolverCalls = 0;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    assert.throws(() => transitionWith(resolver)(roster, forgedAction, {
+      rng: new RandomStream(766 + index),
+      eventKey: 'native-token-canonical-cost-' + index
+    }), error => error?.code === testCase.code
+      && error.expectedCost === 5
+      && error.actualCost === testCase.actualCost,
+    testCase.label + ' must reject against the maintained canonical skill cost');
+    assert.equal(resolverCalls, 0,
+      testCase.label + ' must fail before the action resolver observes the roster');
+    assert.deepEqual(roster, before,
+      testCase.label + ' must leave the caller-owned transaction root unchanged');
+  }
+}
+
+// A registered non-catalog resolver may define mechanics, but it cannot
+// define an unpriced action or disagree with the independent token ledger.
+// Missing/undefined, negative and fractional action costs are rejected before
+// resolver execution; a safe-integer cost must also equal the ledger cost.
+{
+  const skillName = 'Aegis Snapshot Method Probe';
+  const cases = [
+    {
+      label: 'omitted own skill.cost',
+      costPresent: false,
+      skillCost: undefined,
+      ledgerCost: 0,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+    },
+    {
+      label: 'own undefined skill.cost',
+      costPresent: true,
+      skillCost: undefined,
+      ledgerCost: 0,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+    },
+    {
+      label: 'negative skill.cost',
+      costPresent: true,
+      skillCost: -1,
+      ledgerCost: 0,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+    },
+    {
+      label: 'fractional skill.cost',
+      costPresent: true,
+      skillCost: 1.5,
+      ledgerCost: 1,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+    },
+    {
+      label: 'skill.cost differs from token ledger',
+      costPresent: true,
+      skillCost: 2,
+      ledgerCost: 1,
+      expectedCode: 'STRATEGY_CUSTOM_SKILL_COST_MISMATCH'
+    }
+  ];
+
+  for (let index = 0; index < cases.length; index += 1) {
+    const testCase = cases[index];
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    const supplied = action();
+    supplied.skill = { name: skillName, kind: 'support' };
+    if (testCase.costPresent) supplied.skill.cost = testCase.skillCost;
+    supplied.tokenTransition.cost = testCase.ledgerCost;
+    supplied.tokenTransition.gain = 0;
+    let resolverCalls = 0;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), mutations: [], uncertainty: [] };
+    };
+    const transition = NativeTransition.createNativeActionTransition({
+      actionResolvers: { [skillName]: resolver }
+    });
+    assert.throws(() => transition(roster, supplied, {
+      rng: new RandomStream(768 + index),
+      eventKey: 'native-custom-token-cost-invalid-' + index
+    }), error => error?.code === testCase.expectedCode
+      && (testCase.expectedCode !== 'STRATEGY_CUSTOM_SKILL_COST_INVALID'
+        || error.expectedCostShape === 'own_nonnegative_safe_integer'),
+    testCase.label + ' must fail at the Native transaction boundary');
+    assert.equal(resolverCalls, 0,
+      testCase.label + ' must reject before the registered resolver executes');
+    assert.deepEqual(roster, before,
+      testCase.label + ' must leave the caller-owned token state unchanged');
+  }
+
+  const roster = makeRoster();
+  const supplied = action();
+  supplied.skill = { name: skillName, kind: 'support', cost: 3 };
+  supplied.tokenTransition.cost = 3;
+  supplied.tokenTransition.gain = 0;
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  const transition = NativeTransition.createNativeActionTransition({
+    actionResolvers: { [skillName]: resolver }
+  });
+  const result = transition(roster, supplied, {
+    rng: new RandomStream(773),
+    eventKey: 'native-custom-token-cost-matching'
+  });
+  assert.equal(resolverCalls, 1,
+    'an own safe-integer custom skill cost matching the ledger may execute');
+  assert.equal(result.afterState[0].tokens, 7,
+    'the matching custom cost must settle exactly once');
+  assert.equal(roster[0].tokens, 10,
+    'successful custom settlement must not mutate the caller-owned roster');
+}
+
+// StrategicPolicy is a second consumer of the same canonical token rules.
+// It must not turn an advertised/catalog action price into a caller-controlled
+// free action, nor omit a positive-cost transition from the counterfactual.
+{
+  const healCost = skillRules.getSkill('Heal').cost;
+  assert.ok(Number.isSafeInteger(healCost) && healCost > 0,
+    'the policy parity probe requires a maintained positive-cost Heal rule');
+
+  function chooseHeal(suppliedAction) {
+    let resolverCalls = 0;
+    const resolver = ({ state }) => {
+      resolverCalls += 1;
+      return { afterState: state.slice(), events: [], uncertainty: [] };
+    };
+    const roster = makeRoster();
+    const before = structuredClone(roster);
+    let decision = null;
+    let failure = null;
+    try {
+      decision = StrategicPolicy.chooseStrategicMove({
+        state: { combatants: roster },
+        actorId: 'token-ledger-owner',
+        legalActions: [suppliedAction],
+        actionResolvers: { Heal: resolver },
+        luckSamples: 0,
+        nodeBudget: 16
+      });
+    } catch (error) {
+      failure = error;
+    }
+    return { decision, failure, resolverCalls, roster, before };
+  }
+
+  const underpriced = action();
+  underpriced.skill = { name: 'Heal', kind: 'heal', cost: 0 };
+  underpriced.tokenTransition.cost = 0;
+  const underpricedResult = chooseHeal(underpriced);
+  assert.equal(underpricedResult.failure?.code, 'STRATEGY_SKILL_COST_RULE_MISMATCH',
+    'the strategic simulator must not accept a zero-price override for canonical Heal');
+  assert.equal(underpricedResult.failure?.expectedCost, healCost);
+  assert.equal(underpricedResult.failure?.actualCost, 0);
+  assert.equal(underpricedResult.resolverCalls, 0,
+    'a forged canonical price must fail before the simulator invokes its resolver');
+  assert.deepEqual(underpricedResult.roster, underpricedResult.before,
+    'a forged price must not mutate the simulator root state');
+
+  const underpricedWithoutLedger = action();
+  underpricedWithoutLedger.skill = { name: 'Heal', cost: 0 };
+  delete underpricedWithoutLedger.tokenTransition;
+  const underpricedWithoutLedgerResult = chooseHeal(underpricedWithoutLedger);
+  assert.equal(underpricedWithoutLedgerResult.failure?.code, 'STRATEGY_SKILL_COST_RULE_MISMATCH',
+    'omitting an optional ledger must not allow a caller to falsify the canonical action price');
+  assert.equal(underpricedWithoutLedgerResult.resolverCalls, 0);
+  assert.deepEqual(underpricedWithoutLedgerResult.roster, underpricedWithoutLedgerResult.before);
+
+  const mismatchedLedger = action();
+  mismatchedLedger.skill = { name: 'Heal' };
+  mismatchedLedger.tokenTransition.cost = 0;
+  const mismatchedLedgerResult = chooseHeal(mismatchedLedger);
+  assert.equal(mismatchedLedgerResult.failure?.code, 'STRATEGY_SKILL_COST_MISMATCH',
+    'an explicit ledger must agree with the canonical price even when skill.cost metadata is omitted');
+  assert.equal(mismatchedLedgerResult.failure?.expectedCost, healCost);
+  assert.equal(mismatchedLedgerResult.failure?.actualCost, 0);
+  assert.equal(mismatchedLedgerResult.resolverCalls, 0);
+  assert.deepEqual(mismatchedLedgerResult.roster, mismatchedLedgerResult.before);
+
+  const matchingLedger = action();
+  matchingLedger.skill = { name: 'Heal' };
+  matchingLedger.tokenTransition.cost = healCost;
+  matchingLedger.tokenTransition.gain = 0;
+  const matchingResult = chooseHeal(matchingLedger);
+  assert.equal(matchingResult.failure, null,
+    'an action with the canonical price and matching ledger remains simulatable');
+  assert.equal(matchingResult.resolverCalls, 1);
+  const receipt = matchingResult.decision.rankedActions[0].deterministic.tokenTransition;
+  assert.equal(receipt.cost, healCost);
+  assert.equal(receipt.afterCost, 10 - healCost);
+  assert.equal(receipt.after, 10 - healCost,
+    'the strategic simulator must settle the same canonical debit as NativeTransition');
+  assert.deepEqual(matchingResult.roster, matchingResult.before,
+    'successful counterfactual settlement must not mutate caller-owned state');
+}
+
+// An own undefined actor maximum is malformed, not the established null
+// sentinel and not a genuinely absent field. Reject it before the resolver.
+// A null sentinel may still be materialized, and a genuinely absent maximum
+// may still be supplied from the explicit validated transition ledger.
+{
+  const rosterWithUndefined = makeRoster();
+  Object.defineProperty(rosterWithUndefined[0], 'tokensMax', {
+    value: undefined,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+  const beforeUndefined = structuredClone(rosterWithUndefined);
+  let resolverCalls = 0;
+  const resolver = ({ state }) => {
+    resolverCalls += 1;
+    return { afterState: state.slice(), mutations: [], uncertainty: [] };
+  };
+  assert.throws(() => transitionWith(resolver)(rosterWithUndefined, action(), {
+    rng: new RandomStream(755),
+    eventKey: 'native-token-max-explicit-undefined'
+  }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
+    && error.field === 'tokensMax'
+    && error.reason === 'undefined_own_data',
+  'a present undefined maximum must fail closed instead of acting like null');
+  assert.equal(resolverCalls, 0,
+    'an undefined own maximum must reject before the action resolver');
+  assert.deepEqual(rosterWithUndefined, beforeUndefined,
+    'rejecting an undefined maximum must leave the caller-owned ledger unchanged');
+
+  const roster = makeRoster();
+  delete roster[0].tokensMax;
+  const before = structuredClone(roster);
+  const result = transitionWith(noMutationResolver)(roster, action(), {
+    rng: new RandomStream(755),
+    eventKey: 'native-token-max-absent-explicit-ledger'
+  });
+  assert.equal(result.afterState[0].tokens, 9);
+  assert.equal(result.afterState[0].tokensMax, 40,
+    'an absent maximum may be supplied only by the explicit validated transition cap');
+  assert.equal(Object.prototype.hasOwnProperty.call(roster[0], 'tokensMax'), false,
+    'ledger settlement must not mutate the caller-owned source roster');
+  assert.deepEqual(roster, before);
 }
 
 // A combatant ownKeys Proxy may poison the page iterator after the
@@ -843,8 +1127,23 @@ function noMutationResolver({ state }) {
   assert.equal(roster[0].tokens, 10);
 }
 
-// The optional maximum is part of the same ledger write. A no-op max write
-// after the balance changed must restore the original pair before failing.
+// The explicit null sentinel remains distinct from absence and own undefined:
+ // it may be materialized from the validated action cap on the detached result,
+ // while the caller-owned source descriptor stays null.
+{
+  const roster = makeRoster({ tokensMax: null });
+  const beforeDescriptor = Object.getOwnPropertyDescriptor(roster[0], 'tokensMax');
+  const result = transitionWith(noMutationResolver)(roster, action(), {
+    rng: new RandomStream(7331), eventKey: 'native-token-max-null-sentinel-materialize'
+  });
+  assert.equal(result.afterState[0].tokensMax, 40,
+    'the explicit null sentinel materializes only from the validated transition cap');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokensMax'), beforeDescriptor,
+    'successful settlement must not mutate the caller-owned explicit null sentinel');
+}
+
+// A no-op max write must restore the original explicit-null descriptor if the
+// Proxy acknowledges materialization without storing the validated cap.
 {
   let maxSetCalls = 0;
   let rawActor;
@@ -862,7 +1161,7 @@ function noMutationResolver({ state }) {
     });
     return { afterState: [proxyActor, state[1]], mutations: [], uncertainty: [] };
   })(roster, action(), {
-    rng: new RandomStream(734), eventKey: 'native-token-ledger-max-noop'
+    rng: new RandomStream(7341), eventKey: 'native-token-max-null-noop-rollback'
   }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
     && error.field === 'tokensMax' && error.reason === 'postcondition_mismatch');
   assert.equal(maxSetCalls, 1);
@@ -871,24 +1170,58 @@ function noMutationResolver({ state }) {
   });
   assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokensMax'), {
     value: null, writable: true, enumerable: true, configurable: true
+  }, 'failed transaction must restore the exact explicit-null maximum descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(roster[0], 'tokensMax'), {
+    value: null, writable: true, enumerable: true, configurable: true
   });
-  assert.equal(roster[0].tokens, 10);
 }
 
-// A reverse-order rollback trap can corrupt the already-restored maximum.
-// The whole original pair must be checked after all restores, and the failure
-// must not be downgraded to an ordinary forward-write rejection.
+// A genuinely absent maximum is materialized through defineProperty as part
+// of the same ledger write. A Proxy acknowledgement without storage must fail,
+// restore the original pair and leave the maximum absent.
 {
+  let maxDefineCalls = 0;
   let rawActor;
-  const roster = makeRoster({ tokensMax: null });
+  const roster = makeRoster();
+  delete roster[0].tokensMax;
   assert.throws(() => transitionWith(({ state }) => {
     rawActor = state[0];
     const proxyActor = new Proxy(rawActor, {
-      set(target, key, value) {
-        if (key === 'tokensMax') return true;
-        return Reflect.set(target, key, value, target);
-      },
       defineProperty(target, key, descriptor) {
+        if (key === 'tokensMax') {
+          maxDefineCalls += 1;
+          return true;
+        }
+        return Reflect.defineProperty(target, key, descriptor);
+      }
+    });
+    return { afterState: [proxyActor, state[1]], mutations: [], uncertainty: [] };
+  })(roster, action(), {
+    rng: new RandomStream(734), eventKey: 'native-token-ledger-absent-max-noop'
+  }), error => error?.code === 'STRATEGY_TOKEN_LEDGER_WRITE_FAILED'
+    && error.field === 'tokensMax' && error.reason === 'missing_own_data');
+  assert.equal(maxDefineCalls, 1);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawActor, 'tokens'), {
+    value: 10, writable: true, enumerable: true, configurable: true
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(rawActor, 'tokensMax'), false);
+  assert.equal(roster[0].tokens, 10);
+  assert.equal(Object.prototype.hasOwnProperty.call(roster[0], 'tokensMax'), false);
+}
+
+// A reverse-order rollback trap can corrupt the already-restored maximum. The
+// maximum is genuinely absent at the start; a Proxy acknowledges its materialize
+// write without storing it, then corrupts absence while the outer transaction
+// restores the original token balance.
+{
+  let rawActor;
+  const roster = makeRoster();
+  delete roster[0].tokensMax;
+  assert.throws(() => transitionWith(({ state }) => {
+    rawActor = state[0];
+    const proxyActor = new Proxy(rawActor, {
+      defineProperty(target, key, descriptor) {
+        if (key === 'tokensMax') return true;
         const accepted = Reflect.defineProperty(target, key, descriptor);
         if (accepted && key === 'tokens' && Object.is(descriptor.value, 10)) {
           Reflect.defineProperty(target, 'tokensMax', {
@@ -907,10 +1240,9 @@ function noMutationResolver({ state }) {
   assert.equal(rawActor.tokens, 10);
   assert.equal(rawActor.tokensMax, 40,
     'the intentionally reentrant rollback defect remains detected rather than returned as a valid state');
-  assert.equal(roster[0].tokens, 10,
-    'the failed detached transition never mutates the original caller roster');
+  assert.equal(roster[0].tokens, 10);
 }
-
+ 
 // Resolver-owned token ledgers are immutable by descriptor as well as value.
 // These changes keep the same enumerable key and numeric value, so an
 // Object.keys()/value-only mutation audit would silently accept them.
@@ -2930,7 +3262,7 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   });
 
   const suppliedAction = action();
-  suppliedAction.skill = { name: 'Aegis Snapshot Method Probe', kind: 'support' };
+  suppliedAction.skill = { name: 'Aegis Snapshot Method Probe', kind: 'support', cost: 5 };
   const resolver = ({ state }) => {
     resolverCalls += 1;
     // This resolver leaves the working roster unchanged. Returning it directly
