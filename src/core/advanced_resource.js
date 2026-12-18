@@ -977,6 +977,17 @@ function previewResourceTransition(unit, transition) {
   }
   resourceAssertReadSetStable(sourceReadSet, field =>
     invalidResourceTransitionInput(field, 'source_changed_during_snapshot'));
+  // Survival-gated action gains need an explicit same-actor boolean. Capture
+  // it in the exact same read set as transition operands and resource aliases;
+  // a feature consumer must not preflight alive separately and then pair it
+  // with a later, apparently stable resource snapshot.
+  const requiresAliveKnown = !formula
+    && (safeTransition.gainOnlyIfAlive === undefined || safeTransition.gainOnlyIfAlive !== false);
+  if (requiresAliveKnown
+      && (!aliveDescriptor || !resourceTransitionHasOwn(aliveDescriptor, 'value')
+        || typeof alive !== 'boolean')) {
+    unknownResourceField('alive');
+  }
   const previewUnit = {
     resource: before.value,
     resourceMax: before.max,
