@@ -3861,6 +3861,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
 // not as an extension of the strict R246 Stun/Burn sourceFieldStates tuple.
 //
 {
+  const baseline = transitionWith(noMutationResolver)(makeRoster(), action(), {
+    rng: new RandomStream(772),
+    eventKey: 'native-token-ledger-frostfire-field-state'
+  });
   const roster = makeRoster();
   const target = roster[1];
   target.sourceFieldStates = {
@@ -3877,8 +3881,10 @@ function assertResourceTransitionReflectionFailure(label, resourceTransition) {
   });
   assert.equal(result.afterState[1].frostfireEffectsFieldState, 'absent',
     'Native snapshots preserve the separate optional Frostfire ledger-knownness field');
-  assert.equal(result.afterState[0].tokens, 5,
-    'the additional optional field does not change the independent token settlement');
+  assert.equal(result.afterState[0].tokens, baseline.afterState[0].tokens,
+    'the additional optional field must not change the same transaction token settlement');
+  assert.equal(result.afterState[0].tokens, 9,
+    'the independent 5-cost / 4-gain contract settles the owner from 10 to 9 tokens');
 }
 
 {
