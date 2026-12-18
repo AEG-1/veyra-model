@@ -12,6 +12,7 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   setHas: Set.prototype.has,
   setAdd: Set.prototype.add,
   stringTrim: String.prototype.trim,
+  stringMatch: String.prototype.match,
   stringStartsWith: String.prototype.startsWith,
   numberIsSafeInteger: Number.isSafeInteger,
   numberIsFinite: Number.isFinite,
@@ -482,6 +483,9 @@ function buildActionValueFeatures(observation, candidate) {
     : declaredTargetCount !== null ? declaredTargetCount : target.length > 0 ? 1 : 0;
   throwActorFeatureKnownnessError(unknownInputs);
 
+  const targetIndexMatch = POLICY_RUNTIME_INTRINSICS.reflectApply(
+    POLICY_RUNTIME_INTRINSICS.stringMatch, target, [/:(\\d+)$/]
+  );
   const features = {
     // The canonical native action catalog encodes attack skills as "atk".
     // Keep the R455 feature vocabulary's attack/native distinction aligned
@@ -494,7 +498,7 @@ function buildActionValueFeatures(observation, candidate) {
     actorTokenFraction: actorPublic.tokens / actorPublic.tokensMax,
     ownLivingFraction: own.length / Math.max(1, ownRoster.length),
     opponentLivingFraction: opponents.length / Math.max(1, opponentRoster.length),
-    targetIndex: Number((target.match(/:(\d+)$/) || [])[1] || 0),
+    targetIndex: Number((targetIndexMatch || [])[1] || 0),
     targetCount,
     is5v5: units.length === 10 ? 1 : 0
   };
