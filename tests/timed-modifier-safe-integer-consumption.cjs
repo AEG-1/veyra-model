@@ -437,8 +437,9 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
 }
 
 // A later row's write trap may re-enter and mutate an earlier counter after
-// that counter's local postcondition passed. The complete write set must catch
-// the conflict and restore both original counters and parent-array identities.
+// that counter's local postcondition passed. The bounded read-set checks
+// must detect this observed conflict and restore the original counters and
+// parent-array identities.
 {
   const firstRow = timedRow(2);
   const secondRow = timedRow(2);
@@ -592,4 +593,97 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'source-array drift must be detected before any earlier timer counter is decremented');
 }
 
-console.log('Timed modifier consumption contract passed: stored clocks are own-data safe integers and reject atomically before expiry/exchange mutation.');
+// A failed parent commit may itself invoke a caller Proxy trap after the
+// source-array preflight has passed. Revalidate the source read set after
+// rollback callbacks; preserve any caller-published array update while undoing
+// all Engine-owned counter and parent writes.
+{
+  const firstRow = timedRow(2);
+  const firstRows = [firstRow];
+  const first = fighter('timed-applier-rollback-source-first', 'ally', firstRows);
+  const secondRow = timedRow(2);
+  const second = fighter('timed-applier-rollback-source-second', 'enemy', [secondRow]);
+  const appended = timedRow(5);
+  let published = false;
+  const proxySecond = new Proxy(second, {
+    set(target, key, value, receiver) {
+      if (key === 'effects' && !published) {
+        published = true;
+        firstRows.push(appended);
+        return false;
+      }
+      return Reflect.set(target, key, value, receiver);
+    }
+  });
+  const firstParent = first.effects;
+  const secondParent = second.effects;
+  const firstTurns = Object.getOwnPropertyDescriptor(firstRow, 'turns');
+  const secondTurns = Object.getOwnPropertyDescriptor(secondRow, 'turns');
+
+  assert.throws(() => api.effects.advanceApplierAction([first, proxySecond], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === null
+      && error.field === 'effects.length'
+      && error.reason === 'source_changed_during_rollback');
+  assert.equal(published, true,
+    'the later parent write trap publishes the source update during commit');
+  assert.strictEqual(first.effects, firstParent,
+    'rollback restores the original earlier parent pointer');
+  assert.equal(first.effects.length, 2);
+  assert.strictEqual(first.effects[0], firstRow);
+  assert.strictEqual(first.effects[1], appended,
+    'rollback preserves the external source-array append');
+  assert.strictEqual(second.effects, secondParent,
+    'rollback restores the later parent pointer after its rejected write');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstRow, 'turns'), firstTurns,
+    'rollback restores the first timer descriptor exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(secondRow, 'turns'), secondTurns,
+    'rollback restores the later timer descriptor exactly');
+}
+
+// Bounded preflight drift probe: a source-array descriptor callback changes
+// a timer destination after that row was captured. A subsequent write-set
+// checkpoint observes the changed descriptor before any Engine write. This
+// exercises one single-shot callback ordering, not arbitrary Proxy isolation.
+{
+  const row = timedRow(2);
+  const backingRows = [row];
+  let slotDescriptorReads = 0;
+  let published = false;
+  const sourceRows = new Proxy(backingRows, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === '0') {
+        slotDescriptorReads += 1;
+        // The bounded checkpoint counter arms this one-shot mutation after
+        // the source slot has been captured during preflight.
+        if (slotDescriptorReads === 3 && !published) {
+          published = true;
+          Object.defineProperty(row, 'turns', {
+            ...Reflect.getOwnPropertyDescriptor(row, 'turns'),
+            value: 99
+          });
+        }
+      }
+      return descriptor;
+    }
+  });
+  const unit = fighter('timed-applier-source-trap-destination-write', 'ally', sourceRows);
+  const originalParent = unit.effects;
+
+  assert.throws(() => api.effects.advanceApplierAction([unit], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true,
+    'the source-array descriptor trap must mutate the previously checked timer destination');
+  assert.strictEqual(unit.effects, originalParent,
+    'the transaction must abort before publishing the replacement effects parent');
+  assert.equal(row.turns, 99,
+    'the caller-published counter must not be overwritten by the stale Engine decrement');
+}
+
+console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');

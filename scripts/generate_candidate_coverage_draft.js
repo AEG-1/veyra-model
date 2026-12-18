@@ -112,9 +112,11 @@ function providerReferences(domain, mode, binding) {
       ...lockedReference(binding, 'provider',
         'src/actions/current_viewer_target_provider.js', domain.domainId),
       contractId: domain.skillName === 'Aegis Intervention'
-        ? 'R423_AEGIS_TARGET_FAIL_CLOSED' : 'R423_SUPPORT_TARGET_FAIL_CLOSED',
-      sourceRef: lineReference('src/actions/current_viewer_target_provider.js', "if (skill.name === 'Aegis Intervention') return unresolved"),
-      evidenceClass: 'explicitly_unresolved_skill_target_semantics'
+        ? 'R423_AEGIS_EXPLICIT_RECIPIENT_LEDGER_REQUIRED' : 'R423_SUPPORT_TARGET_FAIL_CLOSED',
+      sourceRef: lineReference('src/actions/current_viewer_target_provider.js', 'aegisRecipientSets = AegisRecipientSets.listAegisRecipientSets(roster, actor);'),
+      evidenceClass: domain.skillName === 'Aegis Intervention'
+        ? 'conditional_engine_ledger_not_source_proven'
+        : 'explicitly_unresolved_skill_target_semantics'
     });
   } else if (domain.descriptorKind === 'heal') {
     references.push({
@@ -329,7 +331,7 @@ function dispositionFor(domain, mode) {
     return {
       disposition: 'excluded_unsupported',
       reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED',
-      reason: 'No complete current-viewer Aegis recipient-set/target-transport contract exists; historical #588 side relations do not establish actor or target authorization.'
+      reason: 'R423 now enumerates enemy × one/two-recipient combinations only when the shared Engine enumerator can validate the complete same-response roster aegisProtections ledger set. The current R244 adapter does not project those ledgers, so its source path remains unresolved; historical #588 side relations and synthetic #524 ledgers do not establish current recipient eligibility, actor or target authorization.'
     };
   }
   if (domain.skillName === 'Heal' || domain.descriptorKind === 'heal') {
