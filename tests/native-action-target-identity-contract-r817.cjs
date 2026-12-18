@@ -2800,8 +2800,18 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.deepEqual(fixture.roster, before,
     'candidate generation must not mutate the source roster');
 
+  // Candidate construction deliberately uses the lightweight R817 identity
+  // fixture. The Engine consumes a separate Native-ready simulation snapshot
+  // with its explicit own-data attack state; do not weaken the Engine contract
+  // or alter the source roster used by the candidate provider.
+  const engineRoster = structuredClone(fixture.roster);
+  for (const unit of engineRoster) {
+    unit.class = 'Warrior';
+    unit.chaosMarks = 0;
+  }
+  const engineRosterBefore = structuredClone(engineRoster);
   const transition = NativeTransition.createNativeActionTransition();
-  const result = transition(fixture.roster, candidate, {
+  const result = transition(engineRoster, candidate, {
     rng: new RandomStream(8317),
     eventKey: 'native-candidate-engine-token-transition'
   });
@@ -2815,8 +2825,10 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
   assert.equal(candidate.targetId, fixture.enemyId);
   assert.deepEqual(candidate.tokenTransition, tokenTransition,
     'Engine execution must not rewrite the candidate transition contract');
+  assert.deepEqual(engineRoster, engineRosterBefore,
+    'Engine settlement must remain detached from its Native-ready source roster');
   assert.deepEqual(fixture.roster, before,
-    'Engine settlement must remain detached from the caller-owned candidate roster');
+    'Engine settlement must not mutate the candidate-generation roster either');
 }
 
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
