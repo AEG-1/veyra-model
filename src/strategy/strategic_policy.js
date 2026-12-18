@@ -9,7 +9,7 @@ const { resolveAttack, collectProcResolutionUncertainty } = __require("src/core/
 const { resolveDeterministicAttackPreview } = __require("src/strategy/deterministic_forecast.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
-const { validateNativeTokenReadinessEvidence } = __require("src/core/native_transition.js");
+const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
 const { resolveCombatClass } = __require("src/core/effects.js");
 const { buildPublicStateValueObservation, terminalWinProbability, validateObservableOutcomeEvaluator } = __require("src/strategy/strategic_value_observation.js");
 const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCHEMA } = __require("src/strategy/strategic_value_features.js");
@@ -1497,10 +1497,13 @@ function prepareDeterministicTokenTransition(roster, action) {
   const executionRoster = structuredClone(roster);
   const executionActor = findUnit(executionRoster, action.actorId, 'token-ledger execution actor');
   const afterCost = beforeActor.tokens - transition.cost;
-  validateNativeTokenReadinessEvidence(action, beforeActor, {
-    before: beforeActor.tokens,
-    cost: transition.cost,
-    afterCost
+  NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+    action,
+    transition: {
+      before: beforeActor.tokens,
+      cost: transition.cost,
+      afterCost
+    }
   });
   if (transition.costPhase === 'before_action') executionActor.tokens = afterCost;
   return {
