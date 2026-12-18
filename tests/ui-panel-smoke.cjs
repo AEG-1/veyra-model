@@ -715,6 +715,13 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
             cooldown:'satisfied',charges:'satisfied',ultimateReadiness:'not_applicable',
             resourceReadiness:'satisfied',statusRestrictions:'satisfied',
             modeRestrictions:'satisfied',skillSpecificRestrictions:'satisfied'
+          },
+          currentViewerDescriptorObservation:{
+            source:'same_response_current_viewer_me_skills',
+            authority:'observational_only_not_legality',
+            cooldownRemaining:{status:'observed',value:0},
+            chargesRemaining:{status:'observed',value:2},
+            available:{status:'observed',value:false}
           }
             },
         candidateDisposition:{
