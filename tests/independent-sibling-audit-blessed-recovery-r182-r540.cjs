@@ -612,6 +612,110 @@ for (const unsafe of [
     originalDescriptor, 'a false commit result must restore the exact original property descriptor');
 }
 
+// Array-backed cleanse preflight must revalidate each own slot descriptor.
+// The descriptor trap for slot 1 publishes a newer slot 0 after slot 0 was
+// already captured. The cleanse must reject before replacing the parent and
+// preserve that caller-published row rather than commit from a stale snapshot.
+{
+  const owner = fighter({
+    id: 'cleanse-array-preflight-owner',
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-array-preflight-recipient',
+    side: 'ally', className: 'Paladin'
+  });
+  const originalRow = {
+    remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const replacementRow = {
+    remainingDamage: 9, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const rawRows = [
+    originalRow,
+    { remainingDamage: 0, turnsRemaining: 0, totalDamage: 20, turns: 2 }
+  ];
+  let published = false;
+  const rows = new Proxy(rawRows, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '1' && !published) {
+        published = true;
+        Reflect.defineProperty(target, '0', {
+          value: replacementRow, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.defineProperty(recipient, 'frostfireEffects', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.field === 'frostfireEffects'
+    && error.index === 0
+    && error.reason === 'array_changed_during_preflight');
+  assert.equal(published, true,
+    'the later slot descriptor must publish a change to an earlier captured slot');
+  assert.strictEqual(recipient.frostfireEffects, rows,
+    'a changed source array must not be replaced by a stale cleanse projection');
+  assert.strictEqual(rawRows[0], replacementRow,
+    'the caller-published row must remain reachable after the aborted cleanse');
+}
+
+// The parent defineProperty trap can itself publish a source-array update.
+// Verify after the destination write and restore the original parent pointer
+// if the detached source array changed during commit.
+{
+  const owner = fighter({
+    id: 'cleanse-array-commit-owner',
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-array-commit-recipient',
+    side: 'ally', className: 'Paladin'
+  });
+  const replacementRow = {
+    remainingDamage: 7, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  const rawRows = [
+    { remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2 }
+  ];
+  const rows = new Proxy(rawRows, {
+    getOwnPropertyDescriptor(target, key) {
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.defineProperty(recipient, 'frostfireEffects', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  let published = false;
+  const recipientProxy = new Proxy(recipient, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects' && descriptor.value !== rows && !published) {
+        published = true;
+        Reflect.defineProperty(rawRows, '0', {
+          value: replacementRow, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipientProxy, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.field === 'frostfireEffects'
+    && error.index === 0
+    && error.reason === 'array_changed_during_commit');
+  assert.equal(published, true,
+    'the recipient parent write trap must publish a source-array update');
+  assert.strictEqual(recipient.frostfireEffects, rows,
+    'the failed post-write validation must restore the original parent pointer');
+  assert.strictEqual(rawRows[0], replacementRow,
+    'rollback must preserve rather than overwrite the caller-published row');
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
