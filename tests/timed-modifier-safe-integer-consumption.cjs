@@ -380,6 +380,92 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   assert.deepEqual([first, second], before);
 }
 
+// A Proxy may acknowledge a timed-counter descriptor write without
+// applying it. The commit must verify the postcondition and roll back any
+// earlier counter writes instead of leaving a duration unconsumed.
+{
+  const first = fighter('timed-write-noop-first', 'ally', [timedRow(2)]);
+  const second = fighter('timed-write-noop-second', 'enemy');
+  const rawSecondRow = timedRow(2);
+  let noopWriteCalls = 0;
+  const secondRow = new Proxy(rawSecondRow, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'turns' && descriptor.value === 1) {
+        noopWriteCalls += 1;
+        return true;
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+  second.effects = [secondRow];
+
+  const firstEffects = first.effects;
+  const secondEffects = second.effects;
+  const firstBefore = Object.getOwnPropertyDescriptor(firstEffects[0], 'turns');
+  const secondBefore = Object.getOwnPropertyDescriptor(rawSecondRow, 'turns');
+  const firstEffectsBefore = Object.getOwnPropertyDescriptor(first, 'effects');
+  const secondEffectsBefore = Object.getOwnPropertyDescriptor(second, 'effects');
+
+  assert.throws(() => api.effects.advanceApplierAction([first, second], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 1
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'postcondition_mismatch',
+  'a no-op timed-counter write must fail its own-data postcondition');
+  assert.equal(noopWriteCalls, 1);
+  assert.strictEqual(first.effects, firstEffects);
+  assert.strictEqual(second.effects, secondEffects);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstEffects[0], 'turns'), firstBefore,
+    'an earlier successful counter write must roll back after a later no-op');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawSecondRow, 'turns'), secondBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(first, 'effects'), firstEffectsBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(second, 'effects'), secondEffectsBefore);
+}
+
+// A later parent effects-array write can reject after all counters and an
+// earlier unit array have already committed. The full roster write set must
+// restore both the counters and the original array descriptors/references.
+{
+  const first = fighter('timed-parent-write-first', 'ally', [timedRow(1)]);
+  const secondRaw = fighter('timed-parent-write-second', 'enemy', [timedRow(1)]);
+  const firstEffects = first.effects;
+  const secondEffects = secondRaw.effects;
+  const firstBefore = Object.getOwnPropertyDescriptor(firstEffects[0], 'turns');
+  const secondBefore = Object.getOwnPropertyDescriptor(secondEffects[0], 'turns');
+  const firstEffectsBefore = Object.getOwnPropertyDescriptor(first, 'effects');
+  const secondEffectsBefore = Object.getOwnPropertyDescriptor(secondRaw, 'effects');
+  let noopParentWriteCalls = 0;
+  const second = new Proxy(secondRaw, {
+    defineProperty(target, field, descriptor) {
+      if (field === 'effects' && Array.isArray(descriptor.value)
+          && descriptor.value.length === 0) {
+        noopParentWriteCalls += 1;
+        return true;
+      }
+      return Reflect.defineProperty(target, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceApplierAction([first, second], 'caster'), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 1
+      && error.effectIndex === null
+      && error.field === 'effects'
+      && error.reason === 'postcondition_mismatch',
+  'a no-op parent-array write must reject the combined roster commit');
+  assert.equal(noopParentWriteCalls, 1);
+  assert.strictEqual(first.effects, firstEffects,
+    'an earlier committed parent array must restore its original reference');
+  assert.strictEqual(secondRaw.effects, secondEffects);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(firstEffects[0], 'turns'), firstBefore,
+    'the first unit counter must restore after a later parent-array write rejects');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(secondEffects[0], 'turns'), secondBefore,
+    'the second unit counter must restore after its parent-array write rejects');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(first, 'effects'), firstEffectsBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(secondRaw, 'effects'), secondEffectsBefore);
+}
+
 // The maintained Engine already runs expiry on a detached preview before
 // applying the real exchange. Unsafe imported timers must be caught there.
 {
