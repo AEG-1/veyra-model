@@ -6972,12 +6972,13 @@ async function main() {
       'the incomplete same-recipient status blocks Poison worlds without suppressing the separate Taunt caster worlds');
     assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 2);
     assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario => [
-      scenario.hypothesisTrace[0].mechanic,
+      scenario.hypothesisTrace[0].groupId,
+      scenario.hypothesisTrace[0].optionId,
       scenario.hypothesisTrace[0].evidenceClass,
       scenario.initialState.find(unit => unit.id === 'game-client:enemy:1').tauntTurnsRemaining
     ]), [
-      ['Taunt', 'simulator_assumption', 0],
-      ['Taunt', 'simulator_assumption', 1]
+      ['taunt-caster-game-client:enemy:1-log-16', 'not-applied-or-expired-before-decision', 'simulator_assumption', 0],
+      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt', 'simulator_assumption', 1]
     ], 'only the Engine caster receives the inactive/active Taunt alternatives');
     assert.ok(capturedPoisonHypothesisSet.scenarios.every(scenario => {
       const recipient = scenario.initialState.find(unit => unit.id === 'game-client:ally:2');
