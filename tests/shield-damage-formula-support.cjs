@@ -491,6 +491,41 @@ async function main() {
       'an earlier successful layer write is rolled back exactly');
   }
 
+  // Proxy traps may throw any JavaScript value, not only Error objects.
+  // A falsy throw value must still trigger typed failure and full rollback.
+  {
+    const root = makeCombatant('apply-damage-falsy-proxy-throw', {
+      hp: 100, maxHP: 100, shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+    });
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(root, 'shield');
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining');
+    const target = new Proxy(root, {
+      getOwnPropertyDescriptor(inner, key) {
+        return Reflect.getOwnPropertyDescriptor(inner, key);
+      },
+      defineProperty(inner, key, descriptor) {
+        if (key === 'shield' && descriptor.value === 10) throw undefined;
+        return Reflect.defineProperty(inner, key, descriptor);
+      }
+    });
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'write_failed'
+        && error.rollbackVerified === true
+        && error.cause === undefined,
+      'a Proxy trap throwing undefined still rolls back the entire shield transaction'
+    );
+    assert.equal(root.hp, 100, 'a falsy Proxy throw must not reach the HP mutation phase');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(root, 'shield'), originalShieldDescriptor);
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining'),
+      originalLayerDescriptor,
+      'the earlier nested write is restored after the falsy root throw'
+    );
+  }
+
   // A descriptor trap can poison same-realm intrinsics after the live shield
   // ledger is inspected. The public damage path must use captured predicates
   // and indexed writes throughout validation and absorption.
