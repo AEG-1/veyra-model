@@ -694,8 +694,16 @@ function runWorkload({
     group.worlds.push(world);
   }
   const controlledStateGroups = Array.from(groupsByControlledState.values());
-  assert.equal(controlledStateGroups.length, selectedWorlds.length / mechanicsWorlds.length,
-    'each controlled-side state stratum must be independently paired across all mechanics worlds');
+  assert.ok(controlledStateGroups.length > 0,
+    'the workload must contain at least one controlled-side/initiative stratum');
+  for (let groupIndex = 0; groupIndex < controlledStateGroups.length; groupIndex += 1) {
+    const countsByMechanics = mechanicsWorlds.map(mechanics =>
+      controlledStateGroups[groupIndex].worlds.filter(world =>
+        world.worldId.includes('-mechanics-' + mechanics.id + '-')).length);
+    assert.ok(countsByMechanics[0] > 0
+      && countsByMechanics.every(count => count === countsByMechanics[0]),
+    'each exact controlled-side stratum must pair the same number of worlds for every mechanics alternative');
+  }
   const candidateSetByWorldId = new Map(selectedCandidateSets.map(row => [row.worldId, row]));
   const groupResults = [];
   const pageStats = [];
@@ -795,14 +803,18 @@ function runWorkload({
   const elapsedMs = Date.now() - startedAt;
   const worldIndexById = new Map(selectedWorlds.map((world, index) => [world.worldId, index]));
   const worldSetRows = [];
-  const unionByIdentity = new Map();
   for (let groupIndex = 0; groupIndex < groupResults.length; groupIndex += 1) {
-    const groupResult = groupResults[groupIndex];
-    const sets = groupResult.evaluation.candidateSetCoverage.worldSets;
+    const sets = groupResults[groupIndex].evaluation.candidateSetCoverage.worldSets;
     for (let setIndex = 0; setIndex < sets.length; setIndex += 1) {
       worldSetRows.push(sets[setIndex]);
     }
-    const groupUnion = groupResult.evaluation.candidateUnion;
+  }
+  const candidateSetBindingSha256ByWorldId = new Map(
+    worldSetRows.map(row => [row.worldId, row.bindingSha256])
+  );
+  const unionByIdentity = new Map();
+  for (let groupIndex = 0; groupIndex < groupResults.length; groupIndex += 1) {
+    const groupUnion = groupResults[groupIndex].evaluation.candidateUnion;
     for (let candidateIndex = 0; candidateIndex < groupUnion.length; candidateIndex += 1) {
       const candidate = groupUnion[candidateIndex];
       const unionKey = JSON.stringify([candidate.executionKey, candidate.contractIdentity]);
@@ -813,20 +825,17 @@ function runWorkload({
           executionKey: candidate.executionKey,
           contractIdentity: candidate.contractIdentity,
           baselinePresent: false,
-          worldAvailability: selectedWorlds.map(world => {
-            const worldSet = worldSetRows.find(row => row.worldId === world.worldId);
-            return {
-              worldId: world.worldId,
-              status: 'not_present_in_world_candidate_set',
-              candidateHandle: null,
-              candidateIndex: null,
-              action: null,
-              candidateSetBindingSha256: worldSet ? worldSet.bindingSha256 : null,
-              candidateOrigin: null,
-              candidateDerivedFromHypothesis: null,
-              hypothesisEvidenceClasses: []
-            };
-          })
+          worldAvailability: selectedWorlds.map(world => ({
+            worldId: world.worldId,
+            status: 'not_present_in_world_candidate_set',
+            candidateHandle: null,
+            candidateIndex: null,
+            action: null,
+            candidateSetBindingSha256: candidateSetBindingSha256ByWorldId.get(world.worldId) || null,
+            candidateOrigin: null,
+            candidateDerivedFromHypothesis: null,
+            hypothesisEvidenceClasses: []
+          }))
         };
         unionByIdentity.set(unionKey, merged);
       }
