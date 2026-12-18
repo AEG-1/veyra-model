@@ -2,7 +2,24 @@
 
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
-const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
+const LIVE_HYPOTHESIS_SET = Set;
+const LIVE_HYPOTHESIS_SET_ADD = LIVE_HYPOTHESIS_SET.prototype.add;
+const LIVE_HYPOTHESIS_SET_HAS = LIVE_HYPOTHESIS_SET.prototype.has;
+const LIVE_HYPOTHESIS_REFLECT_APPLY = Reflect.apply;
+
+function liveHypothesisSetAdd(set, value) {
+  LIVE_HYPOTHESIS_REFLECT_APPLY(LIVE_HYPOTHESIS_SET_ADD, set, [value]);
+}
+
+function liveHypothesisSetHas(set, value) {
+  return LIVE_HYPOTHESIS_REFLECT_APPLY(LIVE_HYPOTHESIS_SET_HAS, set, [value]);
+}
+
+const EVIDENCE_CLASSES = new LIVE_HYPOTHESIS_SET();
+const EVIDENCE_CLASS_VALUES = ['observed_context', 'cross_source_inference', 'simulator_assumption'];
+for (let index = 0; index < EVIDENCE_CLASS_VALUES.length; index += 1) {
+  liveHypothesisSetAdd(EVIDENCE_CLASSES, EVIDENCE_CLASS_VALUES[index]);
+}
 
 // The Native empty-set proof is evaluated after caller-supplied provider traps.
 // Capture the minimal descriptor/array/numeric operations it needs up front.
@@ -1011,7 +1028,7 @@ function buildLiveHypothesisSet({
       record(option, 'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']');
       if (typeof option.id !== 'string' || !option.id.trim()
           || typeof option.assumption !== 'string' || !option.assumption.trim()
-          || !EVIDENCE_CLASSES.has(option.evidenceClass)
+          || !liveHypothesisSetHas(EVIDENCE_CLASSES, option.evidenceClass)
           || !Array.isArray(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
