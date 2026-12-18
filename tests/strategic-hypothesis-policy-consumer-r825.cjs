@@ -1213,7 +1213,7 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Map'), originals.globalMap,
     'restore the exact global Map binding descriptor');
 
-  assert.equal(trapCalls, 1, 'the caller Proxy descriptor trap must poison intrinsics during normalization');
+  assert.equal(trapCalls, 2, 'getOwnPropertyDescriptors must inspect both own policyOptions fields before captured integrity rejects the poisoned realm');
   assert.equal(poisonedMethodCalls, 0,
     'the public consumer must use captured intrinsics after the caller Proxy trap returns');
   assert.deepEqual(poisonedResult, result,
