@@ -339,7 +339,7 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
       const expectedDecisionKeySuffix = ':decision:' + invocation + ':' + actionActorId + ':'
         + REFLECT_APPLY(STRING_SLICE, decisionStateSha256, [0, 24]);
       if (!REFLECT_APPLY(STRING_ENDS_WITH, decisionKey, [expectedDecisionKeySuffix])) {
-        tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'decision_identity_mismatch');
+        tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'actor_identity_mismatch');
       }
       const providerConfigSha256 = ownEnumerableDataValue(
         decisionBinding, 'providerConfigSha256', 'runtimeDecisionBinding.providerConfigSha256');
