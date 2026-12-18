@@ -10,6 +10,7 @@ const {
 } = require('../src/strategy/live_mechanics_hypothesis_provider.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 const { skillBook } = require('../src/core/skill_rules.js');
+const AegisRecipientSets = require('../src/actions/aegis_recipient_sets_shared.js');
 
 const roster = [
   { id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true },
@@ -198,6 +199,88 @@ assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id 
 [[], [], [1], [1], [2], [2]]);
 assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id === 'warrior-2')
   .aegisProtections.every(link => link.protectorId === 'paladin-1')), true);
+
+assert.equal(set.coverage.mechanicCoverageComplete, false,
+  'the logged Aegis event does not establish whole-roster ledger completeness');
+assert.ok(set.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Aegis Intervention'
+    && row.targetScope === 'global'
+    && row.disposition === 'whole_roster_aegis_ledgers_not_projected'),
+'R244 whole-roster Aegis ledger absence remains a visible global uncertainty');
+assert.equal(set.scenarios.every(scenario =>
+  scenario.initialState.every(unit => Array.isArray(unit.aegisProtections))),
+true,
+'every emitted Aegis event world must contain a structurally explicit full-roster ledger');
+assert.equal(roster.every(unit =>
+  !Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')), true,
+'scenario scaffolding must never mutate the live R244 baseline');
+
+// The observed Aegis event anchors the match, but ledgers for other allies are
+// still unknown. The provider now enumerates a bounded candidate-domain
+// alternative for a second living ally protected by another known Paladin.
+// This is not a source claim: all emitted worlds remain simulator assumptions
+// and whole-roster ledger/duration/overlap coverage remains incomplete.
+{
+  const expandedRoster = [
+    {
+      id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true,
+      slotVacant: false, class: 'Paladin'
+    },
+    {
+      id: 'warrior-2', side: 'ally', position: 2, hp: 70, alive: true,
+      slotVacant: false, class: 'Warrior'
+    },
+    {
+      id: 'paladin-3', side: 'ally', position: 3, hp: 95, alive: true,
+      slotVacant: false, class: 'Paladin'
+    },
+    {
+      id: 'warrior-4', side: 'ally', position: 4, hp: 80, alive: true,
+      slotVacant: false, class: 'Warrior'
+    },
+    {
+      id: 'rogue-1', side: 'enemy', position: 1, hp: 90, alive: true,
+      slotVacant: false, class: 'Assassin'
+    }
+  ];
+  const expandedMap = {
+    'paladin-1': 'ally:1',
+    'warrior-2': 'ally:2',
+    'paladin-3': 'ally:3',
+    'warrior-4': 'ally:4',
+    'rogue-1': 'enemy:1'
+  };
+  const expandedInput = {
+    ...input,
+    currentRoster: expandedRoster,
+    nativeIdToBattleKey: expandedMap
+  };
+  const expandedAegis = buildLiveMechanicsHypothesisSet(expandedInput);
+  assert.equal(expandedAegis.coverage.hypothesisGroupCount, 3,
+    'observed duration, other-recipient ledger and overkill policy remain distinct coherent groups');
+  assert.equal(expandedAegis.coverage.generatedScenarioCount, 12,
+    'the complete 3×2×2 product is enumerated without truncation');
+  assert.equal(expandedAegis.coverage.optionCoverageComplete, true);
+  assert.equal(expandedAegis.coverage.mechanicCoverageComplete, false);
+  const recipientSets = expandedAegis.scenarios.map(scenario => {
+    const actor = scenario.initialState.find(unit => unit.id === 'paladin-1');
+    const sets = AegisRecipientSets.listAegisRecipientSets(scenario.initialState, actor);
+    assert.equal(scenario.initialState.every(unit =>
+      Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')
+        && Array.isArray(unit.aegisProtections)), true,
+    'the strict R423 enumerator receives an own-data ledger for every non-vacant row');
+    return sets.map(ids => ids.slice().sort().join('|'));
+  });
+  assert.ok(recipientSets.some(sets => sets.includes('paladin-3|warrior-2|warrior-4')
+      || sets.includes('paladin-3|warrior-2')),
+    'a no-foreign-protection alternative retains the second eligible ally');
+  assert.ok(recipientSets.some(sets => !sets.some(ids => ids.split('|').includes('warrior-4'))),
+    'a foreign-protector alternative removes only the protected recipient from the candidate domain');
+  assert.ok(expandedAegis.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Aegis Intervention'
+      && row.disposition === 'whole_roster_aegis_ledgers_not_projected'),
+  'the candidate domain is not promoted to source-complete or fully modeled');
+}
 
 // observedProtectorActions is derived only by the stateful session across
 // contiguous cursors; it is not an R246 source field. A caller-supplied value
