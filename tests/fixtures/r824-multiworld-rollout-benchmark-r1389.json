@@ -206,7 +206,9 @@
         23,
         24,
         31
-      ]
+      ],
+      "expectedUnavailableContinuationReceiptCount": 40,
+      "unavailableContinuationReceiptReason": "NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON"
     },
     "typicalFullHorizon": {
       "stateWorldsPerMechanics": 8,
@@ -223,7 +225,9 @@
         23,
         24,
         31
-      ]
+      ],
+      "expectedUnavailableContinuationReceiptCount": 40,
+      "unavailableContinuationReceiptReason": "NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON"
     },
     "stress": {
       "stateWorldsPerMechanics": 32,
