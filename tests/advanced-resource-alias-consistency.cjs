@@ -49,6 +49,35 @@ const {
   assert.equal(captured.consumedBeforeGain, true);
   assert.equal(previewResourceTransition(fullMeter, null), null);
 
+  // The gain-gated preview requires same-actor alive state in the shared
+  // read set; unknown or malformed life state is not interpreted as alive.
+  for (const [label, alive] of [
+    ['missing', undefined], ['null', null], ['string', 'true'], ['number', 1]
+  ]) {
+    const actor = { resource: 40, resourceMax: 100 };
+    if (alive !== undefined) actor.alive = alive;
+    assert.throws(() => previewResourceTransition(actor, {
+      gain: 25, max: 100, consumeAtMax: true
+    }), error => error?.code === 'RESOURCE_STATE_UNKNOWN'
+      && error.unknownFields.includes('alive'),
+    label + ' alive state must block the default gain-gated preview');
+  }
+
+  // Explicitly ungated gain and captured formula replay retain their own
+  // semantics and do not require an alive field.
+  const ungated = previewResourceTransition(
+    { resource: 40, resourceMax: 100 },
+    { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: false }
+  );
+  assert.equal(ungated.delta, 25);
+  assert.equal(ungated.gainAllowed, true);
+  const capturedWithoutAlive = previewResourceTransition(
+    { resource: 100, resourceMax: 100 },
+    { formula: { before: 0, after: 25, max: 100, consumed_before_gain: true } }
+  );
+  assert.equal(capturedWithoutAlive.status, 'replayed');
+  assert.equal(capturedWithoutAlive.delta, -75);
+
   let getterCalls = 0;
   const unsafeTransition = {};
   Object.defineProperty(unsafeTransition, 'gain', {
