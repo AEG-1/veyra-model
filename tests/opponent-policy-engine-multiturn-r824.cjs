@@ -2854,16 +2854,20 @@ const r389Worlds = worlds.map((world, index) => {
     initialState: structuredClone(world.scenario.initialState),
     initialStateCluster: 'r824-synthetic-r389-ultimate-cluster'
   };
-  // The R389 root-preflight now validates the entire cloned lifecycle state,
-  // including unrelated pending Chaos Eruption clocks. Keep that synthetic
-  // carried-in condition complete using the same explicit test-only recovery
-  // rate already used by the adjacent Engine lifecycle fixtures.
+  // R389 continuations can make any combatant reach the pending-Chaos
+  // threshold after the initial root. The runner correctly requires an
+  // explicit recovery rate whenever that lifecycle is pending, so provide the
+  // same fixture-only rate to every synthetic row before any branch is run.
+  // This is test support, not an observed recovery-rate claim.
   for (const unit of scenario.initialState) {
-    if (unit.chaosMarks >= 9
-        && !(typeof unit.chaosRecoveryRate === 'number'
-          && Number.isFinite(unit.chaosRecoveryRate) && unit.chaosRecoveryRate > 0)) {
+    if (!(typeof unit.chaosRecoveryRate === 'number'
+        && Number.isFinite(unit.chaosRecoveryRate) && unit.chaosRecoveryRate > 0)) {
       unit.chaosRecoveryRate = 0.1;
     }
+    assert.equal(typeof unit.chaosRecoveryRate, 'number',
+      'every R389 synthetic combatant must carry an explicit Chaos recovery rate');
+    assert.equal(Number.isFinite(unit.chaosRecoveryRate) && unit.chaosRecoveryRate > 0, true,
+      'every R389 synthetic combatant must carry a finite positive Chaos recovery rate');
   }
   const rootActor = scenario.initialState.find(unit => String(unit.id) === actorId);
   assert.ok(rootActor, 'R389 world must retain the original controlled root actor');
