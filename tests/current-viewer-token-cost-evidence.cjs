@@ -1599,6 +1599,9 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   // give the unrelated public enemy row an explicit fixture balance too.
   payload.teams.enemy.players_by_num['1'].tokens = 20;
   payload.teams.enemy.players_by_num['1'].tokens_max = 40;
+  payload.teams.enemy.players_by_num['1'].advanced_resource = 0;
+  payload.teams.enemy.players_by_num['1'].advanced_resource_max = 100;
+  payload.teams.enemy.players_by_num['1'].advanced_resource_name = 'Rage';
   payload.teams.ally.players_by_num['2'] = {
     key: 'ally:2',
     username: 'Revive Recipient',
