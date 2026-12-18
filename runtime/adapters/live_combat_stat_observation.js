@@ -17,13 +17,14 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
 
 const SOURCE = 'pvp_battle_state.php';
 const SIDES = Object.freeze(['ally', 'enemy']);
+const LIVE_OBSERVATION_ARRAY_IS_ARRAY = Array.isArray;
 const issuedObservationBatches = new WeakMap();
 
 function freezeObservationSnapshot(value, seen = new WeakSet()) {
   if (value === null || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
   const prototype = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+  if (!LIVE_OBSERVATION_ARRAY_IS_ARRAY(value) && prototype !== Object.prototype && prototype !== null) {
     fail('R246_OBSERVATION_SNAPSHOT_VALUE_UNSUPPORTED',
       'R246 issued observation snapshots may contain only plain objects and arrays');
   }
@@ -84,7 +85,7 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
     fail('R246_RESPONSE_EVENT_SEQUENCE_MATCH_ID_REQUIRED',
       'response event sequence requires a source-observed match identity');
   }
-  if (!Array.isArray(batch.logRows) || !Array.isArray(batch.rosterState)) {
+  if (!LIVE_OBSERVATION_ARRAY_IS_ARRAY(batch.logRows) || !LIVE_OBSERVATION_ARRAY_IS_ARRAY(batch.rosterState)) {
     fail('R246_RESPONSE_EVENT_SEQUENCE_SOURCE_SHAPE_INVALID',
       'R246 batch must carry its response log rows and same-response roster projection');
   }
@@ -187,7 +188,7 @@ function projectResponseEventSequenceR246(observationBatch, normalizedR244State 
 
   const sourceCursor = batch.cursor || {};
   const missingLogIds = [];
-  if (Array.isArray(sourceCursor.missingLogIds)) {
+  if (LIVE_OBSERVATION_ARRAY_IS_ARRAY(sourceCursor.missingLogIds)) {
     for (let index = 0; index < sourceCursor.missingLogIds.length; index += 1) {
       missingLogIds[missingLogIds.length] = sourceCursor.missingLogIds[index];
     }
@@ -383,7 +384,7 @@ function fail(code, message, details = {}) {
 }
 
 function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === 'object' && !LIVE_OBSERVATION_ARRAY_IS_ARRAY(value);
 }
 
 function recordAt(value, path) {
