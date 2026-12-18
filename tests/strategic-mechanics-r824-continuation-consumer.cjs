@@ -693,7 +693,7 @@ for (const malformed of [
     mutate(result) { result.unexpectedNativeField = true; }
   },
   {
-    expectedCode: 'STRATEGY_SKILL_AVAILABILITY_GATES_INVALID',
+    expectedCode: 'STRATEGY_SKILL_AVAILABILITY_GATE_FIELDS_INVALID',
     mutate(result) { result.gates.modeRestrictions.unexpectedGateField = true; }
   }
 ]) {
