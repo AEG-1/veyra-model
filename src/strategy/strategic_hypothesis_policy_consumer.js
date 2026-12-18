@@ -33,11 +33,17 @@ const SAFE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const SAFE_OBJECT_KEYS = Object.keys;
 const SAFE_OBJECT_ENTRIES = Object.entries;
 const SAFE_NUMBER_IS_FINITE = Number.isFinite;
+const SAFE_SET_CONSTRUCTOR = Set;
 const SAFE_SET_HAS = Set.prototype.has;
 const SAFE_SET_ADD = Set.prototype.add;
+const SAFE_MAP_CONSTRUCTOR = Map;
 const SAFE_MAP_HAS = Map.prototype.has;
 const SAFE_MAP_SET = Map.prototype.set;
 const SAFE_MAP_GET = Map.prototype.get;
+const SAFE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const SAFE_STRING_TRIM = String.prototype.trim;
+const SAFE_STRING_STARTS_WITH = String.prototype.startsWith;
+const SAFE_OBJECT_PROTOTYPE = Object.prototype;
 
 function safeArrayMap(value, callback) { return SAFE_APPLY(SAFE_ARRAY_MAP, value, [callback]); }
 function safeArrayFilter(value, callback) { return SAFE_APPLY(SAFE_ARRAY_FILTER, value, [callback]); }
@@ -53,6 +59,8 @@ function safeMapHas(value, item) { return SAFE_APPLY(SAFE_MAP_HAS, value, [item]
 function safeMapSet(value, key, item) { return SAFE_APPLY(SAFE_MAP_SET, value, [key, item]); }
 function safeMapGet(value, key) { return SAFE_APPLY(SAFE_MAP_GET, value, [key]); }
 function safeObjectHasOwn(value, key) { return SAFE_APPLY(SAFE_HAS_OWN_PROPERTY, value, [key]); }
+function safeStringTrim(value) { return SAFE_APPLY(SAFE_STRING_TRIM, value, []); }
+function safeStringStartsWith(value, prefix) { return SAFE_APPLY(SAFE_STRING_STARTS_WITH, value, [prefix]); }
 function safeArrayConcat(left, right) {
   const output = [];
   for (let index = 0; index < left.length; index += 1) safeArrayPush(output, left[index]);
@@ -87,7 +95,7 @@ function ownDataRecord(value, label, allowedKeys = null) {
   } catch (_reflectionError) {
     throw new TypeError(label + ' descriptors must be safely readable');
   }
-  if (prototype !== Object.prototype && prototype !== null) {
+  if (prototype !== SAFE_OBJECT_PROTOTYPE && prototype !== null) {
     throw new TypeError(label + ' must not inherit configuration values');
   }
   const keys = SAFE_REFLECT_OWN_KEYS(descriptors);
@@ -117,7 +125,7 @@ function ownDataRecord(value, label, allowedKeys = null) {
 }
 
 function normalizePolicyOptions(policyOptions) {
-  const allowed = new Set();
+  const allowed = new SAFE_SET_CONSTRUCTOR();
   safeSetAdd(allowed, 'actionResolvers');
   safeSetAdd(allowed, 'weights');
   const supplied = policyOptions === undefined
@@ -131,7 +139,7 @@ function normalizePolicyOptions(policyOptions) {
   for (let index = 0; index < resolverEntries.length; index += 1) {
     const name = resolverEntries[index][0];
     const resolver = resolverEntries[index][1];
-    if (!name.trim() || name === '__proto__' || name === 'constructor'
+    if (!safeStringTrim(name) || name === '__proto__' || name === 'constructor'
         || typeof resolver !== 'function') {
       throw new TypeError('policyOptions.actionResolvers must map safe nonempty names to resolver functions');
     }
@@ -185,13 +193,13 @@ function scorePolicyWorld({
   const hasQualifiedHeuristic = decision.evaluatorQualification === POLICY_QUALIFICATION;
   const isExplicitAbstention = decision.evaluatorQualification == null
     && typeof decision.selectionStatus === 'string'
-    && decision.selectionStatus.startsWith('abstain_');
+    && safeStringStartsWith(decision.selectionStatus, 'abstain_');
   if (!hasQualifiedHeuristic && !isExplicitAbstention) {
     fail('STRATEGIC_HYPOTHESIS_POLICY_EVALUATOR_UNQUALIFIED',
       'mechanics-world adapter accepts only the maintained reference heuristic or an explicit typed input abstention');
   }
 
-  const actionByExecutionKey = new Map();
+  const actionByExecutionKey = new SAFE_MAP_CONSTRUCTOR();
   for (let actionIndex = 0; actionIndex < legalActions.length; actionIndex += 1) {
     const action = legalActions[actionIndex];
     const executionKey = LiveHypothesis.candidateExecutionIdentity(action);
@@ -347,7 +355,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
     legalActions,
     candidateSetProvider,
     scoreScenario({ initialState, legalActions: worldActions, scenario, worldIndex }) {
-      if (!Number.isSafeInteger(worldIndex) || worldIndex < 0
+      if (!SAFE_NUMBER_IS_SAFE_INTEGER(worldIndex) || worldIndex < 0
           || worldIndex >= worldDiagnostics.length
           || worldDiagnostics[worldIndex].status !== 'not_scored_no_outcome_resolvable_candidates'
           || worldDiagnostics[worldIndex].scenarioId !== String(scenario.scenarioId)) {
@@ -472,7 +480,7 @@ function scoreStrategicMovesAcrossMechanicsHypotheses({
         row.status === 'scored'
           && row.evaluatorQualification === POLICY_QUALIFICATION).length,
       abstainedWorldCount: safeArrayFilter(worldPolicyEvaluations, row =>
-        row.status.startsWith('abstained_')).length,
+        safeStringStartsWith(row.status, 'abstained_')).length,
       actionResolverCount: SAFE_OBJECT_KEYS(normalized.actionResolvers).length,
       actionResolverProvenance: SAFE_OBJECT_KEYS(normalized.actionResolvers).length
         ? 'caller_supplied_not_authenticated_by_adapter' : 'none',

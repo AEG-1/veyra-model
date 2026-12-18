@@ -969,6 +969,153 @@ assert.ok(Math.abs((actorWorldOne.decisionScore - actorWorldZero.decisionScore) 
 assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   'world scoring never mutates the observed baseline roster');
 
+// Exercise the public kernel consumer across the complete normalization and
+// multi-world scoring call while a caller-owned Proxy poisons same-realm
+// intrinsics from its descriptor trap. The normalized options and all
+// per-world candidate identity/disposition rows must remain deterministic.
+{
+  const expectedWorlds = JSON.parse(JSON.stringify(result.worldPolicyEvaluations));
+  const expectedCandidates = JSON.parse(JSON.stringify(result.ranking.rankedCandidates.map(row => ({
+    candidateHandle: row.candidateHandle,
+    status: row.status,
+    rankingEligible: row.rankingEligible,
+    availability: row.availability,
+    availabilityByWorld: row.availabilityByWorld.map(world => ({
+      worldIndex: world.worldIndex,
+      status: world.status
+    }))
+  }))));
+  const originals = {
+    array: Object.fromEntries(['map','filter','find','flatMap','slice','push'].map(name => [
+      name, Object.getOwnPropertyDescriptor(Array.prototype, name)
+    ])),
+    iterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    set: {
+      has: Object.getOwnPropertyDescriptor(Set.prototype, 'has'),
+      add: Object.getOwnPropertyDescriptor(Set.prototype, 'add')
+    },
+    map: {
+      has: Object.getOwnPropertyDescriptor(Map.prototype, 'has'),
+      get: Object.getOwnPropertyDescriptor(Map.prototype, 'get'),
+      set: Object.getOwnPropertyDescriptor(Map.prototype, 'set')
+    },
+    trim: Object.getOwnPropertyDescriptor(String.prototype, 'trim'),
+    startsWith: Object.getOwnPropertyDescriptor(String.prototype, 'startsWith'),
+    safeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger')
+  };
+  let trapCalls = 0;
+  let poisonedMethodCalls = 0;
+  const fail = label => function () {
+    poisonedMethodCalls += 1;
+    throw new Error('public consumer used caller-poisoned ' + label);
+  };
+  const policyOptionsBacking = {
+    weights: { poisonTurnPenalty: 0.1 },
+    actionResolvers: {
+      Heal({ state, action }) {
+        const afterState = structuredClone(state);
+        let target = null;
+        for (let index = 0; index < afterState.length; index += 1) {
+          if (String(afterState[index].id) === String(action.targetId)) {
+            target = afterState[index];
+            break;
+          }
+        }
+        assert.ok(target);
+        const amount = target.id === 'actor' ? 20 : 10;
+        target.hp += amount;
+        if (target.hp > target.maxHP) target.hp = target.maxHP;
+        target.alive = target.hp > 0;
+        return { afterState };
+      }
+    }
+  };
+  const poisonRealm = () => {
+    if (trapCalls++ > 0) return;
+    for (const name of Object.keys(originals.array)) {
+      Object.defineProperty(Array.prototype, name, {
+        ...originals.array[name],
+        value: fail('Array.prototype.' + name)
+      });
+    }
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...originals.iterator,
+      value: fail('Array.prototype[Symbol.iterator]')
+    });
+    for (const name of ['has','add']) {
+      Object.defineProperty(Set.prototype, name, {
+        ...originals.set[name], value: fail('Set.prototype.' + name)
+      });
+    }
+    for (const name of ['has','get','set']) {
+      Object.defineProperty(Map.prototype, name, {
+        ...originals.map[name], value: fail('Map.prototype.' + name)
+      });
+    }
+    Object.defineProperty(String.prototype, 'trim', {
+      ...originals.trim, value: fail('String.prototype.trim')
+    });
+    Object.defineProperty(String.prototype, 'startsWith', {
+      ...originals.startsWith, value: fail('String.prototype.startsWith')
+    });
+    Object.defineProperty(Number, 'isSafeInteger', {
+      ...originals.safeInteger, value: fail('Number.isSafeInteger')
+    });
+  };
+  const hostileOptions = new Proxy(policyOptionsBacking, {
+    getPrototypeOf(target) {
+      poisonRealm();
+      return Reflect.getPrototypeOf(target);
+    }
+  });
+  let poisonedResult;
+  try {
+    poisonedResult = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+      hypothesisSet,
+      actorId: 'actor',
+      legalActions,
+      candidateSetProvider({ scenario }) {
+        const optionId = scenario.hypothesisTrace[0].optionId;
+        return {
+          legalActions: optionId === 'no-poison' ? [healActor]
+            : optionId === 'one-turn' ? [healActor, healRecipient] : [healRecipient],
+          complete: true
+        };
+      },
+      policyOptions: hostileOptions
+    });
+  } finally {
+    for (const name of Object.keys(originals.array)) {
+      Object.defineProperty(Array.prototype, name, originals.array[name]);
+    }
+    Object.defineProperty(Array.prototype, Symbol.iterator, originals.iterator);
+    for (const name of ['has','add']) Object.defineProperty(Set.prototype, name, originals.set[name]);
+    for (const name of ['has','get','set']) Object.defineProperty(Map.prototype, name, originals.map[name]);
+    Object.defineProperty(String.prototype, 'trim', originals.trim);
+    Object.defineProperty(String.prototype, 'startsWith', originals.startsWith);
+    Object.defineProperty(Number, 'isSafeInteger', originals.safeInteger);
+  }
+  assert.equal(trapCalls, 1, 'the caller Proxy descriptor trap must poison intrinsics during normalization');
+  assert.equal(poisonedMethodCalls, 0,
+    'the public consumer must use captured intrinsics after the caller Proxy trap returns');
+  assert.deepEqual(poisonedResult.worldPolicyEvaluations, expectedWorlds,
+    'per-world dispositions, evaluator qualification and candidate scores remain deterministic');
+  assert.deepEqual(poisonedResult.ranking.rankedCandidates.map(row => ({
+    candidateHandle: row.candidateHandle,
+    status: row.status,
+    rankingEligible: row.rankingEligible,
+    availability: row.availability,
+    availabilityByWorld: row.availabilityByWorld.map(world => ({
+      worldIndex: world.worldIndex,
+      status: world.status
+    }))
+  })), expectedCandidates,
+  'candidate identity, aggregate presence and per-world status remain equal to the ordinary public consumer result');
+  assert.equal(poisonedResult.probabilitiesAssigned, false);
+  assert.equal(poisonedResult.liveSubmissionAuthorized, false);
+}
+
+
 // The integrated Aegis × allocation × Poison × Bleed × Burn product has
 // 240 complete worlds. The downstream Native/StrategicPolicy consumer must
 // visit every world, retain the exact source candidate objects, and remain
