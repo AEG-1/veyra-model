@@ -1741,6 +1741,19 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 
   {
+    const inheritedLedgerRoster = structuredClone(frostfireBaseline);
+    const recipient = inheritedLedgerRoster.find(unit => unit.id === 'recipient');
+    Object.setPrototypeOf(recipient, {
+      frostfireEffects: [{ remainingDamage: 10, totalDamage: 10, turns: 2, turnsRemaining: 2 }]
+    });
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor',
+      baselineState: inheritedLedgerRoster, sourceCursor, hypothesisGroups: frostfireGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'an inherited Frostfire ledger must invalidate a forged absent sidecar before cloning');
+  }
+
+  {
     const nonEnumerableRoster = structuredClone(frostfireBaseline);
     const recipient = nonEnumerableRoster.find(unit => unit.id === 'recipient');
     delete recipient.frostfireEffectsFieldState;
