@@ -271,8 +271,8 @@ assert.equal(roster.every(unit =>
     'the strict R423 enumerator receives an own-data ledger for every non-vacant row');
     return sets.map(ids => ids.slice().sort().join('|'));
   });
-  assert.ok(recipientSets.some(sets => sets.includes('paladin-3|warrior-2|warrior-4')
-      || sets.includes('paladin-3|warrior-2')),
+  assert.ok(recipientSets.some(sets => sets.includes('paladin-3|warrior-2')
+      && sets.includes('paladin-3|warrior-4')),
     'a no-foreign-protection alternative retains the second eligible ally');
   assert.ok(recipientSets.some(sets => !sets.some(ids => ids.split('|').includes('warrior-4'))),
     'a foreign-protector alternative removes only the protected recipient from the candidate domain');
@@ -3531,8 +3531,8 @@ const runicPlusAegisSet = buildLiveMechanicsHypothesisSet({
 assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 2);
 assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 6);
 assert.equal(runicPlusAegisSet.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(runicPlusAegisSet.coverage.unmodeledMechanics.map(row => row.mechanic),
-  ['Runic Momentum']);
+assert.deepEqual(runicPlusAegisSet.coverage.unmodeledMechanics.map(row => row.mechanic).sort(),
+  ['Aegis Intervention', 'Runic Momentum']);
 const runicPlusAegisDecision = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet: runicPlusAegisSet,
   actorId: 'paladin-1',
@@ -3553,8 +3553,8 @@ assert.equal(runicPlusAegisDecision.worldCount, 6);
 assert.equal(runicPlusAegisDecision.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
 assert.equal(runicPlusAegisDecision.recommendation.candidateHandle, 'candidate:1');
 assert.equal(runicPlusAegisDecision.recommendation.mechanicCoverageComplete, false);
-assert.deepEqual(runicPlusAegisDecision.recommendation.unmodeledMechanics.map(row => row.mechanic),
-  ['Runic Momentum']);
+assert.deepEqual(runicPlusAegisDecision.recommendation.unmodeledMechanics.map(row => row.mechanic).sort(),
+  ['Aegis Intervention', 'Runic Momentum']);
 assert.equal(runicPlusAegisDecision.rankedCandidates.every(row => row.worstCaseScore === null), true);
 assert.equal(runicPlusAegisDecision.liveSubmissionAuthorized, false);
 assert.equal(runicPlusAegisDecision.recommendation.liveSubmissionAuthorized, false);
