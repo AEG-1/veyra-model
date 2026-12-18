@@ -3369,6 +3369,163 @@ assert.equal(r389DirectPolicy.selectAction({
 'Array.isArray reflection failure on a revoked actor row must fail closed to the first candidate');
 assert.equal(r389RevokedUnitRowGets, 0,
   'revoked actor-row reflection must not invoke any property get trap');
+
+// A caller candidate Proxy may poison same-realm intrinsics from its own
+// descriptor trap. R389 must keep the captured descriptor value and continue
+// using its module-initialization intrinsics for string normalization,
+// canonical allowlist membership, typed errors and property definition.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeTypeError = TypeError;
+  const targets = [
+    [String.prototype, 'trim'],
+    [Set.prototype, 'has'],
+    [globalThis, 'String'],
+    [Object, 'keys'],
+    [Object, 'defineProperty'],
+    [Object, 'getOwnPropertyDescriptor'],
+    [Object.prototype, 'hasOwnProperty'],
+    [globalThis, 'TypeError'],
+    [RegExp.prototype, 'test'],
+    [Reflect, 'apply']
+  ];
+  const originalDescriptors = [];
+  for (let index = 0; index < targets.length; index += 1) {
+    originalDescriptors[index] = nativeGetOwnPropertyDescriptor(
+      targets[index][0], targets[index][1]
+    );
+    assert.ok(originalDescriptors[index],
+      'each poisoned intrinsic must have a restorable own descriptor');
+  }
+  const poisonedCalls = {
+    trim: 0,
+    setHas: 0,
+    string: 0,
+    objectKeys: 0,
+    defineProperty: 0,
+    getOwnPropertyDescriptor: 0,
+    hasOwnProperty: 0,
+    typeError: 0,
+    regexpTest: 0,
+    reflectApply: 0
+  };
+  let poisoned = false;
+  const replacements = [
+    function poisonedTrim() { poisonedCalls.trim += 1; return ''; },
+    function poisonedSetHas() { poisonedCalls.setHas += 1; return true; },
+    function poisonedString() { poisonedCalls.string += 1; return 'wrong-index'; },
+    function poisonedObjectKeys() { poisonedCalls.objectKeys += 1; return []; },
+    function poisonedDefineProperty() {
+      poisonedCalls.defineProperty += 1;
+      throw new Error('poisoned Object.defineProperty');
+    },
+    function poisonedGetOwnPropertyDescriptor() {
+      poisonedCalls.getOwnPropertyDescriptor += 1;
+      return undefined;
+    },
+    function poisonedHasOwnProperty() {
+      poisonedCalls.hasOwnProperty += 1;
+      return false;
+    },
+    function PoisonedTypeError() {
+      poisonedCalls.typeError += 1;
+      return new Error('poisoned TypeError');
+    },
+    function poisonedRegExpTest() { poisonedCalls.regexpTest += 1; return false; },
+    function poisonedReflectApply() {
+      poisonedCalls.reflectApply += 1;
+      throw new Error('poisoned Reflect.apply');
+    }
+  ];
+  const poisonSameRealmIntrinsics = () => {
+    if (poisoned) return;
+    poisoned = true;
+    for (let index = 0; index < targets.length; index += 1) {
+      const original = originalDescriptors[index];
+      nativeDefineProperty(targets[index][0], targets[index][1], {
+        value: replacements[index],
+        enumerable: original.enumerable,
+        configurable: original.configurable,
+        writable: original.writable
+      });
+    }
+  };
+  const makePoisoningCandidate = (handle, skill) => new Proxy({ handle, skill }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'skill') poisonSameRealmIntrinsics();
+      return descriptor;
+    }
+  });
+
+  const validPoisonedCandidate = makePoisoningCandidate('candidate:0', 'Slash');
+  const validPoisonedInput = {
+    observation: r389DirectInput.observation,
+    candidates: [
+      validPoisonedCandidate,
+      { handle: 'candidate:1', skill: 'Piercing Starshot' }
+    ]
+  };
+  const invalidPoisonedCandidate = makePoisoningCandidate('candidate:9', 'Slash');
+  const invalidPoisonedInput = {
+    observation: r389DirectInput.observation,
+    candidates: [invalidPoisonedCandidate]
+  };
+  let validSelection;
+  let validFailure = null;
+  let invalidFailure = null;
+  try {
+    try {
+      validSelection = r389DirectPolicy.selectAction(validPoisonedInput);
+    } catch (error) {
+      validFailure = error;
+    }
+    try {
+      r389DirectPolicy.selectAction(invalidPoisonedInput);
+    } catch (error) {
+      invalidFailure = error;
+    }
+  } finally {
+    for (let index = 0; index < targets.length; index += 1) {
+      nativeDefineProperty(
+        targets[index][0], targets[index][1], originalDescriptors[index]
+      );
+    }
+  }
+
+  assert.equal(poisoned, true,
+    'the candidate own-descriptor trap must poison the same realm during the scan');
+  assert.equal(validFailure, null,
+    'a valid candidate set must survive same-realm intrinsic poisoning');
+  assert.equal(validSelection, 'candidate:1',
+    'the ordinary Slash row must remain non-ultimate; R389 selects the later canonical ultimate');
+  assert.ok(invalidFailure instanceof nativeTypeError,
+    'invalid candidate identity must retain the captured native TypeError class');
+  assert.equal(invalidFailure.code, 'R389_CANDIDATE_SET_INVALID',
+    'invalid candidate identity must retain its typed error under poisoned intrinsics');
+  assert.equal(invalidFailure.candidateIndex, 0,
+    'typed candidate error details must be defined by captured Object intrinsics');
+  assert.deepEqual(poisonedCalls, {
+    trim: 0,
+    setHas: 0,
+    string: 0,
+    objectKeys: 0,
+    defineProperty: 0,
+    getOwnPropertyDescriptor: 0,
+    hasOwnProperty: 0,
+    typeError: 0,
+    regexpTest: 0,
+    reflectApply: 0
+  }, 'no poisoned same-realm intrinsic may execute after the caller Proxy trap');
+  for (let index = 0; index < targets.length; index += 1) {
+    assert.deepEqual(
+      nativeGetOwnPropertyDescriptor(targets[index][0], targets[index][1]),
+      originalDescriptors[index],
+      'the exact original intrinsic descriptor must be restored: ' + targets[index][1]
+    );
+  }
+}
 assert.throws(() => r389DirectPolicy.selectAction({
   ...r389DirectInput,
   candidates: [
