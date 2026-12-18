@@ -6211,8 +6211,10 @@ async function main() {
         advanced_resource: 0,
         advanced_resource_max: 100,
         advanced_resource_name: 'Rage',
-        role: 'Warrior',
-        advanced_class_name: 'Warrior',
+        // A living same-side Paladin makes the missing-ledger outer envelope
+        // nontrivial in the negative completeness case below.
+        role: slot === 3 ? 'Paladin' : 'Warrior',
+        advanced_class_name: slot === 3 ? 'Paladin' : 'Warrior',
         effects: []
       };
       enemies[String(slot)] = {
@@ -6366,7 +6368,13 @@ async function main() {
     let liveProviderCallCount = 0;
     const liveProviderBindings = [];
     let liveSubmitCalls = 0;
-    const liveResult = await actionTransport.runGameClientEngineTurn({
+    // The raw R244 input has three missing same-side ledgers (ally:3/4/5).
+    // With the living Paladin, those rows add the two-option protection envelope
+    // to the 240-world status/Aegis product. The 480-world product must be
+    // rejected wholesale at the shared 256-world bound, never prefix-truncated.
+    let missingLedgerSubmitCalls = 0;
+    const missingLedgerProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+    const missingLedgerResult = await actionTransport.runGameClientEngineTurn({
       payload: livePayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -6378,6 +6386,53 @@ async function main() {
         gameClientState.buildGameClientNativeEngineInput({
           payload: state, pageUserId, myBattleSide
         }),
+      legalActionsProvider: (roster, actorId, context) =>
+        missingLedgerProvider(roster, actorId, context),
+      hypothesisAnalysisProvider: options => LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+        ...options, decisionModule: LiveHypothesisDecision
+      }),
+      chooseMove({ legalActions }) { return { chosenAction: legalActions[0] }; },
+      transport: {
+        async submit() {
+          missingLedgerSubmitCalls += 1;
+          throw new Error('the unprojected-ledger cap case must never submit');
+        }
+      }
+    });
+    assert.equal(missingLedgerResult.status, 'shadow_only');
+    assert.equal(missingLedgerResult.decision.liveHypothesisAnalysisStatus.status,
+      'no_actionable_hypothesis_worlds',
+      'three missing living same-side ledgers add a Paladin envelope and exceed 256 without truncation');
+    assert.equal(missingLedgerResult.decision.liveHypothesisAnalysis ?? null, null,
+      'no partial prefix or misleading analysis may escape an over-budget envelope');
+    assert.equal(missingLedgerResult.submission.requestSent, false);
+    assert.equal(missingLedgerSubmitCalls, 0);
+
+    // The positive scoring fixture below supplies explicit own-data ledgers as
+    // synthetic Engine model state; it does not claim that R244 currently
+    // projects Aegis protection state from the page response.
+    const liveResult = await actionTransport.runGameClientEngineTurn({
+      payload: livePayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 16,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) => {
+        const input = gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+        assert.equal(input.roster.every(unit =>
+          !Object.prototype.hasOwnProperty.call(unit, 'aegisProtections')), true,
+        'the base R244 adapter remains honest about its missing Aegis ledger projection');
+        for (const unit of input.roster) {
+          Object.defineProperty(unit, 'aegisProtections', {
+            value: [], enumerable: true, writable: true, configurable: true
+          });
+        }
+        return input;
+      },
       legalActionsProvider(roster, actorId, context) {
         liveCandidateArray = provider(roster, actorId, context);
         if (liveProviderCallCount === 0) liveBaselineCandidateArray = liveCandidateArray;
@@ -6477,11 +6532,10 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
     assert.deepEqual(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics
       .map(row => [row.mechanic, row.recipientId, row.eventLogIds]), [
-      ['Aegis Intervention', null, [13]],
       ['Bleed', 'game-client:ally:2', [15]],
       ['Burn', 'game-client:ally:2', [16]],
       ['Poison', 'game-client:ally:2', [14]]
-    ], 'the finite product keeps whole-roster Aegis ledgers and status refresh/application clocks explicitly unmodeled');
+    ], 'the fully modeled synthetic Aegis input leaves unresolved status refresh/application clocks visible');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,
       'enumerated_mechanics_only_unmodeled_states_remain');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.status,
