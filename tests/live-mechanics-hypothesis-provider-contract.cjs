@@ -2768,7 +2768,14 @@ const judgmentSealSameRecipientFrostfireEvidence = {
     logId: 43,
     actor: { key: 'enemy:1', side: 'enemy' },
     target: { key: 'ally:2', side: 'ally' },
-    effect: 'Frostfire'
+    effect: 'Frostfire',
+    // The shared formula contract does not establish the target/protector
+    // subtraction stage. Keep this Aegis-redirected row classified but
+    // unmodeled while testing its independence from Judgment Seal.
+    formula: {
+      target_damage_dealt: 1000,
+      aegis_redirected_protector_post_shield_hp_damage: 250
+    }
   }]
 };
 const sameRecipientFrostfireKeepsSealSensitivity = buildLiveMechanicsHypothesisSet({
