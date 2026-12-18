@@ -44,6 +44,23 @@ function r389OwnEnumerableDataValue(record, key) {
   return { known: true, value: descriptor.value };
 }
 
+function r389OwnArrayLength(array, maximumLength, label) {
+  if (!R389_ARRAY_IS_ARRAY(array)) return null;
+  let descriptor;
+  try {
+    descriptor = R389_GET_OWN_PROPERTY_DESCRIPTOR(array, 'length');
+  } catch (_reflectionError) {
+    return null;
+  }
+  if (!descriptor || descriptor.enumerable !== false
+      || !r389HasOwn(descriptor, 'value')
+      || !R389_NUMBER_IS_SAFE_INTEGER(descriptor.value)
+      || descriptor.value < 0 || descriptor.value > maximumLength) {
+    return null;
+  }
+  return descriptor.value;
+}
+
 function r389PolicyError(code, message, details = {}) {
   const error = new TypeError(message);
   Object.defineProperty(error, 'code', {
@@ -65,17 +82,17 @@ function r389PolicyError(code, message, details = {}) {
 
 function r389SnapshotCandidates(input) {
   const candidateEntry = r389OwnEnumerableDataValue(input, 'candidates');
-  if (!candidateEntry.known || !R389_ARRAY_IS_ARRAY(candidateEntry.value)
-      || candidateEntry.value.length === 0) {
+  const candidates = candidateEntry.known ? candidateEntry.value : null;
+  const candidateCount = r389OwnArrayLength(candidates, 256, 'candidates');
+  if (candidateCount === null || candidateCount === 0) {
     throw r389PolicyError(
       'R389_CANDIDATE_SET_INVALID',
-      'R389 requires a nonempty Engine-projected candidate array'
+      'R389 requires a nonempty bounded Engine-projected candidate array with an own-data length'
     );
   }
 
-  const candidates = candidateEntry.value;
   const rows = [];
-  for (let index = 0; index < candidates.length; index += 1) {
+  for (let index = 0; index < candidateCount; index += 1) {
     const candidateEntry = r389OwnEnumerableDataValue(candidates, String(index));
     if (!candidateEntry.known) {
       throw r389PolicyError(
@@ -141,15 +158,19 @@ function r389ActorHasFullResource(input) {
   const perspectiveEntry = r389OwnEnumerableDataValue(observation, 'perspective');
   const unitsEntry = r389OwnEnumerableDataValue(observation, 'units');
   if (!perspectiveEntry.known || !perspectiveEntry.value
-      || typeof perspectiveEntry.value !== 'object' || R389_ARRAY_IS_ARRAY(perspectiveEntry.value)
-      || !unitsEntry.known || !R389_ARRAY_IS_ARRAY(unitsEntry.value)) return false;
+      || typeof perspectiveEntry.value !== 'object' || R389_ARRAY_IS_ARRAY(perspectiveEntry.value)) return false;
+
+  const units = unitsEntry.known ? unitsEntry.value : null;
+  const unitCount = r389OwnArrayLength(units, 64, 'observation.units');
+  if (unitCount === null) return false;
 
   const actorRefEntry = r389OwnEnumerableDataValue(perspectiveEntry.value, 'actorRef');
   if (!actorRefEntry.known || typeof actorRefEntry.value !== 'string'
       || !actorRefEntry.value) return false;
 
-  const units = unitsEntry.value;
-  for (let index = 0; index < units.length; index += 1) {
+  let matchingUnit = null;
+  let matchingUnitCount = 0;
+  for (let index = 0; index < unitCount; index += 1) {
     const unitEntry = r389OwnEnumerableDataValue(units, String(index));
     if (!unitEntry.known) return false;
     const unit = unitEntry.value;
@@ -158,20 +179,24 @@ function r389ActorHasFullResource(input) {
     if (!refEntry.known) return false;
     if (refEntry.value !== actorRefEntry.value) continue;
 
-    const publicEntry = r389OwnEnumerableDataValue(unit, 'public');
-    if (!publicEntry.known || !publicEntry.value
-        || typeof publicEntry.value !== 'object' || R389_ARRAY_IS_ARRAY(publicEntry.value)) return false;
-    const resource = r389OwnEnumerableDataValue(publicEntry.value, 'resource');
-    const resourceMax = r389OwnEnumerableDataValue(publicEntry.value, 'resourceMax');
-    return resource.known && resourceMax.known
-      && typeof resource.value === 'number'
-      && typeof resourceMax.value === 'number'
-      && R389_NUMBER_IS_FINITE(resource.value)
-      && R389_NUMBER_IS_FINITE(resourceMax.value)
-      && resource.value === 100
-      && resourceMax.value === 100;
+    matchingUnitCount += 1;
+    if (matchingUnitCount > 1) return false;
+    matchingUnit = unit;
   }
-  return false;
+  if (matchingUnitCount !== 1 || matchingUnit === null) return false;
+
+  const publicEntry = r389OwnEnumerableDataValue(matchingUnit, 'public');
+  if (!publicEntry.known || !publicEntry.value
+      || typeof publicEntry.value !== 'object' || R389_ARRAY_IS_ARRAY(publicEntry.value)) return false;
+  const resource = r389OwnEnumerableDataValue(publicEntry.value, 'resource');
+  const resourceMax = r389OwnEnumerableDataValue(publicEntry.value, 'resourceMax');
+  return resource.known && resourceMax.known
+    && typeof resource.value === 'number'
+    && typeof resourceMax.value === 'number'
+    && R389_NUMBER_IS_FINITE(resource.value)
+    && R389_NUMBER_IS_FINITE(resourceMax.value)
+    && resource.value === 100
+    && resourceMax.value === 100;
 }
 
 function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
