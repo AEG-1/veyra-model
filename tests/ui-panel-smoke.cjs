@@ -165,7 +165,7 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
     status:'shadow_only',
     actorTurnStatus:'current_viewer_actor_verified',
     eligibilityReasons:['own_turn'],
-    partyLeadershipStatus:'not_required',
+    partyLeadershipStatus:'not_required_1v1',
     turnNo:4,
     stateReadTurnNo:4,
     localStateReadAgeMs:175,
@@ -716,7 +716,7 @@ assert.equal(renderedStatus.lastStateReadTurnNo,4);
 assert.equal(renderedStatus.lastResult.status,'shadow_only');
 assert.equal(renderedStatus.lastResult.actorTurnStatus,'current_viewer_actor_verified');
 assert.deepEqual(renderedStatus.lastResult.eligibilityReasons,['own_turn']);
-assert.equal(renderedStatus.lastResult.partyLeadershipStatus,'not_required');
+assert.equal(renderedStatus.lastResult.partyLeadershipStatus,'not_required_1v1');
 assert.equal(renderedStatus.lastResult.turnNo,4);
 assert.equal(renderedStatus.lastResult.stateReadTurnNo,4);
 assert.equal(renderedStatus.lastResult.localStateReadAgeMs,175);
@@ -1062,6 +1062,124 @@ scheduledRefresh();
 assert.equal(statusReads, readsAtDestroy,
   'a queued timer callback after destroy cannot read client state or rerender');
 assert.equal(clearIntervalCalls, 1, 'the timer is cancelled exactly once');
+
+// Exercise the exact state vocabulary emitted by the browser host. A valid
+// zero-candidate receipt is a complete inventory, not an unknown candidate
+// set, and all explicit unknown/empty states must survive panel projection.
+const evidenceRoot = new Element('root');
+let evidenceStatus = {
+  status:'shadow_stopped',
+  mode:'shadow_only',
+  shadowAvailable:true,
+  shadowRunning:false,
+  productionSubmissionEnabled:false,
+  modelAccepted:false,
+  killSwitchEngaged:true,
+  requestSent:false,
+  lastResult:{
+    status:'shadow_only',
+    actorTurnStatus:'current_viewer_actor_verified',
+    partyLeadershipStatus:'not_required_1v1',
+    turnNo:8,
+    stateReadTurnNo:8,
+    localStateReadAgeMs:25,
+    sourceWatermark:{
+      status:'same_response_bound',
+      source:'same_origin_state_get',
+      pageMatchBound:true,
+      actorSide:'ally',
+      responseTurnNo:8,
+      decisionTurnNo:8,
+      localStateReadAgeMs:25,
+      freshnessLimitMs:1300
+    },
+    candidateAvailability:'none',
+    candidateSetStatus:'complete_for_current_viewer_inventory_no_candidates',
+    legalActionCount:0,
+    selectedAction:{
+      status:'not_selected',
+      actionType:'not_observed',
+      selectionBasis:'not_observed',
+      targetCount:0
+    },
+    requestOutcome:{status:'disabled',requestSent:false},
+    reconciliation:{status:'not_observed'},
+    hypothesisAnalysis:{
+      status:'no_actionable_hypothesis_worlds',
+      worldCount:null,
+      hypothesisSetComplete:false,
+      probabilitiesAssigned:false,
+      recommendation:{status:'not_observed',liveSubmissionAuthorized:false},
+      rankedCandidates:[]
+    },
+    multiWorldAnalysis:{recommendationStatus:'withheld_robust_tie'}
+  }
+};
+const evidencePanel = context.mountVeyraStatusPanel({
+  root:evidenceRoot,
+  client:{getStatus:()=>evidenceStatus},
+  documentRef:doc,
+  setIntervalImpl:null,
+  clearIntervalImpl:null
+});
+const evidenceHost = evidenceRoot.children[0];
+const evidencePreviewText = evidenceHost.children[2].children[3].children[1];
+let evidenceDiagnostic = JSON.parse(evidenceHost.children[3].textContent).lastResult;
+assert.equal(evidenceDiagnostic.actorTurnStatus,'current_viewer_actor_verified');
+assert.equal(evidenceDiagnostic.partyLeadershipStatus,'not_required_1v1');
+assert.equal(evidenceDiagnostic.candidateAvailability,'none');
+assert.equal(evidenceDiagnostic.candidateSetStatus,
+  'complete_for_current_viewer_inventory_no_candidates');
+assert.equal(evidenceDiagnostic.hypothesisAnalysis.status,'no_actionable_hypothesis_worlds');
+assert.equal(evidenceDiagnostic.hypothesisAnalysis.recommendation.status,'not_observed');
+assert.equal(evidenceDiagnostic.multiWorldAnalysis.recommendationStatus,'withheld_robust_tie');
+assert.match(evidencePreviewText.textContent,
+  /Engine candidates: none; same-response inventory coverage verified; no eligible actions\./,
+  'the readable decision preview distinguishes a proven empty inventory from incomplete coverage');
+assert.match(evidencePreviewText.textContent,
+  /Engine selection: unavailable because the verified inventory contains no eligible actions\./);
+assert.doesNotMatch(evidencePreviewText.textContent,
+  /robust multi-world comparison was tied|action outcomes remain unresolved/,
+  'a verified empty candidate inventory is not misreported as a tie or unresolved candidate comparison');
+
+evidenceStatus = {
+  ...evidenceStatus,
+  lastResult:{
+    ...evidenceStatus.lastResult,
+    actorTurnStatus:'not_observed',
+    partyLeadershipStatus:'match_leader_status_unavailable',
+    sourceWatermark:{
+      ...evidenceStatus.lastResult.sourceWatermark,
+      status:'unresolved',
+      pageMatchBound:false,
+      actorSide:null,
+      responseTurnNo:null,
+      decisionTurnNo:null,
+      localStateReadAgeMs:null
+    },
+    candidateAvailability:'not_observed',
+    candidateSetStatus:'not_observed',
+    requestOutcome:{status:'not_attempted',requestSent:false},
+    reconciliation:{status:'reconciliation_error'},
+    hypothesisAnalysis:{
+      ...evidenceStatus.lastResult.hypothesisAnalysis,
+      status:'incomplete_coverage',
+      recommendation:{status:'not_observed',liveSubmissionAuthorized:false}
+    },
+    multiWorldAnalysis:{recommendationStatus:'not_observed'}
+  }
+};
+evidencePanel.refresh();
+evidenceDiagnostic = JSON.parse(evidenceHost.children[3].textContent).lastResult;
+assert.equal(evidenceDiagnostic.actorTurnStatus,'not_observed');
+assert.equal(evidenceDiagnostic.partyLeadershipStatus,'match_leader_status_unavailable');
+assert.equal(evidenceDiagnostic.candidateAvailability,'not_observed');
+assert.equal(evidenceDiagnostic.candidateSetStatus,'not_observed');
+assert.equal(evidenceDiagnostic.requestOutcome.status,'not_attempted');
+assert.equal(evidenceDiagnostic.reconciliation.status,'reconciliation_error');
+assert.equal(evidenceDiagnostic.hypothesisAnalysis.status,'incomplete_coverage');
+assert.equal(evidenceDiagnostic.multiWorldAnalysis.recommendationStatus,'not_observed');
+assert.equal(evidencePanel.destroy(),true);
 
 const recoveryRoot = new Element('root');
 let statusUnavailable = true;
