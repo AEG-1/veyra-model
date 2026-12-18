@@ -1188,7 +1188,10 @@ function materialScore(units, weights = {}) {
     }
     assert.equal(handedOffRequest.actorId, actorA.id);
     assert.equal(handedOffRequest.state.marker, 'state-A');
-    assert.strictEqual(handedOffRequest.state.combatants[0], actorA);
+    assert.notStrictEqual(handedOffRequest.state.combatants[0], actorA,
+      'the downstream Engine must receive a detached combatant row, not the caller object');
+    assert.equal(handedOffRequest.state.combatants[0].id, actorA.id);
+    assert.equal(handedOffRequest.state.combatants[0].hp, actorA.hp);
     assert.strictEqual(handedOffRequest.legalActions[0], candidateA);
     assert.equal(outerGetCalls, 0,
       'the normal R455 chooser must not spread or read the original request Proxy');
@@ -1245,6 +1248,94 @@ function materialScore(units, weights = {}) {
       'the incomplete-state fallback must not read its original request Proxy');
     assert.equal(stateGetCalls, 0,
       'the incomplete-state fallback must use the captured state/roster snapshot');
+  }
+
+  // The roster array snapshot must also detach every combatant row. These
+  // stateful descriptor traps report actor A / full HP on the first read and
+  // swap the actor identity and HP on the second. The maintained StrategicPolicy
+  // consumer must receive only the first descriptor snapshot; source Proxy rows
+  // must not survive the R455 feature gate.
+  {
+    const actorId = 'r455-row-snapshot-actor';
+    const enemyId = 'r455-row-snapshot-enemy';
+    const actorBacking = {
+      ...r455ActorFeatureRecord(actorId),
+      side: 'ally',
+      position: 1,
+      alive: true,
+      hp: 83
+    };
+    const enemyBacking = {
+      ...r455ActorFeatureRecord(enemyId),
+      side: 'enemy',
+      position: 1,
+      alive: true,
+      hp: 91
+    };
+    const actorReads = { id: 0, hp: 0, get: 0 };
+    const enemyReads = { id: 0, hp: 0, get: 0 };
+    const makeStatefulRow = (backing, changedValues, counters) => new Proxy(backing, {
+      get(target, field, receiver) {
+        counters.get += 1;
+        throw new Error('R455 source combatant Proxy must not be read after snapshot: ' + String(field));
+      },
+      getOwnPropertyDescriptor(target, field) {
+        if (field === 'id' || field === 'hp') {
+          counters[field] += 1;
+          const descriptor = Reflect.getOwnPropertyDescriptor(target, field);
+          if (!descriptor) return descriptor;
+          return {
+            ...descriptor,
+            value: counters[field] === 1 ? descriptor.value : changedValues[field]
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(target, field);
+      }
+    });
+    const actorProxy = makeStatefulRow(actorBacking, {
+      id: 'r455-swapped-actor-id',
+      hp: 7
+    }, actorReads);
+    const enemyProxy = makeStatefulRow(enemyBacking, {
+      id: actorId,
+      hp: 8
+    }, enemyReads);
+    const originalChoose = StrategicPolicy.chooseStrategicMove;
+    let downstreamRequest = null;
+    let result;
+    try {
+      StrategicPolicy.chooseStrategicMove = request => {
+        downstreamRequest = request;
+        return originalChoose(request);
+      };
+      result = PolicyRuntime.chooseStrategicMove({
+        state: { combatants: [actorProxy, enemyProxy] },
+        actorId,
+        legalActions: [{
+          actionId: 'r455-row-snapshot-slash',
+          actorId,
+          targetId: enemyId,
+          skill: { name: 'Slash', kind: 'atk' },
+          kind: 'atk'
+        }]
+      });
+    } finally {
+      StrategicPolicy.chooseStrategicMove = originalChoose;
+    }
+    assert.ok(result && result.task === 'strategic_move_selection',
+      'the maintained StrategicPolicy scorer must complete using the captured roster');
+    assert.ok(downstreamRequest);
+    const downstreamRows = downstreamRequest.state.combatants;
+    assert.notStrictEqual(downstreamRows[0], actorProxy);
+    assert.notStrictEqual(downstreamRows[1], enemyProxy);
+    assert.equal(downstreamRows[0].id, actorId);
+    assert.equal(downstreamRows[0].hp, 83);
+    assert.equal(downstreamRows[1].id, enemyId);
+    assert.equal(downstreamRows[1].hp, 91);
+    assert.deepEqual(actorReads, { id: 1, hp: 1, get: 0 },
+      'actor ID and HP descriptors must be consumed exactly once, before R455 and Engine share the detached row');
+    assert.deepEqual(enemyReads, { id: 1, hp: 1, get: 0 },
+      'opponent ID and HP descriptors must be consumed exactly once in the same roster snapshot');
   }
 
   let poisonGetterCalls = 0;
