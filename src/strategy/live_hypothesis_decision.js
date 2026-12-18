@@ -1665,7 +1665,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
   const hypothesisEvidenceClasses = [];
   for (let index = 0; index < trace.length; index += 1) {
     const value = trace[index]?.evidenceClass;
-    if (EVIDENCE_CLASSES.has(value) && !liveProviderSetHas(hypothesisEvidenceClassSet, value)) {
+    if (liveProviderSetHas(EVIDENCE_CLASSES, value) && !liveProviderSetHas(hypothesisEvidenceClassSet, value)) {
       liveProviderSetAdd(hypothesisEvidenceClassSet, value);
       liveProviderArrayPush(hypothesisEvidenceClasses, value);
     }
@@ -1675,7 +1675,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     groupId: typeof row?.groupId === 'string' ? row.groupId : null,
     optionId: typeof row?.optionId === 'string' ? row.optionId : null,
     assumption: typeof row?.assumption === 'string' ? row.assumption : null,
-    evidenceClass: EVIDENCE_CLASSES.has(row?.evidenceClass) ? row.evidenceClass : null,
+    evidenceClass: liveProviderSetHas(EVIDENCE_CLASSES, row?.evidenceClass) ? row.evidenceClass : null,
     evidenceRefs: Array.isArray(row?.evidenceRefs)
       ? (() => {
         const refs = [];
@@ -1956,7 +1956,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   scoreScenario
 } = {}) {
   if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
-      || hypothesisSet === null || !trustedHypothesisSets.has(hypothesisSet)) {
+      || hypothesisSet === null || !liveProviderWeakSetHas(trustedHypothesisSets, hypothesisSet)) {
     const error = new TypeError('hypothesisSet must be the exact immutable result of buildLiveHypothesisSet');
     error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
     throw error;
