@@ -1,6 +1,14 @@
 
 'use strict';
 
+// Detail projections run on page-sourced objects. Capture descriptor
+// primitives before any caller Proxy trap can mutate the same realm.
+const LOG_ARRAY_IS_ARRAY = Array.isArray;
+const LOG_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const LOG_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const LOG_REFLECT_APPLY = Reflect.apply;
+const LOG_STRING = String;
+
 /**
  * Read-only adapter for the current Solo PvP state's new_logs[].details payloads.
  *
@@ -20,7 +28,7 @@ function fail(code, message, details = {}) {
 }
 
 function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === 'object' && !LOG_ARRAY_IS_ARRAY(value);
 }
 
 function requireRecord(value, path) {
@@ -104,6 +112,45 @@ const TARGET_ATTACK_FIELDS = Object.freeze([
   'defender_pet_attack_raw_total'
 ]);
 
+function readOwnDataField(record, field) {
+  if (record === null || typeof record !== 'object') return { present: false, value: undefined };
+  try {
+    const descriptor = LOG_GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+    if (!descriptor || !LOG_REFLECT_APPLY(LOG_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      return { present: false, value: undefined };
+    }
+    return { present: true, value: descriptor.value };
+  } catch (_reflectionError) {
+    return { present: false, value: undefined };
+  }
+}
+
+function optionalScalarString(value) {
+  if (value == null) return null;
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return null;
+  return LOG_STRING(value);
+}
+
+function projectSkill(details) {
+  const container = readOwnDataField(details, 'skill');
+  if (!container.present || !isRecord(container.value)) return null;
+  const skill = container.value;
+  const scalar = field => {
+    const result = readOwnDataField(skill, field);
+    if (!result.present) return null;
+    const value = result.value;
+    return value === null || typeof value === 'string'
+      || typeof value === 'number' || typeof value === 'boolean' ? value : null;
+  };
+  return {
+    id: scalar('id'),
+    name: optionalScalarString(scalar('name')),
+    sourceName: optionalScalarString(scalar('source_name')),
+    cost: scalar('cost'),
+    isSupportFollowup: scalar('is_support_followup')
+  };
+}
+
 function participantRef(participant, path) {
   if (participant == null) return null;
   requireRecord(participant, path);
@@ -152,13 +199,7 @@ function projectDetailedLog(log, matchId) {
     detailsPresent: Boolean(details),
     actor: details ? participantRef(details.actor, `new_logs[${logId}].details.actor`) : null,
     target: details ? participantRef(details.target, `new_logs[${logId}].details.target`) : null,
-    skill: details && isRecord(details.skill) ? {
-      id: details.skill.id ?? null,
-      name: optionalString(details.skill.name),
-      sourceName: optionalString(details.skill.source_name),
-      cost: details.skill.cost ?? null,
-      isSupportFollowup: details.skill.is_support_followup ?? null
-    } : null,
+    skill: details ? projectSkill(details) : null,
     formula: details && isRecord(details.formula) ? details.formula : {},
     rawDetails: details
   };

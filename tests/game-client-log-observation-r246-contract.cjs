@@ -246,4 +246,52 @@ for (const [input, expected] of [
   assert.equal(result.records[0].datetime, expected);
 }
 
+// Legacy skill projection must never execute an accessor on the skill
+// container. Keep the original details reference so downstream descriptor-only
+// research adapters can record the container as unread rather than absent.
+{
+  const log = makeLog(1);
+  let getterCalls = 0;
+  Object.defineProperty(log.details, 'skill', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('skill container getter must not execute');
+    }
+  });
+  const result = extractGameClientLogObservationsResearch246(makePayload({
+    last_log_id: 1,
+    new_logs: [log]
+  }), { afterLogId: 0 });
+  assert.equal(result.records[0].skill, null);
+  assert.strictEqual(result.records[0].rawDetails, log.details,
+    'raw detail provenance remains available to the downstream own-descriptor observer');
+  assert.equal(getterCalls, 0);
+}
+
+// Nested skill accessors are omitted from the legacy summary without being
+// evaluated; the raw details object retains the exact source descriptor for
+// the downstream historical descriptor observation.
+{
+  const log = makeLog(1);
+  let getterCalls = 0;
+  Object.defineProperty(log.details.skill, 'cost', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('skill cost getter must not execute');
+    }
+  });
+  const result = extractGameClientLogObservationsResearch246(makePayload({
+    last_log_id: 1,
+    new_logs: [log]
+  }), { afterLogId: 0 });
+  assert.equal(result.records[0].skill.name, 'synthetic skill');
+  assert.equal(result.records[0].skill.cost, null);
+  assert.strictEqual(result.records[0].rawDetails, log.details);
+  assert.equal(getterCalls, 0);
+}
+
 console.log('R246 log observation contract passed: strict ID typing, cursor-bounded gaps, fail-closed ordering, read-only event projection and opaque datetime preservation');
