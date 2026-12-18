@@ -1545,12 +1545,22 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     hypothesisEvidenceClasses,
     ...(trace.length > 0 ? { hypothesisAssumptions } : {})
   };
-  if (!metadata || !Array.isArray(metadata.skillDispositionReport)) {
-    return { status: 'unresolved_provider_disposition', ...provenance };
+  // Keep the issuer's Native disposition report intact for explicit-empty
+  // proof validation; use the separate R824 target projection for display.
+  const dispositionReportSource = Array.isArray(metadata?.candidateDispositionReport)
+    ? 'candidate_disposition_report' : 'issuer_skill_disposition_report';
+  const dispositionReport = dispositionReportSource === 'candidate_disposition_report'
+    ? metadata.candidateDispositionReport : metadata?.skillDispositionReport;
+  if (!Array.isArray(dispositionReport)) {
+    return {
+      status: 'unresolved_provider_disposition',
+      dispositionReportSource,
+      ...provenance
+    };
   }
   const skillName = typeof action?.skill === 'string'
     ? action.skill : action?.skill?.name;
-  const rows = metadata.skillDispositionReport.filter(row =>
+  const rows = dispositionReport.filter(row =>
     String(row?.skillName ?? '') === String(skillName ?? ''));
   if (rows.length !== 1) {
     return { status: 'unresolved_provider_disposition', ...provenance };
@@ -1576,6 +1586,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
       status: 'not_available',
       legalityStatus: 'not_available_in_world',
       providerDispositionStatus: 'current_viewer_provider_excluded_or_unavailable',
+      dispositionReportSource,
       ...provenance,
       skillStatus: row.status ?? null,
       reasonCode: row.reasonCode ?? null,
@@ -1601,6 +1612,7 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
         ? 'verified_current_viewer_provider'
         : 'unattributed_per_world_provider_candidate',
     providerDispositionStatus: 'current_viewer_provider_returned_candidate',
+    dispositionReportSource,
     ...provenance,
     skillStatus: row.status ?? null,
     targetDisposition,
