@@ -28,6 +28,7 @@ const LIVE_EMPTY_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const LIVE_EMPTY_NUMBER = Number;
 const LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER = LIVE_EMPTY_NUMBER.isSafeInteger;
 const LIVE_EMPTY_NUMBER_MAX_SAFE_INTEGER = LIVE_EMPTY_NUMBER.MAX_SAFE_INTEGER;
+const LIVE_EMPTY_MATH_ROUND = Math.round;
 const LIVE_EMPTY_STRING = String;
 const LIVE_EMPTY_JSON = JSON;
 const LIVE_EMPTY_JSON_STRINGIFY = JSON.stringify;
@@ -964,11 +965,15 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   }
   if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.remainingDamage) || effect.remainingDamage < 1
       || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.totalDamage) || effect.totalDamage < 1
-      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.turns) || effect.turns < 1
-      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(effect.turnsRemaining) || effect.turnsRemaining < 1
-      || effect.remainingDamage !== effect.totalDamage
-      || effect.turnsRemaining !== effect.turns) {
-    throw new TypeError('Frostfire application state requires matching positive safe-integer damage and duration counters');
+      || effect.turns !== 2
+      || (effect.turnsRemaining !== 1 && effect.turnsRemaining !== 2)) {
+    throw new TypeError('Frostfire application state requires positive safe-integer damage and a supported two-turn clock');
+  }
+  const expectedRemainingDamage = effect.turnsRemaining === 2
+    ? effect.totalDamage
+    : effect.totalDamage - LIVE_EMPTY_MATH_ROUND(effect.totalDamage / 2);
+  if (expectedRemainingDamage < 1 || effect.remainingDamage !== expectedRemainingDamage) {
+    throw new TypeError('Frostfire remainingDamage must match the Engine rounded owner-start tick remainder');
   }
 }
 

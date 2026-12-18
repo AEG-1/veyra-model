@@ -1690,6 +1690,8 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   const invalidValues = [
     [], [{ remainingDamage: 1, totalDamage: 2, turns: 2, turnsRemaining: 2 }],
     [{ remainingDamage: 1, totalDamage: 1, turns: 2, turnsRemaining: 1 }],
+    [{ remainingDamage: 6, totalDamage: 10, turns: 2, turnsRemaining: 1 }],
+    [{ remainingDamage: 5, totalDamage: 10, turns: 3, turnsRemaining: 2 }],
     [{ remainingDamage: 0, totalDamage: 0, turns: 2, turnsRemaining: 2 }],
     [{ remainingDamage: 1.5, totalDamage: 1.5, turns: 2, turnsRemaining: 2 }],
     [{ remainingDamage: 1, totalDamage: 1, turns: 0, turnsRemaining: 0 }],
@@ -1708,6 +1710,90 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
         }]
       }]
     }), TypeError, 'malformed Frostfire application state must be rejected');
+  }
+
+  const partialClockGroup = {
+    ...frostfireGroups[0],
+    options: [frostfireGroups[0].options[0], {
+      ...frostfireGroups[0].options[1],
+      id: 'historical-application-one-owner-tick-elapsed',
+      patches: [{
+        unitId: 'recipient',
+        path: ['frostfireEffects'],
+        op: 'set',
+        value: [{
+          remainingDamage: 5,
+          totalDamage: 10,
+          turns: 2,
+          turnsRemaining: 1
+        }]
+      }]
+    }]
+  };
+  const partialClockSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: frostfireBaseline,
+    sourceCursor,
+    hypothesisGroups: [partialClockGroup]
+  });
+  assert.equal(partialClockSet.coverage.generatedScenarioCount, 2);
+  const partialClockRecipient = partialClockSet.scenarios[1].initialState.find(
+    unit => unit.id === 'recipient'
+  );
+  assert.deepEqual(partialClockRecipient.frostfireEffects, [{
+    remainingDamage: 5, totalDamage: 10, turns: 2, turnsRemaining: 1
+  }], 'one owner-start tick keeps the exact Engine Math.round residual');
+
+  // A caller Proxy can poison Math.round while its effect record descriptors
+  // are inspected; validation must continue using the module-captured function.
+  {
+    const originalRound = Object.getOwnPropertyDescriptor(Math, 'round');
+    let poisonInstalled = false;
+    let poisonedCalls = 0;
+    const effect = new Proxy({
+      remainingDamage: 5, totalDamage: 10, turns: 2, turnsRemaining: 1
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'remainingDamage' && !poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(Math, 'round', {
+            ...originalRound,
+            value() {
+              poisonedCalls += 1;
+              throw new Error('Frostfire patch validator must use captured Math.round');
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const poisonedClockGroup = {
+      ...partialClockGroup,
+      options: [partialClockGroup.options[0], {
+        ...partialClockGroup.options[1],
+        patches: [{
+          unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value: [effect]
+        }]
+      }]
+    };
+    let poisonedClockSet;
+    try {
+      poisonedClockSet = LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001,
+        turnNo: 4,
+        actorId: 'actor',
+        baselineState: frostfireBaseline,
+        sourceCursor,
+        hypothesisGroups: [poisonedClockGroup]
+      });
+    } finally {
+      Object.defineProperty(Math, 'round', originalRound);
+    }
+    assert.equal(poisonInstalled, true);
+    assert.equal(poisonedCalls, 0);
+    assert.equal(poisonedClockSet.coverage.generatedScenarioCount, 2);
   }
 
   let getterCalls = 0;
