@@ -20,11 +20,24 @@ const TOKEN_BOUNDARY_OBJECT_KEYS = Object.keys;
 const TOKEN_BOUNDARY_ERROR = Error;
 const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
+const TOKEN_BOUNDARY_OBJECT_IS_FROZEN = Object.isFrozen;
 const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
   ? globalThis.structuredClone : null;
 const TOKEN_BOUNDARY_SET_CONSTRUCTOR = Set;
 const TOKEN_BOUNDARY_SET_ADD = Set.prototype.add;
 const TOKEN_BOUNDARY_SET_HAS = Set.prototype.has;
+const TOKEN_BOUNDARY_WEAK_MAP_CONSTRUCTOR = WeakMap;
+const TOKEN_BOUNDARY_WEAK_MAP_GET = WeakMap.prototype.get;
+const TOKEN_BOUNDARY_WEAK_MAP_SET = WeakMap.prototype.set;
+const TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS = new TOKEN_BOUNDARY_WEAK_MAP_CONSTRUCTOR();
+
+function tokenBoundaryWeakMapGet(map, key) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_WEAK_MAP_GET, map, [key]);
+}
+
+function tokenBoundaryWeakMapSet(map, key, value) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_WEAK_MAP_SET, map, [key, value]);
+}
 
 function tokenBoundarySetAdd(set, value) {
   TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_SET_ADD, set, [value]);
@@ -246,6 +259,20 @@ function fail(code, message, details = {}) {
     });
   }
   throw error;
+}
+
+function tokenBoundaryDeepFreeze(value, seen = new TOKEN_BOUNDARY_WEAK_MAP_CONSTRUCTOR()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (tokenBoundaryWeakMapGet(seen, value)) return value;
+  tokenBoundaryWeakMapSet(seen, value, true);
+  const keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(value);
+  for (let index = 0; index < keys.length; index += 1) {
+    const descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(value, keys[index]);
+    if (descriptor && tokenBoundaryHasOwn(descriptor, 'value')) {
+      tokenBoundaryDeepFreeze(descriptor.value, seen);
+    }
+  }
+  return TOKEN_BOUNDARY_OBJECT_FREEZE(value);
 }
 
 function tokenBoundaryClone(value) {
@@ -3850,7 +3877,7 @@ function createNativeLegalActionProvider({
           targetId: spec.targetId,
           targetIds: skillName === 'Sanctified Breach' ? [] : spec.targetIds,
           targetCount: spec.targetCount,
-          skill,
+          skill: tokenBoundaryClone(skill),
           ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: tokenBoundaryClone(currentViewerSkillDescriptor) } : {}),
           turnBonus: envelope.turnBonus,
           resourceTransition: tokenBoundaryClone(envelope.resourceTransition),
@@ -3988,39 +4015,53 @@ function createNativeLegalActionProvider({
       };
       skillDispositionByName.set(skillName, disposition);
     }
+    // The private issuer brand is meaningful only while every decision-bearing
+    // action value remains exactly the value that Native validated. Freeze each
+    // complete own-data action tree after enumeration/reconciliation is finished.
+    for (let actionIndex = 0; actionIndex < legal.length; actionIndex += 1) {
+      tokenBoundaryDeepFreeze(legal[actionIndex]);
+    }
+    const nativeDecisionMetadata = tokenBoundaryDeepFreeze({
+      actorId: String(actorId),
+      decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
+      decisionBinding: decisionBinding ? Object.freeze(tokenBoundaryClone(decisionBinding)) : null,
+      providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
+      runtimeInventory: Object.freeze({
+        skillNames: Object.freeze(runtimeInventory.skillNames.slice()),
+        candidateSkillNames: Object.freeze((runtimeInventory.candidateSkillNames || runtimeInventory.skillNames).slice()),
+        unrecognizedSkillNames: Object.freeze((runtimeInventory.unrecognizedSkillNames || []).slice()),
+        unrecognizedSkillDispositions: Object.freeze(tokenBoundaryClone(runtimeInventory.unrecognizedSkillDispositions || [])),
+        evidence: runtimeInventory.evidence ? Object.freeze(tokenBoundaryClone(runtimeInventory.evidence)) : null,
+        mode: runtimeInventory.mode
+      }),
+      skillDispositionReport: Object.freeze(classKitSkillNames.map(skillName => {
+        const entry = skillDispositionByName.get(skillName);
+        if (!entry) {
+          return Object.freeze({
+            skillName,
+            kind: catalogSnapshot.skills[skillName]?.kind || 'unknown',
+            status: 'unresolved',
+            reasonCode: 'native_disposition_missing',
+            reason: 'native provider did not record a disposition for this class-kit skill',
+            evidence: null
+          });
+        }
+        return Object.freeze(tokenBoundaryClone(entry));
+      }))
+    });
     TOKEN_BOUNDARY_DEFINE_PROPERTY(legal, '_nativeDecisionMetadata', {
       enumerable: false,
       configurable: false,
       writable: false,
-      value: Object.freeze({
-        actorId: String(actorId),
-        decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
-        decisionBinding: decisionBinding ? Object.freeze(tokenBoundaryClone(decisionBinding)) : null,
-        providerCallbackBindingEchoRequired: requireDecisionBindingEcho,
-        runtimeInventory: Object.freeze({
-          skillNames: Object.freeze(runtimeInventory.skillNames.slice()),
-          candidateSkillNames: Object.freeze((runtimeInventory.candidateSkillNames || runtimeInventory.skillNames).slice()),
-          unrecognizedSkillNames: Object.freeze((runtimeInventory.unrecognizedSkillNames || []).slice()),
-          unrecognizedSkillDispositions: Object.freeze(tokenBoundaryClone(runtimeInventory.unrecognizedSkillDispositions || [])),
-          evidence: runtimeInventory.evidence ? Object.freeze(tokenBoundaryClone(runtimeInventory.evidence)) : null,
-          mode: runtimeInventory.mode
-        }),
-        skillDispositionReport: Object.freeze(classKitSkillNames.map(skillName => {
-          const entry = skillDispositionByName.get(skillName);
-          if (!entry) {
-            return Object.freeze({
-              skillName,
-              kind: catalogSnapshot.skills[skillName]?.kind || 'unknown',
-              status: 'unresolved',
-              reasonCode: 'native_disposition_missing',
-              reason: 'native provider did not record a disposition for this class-kit skill',
-              evidence: null
-            });
-          }
-          return Object.freeze(tokenBoundaryClone(entry));
-        }))
-      })
+      value: nativeDecisionMetadata
     });
+    // The sidecar is defined before freezing the array so its non-enumerable
+    // issuer descriptor is part of the immutable issued candidate set.
+    TOKEN_BOUNDARY_OBJECT_FREEZE(legal);
+    tokenBoundaryWeakMapSet(TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS, legal, Object.freeze({
+      actionCount: legal.length,
+      metadata: nativeDecisionMetadata
+    }));
     return legal;
   };
 
@@ -4209,8 +4250,35 @@ function createNativeCatalogStochasticSearchRuntime({
   });
 }
 
+function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actions)
+      || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(actions)) return false;
+  const issuerRecord = tokenBoundaryWeakMapGet(
+    TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS, actions
+  );
+  if (!issuerRecord || actions.length !== issuerRecord.actionCount
+      || metadata !== issuerRecord.metadata) return false;
+  for (let index = 0; index < actions.length; index += 1) {
+    const action = actions[index];
+    if (action === null || typeof action !== 'object'
+        || TOKEN_BOUNDARY_ARRAY_IS_ARRAY(action)
+        || !TOKEN_BOUNDARY_OBJECT_IS_FROZEN(action)) return false;
+  }
+  let descriptor;
+  try {
+    descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actions, '_nativeDecisionMetadata');
+  } catch (_reflectionError) {
+    return false;
+  }
+  return Boolean(descriptor
+    && descriptor.enumerable === false
+    && tokenBoundaryHasOwn(descriptor, 'value')
+    && descriptor.value === issuerRecord.metadata);
+}
+
 module.exports = {
   createNativeLegalActionProvider,
+  verifyNativeDecisionMetadataForIssuedActionSet,
   createNativeCatalogStochasticSearchRuntime,
   // Export the pure schema validator so its support-target multiset contract
   // can be regression-tested independently of currently catalogued skills.
