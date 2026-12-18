@@ -424,7 +424,7 @@ function noMutationResolver({ state }) {
       afterState[1] = resolvedOpponent;
       return {
         afterState,
-        mutations: [{ unitId: 'token-ledger-opponent', fields: ['alive'] }],
+        mutations: [{ unitId: 'token-ledger-target', fields: ['alive'] }],
         uncertainty: []
       };
     };
