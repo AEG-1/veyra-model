@@ -93,6 +93,18 @@ function isProjectedFrostfireSourceFieldState(value) {
 // provenance is hidden on the row or its legacy sourceFieldStates map.
 // Keep this descriptor-only walk shared by patch eligibility and the later
 // materializer snapshot so the two stages cannot disagree about absence.
+function hasInheritedDirectFrostfireMaterializerField(prototype, fields) {
+  let current = prototype;
+  for (let depth = 0; current !== null; depth += 1) {
+    if (depth >= 64) return true;
+    for (let index = 0; index < fields.length; index += 1) {
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(current, fields[index])) return true;
+    }
+    current = LIVE_MECHANICS_GET_PROTOTYPE_OF(current);
+  }
+  return false;
+}
+
 function hasInheritedFrostfireMaterializerField(prototype, fields) {
   let current = prototype;
   for (let depth = 0; current !== null; depth += 1) {
@@ -101,10 +113,9 @@ function hasInheritedFrostfireMaterializerField(prototype, fields) {
       if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(current, fields[index])) return true;
     }
 
-    // sourceFieldStates is a generic ledger. Its inherited presence alone is
-    // not Frostfire evidence: inspect the map descriptor and its own/prototype
-    // Frostfire tags, and quarantine only when that map actually hides a
-    // Frostfire field or cannot be safely inspected.
+    // sourceFieldStates is generic provenance: its inherited presence alone
+    // is not Frostfire evidence. Inspect the descriptor-backed map and its
+    // Frostfire-specific tags without recursively following arbitrary values.
     const inheritedMapDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
       current, 'sourceFieldStates'
     );
@@ -119,7 +130,7 @@ function hasInheritedFrostfireMaterializerField(prototype, fields) {
       const inheritedMapPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(inheritedMap);
       if ((inheritedMapPrototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE
           && inheritedMapPrototype !== null)
-          || hasInheritedFrostfireMaterializerField(
+          || hasInheritedDirectFrostfireMaterializerField(
             inheritedMapPrototype, ['frostfireEffects', 'frostfireEffectsFieldState']
           )) return true;
       const legacyFrostfireDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
@@ -139,7 +150,6 @@ function hasInheritedFrostfireMaterializerField(prototype, fields) {
   }
   return false;
 }
-
 function inspectProjectedOwnField(unit, field) {
   try {
     const valueDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
