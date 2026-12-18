@@ -1291,6 +1291,12 @@ for (const frostfireCase of [
   actorRow.tokens_max = 40;
   enemyRow.tokens = 20;
   enemyRow.tokens_max = 40;
+  // NativeTransition validates resource provenance for every roster row, not
+  // only the acting unit. Supply an explicit source-backed zero for this
+  // fixture so the Frostfire sidecar regression reaches the Native consumer.
+  enemyRow.advanced_resource = 0;
+  enemyRow.advanced_resource_max = 100;
+  enemyRow.advanced_resource_name = 'Focus';
   addCombatProfile(actorRow);
   addCombatProfile(enemyRow);
   const accessorCounter = { count: 0 };
