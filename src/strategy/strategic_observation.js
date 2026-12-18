@@ -2,6 +2,7 @@
 'use strict';
 
 const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } = __require("src/strategy/opponent_runtime_state_belief.js");
+const { snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const ACTOR_OBSERVATION_OBJECT = Object;
@@ -14,6 +15,7 @@ const ACTOR_OBSERVATION_SET = Set;
 const ACTOR_OBSERVATION_SET_ADD = ACTOR_OBSERVATION_SET.prototype.add;
 const ACTOR_OBSERVATION_SET_HAS = ACTOR_OBSERVATION_SET.prototype.has;
 const ACTOR_OBSERVATION_GLOBAL = globalThis;
+const ACTOR_OBSERVATION_STRUCTURED_CLONE = ACTOR_OBSERVATION_GLOBAL.structuredClone;
 const ACTOR_OBSERVATION_OBJECT_PROTOTYPE = Object.prototype;
 const ACTOR_OBSERVATION_FUNCTION_PROTOTYPE = Function.prototype;
 
@@ -157,7 +159,8 @@ const ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS = [
   ['Array', ACTOR_OBSERVATION_ARRAY],
   ['Number', ACTOR_OBSERVATION_NUMBER],
   ['String', ACTOR_OBSERVATION_STRING],
-  ['WeakMap', ACTOR_OBSERVATION_WEAK_MAP]
+  ['WeakMap', ACTOR_OBSERVATION_WEAK_MAP],
+  ['structuredClone', ACTOR_OBSERVATION_STRUCTURED_CLONE]
 ];
 const ACTOR_OBSERVATION_GUARDED_GLOBAL_DESCRIPTORS = [];
 for (let index = 0; index < ACTOR_OBSERVATION_GUARDED_GLOBAL_BINDINGS.length; index += 1) {
@@ -971,6 +974,20 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       const value = safeScalar(action[field] ?? action.skill?.[field]);
       if (value !== undefined) projected[field] = value;
     }
+    // Carry only the own-data operands the shared AdvancedResource reducer
+    // consumes. Explicit null means a known no-transition action; missing,
+    // inherited and accessor-backed slots remain unknown. Evidence strings
+    // and unrelated action metadata never enter the actor-observable view.
+    const resourceTransition = actorObservationOwnDataValue(action, 'resourceTransition');
+    if (resourceTransition !== undefined) {
+      try {
+        projected.resourceTransition = snapshotResourceTransition(resourceTransition);
+      } catch (_invalidTransitionError) {
+        // Resource-transition metadata does not determine whether the
+        // caller-certified candidate is legal. Keep malformed/accessor-backed
+        // transition operands unknown without rejecting the whole action set.
+      }
+    }
     if (Array.isArray(action.targetIds)) {
       projected.targets = action.targetIds.map(id => targetRef(id, refs)).filter(Boolean);
     }
@@ -1175,6 +1192,58 @@ function deepFreezeSelectorInput(value) {
 // The selector boundary is shared by counterfactual training and the live
 // decision path. Native identities/action metadata are replaced by structural
 // refs/handles before any learned feature callback is invoked.
+function cloneActorObservableLegalAction(action) {
+  if (!action || typeof action !== 'object') return ACTOR_OBSERVATION_STRUCTURED_CLONE(action);
+
+  // structuredClone reads enumerable getters. Snapshot the transition slot
+  // first, omit it from the clone source, then reattach only validated reducer
+  // operands. This keeps outer/nested resourceTransition accessors out of the
+  // pre-projection clone boundary while retaining the established clone
+  // semantics for the action's other fields.
+  let safeResourceTransition;
+  let hasSafeResourceTransition = false;
+  let transitionDescriptor;
+  try {
+    transitionDescriptor =
+      ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, 'resourceTransition');
+  } catch (_transitionDescriptorError) {
+    transitionDescriptor = null;
+  }
+  actorObservationAssertIntrinsicsIntact();
+  if (transitionDescriptor && transitionDescriptor.enumerable
+      && actorObservationHasOwn(transitionDescriptor, 'value')
+      && transitionDescriptor.value !== undefined) {
+    try {
+      safeResourceTransition = snapshotResourceTransition(transitionDescriptor.value);
+      hasSafeResourceTransition = true;
+    } catch (_invalidTransitionError) {
+      // Invalid transition metadata is unknown and does not remove a candidate.
+    }
+  }
+  // The reducer snapshot also executes caller Proxy reflection traps. Do not
+  // traverse another source value until captured realm intrinsics are checked.
+  actorObservationAssertIntrinsicsIntact();
+
+  const cloneSource = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  const keys = ACTOR_OBSERVATION_OBJECT_KEYS(action);
+  actorObservationAssertIntrinsicsIntact();
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (key === 'resourceTransition') continue;
+    const descriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(action, key);
+    actorObservationAssertIntrinsicsIntact();
+    if (!descriptor || !descriptor.enumerable) continue;
+    cloneSource[key] = actorObservationHasOwn(descriptor, 'value')
+      ? descriptor.value : action[key];
+  }
+  // Descriptor/own-key callbacks above may poison the page realm. Detect
+  // changed globals before the captured clone intrinsic is used.
+  actorObservationAssertIntrinsicsIntact();
+  const safe = ACTOR_OBSERVATION_STRUCTURED_CLONE(cloneSource);
+  if (hasSafeResourceTransition) safe.resourceTransition = safeResourceTransition;
+  return safe;
+}
+
 function buildActorObservableSelectorInput({ roster, actorId, legalActions, perspectiveSide, ply, schedulerState = null }) {
   if (!Array.isArray(roster) || !Array.isArray(legalActions)) throw new TypeError('roster and legalActions arrays are required');
   const sideCounts = new Map();
@@ -1182,7 +1251,7 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
   const safeRoster = roster.map((unit, index) => {
     // Snapshot own data descriptors before any clone or policy projection.
     // In particular, raw roster accessors must not be materialized by
-    // structuredClone() and mistaken for source-observed status counters.
+    // ACTOR_OBSERVATION_STRUCTURED_CLONE() and mistaken for source-observed status counters.
     const safeSourceUnit = snapshotActorObservableRosterUnit(unit, index);
     if (safeSourceUnit.id == null || safeSourceUnit.side == null) {
       throw new TypeError('actor-observable roster row ' + index + ' requires own data id and side');
@@ -1209,7 +1278,7 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
   const safeActorId = idMap.get(String(actorId));
   if (!safeActorId) throw new RangeError('actor-observable selector could not map the active actor');
   const safeActions = legalActions.map(action => {
-    const safe = structuredClone(action);
+    const safe = cloneActorObservableLegalAction(action);
     safe.actorId = idMap.get(String(action.actorId ?? actorId));
     if (safe.actorId == null) throw new RangeError('actor-observable legal action has an unmapped actor');
     if (action.targetId != null) {
@@ -1225,9 +1294,9 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
       const recipientIds = action.riderOutcomes.aegisProtection.recipientIds;
       if (!Array.isArray(recipientIds)) throw new TypeError('Aegis candidate recipientIds must be an array');
       safe.riderOutcomes = {
-        ...structuredClone(action.riderOutcomes),
+        ...ACTOR_OBSERVATION_STRUCTURED_CLONE(action.riderOutcomes),
         aegisProtection: {
-          ...structuredClone(action.riderOutcomes.aegisProtection),
+          ...ACTOR_OBSERVATION_STRUCTURED_CLONE(action.riderOutcomes.aegisProtection),
           recipientIds: recipientIds.map(id => {
             const mapped = idMap.get(String(id));
             if (mapped == null) throw new RangeError('actor-observable Aegis recipient contains an unmapped combatant');
@@ -1250,14 +1319,14 @@ function buildActorObservableSelectorInput({ roster, actorId, legalActions, pers
       return mapped;
     };
     const projected = {
-      ...structuredClone(schedulerState),
+      ...ACTOR_OBSERVATION_STRUCTURED_CLONE(schedulerState),
       order: schedulerState.order.map(id => mapId(id, 'order')),
       currentActorId: mapId(schedulerState.currentActorId, 'currentActorId'),
       eligibleActorIds: schedulerState.eligibleActorIds.map(id => mapId(id, 'eligibleActorIds'))
     };
     if (schedulerState.pendingTurnGrant != null) {
       projected.pendingTurnGrant = {
-        ...structuredClone(schedulerState.pendingTurnGrant),
+        ...ACTOR_OBSERVATION_STRUCTURED_CLONE(schedulerState.pendingTurnGrant),
         actorId: mapId(schedulerState.pendingTurnGrant.actorId, 'pendingTurnGrant.actorId'),
         resumeAfterActorId: mapId(schedulerState.pendingTurnGrant.resumeAfterActorId, 'pendingTurnGrant.resumeAfterActorId')
       };
