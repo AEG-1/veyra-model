@@ -28,6 +28,7 @@ const EFFECTS_OBJECT_IS = Object.is;
 const EFFECTS_REFLECT_SET = Reflect.set;
 const EFFECTS_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
 const EFFECTS_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
+const EFFECTS_NUMBER_CONSTRUCTOR = Number;
 const EFFECTS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const EFFECTS_NUMBER_IS_INTEGER = Number.isInteger;
 const EFFECTS_NUMBER_IS_FINITE = Number.isFinite;
@@ -36,6 +37,7 @@ const EFFECTS_OBJECT_FREEZE = Object.freeze;
 const EFFECTS_SET_CONSTRUCTOR = Set;
 const EFFECTS_SET_HAS = Set.prototype.has;
 const EFFECTS_SET_ADD = Set.prototype.add;
+const EFFECTS_MATH_ABS = Math.abs;
 const EFFECTS_MATH_MIN = Math.min;
 const EFFECTS_MATH_MAX = Math.max;
 const EFFECTS_MATH_ROUND = Math.round;
@@ -1008,21 +1010,34 @@ function applyDamage(target, amount, options = {}) {
   let reviveShieldLayerClearedOnDeath = false;
   let reviveShieldAmountClearedOnDeath = 0;
   let reviveShieldDeathCleanupUnresolved = false;
-  const reviveTurnsAtDeath = Number(target.reviveShieldTurns) || 0;
-  const reviveAmountAtDeath = Number(target.reviveShieldAmount) || 0;
+  const reviveTurnsAtDeath = EFFECTS_NUMBER_CONSTRUCTOR(target.reviveShieldTurns) || 0;
+  const reviveAmountAtDeath = EFFECTS_NUMBER_CONSTRUCTOR(target.reviveShieldAmount) || 0;
   if (!target.alive && reviveTurnsAtDeath > 0) {
     if (reviveAmountAtDeath <= SHIELD_EPSILON) {
       target.reviveShieldTurns = 0;
       reviveShieldClockClearedOnDeath = true;
     } else {
       const deathLedger = inspectShieldLedger(target);
-      const activeOtherLayers = deathLedger.activeLayers.filter(layer => layer.key !== 'revive');
-      const isolatedReviveLayer = activeOtherLayers.length === 0
+      let activeOtherLayerCount = 0;
+      const activeLayers = deathLedger.activeLayers;
+      for (let index = 0; index < activeLayers.length; index += 1) {
+        if (activeLayers[index].key !== 'revive') activeOtherLayerCount += 1;
+      }
+      let reviveLayer = null;
+      const ledgerLayers = deathLedger.layers;
+      for (let index = 0; index < ledgerLayers.length; index += 1) {
+        if (ledgerLayers[index].key === 'revive') {
+          reviveLayer = ledgerLayers[index];
+          break;
+        }
+      }
+      const isolatedReviveLayer = activeOtherLayerCount === 0
         && deathLedger.genericRemaining <= SHIELD_EPSILON
-        && Math.abs(deathLedger.aggregate - reviveAmountAtDeath) <= SHIELD_EPSILON
-        && Math.abs(deathLedger.layers.find(layer => layer.key === 'revive')?.remaining - reviveAmountAtDeath) <= SHIELD_EPSILON;
+        && EFFECTS_MATH_ABS(deathLedger.aggregate - reviveAmountAtDeath) <= SHIELD_EPSILON
+        && reviveLayer !== null
+        && EFFECTS_MATH_ABS(reviveLayer.remaining - reviveAmountAtDeath) <= SHIELD_EPSILON;
       if (isolatedReviveLayer) {
-        target.shield = EFFECTS_MATH_MAX(0, Number(target.shield) - reviveAmountAtDeath);
+        target.shield = EFFECTS_MATH_MAX(0, EFFECTS_NUMBER_CONSTRUCTOR(target.shield) - reviveAmountAtDeath);
         target.reviveShieldAmount = 0;
         target.reviveShieldTurns = 0;
         reviveShieldClockClearedOnDeath = true;
