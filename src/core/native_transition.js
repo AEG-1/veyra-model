@@ -1907,7 +1907,9 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
     nativeMechanicStateFailure('sourceFieldStates', 'too_many_members');
   }
 
-  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE);
+  // Validate the entire untrusted key list against the R244 producer schema
+  // before invoking any per-key descriptor trap. An unknown later key must
+  // not allow earlier descriptors to be read first.
   for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
     const key = ownKeys[keyIndex];
     if (typeof key !== 'string' || key.length > 128) {
@@ -1921,6 +1923,11 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
       }
     }
     if (!allowedField) nativeMechanicStateFailure('sourceFieldStates', 'unknown_member');
+  }
+
+  const snapshot = NATIVE_SNAPSHOT_OBJECT_CREATE(NATIVE_SNAPSHOT_SAFE_RECORD_PROTOTYPE);
+  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+    const key = ownKeys[keyIndex];
     let descriptor;
     try {
       descriptor = NATIVE_SNAPSHOT_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, key);
@@ -1947,13 +1954,6 @@ function snapshotNativeMechanicSourceFieldStates(value, state, depth) {
   return snapshot;
 }
 
-/**
- * Detach caller-owned nested action records using descriptors only. The Native
- * bridge subsequently structured-clones this private graph; leaving even one
- * nested object by reference would let structuredClone invoke its getters.
- * Only JSON-shaped records and arrays are accepted at this boundary. Skill,
- * modifier and proc metadata are ordinary data records, not class instances.
- */
 function snapshotNativeActionValue(
   value, field, context = null, depth = 0,
   recordPrototype = NATIVE_SNAPSHOT_ACTION_RECORD_PROTOTYPE
