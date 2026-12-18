@@ -574,6 +574,44 @@ for (const unsafe of [
     originalDescriptor, 'the failed mismatched commit must restore the original property descriptor');
 }
 
+// The same rollback applies when the Proxy trap reports failure after
+// mutating its target: restore before surfacing the typed write failure.
+{
+  const owner = fighter({
+    id: 'cleanse-false-commit-owner', side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-false-commit-recipient', side: 'ally', className: 'Paladin'
+  });
+  recipient.frostfireEffects = [
+    { remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2 }
+  ];
+  const originalParent = recipient.frostfireEffects;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects');
+  let firstWrite = true;
+  const proxy = new Proxy(recipient, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects' && firstWrite) {
+        firstWrite = false;
+        Reflect.defineProperty(target, key, {
+          ...descriptor,
+          value: [{ remainingDamage: 999, turnsRemaining: 9, totalDamage: 999, turns: 9 }]
+        });
+        return false;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, proxy, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID');
+  assert.equal(firstWrite, false);
+  assert.strictEqual(recipient.frostfireEffects, originalParent,
+    'a false commit result after target mutation must restore original array identity');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(recipient, 'frostfireEffects'),
+    originalDescriptor, 'a false commit result must restore the exact original property descriptor');
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
