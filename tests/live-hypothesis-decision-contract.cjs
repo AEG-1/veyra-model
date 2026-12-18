@@ -224,6 +224,71 @@ assert.equal(ranking.recommendation.candidateHandle, 'candidate:1',
 assert.equal(ranking.recommendation.liveSubmissionAuthorized, false);
 assert.equal(ranking.liveSubmissionAuthorized, false);
 
+
+// Browser presentation receives a reduced action descriptor: no actor/target
+// identifiers or private skill names, but enough identity, target, cost and
+// readiness evidence to distinguish candidates within this response.
+{
+  const readinessGates = {
+    cooldown: { status: 'satisfied' },
+    charges: { status: 'satisfied' },
+    ultimateReadiness: { status: 'not_applicable' },
+    resourceReadiness: { status: 'satisfied' },
+    statusRestrictions: { status: 'satisfied' },
+    modeRestrictions: { status: 'satisfied' },
+    skillSpecificRestrictions: { status: 'satisfied' }
+  };
+  const presentationAction = {
+    ...legalActions[0],
+    kind: 'atk',
+    targetId: 'private-target-identity',
+    targetCount: 1,
+    tokenTransition: { cost: 4, gain: 0, max: 10 },
+    legalityEvidence: {
+      tokenCost: { authority: 'canonical_fixed_game_rule', source: 'data/skill_book.json' },
+      availabilityGates: readinessGates
+    }
+  };
+  const presentationRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions: [presentationAction],
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 0.4 })) };
+    }
+  });
+  const presentation = presentationRanking.rankedCandidates[0].candidatePresentation;
+  assert.deepEqual(presentation, {
+    actionType: 'skill',
+    skillKind: 'atk',
+    targetCount: 1,
+    targetBinding: 'single_target',
+    tokenCost: 4,
+    tokenCostEvidence: 'canonical_fixed_game_rule',
+    readinessStatus: 'ready',
+    readinessGates: {
+      cooldown: 'satisfied',
+      charges: 'satisfied',
+      ultimateReadiness: 'not_applicable',
+      resourceReadiness: 'satisfied',
+      statusRestrictions: 'satisfied',
+      modeRestrictions: 'satisfied',
+      skillSpecificRestrictions: 'satisfied'
+    }
+  }, 'the ranked candidate carries only bounded, non-identity action display evidence');
+  const presentationJson = JSON.stringify(presentation);
+  for (const privateValue of ['private-target-identity', 'actor', 'Slash', 'Power Slash']) {
+    assert.equal(presentationJson.includes(privateValue), false,
+      'candidate presentation excludes private identity field ' + privateValue);
+  }
+  assert.equal(presentationRanking.rankedCandidates[0].availabilityByWorld.length, 3,
+    'candidate identity remains joined to its per-world availability rows');
+  assert.ok(presentationRanking.rankedCandidates[0].availabilityByWorld.every(row =>
+    row.hypothesisTrace.length === 1
+      && row.hypothesisTrace[0].assumption.includes('remain')),
+  'per-world hypothesis trace stays attached to the candidate union row');
+}
+
 // Direct-consumer boundary: unresolved legal candidates remain in the
 // published identity set, but never cross the policy scorer callback.
 {

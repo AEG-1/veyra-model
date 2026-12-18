@@ -1198,6 +1198,68 @@ function unresolvedOutcome(action) {
 }
 
 
+function candidatePresentationForAction(action) {
+  const skill = action && action.skill && typeof action.skill === 'object'
+    ? action.skill : null;
+  const skillKindValue = action?.kind ?? skill?.kind;
+  const skillKind = skillKindValue === 'atk' || skillKindValue === 'heal'
+      || skillKindValue === 'revive' || skillKindValue === 'support'
+    ? skillKindValue : 'unknown';
+  const targetIds = Array.isArray(action?.targetIds) ? action.targetIds : null;
+  const explicitTargetCount = Number.isSafeInteger(action?.targetCount)
+      && action.targetCount >= 0 && action.targetCount <= 512
+    ? action.targetCount : null;
+  const targetCount = explicitTargetCount !== null ? explicitTargetCount
+    : targetIds !== null ? targetIds.length
+      : action?.targetId != null ? 1 : null;
+  const targetBinding = action?.targetId != null ? 'single_target'
+    : targetIds !== null ? targetIds.length > 1 ? 'multiple_targets'
+      : targetIds.length === 1 ? 'single_target'
+        : targetCount > 0 ? 'count_only' : 'none'
+      : targetCount > 0 ? 'count_only'
+        : targetCount === 0 ? 'none' : 'not_observed';
+  const tokenCostValue = action?.tokenTransition?.cost;
+  const tokenCost = Number.isSafeInteger(tokenCostValue) && tokenCostValue >= 0
+      && tokenCostValue <= 100000
+    ? tokenCostValue : null;
+  const tokenCostEvidence = action?.legalityEvidence?.tokenCost?.authority
+      === 'canonical_fixed_game_rule'
+    ? 'canonical_fixed_game_rule' : 'not_observed';
+  const gateNames = [
+    'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+    'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+  ];
+  const rawGates = action?.legalityEvidence?.availabilityGates;
+  const readinessGates = {};
+  let observedGateCount = 0;
+  let hasBlockedGate = false;
+  let hasUnknownGate = false;
+  for (let index = 0; index < gateNames.length; index += 1) {
+    const name = gateNames[index];
+    const status = rawGates?.[name]?.status;
+    if (status !== 'satisfied' && status !== 'blocked'
+        && status !== 'not_applicable' && status !== 'unknown') continue;
+    readinessGates[name] = status;
+    observedGateCount += 1;
+    if (status === 'blocked') hasBlockedGate = true;
+    if (status === 'unknown') hasUnknownGate = true;
+  }
+  const readinessStatus = hasBlockedGate ? 'blocked'
+    : hasUnknownGate ? 'unknown'
+      : observedGateCount === gateNames.length ? 'ready'
+        : observedGateCount > 0 ? 'incomplete' : 'not_observed';
+  return {
+    actionType: skill ? 'skill' : 'other',
+    skillKind,
+    targetCount,
+    targetBinding,
+    tokenCost,
+    tokenCostEvidence,
+    readinessStatus,
+    readinessGates
+  };
+}
+
 function candidateDispositionForWorld(action, metadata, available, unresolved = null, {
   baselineAction = null,
   hypothesisTrace = []
@@ -1837,6 +1899,7 @@ function scoreLiveCandidatesAcrossHypotheses({
           : 'conditionally_available_or_unscored';
     return {
       candidateHandle: row.handle,
+      candidatePresentation: candidatePresentationForAction(row.firstAction),
       status,
       scoreRange: scoreMin == null ? null : { min: scoreMin, max: scoreMax },
       evaluatedMinimumScore: scoreMin,
