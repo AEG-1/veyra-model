@@ -954,7 +954,14 @@ const NATIVE_TOKEN_TRANSITION_FIELDS = Object.freeze([
   'cost', 'gain', 'max', 'costPhase', 'gainPhase', 'gainOnlyIfActorAlive'
 ]);
 
-function validateTokenTransition(actor, transition, skillName, suppliedSkillCost, allowCustomResolver = false) {
+function validateTokenTransition(
+  actor,
+  transition,
+  skillName,
+  suppliedSkillCost,
+  allowCustomResolver = false,
+  suppliedSkillCostDeclared = false
+) {
   if (!transition || typeof transition !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(transition)) {
     const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
     error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
@@ -1002,7 +1009,32 @@ function validateTokenTransition(actor, transition, skillName, suppliedSkillCost
       error.actualCost = transition.cost;
       throw error;
     }
-  } else if (!allowCustomResolver) {
+  } else if (allowCustomResolver) {
+    // A registered custom resolver owns its mechanic, not its price. Require
+    // an explicit own action cost and bind it to the independent settlement
+    // ledger before the resolver can run.
+    if (suppliedSkillCostDeclared !== true
+        || !NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(suppliedSkillCost)
+        || suppliedSkillCost < 0) {
+      const error = new Error(
+        `custom action ${skillName} requires an own nonnegative safe-integer skill.cost`
+      );
+      error.code = 'STRATEGY_CUSTOM_SKILL_COST_INVALID';
+      error.expectedCostShape = 'own_nonnegative_safe_integer';
+      error.actualCost = suppliedSkillCost;
+      error.suppliedSkillCostDeclared = suppliedSkillCostDeclared === true;
+      throw error;
+    }
+    if (transition.cost !== suppliedSkillCost) {
+      const error = new Error(
+        `custom action ${skillName} skill cost conflicts with its tokenTransition ledger`
+      );
+      error.code = 'STRATEGY_CUSTOM_SKILL_COST_MISMATCH';
+      error.expectedCost = suppliedSkillCost;
+      error.actualCost = transition.cost;
+      throw error;
+    }
+  } else {
     const error = new Error(`action ${skillName} has no canonical token cost or registered custom resolver`);
     error.code = 'STRATEGY_SKILL_COST_RULE_MISSING';
     throw error;
@@ -2598,8 +2630,14 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       error.code = 'STRATEGY_RESOURCE_TRANSITION_UNDECLARED';
       throw error;
     }
-    const token = validateTokenTransition(actor, action.tokenTransition, action.skill.name, action.skill.cost,
-      action.skill.kind !== 'atk' && Boolean(resolverTable[action.skill.name] || resolverTable[action.skill.kind]));
+    const token = validateTokenTransition(
+      actor,
+      action.tokenTransition,
+      action.skill.name,
+      action.skill.cost,
+      action.skill.kind !== 'atk' && Boolean(resolverTable[action.skill.name] || resolverTable[action.skill.kind]),
+      nativeSnapshotHasOwn(action.skill, 'cost')
+    );
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
