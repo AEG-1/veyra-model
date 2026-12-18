@@ -385,8 +385,11 @@ async function main() {
       }
     });
     const unit = makeCombatant('apply-damage-layer-write-discarded', {
-      hp: 100, maxHP: 100, shield: 20, oathShieldLayer: layer
+      hp: 100, maxHP: 100, shield: 20
     });
+    // makeCombatant intentionally detaches supplied ledgers; attach the Proxy
+    // afterward so applyDamage observes the real hostile descriptor boundary.
+    unit.oathShieldLayer = layer;
     const originalShieldDescriptor = Object.getOwnPropertyDescriptor(unit, 'shield');
     assert.throws(
       () => api.effects.applyDamage(unit, 10),
@@ -491,9 +494,11 @@ async function main() {
     const target = makeCombatant('apply-damage-poisoned-array-intrinsics', {
       hp: 100,
       maxHP: 100,
-      shield: 20,
-      oathShieldLayer: sourceLayer
+      shield: 20
     });
+    // Preserve the Proxy itself; the constructor's normal detached ledger copy
+    // would intentionally remove the caller-controlled descriptor trap.
+    target.oathShieldLayer = sourceLayer;
     let result = null;
     let failure = null;
     try {
