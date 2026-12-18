@@ -509,6 +509,52 @@ assert.deepEqual(readAdvancedResource({ resource: 25 }, { max: 100 }), {
     'override drift uses the fixed Engine-owned source label');
 }
 
+// The combined preview confirms its transition, actor resource aliases and
+// alive descriptor in one bounded read-set pass. Standalone lower-level APIs
+// retain their own validation, but a preview must not repeatedly invoke the
+// same caller-owned Proxy descriptors for nested partial confirmations.
+{
+  const transitionFields = ['formula', 'gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive'];
+  const actorFields = [
+    'sourceFieldStates', 'resource', 'advancedResource', 'advanced_resource',
+    'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max', 'alive'
+  ];
+  const transitionReads = Object.create(null);
+  const actorReads = Object.create(null);
+  const transitionBacking = {
+    gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true
+  };
+  const actorBacking = { resource: 40, resourceMax: 100, alive: true };
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const transition = new Proxy(transitionBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      if (transitionFields.includes(key)) {
+        transitionReads[key] = (transitionReads[key] || 0) + 1;
+      }
+      return nativeGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  const actor = new Proxy(actorBacking, {
+    getOwnPropertyDescriptor(target, key) {
+      if (actorFields.includes(key)) actorReads[key] = (actorReads[key] || 0) + 1;
+      return nativeGetOwnPropertyDescriptor(target, key);
+    }
+  });
+
+  const preview = previewResourceTransition(actor, transition);
+  assert.equal(preview.before, 40);
+  assert.equal(preview.after, 65);
+  assert.equal(preview.delta, 25);
+  for (const field of transitionFields) {
+    assert.equal(transitionReads[field], 4,
+      field + ' is captured once and confirmed in one three-sweep shared read set');
+  }
+  for (const field of actorFields) {
+    assert.equal(actorReads[field], 4,
+      field + ' is captured once and confirmed in one three-sweep shared read set');
+  }
+}
+
 // Resource aliases are one decision snapshot. A later alias descriptor
 // callback cannot change an earlier captured value and still produce a
 // successful canonical read.
