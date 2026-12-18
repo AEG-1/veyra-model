@@ -48,7 +48,76 @@ function validateCounter(unit, key) {
   return { value, writable: descriptor.writable === true };
 }
 
+function nativeTurnHasLiteralPrefix(value, prefix) {
+  if (typeof value !== 'string' || value.length < prefix.length) return false;
+  for (let index = 0; index < prefix.length; index += 1) {
+    if (value[index] !== prefix[index]) return false;
+  }
+  return true;
+}
+
+function preflightOwnerShieldLedger(actor) {
+  try {
+    // This must be the first shield read on the owner-turn path. Legacy semantic
+    // validators below retain their established codes, but they may only run
+    // after every shield input has been proven to be own data.
+    effects.inspectShieldLedger(actor);
+  } catch (error) {
+    // Use only the descriptor reader's captured identity in this catch path.
+    // Re-reading actor.id/shield here could re-enter a Proxy get trap after the
+    // snapshot rejected the caller-owned record.
+    const actorId = typeof error?.unitId === 'string' ? error.unitId : null;
+    const actorLabel = actorId || 'unit';
+    const field = error && error.field;
+    // The canonical shield projection also reads the Revive duration. Preserve
+    // Native's established counter diagnostic (and its no-identity/no-value
+    // privacy contract) when that descriptor is the first failing observation.
+    if (field === 'reviveShieldTurns') {
+      const reason = error.reason === 'own_accessor' ? 'accessor'
+        : error.reason === 'inherited_property' ? 'missing_own_data'
+          : error.reason || 'invalid_value';
+      fail('NATIVE_TURN_STATUS_STATE_INVALID',
+        'Native turn status counter must be an own nonnegative integer data property',
+        { field, reason });
+    }
+    const shieldLayerFields = [
+      'oathShieldLayer',
+      'manaShieldLayer',
+      'divineBarrierLayer',
+      'runicMomentumLayer',
+      'runeboundSlashLayer',
+      'coGrantShieldBundle',
+      'radiantGuardShieldLayer',
+      'sacredOathShieldLayer',
+      'radiantGuardSacredOathBundle'
+    ];
+    let shieldLayerField = false;
+    if (typeof field === 'string') {
+      for (let index = 0; index < shieldLayerFields.length; index += 1) {
+        const root = shieldLayerFields[index];
+        if (field === root || nativeTurnHasLiteralPrefix(field, root + '.')) {
+          shieldLayerField = true;
+          break;
+        }
+      }
+    }
+    const shieldLayerAccessor = error?.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.reason === 'own_accessor'
+      && shieldLayerField;
+    if (shieldLayerAccessor) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        actorLabel + '.' + field + ' must be an own data shield layer before owner-turn expiry',
+        { actorId, field, reason: 'accessor', causeCode: error.code });
+    }
+    fail('NATIVE_TURN_STATUS_STATE_INVALID', actorLabel + ' has invalid canonical shield ledger state', {
+      actorId, field: error.field || 'shieldLedger',
+      causeCode: error.code || null
+    });
+  }
+}
+
 function validateOwnerEndState(actor) {
+  preflightOwnerShieldLedger(actor);
   for (const key of [
     'miracleThreadHealCut', 'oathShieldCooldown', 'manaShieldTurns',
     'reviveShieldTurns', 'partyArmorPenTurns'
@@ -160,15 +229,7 @@ function validateOwnerEndState(actor) {
       shield: actor.shield
     });
   }
-  try {
-    effects.inspectShieldLedger(actor);
-  } catch (error) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id} has invalid canonical shield ledger state`, {
-      actorId: String(actor.id), field: error.field || 'shieldLedger',
-      causeCode: error.code || null, shield: actor.shield,
-      reviveShieldAmount: actor.reviveShieldAmount
-    });
-  }
+
   if (typeof actor.partyArmorPenSkipNextOwnerEnd !== 'boolean') {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.partyArmorPenSkipNextOwnerEnd must be explicitly boolean`, {
       actorId: String(actor.id), field: 'partyArmorPenSkipNextOwnerEnd'
@@ -214,6 +275,48 @@ function validateOwnerEndState(actor) {
   }
 }
 
+
+function preflightTargetShieldLedger(actor, target, phase, actorId, targetId, targetIndex) {
+  try {
+    effects.inspectShieldLedger(target);
+  } catch (error) {
+    if (error?.code !== 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID') {
+      // Numeric and semantic errors retain the existing action-specific
+      // validators below. This gate is specifically for untrusted reads:
+      // accessors, inherited fields and reflection failures.
+      return;
+    }
+    if (phase === 'Chaos Eruption') {
+      failChaosEruptionPreflight('shieldDamageState', 'unresolved', targetIndex);
+    }
+
+    const field = typeof error.field === 'string' ? error.field : 'shieldLedger';
+    if (phase === 'Black Sky rain'
+        && (field === 'shield' || field === 'reviveShieldTurns' || field === 'reviveShieldAmount')) {
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+        'Black Sky rain target shield and Revive state must be own data values',
+        { actorId, targetId, field: 'shield/reviveShield', causeCode: error.code });
+    }
+    if (phase === 'Meteor Sigil' && field === 'shield') {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+        'Meteor Sigil target shield must be an own data value',
+        { actorId, targetId, field: 'shield', causeCode: error.code });
+    }
+    if (phase === 'Meteor Sigil'
+        && (field === 'reviveShieldTurns' || field === 'reviveShieldAmount')) {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+        'Meteor Sigil target Revive state must be own data values',
+        { actorId, targetId, field: 'reviveShieldTurns/reviveShieldAmount', causeCode: error.code });
+    }
+
+    fail('NATIVE_TURN_SHIELD_LAYER_UNRESOLVED',
+      targetId + ' shield state cannot be resolved before ' + phase,
+      {
+        actorId, targetId, phase, field,
+        causeCode: error.code, reason: error.reason || null
+      });
+  }
+}
 
 function validateTargetShieldDamageState(actor, target, phase) {
   for (const field of ['oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle']) {
@@ -455,6 +558,8 @@ function validateBlackSkyRainResolutionInput(actor, roster) {
           causeCode: error && error.code || null
         });
     }
+    preflightTargetShieldLedger(
+      actor, target, 'Black Sky rain', String(actor.id), String(effect.targetId), index);
     if (typeof target.shield !== 'number' || !Number.isFinite(target.shield) || target.shield < 0
         || !Number.isInteger(target.reviveShieldTurns) || target.reviveShieldTurns < 0
         || typeof target.reviveShieldAmount !== 'number' || !Number.isFinite(target.reviveShieldAmount)
@@ -550,12 +655,88 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
     failChaosEruptionPreflight('chaosRecoveryRate', 'invalid_numeric_result');
   }
 
+  // Build the provider projection while establishing the shield own-data
+  // boundary for every living Chaos recipient. Dead opposing rows retain only
+  // identity/liveness: their unused HP, shield and Revive accessors must never
+  // be traversed by structuredClone() or treated as active damage recipients.
+  const enemies = [];
+  const providerRoster = [];
+  const providerEnemies = [];
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    const unit = roster[rosterIndex];
+    if (!unit) {
+      providerRoster[rosterIndex] = unit;
+      continue;
+    }
+
+    let targetSide;
+    try {
+      targetSide = unit.side;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientRoster', 'reflection_error');
+    }
+    let isEnemy;
+    try {
+      isEnemy = String(targetSide) !== actorSide;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientRoster', 'reflection_error');
+    }
+    if (!isEnemy) {
+      providerRoster[rosterIndex] = unit;
+      continue;
+    }
+
+    const targetIndex = enemies.length;
+    enemies[targetIndex] = unit;
+    let targetId;
+    let alive;
+    try {
+      targetId = unit.id;
+      alive = unit.alive;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientState', 'reflection_error', targetIndex);
+    }
+    let targetIdKey = '';
+    try {
+      targetIdKey = targetId == null ? '' : String(targetId).trim();
+    } catch (_) {
+      failChaosEruptionPreflight('side/id', 'reflection_error', targetIndex);
+    }
+    if (!targetIdKey) failChaosEruptionPreflight('side/id', 'invalid_identity', targetIndex);
+    if (typeof alive !== 'boolean') {
+      failChaosEruptionPreflight('alive', chaosEruptionValueType(alive), targetIndex);
+    }
+
+    if (!alive) {
+      // The provider can still correlate roster order and identity, but it
+      // cannot cause unused properties on a defeated recipient to execute.
+      const deadRecipient = { id: targetId, side: targetSide, alive: false };
+      providerRoster[rosterIndex] = deadRecipient;
+      providerEnemies[providerEnemies.length] = deadRecipient;
+      continue;
+    }
+
+    if (typeof targetSide !== 'string' || !targetSide.trim()) {
+      failChaosEruptionPreflight('side/id', 'invalid_identity', targetIndex);
+    }
+    preflightTargetShieldLedger(
+      actor, unit, 'Chaos Eruption', String(actor.id), targetIdKey, targetIndex);
+    providerRoster[rosterIndex] = unit;
+    providerEnemies[providerEnemies.length] = unit;
+  }
+
+  // Preserve a separate sanitized snapshot for the later Recovery projection.
+  // That consumer also clones a roster after the Eruption provider returns;
+  // cloning the original roster there would re-enter unused dead-recipient
+  // shield accessors even though the first provider boundary was safe.
+  const recoveryProjectionRoster = structuredClone(providerRoster);
+
   let supplied;
   try {
     supplied = provider({
-      roster: structuredClone(roster),
+      roster: structuredClone(providerRoster),
       actor: structuredClone(actor),
-      enemies: structuredClone(roster.filter(unit => unit && unit.side !== actorSide)),
+      enemies: structuredClone(providerEnemies),
       context: structuredClone(context)
     });
   } catch (_) {
@@ -588,13 +769,6 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
   const rawDamage = 10 * slashBase * turnBonus * 0.5;
   if (!Number.isFinite(rawDamage) || rawDamage <= 0) {
     failChaosEruptionPreflight('rawDamage', 'invalid_numeric_result');
-  }
-
-  let enemies;
-  try {
-    enemies = roster.filter(unit => unit && String(unit.side) !== actorSide);
-  } catch (_) {
-    failChaosEruptionPreflight('recipientRoster', 'reflection_error');
   }
 
   // Pass only the own-data evasion outcomes required by living Assassins.
@@ -717,7 +891,10 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
       }
     }
   }
-  return { slashBase, turnBonus, evasionRolls: copiedEvasionRolls, enemies };
+  return {
+    slashBase, turnBonus, evasionRolls: copiedEvasionRolls, enemies,
+    recoveryProjectionRoster
+  };
 }
 
 function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider, {
@@ -728,7 +905,10 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
   // Build the exact owner-start projection on clones. The multiplier is
   // requested after target-owned DOTs (and after a due Eruption has created
   // its chain), but before the real branch has consumed any status or queue.
-  const projectedRoster = structuredClone(roster);
+  const recoverySourceRoster = hasChaosEruption && chaosEruptionInput?.recoveryProjectionRoster
+    ? chaosEruptionInput.recoveryProjectionRoster
+    : roster;
+  const projectedRoster = structuredClone(recoverySourceRoster);
   const projectedActor = byId(projectedRoster, actor.id);
   effects.tickStartOfOwnerTurn(projectedActor, { burnOutgoingPenaltyForAction: false });
   if (!projectedActor.alive || !(projectedActor.hp > 0)) return [];
@@ -816,6 +996,8 @@ function validateMeteorResolutionInput(actor, roster) {
     }
     if (!target.alive) return;
 
+    preflightTargetShieldLedger(
+      actor, target, 'Meteor Sigil', String(actor.id), String(meteor.targetId), index);
     for (const field of ['defenseCore', 'defenseEquipment', 'petDefenseContribution', 'shield']) {
       if (typeof target[field] !== 'number' || !Number.isFinite(target[field]) || target[field] < 0) {
         fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id}.${field} must be explicit, finite and nonnegative for Meteor Sigil`, {

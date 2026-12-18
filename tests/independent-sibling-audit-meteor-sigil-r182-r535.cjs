@@ -114,11 +114,12 @@ function fighter({id,side,className='Grand Mage',resource=0,attackCore=1000,atta
  return api.effects.makeCombatant({id,side,maxHP:hp,hp,shield:0,resource,resourceMax:100,
   advancedResourceName:'Arcane Charge',class:className,attackCore,attackEquipment,defenseCore,defenseEquipment,
   critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,evadeChance:0,
+  petAttackContribution:0,petDefenseContribution:0,
   tokens:100,tokensMax:100,chaosMarks:0});
 }
 const transition={gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true};
 function cast({seed,resource=0,attackAtCast=1000,attackAtResolve=attackAtCast}={}){
- const owner=fighter({id:'grand-mage',side:'ally',resource,attackCore:attackAtCast,attackEquipment:attackAtCast*.2});
+ const owner=fighter({id:'grand-mage',side:'ally',resource,attackCore:attackAtCast,attackEquipment:attackAtCast*.2,petAttackContribution:0});
  const target=fighter({id:'selected-target',side:'enemy',className:'Paladin',resource:25,attackCore:100,attackEquipment:20,defenseCore:150,defenseEquipment:30});
  const result=api.engine.resolveAttack({attacker:owner,defender:target,skill:{name:SKILL},eventKey:'r535-'+seed,
   rng:new api.triggers.RandomStream(seed),resourceTransition:transition,riderOutcomes:{},procConfig:[],
@@ -178,5 +179,38 @@ assert.equal(dead.owner.meteorQueue.length,0);
 const missing=cast({seed:53525,resource:0});
 assert.deepEqual(api.effects.resolveMeteorAtTurnStart(missing.owner,[]),[]);
 assert.equal(missing.owner.meteorQueue.length,0);
+
+// Native Meteor preflight uses the same own-data shield boundary before
+// reading the queued target's shield or Revive state.
+function assertMeteorTargetShieldAccessor({ nested }) {
+ const queued=cast({seed:nested?53527:53526,resource:0});
+ const owner=queued.owner, target=queued.target;
+ const originalHp=target.hp;
+ const originalQueue=structuredClone(owner.meteorQueue);
+ api.effects.applyRadiantGuardShield(target,{connectedHit:true});
+ const layer=target.radiantGuardShieldLayer;
+ let getterCalls=0;
+ if(nested){
+  const originalRemaining=layer.remaining;
+  Object.defineProperty(layer,'remaining',{configurable:true,enumerable:true,get(){getterCalls+=1;return originalRemaining;}});
+ }else{
+  Object.defineProperty(target,'shield',{configurable:true,enumerable:true,get(){getterCalls+=1;throw new Error('Meteor target shield getter must not run');}});
+ }
+ const shieldDescriptor=Object.getOwnPropertyDescriptor(target,'shield');
+ const remainingDescriptor=Object.getOwnPropertyDescriptor(layer,'remaining');
+ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle()
+  .prepareActorTurn([owner,target],owner.id),error=>{
+   assert.equal(error.code,nested?'NATIVE_TURN_SHIELD_LAYER_UNRESOLVED':'NATIVE_TURN_METEOR_INPUT_INVALID');
+   assert.equal(error.field,nested?'radiantGuardShieldLayer.remaining':'shield');
+   return true;
+  });
+ assert.equal(getterCalls,0,'Meteor Sigil must reject target shield accessors before shield/Revive reads');
+ assert.equal(target.hp,originalHp);
+ assert.deepEqual(owner.meteorQueue,originalQueue);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'shield'),shieldDescriptor);
+ assert.deepEqual(Object.getOwnPropertyDescriptor(layer,'remaining'),remainingDescriptor);
+}
+assertMeteorTargetShieldAccessor({nested:false});
+assertMeteorTargetShieldAccessor({nested:true});
 
 console.log('R535 Meteor Sigil R182 audit passed: 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one explosion while full-at-start 100 queues two despite the no-consume +25 transition; delayed target-only explosions resolve at next owner turn start from current caster stats, drain the queue, and skip dead/missing targets; Tier 1 only');
