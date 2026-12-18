@@ -4308,6 +4308,78 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     'a source-present or ambiguous Frostfire ledger is never overwritten');
 }
 
+// The formula descriptor callback is caller-controlled and can poison page
+// Number/String/Math intrinsics before the provider materializes historical
+// rate and clock options. Those post-callback operations stay on captured APIs.
+//
+{
+  const originals = {
+    safeInteger: Object.getOwnPropertyDescriptor(Number, 'isSafeInteger'),
+    string: Object.getOwnPropertyDescriptor(globalThis, 'String'),
+    round: Object.getOwnPropertyDescriptor(Math, 'round')
+  };
+  const poisonedCalls = { safeInteger: 0, string: 0, round: 0 };
+  let poisonInstalled = false;
+  const poisonIntrinsics = () => {
+    if (poisonInstalled) return;
+    poisonInstalled = true;
+    Object.defineProperty(Number, 'isSafeInteger', {
+      ...originals.safeInteger,
+      value() {
+        poisonedCalls.safeInteger += 1;
+        throw new Error('Frostfire emitter must use captured Number.isSafeInteger');
+      }
+    });
+    Object.defineProperty(globalThis, 'String', {
+      ...originals.string,
+      value() {
+        poisonedCalls.string += 1;
+        throw new Error('Frostfire emitter must use captured String');
+      }
+    });
+    Object.defineProperty(Math, 'round', {
+      ...originals.round,
+      value() {
+        poisonedCalls.round += 1;
+        throw new Error('Frostfire emitter must use captured Math.round');
+      }
+    });
+  };
+  const formula = new Proxy({ target_damage_dealt: 1000 }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'target_damage_dealt') poisonIntrinsics();
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const observation = {
+    ...poisonObservation,
+    logId: 52,
+    effect: 'Frostfire',
+    formula
+  };
+  const evidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 52 },
+    logRows: [{ logId: 52, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [observation]
+  };
+  let result;
+  try {
+    result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: evidence });
+  } finally {
+    Object.defineProperty(Number, 'isSafeInteger', originals.safeInteger);
+    Object.defineProperty(globalThis, 'String', originals.string);
+    Object.defineProperty(Math, 'round', originals.round);
+  }
+  assert.equal(poisonInstalled, true,
+    'the formula own-descriptor callback must install the intrinsic poisons');
+  assert.deepEqual(poisonedCalls, { safeInteger: 0, string: 0, round: 0 },
+    'Frostfire option generation must never dispatch through poisoned globals');
+  assert.equal(result.coverage.generatedScenarioCount, 11,
+    'captured Number/String/Math operations preserve all three remaining-clock alternatives');
+}
+
 // Frostfire application events are part of the live evidence denominator, but
 // an application event alone cannot reconstruct the target-owned remaining
 // damage ledger. Historical per-unit rates are not current-loadout facts.

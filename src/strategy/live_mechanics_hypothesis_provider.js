@@ -1348,14 +1348,14 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     for (let rateIndex = 0; rateIndex < historicalFrostfireRates.length; rateIndex += 1) {
       const rate = historicalFrostfireRates[rateIndex];
       const totalDamage = LIVE_MECHANICS_MATH_FLOOR(event.damageBasisAmount * rate);
-      if (!Number.isSafeInteger(totalDamage) || totalDamage < 1) continue;
-      const rateLabel = String(LIVE_MECHANICS_MATH_ROUND(rate * 10000));
+      if (!LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(totalDamage) || totalDamage < 1) continue;
+      const rateLabel = LIVE_MECHANICS_STRING(LIVE_MECHANICS_MATH_ROUND(rate * 10000));
       const firstTickDamage = LIVE_MECHANICS_MATH_ROUND(totalDamage / 2);
       const remainingAfterFirstTick = totalDamage - firstTickDamage;
       liveMechanicsArrayAppend(options, {
         id: 'active-historical-rate-' + rateLabel,
         assumption: 'Simulator alternative: no recipient owner-start tick has yet consumed this two-owner-turn Frostfire ledger at historical corpus rate '
-          + String(rate) + ' over the captured ' + String(event.damageBasisAmount)
+          + LIVE_MECHANICS_STRING(rate) + ' over the captured ' + LIVE_MECHANICS_STRING(event.damageBasisAmount)
           + ' HP-damage denominator. The rate is not this actor current-loadout fact and no probability is assigned.',
         evidenceClass: 'simulator_assumption',
         confidenceBand: 'unrated',
@@ -1379,7 +1379,7 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         liveMechanicsArrayAppend(options, {
           id: 'active-historical-rate-' + rateLabel + '-one-turn-remaining',
           assumption: 'Simulator alternative: exactly one recipient owner-start Frostfire tick has elapsed. The Engine tick consumes Math.round(totalDamage / 2) and leaves '
-            + String(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.',
+            + LIVE_MECHANICS_STRING(remainingAfterFirstTick) + ' HP damage for the final owner-start tick. The historical rate remains an unweighted sensitivity, not a current-loadout fact.',
           evidenceClass: 'simulator_assumption',
           confidenceBand: 'unrated',
           evidenceRefs,
@@ -1399,9 +1399,11 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
     }
     if (options.length > 1) {
       liveMechanicsArrayAppend(frostfireHypothesisGroups, {
-        id: 'frostfire-recipient-' + sensitivity.recipientId + '-log-' + event.logId,
-        rationale: 'One joined event binds source actor ' + event.sourceActorId
-          + ', recipient ' + sensitivity.recipientId + ', response cursor and positive damage denominator. Distinct historical per-unit rates are sensitivity bounds only; no actor/loadout identity or owner-turn chronology is inferred.',
+        id: 'frostfire-recipient-' + LIVE_MECHANICS_STRING(sensitivity.recipientId)
+          + '-log-' + LIVE_MECHANICS_STRING(event.logId),
+        rationale: 'One joined event binds source actor ' + LIVE_MECHANICS_STRING(event.sourceActorId)
+          + ', recipient ' + LIVE_MECHANICS_STRING(sensitivity.recipientId)
+          + ', response cursor and positive damage denominator. Distinct historical per-unit rates are sensitivity bounds only; no actor/loadout identity or owner-turn chronology is inferred.',
         evidenceRefs,
         options
       });
