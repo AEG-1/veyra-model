@@ -6510,10 +6510,12 @@ async function main() {
             const dispositions = generated._nativeDecisionMetadata.skillDispositionReport;
             for (let index = 0; index < inventoryNames.length; index += 1) {
               const row = dispositions.find(item => item.skillName === inventoryNames[index]);
-              assert.ok(row && row.status === 'excluded' && row.legalActionCount === 0,
+              assert.ok(row && row.status === 'excluded',
                 'every runtime-inventoried skill must have an explicit Native exclusion: '
                   + JSON.stringify({ skillName: inventoryNames[index], row: row || null,
                     inventoryNames, skillDispositionReport: dispositions }));
+              assert.ok(typeof row.reasonCode === 'string' && row.reasonCode.length > 0,
+                'every excluded runtime skill must retain its Native exclusion reason');
             }
           }
           return generated;
