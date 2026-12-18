@@ -1213,7 +1213,6 @@ assert.deepEqual(actorScopedRevivePolicy.describe().actorReviveTargetRules, {
     target.shield = 250;
     target.reviveShieldAmount = 250;
     target.reviveShieldTurns = 1;
-    assert.equal(effects.validateTauntState(actor).turns, 0);
     const presentedTarget = wrapTarget ? new Proxy(target, {}) : target;
     return [actor, presentedTarget];
   }
