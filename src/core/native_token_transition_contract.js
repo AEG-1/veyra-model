@@ -24,6 +24,7 @@ const TYPE_ERROR = TypeError;
 const ERROR = Error;
 const RANGE_ERROR = RangeError;
 const STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
+const STRING_TRIM = String.prototype.trim;
 
 function hasOwn(value, key) {
   return REFLECT_APPLY(HAS_OWN_PROPERTY, value, [key]);
@@ -239,6 +240,11 @@ function tokenReadinessFailure(field, reason) {
     'Native token ledger readiness failed its ' + reason + ' contract', { field, reason });
 }
 
+function isNonEmptyString(value) {
+  return typeof value === 'string'
+    && REFLECT_APPLY(STRING_TRIM, value, []).length > 0;
+}
+
 function isSha256Hex(value) {
   if (typeof value !== 'string' || value.length !== 64) return false;
   for (let index = 0; index < value.length; index += 1) {
@@ -305,13 +311,13 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
       tokenReadinessFailure('runtimeDecisionBinding', 'missing_or_invalid');
     }
     providerId = ownEnumerableDataValue(decisionBinding, 'providerId', 'runtimeDecisionBinding.providerId');
-    if (typeof providerId !== 'string' || !providerId.trim()) {
+    if (!isNonEmptyString(providerId)) {
       tokenReadinessFailure('runtimeDecisionBinding.providerId', 'missing_or_invalid');
     }
     if (providerId === CURRENT_VIEWER_TOKEN_PROVIDER_ID) {
       const decisionKey = ownEnumerableDataValue(
         decisionBinding, 'decisionKey', 'runtimeDecisionBinding.decisionKey');
-      if (typeof decisionKey !== 'string' || decisionKey.length === 0) {
+      if (!isNonEmptyString(decisionKey)) {
         tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'missing_or_invalid');
       }
       const decisionStateSha256 = ownEnumerableDataValue(
