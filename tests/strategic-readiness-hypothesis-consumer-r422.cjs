@@ -211,7 +211,7 @@ assert.equal(cooldownResult.authority, 'observational_only_not_legality');
 assert.equal(cooldownResult.provenanceAuthenticatedByAdapter, false,
   'the existing candidate-provider trust boundary remains explicit in readiness output');
 assert.equal(cooldownResult.interpretation, 'counterfactual_candidate_suppression_only');
-assert.equal(cooldownResult.observationCoverage.complete, true);
+assert.equal(cooldownResult.observationCoverage.complete, true, JSON.stringify(cooldownResult.observationCoverage));
 assert.deepEqual(cooldownResult.readinessHypotheses.map(row => row.id), [
   'descriptor_ignored',
   'positive_cooldown_blocks',
