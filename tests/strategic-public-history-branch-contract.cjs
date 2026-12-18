@@ -186,4 +186,52 @@ assert.deepEqual(maximumState.context.asOf, cursor({
   eventOrder: MAX
 }));
 
+// Browser page contexts may not expose structuredClone. Module import and
+// no-history state tracking remain usable, while any operation that must
+// detach a caller-owned history payload fails closed with a typed error.
+{
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const sourcePath = require.resolve('../src/strategy/strategic_public_history_branch.js');
+  const source = fs.readFileSync(sourcePath, 'utf8');
+  const realm = vm.createContext({ module: { exports: {} } });
+  vm.runInContext('delete globalThis.structuredClone', realm);
+  assert.equal(vm.runInContext('typeof globalThis.structuredClone', realm), 'undefined');
+  assert.doesNotThrow(() => vm.runInContext(source, realm, {
+    filename: 'src/strategy/strategic_public_history_branch.js'
+  }), 'public history module import must not assume structuredClone exists');
+  const unavailableCloneModule = realm.module.exports;
+  assert.equal(typeof unavailableCloneModule.createBranchPublicHistoryState, 'function');
+  assert.equal(typeof unavailableCloneModule.advanceBranchPublicHistoryState, 'function');
+
+  const emptyState = unavailableCloneModule.createBranchPublicHistoryState();
+  assert.equal(emptyState.status, 'root_history_not_supplied',
+    'history-free branch initialization must remain available without structuredClone');
+  const skipped = unavailableCloneModule.advanceBranchPublicHistoryState(
+    emptyState, null, { stage: 'no_history_no_clone' }
+  );
+  assert.equal(skipped.status, 'no_history_available',
+    'a branch with no supplied history and no projector can track continuity without cloning');
+
+  assert.throws(
+    () => unavailableCloneModule.createBranchPublicHistoryState({
+      publicHistoryContext: {
+        complete: true, visibility: 'public',
+        evidence: { kind: 'fixture' }, asOf: cursor(), events: []
+      }
+    }),
+    error => error?.code === 'STRATEGIC_BRANCH_HISTORY_CLONE_UNAVAILABLE',
+    'supplied root history must fail closed when the page realm cannot detach it'
+  );
+  assert.throws(
+    () => unavailableCloneModule.advanceBranchPublicHistoryState(
+      emptyState,
+      () => projectorResult(cursor({ turnNo: 1 })),
+      { stage: 'projector_without_clone' }
+    ),
+    error => error?.code === 'STRATEGIC_BRANCH_HISTORY_CLONE_UNAVAILABLE',
+    'incremental public history must fail closed rather than share caller-owned data'
+  );
+}
+
 console.log('Strategic public-history branch safe-integer cursor contract passed.');

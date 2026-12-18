@@ -13,6 +13,10 @@ assert.doesNotMatch(bundle, /\b__nativeRequire\s*\(/);
 assert.doesNotMatch(bundle, /\brequire\s*\(/);
 assert.doesNotMatch(bundle, /node:crypto|training\/pipeline\/engine_selfplay_learning|training\/receipts|qualification\/receipts/);
 assert.equal(api.buildInfo.target, 'browser-decision-kernel');
+assert.equal(api.strategicHypothesisPolicy?.RESULT_SCHEMA,
+  'veyra.strategic_mechanics_hypothesis_policy_decision.v1');
+assert.equal(typeof api.strategicHypothesisPolicy?.scoreStrategicMovesAcrossMechanicsHypotheses, 'function',
+  'the browser bundle exports the same source-backed per-world policy consumer as the source kernel');
 assert.equal(api.buildInfo.includesTrainingPipeline, false);
 assert.equal(api.buildInfo.includesTrainingReceipt, false);
 assert.equal(api.buildInfo.includesWprReceipt, false);
