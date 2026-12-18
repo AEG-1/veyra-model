@@ -1518,22 +1518,24 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
 // the aura holder.
 {
   const multiCasterRoster = structuredClone(tauntInput.currentRoster);
-  const paladin = multiCasterRoster.find(unit => unit.id === 'paladin-1');
-  paladin.sourceFieldStates = {
-    alive: 'boolean_true',
-    hp: 'number_positive',
-    tauntTurnsRemaining: 'absent',
-    tauntSkipNextOwnerEnd: 'absent',
-    tauntSource: 'absent'
-  };
   multiCasterRoster.push({
-    id: 'mage-2', side: 'enemy', position: 2, hp: 84, alive: true
+    id: 'mage-2', side: 'enemy', position: 2, hp: 84, alive: true,
+    sourceFieldStates: {
+      alive: 'boolean_true',
+      hp: 'number_positive',
+      tauntTurnsRemaining: 'absent',
+      tauntSkipNextOwnerEnd: 'absent',
+      tauntSource: 'absent'
+    }
+  });
+  multiCasterRoster.push({
+    id: 'healer-3', side: 'ally', position: 3, hp: 91, alive: true
   });
   const secondCasterEvent = {
     ...tauntObservation,
     logId: 49,
-    actor: { key: 'ally:1', side: 'ally' },
-    target: { key: 'enemy:2', side: 'enemy' }
+    actor: { key: 'enemy:2', side: 'enemy' },
+    target: { key: 'ally:3', side: 'ally' }
   };
   const multiCasterEvidence = {
     ...tauntEvidence,
@@ -1547,20 +1549,24 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
   const multiCasterSet = buildLiveMechanicsHypothesisSet({
     ...tauntInput,
     currentRoster: multiCasterRoster,
-    nativeIdToBattleKey: { ...nativeIdToBattleKey, 'mage-2': 'enemy:2' },
+    nativeIdToBattleKey: {
+      ...nativeIdToBattleKey,
+      'mage-2': 'enemy:2',
+      'healer-3': 'ally:3'
+    },
     eventEvidence: multiCasterEvidence
   });
   assert.equal(multiCasterSet.coverage.hypothesisGroupCount, 2);
   assert.equal(multiCasterSet.coverage.generatedScenarioCount, 4);
   assert.deepEqual([...new Set(multiCasterSet.scenarios.map(scenario => {
     const rogue = scenario.initialState.find(unit => unit.id === 'rogue-1');
-    const paladin = scenario.initialState.find(unit => unit.id === 'paladin-1');
-    return rogue.tauntTurnsRemaining + ':' + paladin.tauntTurnsRemaining;
+    const mage = scenario.initialState.find(unit => unit.id === 'mage-2');
+    return rogue.tauntTurnsRemaining + ':' + mage.tauntTurnsRemaining;
   }))].sort(), ['0:0', '0:1', '1:0', '1:1']);
   assert.ok(multiCasterSet.scenarios.every(scenario =>
     scenario.hypothesisTrace.every(trace => trace.evidenceClass === 'simulator_assumption')));
   for (const scenario of multiCasterSet.scenarios) {
-    for (const targetId of ['warrior-2', 'mage-2']) {
+    for (const targetId of ['warrior-2', 'healer-3']) {
       const target = scenario.initialState.find(unit => unit.id === targetId);
       for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
         assert.equal(Object.hasOwn(target, field), false,
