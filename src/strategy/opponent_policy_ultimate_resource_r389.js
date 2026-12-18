@@ -4,7 +4,28 @@ const R389_SHA256_HEX = __require('src/core/sha256.js').sha256Hex;
 const SkillRules = __require('src/core/skill_rules.js');
 
 const R389_POLICY_VERSION = 'r389-full-meter-ultimate-discharge-v1';
-const R389_SUPPORTED_ULTIMATES = Object.freeze([
+
+// Capture builtins before caller-controlled descriptor reflection. A candidate
+// Proxy can mutate same-realm methods while this module is snapshotting inputs.
+const R389_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const R389_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const R389_ARRAY_IS_ARRAY = Array.isArray;
+const R389_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
+const R389_NUMBER_IS_FINITE = Number.isFinite;
+const R389_OBJECT_FREEZE = Object.freeze;
+const R389_REFLECT_APPLY = Reflect.apply;
+const R389_TYPE_ERROR = TypeError;
+const R389_DEFINE_PROPERTY = Object.defineProperty;
+const R389_OBJECT_KEYS = Object.keys;
+const R389_STRING = String;
+const R389_STRING_TRIM = String.prototype.trim;
+const R389_REGEXP_TEST = RegExp.prototype.test;
+const R389_SET_CONSTRUCTOR = Set;
+const R389_SET_HAS = R389_SET_CONSTRUCTOR.prototype.has;
+const R389_JSON = JSON;
+const R389_JSON_STRINGIFY = R389_JSON.stringify;
+
+const R389_SUPPORTED_ULTIMATES = R389_OBJECT_FREEZE([
   'Astral Cataclysm',
   'Eclipse Sever',
   'Final Sentence',
@@ -14,18 +35,26 @@ const R389_SUPPORTED_ULTIMATES = Object.freeze([
   'Sanctified Verdict',
   'Heaven Mercy'
 ]);
-const R389_SUPPORTED_ULTIMATE_SET = new Set(R389_SUPPORTED_ULTIMATES);
-
-const R389_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
-const R389_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
-const R389_ARRAY_IS_ARRAY = Array.isArray;
-const R389_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
-const R389_NUMBER_IS_FINITE = Number.isFinite;
-const R389_OBJECT_FREEZE = Object.freeze;
-const R389_REFLECT_APPLY = Reflect.apply;
+const R389_SUPPORTED_ULTIMATE_SET = new R389_SET_CONSTRUCTOR(R389_SUPPORTED_ULTIMATES);
 
 function r389HasOwn(value, key) {
   return R389_REFLECT_APPLY(R389_HAS_OWN_PROPERTY, value, [key]);
+}
+
+function r389String(value) {
+  return R389_STRING(value);
+}
+
+function r389HasNonWhitespace(value) {
+  return R389_REFLECT_APPLY(R389_STRING_TRIM, value, []).length > 0;
+}
+
+function r389RegexTest(expression, value) {
+  return R389_REFLECT_APPLY(R389_REGEXP_TEST, expression, [value]) === true;
+}
+
+function r389SupportedUltimateHas(skillName) {
+  return R389_REFLECT_APPLY(R389_SET_HAS, R389_SUPPORTED_ULTIMATE_SET, [skillName]) === true;
 }
 
 function r389OwnEnumerableDataValue(record, key) {
@@ -71,15 +100,17 @@ function r389OwnArrayLength(array, maximumLength, label) {
 }
 
 function r389PolicyError(code, message, details = {}) {
-  const error = new TypeError(message);
-  Object.defineProperty(error, 'code', {
+  const error = new R389_TYPE_ERROR(message);
+  R389_DEFINE_PROPERTY(error, 'code', {
     value: code,
     configurable: true,
     enumerable: true,
     writable: true
   });
-  for (const key of Object.keys(details)) {
-    Object.defineProperty(error, key, {
+  const keys = R389_OBJECT_KEYS(details);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    R389_DEFINE_PROPERTY(error, key, {
       value: details[key],
       configurable: true,
       enumerable: true,
@@ -102,7 +133,7 @@ function r389SnapshotCandidates(input) {
 
   const rows = [];
   for (let index = 0; index < candidateCount; index += 1) {
-    const candidateEntry = r389OwnEnumerableDataValue(candidates, String(index));
+    const candidateEntry = r389OwnEnumerableDataValue(candidates, r389String(index));
     if (!candidateEntry.known) {
       throw r389PolicyError(
         'R389_CANDIDATE_SET_INVALID',
@@ -122,9 +153,9 @@ function r389SnapshotCandidates(input) {
     }
     const handle = r389OwnEnumerableDataValue(candidate, 'handle');
     const skillName = r389OwnEnumerableDataValue(candidate, 'skill');
-    if (!handle.known || handle.value !== 'candidate:' + String(index)
+    if (!handle.known || handle.value !== 'candidate:' + r389String(index)
         || !skillName.known || typeof skillName.value !== 'string'
-        || !skillName.value.trim()) {
+        || !r389HasNonWhitespace(skillName.value)) {
       throw r389PolicyError(
         'R389_CANDIDATE_SET_INVALID',
         'R389 candidates must preserve their exact ordered identity and own-data skill name',
@@ -153,7 +184,7 @@ function r389SnapshotCandidates(input) {
       handle: handle.value,
       skillName: skillName.value,
       isSupportedUltimate: ultimateEntry.value === true
-        && R389_SUPPORTED_ULTIMATE_SET.has(skillName.value),
+        && r389SupportedUltimateHas(skillName.value),
       index
     };
   }
@@ -186,7 +217,7 @@ function r389ActorHasFullResource(input) {
   let matchingUnit = null;
   let matchingUnitCount = 0;
   for (let index = 0; index < unitCount; index += 1) {
-    const unitEntry = r389OwnEnumerableDataValue(units, String(index));
+    const unitEntry = r389OwnEnumerableDataValue(units, r389String(index));
     if (!unitEntry.known) return false;
     const unit = unitEntry.value;
     const unitArrayState = r389InspectArray(unit);
@@ -222,16 +253,16 @@ function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
   const optionsArrayState = r389InspectArray(options);
   if (!options || typeof options !== 'object'
       || !optionsArrayState.known || optionsArrayState.isArray) {
-    throw new TypeError('R389 descriptor options must be an own-data record');
+    throw new R389_TYPE_ERROR('R389 descriptor options must be an own-data record');
   }
   const idEntry = r389OwnEnumerableDataValue(options, 'id');
   if (!idEntry.known || typeof idEntry.value !== 'string'
-      || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(idEntry.value)) {
-    throw new TypeError('R389 descriptor requires a short stable own-data id');
+      || !r389RegexTest(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/, idEntry.value)) {
+    throw new R389_TYPE_ERROR('R389 descriptor requires a short stable own-data id');
   }
-  const optionKeys = Object.keys(options);
+  const optionKeys = R389_OBJECT_KEYS(options);
   if (optionKeys.length !== 1 || optionKeys[0] !== 'id') {
-    throw new TypeError('R389 descriptor accepts only its stable id');
+    throw new R389_TYPE_ERROR('R389 descriptor accepts only its stable id');
   }
 
   const id = idEntry.value;
@@ -249,7 +280,7 @@ function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
     worldProbabilitiesAssigned: false,
     observedOpponentBehaviorClaimed: false
   });
-  const configSha256 = R389_SHA256_HEX(JSON.stringify(identity));
+  const configSha256 = R389_SHA256_HEX(R389_REFLECT_APPLY(R389_JSON_STRINGIFY, R389_JSON, [identity]));
 
   function createPolicy() {
     let decisionCount = 0;
