@@ -3777,7 +3777,6 @@ function createNativeLegalActionProvider({
             targetIds: spec.targetIds.map(String),
             targetCount: spec.targetCount ?? null,
             binding: tokenBoundaryClone(envelopeCallbackBinding)
-          })nding)
           });
         }
         const envelope = requireDecisionBindingEcho ? withoutDecisionBinding(envelopeResult) : envelopeResult;
@@ -3786,7 +3785,7 @@ function createNativeLegalActionProvider({
           const expectedFields = ['evidence', 'reasonCode', 'status', 'unresolvedInputs'];
           const fields = TOKEN_BOUNDARY_OBJECT_KEYS(envelope).sort();
           const missing = tokenBoundaryArrayFilter(expectedFields, key => !tokenBoundaryHasOwn(envelope, key));
-          const unknown = tokenBoundaryArrayFilter(fields, key => !expectedFields.includes(key))pectedFields, key));
+          const unknown = tokenBoundaryArrayFilter(fields, key => !tokenBoundaryArrayIncludes(expectedFields, key));
           if (missing.length || unknown.length || envelope.status !== 'unresolved'
               || envelope.reasonCode !== 'action_envelope_input_unknown'
               || !TOKEN_BOUNDARY_ARRAY_IS_ARRAY(envelope.unresolvedInputs) || envelope.unresolvedInputs.length === 0
