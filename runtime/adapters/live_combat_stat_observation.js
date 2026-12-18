@@ -819,7 +819,7 @@ function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLog
     : spec.valueType === 'nonnegative_finite_number'
       ? typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0
       : spec.valueType === 'nullable_taunt_source'
-        ? rawValue === null || (typeof rawValue === 'string' && TAUNT_SOURCE_VALUES.has(rawValue))
+        ? rawValue === null || (typeof rawValue === 'string' && liveObservationSetHas(TAUNT_SOURCE_VALUES, rawValue))
         : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0
           && (spec.maxValue == null || rawValue <= spec.maxValue);
   if (!typeValid) {
