@@ -6966,11 +6966,24 @@ async function main() {
       'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
         + JSON.stringify(capturedPoisonProviderError)
         + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
-    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 0,
-      'the formula-less same-recipient status row blocks a speculative Poison state-patch group');
-    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 1,
-      'unclassified same-recipient status evidence retains only the unchanged baseline diagnostic');
-    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 1);
+    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1,
+      'the recognized earlier Taunt event retains its independent caster-owned alternatives');
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 2,
+      'the incomplete same-recipient status blocks Poison worlds without suppressing the separate Taunt caster worlds');
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 2);
+    assert.deepEqual(capturedPoisonHypothesisSet.scenarios.map(scenario => [
+      scenario.hypothesisTrace[0].groupId,
+      scenario.hypothesisTrace[0].optionId,
+      scenario.hypothesisTrace[0].evidenceClass,
+      scenario.initialState.find(unit => unit.id === 'game-client:enemy:1').tauntTurnsRemaining
+    ]), [
+      ['taunt-caster-game-client:enemy:1-log-16', 'not-applied-or-expired-before-decision', 'simulator_assumption', 0],
+      ['taunt-caster-game-client:enemy:1-log-16', 'active-caster-owned-one-action-taunt', 'simulator_assumption', 1]
+    ], 'only the Engine caster receives the inactive/active Taunt alternatives');
+    assert.ok(capturedPoisonHypothesisSet.scenarios.every(scenario => {
+      const recipient = scenario.initialState.find(unit => unit.id === 'game-client:ally:2');
+      return !Object.hasOwn(recipient, 'poisonTurns');
+    }), 'the formula-less same-recipient status still blocks every speculative Poison counter patch');
     assert.equal(capturedPoisonHypothesisSet.coverage.truncated, false);
     assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
@@ -6992,7 +7005,7 @@ async function main() {
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 2);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
       'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
@@ -7002,16 +7015,24 @@ async function main() {
     assert.deepEqual(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedPoisonHypothesisSet.coverage.unmodeledMechanics);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.status,
-      'baseline_diagnostic_only_unmodeled_mechanics');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
-    assert.equal(Object.hasOwn(
-      poisonTransportResult.decision.liveHypothesisAnalysis.recommendation, 'conditionalModeledScore'
-    ), false);
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
+      'conditional_candidate_with_unmodeled_mechanics');
+    const conditionalRecommendation =
+      poisonTransportResult.decision.liveHypothesisAnalysis.recommendation;
+    assert.equal(typeof conditionalRecommendation.candidateHandle, 'string');
+    assert.ok(Number.isFinite(conditionalRecommendation.conditionalModeledScore));
+    assert.equal(conditionalRecommendation.mechanicCoverageComplete, false);
+    assert.equal(conditionalRecommendation.modeledWorldCount, 2);
+    assert.equal(conditionalRecommendation.qualification,
+      'conditional_on_enumerated_mechanics_unmodeled_states_remain');
+    assert.deepEqual(conditionalRecommendation.unmodeledMechanics,
+      capturedPoisonHypothesisSet.coverage.unmodeledMechanics);
+    assert.equal(Object.hasOwn(conditionalRecommendation, 'worstCaseScore'), false,
+      'unmodeled Poison state must prevent any robust/worst-case score claim');
+    assert.equal(conditionalRecommendation.liveSubmissionAuthorized, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
-    assert.deepEqual(poisonHypothesisWorldTurns, [null],
-      'the real scorer sees only the unchanged baseline because the unclassified status blocks Poison sensitivity');
+    assert.deepEqual(poisonHypothesisWorldTurns, [null, null],
+      'the real scorer sees both Taunt worlds with the same unchanged, unclassified Poison recipient');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
