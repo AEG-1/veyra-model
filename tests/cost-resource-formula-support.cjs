@@ -362,8 +362,8 @@ async function main() {
           descriptor: {
             descriptorMetadata: {
               descriptorSchema: 'rich_base',
-              sourceFieldsPresent: ['cost', 'free_token_chance'],
-              rawDescriptor: { cost: 10, free_token_chance: 0.2 }
+              sourceFieldsPresent: ['cost', 'cost_base', 'free_token_chance'],
+              rawDescriptor: { cost: 10, cost_base: null, free_token_chance: 0.2 }
             }
           }
         },
@@ -399,8 +399,8 @@ async function main() {
       [
         { field: 'cost', sourcePresent: true, rawOwnPropertyPresent: true,
           rawOwnDataPresent: true, sourcePresenceMatchesSnapshot: true, valueType: 'number', value: 10 },
-        { field: 'cost_base', sourcePresent: false, rawOwnPropertyPresent: false,
-          rawOwnDataPresent: false, sourcePresenceMatchesSnapshot: true, valueType: 'absent', value: null },
+        { field: 'cost_base', sourcePresent: true, rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true, sourcePresenceMatchesSnapshot: true, valueType: 'null', value: null },
         { field: 'cost_scaled', sourcePresent: false, rawOwnPropertyPresent: false,
           rawOwnDataPresent: false, sourcePresenceMatchesSnapshot: true, valueType: 'absent', value: null },
         { field: 'cost_multiplier', sourcePresent: false, rawOwnPropertyPresent: false,
