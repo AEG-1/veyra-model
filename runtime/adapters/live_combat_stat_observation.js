@@ -45,6 +45,15 @@ function appendOwnArrayValue(array, value) {
   });
 }
 
+function objectFromIndexedEntries(entries) {
+  const result = {};
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    result[entry[0]] = entry[1];
+  }
+  return result;
+}
+
 function freezeObservationSnapshot(value, seen = new WeakSet()) {
   if (value === null || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
@@ -53,7 +62,9 @@ function freezeObservationSnapshot(value, seen = new WeakSet()) {
     fail('R246_OBSERVATION_SNAPSHOT_VALUE_UNSUPPORTED',
       'R246 issued observation snapshots may contain only plain objects and arrays');
   }
-  for (const key of Reflect.ownKeys(value)) {
+  const ownKeys = Reflect.ownKeys(value);
+  for (let keyIndex = 0; keyIndex < ownKeys.length; keyIndex += 1) {
+    const key = ownKeys[keyIndex];
     if (typeof key !== 'string') {
       fail('R246_OBSERVATION_SNAPSHOT_SYMBOL_KEY',
         'R246 issued observation snapshots may not contain symbol-keyed data');
@@ -337,16 +348,16 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
   // the actual prototype chain through descriptors instead. Only own values
   // are ever materialized; any inherited field the adapter may consume makes
   // the whole log graph invalid, regardless of the prototype's realm.
-  const inheritedFields = new Set(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
+  const inheritedFields = setFromIndexedValues(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
     !Object.prototype.hasOwnProperty.call(descriptors, field)));
-  const prototypeSeen = new Set([value]);
+  const prototypeSeen = setFromIndexedValues([value]);
   let prototypeDepth = 0;
   while (prototype !== null) {
-    if (prototypeSeen.has(prototype) || prototypeDepth >= 128) {
+    if (liveObservationSetHas(prototypeSeen, prototype) || prototypeDepth >= 128) {
       fail('R246_LOG_GRAPH_PROTOTYPE_INVALID',
         path + ' has a cyclic or excessively deep prototype chain', { path });
     }
-    prototypeSeen.add(prototype);
+    liveObservationSetAdd(prototypeSeen, prototype);
     prototypeDepth += 1;
     let prototypeDescriptors;
     try {
@@ -355,8 +366,14 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
       fail('R246_LOG_GRAPH_REFLECTION_INVALID',
         path + ' prototype could not be inspected through own data descriptors', { path });
     }
-    const inherited = [...inheritedFields].filter(field =>
-      Object.prototype.hasOwnProperty.call(prototypeDescriptors, field));
+    const inherited = [];
+    for (let fieldIndex = 0; fieldIndex < LOG_GRAPH_PROTOCOL_FIELDS.length; fieldIndex += 1) {
+      const field = LOG_GRAPH_PROTOCOL_FIELDS[fieldIndex];
+      if (liveObservationSetHas(inheritedFields, field)
+          && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field)) {
+        inherited[inherited.length] = field;
+      }
+    }
     if (inherited.length) {
       fail('R246_LOG_GRAPH_INHERITED_FIELD',
         path + ' relies on inherited protocol field(s): ' + inherited.join(', '),
@@ -387,7 +404,9 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
     }
   }
 
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const descriptorKeys = Reflect.ownKeys(descriptors);
+  for (let keyIndex = 0; keyIndex < descriptorKeys.length; keyIndex += 1) {
+    const key = descriptorKeys[keyIndex];
     if (typeof key === 'symbol') {
       fail('R246_LOG_GRAPH_SYMBOL_KEY_INVALID',
         path + ' contains a symbol-keyed source property', { path });
@@ -418,7 +437,9 @@ function materializeCapturedLogGraph(value, descriptorGraph, materialized = new 
   const isArray = Array.isArray(value);
   const output = isArray ? [] : {};
   materialized.set(value, output);
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const descriptorKeys = Reflect.ownKeys(descriptors);
+  for (let keyIndex = 0; keyIndex < descriptorKeys.length; keyIndex += 1) {
+    const key = descriptorKeys[keyIndex];
     if (isArray && key === 'length') continue;
     const descriptor = descriptors[key];
     Object.defineProperty(output, key, {
@@ -507,7 +528,10 @@ function requiredText(value, path) {
 
 function copyMappedFields(source, mapping) {
   const output = {};
-  for (const [destination, field] of Object.entries(mapping)) {
+  const mappingEntries = Object.entries(mapping);
+  for (let entryIndex = 0; entryIndex < mappingEntries.length; entryIndex += 1) {
+    const destination = mappingEntries[entryIndex][0];
+    const field = mappingEntries[entryIndex][1];
     if (Object.prototype.hasOwnProperty.call(source, field)) output[destination] = source[field];
   }
   return output;
@@ -515,7 +539,10 @@ function copyMappedFields(source, mapping) {
 
 function copyNestedMappedFields(source, mapping) {
   const output = {};
-  for (const [destination, nested] of Object.entries(mapping)) {
+  const mappingEntries = Object.entries(mapping);
+  for (let entryIndex = 0; entryIndex < mappingEntries.length; entryIndex += 1) {
+    const destination = mappingEntries[entryIndex][0];
+    const nested = mappingEntries[entryIndex][1];
     const value = copyMappedFields(source, nested);
     if (Object.keys(value).length) output[destination] = value;
   }
@@ -655,7 +682,9 @@ function captureOwnRosterDescriptorGraph(value, path, root, descriptorGraph, see
   }
   descriptorGraph.set(value, descriptors);
 
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const descriptorKeys = Reflect.ownKeys(descriptors);
+  for (let keyIndex = 0; keyIndex < descriptorKeys.length; keyIndex += 1) {
+    const key = descriptorKeys[keyIndex];
     const descriptor = descriptors[key];
     const property = typeof key === 'symbol' ? key.toString() : key;
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -700,7 +729,7 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
   }
 
   const ownDescriptors = descriptorGraph.get(rawUnit) || Object.create(null);
-  const inheritedFields = new Set();
+  const inheritedFields = new LIVE_OBSERVATION_SET_CONSTRUCTOR();
   let prototypeFailure = false;
   let prototype;
   try {
@@ -710,14 +739,14 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
     prototype = null;
   }
 
-  const seen = new Set([rawUnit]);
+  const seen = setFromIndexedValues([rawUnit]);
   let depth = 0;
   while (!prototypeFailure && prototype !== null) {
-    if (seen.has(prototype) || depth >= 128) {
+    if (liveObservationSetHas(seen, prototype) || depth >= 128) {
       prototypeFailure = true;
       break;
     }
-    seen.add(prototype);
+    liveObservationSetAdd(seen, prototype);
     depth += 1;
     let prototypeDescriptors;
     try {
@@ -729,9 +758,9 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
     for (let fieldIndex = 0; fieldIndex < ROSTER_ROW_SOURCE_FIELDS.length; fieldIndex += 1) {
       const field = ROSTER_ROW_SOURCE_FIELDS[fieldIndex];
       if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)
-          && !inheritedFields.has(field)
+          && !liveObservationSetHas(inheritedFields, field)
           && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field)) {
-        inheritedFields.add(field);
+        liveObservationSetAdd(inheritedFields, field);
       }
     }
     try {
@@ -748,7 +777,7 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
     if (!descriptor) {
       snapshots[field] = {
         present: false,
-        state: inheritedFields.has(field) ? 'inherited'
+        state: liveObservationSetHas(inheritedFields, field) ? 'inherited'
           : prototypeFailure ? 'reflection_error' : 'absent',
         value: undefined
       };
@@ -824,10 +853,14 @@ function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLog
 function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
   const teams = recordAt(payload.teams, 'teams');
   const units = [];
-  for (const side of SIDES) {
+  for (let sideIndex = 0; sideIndex < SIDES.length; sideIndex += 1) {
+    const side = SIDES[sideIndex];
     const sidePayload = recordAt(teams[side], `teams.${side}`);
     const players = recordAt(sidePayload.players_by_num, `teams.${side}.players_by_num`);
-    for (const [slot, rawUnitValue] of Object.entries(players)) {
+    const playerEntries = Object.entries(players);
+    for (let playerIndex = 0; playerIndex < playerEntries.length; playerIndex += 1) {
+      const slot = playerEntries[playerIndex][0];
+      const rawUnitValue = playerEntries[playerIndex][1];
       const rawUnit = recordAt(rawUnitValue, `teams.${side}.players_by_num.${slot}`);
       const rowPath = `teams.${side}.players_by_num.${slot}`;
       const rowSnapshot = snapshotOwnRosterFields(rawUnit, rowPath);
@@ -862,9 +895,13 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         fields: {},
         fieldStates: {}
       };
-      const fieldSnapshots = Object.fromEntries(Object.entries(PUBLIC_ROSTER_FIELD_MAP)
-        .map(([destination, field]) => [destination, rowSnapshot[field]]));
-      for (const [destination, snapshot] of Object.entries(fieldSnapshots)) {
+      const fieldSnapshotPairs = Object.entries(PUBLIC_ROSTER_FIELD_MAP)
+        .map(entry => [entry[0], rowSnapshot[entry[1]]]);
+      const fieldSnapshots = objectFromIndexedEntries(fieldSnapshotPairs);
+      const fieldSnapshotEntries = Object.entries(fieldSnapshots);
+      for (let snapshotIndex = 0; snapshotIndex < fieldSnapshotEntries.length; snapshotIndex += 1) {
+        const destination = fieldSnapshotEntries[snapshotIndex][0];
+        const snapshot = fieldSnapshotEntries[snapshotIndex][1];
         unit.fieldStates[destination] = snapshot.state;
         // The raw effects array is intentionally not projected here. Its
         // nested members are owned by the exact-response R244 sanitized sidecar.
@@ -877,15 +914,15 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         tokens: fieldSnapshots.tokens.state,
         tokensMax: fieldSnapshots.tokensMax.state
       };
-      const combatStatSnapshots = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
+      const combatStatSnapshots = objectFromIndexedEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
         field, rowSnapshot[field]
       ]));
       unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field =>
         combatStatSnapshots[field].present);
-      unit.combatStatFieldStates = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
+      unit.combatStatFieldStates = objectFromIndexedEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
         field, combatStatSnapshots[field].state
       ]));
-      unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
+      unit.combatStatValues = objectFromIndexedEntries(CURRENT_COMBAT_STAT_FIELDS
         .filter(field => combatStatSnapshots[field].present)
         .map(field => [field, combatStatSnapshots[field].value]));
       // Deliberately do not infer core attack/defense, equipment, or pet stats
@@ -979,7 +1016,7 @@ function buildAttackObservation(log, matchId) {
 }
 
 function projectSingleSourceField(source, candidateFields) {
-  const fieldStates = Object.fromEntries(candidateFields.map(field => [
+  const fieldStates = objectFromIndexedEntries(candidateFields.map(field => [
     field, classifySourceFieldState(source, field)
   ]));
   const presentFields = candidateFields.filter(field =>
@@ -1000,7 +1037,8 @@ function buildDetailedEventObservations(logRows, matchId) {
   const effectObservations = [];
   const resourceObservations = [];
   const supportObservations = [];
-  for (const row of logRows) {
+  for (let rowIndex = 0; rowIndex < logRows.length; rowIndex += 1) {
+    const row = logRows[rowIndex];
     if (!row.rawDetailsSnapshot) continue;
     const details = row.rawDetailsSnapshot;
     const formula = isRecord(details.formula) ? details.formula : {};
@@ -1071,7 +1109,8 @@ function auditBatchCursor(logIds, sinceLogId, lastLogId) {
   const expectedLogCount = lastLogId - since;
   const missingLogIds = [];
   let expected = since + 1;
-  for (const id of logIds) {
+  for (let idIndex = 0; idIndex < logIds.length; idIndex += 1) {
+    const id = logIds[idIndex];
     while (expected < id && expected <= lastLogId) {
       missingLogIds.push(expected);
       expected += 1;
@@ -1083,7 +1122,7 @@ function auditBatchCursor(logIds, sinceLogId, lastLogId) {
     expected += 1;
   }
   const inRangeIds = logIds.filter(id => id > since && id <= lastLogId);
-  const observedInRange = new Set(inRangeIds).size;
+  const observedInRange = setFromIndexedValues(inRangeIds).size;
   const contiguous = missingLogIds.length === 0 && observedInRange === expectedLogCount;
   return {
     assessed: true,
@@ -1116,7 +1155,8 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   });
   const seenIds = new Set();
   let previousId = normalizedSinceLogId;
-  for (const log of logs) {
+  for (let logIndex = 0; logIndex < logs.length; logIndex += 1) {
+    const log = logs[logIndex];
     if (seenIds.has(log.id)) fail('R246_DUPLICATE_LOG_ID', `new_logs contains duplicate log id ${log.id}`, { logId: log.id });
     seenIds.add(log.id);
     if (previousId != null && log.id <= previousId) {
@@ -1131,7 +1171,8 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const cursor = auditBatchCursor(logIds, normalizedSinceLogId, lastLogId);
   const attackObservations = [];
   const logRows = [];
-  for (const entry of logs) {
+  for (let entryIndex = 0; entryIndex < logs.length; entryIndex += 1) {
+    const entry = logs[entryIndex];
     const details = isRecord(entry.raw.details) ? entry.raw.details : null;
     const kind = details && details.kind != null ? String(details.kind) : 'untyped_or_no_details';
     logRows.push({
