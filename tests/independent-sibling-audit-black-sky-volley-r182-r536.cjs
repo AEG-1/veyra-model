@@ -145,6 +145,7 @@ function assertRainQueueUnchangedOnRejectedImmediateDamage({ refresh }) {
   targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5
  }];
  const queueBefore=structuredClone(owner.blackSkyRainQueue);
+ const priorRow=owner.blackSkyRainQueue[0] || null;
  const hpBefore=target.hp;
  let shieldGetterCalls=0;
  Object.defineProperty(target,'shield',{
@@ -158,32 +159,76 @@ function assertRainQueueUnchangedOnRejectedImmediateDamage({ refresh }) {
  assert.equal(target.hp,hpBefore,'rejected immediate Rain damage must not change target HP');
  assert.deepEqual(owner.blackSkyRainQueue,queueBefore,
   'rejected immediate Rain damage must not create or refresh a caster-owned Rain tick');
+ if(priorRow) assert.strictEqual(owner.blackSkyRainQueue[0],priorRow,
+  'a rejected refresh must preserve the original queue row identity');
  assert.deepEqual(Object.getOwnPropertyDescriptor(target,'shield'),shieldDescriptor);
 }
 assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:false});
 assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
 
-// Queue rows are replaced in a staged ordinary array, so frozen queue
-// containers and frozen matching entries cannot throw after immediate HP loss.
+// A successful refresh updates a writable ordinary row in place. The
+// queue array is staged separately, but maintained consumers keep the exact
+// row reference they already hold.
 {
- const owner=fighter({id:'black-sky-frozen-queue-owner',side:'ally',className:'Archer'});
- const target=fighter({id:'black-sky-frozen-queue-target',side:'enemy',className:'Paladin'});
- const originalRow=Object.freeze({
-  targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5
- });
- const originalQueue=Object.freeze([originalRow]);
- owner.blackSkyRainQueue=originalQueue;
+ const owner=fighter({id:'black-sky-refresh-identity-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-refresh-identity-target',side:'enemy',className:'Paladin'});
+ const priorRow={targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5};
+ owner.blackSkyRainQueue=[priorRow];
+ const oldQueue=owner.blackSkyRainQueue;
  const hpBefore=target.hp;
  const result=api.effects.addRain(owner,target,25,{turns:2});
  assert.equal(result.refreshed,true);
- assert.notStrictEqual(owner.blackSkyRainQueue,originalQueue,
-  'Rain refresh commits a staged replacement rather than mutating a frozen queue');
- assert.deepEqual(owner.blackSkyRainQueue,[{
+ assert.notStrictEqual(owner.blackSkyRainQueue,oldQueue,
+  'queue publication uses a prepared array and cannot append into a hostile caller array');
+ assert.strictEqual(owner.blackSkyRainQueue[0],priorRow,
+  'a normal writable refresh preserves the existing row object identity');
+ assert.deepEqual(priorRow,{
   targetId:target.id,damage:25,turnsRemaining:2,poisonedMultiplier:1.5
- }]);
- assert.strictEqual(originalQueue[0],originalRow);
- assert.equal(target.hp<hpBefore,true,
-  'the queue replacement succeeds after the immediate damage has been applied');
+ });
+ assert.equal(target.hp<hpBefore,true);
+}
+
+// A frozen matching row is rejected before immediate target damage. It is not
+// replaced behind an existing consumer's back merely to make the refresh work.
+{
+ const owner=fighter({id:'black-sky-frozen-row-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-frozen-row-target',side:'enemy',className:'Paladin'});
+ const priorRow=Object.freeze({
+  targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5
+ });
+ const originalQueue=Object.freeze([priorRow]);
+ owner.blackSkyRainQueue=originalQueue;
+ const hpBefore=target.hp;
+ assert.throws(()=>api.effects.addRain(owner,target,25,{turns:2}),error=>
+  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
+    && error.reason==='queue_row_not_writable');
+ assert.equal(target.hp,hpBefore,
+  'a frozen matching row must be rejected before HP mutation');
+ assert.strictEqual(owner.blackSkyRainQueue,originalQueue);
+ assert.strictEqual(owner.blackSkyRainQueue[0],priorRow);
+ assert.deepEqual(priorRow,{
+  targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5
+ });
+}
+
+// A frozen queue with no matching row can be safely replaced after immediate
+// damage because its contents are copied to a new Engine-owned queue array.
+{
+ const owner=fighter({id:'black-sky-frozen-array-owner',side:'ally',className:'Archer'});
+ const target=fighter({id:'black-sky-frozen-array-target',side:'enemy',className:'Paladin'});
+ const unrelated=Object.freeze({
+  targetId:'unrelated-target',damage:4,turnsRemaining:1,poisonedMultiplier:1.5
+ });
+ const originalQueue=Object.freeze([unrelated]);
+ owner.blackSkyRainQueue=originalQueue;
+ const hpBefore=target.hp;
+ const result=api.effects.addRain(owner,target,25);
+ assert.equal(result.refreshed,false);
+ assert.notStrictEqual(owner.blackSkyRainQueue,originalQueue);
+ assert.strictEqual(owner.blackSkyRainQueue[0],unrelated,
+  'unrelated existing entries retain their row identity');
+ assert.equal(owner.blackSkyRainQueue[1].targetId,target.id);
+ assert.equal(target.hp<hpBefore,true);
 }
 
 // A queue destination that cannot be committed is rejected before damage.
@@ -202,7 +247,8 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  assert.equal(owner.blackSkyRainQueue,undefined);
 }
 
-// An inherited queue setter/value is never invoked or shadowed after damage.
+// An inherited queue destination is rejected by the Engine-owned participant
+// capability before an inherited getter or value can be observed.
 {
  const owner=fighter({id:'black-sky-inherited-queue-owner',side:'ally',className:'Archer'});
  const target=fighter({id:'black-sky-inherited-queue-target',side:'enemy',className:'Paladin'});
@@ -213,8 +259,7 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  });
  const hpBefore=target.hp;
  assert.throws(()=>api.effects.addRain(owner,target,25),error=>
-  error?.code==='STRATEGY_BLACK_SKY_RAIN_QUEUE_INPUT_INVALID'
-    && error.reason==='owner_inherited_or_uninspectable');
+  error?.code==='STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED');
  assert.equal(inheritedGetterCalls,0);
  assert.equal(target.hp,hpBefore,
   'an inherited queue destination must be rejected before target HP mutation');
