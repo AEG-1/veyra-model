@@ -3831,7 +3831,21 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
         id: 'malformed-token-settlement',
         rationale: 'Malformed or source-promoted Engine assumptions must fail closed.',
         evidenceRefs: ['live-response:7001:log:41'],
-        options: [malformed]
+        options: [
+          {
+            id: 'malformed',
+            assumption: 'This simulator alternative must be rejected.',
+            patches: [],
+            ...malformed
+          },
+          {
+            id: 'valid-control',
+            assumption: 'A valid token settlement alternative provides a control option.',
+            evidenceClass: 'simulator_assumption',
+            patches: [],
+            engineAssumptions: { tokenTransitionPolicy: tokenPolicies[0].policy }
+          }
+        ]
       }]
     }), /Engine assumptions/,
     'malformed or non-simulator token assumptions must be rejected before scenario creation');
@@ -3848,15 +3862,23 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
         id: 'duplicate-token-policy-a',
         rationale: 'First transition alternative.',
         evidenceRefs: ['live-response:7001:log:41'],
-        options: [{ id: 'a', assumption: 'a', evidenceClass: 'simulator_assumption',
-          patches: [], engineAssumptions: { tokenTransitionPolicy: tokenPolicies[0].policy } }]
+        options: [
+          { id: 'a', assumption: 'a', evidenceClass: 'simulator_assumption',
+            patches: [], engineAssumptions: { tokenTransitionPolicy: tokenPolicies[0].policy } },
+          { id: 'a-control', assumption: 'a control', evidenceClass: 'simulator_assumption',
+            patches: [], engineAssumptions: { tokenTransitionPolicy: tokenPolicies[0].policy } }
+        ]
       },
       {
         id: 'duplicate-token-policy-b',
         rationale: 'Second transition alternative must not silently override the first.',
         evidenceRefs: ['live-response:7001:log:41'],
-        options: [{ id: 'b', assumption: 'b', evidenceClass: 'simulator_assumption',
-          patches: [], engineAssumptions: { tokenTransitionPolicy: tokenPolicies[1].policy } }]
+        options: [
+          { id: 'b', assumption: 'b', evidenceClass: 'simulator_assumption',
+            patches: [], engineAssumptions: { tokenTransitionPolicy: tokenPolicies[1].policy } },
+          { id: 'b-control', assumption: 'b control', evidenceClass: 'simulator_assumption',
+            patches: [], engineAssumptions: { tokenTransitionPolicy: tokenPolicies[1].policy } }
+        ]
       }
     ]
   }), /token transition Engine assumption is duplicated/,
