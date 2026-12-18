@@ -647,6 +647,7 @@ function assertChaosTargetShieldAccessor({ nested }) {
   api.effects.applyRadiantGuardShield(target, { connectedHit: true });
   const layer = target.radiantGuardShieldLayer;
   let getterCalls = 0;
+  let providerCalls = 0;
   if (nested) {
     const originalRemaining = layer.remaining;
     Object.defineProperty(layer, 'remaining', {
@@ -663,6 +664,7 @@ function assertChaosTargetShieldAccessor({ nested }) {
   const remainingDescriptor = Object.getOwnPropertyDescriptor(layer, 'remaining');
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
     chaosEruptionInputsProvider() {
+      providerCalls += 1;
       return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
     },
     chaosRecoveryHealMultiplierProvider() {
@@ -677,6 +679,7 @@ function assertChaosTargetShieldAccessor({ nested }) {
     return true;
   });
   assert.equal(getterCalls, 0, 'Chaos Eruption must not invoke target shield accessors');
+  assert.equal(providerCalls, 0, 'target shield preflight must run before the provider receives a roster clone');
   assert.equal(target.hp, originalHp);
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'shield'), shieldDescriptor);
   assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), remainingDescriptor);
@@ -699,6 +702,7 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
   const originalHp = target.hp;
   const originalShield = target.shield;
   let getterCalls = 0;
+  let providerCalls = 0;
   Object.defineProperty(target, field, {
     configurable: true,
     enumerable: true,
@@ -710,6 +714,7 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
   const accessorDescriptor = Object.getOwnPropertyDescriptor(target, field);
   const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
     chaosEruptionInputsProvider() {
+      providerCalls += 1;
       return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
     },
     chaosRecoveryHealMultiplierProvider() {
@@ -724,6 +729,7 @@ for (const field of ['reviveShieldTurns', 'reviveShieldAmount']) {
     return true;
   }, field + ' own-data gate');
   assert.equal(getterCalls, 0, field + ' getter is never invoked');
+  assert.equal(providerCalls, 0, field + ' preflight must precede provider roster cloning');
   assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), accessorDescriptor,
     field + ' accessor descriptor remains unchanged');
   assert.equal(target.hp, originalHp, 'failed ' + field + ' preflight cannot damage the target');
