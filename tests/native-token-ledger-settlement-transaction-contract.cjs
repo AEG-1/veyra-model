@@ -332,16 +332,25 @@ function noMutationResolver({ state }) {
   assert.deepEqual(underpricedResult.roster, underpricedResult.before,
     'a forged price must not mutate the simulator root state');
 
-  const missingLedger = action();
-  missingLedger.skill = { name: 'Heal' };
-  delete missingLedger.tokenTransition;
-  const missingLedgerResult = chooseHeal(missingLedger);
-  assert.equal(missingLedgerResult.failure?.code, 'STRATEGY_TOKEN_TRANSITION_MISSING',
-    'a positive-cost canonical skill cannot be simulated without a token ledger');
-  assert.equal(missingLedgerResult.failure?.expectedCost, healCost);
-  assert.equal(missingLedgerResult.resolverCalls, 0,
-    'a missing positive-cost ledger must fail before the resolver');
-  assert.deepEqual(missingLedgerResult.roster, missingLedgerResult.before);
+  const underpricedWithoutLedger = action();
+  underpricedWithoutLedger.skill = { name: 'Heal', cost: 0 };
+  delete underpricedWithoutLedger.tokenTransition;
+  const underpricedWithoutLedgerResult = chooseHeal(underpricedWithoutLedger);
+  assert.equal(underpricedWithoutLedgerResult.failure?.code, 'STRATEGY_SKILL_COST_RULE_MISMATCH',
+    'omitting an optional ledger must not allow a caller to falsify the canonical action price');
+  assert.equal(underpricedWithoutLedgerResult.resolverCalls, 0);
+  assert.deepEqual(underpricedWithoutLedgerResult.roster, underpricedWithoutLedgerResult.before);
+
+  const mismatchedLedger = action();
+  mismatchedLedger.skill = { name: 'Heal' };
+  mismatchedLedger.tokenTransition.cost = 0;
+  const mismatchedLedgerResult = chooseHeal(mismatchedLedger);
+  assert.equal(mismatchedLedgerResult.failure?.code, 'STRATEGY_SKILL_COST_MISMATCH',
+    'an explicit ledger must agree with the canonical price even when skill.cost metadata is omitted');
+  assert.equal(mismatchedLedgerResult.failure?.expectedCost, healCost);
+  assert.equal(mismatchedLedgerResult.failure?.actualCost, 0);
+  assert.equal(mismatchedLedgerResult.resolverCalls, 0);
+  assert.deepEqual(mismatchedLedgerResult.roster, mismatchedLedgerResult.before);
 
   const matchingLedger = action();
   matchingLedger.skill = { name: 'Heal' };

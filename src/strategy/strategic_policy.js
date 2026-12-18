@@ -1433,17 +1433,11 @@ function prepareDeterministicTokenTransition(roster, action) {
     error.actualCost = action.skill.cost;
     throw error;
   }
+  // StrategicPolicy also supports explicitly supplied legal-action previews
+  // that do not carry a token ledger. In that case it must not invent a debit;
+  // the independent Native transaction boundary still requires its ledger.
   const transition = action.tokenTransition;
-  if (transition == null) {
-    if (canonicalCost > 0) {
-      const error = new TypeError(
-        `action ${action.skill.name} requires an explicit tokenTransition for its canonical cost`);
-      error.code = 'STRATEGY_TOKEN_TRANSITION_MISSING';
-      error.expectedCost = canonicalCost;
-      throw error;
-    }
-    return null;
-  }
+  if (transition == null) return null;
   if (!transition || typeof transition !== 'object' || MATERIAL_STATE_INTRINSICS.isArray(transition)) {
     throw new TypeError(`action ${action.skill.name} tokenTransition must be an object`);
   }
