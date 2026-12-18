@@ -1425,7 +1425,7 @@ async function main() {
         source: 'r402-damage-destination-preflight',
         tag: 'death_test'
       }),
-      error => error.code === 'STRATEGY_MIRACLE_THREAD_DAMAGE_STATE_INVALID'
+      error => error.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
         && error.field === field && error.reason === 'not_writable',
       field + ' must be rejected before partial shield/HP damage'
     );
