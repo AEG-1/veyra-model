@@ -5,6 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const {
   buildActorObservableSelectorInput,
+  projectVeyraDecisionObservation,
   snapshotActorObservablePublicRoster,
   createVeyraObservationKeyProvider
 } = require('../src/strategy/strategic_observation.js');
@@ -904,4 +905,91 @@ function observeProviderSkills(skills) {
     'the public-value projection must not call the poisoned Array iterator');
 }
 
+// Public event projection must not disclose a private skill container on
+// passive/status effect rows. Attack-action skill identity remains public when
+// the source event kind explicitly establishes that action context, and an
+// already-public scalar skillName remains preserved by the field allowlist.
+{
+  const projected = projectVeyraDecisionObservation({
+    roster: makeRoster(),
+    actorId: 'ally-1',
+    publicHistory: [
+      {
+        kind: 'passive',
+        actorId: 'enemy-1',
+        targetId: 'ally-1',
+        skill: { id: 'private-taunt-skill-id', name: 'PRIVATE_TAUNT_SKILL' },
+        effect: 'Taunt'
+      },
+      {
+        kind: 'status',
+        actorId: 'enemy-1',
+        targetId: 'ally-1',
+        skill: { id: 'private-poison-skill-id', name: 'PRIVATE_POISON_SKILL' },
+        effect: 'Poison'
+      },
+      {
+        kind: 'attack',
+        actorId: 'ally-1',
+        targetId: 'enemy-1',
+        skill: { id: 'public-slash-id', name: 'Slash' },
+        damage: 12
+      },
+      {
+        kind: 'passive',
+        actorId: 'enemy-1',
+        targetId: 'ally-1',
+        skill: { id: 'private-taunt-skill-id', name: 'PRIVATE_TAUNT_SKILL' },
+        skillName: 'Observed Public Label',
+        effectName: 'Taunt'
+      }
+    ],
+    turnObservation: {
+      events: [
+        {
+          kind: 'passive',
+          actorId: 'enemy-1',
+          targetId: 'ally-1',
+          skill: { name: 'PRIVATE_TAUNT_SKILL' },
+          effect: 'Taunt'
+        },
+        {
+          kind: 'attack',
+          actorId: 'ally-1',
+          targetId: 'enemy-1',
+          skill: { name: 'Slash' },
+          damage: 12
+        }
+      ]
+    }
+  });
+
+  const passive = projected.publicHistory[0];
+  assert.equal(passive.effectName, 'Taunt');
+  assert.equal(Object.hasOwn(passive, 'skillName'), false,
+    'a passive effect must not expose its nested private source skill');
+
+  const status = projected.publicHistory[1];
+  assert.equal(status.effectName, 'Poison');
+  assert.equal(Object.hasOwn(status, 'skillName'), false,
+    'a status effect must not expose its nested private source skill');
+
+  const attack = projected.publicHistory[2];
+  assert.equal(attack.skillName, 'Slash',
+    'an explicit attack event retains its source-backed action skill identity');
+
+  const explicitPublicLabel = projected.publicHistory[3];
+  assert.equal(explicitPublicLabel.skillName, 'Observed Public Label',
+    'an explicitly public scalar skillName remains available independent of nested private data');
+
+  assert.equal(projected.turn.events[0].effectName, 'Taunt');
+  assert.equal(Object.hasOwn(projected.turn.events[0], 'skillName'), false,
+    'turn-event passive projection obeys the same private skill boundary');
+  assert.equal(projected.turn.events[1].skillName, 'Slash',
+    'turn-event attack projection keeps action skill identity');
+
+  const serialized = JSON.stringify(projected);
+  assert.equal(serialized.includes('PRIVATE_TAUNT_SKILL'), false);
+  assert.equal(serialized.includes('PRIVATE_POISON_SKILL'), false);
+}
 console.log('Strategic observation source snapshot contract passed: own-data-only roster clone, no accessor execution, inherited/malformed status unavailable, known zero/false retained.');

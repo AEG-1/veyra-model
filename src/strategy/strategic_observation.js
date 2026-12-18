@@ -963,8 +963,14 @@ function projectPublicEvent(event, refs) {
   const target = targetRef(event.targetId, refs);
   if (actor) projected.actorRef = actor;
   if (target) projected.targetRef = target;
-  if (typeof event.skill === 'string') projected.skillName ??= event.skill;
-  else if (typeof event.skill?.name === 'string') projected.skillName ??= event.skill.name;
+  // A nested skill object on a passive/status row can identify the private
+  // skill that caused a public effect. Keep it out of the public projection;
+  // explicit skillName fields above remain source-backed public labels.
+  // Nested skill identity is projected only for an explicit attack event.
+  if (event.kind === 'attack') {
+    if (typeof event.skill === 'string') projected.skillName ??= event.skill;
+    else if (typeof event.skill?.name === 'string') projected.skillName ??= event.skill.name;
+  }
   if (typeof event.effect === 'string') projected.effectName ??= event.effect;
   if (Object.keys(projected).length === 0) return null;
   return projected;
