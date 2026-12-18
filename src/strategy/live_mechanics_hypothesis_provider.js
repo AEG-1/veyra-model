@@ -956,9 +956,10 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       if (!sourceActor || !recipient
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
-      const skill = readOwnDataValue(row, 'skill');
-      const skillName = skill.valid ? readOwnNonemptyText(skill.value, 'name') : null;
-      const isRampageHowl = skillName === 'Rampage Howl';
+      const rampageHowlField = readOwnDataValue(row, 'rampageHowl');
+      if (rampageHowlField.present
+          && (!rampageHowlField.valid || typeof rampageHowlField.value !== 'boolean')) return null;
+      const isRampageHowl = rampageHowlField.valid && rampageHowlField.value === true;
       recordUnmodeledMechanic('Taunt', recipientId, row.logId,
         isRampageHowl
           ? 'A same-response passive/status Taunt event names Rampage Howl and binds the logged actor, target, response match and cursor. It does not prove a non-evaded cast, rider application or full Rage consumption before resource gain. The logged target is not established as the aura holder.'
