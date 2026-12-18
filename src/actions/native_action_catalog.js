@@ -4226,27 +4226,28 @@ function createNativeCatalogStochasticSearchRuntime({
   });
 }
 
-function readNativeDecisionMetadataForIssuedActionSet(actions) {
-  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actions)) return null;
+function verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata) {
+  if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(actions)) return false;
   const issuerRecord = tokenBoundaryWeakMapGet(
     TOKEN_BOUNDARY_NATIVE_ISSUED_ACTION_SETS, actions
   );
-  if (!issuerRecord || actions.length !== issuerRecord.actionCount) return null;
+  if (!issuerRecord || actions.length !== issuerRecord.actionCount
+      || metadata !== issuerRecord.metadata) return false;
   let descriptor;
   try {
     descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actions, '_nativeDecisionMetadata');
   } catch (_reflectionError) {
-    return null;
+    return false;
   }
-  if (!descriptor || descriptor.enumerable !== false
-      || !tokenBoundaryHasOwn(descriptor, 'value')
-      || descriptor.value !== issuerRecord.metadata) return null;
-  return issuerRecord.metadata;
+  return Boolean(descriptor
+    && descriptor.enumerable === false
+    && tokenBoundaryHasOwn(descriptor, 'value')
+    && descriptor.value === issuerRecord.metadata);
 }
 
 module.exports = {
   createNativeLegalActionProvider,
-  readNativeDecisionMetadataForIssuedActionSet,
+  verifyNativeDecisionMetadataForIssuedActionSet,
   createNativeCatalogStochasticSearchRuntime,
   // Export the pure schema validator so its support-target multiset contract
   // can be regression-tested independently of currently catalogued skills.
