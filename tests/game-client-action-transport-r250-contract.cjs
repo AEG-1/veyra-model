@@ -5810,9 +5810,10 @@ async function main() {
       'the same current-viewer inventory retains the independently legal enemy Slash partition');
 
     // The R244 current-viewer adapter deliberately does not synthesize
-    // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
-    // here solely to make the resolved Slash sibling scoreable; these values
-    // are not part of the source response and are not candidate-evidence data.
+    // attack-stat/Chaos channels. Supply numeric test-only Engine fields below,
+    // but retain the adapter's absent combat-stat source tags: the Slash
+    // candidate must therefore remain unresolved rather than treating those
+    // synthetic numbers as source evidence or candidate-evidence data.
     const strategyRoster = bridge.roster.map(unit => {
       // Synthetic operands are not source observations. Preserve unrelated
       // R244 sidecars, but keep these synthetic mechanic fields unobserved.
@@ -5874,8 +5875,9 @@ async function main() {
           .every(field => !Object.hasOwn(unit.sourceFieldStates, field))), true,
       'synthetic policy inputs are explicit and are not mislabeled as R244 source observations');
     assert.equal(rankedSlash.every(row => row.decisionScore === null
-      && row.decisionBasis === 'incomplete_mechanic_state_abstention'), true,
-      'legal Slash candidates remain visible but unscored when source-backed mechanic state is absent; '
+      && row.decisionBasis === 'unresolved_action_outcome'
+      && row.deterministic.reasonCode === 'current_viewer_combat_stat_channels_unknown'), true,
+      'legal Slash candidates remain visible but unresolved when synthetic combat values lack R244 source-knownness; '
       + JSON.stringify({
         selectionStatus: mixedDecision.selectionStatus,
         blockers: mixedDecision.selectionBlockers,
@@ -5893,8 +5895,14 @@ async function main() {
       }));
     assert.equal(mixedDecision.selectionBlockers.filter(row => row.skillName === 'Heal').length, 5,
       'all five unresolved Heal outcomes remain explicit global-selection blockers');
-    assert.equal(mixedDecision.selectionBlockers.filter(row => row.field === 'chaosMarks').length, 1,
-      'the independent missing mechanic-state blocker is retained alongside the Heal outcomes');
+    const slashCombatStatBlockers = mixedDecision.selectionBlockers.filter(row =>
+      row.skillName === 'Slash' && row.reasonCode === 'current_viewer_combat_stat_channels_unknown');
+    assert.equal(slashCombatStatBlockers.length, 5,
+      'every legal Slash target retains its own missing source-backed attack/defense channel blocker');
+    assert.ok(slashCombatStatBlockers.every(row =>
+      row.unresolvedInputs.includes('attacker.attackCore')
+      && row.unresolvedInputs.includes('defender.defenseCore')),
+      'the source-knownness blocker identifies both actor and target stat channels');
     assert.equal(unresolvedHealResolverCalls, 0);
 
     // Evidence alone can be missing even when the numeric multiplier,
