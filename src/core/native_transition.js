@@ -536,11 +536,26 @@ for (let fieldIndex = 0; fieldIndex < IMMUTABLE_RESOLVER_FIELD_VALUES.length; fi
 }
 
 function tokenLedgerError(code, field, reason, cause = null) {
-  const error = new TypeError(`Native token ledger ${field} failed its ${reason} contract`);
-  error.code = code;
-  error.field = field;
-  error.reason = reason;
-  if (cause) error.cause = cause;
+  const error = new NATIVE_SNAPSHOT_TYPE_ERROR(
+    `Native token ledger ${field} failed its ${reason} contract`
+  );
+  // Token-settlement failures can occur after resolver-owned Proxy reflection.
+  // Keep the typed failure stable even when a same-realm Error.prototype
+  // setter was installed by that caller-controlled descriptor trap.
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: code, writable: true, enumerable: true, configurable: true
+  });
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: field, writable: true, enumerable: true, configurable: true
+  });
+  NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, writable: true, enumerable: true, configurable: true
+  });
+  if (cause) {
+    NATIVE_SNAPSHOT_OBJECT_DEFINE_PROPERTY(error, 'cause', {
+      value: cause, writable: true, enumerable: true, configurable: true
+    });
+  }
   return error;
 }
 
@@ -703,9 +718,25 @@ function validateResolverMutation(beforeRoster, afterRoster, output, action, tok
         throw error;
       }
     }
+    let afterAlive;
+    if (token?.gainOnlyIfActorAlive === true) {
+      // Inspect the resolver's life result without invoking an own accessor
+      // or a Proxy get trap. Missing, inherited, accessor-backed and
+      // non-enumerable values remain distinct from an explicit boolean false.
+      const aliveDescriptor = readTokenLedgerDescriptor(after, 'alive');
+      if (aliveDescriptor.enumerable !== true) {
+        throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'non_enumerable');
+      }
+      if (typeof aliveDescriptor.value !== 'boolean') {
+        throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
+      }
+      afterAlive = aliveDescriptor.value;
+    } else {
+      afterAlive = after.alive;
+    }
     if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.maxHP) || after.maxHP <= 0
         || !NATIVE_SNAPSHOT_NUMBER_IS_FINITE(after.hp) || after.hp < 0 || after.hp > after.maxHP
-        || after.alive !== (after.hp > 0)) {
+        || afterAlive !== (after.hp > 0)) {
       const error = new Error(`resolver for ${action.skill.name} returned invalid HP/alive state for ${id}`);
       error.code = 'STRATEGY_RESOLVER_HP_STATE_INVALID';
       error.unitId = id;
@@ -1000,6 +1031,15 @@ function applyTokenGain(actor, token) {
   }
   const aliveDescriptor = token.gainOnlyIfActorAlive
     ? readTokenLedgerDescriptor(actor, 'alive') : null;
+  if (aliveDescriptor && aliveDescriptor.enumerable !== true) {
+    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'non_enumerable');
+  }
+  if (aliveDescriptor && typeof aliveDescriptor.value !== 'boolean') {
+    // Unknown/malformed life state is not equivalent to a confirmed death.
+    // Never silently suppress a declared gain because the resolver did not
+    // return a complete boolean actor-life result.
+    throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'alive', 'not_boolean');
+  }
   const beforeGain = token.costPhase === 'after_action'
     ? tokensBeforeDescriptor.value - token.cost : tokensBeforeDescriptor.value;
   if (beforeGain < 0) throw new RangeError(`actor ${actor.id} token balance became negative after action cost`);
@@ -2055,7 +2095,26 @@ function preflightResolverTokenLedgerDescriptors(roster) {
   }
 }
 
-function snapshotNativeCombatantRoster(roster) {
+function snapshotNativeCombatantRoster(roster, {
+  requiredOwnDataFields = [],
+  requiredOwnDataFieldUnitId = null
+} = {}) {
+  function isRequiredOwnDataField(field, descriptors) {
+    let listed = false;
+    for (let index = 0; index < requiredOwnDataFields.length; index += 1) {
+      if (requiredOwnDataFields[index] === field) {
+        listed = true;
+        break;
+      }
+    }
+    if (!listed) return false;
+    if (requiredOwnDataFieldUnitId == null) return true;
+    const idDescriptor = descriptors && descriptors.id;
+    if (!idDescriptor || !nativeSnapshotHasOwn(idDescriptor, 'value')) return false;
+    const idValue = idDescriptor.value;
+    if (typeof idValue !== 'string' && typeof idValue !== 'number') return false;
+    return String(idValue) === requiredOwnDataFieldUnitId;
+  }
   let isArray;
   try {
     isArray = NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(roster);
@@ -2262,11 +2321,17 @@ function snapshotNativeCombatantRoster(roster) {
       const mechanicField = isMechanicField(key);
       if (!descriptor.enumerable) {
         if (ledgerField) nativeLedgerStateFailure(key, 'non_enumerable');
+        if (isRequiredOwnDataField(key, descriptors)) {
+          throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', key, 'non_enumerable');
+        }
         if (mechanicField) nativeMechanicStateFailure(key, 'accessor_or_non_enumerable');
         continue;
       }
       if (!nativeSnapshotHasOwn(descriptor, 'value')) {
         if (ledgerField) nativeLedgerStateFailure(key, 'accessor');
+        if (isRequiredOwnDataField(key, descriptors)) {
+          throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', key, 'accessor');
+        }
         if (mechanicField) nativeMechanicStateFailure(key, 'accessor_or_non_enumerable');
         nativeActionInputFailure('roster[' + unitIndex + '].' + key, 'accessor');
       }
@@ -2282,6 +2347,13 @@ function snapshotNativeCombatantRoster(roster) {
         enumerable: true,
         configurable: preserveTokenDescriptor ? descriptor.configurable === true : true
       });
+    }
+
+    for (let requiredIndex = 0; requiredIndex < requiredOwnDataFields.length; requiredIndex += 1) {
+      const field = requiredOwnDataFields[requiredIndex];
+      if (!nativeSnapshotHasOwn(descriptors, field)) {
+        throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', field, 'missing_own_data');
+      }
     }
 
     // Structured clone used to drop inherited token/resource and mechanic
@@ -2597,8 +2669,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       // replace the resolver's actual output: Engine-owned Aegis participants
       // and any private state brands remain attached to the returned graph.
       preflightResolverTokenLedgerDescriptors(output.afterState);
-      const resolverAfterStateForComparison =
-        snapshotNativeCombatantRoster(output.afterState).detachedRoster;
+      const resolverAfterStateForComparison = snapshotNativeCombatantRoster(output.afterState, {
+        requiredOwnDataFields: token?.gainOnlyIfActorAlive === true ? ['alive'] : [],
+        requiredOwnDataFieldUnitId: token?.gainOnlyIfActorAlive === true ? String(action.actorId) : null
+      }).detachedRoster;
       validateResolverMutation(resolverBefore, resolverAfterStateForComparison, output, action, token);
       // Match the attack resolver's source-action clock at the post-action
       // boundary. Restrict it to pre-existing rows so an effect granted by
