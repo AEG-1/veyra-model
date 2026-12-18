@@ -1052,53 +1052,6 @@ function validateTokenTransition(
   };
 }
 
-function validateNativeTokenReadinessEvidence(action, actor, token) {
-  const legalityEvidence = action && action.legalityEvidence;
-  if (!legalityEvidence || typeof legalityEvidence !== 'object'
-      || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(legalityEvidence)
-      || !nativeSnapshotHasOwn(legalityEvidence, 'tokenCost')) return;
-
-  const tokenCostEvidence = legalityEvidence.tokenCost;
-  if (!tokenCostEvidence || typeof tokenCostEvidence !== 'object'
-      || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(tokenCostEvidence)
-      || tokenCostEvidence.source !== 'data/skill_book.json'
-      || tokenCostEvidence.authority !== 'canonical_fixed_game_rule') {
-    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
-      'readiness', 'canonical_cost_source_invalid');
-  }
-  const readiness = tokenCostEvidence.readiness;
-  if (!readiness || typeof readiness !== 'object' || NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(readiness)) {
-    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
-      'readiness', 'missing_or_invalid');
-  }
-  if (readiness.status !== 'satisfied') {
-    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
-      'readiness', 'not_satisfied');
-  }
-  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.currentTokens)
-      || readiness.currentTokens !== token.before) {
-    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
-      'readiness.currentTokens', 'decision_balance_mismatch');
-  }
-  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.requiredTokens)
-      || readiness.requiredTokens !== token.cost) {
-    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
-      'readiness.requiredTokens', 'decision_cost_mismatch');
-  }
-  if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(readiness.remainingAfterCost)
-      || readiness.remainingAfterCost !== token.afterCost) {
-    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
-      'readiness.remainingAfterCost', 'decision_post_cost_balance_mismatch');
-  }
-  const evidence = readiness.evidence;
-  if (!NATIVE_SNAPSHOT_ARRAY_IS_ARRAY(evidence) || evidence.length !== 2
-      || evidence[0] !== 'data/skill_book.json'
-      || evidence[1] !== 'data/skill_cost_reference_2026-11-06.json') {
-    throw tokenLedgerError('STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
-      'readiness.evidence', 'canonical_cost_evidence_missing');
-  }
-}
-
 function applyTokenGain(actor, token) {
   const tokensBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokens', { writable: true });
   const tokensMaxBeforeDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
@@ -2875,7 +2828,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       action.skill.kind !== 'atk' && Boolean(resolverTable[action.skill.name] || resolverTable[action.skill.kind]),
       nativeSnapshotHasOwn(action.skill, 'cost')
     );
-    validateNativeTokenReadinessEvidence(action, actor, token);
+    NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({ action, transition: token });
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
     let result = null;
@@ -3242,7 +3195,6 @@ module.exports = {
   createNativeStochasticSearchRuntime,
   defaultPublicOutcome,
   projectNativeTokenSettlementDecisionSourceBinding,
-  validateNativeTokenReadinessEvidence,
   createCaptureBackedActionResolvers,
   composeCaptureBackedActionResolvers,
   assertCaptureBackedActionResolverTable,
