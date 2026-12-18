@@ -400,6 +400,9 @@ let poisonedNativeArrayMapCalls = 0;
 let poisonedNativeMapGetCalls = 0;
 let poisonedNativeMapHasCalls = 0;
 let poisonedNativeSetHasCalls = 0;
+let poisonedNativeWeakSetAddCalls = 0;
+let poisonedNativeWeakSetHasCalls = 0;
+let poisonedNativeWeakSetDeleteCalls = 0;
 let poisonedNativeNumberConstructorCalls = 0;
 let poisonedNativeNumberIsIntegerCalls = 0;
 let poisonedNativeNumberIsFiniteCalls = 0;
@@ -433,6 +436,9 @@ const originalNativeArrayMapDescriptor = Object.getOwnPropertyDescriptor(Array.p
 const originalNativeMapGetDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'get');
 const originalNativeMapHasDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, 'has');
 const originalNativeSetHasDescriptor = Object.getOwnPropertyDescriptor(Set.prototype, 'has');
+const originalNativeWeakSetAddDescriptor = Object.getOwnPropertyDescriptor(WeakSet.prototype, 'add');
+const originalNativeWeakSetHasDescriptor = Object.getOwnPropertyDescriptor(WeakSet.prototype, 'has');
+const originalNativeWeakSetDeleteDescriptor = Object.getOwnPropertyDescriptor(WeakSet.prototype, 'delete');
 const originalNativeGlobalNumberDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Number');
 const originalNativeGlobalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
 const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvider({
@@ -527,6 +533,27 @@ const nonEmptyNativeProvider = NativeActionCatalog.createNativeLegalActionProvid
         throw new Error('Native post-target validation must use captured Set.prototype.has');
       }
     });
+    Object.defineProperty(WeakSet.prototype, 'add', {
+      ...originalNativeWeakSetAddDescriptor,
+      value() {
+        poisonedNativeWeakSetAddCalls += 1;
+        throw new Error('Native descriptor snapshots must use captured WeakSet.prototype.add');
+      }
+    });
+    Object.defineProperty(WeakSet.prototype, 'has', {
+      ...originalNativeWeakSetHasDescriptor,
+      value() {
+        poisonedNativeWeakSetHasCalls += 1;
+        throw new Error('Native descriptor snapshots must use captured WeakSet.prototype.has');
+      }
+    });
+    Object.defineProperty(WeakSet.prototype, 'delete', {
+      ...originalNativeWeakSetDeleteDescriptor,
+      value() {
+        poisonedNativeWeakSetDeleteCalls += 1;
+        throw new Error('Native descriptor snapshots must use captured WeakSet.prototype.delete');
+      }
+    });
     Object.defineProperty(globalThis, 'Number', {
       ...originalNativeGlobalNumberDescriptor,
       value: poisonedNativeNumber
@@ -570,6 +597,9 @@ try {
   Object.defineProperty(Map.prototype, 'get', originalNativeMapGetDescriptor);
   Object.defineProperty(Map.prototype, 'has', originalNativeMapHasDescriptor);
   Object.defineProperty(Set.prototype, 'has', originalNativeSetHasDescriptor);
+  Object.defineProperty(WeakSet.prototype, 'add', originalNativeWeakSetAddDescriptor);
+  Object.defineProperty(WeakSet.prototype, 'has', originalNativeWeakSetHasDescriptor);
+  Object.defineProperty(WeakSet.prototype, 'delete', originalNativeWeakSetDeleteDescriptor);
   Object.defineProperty(globalThis, 'Number', originalNativeGlobalNumberDescriptor);
   Object.defineProperty(globalThis, 'String', originalNativeGlobalStringDescriptor);
   for (const method of nativeCollectionMethods) {
@@ -592,6 +622,12 @@ assert.equal(poisonedNativeMapHasCalls, 0,
   'Native target membership validation must use the captured Map.prototype.has intrinsic');
 assert.equal(poisonedNativeSetHasCalls, 0,
   'Native target coverage validation must use the captured Set.prototype.has intrinsic');
+assert.equal(poisonedNativeWeakSetAddCalls, 0,
+  'Native descriptor snapshots must use the captured WeakSet.prototype.add intrinsic');
+assert.equal(poisonedNativeWeakSetHasCalls, 0,
+  'Native descriptor snapshots must use the captured WeakSet.prototype.has intrinsic');
+assert.equal(poisonedNativeWeakSetDeleteCalls, 0,
+  'Native descriptor snapshots must use the captured WeakSet.prototype.delete intrinsic');
 assert.equal(poisonedNativeNumberConstructorCalls, 0,
   'Native target HP coercion must use the captured Number constructor');
 assert.equal(poisonedNativeNumberIsIntegerCalls, 0,
