@@ -686,7 +686,9 @@ function indexSnapshotUnitsByKey(units) {
   }
   const unique = new Map();
   const ambiguous = new Map();
-  for (const [unitKey, rows] of occurrences.entries()) {
+  for (const entry of occurrences.entries()) {
+    const unitKey = entry[0];
+    const rows = entry[1];
     if (rows.length === 1) unique.set(unitKey, rows[0]);
     else ambiguous.set(unitKey, rows);
   }
@@ -716,7 +718,9 @@ function buildTokenBalanceReconciliation(bundle) {
   const actorIdentityAmbiguities = [];
   let sourceSnapshotPairCount = 0;
   let reconciledSnapshotPairCount = 0;
-  for (const [sourceFamily, rows] of byFamily.entries()) {
+  for (const familyEntry of byFamily.entries()) {
+    const sourceFamily = familyEntry[0];
+    const rows = familyEntry[1];
     rows.sort((left, right) => {
       const leftTime = Number.isFinite(left.capturedAtMs) ? left.capturedAtMs : Infinity;
       const rightTime = Number.isFinite(right.capturedAtMs) ? right.capturedAtMs : Infinity;
@@ -770,7 +774,9 @@ function buildTokenBalanceReconciliation(bundle) {
       // Unique actors in the same snapshots remain independently reconcilable.
       const beforeByKey = beforeIndex.unique;
       const afterByKey = afterIndex.unique;
-      for (const [unitKey, beforeEntry] of beforeByKey.entries()) {
+      for (const actorEntry of beforeByKey.entries()) {
+        const unitKey = actorEntry[0];
+        const beforeEntry = actorEntry[1];
         const afterEntry = afterByKey.get(unitKey);
         if (!afterEntry) continue;
         const beforeUnit = beforeEntry.unit;
@@ -936,7 +942,9 @@ function buildCaptureTickLedgerResearch430(bundle) {
 
     const profileFieldEntries = Object.entries(PROFILE_FIELDS);
     for (let fieldIndex = 0; fieldIndex < profileFieldEntries.length; fieldIndex += 1) {
-      const [fieldName, definition] = profileFieldEntries[fieldIndex];
+      const profileFieldEntry = profileFieldEntries[fieldIndex];
+      const fieldName = profileFieldEntry[0];
+      const definition = profileFieldEntry[1];
       const participant = roleParticipants[definition.role];
       if (!participant || !own(formula, definition.formulaKey)) continue;
       const profile = getOrCreateProfile(profiles, manifestMembers, participant.unitKey, participant.side);
@@ -965,7 +973,9 @@ function buildCaptureTickLedgerResearch430(bundle) {
       const fieldAfter = {};
       const fieldStateEntries = Object.entries(profile.fieldStates);
       for (let fieldIndex = 0; fieldIndex < fieldStateEntries.length; fieldIndex += 1) {
-        const [fieldName, state] = fieldStateEntries[fieldIndex];
+        const fieldStateEntry = fieldStateEntries[fieldIndex];
+        const fieldName = fieldStateEntry[0];
+        const state = fieldStateEntry[1];
         const justObserved = touched[unitKey]?.fields?.[fieldName];
         fieldAfter[fieldName] = justObserved?.after ?? snapshotFieldState(state, null);
       }
@@ -993,7 +1003,9 @@ function buildCaptureTickLedgerResearch430(bundle) {
   }
 
   const unitProfiles = {};
-  for (const [unitKey, profile] of profiles.entries()) {
+  for (const profileEntry of profiles.entries()) {
+    const unitKey = profileEntry[0];
+    const profile = profileEntry[1];
     const fields = {};
     const fieldStateEntries = Object.entries(profile.fieldStates);
     for (let fieldIndex = 0; fieldIndex < fieldStateEntries.length; fieldIndex += 1) {
