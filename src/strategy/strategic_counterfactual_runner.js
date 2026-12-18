@@ -27,8 +27,8 @@ const { getSkill, classesForSkill, skillBook, skillCostEvidence } = __require("s
 const { createNativeTurnLifecycle } = __require("src/core/native_turn_preparation.js");
 const { inspectShieldLedger, assertShieldDamageResolvable, validateAegisProtectionState, validateTauntState } = __require("src/core/effects.js");
 const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
-const { createNativeActionTransition, createCaptureBackedActionResolvers } = __require("src/core/native_transition.js");
-const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v1';
+const { createNativeActionTransition, createCaptureBackedActionResolvers,\n  projectNativeTokenSettlementDecisionSourceBinding } = __require("src/core/native_transition.js");
+const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v2';
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { vacantSlotId } = __require("src/core/roster_slots.js");
 
@@ -2298,6 +2298,12 @@ function resolveAction(roster, action, eventId, traceEvents,
       throw new Error(`native action ${skill.name} must emit exactly one versioned token settlement event`);
     }
     const tokenSettlement = settlementEvents[0].tokenSettlement;
+    const expectedDecisionSourceBinding =
+      projectNativeTokenSettlementDecisionSourceBinding(action.legalityEvidence);
+    if (stableJson(tokenSettlement.provenance?.decisionSourceBinding)
+        !== stableJson(expectedDecisionSourceBinding)) {
+      throw new Error(`native action ${skill.name} token settlement decision source binding does not match the candidate evidence`);
+    }
     const expectedSettlement = {
       before: actorBefore.tokens,
       cost: tokenLedger.cost,
