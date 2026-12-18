@@ -1108,6 +1108,7 @@ function runWorkload({
     },
     expectedContinuationReceiptCount: expectedCandidateOutcomes - expectedUnavailableReceiptCount,
     expectedUnavailableContinuationReceiptCount: expectedUnavailableReceiptCount,
+    unavailableContinuationReceiptReason: unavailableReceiptReason,
     issuedContinuationReceiptCount: issuedReceipts.length,
     unavailableContinuationReceiptCount: unavailableReceipts.length,
     rolloutHorizonPlies: horizonPlies,
@@ -1576,10 +1577,16 @@ assert.equal(typicalFullHorizon.unavailableContinuationReceiptCount, typical.una
 const stressWorkload = BENCHMARK_MANIFEST.workloads.stress;
 assert.equal(stressWorkload.stateWorldsPerMechanics, stateWorldCountPerMechanics);
 assert.equal(stressWorkload.policyCount, policies.length);
+// The full stress grid contains completed terminal branches where no later
+// same-actor decision exists. Pin those dispositions instead of requiring
+// fictitious continuation receipts; runWorkload verifies each row is a known
+// terminal outcome with the exact manifest-pinned reason.
 const stress = runWorkload({
   label: 'stress', selectedWorlds: worlds, selectedCandidateSets: verifiedRootCandidateSetsByWorld,
   selectedPolicies: policies.slice(0, stressWorkload.policyCount), maxCells: stressWorkload.maxCells,
-  horizonPlies: stressWorkload.horizonPlies, maxTotalBranches: stressWorkload.maxTotalBranches
+  horizonPlies: stressWorkload.horizonPlies, maxTotalBranches: stressWorkload.maxTotalBranches,
+  expectedUnavailableReceiptCount: stressWorkload.expectedUnavailableContinuationReceiptCount,
+  unavailableReceiptReason: stressWorkload.unavailableContinuationReceiptReason
 });
 assert.equal(stress.mechanicsWorldCount, mechanicsWorlds.length);
 assert.equal(stress.rolloutHorizonPlies, stressWorkload.horizonPlies);
@@ -1588,9 +1595,13 @@ assert.equal(stress.opponentPolicyCount, stressWorkload.policyCount);
 assert.equal(stress.expectedCellCount, worlds.length * stressWorkload.policyCount);
 assert.equal(stress.completedCellCount, stress.expectedCellCount);
 assert.equal(stress.candidateOutcomeCount, 2304);
-assert.equal(stress.expectedContinuationReceiptCount, stress.candidateOutcomeCount);
-assert.equal(stress.issuedContinuationReceiptCount, stress.candidateOutcomeCount);
-assert.equal(stress.unavailableContinuationReceiptCount, 0);
+assert.equal(stress.expectedContinuationReceiptCount,
+  stress.candidateOutcomeCount - stressWorkload.expectedUnavailableContinuationReceiptCount);
+assert.equal(stress.issuedContinuationReceiptCount, stress.expectedContinuationReceiptCount);
+assert.equal(stress.unavailableContinuationReceiptCount,
+  stressWorkload.expectedUnavailableContinuationReceiptCount);
+assert.equal(stress.unavailableContinuationReceiptReason,
+  stressWorkload.unavailableContinuationReceiptReason);
 assert.ok(stress.cellLatencyMs.p50 >= 0
   && stress.cellLatencyMs.p95 >= stress.cellLatencyMs.p50
   && stress.cellLatencyMs.p99 >= stress.cellLatencyMs.p95);

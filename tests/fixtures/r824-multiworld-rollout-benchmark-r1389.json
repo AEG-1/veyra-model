@@ -234,7 +234,9 @@
       "policyCount": 8,
       "maxCells": 128,
       "horizonPlies": 32,
-      "maxTotalBranches": 800
+      "maxTotalBranches": 800,
+      "expectedUnavailableContinuationReceiptCount": 88,
+      "unavailableContinuationReceiptReason": "NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON"
     }
   },
   "engineIdentity": {
