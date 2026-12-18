@@ -11,6 +11,7 @@ const POLICY_RUNTIME_INTRINSICS = Object.freeze({
   setConstructor: Set,
   setHas: Set.prototype.has,
   setAdd: Set.prototype.add,
+  stringConstructor: String,
   stringTrim: String.prototype.trim,
   stringMatch: String.prototype.match,
   stringStartsWith: String.prototype.startsWith,
@@ -174,7 +175,7 @@ if (!model || model.modelSha256 !== MODEL_SHA256 || model.featureNames?.length !
   error.code = 'VEYRA_RUNTIME_MODEL_IDENTITY_MISMATCH';
   throw error;
 }
-const slug = value => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+const slug = value => POLICY_RUNTIME_INTRINSICS.stringConstructor(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 const actorClassFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'actorClass_'));
 const skillFeatures = runtimeArrayFilter(model.featureNames, name => runtimeStringStartsWith(name, 'skill_'));
 const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
@@ -897,7 +898,7 @@ function incompleteEngineStateDecision(input, error) {
     modelVersion: 'strategic_move_policy_v4_public_value_boundary',
     scope: 'one_ply_move_policy',
     perspective: {
-      actorId: input.actorId == null ? null : String(input.actorId),
+      actorId: input.actorId == null ? null : POLICY_RUNTIME_INTRINSICS.stringConstructor(input.actorId),
       side: null
     },
     initialUtility: null,
