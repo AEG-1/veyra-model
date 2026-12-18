@@ -584,10 +584,12 @@ function capturePolicyDecisionRequest(input) {
   const stateField = policyReadOwnDataField(request, 'state');
   if (stateField.status !== 'data') {
     unknownInputs.push({ field: 'state', state: stateField.status });
+    policyDefineDataField(request, 'state', { combatants: [] });
   } else {
     const stateSnapshot = policySnapshotOwnEnumerableRecord(stateField.value);
     if (stateSnapshot.status !== 'data') {
       unknownInputs.push({ field: stateSnapshot.field || 'state', state: stateSnapshot.status });
+      policyDefineDataField(request, 'state', { combatants: [] });
     } else {
       // Read from the detached state record, then take one descriptor-backed
       // deep snapshot of its combatants before R455 knownness and StrategicPolicy
@@ -596,10 +598,12 @@ function capturePolicyDecisionRequest(input) {
       const combatantsField = policyReadOwnDataField(stateSnapshot.value, 'combatants');
       if (combatantsField.status !== 'data') {
         unknownInputs.push({ field: 'combatants', state: combatantsField.status });
+        policyDefineDataField(stateSnapshot.value, 'combatants', []);
       } else {
         const rosterSnapshot = policySnapshotDenseArray(combatantsField.value);
         if (rosterSnapshot.status !== 'data') {
           unknownInputs.push({ field: 'combatants', state: rosterSnapshot.status });
+          policyDefineDataField(stateSnapshot.value, 'combatants', []);
         } else {
           let detachedRoster = null;
           try {
@@ -609,6 +613,7 @@ function capturePolicyDecisionRequest(input) {
           }
           if (!detachedRoster) {
             unknownInputs.push({ field: 'combatants', state: 'snapshot_failure' });
+            policyDefineDataField(stateSnapshot.value, 'combatants', []);
           } else {
             policyDefineDataField(stateSnapshot.value, 'combatants', detachedRoster);
           }
@@ -680,6 +685,14 @@ function captureActorFeatureKnownnessRequest(input) {
   const captured = capturePolicyDecisionRequest(input);
   const request = captured.request;
   const unknownInputs = captured.unknownInputs.slice();
+  // A failed state/roster snapshot is already decisive. Do not revisit the
+  // original nested object after its first descriptor failure.
+  for (let index = 0; index < unknownInputs.length; index += 1) {
+    if (unknownInputs[index].field === 'state'
+        || unknownInputs[index].field === 'combatants') {
+      throwActorFeatureKnownnessError(unknownInputs);
+    }
+  }
   const stateField = policyReadOwnDataField(request, 'state');
   const rosterField = stateField.status === 'data'
     ? policyReadOwnDataField(stateField.value, 'combatants')
