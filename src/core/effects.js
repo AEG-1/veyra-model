@@ -5157,9 +5157,11 @@ function validateCompleteShieldLedgerState(unit, {
       // Required shield ledgers/counters are deliberately left absent so their
       // existing validators emit the established source-specific missing-state
       // error. Inherited optional Revive fields are not treated as zero.
-      if (['reviveShieldAmount', 'reviveShieldTurns', 'id'].includes(field)) {
-        const inherited = hasInheritedShieldLedgerField(unit, field);
-        if (inherited && (field !== 'id' || !requireIdentity)) {
+      const inheritedLedgerField = ledgerFields.includes(field)
+        || ['id', 'shield', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'].includes(field);
+      if (inheritedLedgerField && (allowAbsentLayers || field === 'id'
+          || field === 'reviveShieldAmount' || field === 'reviveShieldTurns')) {
+        if (hasInheritedShieldLedgerField(unit, field)) {
           shieldLedgerInputFailure(unit, field, 'inherited');
         }
       }

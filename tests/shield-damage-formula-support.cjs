@@ -593,6 +593,28 @@ async function main() {
       'nested accessor descriptor remains unchanged');
   }
 
+  {
+    const target = makeCombatant('direct-apply-damage-inherited-shield', {
+      hp: 100, maxHP: 100, shield: 15
+    });
+    delete target.shield;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'shield', {
+      configurable: true,
+      enumerable: true,
+      value: 15,
+      writable: true
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(
+      () => api.effects.applyDamage(target, 10),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'shield'
+        && error.reason === 'inherited'
+    );
+    assert.equal(target.hp, 100, 'inherited aggregate shield rejects before HP mutation');
+  }
+
   // The established piercing option deliberately bypasses shield inspection;
   // it remains independent of the stricter own-data ledger path.
   {
