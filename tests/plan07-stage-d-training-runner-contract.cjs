@@ -1483,6 +1483,61 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     assert.equal(accessorFeatures.actor_resource_fraction, 0);
   }
 
+  // An inherited alternate alias and a prototype-reflection failure must
+  // remain explicit unknowns when a canonical own pair is also present.
+  {
+    const inheritedActor = Object.assign(Object.create({
+      advancedResource: 60
+    }), {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100
+    });
+    const inheritedInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [inheritedActor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1', perspectiveSide: 'ally',
+      legalActions: [baseAction()], ply: 0
+    });
+    const inheritedRow = inheritedInput.observation.units.find(unit => unit.side === 'self');
+    const inheritedFeatures = Runner.buildActionFeatures(
+      inheritedInput.observation, inheritedInput.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.equal(Object.prototype.hasOwnProperty.call(inheritedRow.public, 'advancedResource'), true);
+    assert.equal(inheritedRow.public.advancedResource, undefined,
+      'an inherited alternate alias is never promoted to public resource state');
+    assert.equal(inheritedFeatures.actor_resource_known, 0,
+      'an own canonical pair cannot mask an inherited alternate alias');
+
+    const reflectionActor = new Proxy({
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100
+    }, {
+      getPrototypeOf() {
+        throw new Error('resource alias prototype inspection failed');
+      }
+    });
+    const reflectionInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [reflectionActor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1', perspectiveSide: 'ally',
+      legalActions: [baseAction()], ply: 0
+    });
+    const reflectionRow = reflectionInput.observation.units.find(unit => unit.side === 'self');
+    const reflectionFeatures = Runner.buildActionFeatures(
+      reflectionInput.observation, reflectionInput.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.equal(Object.prototype.hasOwnProperty.call(reflectionRow.public, 'advancedResource'), true);
+    assert.equal(reflectionRow.public.advancedResource, undefined,
+      'uninspectable prototype provenance must not disappear behind a canonical alias');
+    assert.equal(reflectionFeatures.actor_resource_known, 0);
+  }
+
   // Uncloneable own resource aliases must also survive as explicit unknowns.
   // Otherwise sanitization could drop a function/symbol and promote a valid
   // canonical sibling into a falsely complete AdvancedResource ledger.
