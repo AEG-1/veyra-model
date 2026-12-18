@@ -9790,7 +9790,9 @@ function timedModifierStateError(unitIndex, effectIndex, field, reason) {
 }
 
 function timedModifierDescriptorMatches(actual, expected) {
-  if (!actual || !expected) return actual === expected;
+  // Descriptor APIs represent an absent own slot as undefined; our staged
+  // write set normalizes that same absence to null.
+  if (!actual || !expected) return !actual && !expected;
   const actualHasValue = effectsHasOwnProperty(actual, 'value');
   const expectedHasValue = effectsHasOwnProperty(expected, 'value');
   if (actualHasValue !== expectedHasValue) return false;
