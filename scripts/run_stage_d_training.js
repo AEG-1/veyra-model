@@ -356,7 +356,6 @@ const CANDIDATE_COVERAGE_SOURCE_PATHS = Object.freeze([
   'src/entry/headless_automator_entry.js',
   'scripts/candidate_coverage_bridge.js',
   'src/strategy/strategic_counterfactual_runner.js',
-  'src/strategy/strategic_policy.js',
   'src/core/turn_scheduler.js',
   'src/core/skill_rules.js',
   'src/core/effects.js',
