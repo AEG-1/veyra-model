@@ -1592,12 +1592,18 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   payload.teams.ally.players_by_num['1'].advanced_class_name = 'Cleric';
   payload.teams.ally.players_by_num['1'].role = 'Cleric';
   payload.teams.ally.players_by_num['1'].advanced_resource_name = 'Grace';
+  payload.teams.ally.players_by_num['1'].shield = 0;
+  payload.teams.ally.players_by_num['1'].reviveShieldAmount = 0;
+  payload.teams.ally.players_by_num['1'].reviveShieldTurns = 0;
   payload.teams.ally.players_by_num['2'] = {
     key: 'ally:2',
     username: 'Revive Recipient',
     alive: false,
     hp: 0,
     hp_max: 100,
+    shield: 0,
+    reviveShieldAmount: 0,
+    reviveShieldTurns: 0,
     role: 'Warrior',
     advanced_class_name: 'Warrior',
     tokens: 20,
