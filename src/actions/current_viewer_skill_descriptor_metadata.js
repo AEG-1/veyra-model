@@ -154,14 +154,13 @@
         if (descriptor) inheritedMatches += 1;
       }
       if (inheritedMatches > 1) return 'multiple_aliases';
-      if (inheritedMatches === 1) return 'inherited';
       try {
         prototype = R420_GET_PROTOTYPE_OF(prototype);
       } catch (_reflectionError) {
         readinessReflectionFailure(index, aliases[0], 'prototype chain');
       }
     }
-    return 'absent';
+    return inheritedMatches === 1 ? 'inherited' : 'absent';
   }
 
   // Numeric metadata accepts the existing JavaScript primitive conversion
