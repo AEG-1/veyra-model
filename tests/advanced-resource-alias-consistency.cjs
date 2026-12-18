@@ -432,6 +432,8 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
     defineProperty(target, key, descriptor) {
       if (key === 'resource_max' && descriptor?.value === 100 && !rejectedWrite) {
         rejectedWrite = true;
+        // A hostile trap may mutate the target before rejecting the commit.
+        Reflect.defineProperty(target, key, { ...descriptor, value: 99 });
         throw writeFailure;
       }
       return Reflect.defineProperty(target, key, descriptor);
