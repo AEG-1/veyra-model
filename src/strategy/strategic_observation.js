@@ -337,11 +337,13 @@ function appendActorObservationArrayValue(array, value) {
 // Keep own-but-unreadable resource aliases as explicit undefined values in the
 // public projection. The shared reducer treats them as unknown, preventing a
 // readable canonical alias from masking an accessor-backed alternate alias.
-const ADVANCED_RESOURCE_OBSERVATION_FIELDS = actorObservationSetFromArray([
+const ADVANCED_RESOURCE_OBSERVATION_FIELD_NAMES = Object.freeze([
   'resource', 'advancedResource', 'advanced_resource',
   'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max',
   'advancedResourceName', 'advanced_resource_name'
 ]);
+const ADVANCED_RESOURCE_OBSERVATION_FIELDS =
+  actorObservationSetFromArray(ADVANCED_RESOURCE_OBSERVATION_FIELD_NAMES);
 
 const PUBLIC_UNIT_FIELDS = Object.freeze([
   'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
@@ -687,6 +689,20 @@ function actorObservableSourceStateDescriptors(unitDescriptors) {
     }
     ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, field, {
       configurable: true, enumerable: true, writable: true, value
+    });
+  }
+  // An inherited alias is not an observed own resource value. Preserve its
+  // presence as an explicit unknown sentinel so a valid own sibling cannot
+  // hide it. If the prototype chain cannot be inspected, use the same
+  // fail-closed sentinel; a fully absent alias remains absent.
+  for (let aliasIndex = 0;
+      aliasIndex < ADVANCED_RESOURCE_OBSERVATION_FIELD_NAMES.length; aliasIndex += 1) {
+    const field = ADVANCED_RESOURCE_OBSERVATION_FIELD_NAMES[aliasIndex];
+    if (actorObservationHasOwn(descriptors, field)) continue;
+    const inheritedState = actorObservableInheritedFieldState(unit, field);
+    if (inheritedState !== 'inherited' && inheritedState !== 'reflection_error') continue;
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(safeUnit, field, {
+      configurable: true, enumerable: true, writable: true, value: undefined
     });
   }
 
