@@ -6996,7 +6996,7 @@ function validateCompleteShieldLedgerState(unit, {
       try {
         descriptor = Object.getOwnPropertyDescriptor(unit, field);
       } catch (_reflectionError) {
-        shieldLedgerInputFailure(unit, field, 'reflection_failure');
+        shieldLedgerInputFailure(unit, field, 'reflection_failure', identityDescriptor.value);
       }
     }
     // Preserve the established one-read identity contract for older
@@ -7021,7 +7021,7 @@ function validateCompleteShieldLedgerState(unit, {
       continue;
     }
     if (!effectsHasOwnProperty(descriptor, 'value')) {
-      shieldLedgerInputFailure(unit, field, 'own_accessor');
+      shieldLedgerInputFailure(unit, field, 'own_accessor', identityDescriptor.value);
     }
     const value = ledgerFields.includes(field)
       ? snapshotShieldLedgerRecord(descriptor.value, field)
