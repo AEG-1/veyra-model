@@ -164,10 +164,9 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
   assert.equal(nullPrototypeResult.coverage.hypothesisGroupCount, 1,
     'a complete null-prototype sidecar is a valid own-data representation');
 
-  // The public hypothesis builder snapshots the roster with structuredClone.
-  // Proxy sidecars are therefore rejected at that boundary before descriptor
-  // inspection; the lower-level provider has the dedicated captured-intrinsics
-  // Proxy regression. Keep this API boundary explicitly fail-closed.
+  // The public hypothesis builder detaches source descriptors before
+  // structuredClone. A Proxy whose reflection traps are not safely readable
+  // must remain an explicit unknown rather than being interpreted as absence.
   {
     const proxyBaseline = structuredClone(tauntBaseline);
     const proxySidecar = new Proxy({
@@ -188,8 +187,11 @@ assert.equal(Object.hasOwn(baselineState[1], 'aegisProtections'), false,
     assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       matchId: 7001, turnNo: 4, actorId: 'actor',
       baselineState: proxyBaseline, sourceCursor, hypothesisGroups: tauntGroups
-    }), error => error?.code === 'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
-    'the direct hypothesis builder must reject Proxy source sidecars before structuredClone can inspect them');
+    }), error => [
+      'LIVE_HYPOTHESIS_TAUNT_SOURCE_FIELD_UNKNOWN',
+      'LIVE_HYPOTHESIS_TAUNT_CASTER_LIFE_UNRESOLVED'
+    ].includes(error?.code),
+    'the direct hypothesis builder must reject Proxy source sidecars as typed unknown before treating any tuple tag as absent');
   }
 
   // structuredClone discards custom prototypes. Reject an inherited Taunt
