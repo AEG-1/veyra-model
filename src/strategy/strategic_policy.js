@@ -1533,10 +1533,18 @@ function prepareDeterministicTokenTransition(roster, action, tokenTransitionPoli
   let effectiveCostPhase = transition.costPhase;
   let effectiveGain = transition.gain;
   let effectiveGainOnlyIfActorAlive = transition.gainOnlyIfActorAlive;
-  if (tokenTransitionPolicy != null) {
-    if (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
+  if (tokenTransitionPolicy != null
+      && (!tokenTransitionPolicy || typeof tokenTransitionPolicy !== 'object'
         || MATERIAL_STATE_INTRINSICS.isArray(tokenTransitionPolicy)
-        || !['canonical', 'free_proc'].includes(tokenTransitionPolicy.costMode)
+        || typeof tokenTransitionPolicy.actorId !== 'string'
+        || tokenTransitionPolicy.actorId.length === 0)) {
+    throw new TypeError('trusted token transition hypothesis must be bound to one actor');
+  }
+  // A live hypothesis set is rooted in one controlled actor. Multi-ply
+  // continuations also resolve teammate/opponent actions; this actor's token
+  // settlement assumptions must not alter another combatant's ledger.
+  if (tokenTransitionPolicy != null && action.actorId === tokenTransitionPolicy.actorId) {
+    if (!['canonical', 'free_proc'].includes(tokenTransitionPolicy.costMode)
         || !['before_action', 'after_action'].includes(tokenTransitionPolicy.costPhase)
         || !['none', 'declared_gain', 'refund_cost'].includes(tokenTransitionPolicy.gainMode)
         || typeof tokenTransitionPolicy.gainOnlyIfActorAlive !== 'boolean') {
