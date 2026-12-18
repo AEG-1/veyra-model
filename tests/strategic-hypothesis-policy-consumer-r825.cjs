@@ -978,7 +978,7 @@ assert.equal(Object.hasOwn(baselineState[2], 'poisonTurns'), false,
   const expectedCandidates = JSON.parse(JSON.stringify(result.ranking.rankedCandidates.map(row => ({
     candidateHandle: row.candidateHandle,
     status: row.status,
-    rankingEligible: row.rankingEligible,
+    ...(row.rankingEligible === undefined ? {} : { rankingEligible: row.rankingEligible }),
     availability: row.availability,
     availabilityByWorld: row.availabilityByWorld.map(world => ({
       worldIndex: world.worldIndex,
