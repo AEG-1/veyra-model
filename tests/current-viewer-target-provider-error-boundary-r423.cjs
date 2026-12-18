@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const {
   createCurrentViewerR244TargetProviderR423
 } = require('../src/actions/current_viewer_target_provider.js');
+const AegisRecipientSets = require('../src/actions/aegis_recipient_sets_shared.js');
 
 const NativeError = Error;
 const NativeArray = Array;
@@ -410,6 +411,100 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
     'no living same-side non-actor recipient proves an exhaustive empty Aegis target set');
   assert.deepEqual(result.targets, []);
   assert.deepEqual(result.coverage.eligibleUnitIds, ['r423-native-enemy']);
+}
+
+// A detached Aegis link snapshot is not enough: an accessor-free Proxy
+// descriptor trap can mutate a decision-bearing field after that field was
+// copied. The provider must withhold the target set rather than consume stale
+// actionsRemaining from the detached link.
+{
+  const rawLink = {
+    protectorId: 'other-protector',
+    actionsRemaining: 0,
+    sacredOathExtended: false,
+    source: null
+  };
+  let changed = false;
+  const link = new Proxy(rawLink, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'sacredOathExtended' && !changed) {
+        changed = true;
+        Reflect.defineProperty(target, 'actionsRemaining', {
+          ...Reflect.getOwnPropertyDescriptor(target, 'actionsRemaining'),
+          value: 1
+        });
+      }
+      return descriptor;
+    }
+  });
+  const result = runPoisonedR423Fixture({
+    skillName: 'Aegis Intervention',
+    skillKind: 'atk',
+    targetType: 'enemy',
+    rows: [
+      { id: 'r423-native-actor', key: 'r423-source-actor', side: 'ally',
+        hp: 100, alive: true, aegisProtections: [] },
+      { id: 'r423-native-recipient', key: 'r423-source-recipient', side: 'ally',
+        hp: 80, alive: true, aegisProtections: [link] },
+      { id: 'r423-native-enemy', key: 'r423-source-enemy', side: 'enemy',
+        hp: 100, alive: true, aegisProtections: [] }
+    ]
+  });
+  assert.equal(changed, true);
+  assert.equal(rawLink.actionsRemaining, 1);
+  assert.equal(result.status, 'unresolved',
+    'a changed source protection link cannot produce an Aegis recipient combination');
+  assert.deepEqual(result.unresolvedInputs, ['sameSideRoster.aegisProtections']);
+}
+
+// A later roster-slot reflection trap can change an earlier participant's
+// already-snapshotted ledger slot. Revalidation covers the roster and source
+// ledger arrays as a single readset, not merely the copied link record.
+{
+  const actor = {
+    id: 'readset-actor', side: 'ally', alive: true, hp: 100, slotVacant: false,
+    aegisProtections: []
+  };
+  const link = {
+    protectorId: 'other-protector', actionsRemaining: 0,
+    sacredOathExtended: false, source: null
+  };
+  const replacementLink = {
+    protectorId: 'other-protector', actionsRemaining: 1,
+    sacredOathExtended: false, source: null
+  };
+  const recipientLedger = [link];
+  const recipient = {
+    id: 'readset-recipient', side: 'ally', alive: true, hp: 80, slotVacant: false,
+    aegisProtections: recipientLedger
+  };
+  const enemy = {
+    id: 'readset-enemy', side: 'enemy', alive: true, hp: 100, slotVacant: false,
+    aegisProtections: []
+  };
+  const rawRoster = [actor, recipient, enemy];
+  let published = false;
+  const roster = new Proxy(rawRoster, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '2' && !published) {
+        published = true;
+        Reflect.defineProperty(recipientLedger, '0', {
+          value: replacementLink, enumerable: true, writable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => AegisRecipientSets.listAegisRecipientSets(roster, actor), error =>
+    error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.field === 'aegisProtections'
+      && error.reason === 'read_set_changed');
+  assert.equal(published, true);
+  assert.strictEqual(rawRoster[1], recipient);
+  assert.strictEqual(recipient.aegisProtections, recipientLedger);
+  assert.strictEqual(recipientLedger[0], replacementLink,
+    'source ledger slot updates remain visible after stale enumeration is rejected');
 }
 
 console.log('R423 target-provider error metadata boundary passed');
