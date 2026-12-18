@@ -1564,7 +1564,13 @@ const seenAegisLogIds = new Set();
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
   }
-  const materializerBaseline = snapshotRosterForHypothesisMaterializer(currentRoster);
+  // With no speculative groups, preserve source-unmodeled event diagnostics
+  // through the decision module's own-data preflight. A second provider-side
+  // snapshot is unnecessary here and must not turn a valid baseline-only
+  // result into null merely because an optional status sidecar is unknown.
+  const materializerBaseline = hypothesisGroups.length === 0
+    ? currentRoster
+    : snapshotRosterForHypothesisMaterializer(currentRoster);
   if (!materializerBaseline) return null;
   return decisionModule.buildLiveHypothesisSet({
     matchId,
