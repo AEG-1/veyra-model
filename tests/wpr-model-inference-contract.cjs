@@ -754,6 +754,41 @@ assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdenti
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
 
+// Legacy v6 binds only simulatorVersion. A same-version runtime may have a
+// different source/config identity; v6 must remain usable while clearly
+// reporting that the exact training source identity is not bound.
+const legacyRuntimeSimulatorIdentity = {
+  ...simulatorIdentity,
+  id: 'r558-synthetic-legacy-runtime',
+  configSha256: 'a'.repeat(64),
+  sourceSha256: 'b'.repeat(64)
+};
+const legacyV6RuntimeMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    {
+      id: 'projected-v6-legacy-runtime-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'projected-v6-legacy-runtime-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity: legacyRuntimeSimulatorIdentity
+});
+assert.equal(legacyV6RuntimeMatrix.completedCellCount, 4);
+assert.equal(legacyV6RuntimeMatrix.simulatorIdentitySha256, undefined);
+assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.modelVersion, 6);
+assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
+assert.equal(legacyV6RuntimeMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
+
 // R419 v7 must carry the full simulator binding through the multi-policy
 // belief adapter, not merely through each evaluator's eventual cell check.
 let v7ProviderCalls = 0;
