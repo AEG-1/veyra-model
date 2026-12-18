@@ -655,24 +655,44 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
     failChaosEruptionPreflight('chaosRecoveryRate', 'invalid_numeric_result');
   }
 
-  // Establish the shield own-data boundary for every living Chaos recipient
-  // before the caller-owned provider receives a clone of the roster. A clone
-  // reads enumerable accessors, so placing this check after provider() is too
-  // late. Dead recipients remain excluded: their unused HP/shield ledgers are
-  // not inspected and the provider snapshot retains its established shape.
-  let enemies;
-  try {
-    enemies = roster.filter(unit => unit && String(unit.side) !== actorSide);
-  } catch (_) {
-    failChaosEruptionPreflight('recipientRoster', 'reflection_error');
-  }
-  for (let targetIndex = 0; targetIndex < enemies.length; targetIndex += 1) {
-    const target = enemies[targetIndex];
+  // Build the provider projection while establishing the shield own-data
+  // boundary for every living Chaos recipient. Dead opposing rows retain only
+  // identity/liveness: their unused HP, shield and Revive accessors must never
+  // be traversed by structuredClone() or treated as active damage recipients.
+  const enemies = [];
+  const providerRoster = [];
+  const providerEnemies = [];
+  for (let rosterIndex = 0; rosterIndex < roster.length; rosterIndex += 1) {
+    const unit = roster[rosterIndex];
+    if (!unit) {
+      providerRoster[rosterIndex] = unit;
+      continue;
+    }
+
+    let targetSide;
+    try {
+      targetSide = unit.side;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientRoster', 'reflection_error');
+    }
+    let isEnemy;
+    try {
+      isEnemy = String(targetSide) !== actorSide;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientRoster', 'reflection_error');
+    }
+    if (!isEnemy) {
+      providerRoster[rosterIndex] = unit;
+      continue;
+    }
+
+    const targetIndex = enemies.length;
+    enemies[targetIndex] = unit;
     let targetId;
     let alive;
     try {
-      targetId = target.id;
-      alive = target.alive;
+      targetId = unit.id;
+      alive = unit.alive;
     } catch (_) {
       failChaosEruptionPreflight('recipientState', 'reflection_error', targetIndex);
     }
@@ -686,17 +706,31 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
     if (typeof alive !== 'boolean') {
       failChaosEruptionPreflight('alive', chaosEruptionValueType(alive), targetIndex);
     }
-    if (!alive) continue;
+
+    if (!alive) {
+      // The provider can still correlate roster order and identity, but it
+      // cannot cause unused properties on a defeated recipient to execute.
+      const deadRecipient = { id: targetId, side: targetSide, alive: false };
+      providerRoster[rosterIndex] = deadRecipient;
+      providerEnemies[providerEnemies.length] = deadRecipient;
+      continue;
+    }
+
+    if (typeof targetSide !== 'string' || !targetSide.trim()) {
+      failChaosEruptionPreflight('side/id', 'invalid_identity', targetIndex);
+    }
     preflightTargetShieldLedger(
-      actor, target, 'Chaos Eruption', String(actor.id), targetIdKey, targetIndex);
+      actor, unit, 'Chaos Eruption', String(actor.id), targetIdKey, targetIndex);
+    providerRoster[rosterIndex] = unit;
+    providerEnemies[providerEnemies.length] = unit;
   }
 
   let supplied;
   try {
     supplied = provider({
-      roster: structuredClone(roster),
+      roster: structuredClone(providerRoster),
       actor: structuredClone(actor),
-      enemies: structuredClone(enemies),
+      enemies: structuredClone(providerEnemies),
       context: structuredClone(context)
     });
   } catch (_) {
