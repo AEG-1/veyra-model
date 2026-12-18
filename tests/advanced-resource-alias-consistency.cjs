@@ -430,7 +430,7 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   let rejectedWrite = false;
   const unit = new Proxy(backing, {
     defineProperty(target, key, descriptor) {
-      if (key === 'advancedResource' && descriptor?.value === 75 && !rejectedWrite) {
+      if (key === 'resource_max' && descriptor?.value === 100 && !rejectedWrite) {
         rejectedWrite = true;
         throw writeFailure;
       }
@@ -439,9 +439,9 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   });
   assert.throws(() => applyAdvancedResourceAction(unit), error =>
     error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
-      && error.field === 'advancedResource'
+      && error.field === 'resource_max'
       && error.cause === writeFailure,
-  'a late Proxy write failure must surface a typed commit error after rollback');
+  'a late maximum-alias write failure must surface a typed commit error after rollback');
   assert.equal(rejectedWrite, true, 'the failure must occur after the canonical resource write');
   for (const key of aliases) {
     assert.deepEqual(Object.getOwnPropertyDescriptor(backing, key), before[key],
@@ -449,29 +449,30 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   }
 }
 
-// A Proxy may acknowledge an alias update without applying it. The
-// post-commit descriptor sweep must detect that no-op and roll back earlier writes.
+// A Proxy may acknowledge creation of a missing canonical maximum
+// without applying it. The post-commit descriptor sweep must detect the
+// absent alias and roll back the earlier current-resource write.
 {
-  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const backing = { resource: 50 };
   let noOpAcknowledged = false;
   const unit = new Proxy(backing, {
     defineProperty(target, key, descriptor) {
-      if (key === 'advancedResource' && descriptor?.value === 75) {
+      if (key === 'resourceMax' && descriptor?.value === 100) {
         noOpAcknowledged = true;
         return true;
       }
       return Reflect.defineProperty(target, key, descriptor);
     }
   });
-  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+  assert.throws(() => applyAdvancedResourceAction(unit, { max: 100 }), error =>
     error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
-      && error.field === 'advancedResource',
-  'a successful no-op acknowledgement must not be reported as an applied transition');
+      && error.field === 'resourceMax',
+  'a successful no-op alias-creation acknowledgement must not be reported as an applied transition');
   assert.equal(noOpAcknowledged, true);
   assert.equal(backing.resource, 50,
-    'the canonical resource write is rolled back after the no-op alias is detected');
-  assert.equal(backing.advancedResource, 50,
-    'the acknowledged alias retains its original value');
+    'the canonical resource write is rolled back after the missing maximum alias is detected');
+  assert.equal(Object.hasOwn(backing, 'resourceMax'), false,
+    'the uncreated maximum alias remains absent after rollback');
 }
 
 // If the rollback itself is acknowledged without restoring the target, the
