@@ -671,12 +671,40 @@ function scoreStrategicMovesAcrossReadinessHypotheses(options = {}) {
   const readinessHypotheses = [];
   for (let profileIndex = 0; profileIndex < profileDefinitions.length; profileIndex += 1) {
     const profile = profileDefinitions[profileIndex];
+    const requiredReadinessFields = profile.id === 'positive_cooldown_blocks'
+      ? ['cooldownRemaining']
+      : profile.id === 'zero_charges_blocks' ? ['chargesRemaining']
+        : profile.id === 'explicit_unavailable_blocks' ? ['available']
+          : profile.id === 'any_observed_block'
+            ? ['cooldownRemaining', 'chargesRemaining', 'available'] : [];
     const eligible = [];
     const blockedCandidateHandles = [];
+    const unknownCandidateHandles = [];
+    const unscoredCandidateHandles = [];
+    const unknownFields = [];
     for (let candidateIndex = 0; candidateIndex < projectedCandidates.length; candidateIndex += 1) {
       const candidate = projectedCandidates[candidateIndex];
-      if (!candidate.robust) continue;
-      if (currentViewerReadinessBlocks(candidate.observation, profile.id)) {
+      if (!candidate.robust) {
+        safeArrayPush(unscoredCandidateHandles, candidate.candidateHandle);
+        continue;
+      }
+      let candidateReadinessUnknown = false;
+      for (let fieldIndex = 0; fieldIndex < requiredReadinessFields.length; fieldIndex += 1) {
+        const field = requiredReadinessFields[fieldIndex];
+        if (!currentViewerReadinessFieldKnown(candidate.observation, field)) {
+          candidateReadinessUnknown = true;
+          const row = candidate.observation && candidate.observation[field];
+          safeArrayPush(unknownFields, {
+            candidateHandle: candidate.candidateHandle,
+            field,
+            status: row && typeof row.status === 'string' ? row.status : 'unbound',
+            sourceState: row && typeof row.sourceState === 'string' ? row.sourceState : 'not_reported'
+          });
+        }
+      }
+      if (candidateReadinessUnknown) {
+        safeArrayPush(unknownCandidateHandles, candidate.candidateHandle);
+      } else if (currentViewerReadinessBlocks(candidate.observation, profile.id)) {
         safeArrayPush(blockedCandidateHandles, candidate.candidateHandle);
       } else {
         safeArrayPush(eligible, candidate);
@@ -693,16 +721,24 @@ function scoreStrategicMovesAcrossReadinessHypotheses(options = {}) {
         safeArrayPush(bestRows, candidate);
       }
     }
-    const uniqueBest = bestRows.length === 1;
+    const profileIncomplete = unknownCandidateHandles.length > 0 || unscoredCandidateHandles.length > 0;
+    const uniqueBest = bestRows.length === 1 && !profileIncomplete;
+    const status = profileIncomplete
+      ? (unknownCandidateHandles.length > 0
+        ? 'withheld_incomplete_readiness_evidence' : 'withheld_incomplete_candidate_coverage')
+      : eligible.length === 0
+        ? (blockedCandidateHandles.length > 0
+          ? 'withheld_all_candidates_blocked' : 'withheld_no_robust_scored_candidates')
+        : uniqueBest ? 'unique_best_under_interpretation' : 'withheld_readiness_tie';
     safeArrayPush(readinessHypotheses, {
       id: profile.id,
       assumption: profile.assumption,
       candidateCount: eligible.length,
       blockedCandidateHandles,
-      status: eligible.length === 0
-        ? (blockedCandidateHandles.length > 0
-          ? 'withheld_all_candidates_blocked' : 'withheld_no_robust_scored_candidates')
-        : uniqueBest ? 'unique_best_under_interpretation' : 'withheld_readiness_tie',
+      unknownCandidateHandles,
+      unscoredCandidateHandles,
+      unknownFields,
+      status,
       candidateHandle: uniqueBest ? bestRows[0].candidateHandle : null,
       worstCaseScore: uniqueBest ? bestRows[0].worstCaseScore : null
     });
