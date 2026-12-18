@@ -491,6 +491,25 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
   const before = transition.before;
   const cost = transition.cost;
   const afterCost = transition.afterCost;
+
+  // R244's maintained current-viewer envelope has one evidenced settlement
+  // subset today: debit before the action, zero token gain, and the fixed
+  // after-action/alive-gate metadata emitted by the canonical provider. The
+  // generic Native simulator contract intentionally supports other ledgers
+  // for offline experiments; do not let a caller rewrite an R244-bound action
+  // into one of those simulator-only transitions after candidate admission.
+  if (transition.gain !== 0) {
+    tokenReadinessFailure('tokenTransition.gain', 'unsupported_current_viewer_gain');
+  }
+  if (transition.costPhase !== 'before_action') {
+    tokenReadinessFailure('tokenTransition.costPhase', 'unsupported_current_viewer_cost_phase');
+  }
+  if (transition.gainPhase !== 'after_action') {
+    tokenReadinessFailure('tokenTransition.gainPhase', 'unsupported_current_viewer_gain_phase');
+  }
+  if (transition.gainOnlyIfActorAlive !== true) {
+    tokenReadinessFailure('tokenTransition.gainOnlyIfActorAlive', 'unsupported_current_viewer_alive_gate');
+  }
   const currentTokens = ownEnumerableDataValue(readiness, 'currentTokens', 'readiness.currentTokens');
   const requiredTokens = ownEnumerableDataValue(readiness, 'requiredTokens', 'readiness.requiredTokens');
   const remainingAfterCost = ownEnumerableDataValue(readiness, 'remainingAfterCost', 'readiness.remainingAfterCost');
