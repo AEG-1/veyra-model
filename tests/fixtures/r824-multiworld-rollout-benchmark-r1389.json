@@ -258,8 +258,8 @@
       3
     ],
     "controlledActorHp": 1000000,
-    "opponentHp": 1000000,
-    "purpose": "Isolate receipt-completeness and prepared-root enumeration equivalence from the bounded primary actor-HP population. Durable opponents prevent a terminal outcome before the controlled actor's next decision so all candidate branches can produce same-actor continuation receipts."
+    "opponentHp": 15000,
+    "purpose": "Isolate receipt-completeness and prepared-root enumeration equivalence from the bounded primary actor-HP population. Opponents survive one ordinary Slash while remaining defeatable within the fixed 32-ply horizon, allowing each forced-root branch to reach a terminal state after a later same-actor decision."
   },
   "decisionChoiceProbe": {
     "controlledActorHp": 120,
