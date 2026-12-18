@@ -716,6 +716,153 @@ for (const unsafe of [
     'rollback must preserve rather than overwrite the caller-published row');
 }
 
+// Frostfire row descriptors are part of the cleanse read set. A later
+// descriptor trap must not change a previously captured counter and allow the
+// cleanse to remove a row based on stale values.
+{
+  const owner = fighter({
+    id: 'cleanse-frostfire-row-owner',
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-frostfire-row-recipient',
+    side: 'ally', className: 'Paladin'
+  });
+  const rawRow = {
+    remainingDamage: 20, turnsRemaining: 2, totalDamage: 20, turns: 2
+  };
+  let published = false;
+  const row = new Proxy(rawRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnsRemaining' && !published) {
+        published = true;
+        Reflect.defineProperty(target, 'remainingDamage', {
+          value: 7, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const rows = [row];
+  Object.defineProperty(recipient, 'frostfireEffects', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, 'Frostfire'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.field === 'frostfireEffects'
+    && error.index === 0
+    && error.reason === 'row_changed_during_preflight');
+  assert.equal(published, true,
+    'a later Frostfire counter descriptor must mutate the earlier captured counter');
+  assert.strictEqual(recipient.frostfireEffects, rows);
+  assert.strictEqual(rows[0], row);
+  assert.equal(rawRow.remainingDamage, 7,
+    'the caller-published row counter must remain reachable after abort');
+}
+
+// Elemental Dominion pairing uses a detached row snapshot. A Proxy that changes
+// an earlier key while a later field is captured cannot make a stale pair pass.
+{
+  const owner = fighter({
+    id: 'cleanse-elemental-row-owner',
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-elemental-row-recipient',
+    side: 'ally', className: 'Paladin'
+  });
+  const rawOutgoing = {
+    source: 'Elemental Dominion',
+    key: 'outgoing_damage',
+    turns: 2,
+    applierId: 'caster-1',
+    multiplier: 0.85
+  };
+  const sourceTaken = {
+    source: 'Elemental Dominion',
+    key: 'source_damage_taken',
+    turns: 2,
+    applierId: 'caster-1',
+    multiplier: 1.20
+  };
+  let published = false;
+  const outgoing = new Proxy(rawOutgoing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turns' && !published) {
+        published = true;
+        Reflect.defineProperty(target, 'key', {
+          value: 'not_outgoing_damage', writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const rows = [outgoing, sourceTaken];
+  Object.defineProperty(recipient, 'effects', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, 'Elemental Dominion'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.field === 'effects'
+    && error.index === 0
+    && error.rowField === 'key'
+    && error.reason === 'row_changed_during_preflight');
+  assert.equal(published, true);
+  assert.strictEqual(recipient.effects, rows);
+  assert.strictEqual(rows[0], outgoing);
+  assert.equal(rawOutgoing.key, 'not_outgoing_damage',
+    'the caller-published Elemental Dominion key must survive the rejected cleanse');
+}
+
+// Death Mark's active contribution is determined from its own source/turn/
+// multiplier/applier fields and must be revalidated as one read set.
+{
+  const owner = fighter({
+    id: 'cleanse-death-mark-row-owner',
+    side: 'ally', className: 'Saint', resource: 0
+  });
+  const recipient = fighter({
+    id: 'cleanse-death-mark-row-recipient',
+    side: 'ally', className: 'Paladin'
+  });
+  const rawMark = {
+    source: 'Death Mark',
+    turns: 1,
+    multiplier: 1.25,
+    applierId: 'caster-2'
+  };
+  let published = false;
+  const mark = new Proxy(rawMark, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'multiplier' && !published) {
+        published = true;
+        Reflect.defineProperty(target, 'turns', {
+          value: 0, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const rows = [mark];
+  Object.defineProperty(recipient, 'targetMarks', {
+    value: rows, writable: true, enumerable: true, configurable: true
+  });
+  assert.throws(() => api.effects.applyBlessedRecoveryCleanseOutcome(
+    owner, recipient, 'Death Mark'
+  ), error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+    && error.field === 'targetMarks'
+    && error.index === 0
+    && error.rowField === 'turns'
+    && error.reason === 'row_changed_during_preflight');
+  assert.equal(published, true);
+  assert.strictEqual(recipient.targetMarks, rows);
+  assert.strictEqual(rows[0], mark);
+  assert.equal(rawMark.turns, 0,
+    'the caller-published inactive Death Mark turn count must remain reachable');
+}
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
