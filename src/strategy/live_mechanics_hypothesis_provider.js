@@ -2053,9 +2053,68 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       || LIVE_MECHANICS_STRING(a.recipientId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.recipientId ?? ''))
       || LIVE_MECHANICS_STRING(a.sourceActorId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.sourceActorId ?? '')));
 
+  // The strict hypothesis materializer validates Frostfire patches against
+  // this detached baseline, not the original event-time roster. Bind patch
+  // eligibility to the exact own-data absence proof that will cross that
+  // boundary. If source/prototype detachment made a recipient unknown, retain
+  // its already-recorded unmodeled evidence and suppress only its Frostfire
+  // sensitivity group; never weaken LiveHypothesisDecision's validator.
+  const materializerBaseline = snapshotRosterForHypothesisMaterializer(currentRoster);
+  if (!materializerBaseline) return null;
+  const detachedFrostfireAbsentIds = new LIVE_MECHANICS_SET();
+  for (let index = 0; index < materializerBaseline.length; index += 1) {
+    const unit = materializerBaseline[index];
+    if (!unit || typeof unit !== 'object') continue;
+    const idDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'id');
+    const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+      unit, 'frostfireEffectsFieldState'
+    );
+    const ledgerDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'frostfireEffects');
+    if (!idDescriptor || !hasOwnDataDescriptorValue(idDescriptor)
+        || idDescriptor.enumerable !== true
+        || typeof idDescriptor.value !== 'string'
+        || !stateDescriptor || !hasOwnDataDescriptorValue(stateDescriptor)
+        || stateDescriptor.enumerable !== true || stateDescriptor.value !== 'absent'
+        || ledgerDescriptor) continue;
+    const legacyDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'sourceFieldStates');
+    if (legacyDescriptor) {
+      if (!hasOwnDataDescriptorValue(legacyDescriptor) || legacyDescriptor.enumerable !== true
+          || !legacyDescriptor.value || typeof legacyDescriptor.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(legacyDescriptor.value)) continue;
+      const legacyPrototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(legacyDescriptor.value);
+      if (legacyPrototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE && legacyPrototype !== null) continue;
+      const legacyTag = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        legacyDescriptor.value, 'frostfireEffects'
+      );
+      if (legacyTag && (!hasOwnDataDescriptorValue(legacyTag)
+          || legacyTag.enumerable !== true || legacyTag.value !== 'absent')) continue;
+      if (LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+        legacyDescriptor.value, 'frostfireEffectsFieldState'
+      )) continue;
+    }
+    LIVE_MECHANICS_SET_ADD(detachedFrostfireAbsentIds, idDescriptor.value);
+  }
+  const eligibleFrostfireHypothesisGroups = [];
+  for (let groupIndex = 0; groupIndex < frostfireHypothesisGroups.length; groupIndex += 1) {
+    const group = frostfireHypothesisGroups[groupIndex];
+    let recipientId = null;
+    for (let optionIndex = 0; optionIndex < group.options.length && recipientId === null; optionIndex += 1) {
+      const patches = group.options[optionIndex].patches;
+      for (let patchIndex = 0; patchIndex < patches.length; patchIndex += 1) {
+        if (patches[patchIndex].path?.[0] === 'frostfireEffects') {
+          recipientId = patches[patchIndex].unitId;
+          break;
+        }
+      }
+    }
+    if (recipientId !== null && LIVE_MECHANICS_SET_HAS(detachedFrostfireAbsentIds, recipientId)) {
+      liveMechanicsArrayAppend(eligibleFrostfireHypothesisGroups, group);
+    }
+  }
+
   const hypothesisGroupArrays = [
     aegisHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
-    frostfireHypothesisGroups, judgmentSealHypothesisGroups, tauntHypothesisGroups
+    eligibleFrostfireHypothesisGroups, judgmentSealHypothesisGroups, tauntHypothesisGroups
   ];
   const hypothesisGroups = [];
   for (let groupArrayIndex = 0; groupArrayIndex < hypothesisGroupArrays.length; groupArrayIndex += 1) {
@@ -2069,8 +2128,6 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
   }
-  const materializerBaseline = snapshotRosterForHypothesisMaterializer(currentRoster);
-  if (!materializerBaseline) return null;
   return decisionModule.buildLiveHypothesisSet({
     matchId,
     turnNo,
