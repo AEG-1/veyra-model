@@ -437,6 +437,28 @@ function record(value, label) {
 function clone(value) {
   return structuredClone(value);
 }
+function cloneCandidateActionForScoring(action) {
+  record(action, 'candidate action');
+  const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(action);
+  const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+  const safeAction = {};
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (key === 'currentViewerSkillDescriptor') continue;
+    const descriptor = descriptors[key];
+    if (!descriptor || descriptor.enumerable !== true) continue;
+    if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      throw new TypeError('candidate action enumerable properties must be own data before policy scoring');
+    }
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeAction, key, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  return clone(safeAction);
+}
 function stableValue(value) {
   if (LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return value.map(stableValue);
   if (value && typeof value === 'object') {
@@ -2386,7 +2408,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     const scoreableKeys = new Set(scoreableRows.map(row => row.contractKey));
     const result = scoreScenario({
       initialState: clone(scenario.initialState),
-      legalActions: clone(scoreableRows.map(row => row.action)),
+      legalActions: scoreableRows.map(row => cloneCandidateActionForScoring(row.action)),
       scenario: scenarioForConsumer,
       worldIndex
     });
