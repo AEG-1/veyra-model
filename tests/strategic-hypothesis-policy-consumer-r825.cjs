@@ -784,6 +784,33 @@ function materialScore(units, weights = {}) {
   }
 
   {
+    const originalString = globalThis.String;
+    const first = r455ActorFeatureRecord('r455-captured-string-first');
+    const second = r455ActorFeatureRecord('r455-captured-string-second');
+    let firstDescriptorCalls = 0;
+    const rows = [first, second];
+    const proxyRoster = new Proxy(rows, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === '0') {
+          firstDescriptorCalls += 1;
+          if (firstDescriptorCalls === 1) globalThis.String = () => '0';
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    try {
+      assert.doesNotThrow(() => PolicyRuntime.assertActorFeatureKnownness({
+        state: { combatants: proxyRoster },
+        actorId: second.id
+      }), 'a roster descriptor trap must not replace the captured String intrinsic between rows');
+      assert.equal(firstDescriptorCalls, 1,
+        'the input roster index is read once while materializing the detached array');
+    } finally {
+      globalThis.String = originalString;
+    }
+  }
+
+  {
     const revoked = Proxy.revocable([], {});
     revoked.revoke();
     assert.throws(() => PolicyRuntime.assertActorFeatureKnownness(revoked.proxy), error =>

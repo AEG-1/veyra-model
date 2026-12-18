@@ -959,7 +959,7 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
   for (let index = 0; index < length; index += 1) {
     let slot;
     try {
-      slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+      slot = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, EFFECTS_STRING_CONSTRUCTOR(index));
     } catch (_reflectionError) {
       return null;
     }
@@ -975,7 +975,7 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
     let rowSnapshot;
     try {
       rowSnapshot = snapshotCombatantRowForPolicy(
-        row, 'enginePolicyCombatants[' + String(index) + ']', cloneState
+        row, 'enginePolicyCombatants[' + EFFECTS_STRING_CONSTRUCTOR(index) + ']', cloneState
       );
     } catch (_snapshotError) {
       return null;
@@ -988,7 +988,7 @@ function snapshotCombatantsPreservingExistingOwnership(value) {
     const ownedSnapshot = cloneCombatantsWithExistingOwnership(ownedRows, true);
     if (!ownedSnapshot) return null;
     for (let index = 0; index < ownedIndices.length; index += 1) {
-      const clonedRow = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ownedSnapshot, String(index));
+      const clonedRow = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(ownedSnapshot, EFFECTS_STRING_CONSTRUCTOR(index));
       if (!clonedRow || !aegisEngineSnapshotHasOwn(clonedRow, 'value')) return null;
       effectsWriteArrayIndex(snapshot, ownedIndices[index], clonedRow.value);
     }
