@@ -526,6 +526,50 @@ async function main() {
     );
   }
 
+  // A nested Proxy can throw an arbitrary object with accessor-backed
+  // metadata. Error translation must preserve it as cause without reading it.
+  {
+    const root = makeCombatant('apply-damage-proxy-thrown-error-accessors', {
+      hp: 100, maxHP: 100, shield: 20,
+      oathShieldLayer: { remaining: 20, capacity: 30, turnsRemaining: 1 }
+    });
+    const originalShieldDescriptor = Object.getOwnPropertyDescriptor(root, 'shield');
+    const originalLayerDescriptor = Object.getOwnPropertyDescriptor(root.oathShieldLayer, 'remaining');
+    let thrownValueGetterCalls = 0;
+    const thrownValue = new Proxy({}, {
+      get(_target, key) {
+        if (key === 'field' || key === 'reason' || key === 'code') {
+          thrownValueGetterCalls += 1;
+          throw new Error('shield commit inspected a caller-thrown value');
+        }
+        return undefined;
+      }
+    });
+    const layerTarget = root.oathShieldLayer;
+    const layer = new Proxy(layerTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      defineProperty(target, key, descriptor) {
+        if (key === 'remaining' && descriptor.value === 10) throw thrownValue;
+        return Reflect.defineProperty(target, key, descriptor);
+      }
+    });
+    root.oathShieldLayer = layer;
+    assert.throws(
+      () => api.effects.applyDamage(root, 10),
+      error => error.code === 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        && error.reason === 'write_failed'
+        && error.rollbackVerified === true
+        && error.cause === thrownValue
+    );
+    assert.equal(thrownValueGetterCalls, 0,
+      'failure translation does not read accessors on the thrown Proxy');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(root, 'shield'), originalShieldDescriptor);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(layer, 'remaining'), originalLayerDescriptor);
+    assert.equal(root.hp, 100);
+  }
+
   // A descriptor trap can poison same-realm intrinsics after the live shield
   // ledger is inspected. The public damage path must use captured predicates
   // and indexed writes throughout validation and absorption.

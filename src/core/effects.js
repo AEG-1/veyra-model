@@ -6186,8 +6186,7 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
   // earlier destination has already changed. Commit the captured descriptors
   // as one verified transaction: check every applied postcondition, then
   // restore all attempted destinations in reverse order if any check fails.
-  let commitFailed = false;
-  let commitFailure;
+  let commitFailure = null;
   const expectedDescriptor = (descriptor, value) => ({
     value,
     writable: descriptor.writable,
@@ -6211,55 +6210,49 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
     return descriptorMatches(actual, expected);
   };
 
-  try {
-    for (let index = 0; index < writes.length; index += 1) {
-      const write = writes[index];
-      const nextDescriptor = expectedDescriptor(write.descriptor, write.nextValue);
-      // The writer is Proxy-capable. Any trap failure, including a
-      // non-Error throw value, enters the rollback path below.
+  for (let index = 0; index < writes.length && !commitFailure; index += 1) {
+    const write = writes[index];
+    const nextDescriptor = expectedDescriptor(write.descriptor, write.nextValue);
+    try {
       EFFECTS_OBJECT_DEFINE_PROPERTY(write.owner, write.key, nextDescriptor);
+    } catch (cause) {
+      // Keep only internally authored metadata. Never inspect properties on
+      // the arbitrary value thrown by a caller-controlled Proxy trap.
+      commitFailure = { field: write.key, reason: 'write_failed', cause };
+      break;
+    }
 
-      // Verify the complete committed prefix after each operation. This catches
-      // a later destination trap mutating an earlier layer behind our back.
-      for (let committed = 0; committed <= index; committed += 1) {
-        const prior = writes[committed];
-        if (!readDescriptorMatches(prior,
-          expectedDescriptor(prior.descriptor, prior.nextValue))) {
-          const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
-            'Shield damage commit did not retain its expected own data descriptors');
-          error.reason = 'postcondition_mismatch';
-          error.field = prior.key;
-          throw error;
+    // Verify the complete committed prefix after each operation. This catches
+    // a later destination trap mutating an earlier layer behind our back.
+    for (let committed = 0; committed <= index; committed += 1) {
+      const prior = writes[committed];
+      if (!readDescriptorMatches(prior,
+        expectedDescriptor(prior.descriptor, prior.nextValue))) {
+        commitFailure = { field: prior.key, reason: 'postcondition_mismatch', cause: null };
+        break;
+      }
+    }
+  }
+
+  if (!commitFailure) {
+    // A descriptor trap during a later read can mutate an earlier destination
+    // after it was checked in this sweep; repeat the complete postcondition set.
+    for (let sweep = 0; sweep < 2 && !commitFailure; sweep += 1) {
+      for (let index = 0; index < writes.length; index += 1) {
+        const write = writes[index];
+        if (!readDescriptorMatches(write,
+          expectedDescriptor(write.descriptor, write.nextValue))) {
+          commitFailure = { field: write.key, reason: 'final_postcondition_mismatch', cause: null };
+          break;
         }
       }
     }
-
-    // One final complete sweep protects the transaction boundary even when a
-    // later Proxy trap changed an earlier destination after its local check.
-    for (let index = 0; index < writes.length; index += 1) {
-      const write = writes[index];
-      if (!readDescriptorMatches(write,
-        expectedDescriptor(write.descriptor, write.nextValue))) {
-        const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
-          'Shield damage commit failed its final descriptor verification');
-        error.reason = 'final_postcondition_mismatch';
-        error.field = write.key;
-        throw error;
-      }
-    }
-  } catch (error) {
-    commitFailed = true;
-    commitFailure = error;
   }
 
-  if (commitFailed) {
-    // Restoration errors are not conclusive by themselves: a Proxy can throw
-    // while rejecting an unnecessary restore of a destination that never
-    // changed. The final descriptor sweep determines whether rollback is
-    // actually proven.
-    // A descriptor trap can mutate any staged destination as a side
-    // effect, including one whose own write has not yet been attempted.
-    // Restore the entire captured write set, not only the committed prefix.
+  if (commitFailure) {
+    // Any descriptor trap can affect a different staged destination, including
+    // one whose own write has not yet been attempted. Restore the entire
+    // captured destination set in reverse order.
     for (let index = writes.length - 1; index >= 0; index -= 1) {
       const write = writes[index];
       try {
@@ -6269,27 +6262,43 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
       }
     }
 
+    // Verify the complete original descriptor set twice. A later Proxy
+    // descriptor trap must not silently invalidate an earlier checked value.
     let rollbackVerified = true;
-    for (let index = 0; index < writes.length; index += 1) {
-      const write = writes[index];
-      if (!readDescriptorMatches(write, write.descriptor)) rollbackVerified = false;
+    for (let sweep = 0; sweep < 2; sweep += 1) {
+      for (let index = 0; index < writes.length; index += 1) {
+        const write = writes[index];
+        if (!readDescriptorMatches(write, write.descriptor)) rollbackVerified = false;
+      }
     }
 
     const failure = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
       rollbackVerified
         ? 'Shield damage commit failed; all captured descriptors were restored'
         : 'Shield damage commit failed and rollback could not be verified');
-    failure.code = rollbackVerified
-      ? 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
-      : 'STRATEGY_SHIELD_DAMAGE_COMMIT_ROLLBACK_FAILED';
-    failure.unitId = snapshot.unitId;
-    const failureDetails = commitFailure !== null
-      && (typeof commitFailure === 'object' || typeof commitFailure === 'function')
-      ? commitFailure : null;
-    failure.field = failureDetails?.field || null;
-    failure.reason = failureDetails?.reason || 'write_failed';
-    failure.rollbackVerified = rollbackVerified;
-    failure.cause = commitFailure;
+    EFFECTS_OBJECT_DEFINE_PROPERTY(failure, 'code', {
+      value: rollbackVerified
+        ? 'STRATEGY_SHIELD_DAMAGE_COMMIT_FAILED'
+        : 'STRATEGY_SHIELD_DAMAGE_COMMIT_ROLLBACK_FAILED',
+      writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(failure, 'unitId', {
+      value: snapshot.unitId, writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(failure, 'field', {
+      value: commitFailure.field, writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(failure, 'reason', {
+      value: commitFailure.reason, writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(failure, 'rollbackVerified', {
+      value: rollbackVerified, writable: true, enumerable: true, configurable: true
+    });
+    if (commitFailure.cause !== null) {
+      EFFECTS_OBJECT_DEFINE_PROPERTY(failure, 'cause', {
+        value: commitFailure.cause, writable: true, enumerable: true, configurable: true
+      });
+    }
     throw failure;
   }
 
