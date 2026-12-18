@@ -1377,7 +1377,33 @@ function captureLethalSaintMiracleThreadState(target) {
   return { miracleThreadUsed, maxHP: maxHP.value };
 }
 
-function applyDamage(target, amount, options = {}) {
+function projectShieldDamageLedgerAfterAbsorption(snapshot, allocation, blocked) {
+  const layers = [];
+  const activeLayers = [];
+  let trackedTotal = 0;
+  for (let index = 0; index < snapshot.layers.length; index += 1) {
+    const source = snapshot.layers[index];
+    const absorbed = allocation && allocation.activeSource === source.key ? blocked : 0;
+    const remaining = EFFECTS_MATH_MAX(0, source.remaining - absorbed);
+    const projected = { key: source.key, remaining, active: remaining > SHIELD_EPSILON };
+    trackedTotal += remaining;
+    effectsAppendArrayValue(layers, projected);
+    if (projected.active) effectsAppendArrayValue(activeLayers, projected);
+  }
+  const aggregate = EFFECTS_MATH_MAX(0, snapshot.aggregate - blocked);
+  const genericRemaining = EFFECTS_MATH_MAX(0, aggregate - trackedTotal);
+  return {
+    unitId: snapshot.unitId,
+    aggregate,
+    trackedTotal,
+    genericRemaining,
+    layers,
+    activeLayers,
+    reconciled: EFFECTS_MATH_ABS(aggregate - trackedTotal - genericRemaining) <= SHIELD_EPSILON
+  };
+}
+
+function applyDamageInternal(target, amount, options = {}, transactionGuard = null) {
   const failDamageOptions = (code, message) => {
     const error = new TypeError(message);
     error.code = code;
@@ -1405,7 +1431,7 @@ function applyDamage(target, amount, options = {}) {
   // hit. Capture it through descriptors before shield or HP mutation so an
   // accessor, inherited field or untrusted active-state wrapper cannot throw
   // after the damage transaction has partially committed.
-  captureReviveShieldDamageState(target);
+  const reviveShieldStateBeforeDamage = captureReviveShieldDamageState(target);
   let left = amount, blocked = 0, shieldAllocation = null;
   let shieldDamageSnapshot = null;
   if (!ignoreShield) {
@@ -1476,10 +1502,16 @@ function applyDamage(target, amount, options = {}) {
     blocked = allocation.blocked;
     left -= blocked;
   }
-  // Shield absorption can reduce the Revive residual before a lethal HP
-  // transition. Re-read only own data descriptors after absorption, then
-  // snapshot the post-absorption ledger before any HP/alive write.
-  const reviveShieldStateAtDamage = captureReviveShieldDamageState(target);
+  // All callback-capable reflection is completed against the original
+  // descriptor snapshot before the first shield/HP mutation. The projected
+  // Revive residual and death ledger below account for the planned absorption
+  // without inspecting caller-owned layer records a second time.
+  const reviveBlocked = !ignoreShield && shieldAllocation
+      && shieldAllocation.activeSource === 'revive' ? plannedBlocked : 0;
+  const reviveShieldStateAtDamage = {
+    amount: EFFECTS_MATH_MAX(0, reviveShieldStateBeforeDamage.amount - reviveBlocked),
+    turns: reviveShieldStateBeforeDamage.turns
+  };
   const miracleThreadWillTrigger = expectedHpAfter <= 0
     && targetCombatClass === 'Saint' && !miracleThreadUsedBeforeDamage;
   let reviveShieldDeathLedger = null;
@@ -1487,6 +1519,12 @@ function applyDamage(target, amount, options = {}) {
   if (expectedHpAfter <= 0 && !miracleThreadWillTrigger
       && reviveShieldStateAtDamage.turns > 0
       && reviveShieldStateAtDamage.amount > SHIELD_EPSILON) {
+    if (!shieldDamageSnapshot) shieldDamageSnapshot = inspectShieldLedger(target, true);
+    const projectedLedger = projectShieldDamageLedgerAfterAbsorption(
+      shieldDamageSnapshot,
+      ignoreShield ? null : shieldAllocation,
+      ignoreShield ? 0 : plannedBlocked
+    );
     const shieldDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, 'shield');
     if (!shieldDescriptor || !effectsHasOwnProperty(shieldDescriptor, 'value')
         || shieldDescriptor.enumerable !== true || shieldDescriptor.writable !== true
@@ -1495,8 +1533,20 @@ function applyDamage(target, amount, options = {}) {
         || shieldDescriptor.value < 0) {
       reviveShieldDamageStateFailure('shield', 'death_cleanup_destination_invalid');
     }
-    reviveShieldDeathAggregate = shieldDescriptor.value;
-    reviveShieldDeathLedger = inspectShieldLedger(target);
+    reviveShieldDeathAggregate = projectedLedger.aggregate;
+    reviveShieldDeathLedger = projectedLedger;
+  }
+
+  // Black Sky supplies a private, Engine-authored guard. It is called after
+  // every read-side inspection and again by the shield transaction after
+  // Proxy-capable writes, so a target ledger trap cannot invalidate the
+  // deferred owner-queue commit between preflight and damage.
+  if (typeof transactionGuard === 'function') transactionGuard();
+  if (!ignoreShield && shieldDamageSnapshot.aggregate > 0 && left > 0) {
+    const allocation = consumeShieldDamageFromSnapshot(
+      shieldDamageSnapshot, shieldAllocation, left, transactionGuard);
+    blocked = allocation.blocked;
+    left -= blocked;
   }
   const hpDamage = EFFECTS_MATH_MIN(before, left);
   let hpAfterDamage = expectedHpAfter;
@@ -1579,6 +1629,10 @@ function applyDamage(target, amount, options = {}) {
     reviveShieldClockClearedOnDeath, reviveShieldLayerClearedOnDeath,
     reviveShieldAmountClearedOnDeath, reviveShieldDeathCleanupUnresolved,
     killed: !aliveAfterDamage };
+}
+
+function applyDamage(target, amount, options = {}) {
+  return applyDamageInternal(target, amount, options, null);
 }
 
 /**
@@ -6758,7 +6812,7 @@ function stageShieldDamageSourceWrite(writes, owner, key, descriptor,
   effectsAppendArrayValue(writes, { owner, key, descriptor, nextValue });
 }
 
-function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
+function consumeShieldDamageFromSnapshot(snapshot, allocation, amount, transactionGuard = null) {
   if (!(amount >= 0) || !EFFECTS_NUMBER_IS_FINITE(amount)) {
     throw new EFFECTS_TYPE_ERROR_CONSTRUCTOR('Shield consumption requires finite nonnegative damage');
   }
@@ -6884,6 +6938,21 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
     }
   }
 
+  let transactionGuardFailure = null;
+  if (!commitFailure && typeof transactionGuard === 'function') {
+    try {
+      transactionGuard();
+    } catch (cause) {
+      transactionGuardFailure = cause;
+      commitFailure = {
+        field: 'transaction_context',
+        reason: 'external_destination_changed',
+        cause,
+        causePresent: true
+      };
+    }
+  }
+
   if (commitFailure) {
     // Any descriptor trap can affect a different staged destination, including
     // one whose own write has not yet been attempted. Restore the entire
@@ -6934,6 +7003,7 @@ function consumeShieldDamageFromSnapshot(snapshot, allocation, amount) {
         value: commitFailure.cause, writable: true, enumerable: true, configurable: true
       });
     }
+    if (rollbackVerified && transactionGuardFailure) throw transactionGuardFailure;
     throw failure;
   }
 
@@ -9427,6 +9497,48 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
     ownerCommitted: false
   };
 }
+function assertBlackSkyRainQueueDestinationUnchanged(owner, prepared) {
+  const field = 'blackSkyRainQueue';
+  const expected = prepared.ownerDescriptor;
+  let actual;
+  try {
+    actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(owner, field);
+  } catch (_reflectionError) {
+    blackSkyRainQueueFailure('owner_reflection_failure',
+      'Black Sky rain owner queue destination could not be revalidated');
+  }
+  if (expected) {
+    if (!actual || !effectsHasOwnProperty(actual, 'value')
+        || actual.value !== expected.value
+        || actual.writable !== expected.writable
+        || actual.enumerable !== expected.enumerable
+        || actual.configurable !== expected.configurable) {
+      blackSkyRainQueueFailure('owner_destination_changed',
+        'Black Sky rain owner queue destination changed during preflight');
+    }
+    return;
+  }
+  if (actual) {
+    blackSkyRainQueueFailure('owner_destination_changed',
+      'Black Sky rain owner queue destination was created during preflight');
+  }
+  const inherited = effectsHasInheritedOwnDescriptor(owner, field);
+  if (inherited.status !== 'absent') {
+    blackSkyRainQueueFailure('owner_destination_changed',
+      'Black Sky rain owner queue destination became inherited or uninspectable');
+  }
+  let extensible;
+  try {
+    extensible = EFFECTS_OBJECT_IS_EXTENSIBLE(owner);
+  } catch (_reflectionError) {
+    blackSkyRainQueueFailure('owner_reflection_failure',
+      'Black Sky rain owner extensibility could not be revalidated');
+  }
+  if (!extensible) {
+    blackSkyRainQueueFailure('owner_destination_changed',
+      'Black Sky rain owner became non-extensible during preflight');
+  }
+}
 function restoreBlackSkyRainPriorRow(prepared) {
   if (!prepared.prior) return;
   for (let index = prepared.updatedFields.length - 1; index >= 0; index -= 1) {
@@ -9474,6 +9586,7 @@ function updateBlackSkyRainPriorRow(prepared) {
   }
 }
 function commitBlackSkyRainQueue(owner, prepared) {
+  assertBlackSkyRainQueueDestinationUnchanged(owner, prepared);
   const field = 'blackSkyRainQueue';
   const descriptor = prepared.ownerDescriptor;
   const nextDescriptor = descriptor
@@ -9513,10 +9626,14 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   const preparedQueue = prepareBlackSkyRainQueueCommit(owner, targetId, effect);
   let immediate = null;
   try {
+    // Row descriptor/prototype inspection may execute caller Proxy traps.
+    // Revalidate the owner commit destination after that entire phase.
+    assertBlackSkyRainQueueDestinationUnchanged(owner, preparedQueue);
     updateBlackSkyRainPriorRow(preparedQueue);
     immediate = applyImmediately
-      ? applyDamage(target, amount * (targetPoisoned ? poisonedMultiplier : 1),
-        { source: 'Black Sky Volley', tag: 'rain' })
+      ? applyDamageInternal(target, amount * (targetPoisoned ? poisonedMultiplier : 1),
+        { source: 'Black Sky Volley', tag: 'rain' },
+        () => assertBlackSkyRainQueueDestinationUnchanged(owner, preparedQueue))
       : null;
   } catch (error) {
     restoreBlackSkyRainPriorRow(preparedQueue);
