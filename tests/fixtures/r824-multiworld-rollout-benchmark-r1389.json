@@ -267,6 +267,18 @@
       1
     ],
     "purpose": "One root candidate removes the only lethal opponent before its first reply; the other candidates leave that opponent alive. Values come only from the maintained known-terminal-outcome utility.",
-    "pairedWorldCount": 2
+    "pairedWorldCount": 2,
+    "responsePolicy": {
+      "family": "r376_game_managed",
+      "id": "r824-full-dimension-r376-slash-choice-probe",
+      "version": "r376-non-tied-terminal-choice-probe-v1",
+      "seed": 82608,
+      "defaultProfile": {
+        "rotationSlots": [
+          "Slash"
+        ],
+        "targetType": "st_low"
+      }
+    }
   }
 }
