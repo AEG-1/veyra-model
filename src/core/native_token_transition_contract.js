@@ -230,8 +230,104 @@ function prepareNativeTokenTransition({
   });
 }
 
+
+const CURRENT_VIEWER_TOKEN_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
+
+function tokenReadinessFailure(field, reason) {
+  fail(TYPE_ERROR, 'STRATEGY_TOKEN_READINESS_EVIDENCE_MISMATCH',
+    'Native token ledger readiness failed its ' + reason + ' contract', { field, reason });
+}
+
+function ownEnumerableDataValue(record, field, label) {
+  let descriptor;
+  try {
+    descriptor = GET_OWN_PROPERTY_DESCRIPTOR(record, field);
+  } catch (_reflectionError) {
+    tokenReadinessFailure(label, 'descriptor_reflection_failed');
+  }
+  if (!descriptor || descriptor.enumerable !== true || !hasOwn(descriptor, 'value')) {
+    tokenReadinessFailure(label, descriptor ? 'not_own_enumerable_data' : 'missing_own_data');
+  }
+  return descriptor.value;
+}
+
+/**
+ * Bind Native and deterministic-policy token settlement to the exact
+ * decision-time readiness receipt issued by the strict R244 current-viewer
+ * provider. Historical/offline evidence remains a separate, weaker source and
+ * is intentionally not upgraded into this live decision proof.
+ */
+function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
+  const legalityEvidence = action && typeof action === 'object'
+    && !ARRAY_IS_ARRAY(action) ? ownEnumerableDataValue(action, 'legalityEvidence', 'legalityEvidence') : null;
+  if (legalityEvidence == null) return false;
+  if (typeof legalityEvidence !== 'object' || ARRAY_IS_ARRAY(legalityEvidence)) return false;
+
+  let decisionBinding;
+  try {
+    const bindingDescriptor = GET_OWN_PROPERTY_DESCRIPTOR(legalityEvidence, 'runtimeDecisionBinding');
+    if (!bindingDescriptor) return false;
+    if (bindingDescriptor.enumerable !== true || !hasOwn(bindingDescriptor, 'value')) {
+      tokenReadinessFailure('runtimeDecisionBinding', 'not_own_enumerable_data');
+    }
+    decisionBinding = bindingDescriptor.value;
+  } catch (_reflectionError) {
+    tokenReadinessFailure('runtimeDecisionBinding', 'descriptor_reflection_failed');
+  }
+  if (!decisionBinding || typeof decisionBinding !== 'object' || ARRAY_IS_ARRAY(decisionBinding)) return false;
+  const providerId = ownEnumerableDataValue(decisionBinding, 'providerId', 'runtimeDecisionBinding.providerId');
+  if (providerId !== CURRENT_VIEWER_TOKEN_PROVIDER_ID) return false;
+
+  const tokenCostEvidence = ownEnumerableDataValue(legalityEvidence, 'tokenCost', 'tokenCost');
+  if (!tokenCostEvidence || typeof tokenCostEvidence !== 'object' || ARRAY_IS_ARRAY(tokenCostEvidence)) {
+    tokenReadinessFailure('tokenCost', 'canonical_cost_source_invalid');
+  }
+  if (ownEnumerableDataValue(tokenCostEvidence, 'source', 'tokenCost.source') !== 'data/skill_book.json'
+      || ownEnumerableDataValue(tokenCostEvidence, 'authority', 'tokenCost.authority') !== 'canonical_fixed_game_rule') {
+    tokenReadinessFailure('tokenCost', 'canonical_cost_source_invalid');
+  }
+  const readiness = ownEnumerableDataValue(tokenCostEvidence, 'readiness', 'tokenCost.readiness');
+  if (!readiness || typeof readiness !== 'object' || ARRAY_IS_ARRAY(readiness)) {
+    tokenReadinessFailure('readiness', 'missing_or_invalid');
+  }
+  if (ownEnumerableDataValue(readiness, 'status', 'readiness.status') !== 'satisfied') {
+    tokenReadinessFailure('readiness', 'not_satisfied');
+  }
+  if (!transition || typeof transition !== 'object' || ARRAY_IS_ARRAY(transition)) {
+    tokenReadinessFailure('tokenTransition', 'missing_or_invalid');
+  }
+  const before = transition.before;
+  const cost = transition.cost;
+  const afterCost = transition.afterCost;
+  const currentTokens = ownEnumerableDataValue(readiness, 'currentTokens', 'readiness.currentTokens');
+  const requiredTokens = ownEnumerableDataValue(readiness, 'requiredTokens', 'readiness.requiredTokens');
+  const remainingAfterCost = ownEnumerableDataValue(readiness, 'remainingAfterCost', 'readiness.remainingAfterCost');
+  if (!NUMBER_IS_SAFE_INTEGER(currentTokens) || currentTokens !== before) {
+    tokenReadinessFailure('readiness.currentTokens', 'decision_balance_mismatch');
+  }
+  if (!NUMBER_IS_SAFE_INTEGER(requiredTokens) || requiredTokens !== cost) {
+    tokenReadinessFailure('readiness.requiredTokens', 'decision_cost_mismatch');
+  }
+  if (!NUMBER_IS_SAFE_INTEGER(remainingAfterCost) || remainingAfterCost !== afterCost) {
+    tokenReadinessFailure('readiness.remainingAfterCost', 'decision_post_cost_balance_mismatch');
+  }
+  const evidence = ownEnumerableDataValue(readiness, 'evidence', 'readiness.evidence');
+  if (!ARRAY_IS_ARRAY(evidence)) tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
+  const lengthDescriptor = ownEnumerableDataValue(evidence, 'length', 'readiness.evidence.length');
+  if (lengthDescriptor !== undefined && (!NUMBER_IS_SAFE_INTEGER(lengthDescriptor) || lengthDescriptor !== 2)) {
+    tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
+  }
+  if (evidence.length !== 2
+      || ownEnumerableDataValue(evidence, '0', 'readiness.evidence[0]') !== 'data/skill_book.json'
+      || ownEnumerableDataValue(evidence, '1', 'readiness.evidence[1]') !== 'data/skill_cost_reference_2026-11-06.json') {
+    tokenReadinessFailure('readiness.evidence', 'canonical_cost_evidence_missing');
+  }
+  return true;
+}
+
 module.exports = Object.freeze({
   SCHEMA,
   FIELDS,
-  prepareNativeTokenTransition
+  prepareNativeTokenTransition,
+  validateNativeTokenReadinessEvidence
 });
