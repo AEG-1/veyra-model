@@ -454,6 +454,11 @@ function validateTokenLedgerDescriptorsBeforeRosterClone(rosterInput) {
           'roster token-ledger fields must be enumerable so cloning preserves their values',
           { unitIndex, field, reason: 'non_enumerable' });
       }
+      if (descriptor && field === 'tokensMax' && descriptor.value === undefined) {
+        fail('STRATEGY_TOKEN_STATE_INVALID',
+          'actor token maximum must be a valid numeric value, the established null sentinel, or genuinely absent',
+          { unitIndex, field, reason: 'undefined_own_data' });
+      }
       if (!descriptor) {
         const inherited = inspectInheritedTokenLedgerField(unit, field);
         if (inherited.status !== 'absent') {
@@ -657,6 +662,73 @@ function validateCanonicalSkillTokenCost(skill) {
   }
   return TOKEN_BOUNDARY_OBJECT_FREEZE({ source: 'data/skill_book.json', baseCost: canonicalCost,
     effectiveCost: canonicalCost, costMultiplier: 1, scaledCost: canonicalCost });
+}
+
+function validateNativeActorTokenLedgerStateBeforeProviders(actor, actorId) {
+  let tokensDescriptor;
+  try {
+    tokensDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'tokens');
+  } catch (_reflectionError) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      `actor ${actorId} token balance descriptor could not be inspected before provider callbacks`,
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), field: 'tokens', reason: 'reflection_failure' });
+  }
+  if (!tokensDescriptor || !tokenBoundaryHasOwn(tokensDescriptor, 'value')
+      || tokensDescriptor.enumerable !== true) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      `actor ${actorId} requires an own enumerable token balance before provider callbacks`,
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), field: 'tokens',
+        reason: tokensDescriptor ? 'not_own_enumerable_data' : 'missing_own_data' });
+  }
+  const tokens = tokensDescriptor.value;
+  if (typeof tokens !== 'number' || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(tokens) || tokens < 0) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      `actor ${actorId} requires a nonnegative safe-integer token balance before provider callbacks`,
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), field: 'tokens',
+        reason: 'not_nonnegative_safe_integer' });
+  }
+
+  let tokensMaxDescriptor;
+  try {
+    tokensMaxDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'tokensMax');
+  } catch (_reflectionError) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      `actor ${actorId} token maximum descriptor could not be inspected before provider callbacks`,
+      { actorId: TOKEN_BOUNDARY_STRING(actorId), field: 'tokensMax', reason: 'reflection_failure' });
+  }
+  // A truly absent maximum and the established own-null sentinel may be
+  // completed by an explicit validated transition cap. Other present values
+  // must already describe a valid positive integer cap.
+  if (tokensMaxDescriptor) {
+    if (!tokenBoundaryHasOwn(tokensMaxDescriptor, 'value') || tokensMaxDescriptor.enumerable !== true) {
+      fail('STRATEGY_TOKEN_STATE_INVALID',
+        `actor ${actorId} token maximum must be an own enumerable data property`,
+        { actorId: TOKEN_BOUNDARY_STRING(actorId), field: 'tokensMax',
+          reason: 'not_own_enumerable_data' });
+    }
+    const tokensMax = tokensMaxDescriptor.value;
+    if (tokensMax === undefined) {
+      fail('STRATEGY_TOKEN_STATE_INVALID',
+        `actor ${actorId} token maximum is present as undefined rather than a valid value or nullable sentinel`,
+        { actorId: TOKEN_BOUNDARY_STRING(actorId), field: 'tokensMax',
+          reason: 'undefined_own_data' });
+    }
+    if (tokensMax !== null) {
+      if (typeof tokensMax !== 'number' || !TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(tokensMax)
+          || tokensMax <= 0) {
+        fail('STRATEGY_TOKEN_STATE_INVALID',
+          `actor ${actorId} token maximum must be a positive safe integer or the established null sentinel`,
+          { actorId: TOKEN_BOUNDARY_STRING(actorId), field: 'tokensMax',
+            reason: 'not_positive_safe_integer' });
+      }
+      if (tokens > tokensMax) {
+        fail('STRATEGY_TOKEN_STATE_INVALID',
+          `actor ${actorId} token balance exceeds its declared maximum`,
+          { actorId: TOKEN_BOUNDARY_STRING(actorId), field: 'tokensMax',
+            reason: 'balance_exceeds_max', tokens, tokensMax });
+      }
+    }
+  }
 }
 
 function deriveTokenAffordabilityPreflight(actor, skill, actorId) {
@@ -2007,6 +2079,13 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   if (!TOKEN_BOUNDARY_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > ledger.max) {
     fail('STRATEGY_TOKEN_STATE_INVALID', `actor ${actor.id} requires a safe-integer token balance compatible with ${skill.name}`);
   }
+  const actorTokensMaxDescriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(actor, 'tokensMax');
+  if (actorTokensMaxDescriptor && tokenBoundaryHasOwn(actorTokensMaxDescriptor, 'value')
+      && actorTokensMaxDescriptor.value === undefined) {
+    fail('STRATEGY_TOKEN_STATE_INVALID',
+      `actor ${actor.id} token maximum is present as undefined rather than a valid value or nullable sentinel`,
+      { field: 'tokensMax', reason: 'undefined_own_data' });
+  }
   if (actor.tokensMax != null && actor.tokensMax !== ledger.max) {
     fail('STRATEGY_TOKEN_MAX_MISMATCH', `actor ${actor.id} token maximum conflicts with ${skill.name} ledger`);
   }
@@ -2881,6 +2960,11 @@ function createNativeLegalActionProvider({
     const byId = unitMap(roster);
     const actor = byId.get(actorId);
     if (!actor) throw new RangeError(`actor ${actorId} is not in roster`);
+    // Token-ledger values are required by the current candidate path. Validate
+    // the controlled actor's own source state before invoking runtime inventory,
+    // availability, target or action-envelope providers. Opponent token state
+    // remains irrelevant to the owner's affordability decision.
+    validateNativeActorTokenLedgerStateBeforeProviders(actor, actorId);
     if (actor.slotVacant === true) {
       fail('STRATEGY_ACTOR_VACANT_SLOT_INVALID', `vacant initiative slot ${actorId} cannot act`, { actorId: String(actorId) });
     }

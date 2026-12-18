@@ -987,10 +987,29 @@ function validateTokenTransition(actor, transition, skillName) {
   if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actor.tokens) || actor.tokens < 0 || actor.tokens > transition.max) {
     throw new TypeError(`actor ${actor.id} requires a valid tokens value within tokenTransition.max (a nonnegative safe-integer tokens value)`);
   }
-  if (actor.tokensMax != null && actor.tokensMax !== transition.max) {
-    const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
-    error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
-    throw error;
+  const actorTokensMaxDescriptor = readTokenLedgerDescriptor(actor, 'tokensMax', { required: false });
+  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value === undefined) {
+    // Null is the established optional/unmaterialized sentinel. An own
+    // undefined value is different: it is malformed data, not that sentinel
+    // and not the same thing as an absent property.
+    throw tokenLedgerError(
+      'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'undefined_own_data'
+    );
+  }
+  if (actorTokensMaxDescriptor && actorTokensMaxDescriptor.value !== null) {
+    if (!NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER(actorTokensMaxDescriptor.value)
+        || actorTokensMaxDescriptor.value < 0) {
+      throw tokenLedgerError(
+        'STRATEGY_TOKEN_LEDGER_STATE_INVALID', 'tokensMax', 'not_nonnegative_safe_integer'
+      );
+    }
+    if (actorTokensMaxDescriptor.value !== transition.max) {
+      const error = new Error(`actor ${actor.id} token maximum conflicts with the action ledger`);
+      error.code = 'STRATEGY_TOKEN_MAX_MISMATCH';
+      error.expected = transition.max;
+      error.actual = actorTokensMaxDescriptor.value;
+      throw error;
+    }
   }
   if (transition.cost > actor.tokens) {
     const error = new Error(`action ${skillName} token cost exceeds actor ${actor.id}'s current tokens`);
