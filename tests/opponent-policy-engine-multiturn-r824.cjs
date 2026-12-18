@@ -3717,6 +3717,8 @@ assert.throws(() => r389DirectPolicy.selectAction({
   const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const nativeDefineProperty = Object.defineProperty;
   const originalIndexZeroDescriptor = nativeGetOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayPrototypeLengthDescriptor =
+    nativeGetOwnPropertyDescriptor(Array.prototype, 'length');
   const poisonedCalls = { arrayIndexSetter: 0 };
   let setterInstalled = false;
   const candidate = new Proxy({
@@ -3754,6 +3756,10 @@ assert.throws(() => r389DirectPolicy.selectAction({
     } else {
       delete Array.prototype[0];
     }
+    // Adding an indexed property grows Array.prototype.length. Deleting the
+    // property does not shrink it, so restore the exact original own length
+    // descriptor before the later Engine intrinsic-integrity checks run.
+    nativeDefineProperty(Array.prototype, 'length', originalArrayPrototypeLengthDescriptor);
   }
   assert.equal(setterInstalled, true,
     'the candidate descriptor trap must install the inherited numeric setter during snapshotting');
@@ -3767,6 +3773,11 @@ assert.throws(() => r389DirectPolicy.selectAction({
     nativeGetOwnPropertyDescriptor(Array.prototype, '0'),
     originalIndexZeroDescriptor,
     'the exact original Array.prototype index-zero descriptor must be restored'
+  );
+  assert.deepEqual(
+    nativeGetOwnPropertyDescriptor(Array.prototype, 'length'),
+    originalArrayPrototypeLengthDescriptor,
+    'the exact original Array.prototype length descriptor must be restored after index poisoning'
   );
 }
 
