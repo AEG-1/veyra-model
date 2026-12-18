@@ -327,19 +327,19 @@ function validateNativeTokenReadinessEvidence({ action, transition } = {}) {
       if (!isSha256Hex(decisionStateSha256)) {
         tokenReadinessFailure('runtimeDecisionBinding.decisionStateSha256', 'not_sha256_hex');
       }
-      const actionActorId = ownEnumerableDataValue(action, 'actorId', 'action.actorId');
-      if (typeof actionActorId !== 'string' || !actionActorId.trim()) {
-        tokenReadinessFailure('action.actorId', 'missing_or_invalid');
-      }
-      const expectedDecisionKeySuffix = ':' + actionActorId + ':'
-        + REFLECT_APPLY(STRING_SLICE, decisionStateSha256, [0, 24]);
-      if (!REFLECT_APPLY(STRING_ENDS_WITH, decisionKey, [expectedDecisionKeySuffix])) {
-        tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'actor_identity_mismatch');
-      }
       const invocation = ownEnumerableDataValue(
         decisionBinding, 'invocation', 'runtimeDecisionBinding.invocation');
       if (!NUMBER_IS_SAFE_INTEGER(invocation) || invocation < 1) {
         tokenReadinessFailure('runtimeDecisionBinding.invocation', 'not_positive_safe_integer');
+      }
+      const actionActorId = ownEnumerableDataValue(action, 'actorId', 'action.actorId');
+      if (!isNonEmptyString(actionActorId)) {
+        tokenReadinessFailure('action.actorId', 'missing_or_invalid');
+      }
+      const expectedDecisionKeySuffix = ':decision:' + invocation + ':' + actionActorId + ':'
+        + REFLECT_APPLY(STRING_SLICE, decisionStateSha256, [0, 24]);
+      if (!REFLECT_APPLY(STRING_ENDS_WITH, decisionKey, [expectedDecisionKeySuffix])) {
+        tokenReadinessFailure('runtimeDecisionBinding.decisionKey', 'decision_identity_mismatch');
       }
       const providerConfigSha256 = ownEnumerableDataValue(
         decisionBinding, 'providerConfigSha256', 'runtimeDecisionBinding.providerConfigSha256');
