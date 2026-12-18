@@ -2073,6 +2073,11 @@ function addCombatProfile(row, values = {}) {
 // incomplete while retaining every observed wire-state distinction.
 {
   const missingPayload = battlePayload();
+  // The strategic material evaluator requires an explicit shield input. Supply
+  // observed synthetic zeros in this fixture so this assertion isolates only
+  // the deliberately absent R244 combat-stat channels.
+  missingPayload.teams.ally.players_by_num['1'].shield = 0;
+  missingPayload.teams.enemy.players_by_num['1'].shield = 0;
   const missingBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: missingPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
@@ -2104,6 +2109,8 @@ function addCombatProfile(row, values = {}) {
   assert.ok(incompleteDecision.rankedActions[0].deterministic.unresolvedInputs.includes('defender.defenseCore'));
 
   const partialTargetPayload = battlePayload();
+  partialTargetPayload.teams.ally.players_by_num['1'].shield = 0;
+  partialTargetPayload.teams.enemy.players_by_num['1'].shield = 0;
   addCombatProfile(partialTargetPayload.teams.ally.players_by_num['1']);
   const partialTargetRow = addCombatProfile(partialTargetPayload.teams.enemy.players_by_num['1']);
   delete partialTargetRow.pet_defense_raw_total;
