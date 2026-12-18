@@ -154,10 +154,10 @@ function noMutationResolver({ state }) {
       label: 'overstated tokenTransition ledger'
     },
     {
-      skillCost: undefined, ledgerCost: 5,
-      code: 'STRATEGY_SKILL_COST_RULE_MISMATCH',
-      actualCost: undefined,
-      label: 'missing action skill cost'
+      skillCost: undefined, ledgerCost: 4,
+      code: 'STRATEGY_SKILL_COST_MISMATCH',
+      actualCost: 4,
+      label: 'omitted action skill cost cannot excuse a forged ledger'
     }
   ];
   for (let index = 0; index < cases.length; index += 1) {
