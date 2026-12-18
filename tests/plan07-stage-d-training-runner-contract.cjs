@@ -1208,6 +1208,40 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
   assert.equal(unknownResourceFeatures.candidate_resource_transition_present, 1);
   assert.equal(unknownResourceFeatures.candidate_resource_transition_delta_known, 0,
     'an incomplete actor ledger must not produce a fabricated resource delta');
+
+  const unknownAliveFeatures = Runner.buildActionFeatures(
+    {
+      perspective: { actorRef: 'self:1' },
+      units: [{
+        ref: 'self:1', side: 'self',
+        public: { resource: 40, resourceMax: 100 }
+      }]
+    },
+    { skill: 'Support', kind: 'support', resourceTransition: { gain: 25, max: 100 } },
+    '1v1', featureNames, skillNames
+  );
+  assert.equal(unknownAliveFeatures.candidate_resource_transition_known, 1);
+  assert.equal(unknownAliveFeatures.candidate_resource_transition_present, 1);
+  assert.equal(unknownAliveFeatures.candidate_resource_transition_delta_known, 0,
+    'gain-only-if-alive transitions need an observed alive bit before their effect is learned');
+
+  const noAliveGateFeatures = Runner.buildActionFeatures(
+    {
+      perspective: { actorRef: 'self:1' },
+      units: [{
+        ref: 'self:1', side: 'self',
+        public: { resource: 40, resourceMax: 100 }
+      }]
+    },
+    {
+      skill: 'Ungated Support', kind: 'support',
+      resourceTransition: { gain: 25, max: 100, gainOnlyIfAlive: false }
+    },
+    '1v1', featureNames, skillNames
+  );
+  assert.equal(noAliveGateFeatures.candidate_resource_transition_delta_known, 1);
+  assert.equal(noAliveGateFeatures.candidate_resource_transition_delta, 25,
+    'explicitly ungated gains do not require the alive observation');
 }
 
 // Unknown terminal diagnostics must survive the runner-to-receipt boundary

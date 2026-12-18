@@ -978,7 +978,13 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
     // and unrelated action metadata never enter the actor-observable view.
     const resourceTransition = actorObservationOwnDataValue(action, 'resourceTransition');
     if (resourceTransition !== undefined) {
-      projected.resourceTransition = snapshotResourceTransition(resourceTransition);
+      try {
+        projected.resourceTransition = snapshotResourceTransition(resourceTransition);
+      } catch (_invalidTransitionError) {
+        // Resource-transition metadata does not determine whether the
+        // caller-certified candidate is legal. Keep malformed/accessor-backed
+        // transition operands unknown without rejecting the whole action set.
+      }
     }
     if (Array.isArray(action.targetIds)) {
       projected.targets = action.targetIds.map(id => targetRef(id, refs)).filter(Boolean);

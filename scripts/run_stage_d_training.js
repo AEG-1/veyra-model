@@ -1777,36 +1777,56 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
     } else {
       values.candidate_resource_transition_present = 1;
       if (resourceTransitionActor) {
-        try {
-          const preview = trainingModules().AdvancedResource.previewResourceTransition(
-            resourceTransitionActor.public, transition
-          );
-          if (preview) {
-            values.candidate_resource_transition_delta_known = 1;
-            values.candidate_resource_transition_delta = preview.delta;
-            values.candidate_resource_transition_max_known = 1;
-            values.candidate_resource_transition_max = preview.max;
-            if (typeof preview.consumedBeforeGain === 'boolean') {
-              values.candidate_resource_transition_consumed_before_gain_known = 1;
-              values.candidate_resource_transition_consumed_before_gain =
-                preview.consumedBeforeGain ? 1 : 0;
-            }
-            if (typeof preview.gainAllowed === 'boolean') {
-              values.candidate_resource_transition_gain_allowed_known = 1;
-              values.candidate_resource_transition_gain_allowed = preview.gainAllowed ? 1 : 0;
-            }
-            if (typeof preview.requestedGain === 'number') {
-              values.candidate_resource_transition_requested_gain_known = 1;
-              values.candidate_resource_transition_requested_gain = preview.requestedGain;
-            }
-            if (typeof preview.appliedGain === 'number') {
-              values.candidate_resource_transition_applied_gain_known = 1;
-              values.candidate_resource_transition_applied_gain = preview.appliedGain;
-            }
+        const formulaTransition = !!transition && typeof transition === 'object'
+          && !!transition.formula;
+        const requiresAliveKnown = !formulaTransition && transition.gainOnlyIfAlive !== false;
+        let actorAliveKnown = false;
+        if (!requiresAliveKnown) {
+          actorAliveKnown = true;
+        } else {
+          try {
+            const aliveDescriptor = Object.getOwnPropertyDescriptor(
+              resourceTransitionActor.public, 'alive'
+            );
+            actorAliveKnown = !!aliveDescriptor
+              && Object.prototype.hasOwnProperty.call(aliveDescriptor, 'value')
+              && typeof aliveDescriptor.value === 'boolean';
+          } catch (_aliveDescriptorError) {
+            actorAliveKnown = false;
           }
-        } catch (_transitionPreviewError) {
-          // A malformed transition or incomplete actor resource ledger is
-          // unknown to the feature model, not a zero-delta action.
+        }
+        if (actorAliveKnown) {
+          try {
+            const preview = trainingModules().AdvancedResource.previewResourceTransition(
+              resourceTransitionActor.public, transition
+            );
+            if (preview) {
+              values.candidate_resource_transition_delta_known = 1;
+              values.candidate_resource_transition_delta = preview.delta;
+              values.candidate_resource_transition_max_known = 1;
+              values.candidate_resource_transition_max = preview.max;
+              if (typeof preview.consumedBeforeGain === 'boolean') {
+                values.candidate_resource_transition_consumed_before_gain_known = 1;
+                values.candidate_resource_transition_consumed_before_gain =
+                  preview.consumedBeforeGain ? 1 : 0;
+              }
+              if (typeof preview.gainAllowed === 'boolean') {
+                values.candidate_resource_transition_gain_allowed_known = 1;
+                values.candidate_resource_transition_gain_allowed = preview.gainAllowed ? 1 : 0;
+              }
+              if (typeof preview.requestedGain === 'number') {
+                values.candidate_resource_transition_requested_gain_known = 1;
+                values.candidate_resource_transition_requested_gain = preview.requestedGain;
+              }
+              if (typeof preview.appliedGain === 'number') {
+                values.candidate_resource_transition_applied_gain_known = 1;
+                values.candidate_resource_transition_applied_gain = preview.appliedGain;
+              }
+            }
+          } catch (_transitionPreviewError) {
+            // A malformed transition or incomplete actor resource ledger is
+            // unknown to the feature model, not a zero-delta action.
+          }
         }
       }
     }

@@ -134,6 +134,31 @@ function projectedOpponent(input) {
   assert.equal(Object.prototype.hasOwnProperty.call(accessorProjection.legalActions[0], 'resourceTransition'), false,
     'accessor-backed transition is not promoted into a model candidate');
   assert.equal(getterCalls, 0);
+
+  let nestedGetterCalls = 0;
+  const malformedTransition = {};
+  Object.defineProperty(malformedTransition, 'gain', {
+    enumerable: true,
+    get() {
+      nestedGetterCalls += 1;
+      return 25;
+    }
+  });
+  const malformedProjection = projectVeyraDecisionObservation({
+    roster: makeRoster(),
+    actorId: 'ally-1',
+    legalActions: [{
+      actorId: 'ally-1', targetId: 'enemy-1',
+      skill: { name: 'Slash', kind: 'atk' }, kind: 'atk',
+      resourceTransition: malformedTransition
+    }]
+  });
+  assert.equal(malformedProjection.legalActions.length, 1,
+    'invalid transition metadata cannot remove an otherwise legal candidate');
+  assert.equal(Object.prototype.hasOwnProperty.call(malformedProjection.legalActions[0],
+    'resourceTransition'), false,
+    'nested accessor transition data remains unknown instead of aborting projection');
+  assert.equal(nestedGetterCalls, 0);
 }
 
 // Public event observations must not expose the private skill that produced
