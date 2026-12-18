@@ -3148,15 +3148,10 @@ function frostfireParentIsInherited(target) {
   return false;
 }
 
-function replaceFrostfireParent(target, descriptor, nextEffects) {
-  if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')
-      || descriptor.writable !== true) {
-    throw frostfireCounterStateError(null, 'frostfireEffects', 'not_writable');
-  }
-
+function assertFrostfireParentUnchanged(target, descriptor) {
   // Proxy callbacks on retained Frostfire rows can re-enter and replace the
-  // target-scoped parent after its initial snapshot. Never overwrite that
-  // newer state with a stale refresh/tick projection.
+  // target-scoped parent after its initial snapshot. Check twice before any
+  // mutation so both replacement and in-place append paths reject stale state.
   for (let pass = 0; pass < 2; pass += 1) {
     let current;
     try {
@@ -3172,6 +3167,15 @@ function replaceFrostfireParent(target, descriptor, nextEffects) {
       throw frostfireCounterStateError(null, 'frostfireEffects', 'destination_changed_after_preflight');
     }
   }
+}
+
+function replaceFrostfireParent(target, descriptor, nextEffects) {
+  if (!descriptor || !effectsHasOwnProperty(descriptor, 'value')
+      || descriptor.writable !== true) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'not_writable');
+  }
+
+  assertFrostfireParentUnchanged(target, descriptor);
 
   let committed;
   try {
@@ -3388,8 +3392,13 @@ function addFrostfire(target, totalDamage, turns = 2) {
     }
     replaceFrostfireParent(target, effectsDescriptor, next);
   } else {
+    if (existingEffects === originalEffects) {
+      assertFrostfireParentUnchanged(target, effectsDescriptor);
+    }
     effectsArrayPush(existingEffects, effect);
-    if (existingEffects !== originalEffects) {
+    if (existingEffects === originalEffects) {
+      assertFrostfireParentUnchanged(target, effectsDescriptor);
+    } else {
       replaceFrostfireParent(target, effectsDescriptor, existingEffects);
     }
   }

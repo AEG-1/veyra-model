@@ -418,6 +418,48 @@ assert.deepEqual(zeroTotalExchange.defender.frostfireEffects,[]);
   assert.equal(existingEffects[0].turnsRemaining, 2);
 }
 
+
+//
+// In-place first application must reject a parent replaced by a retained-row
+// descriptor callback instead of appending into the now-detached old array.
+//
+{
+  const unit = makeCombatant({
+    id: 'frostfire-append-stale-parent-after-row-callback',
+    side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  const originalRow = { remainingDamage: 0, turnsRemaining: 0, totalDamage: 0, turns: 0 };
+  const originalEffects = [originalRow];
+  const replacementEffects = [
+    { remainingDamage: 20, turnsRemaining: 1, totalDamage: 20, turns: 1 }
+  ];
+  let reentered = false;
+  const proxiedEffects = new Proxy(originalEffects, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0' && !reentered) {
+        reentered = true;
+        unit.frostfireEffects = replacementEffects;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  unit.frostfireEffects = proxiedEffects;
+  assert.throws(() => addFrostfire(unit, 40, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && error.reason === 'destination_changed_after_preflight');
+  assert.equal(reentered, true,
+    'the retained row callback must run during first-application snapshotting');
+  assert.strictEqual(unit.frostfireEffects, replacementEffects,
+    'fresh application must preserve a newer parent installed during snapshotting');
+  assert.strictEqual(proxiedEffects.length, 1,
+    'fresh application must not append to the detached pre-callback array');
+  assert.deepEqual(originalRow, {
+    remainingDamage: 0, turnsRemaining: 0, totalDamage: 0, turns: 0
+  });
+}
+
+
 console.log('R548 real resolveAttack Frostfire proc boundary passed: own-data/accessor/inherited/element validation precedes all mutation; explicit totals and nullish two-turn default remain intact without source-formula inference');
 const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
 
