@@ -140,6 +140,16 @@ function noMutationResolver({ state }) {
     runtimeDecisionBinding: {
       providerId: 'veyra-r244-current-viewer-me-skills-v1'
     },
+    currentViewerSkillDescriptor: {
+      source: 'test-fixture/current-viewer-descriptor',
+      identity: {
+        matchId: 'policy-token-readiness',
+        lastLogId: 12,
+        turnNo: 4,
+        actorBattleKey: 'ally:1',
+        viewerSide: 'ally'
+      }
+    },
     tokenCost: {
       source: 'data/skill_book.json',
       authority: 'canonical_fixed_game_rule',
