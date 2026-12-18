@@ -484,7 +484,7 @@ function buildActionValueFeatures(observation, candidate) {
   throwActorFeatureKnownnessError(unknownInputs);
 
   const targetIndexMatch = POLICY_RUNTIME_INTRINSICS.reflectApply(
-    POLICY_RUNTIME_INTRINSICS.stringMatch, target, [/:(\\d+)$/]
+    POLICY_RUNTIME_INTRINSICS.stringMatch, target, [/:([0-9]+)$/]
   );
   const features = {
     // The canonical native action catalog encodes attack skills as "atk".
