@@ -3,6 +3,7 @@
 require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
+const testObjectDefineProperty = Object.defineProperty;
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const { getSkill } = global.__require('src/core/skill_rules.js');
 
@@ -17,7 +18,7 @@ function fighter(id, side) {
   });
 }
 
-function runAttack(riderOutcomes, skillName = 'Slash') {
+function runAttack(riderOutcomes, skillName = 'Slash', skillOverride = null) {
   const attacker = fighter('rider-outcome-attacker', 'ally');
   const defender = fighter('rider-outcome-defender', 'enemy');
   const before = structuredClone([attacker, defender]);
@@ -25,7 +26,7 @@ function runAttack(riderOutcomes, skillName = 'Slash') {
     const result = api.engine.resolveAttack({
       attacker,
       defender,
-      skill: { name: skillName },
+      skill: skillOverride || { name: skillName },
       eventKey: 'rider-outcome-own-data-contract',
       rng: new api.triggers.RandomStream(55481),
       procConfig: [],
@@ -212,6 +213,172 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   });
   expectSnapshotRejection('proxy descriptor reflection exception', proxy);
   assert.equal(reflectionTrapCalls, 1);
+}
+
+// A caller-owned Proxy trap can poison the same-realm intrinsics that
+// resolveAttack uses immediately after this descriptor snapshot. Reject the
+// graph before Array#filter, Object.keys or participant iterators can alter
+// outcome validation or combatant selection.
+function expectIntrinsicPoisonRejection(label, target, key, makePoison) {
+  let poisonCalls = 0;
+  const originalDescriptor = Object.getOwnPropertyDescriptor(target, key);
+  const replacement = makePoison(() => { poisonCalls += 1; });
+  const outcomes = new Proxy({ unsupportedOutcome: { observed: true } }, {
+    ownKeys(inner) {
+      testObjectDefineProperty(target, key, { ...originalDescriptor, value: replacement });
+      return Reflect.ownKeys(inner);
+    }
+  });
+  let result;
+  try {
+    result = runAttack(outcomes);
+  } finally {
+    testObjectDefineProperty(target, key, originalDescriptor);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    label + ': a trap that changes same-realm intrinsics must fail closed');
+  assert.equal(poisonCalls, 0,
+    label + ': no poisoned intrinsic may run after the caller Proxy trap');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    label + ': intrinsic tampering must be rejected before combatants mutate');
+}
+
+expectIntrinsicPoisonRejection('Array.prototype.filter', Array.prototype, 'filter',
+  onCall => function () { onCall(); return []; });
+expectIntrinsicPoisonRejection('Array.prototype iterator', Array.prototype, Symbol.iterator,
+  onCall => function () { onCall(); return { next: () => ({ done: true }) }; });
+expectIntrinsicPoisonRejection('Object.keys', Object, 'keys',
+  onCall => function () { onCall(); return []; });
+expectIntrinsicPoisonRejection('global TypeError constructor', globalThis, 'TypeError',
+  onCall => function () { onCall(); return {}; });
+expectIntrinsicPoisonRejection('Object.defineProperty', Object, 'defineProperty',
+  onCall => function () { onCall(); return {}; });
+
+// Caller-owned Proxy traps can add inherited numeric-index setters before
+// the snapshotter builds its temporary arrays. Materialization must define
+// each own slot explicitly rather than dispatching through Array.prototype.
+{
+  let poisonCalls = 0;
+  const originalZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayLengthDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
+  const outcomes = new Proxy({ nestedArray: [1, { flag: true }], unsupportedOutcome: { observed: true } }, {
+    ownKeys(target) {
+      testObjectDefineProperty(Array.prototype, '0', {
+        configurable: true,
+        enumerable: false,
+        set(_value) { poisonCalls += 1; }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  let result;
+  try {
+    result = runAttack(outcomes);
+  } finally {
+    if (originalZeroDescriptor) {
+      testObjectDefineProperty(Array.prototype, '0', originalZeroDescriptor);
+    } else {
+      delete Array.prototype[0];
+    }
+    testObjectDefineProperty(Array.prototype, 'length', originalArrayLengthDescriptor);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'a caller trap that installs an Array.prototype index setter must fail closed');
+  assert.equal(poisonCalls, 0,
+    'rider snapshot temporary arrays must not dispatch through inherited numeric-index setters');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'an inherited index setter must not mutate combatants during rider snapshotting');
+}
+
+// The top-level attack boundary must establish its intrinsic baseline
+// before any caller-owned skill/proc callback can run. snapshotSkillOverrides()
+// executes before riderOutcomes is snapshotted; a skill Proxy that poisons an
+// Array method there must still be rejected before the later rider validator.
+{
+  let poisonCalls = 0;
+  const originalFilterDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'filter');
+  const skill = new Proxy({ name: 'Slash' }, {
+    ownKeys(target) {
+      testObjectDefineProperty(Array.prototype, 'filter', {
+        ...originalFilterDescriptor,
+        value: function () { poisonCalls += 1; return []; }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  let result;
+  try {
+    result = runAttack({}, 'Slash', skill);
+  } finally {
+    testObjectDefineProperty(Array.prototype, 'filter', originalFilterDescriptor);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'a skill Proxy that poisons an intrinsic before rider snapshotting must fail closed');
+  assert.equal(poisonCalls, 0,
+    'no poisoned intrinsic may run after the earlier skill Proxy callback');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'an earlier skill callback must be rejected before combatants mutate');
+}
+
+// A skill Proxy can poison Object.defineProperties during descriptor
+// inspection. Skill snapshot materialization must use the module-captured
+// intrinsic, then the rider boundary must detect the constructor mutation.
+{
+  let poisonCalls = 0;
+  const originalDefinePropertiesDescriptor = Object.getOwnPropertyDescriptor(Object, 'defineProperties');
+  const skill = new Proxy({ name: 'Slash' }, {
+    ownKeys(target) {
+      testObjectDefineProperty(Object, 'defineProperties', {
+        ...originalDefinePropertiesDescriptor,
+        value: function () { poisonCalls += 1; return {}; }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  let result;
+  try {
+    result = runAttack({}, 'Slash', skill);
+  } finally {
+    testObjectDefineProperty(Object, 'defineProperties', originalDefinePropertiesDescriptor);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'a skill Proxy that poisons Object.defineProperties must fail closed');
+  assert.equal(poisonCalls, 0,
+    'the poisoned Object.defineProperties intrinsic must not run during skill snapshot materialization');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'constructor mutation must be rejected before combatants mutate');
+}
+
+// The integrity sweep must not call Symbol.prototype.description while
+// rendering diagnostic keys: a caller-owned Proxy trap can poison that getter
+// before the sweep inspects symbol-keyed intrinsic descriptors.
+{
+  let poisonCalls = 0;
+  const originalDescription = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description');
+  const outcomes = new Proxy({ unsupportedOutcome: { observed: true } }, {
+    ownKeys(target) {
+      testObjectDefineProperty(Symbol.prototype, 'description', {
+        ...originalDescription,
+        get() {
+          poisonCalls += 1;
+          return 'caller-controlled-symbol-description';
+        }
+      });
+      return Reflect.ownKeys(target);
+    }
+  });
+  let result;
+  try {
+    result = runAttack(outcomes);
+  } finally {
+    testObjectDefineProperty(Symbol.prototype, 'description', originalDescription);
+  }
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    'a caller trap that replaces Symbol.prototype.description must fail closed');
+  assert.equal(poisonCalls, 0,
+    'the integrity sweep must not execute the poisoned Symbol.prototype.description getter');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'Symbol prototype mutation must be rejected before combatants mutate');
 }
 
 // Deeply frozen ordinary records and arrays are valid snapshot inputs. The
