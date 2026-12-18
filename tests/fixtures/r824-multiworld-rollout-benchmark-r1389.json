@@ -238,5 +238,34 @@
     "moduleRegistrySchema": "veyra.module_registry.r508.modular.v2",
     "moduleRegistryPath": "build/module-registry.json",
     "identityScope": "generated in the current build workspace; report binds bundle, registry and core Engine module digests"
+  },
+  "controlledActorHpByBand": [
+    120,
+    145,
+    170,
+    195
+  ],
+  "primaryOpponentAttackCore": 30,
+  "preparedRootReuseProbe": {
+    "stateWorldIndices": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "controlledActorHp": 1000000,
+    "purpose": "Isolate receipt-completeness and prepared-root enumeration equivalence from the bounded primary actor-HP population."
+  },
+  "decisionChoiceProbe": {
+    "controlledActorHp": 120,
+    "highThreatTargetPosition": 1,
+    "highThreatAttackCore": 10000,
+    "otherOpponentAttackCore": 1,
+    "expectedTerminalUtilities": [
+      0,
+      0,
+      1
+    ],
+    "purpose": "One root candidate removes the only lethal opponent before its first reply; the other candidates leave that opponent alive. Values come only from the maintained known-terminal-outcome utility."
   }
 }
