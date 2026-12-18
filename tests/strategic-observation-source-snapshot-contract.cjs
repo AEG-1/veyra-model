@@ -6,7 +6,8 @@ const assert = require('node:assert/strict');
 const {
   buildActorObservableSelectorInput,
   snapshotActorObservablePublicRoster,
-  createVeyraObservationKeyProvider
+  createVeyraObservationKeyProvider,
+  projectVeyraDecisionObservation
 } = require('../src/strategy/strategic_observation.js');
 
 const ValueObservation = require('../src/strategy/strategic_value_observation.js');
@@ -71,6 +72,84 @@ function projectedOpponent(input) {
   const row = input.observation.units.find(unit => unit.side === 'opponent');
   assert.ok(row, 'selector input must contain the opponent structural unit');
   return row;
+}
+
+// Public event observations must not expose the private skill that produced
+// a passive/status effect. Action events retain their skill label, and an
+// already-public own skillName field remains distinct from a skill-derived name.
+{
+  const roster = makeRoster();
+  const observation = projectVeyraDecisionObservation({
+    roster,
+    actorId: 'ally-1',
+    legalActions: [],
+    publicHistory: [
+      {
+        kind: 'passive',
+        actorId: 'enemy-1',
+        targetId: 'ally-1',
+        skill: { name: 'PRIVATE_RAMPAGE_HOWL_SKILL' },
+        effect: 'Taunt'
+      },
+      {
+        kind: 'status',
+        actorId: 'enemy-1',
+        targetId: 'ally-1',
+        skill: { name: 'PRIVATE_POISON_SKILL' },
+        effect: 'Poison'
+      },
+      {
+        kind: 'attack',
+        actorId: 'ally-1',
+        targetId: 'enemy-1',
+        skill: { name: 'Slash' },
+        effect: 'Damage'
+      },
+      {
+        kind: 'status',
+        actorId: 'enemy-1',
+        targetId: 'ally-1',
+        skillName: 'PubliclyAttributed Taunt',
+        skill: { name: 'PRIVATE_UNDERLYING_SKILL' },
+        effect: 'Taunt'
+      }
+    ]
+  });
+  assert.deepEqual(observation.publicHistory, [
+    {
+      effectName: 'Taunt',
+      actorRef: 'opponent:1',
+      targetRef: 'self:1'
+    },
+    {
+      effectName: 'Poison',
+      actorRef: 'opponent:1',
+      targetRef: 'self:1'
+    },
+    {
+      skillName: 'Slash',
+      effectName: 'Damage',
+      actorRef: 'self:1',
+      targetRef: 'opponent:1'
+    },
+    {
+      skillName: 'PubliclyAttributed Taunt',
+      effectName: 'Taunt',
+      actorRef: 'opponent:1',
+      targetRef: 'self:1'
+    }
+  ], 'only action event skill labels or explicitly public skillName values enter public history');
+  const serialized = JSON.stringify(observation.publicHistory);
+  for (const privateSkill of [
+    'PRIVATE_RAMPAGE_HOWL_SKILL', 'PRIVATE_POISON_SKILL', 'PRIVATE_UNDERLYING_SKILL'
+  ]) {
+    assert.equal(serialized.includes(privateSkill), false,
+      'a passive/status effect must not disclose its private underlying skill: ' + privateSkill);
+  }
+  assert.equal(serialized.includes('Slash'), true,
+    'an action event retains its skill label in public history');
+  assert.equal(serialized.includes('PubliclyAttributed Taunt'), true,
+    'an already-public source-backed skillName remains available');
 }
 
 // Party AP is a runtime aggregate used by the Engine's attack formula.

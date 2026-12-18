@@ -954,6 +954,19 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
 function projectPublicEvent(event, refs) {
   if (!isRecord(event)) return null;
   const projected = {};
+  let eventKind = null;
+  try {
+    const kindDescriptor = ACTOR_OBSERVATION_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(event, 'kind');
+    // The event kind is a routing discriminator, not a public output field.
+    // Read it only as an own data value; a caller accessor is never invoked.
+    if (kindDescriptor && actorObservationHasOwn(kindDescriptor, 'value')
+        && typeof kindDescriptor.value === 'string') {
+      eventKind = kindDescriptor.value;
+    }
+  } catch (_reflectionError) {
+    eventKind = null;
+  }
+  const effectOnlyEvent = eventKind === 'passive' || eventKind === 'status';
   for (const field of PUBLIC_EVENT_FIELDS) {
     if (!actorObservationHasOwn(event, field)) continue;
     const value = safeScalar(event[field]);
@@ -963,8 +976,14 @@ function projectPublicEvent(event, refs) {
   const target = targetRef(event.targetId, refs);
   if (actor) projected.actorRef = actor;
   if (target) projected.targetRef = target;
-  if (typeof event.skill === 'string') projected.skillName ??= event.skill;
-  else if (typeof event.skill?.name === 'string') projected.skillName ??= event.skill.name;
+  // A passive/status row may name the skill that produced a public effect.
+  // That internal attribution is useful to mechanics inference, but is not a
+  // public action choice. Keep any already-public own skillName field copied
+  // above, while suppressing only the derivation from event.skill.
+  if (!effectOnlyEvent) {
+    if (typeof event.skill === 'string') projected.skillName ??= event.skill;
+    else if (typeof event.skill?.name === 'string') projected.skillName ??= event.skill.name;
+  }
   if (typeof event.effect === 'string') projected.effectName ??= event.effect;
   if (Object.keys(projected).length === 0) return null;
   return projected;
