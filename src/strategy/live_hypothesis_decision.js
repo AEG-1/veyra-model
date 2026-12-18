@@ -578,7 +578,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
     }
     const keys = Object.keys(assumptions).sort();
     if (keys.length === 0) {
-      throw new TypeError('Engine assumption records must declare a supported assumption');
+      throw new TypeError('Engine assumptions must declare a supported assumption');
     }
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       const key = keys[keyIndex];
@@ -613,7 +613,7 @@ function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
         });
         continue;
       }
-      throw new TypeError('unsupported Engine hypothesis assumption: ' + key);
+      throw new TypeError('unsupported Engine assumptions field: ' + key);
     }
   }
   return resolved;
