@@ -1590,6 +1590,14 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
 {
   const payload = battlePayload('Revive', 10);
   payload.me.skills[0].target = 'ally_dead';
+  // Raw current-viewer token fields are carried as observations only. The
+  // canonical Revive cost remains the skill-book value, and no free-token
+  // chance, refund or gain rule is inferred from these fixture fields.
+  payload.me.skills[0].cost_base = 6;
+  payload.me.skills[0].cost_scaled = 10;
+  payload.me.skills[0].cost_multiplier = 1;
+  payload.me.skills[0].free_token_chance = 0.15;
+  payload.me.skills[0].free_token_chance_mode = 'fixture_only_uninterpreted';
   payload.teams.ally.players_by_num['1'].advanced_class_name = 'Cleric';
   payload.teams.ally.players_by_num['1'].role = 'Cleric';
   payload.teams.ally.players_by_num['1'].advanced_resource_name = 'Grace';
@@ -1721,7 +1729,9 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     max: event.tokenSettlement.max,
     costRuleSource: event.tokenSettlement.provenance.costRuleSource,
     costRuleAuthority: event.tokenSettlement.provenance.costRuleAuthority,
-    currentViewerCostFieldPresent: event.tokenSettlement.provenance.currentViewerCostFieldPresent
+    currentViewerCostFieldPresent: event.tokenSettlement.provenance.currentViewerCostFieldPresent,
+    currentViewerTokenDescriptorObservations:
+      event.tokenSettlement.provenance.currentViewerTokenDescriptorObservations
   }, {
     before: 40,
     cost: 10,
@@ -1733,7 +1743,67 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
     max: 40,
     costRuleSource: 'data/skill_book.json',
     costRuleAuthority: 'canonical_fixed_game_rule',
-    currentViewerCostFieldPresent: true
+    currentViewerCostFieldPresent: true,
+    currentViewerTokenDescriptorObservations: {
+      schema: 'veyra.current_viewer_token_descriptor_observations.v1',
+      descriptorSchema: 'rich_base',
+      fields: [
+        {
+          field: 'cost',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 10
+        },
+        {
+          field: 'cost_base',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 6
+        },
+        {
+          field: 'cost_scaled',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 10
+        },
+        {
+          field: 'cost_multiplier',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 1
+        },
+        {
+          field: 'free_token_chance',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'number',
+          value: 0.15
+        },
+        {
+          field: 'free_token_chance_mode',
+          sourcePresent: true,
+          rawOwnPropertyPresent: true,
+          rawOwnDataPresent: true,
+          sourcePresenceMatchesSnapshot: true,
+          valueType: 'string',
+          value: 'fixture_only_uninterpreted'
+        }
+      ]
+    }
   }, 'the real legal candidate provenance and exact token delta reach the default Native outcome event');
 
   const counterfactualTrace = [];
