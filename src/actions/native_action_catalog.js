@@ -3006,7 +3006,7 @@ function createReviveRecipientStateCoverageR489(projection) {
     actorSideSourcePath: 'turn.side',
     targetCount: rows.length,
     recipientSetSha256,
-    targets: rows.map(row => ({ ...row, recipientBindingSha256: recipientSetSha256 }))
+    targets: tokenBoundaryArrayMap(rows, row => ({ ...row, recipientBindingSha256: recipientSetSha256 }))
   };
 }
 
@@ -3703,12 +3703,13 @@ function createNativeLegalActionProvider({
       const validatedSpecs = tokenBoundaryArrayMap(targetSet.targets, rawSpec => validateTargetSpec(rawSpec, skill, actor, byId, targetSet.evidence));
       const targetCoverage = validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor);
       if (skill.kind === 'revive') {
-        const shieldRejections = tokenBoundaryArrayFilter(tokenBoundaryArrayMap(validatedSpecs, spec => tokenBoundaryMapGet(byId, spec.targetId)), target => {
+        const shieldRejections = tokenBoundaryArrayMap(tokenBoundaryArrayFilter(
+          tokenBoundaryArrayMap(validatedSpecs, spec => tokenBoundaryMapGet(byId, spec.targetId)), target => {
             const clock = reviveShieldClockStates.get(target);
             return Number(target.shield) > 0
               || Number(target.reviveShieldAmount) > 0
               || (clock?.status === 'valid' && clock.value > 0);
-          }).map(target => {
+          }), target => {
             const clock = reviveShieldClockStates.get(target);
             return {
               targetId: String(target.id),
@@ -3809,7 +3810,7 @@ function createNativeLegalActionProvider({
             targetIds: tokenBoundaryArrayMap(spec.targetIds, String),
             targetCount: spec.targetCount ?? null,
             reasonCode: 'action_envelope_input_unknown',
-            unresolvedInputs: tokenBoundaryArraySlice(envelope.unresolvedInputs).sort(),
+            unresolvedInputs: tokenBoundaryArraySort(tokenBoundaryArraySlice(envelope.unresolvedInputs)),
             evidence: envelope.evidence,
             ...(requireDecisionBindingEcho ? { providerCallbackBinding: tokenBoundaryClone(envelopeCallbackBinding) } : {})
           });
@@ -3879,7 +3880,7 @@ function createNativeLegalActionProvider({
               unresolvedInputs: normalizedInputs,
               evidence: envelope.outcomeEvidence
             };
-            if (healOutcomeState && JSON.stringify(healOutcomeState) !== JSON.stringify(outcomeRecord)) {
+            if (healOutcomeState && tokenBoundaryJsonStringify(healOutcomeState) !== tokenBoundaryJsonStringify(outcomeRecord)) {
               fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
                 'every target in one Heal action set must carry the same actor-bound outcome completeness state');
             }
@@ -3891,7 +3892,7 @@ function createNativeLegalActionProvider({
                 'Heal outcome metadata must use the exact unresolved status schema or be absent for a fully resolved envelope');
             }
             const completeOutcomeState = { status: 'complete' };
-            if (healOutcomeState && JSON.stringify(healOutcomeState) !== JSON.stringify(completeOutcomeState)) {
+            if (healOutcomeState && tokenBoundaryJsonStringify(healOutcomeState) !== tokenBoundaryJsonStringify(completeOutcomeState)) {
               fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
                 'every target in one Heal action set must carry the same actor-bound outcome completeness state');
             }
@@ -3957,7 +3958,7 @@ function createNativeLegalActionProvider({
           const outcomeRecord = {
             status: 'unresolved',
             reasonCode: contract.reasonCode,
-            unresolvedInputs: tokenBoundaryArraySlice(unresolvedInputs).sort(),
+            unresolvedInputs: tokenBoundaryArraySort(tokenBoundaryArraySlice(unresolvedInputs)),
             evidence: envelope.outcomeEvidence,
             hypotheses: tokenBoundaryClone(hypotheses)
           };
