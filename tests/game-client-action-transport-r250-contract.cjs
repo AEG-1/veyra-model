@@ -6583,7 +6583,15 @@ async function main() {
       assert.ok([
         'conditional_live_candidate_world_subset',
         'conditional_candidate_with_unmodeled_mechanics'
-      ].includes(conditionalAnalysis.recommendation.status));
+      ].includes(conditionalAnalysis.recommendation.status),
+      'conditional recommendation did not select the expected available-world candidate: '
+        + JSON.stringify({
+          recommendation: conditionalAnalysis.recommendation,
+          candidateSetCoverage: conditionalAnalysis.candidateSetCoverage,
+          mechanicCoverage: conditionalAnalysis.hypothesisSet.mechanicCoverage,
+          scenarioCoverage: conditionalAnalysis.hypothesisSet.scenarioCoverage,
+          rankedCandidates: conditionalAnalysis.rankedCandidates
+        }));
       assert.equal(conditionalAnalysis.recommendation.liveSubmissionAuthorized, false);
       assert.deepEqual(conditionalAnalysis.recommendation.conditionalAvailability, {
         scope: 'only_worlds_where_native_provider_returned_candidate',
