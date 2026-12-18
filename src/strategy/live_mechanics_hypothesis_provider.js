@@ -400,6 +400,7 @@ function buildLiveMechanicsHypothesisSet({
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = new Set();
   const statusSensitivityByMechanicRecipient = new Map();
+  const tauntCandidateEvents = [];
   const incompleteStatusRecipients = new Set();
   let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new Map();
@@ -831,8 +832,14 @@ const seenAegisLogIds = new Set();
           || row.actor.side !== sourceActor.side
           || row.target.side !== recipient.side) return null;
       recordUnmodeledMechanic('Taunt', recipientId, row.logId,
-        'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder; the row does not prove application outcome, caster/source-owned duration, taunt skip latch, target-priority behavior or expiry. No Taunt state patch, finite lifecycle hypothesis or action recommendation is emitted.',
+        'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder. The maintained Engine models Taunt as a one-owner-action caster-owned tuple; bounded active/inactive worlds are simulator assumptions only and do not establish that the event applied.',
         sourceActorId, 'application_and_taunt_lifecycle_unresolved');
+      tauntCandidateEvents.push({
+        sourceActorId,
+        recipientId,
+        logId: row.logId,
+        isFinalResponseEvent: row.logId === eventEvidence.cursor.lastLogId
+      });
       continue;
     }
     if (row.effect === 'Frostfire') {
@@ -1098,6 +1105,134 @@ const seenAegisLogIds = new Set();
         options
       });
     }
+  // A Taunt event is useful for conditional target reasoning even though
+  // it does not prove application. The Engine's known rule is caster-owned:
+  // compare the explicit inactive tuple with the one-owner-action active
+  // tuple, and never move the aura to the logged target. Multiple events or
+  // any already-observed caster tuple keep the event unmodeled only.
+  function ownEnumerableDataValue(unit, field) {
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || descriptor.enumerable !== true) return null;
+      return { value: descriptor.value };
+    } catch (_reflectionError) {
+      return null;
+    }
+  }
+
+  function casterLifeIsKnown() {
+    const viewer = unitsById.get(String(actorId));
+    if (!viewer || !sourceActor || viewer.side === sourceActor.side) return false;
+    const alive = ownEnumerableDataValue(sourceActor, 'alive');
+    const hp = ownEnumerableDataValue(sourceActor, 'hp');
+    if (!alive || alive.value !== true || !hp
+        || typeof hp.value !== 'number' || !Number.isFinite(hp.value) || hp.value <= 0) return false;
+    try {
+      const states = Object.getOwnPropertyDescriptor(sourceActor, 'sourceFieldStates');
+      if (states) {
+        if (!Object.prototype.hasOwnProperty.call(states, 'value') || !states.enumerable
+            || !states.value || typeof states.value !== 'object' || Array.isArray(states.value)) {
+          return false;
+        }
+        for (const [field, expected] of [['alive', 'boolean_true'], ['hp', 'number_positive']]) {
+          const tag = Object.getOwnPropertyDescriptor(states.value, field);
+          if (tag && (!Object.prototype.hasOwnProperty.call(tag, 'value')
+              || !tag.enumerable || tag.value !== expected)) return false;
+        }
+      }
+    } catch (_reflectionError) {
+      return false;
+    }
+    return true;
+  }
+
+  function casterTauntTupleIsUnobserved() {
+    const fields = ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'];
+    try {
+      for (const field of fields) {
+        if (Object.getOwnPropertyDescriptor(sourceActor, field)) return false;
+      }
+      const states = Object.getOwnPropertyDescriptor(sourceActor, 'sourceFieldStates');
+      if (states) {
+        if (!Object.prototype.hasOwnProperty.call(states, 'value') || !states.enumerable
+            || !states.value || typeof states.value !== 'object' || Array.isArray(states.value)) {
+          return false;
+        }
+        for (const field of fields) {
+          const tag = Object.getOwnPropertyDescriptor(states.value, field);
+          if (tag && (!Object.prototype.hasOwnProperty.call(tag, 'value')
+              || !tag.enumerable || tag.value !== 'absent')) return false;
+        }
+      }
+      let prototype = Object.getPrototypeOf(sourceActor);
+      for (let depth = 0; prototype !== null; depth += 1) {
+        if (depth >= 64) return false;
+        for (const field of fields) {
+          if (Object.getOwnPropertyDescriptor(prototype, field)) return false;
+        }
+        prototype = Object.getPrototypeOf(prototype);
+      }
+      return true;
+    } catch (_reflectionError) {
+      return false;
+    }
+  }
+
+  const tauntHypothesisGroups = [];
+  if (tauntCandidateEvents.length === 1) {
+    const event = tauntCandidateEvents[0];
+    const sourceActor = unitsById.get(String(event.sourceActorId));
+    const recipient = unitsById.get(String(event.recipientId));
+    if (event.isFinalResponseEvent && sourceActor && recipient
+        && casterLifeIsKnown() && casterTauntTupleIsUnobserved()) {
+      const evidenceRefs = [liveRef(matchId, event.logId)];
+      const inactive = {
+        tauntTurnsRemaining: 0,
+        tauntSkipNextOwnerEnd: false,
+        tauntSource: null
+      };
+      const active = {
+        tauntTurnsRemaining: 1,
+        tauntSkipNextOwnerEnd: true,
+        tauntSource: 'Taunt'
+      };
+      tauntHypothesisGroups.push({
+        id: 'taunt-caster-' + event.sourceActorId + '-log-' + event.logId,
+        rationale: 'A final same-response Taunt candidate event binds the source actor and logged target, but does not prove application. The maintained Engine represents Taunt on the caster with a one-owner-action clock and a fresh skip-next-owner-end latch. Compare inactive/expired with an Engine-shaped active caster tuple; both are unweighted simulator assumptions. The logged target is never treated as the aura holder.',
+        evidenceRefs,
+        options: [
+          {
+            id: 'not-applied-or-expired-before-decision',
+            assumption: 'Simulator alternative: the Taunt candidate did not apply or its one-action caster-owned aura expired before this decision cursor.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [{
+              unitId: event.sourceActorId,
+              path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+              op: 'set',
+              value: inactive
+            }]
+          },
+          {
+            id: 'active-caster-owned-one-action-taunt',
+            assumption: 'Simulator alternative: the Taunt candidate applied and remains active on its caster for the current opponent response, before the caster next ends an own action.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            evidenceRefs,
+            patches: [{
+              unitId: event.sourceActorId,
+              path: ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource'],
+              op: 'set',
+              value: active
+            }]
+          }
+        ]
+      });
+    }
+  }
+
   // Runic Momentum is a Magic Knight passive and Runebound Slash is a
   // skill rider. An attack row identifies only a candidate event: it does
   // not prove a connected outcome, full Runic Energy consumption, shield
@@ -1320,7 +1455,7 @@ const seenAegisLogIds = new Set();
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
   const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups,
-    ...statusHypothesisGroups, ...judgmentSealHypothesisGroups];
+    ...statusHypothesisGroups, ...judgmentSealHypothesisGroups, ...tauntHypothesisGroups];
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
