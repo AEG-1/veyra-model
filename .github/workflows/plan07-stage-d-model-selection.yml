@@ -172,6 +172,44 @@ jobs:
           echo "training_artifact=veyra-plan07-r557-v4-training-$HEAD_SHA" >> "$GITHUB_OUTPUT"
           echo "prereg_artifact=veyra-plan07-r557-v4-training-preregistration-$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
+      - name: Require exact-run R557.4 training artifacts before model selection
+        id: training_readiness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RUN_ID: ${{ inputs.training_run_id }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          TRAINING_RUN_ID: ${{ steps.training.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          META="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TRAINING_RUN_ID")"
+          ARTIFACT_RESPONSE="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TRAINING_RUN_ID/artifacts?per_page=100")"
+          EVENT_RUN="null"
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            EVENT_RUN="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$WORKFLOW_RUN_ID")"
+          fi
+          jq -n \
+            --arg eventName "$EVENT_NAME" \
+            --arg inputRunId "$INPUT_RUN_ID" \
+            --argjson latestRun "$META" \
+            --argjson artifacts "$(jq -c '.artifacts' <<<"$ARTIFACT_RESPONSE")" \
+            --argjson eventRun "$EVENT_RUN" \
+            '{eventName:$eventName,inputRunId:$inputRunId,latestRun:$latestRun,eventRun:$eventRun,artifacts:$artifacts}' \
+            > "$RUNNER_TEMP/r557-v4-training-readiness-input.json"
+          node .github/scripts/r557-v4-training-artifact-readiness.cjs \
+            "$RUNNER_TEMP/r557-v4-training-readiness-input.json" \
+            "$RUNNER_TEMP/r557-v4-training-readiness.json"
+          jq -e '.ready == true and .disposition == "PREFLIGHTED"' \
+            "$RUNNER_TEMP/r557-v4-training-readiness.json" >/dev/null
+      - name: Retain exact-run R557.4 training readiness result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-r557-v4-training-readiness-${{ github.run_id }}
+          path: "$RUNNER_TEMP/r557-v4-training-readiness.json"
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Reject an already-reserved selection tag or artifact
         env:
           GH_TOKEN: ${{ github.token }}
