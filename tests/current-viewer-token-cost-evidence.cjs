@@ -291,6 +291,32 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
     'the bounded solo Judgment Bash roster scope must still be evaluated');
   assert.equal(probe.result.gates.skillSpecificRestrictions.status, 'satisfied',
     'the source-bound five-token descriptor must remain intact');
+
+  const numericAliasConflict = assess('Slash', 5, {
+    poisonArrayIterator: true,
+    preparePayload(payload) {
+      payload.me.skills[0].resCost = 1;
+    }
+  });
+  assert.equal(numericAliasConflict.failure?.code, 'R385_AVAILABILITY_ALIAS_CONFLICT',
+    'numeric resource alias conflicts must retain the typed R385 rejection while the iterator is poisoned');
+  assert.equal(numericAliasConflict.iteratorCalls, 0,
+    'numeric alias diagnostics must not consume the page Array iterator');
+  assert.equal(numericAliasConflict.failure.fields.resource_cost, 0);
+  assert.equal(numericAliasConflict.failure.fields.resCost, 1);
+
+  const booleanAliasConflict = assess('Slash', 5, {
+    poisonArrayIterator: true,
+    preparePayload(payload) {
+      payload.me.skills[0].full = 1;
+    }
+  });
+  assert.equal(booleanAliasConflict.failure?.code, 'R385_AVAILABILITY_ALIAS_CONFLICT',
+    'boolean resource alias conflicts must retain the typed R385 rejection while the iterator is poisoned');
+  assert.equal(booleanAliasConflict.iteratorCalls, 0,
+    'boolean alias diagnostics must not consume the page Array iterator');
+  assert.equal(booleanAliasConflict.failure.fields.requires_full_resource, false);
+  assert.equal(booleanAliasConflict.failure.fields.full, true);
 }
 
 
