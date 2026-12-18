@@ -233,7 +233,7 @@ function isExactSolo(roster) {
   return ally.length === 1 && enemy.length === 1;
 }
 
-return Object.freeze({ unresolved, hasTokenGainRule, exactNumericTokenLedgerSourceIssues, isExactFiveVFive, isExactSolo });
+return Object.freeze({ unresolved, sortedUniqueUnresolvedInputs, hasTokenGainRule, exactNumericTokenLedgerSourceIssues, isExactFiveVFive, isExactSolo });
 })();
 'use strict';
 
