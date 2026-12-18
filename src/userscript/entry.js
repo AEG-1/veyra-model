@@ -157,7 +157,7 @@
   // upgrades take effect on navigation, which creates a fresh realm.
   function hasInstallMarker() {
     for (let keyIndex = 0; keyIndex < INSTALL_MARKER_KEYS.length; keyIndex += 1) {
-      const key = INSTALL_MARKER_KEYS[keyIndex];
+        const key = INSTALL_MARKER_KEYS[keyIndex];
       try {
         if (Object.getOwnPropertyDescriptor(root, key)) return true;
       } catch (_) {
@@ -394,12 +394,15 @@
       pageUserId,
       myBattleSide,
       initialSinceLogId: 0,
-      engineInputProvider: ({ payload, pageUserId: pinnedPageUserId, myBattleSide: pinnedBattleSide }) => {
+      engineInputProvider: ({ payload, pageUserId: pinnedPageUserId, myBattleSide: pinnedBattleSide, normalizedState }) => {
         assertCurrentTurnRosterIdentity(payload);
         return engineApi.buildGameClientNativeEngineInput({
           payload,
           pageUserId: pinnedPageUserId,
-          myBattleSide: pinnedBattleSide
+          myBattleSide: pinnedBattleSide,
+          // Use the transport's exact frozen pre-callback R244 snapshot; never
+          // normalize the mutable response again after the callback boundary.
+          normalizedState
         });
       }
     });
