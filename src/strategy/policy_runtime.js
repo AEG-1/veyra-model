@@ -647,7 +647,9 @@ function capturePolicyDecisionRequest(input) {
             for (let index = 0; index < detachedRoster.length; index += 1) {
               const row = detachedRoster[index];
               const names = inheritedFields[index];
-              if (!row || typeof row !== 'object' || !Array.isArray(names)) {
+              const namesArrayCheck = policyIsArray(names);
+              if (!row || typeof row !== 'object'
+                  || namesArrayCheck.status !== 'data' || namesArrayCheck.value !== true) {
                 unknownInputs.push({ field: 'combatants', state: 'snapshot_failure' });
                 continue;
               }
