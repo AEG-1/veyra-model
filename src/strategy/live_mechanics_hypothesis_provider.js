@@ -10,6 +10,7 @@ const LIVE_MECHANICS_ARRAY_IS_ARRAY = Array.isArray;
 const LIVE_MECHANICS_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const LIVE_MECHANICS_REFLECT_APPLY = Reflect.apply;
 const LIVE_MECHANICS_OBJECT_PROTOTYPE = Object.prototype;
+const LIVE_MECHANICS_NUMBER_IS_FINITE = Number.isFinite;
 
 
 function liveRef(matchId, logId) {
@@ -1161,7 +1162,7 @@ const seenAegisLogIds = new Set();
     const alive = ownEnumerableDataValue(sourceActor, 'alive');
     const hp = ownEnumerableDataValue(sourceActor, 'hp');
     if (!alive || alive.value !== true || !hp
-        || typeof hp.value !== 'number' || !Number.isFinite(hp.value) || hp.value <= 0) return false;
+        || typeof hp.value !== 'number' || !LIVE_MECHANICS_NUMBER_IS_FINITE(hp.value) || hp.value <= 0) return false;
     const stateMap = inspectPlainSourceStateMap(sourceActor);
     return stateMap !== null
       && hasExactSourceStateTag(stateMap, 'alive', 'boolean_true')
