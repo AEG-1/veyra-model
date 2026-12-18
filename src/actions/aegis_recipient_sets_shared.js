@@ -15,13 +15,14 @@ const AEGIS_HAS_OWN = Object.prototype.hasOwnProperty;
 const AEGIS_REFLECT_APPLY = Reflect.apply;
 const AEGIS_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const AEGIS_NUMBER_IS_FINITE = Number.isFinite;
-const AEGIS_NUMBER = Number;
 const AEGIS_STRING = String;
 const AEGIS_STRING_TRIM = String.prototype.trim;
 const AEGIS_TYPE_ERROR = TypeError;
+const AEGIS_OBJECT_IS = Object.is;
 const AEGIS_MAX_ROSTER_LENGTH = 10;
 const AEGIS_MAX_LEDGER_LENGTH = 256;
 const AEGIS_MAX_KEY_LENGTH = 10000;
+const AEGIS_MAX_SOURCE_READ_SET = AEGIS_MAX_ROSTER_LENGTH * (80 + AEGIS_MAX_LEDGER_LENGTH * 8);
 
 function hasOwn(descriptor, key) {
   return AEGIS_REFLECT_APPLY(AEGIS_HAS_OWN, descriptor, [key]);
@@ -36,17 +37,33 @@ function fail(field, reason, message, recipientId = null) {
   throw error;
 }
 
-function ownDescriptor(target, field, label, recipientId = null) {
+function rememberSourceRead(readSet, kind, target, field, descriptor, label, recipientId = null) {
+  if (readSet == null) return;
+  if (readSet.length >= AEGIS_MAX_SOURCE_READ_SET) {
+    fail('aegisProtections', 'read_set_limit',
+      'Aegis recipient source read set exceeded its bounded limit');
+  }
+  appendOwn(readSet, readSet.length, {
+    kind, target, field, descriptor: descriptor || null, prototype: null, label, recipientId
+  });
+}
+
+function ownDescriptor(target, field, label, recipientId = null, readSet = null) {
+  let descriptor;
   try {
-    return AEGIS_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
+    descriptor = AEGIS_GET_OWN_PROPERTY_DESCRIPTOR(target, field);
   } catch (_reflectionError) {
     fail(field, 'reflection_failure',
       label + '.' + field + ' descriptor inspection failed', recipientId);
   }
+  rememberSourceRead(readSet, 'descriptor', target, field, descriptor, label, recipientId);
+  return descriptor;
 }
 
-function readOwnData(target, field, label, { required = true, recipientId = null } = {}) {
-  const descriptor = ownDescriptor(target, field, label, recipientId);
+function readOwnData(
+  target, field, label, { required = true, recipientId = null } = {}, readSet = null
+) {
+  const descriptor = ownDescriptor(target, field, label, recipientId, readSet);
   if (!descriptor) {
     if (!required) return { present: false, value: undefined };
     fail(field, 'missing_own_data',
@@ -59,7 +76,7 @@ function readOwnData(target, field, label, { required = true, recipientId = null
   return { present: true, value: descriptor.value };
 }
 
-function readArrayLength(value, label, maxLength) {
+function readArrayLength(value, label, maxLength, readSet = null) {
   let isArray;
   try {
     isArray = AEGIS_ARRAY_IS_ARRAY(value);
@@ -68,7 +85,7 @@ function readArrayLength(value, label, maxLength) {
   }
   if (!isArray) fail(label, 'not_array', label + ' must be an array');
 
-  const descriptor = ownDescriptor(value, 'length', label);
+  const descriptor = ownDescriptor(value, 'length', label, null, readSet);
   if (!descriptor || !hasOwn(descriptor, 'value')
       || !AEGIS_NUMBER_IS_SAFE_INTEGER(descriptor.value)
       || descriptor.value < 0 || descriptor.value > maxLength) {
@@ -77,13 +94,63 @@ function readArrayLength(value, label, maxLength) {
   return descriptor.value;
 }
 
+function rememberSourcePrototype(readSet, target, prototype, label, recipientId = null) {
+  if (readSet == null) return;
+  rememberSourceRead(readSet, 'prototype', target, null, null, label, recipientId);
+  readSet[readSet.length - 1].prototype = prototype;
+}
+
+function sourceDescriptorMatches(actual, expected) {
+  if (actual === undefined) actual = null;
+  if (expected === undefined) expected = null;
+  if (actual === null || expected === null) return actual === expected;
+  return actual.configurable === expected.configurable
+    && actual.enumerable === expected.enumerable
+    && actual.writable === expected.writable
+    && actual.get === expected.get
+    && actual.set === expected.set
+    && AEGIS_OBJECT_IS(actual.value, expected.value);
+}
+
+function validateSourceReadSet(readSet) {
+  // Proxy descriptor traps can mutate a field already inspected earlier in
+  // the same validation sweep. Two forward sweeps catch changes triggered
+  // during the original snapshot; a reverse-order confirmation sweep also
+  // catches a one-shot mutation triggered by the final field read of sweep 2.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 2;
+    for (let step = 0; step < readSet.length; step += 1) {
+      const index = reverse ? readSet.length - 1 - step : step;
+      const entry = readSet[index];
+      let current;
+      try {
+        current = entry.kind === 'prototype'
+          ? AEGIS_GET_PROTOTYPE_OF(entry.target)
+          : AEGIS_GET_OWN_PROPERTY_DESCRIPTOR(entry.target, entry.field);
+      } catch (_reflectionError) {
+        fail('aegisProtections', 'read_set_changed',
+          'Aegis recipient source read set could not be revalidated');
+      }
+      if (entry.kind === 'prototype') {
+        if (current !== entry.prototype) {
+          fail('aegisProtections', 'read_set_changed',
+            'Aegis recipient source prototype changed during enumeration');
+        }
+      } else if (!sourceDescriptorMatches(current, entry.descriptor)) {
+        fail('aegisProtections', 'read_set_changed',
+          'Aegis recipient source field changed during enumeration');
+      }
+    }
+  }
+}
+
 function appendOwn(array, index, value) {
   AEGIS_DEFINE_PROPERTY(array, AEGIS_STRING(index), {
     value, enumerable: true, writable: true, configurable: true
   });
 }
 
-function hasInheritedField(target, field, label, recipientId = null) {
+function hasInheritedField(target, field, label, recipientId = null, readSet = null) {
   let prototype;
   try {
     prototype = AEGIS_GET_PROTOTYPE_OF(target);
@@ -91,6 +158,7 @@ function hasInheritedField(target, field, label, recipientId = null) {
     fail(field, 'reflection_failure',
       label + '.' + field + ' prototype inspection failed', recipientId);
   }
+  rememberSourcePrototype(readSet, target, prototype, label, recipientId);
   const visited = new AEGIS_ARRAY();
   while (prototype !== null) {
     if (visited.length >= 64) {
@@ -104,20 +172,16 @@ function hasInheritedField(target, field, label, recipientId = null) {
       }
     }
     appendOwn(visited, visited.length, prototype);
-    let descriptor;
-    try {
-      descriptor = AEGIS_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
-    } catch (_reflectionError) {
-      fail(field, 'reflection_failure',
-        label + '.' + field + ' inherited descriptor inspection failed', recipientId);
-    }
+    const descriptor = ownDescriptor(prototype, field, label, recipientId, readSet);
     if (descriptor) return true;
+    const preceding = prototype;
     try {
       prototype = AEGIS_GET_PROTOTYPE_OF(prototype);
     } catch (_reflectionError) {
       fail(field, 'reflection_failure',
         label + '.' + field + ' prototype inspection failed', recipientId);
     }
+    rememberSourcePrototype(readSet, preceding, prototype, label, recipientId);
   }
   return false;
 }
@@ -204,20 +268,23 @@ function aegisRecipientSetKey(ids) {
 }
 
 function listAegisRecipientSets(roster, actor) {
-  const rosterLength = readArrayLength(roster, 'Aegis roster', AEGIS_MAX_ROSTER_LENGTH);
+  const sourceReadSet = new AEGIS_ARRAY();
+  const rosterLength = readArrayLength(
+    roster, 'Aegis roster', AEGIS_MAX_ROSTER_LENGTH, sourceReadSet
+  );
   if (!actor || typeof actor !== 'object' || AEGIS_ARRAY_IS_ARRAY(actor)) {
     throw new AEGIS_TYPE_ERROR('Aegis recipient enumeration requires an explicit actor record');
   }
   const actorId = primitiveIdentity(
-    readOwnData(actor, 'id', 'Aegis actor').value, 'id', 'Aegis actor'
+    readOwnData(actor, 'id', 'Aegis actor', {}, sourceReadSet).value, 'id', 'Aegis actor'
   );
   const actorSide = primitiveIdentity(
-    readOwnData(actor, 'side', 'Aegis actor').value, 'side', 'Aegis actor'
+    readOwnData(actor, 'side', 'Aegis actor', {}, sourceReadSet).value, 'side', 'Aegis actor'
   );
 
   const candidates = new AEGIS_ARRAY();
   for (let index = 0; index < rosterLength; index += 1) {
-    const slot = ownDescriptor(roster, AEGIS_STRING(index), 'Aegis roster');
+    const slot = ownDescriptor(roster, AEGIS_STRING(index), 'Aegis roster', null, sourceReadSet);
     if (!slot) {
       fail('roster[' + index + ']', 'missing_own_data',
         'Aegis roster entries must be explicit own data elements');
@@ -232,30 +299,30 @@ function listAegisRecipientSets(roster, actor) {
         'Aegis roster entries must be combatant records');
     }
     const label = 'Aegis roster[' + index + ']';
-    const id = primitiveIdentity(readOwnData(unit, 'id', label).value, 'id', label);
-    const side = primitiveIdentity(readOwnData(unit, 'side', label).value, 'side', label);
-    const alive = readOwnData(unit, 'alive', label, { required: false });
-    const hp = readOwnData(unit, 'hp', label, { required: false });
+    const id = primitiveIdentity(readOwnData(unit, 'id', label, {}, sourceReadSet).value, 'id', label);
+    const side = primitiveIdentity(readOwnData(unit, 'side', label, {}, sourceReadSet).value, 'side', label);
+    const alive = readOwnData(unit, 'alive', label, { required: false }, sourceReadSet);
+    const hp = readOwnData(unit, 'hp', label, { required: false }, sourceReadSet);
     // A roster entry must carry an explicit vacancy disposition. Do not
     // infer "not vacant" from a Proxy-reported prototype: an extensible Proxy
     // can legally report null while its target inherits slotVacant=true.
-    const slotVacant = readOwnData(unit, 'slotVacant', label, { recipientId: id });
+    const slotVacant = readOwnData(unit, 'slotVacant', label, { recipientId: id }, sourceReadSet);
     if (typeof slotVacant.value !== 'boolean') {
       fail('slotVacant', 'invalid_value', label + '.slotVacant must be boolean', id);
     }
     if (slotVacant.value) continue;
 
-    const ledgerDescriptor = readOwnData(unit, 'aegisProtections', label, { recipientId: id });
+    const ledgerDescriptor = readOwnData(unit, 'aegisProtections', label, { recipientId: id }, sourceReadSet);
     // Snapshot caller-owned links before invoking the canonical Engine
     // validator. No Proxy or mutable page array reaches that downstream
     // consumer after the first descriptor trap.
     const sourceLedgerLength = readArrayLength(
-      ledgerDescriptor.value, label + '.aegisProtections', AEGIS_MAX_LEDGER_LENGTH
+      ledgerDescriptor.value, label + '.aegisProtections', AEGIS_MAX_LEDGER_LENGTH, sourceReadSet
     );
     const ledger = new AEGIS_ARRAY();
     for (let linkIndex = 0; linkIndex < sourceLedgerLength; linkIndex += 1) {
       const linkDescriptor = ownDescriptor(
-        ledgerDescriptor.value, AEGIS_STRING(linkIndex), label + '.aegisProtections', id
+        ledgerDescriptor.value, AEGIS_STRING(linkIndex), label + '.aegisProtections', id, sourceReadSet
       );
       if (!linkDescriptor || !hasOwn(linkDescriptor, 'value')) {
         fail('aegisProtections', 'invalid_element',
@@ -272,13 +339,13 @@ function listAegisRecipientSets(roster, actor) {
         if (fieldIndex === 1) field = 'actionsRemaining';
         else if (fieldIndex === 2) field = 'sacredOathExtended';
         const value = readOwnData(sourceLink, field,
-          label + '.aegisProtections[' + linkIndex + ']', { recipientId: id });
+          label + '.aegisProtections[' + linkIndex + ']', { recipientId: id }, sourceReadSet);
         AEGIS_DEFINE_PROPERTY(link, field, {
           value: value.value, enumerable: true, writable: true, configurable: true
         });
       }
       const source = readOwnData(sourceLink, 'source',
-        label + '.aegisProtections[' + linkIndex + ']', { required: false, recipientId: id });
+        label + '.aegisProtections[' + linkIndex + ']', { required: false, recipientId: id }, sourceReadSet);
       if (source.present) {
         AEGIS_DEFINE_PROPERTY(link, 'source', {
           value: source.value, enumerable: true, writable: true, configurable: true
@@ -290,7 +357,7 @@ function listAegisRecipientSets(roster, actor) {
         fail('source', 'untrusted_missing_own_data',
           label + '.aegisProtections[' + linkIndex + '].source absence is not trusted', id);
       } else if (hasInheritedField(sourceLink, 'source',
-        label + '.aegisProtections[' + linkIndex + ']', id)) {
+        label + '.aegisProtections[' + linkIndex + ']', id, sourceReadSet)) {
         fail('source', 'inherited_property',
           label + '.aegisProtections[' + linkIndex + '].source must not be inherited', id);
       }
@@ -302,16 +369,26 @@ function listAegisRecipientSets(roster, actor) {
     });
     validateAegisProtectionState(validatorInput);
 
-    const hpValue = hp.present
-      ? typeof hp.value === 'number' && AEGIS_NUMBER_IS_FINITE(hp.value)
-        ? hp.value
-        : typeof hp.value === 'string'
-          && AEGIS_REFLECT_APPLY(AEGIS_STRING_TRIM, hp.value, []).length > 0
-          && AEGIS_NUMBER_IS_FINITE(AEGIS_NUMBER(hp.value))
-            ? AEGIS_NUMBER(hp.value) : 0
-      : 0;
-    if (!alive.present || alive.value !== true || hpValue <= 0
-        || side !== actorSide || id === actorId) continue;
+    // Recipient eligibility is decision-bearing state, not a display
+    // fallback. Unknown, malformed or contradictory life state must remain
+    // unresolved instead of being coerced to a dead/zero-HP recipient.
+    const isSameSideNonActor = side === actorSide && id !== actorId;
+    if (isSameSideNonActor) {
+      if (!alive.present || typeof alive.value !== 'boolean') {
+        fail('alive', 'invalid_value',
+          label + '.alive must be an explicit boolean for Aegis recipient enumeration', id);
+      }
+      if (!hp.present || typeof hp.value !== 'number'
+          || !AEGIS_NUMBER_IS_FINITE(hp.value) || hp.value < 0) {
+        fail('hp', 'invalid_value',
+          label + '.hp must be an explicit finite nonnegative number for Aegis recipient enumeration', id);
+      }
+      if (alive.value !== (hp.value > 0)) {
+        fail('alive', 'inconsistent_value',
+          label + '.alive must agree with its explicit hp value', id);
+      }
+    }
+    if (!isSameSideNonActor || alive.value !== true || hp.value <= 0) continue;
 
     let available = true;
     const ledgerLength = readArrayLength(ledger, label + '.aegisProtections', AEGIS_MAX_LEDGER_LENGTH);
@@ -349,7 +426,13 @@ function listAegisRecipientSets(roster, actor) {
       appendOwn(sets, sets.length, pair);
     }
   }
-  return sortRecipientSets(sets);
+  const sortedSets = sortRecipientSets(sets);
+  // Detached link records are decision inputs, not permission to ignore later
+  // caller-owned Proxy changes. Revalidate the original roster, participant,
+  // parent ledger, array length/slots and decision-bearing link fields before
+  // returning any recipient set. Changed evidence is mapped to unresolved.
+  validateSourceReadSet(sourceReadSet);
+  return sortedSets;
 }
 
 module.exports = Object.freeze({ aegisRecipientSetKey, listAegisRecipientSets });
