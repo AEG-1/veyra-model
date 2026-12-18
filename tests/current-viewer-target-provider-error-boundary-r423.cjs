@@ -478,11 +478,14 @@ function runPoisonedR423Fixture({ skillName, skillKind, targetType, rows, identi
   const link = new Proxy(rawLink, {
     getOwnPropertyDescriptor(target, key) {
       descriptorReads += 1;
-      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      // This trap executes after the fixture intentionally poisons the page's
+      // global Reflect binding. Use the test's captured intrinsic so the
+      // caller-side mutation itself still completes.
+      const descriptor = NativeReflect.getOwnPropertyDescriptor(target, key);
       if (key === 'sacredOathExtended' && !changed) {
         changed = true;
-        Reflect.defineProperty(target, 'actionsRemaining', {
-          ...Reflect.getOwnPropertyDescriptor(target, 'actionsRemaining'),
+        NativeReflect.defineProperty(target, 'actionsRemaining', {
+          ...NativeReflect.getOwnPropertyDescriptor(target, 'actionsRemaining'),
           value: 1
         });
       }
