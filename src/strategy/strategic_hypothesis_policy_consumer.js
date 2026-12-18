@@ -730,6 +730,9 @@ function scoreStrategicMovesAcrossReadinessHypotheses(options = {}) {
     status: recommendation.status,
     source: CURRENT_VIEWER_READINESS_SOURCE,
     authority: CURRENT_VIEWER_READINESS_AUTHORITY,
+    candidateProvider: baselineAnalysis.candidateProvider,
+    provenanceAuthenticatedByAdapter:
+      baselineAnalysis.candidateProvider?.provenanceAuthenticatedByAdapter === true,
     interpretation: 'counterfactual_candidate_suppression_only',
     observationCoverage: {
       complete: coverageComplete,
