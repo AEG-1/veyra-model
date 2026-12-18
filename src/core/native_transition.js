@@ -16,7 +16,7 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
-  cloneNativeSnapshotCombatants, advanceAegisProtectionAction,
+  cloneNativeSnapshotCombatants, cloneCombatantsPreservingExistingOwnership, advanceAegisProtectionAction,
   advanceApplierAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook } = __require("src/core/skill_rules.js");
 const NativeTokenTransitionContract = __require("src/core/native_token_transition_contract.js");
@@ -3142,7 +3142,8 @@ function createNativeStochasticSearchRuntime({
     order, legalActionsProvider, prepareActorTurn: resolvedPrepareActorTurn,
     initialActorId, initialActorIdProvider, maxCycles,
     cycleEligibility, initialCycleEligibleActorIds,
-    initialCycleEligibleActorIdsProvider, cycleStartConfirmed
+    initialCycleEligibleActorIdsProvider, cycleStartConfirmed,
+    cloneOwnedRoster: cloneCombatantsPreservingExistingOwnership
   });
   return {
     order,
