@@ -46,25 +46,35 @@ for (const testPath of PARALLEL_TESTS) {
   assert.ok(TEST_GROUPS['training-evaluation'].includes(testPath),
     `parallel test must remain in the canonical training-evaluation group: ${testPath}`);
 }
-const markLifecycleIndex = TEST_GROUPS['training-evaluation']
-  .indexOf('tests/opponent-policy-engine-brand-guilt-r824.cjs');
+const markLifecycleTest = 'tests/opponent-policy-engine-brand-guilt-r824.cjs';
+const markLifecycleIndex = TEST_GROUPS['training-evaluation'].indexOf(markLifecycleTest);
 assert.ok(markLifecycleIndex >= 0, 'R824 mark-lifecycle preflight must remain registered');
-for (const testPath of PARALLEL_TESTS) {
-  assert.ok(
-    markLifecycleIndex < TEST_GROUPS['training-evaluation'].indexOf(testPath),
-    `R824 mark-lifecycle preflight must run before parallel rollout fixture: ${testPath}`
-  );
-}
-
 const fullTrainingPlan = resolveGroupPlan('training-evaluation');
+assert.deepEqual(fullTrainingPlan.preflightTests, [markLifecycleTest],
+  'the mark-lifecycle guard is the only preflight that must finish before heavy R824 fixtures');
+assert.ok(!fullTrainingPlan.serialTests.includes(markLifecycleTest));
 assert.deepEqual(fullTrainingPlan.deferredTests, []);
 assert.deepEqual(fullTrainingPlan.parallelTests, PARALLEL_TESTS);
+for (const testPath of PARALLEL_TESTS) {
+  assert.ok(TEST_GROUPS['training-evaluation'].indexOf(markLifecycleTest)
+    < TEST_GROUPS['training-evaluation'].indexOf(testPath),
+  `R824 mark-lifecycle preflight must precede parallel rollout fixture: ${testPath}`);
+}
 const fastTrainingPlan = resolveGroupPlan('training-evaluation', { fast: true });
+assert.deepEqual(fastTrainingPlan.preflightTests, [markLifecycleTest]);
 assert.deepEqual(fastTrainingPlan.parallelTests, []);
 assert.deepEqual(fastTrainingPlan.deferredTests, PARALLEL_TESTS);
-assert.equal(fastTrainingPlan.serialTests.length + fastTrainingPlan.deferredTests.length,
-  TEST_GROUPS['training-evaluation'].length,
+assert.equal(fastTrainingPlan.preflightTests.length + fastTrainingPlan.serialTests.length
+  + fastTrainingPlan.deferredTests.length, TEST_GROUPS['training-evaluation'].length,
   'Draft fast mode may defer only the explicitly inventoried heavy fixtures');
+assert.equal(fullTrainingPlan.preflightTests.length + fullTrainingPlan.serialTests.length
+  + fullTrainingPlan.parallelTests.length, TEST_GROUPS['training-evaluation'].length,
+  'full validation must schedule every registered test exactly once');
+for (const testPath of PARALLEL_TESTS) {
+  assert.ok(!fullTrainingPlan.preflightTests.includes(testPath));
+  assert.ok(!fullTrainingPlan.serialTests.includes(testPath));
+}
+
 for (const groupName of EXPECTED_GROUPS.filter(name => name !== 'training-evaluation')) {
   assert.deepEqual(resolveGroupPlan(groupName, { fast: true }).deferredTests, []);
 }
