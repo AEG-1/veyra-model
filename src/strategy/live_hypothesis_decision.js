@@ -2,7 +2,7 @@
 
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
-const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
+const EVIDENCE_CLASSES = liveProviderSetFromArray(['observed_context', 'cross_source_inference', 'simulator_assumption']);
 
 // The Native empty-set proof is evaluated after caller-supplied provider traps.
 // Capture the minimal descriptor/array/numeric operations it needs up front.
@@ -111,6 +111,13 @@ function liveProviderSetHas(set, value) {
 }
 function liveProviderSetAdd(set, value) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_SET_ADD, set, [value]);
+}
+function liveProviderSetFromArray(values) {
+  const result = new LIVE_PROVIDER_SET();
+  for (let index = 0; index < values.length; index += 1) {
+    liveProviderSetAdd(result, values[index]);
+  }
+  return result;
 }
 function liveProviderMapHas(map, key) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_MAP_HAS, map, [key]);
@@ -1543,7 +1550,7 @@ function buildLiveHypothesisSet({
       record(option, 'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']');
       if (typeof option.id !== 'string' || !liveProviderStringTrim(option.id)
           || typeof option.assumption !== 'string' || !liveProviderStringTrim(option.assumption)
-          || !EVIDENCE_CLASSES.has(option.evidenceClass)
+          || !liveProviderSetHas(EVIDENCE_CLASSES, option.evidenceClass)
           || !LIVE_EMPTY_ARRAY_IS_ARRAY(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
