@@ -260,6 +260,20 @@ function fail(code, message, details = {}) {
   throw error;
 }
 
+function tokenBoundaryDeepFreeze(value, seen = new TOKEN_BOUNDARY_WEAK_MAP_CONSTRUCTOR()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (tokenBoundaryWeakMapGet(seen, value)) return value;
+  tokenBoundaryWeakMapSet(seen, value, true);
+  const keys = TOKEN_BOUNDARY_REFLECT_OWN_KEYS(value);
+  for (let index = 0; index < keys.length; index += 1) {
+    const descriptor = TOKEN_BOUNDARY_GET_OWN_PROPERTY_DESCRIPTOR(value, keys[index]);
+    if (descriptor && tokenBoundaryHasOwn(descriptor, 'value')) {
+      tokenBoundaryDeepFreeze(descriptor.value, seen);
+    }
+  }
+  return TOKEN_BOUNDARY_OBJECT_FREEZE(value);
+}
+
 function tokenBoundaryClone(value) {
   if (typeof TOKEN_BOUNDARY_STRUCTURED_CLONE !== 'function') {
     fail('STRATEGY_NATIVE_ROSTER_CLONE_UNAVAILABLE',
@@ -4000,7 +4014,7 @@ function createNativeLegalActionProvider({
       };
       skillDispositionByName.set(skillName, disposition);
     }
-    const nativeDecisionMetadata = Object.freeze({
+    const nativeDecisionMetadata = tokenBoundaryDeepFreeze({
       actorId: String(actorId),
       decisionKey: decisionBinding?.decisionKey ?? runtimeInventory.evidence?.decisionKey ?? null,
       decisionBinding: decisionBinding ? Object.freeze(tokenBoundaryClone(decisionBinding)) : null,
