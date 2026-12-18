@@ -838,17 +838,17 @@ function isIncompleteEngineStateError(error) {
 }
 
 function chooseStrategicMove(input = {}) {
-  assertActorFeatureKnownness(input);
+  const request = assertActorFeatureKnownness(input);
   try {
     return strategicPolicy.chooseStrategicMove({
-      ...input,
+      ...request,
       actionValueModel: model,
       actionFeatureProvider: ({ observation, candidate } = {}) =>
         buildActionValueFeatures(observation, candidate)
     });
   } catch (error) {
     if (!isIncompleteEngineStateError(error)) throw error;
-    return incompleteEngineStateDecision(input, error);
+    return incompleteEngineStateDecision(request, error);
   }
 }
 // Hypothesis worlds need to be ranked by mechanics that actually consume
@@ -858,40 +858,45 @@ function chooseStrategicMove(input = {}) {
 // unchanged and expose the deterministic Engine utility as a separate,
 // explicitly heuristic hypothesis scorer.
 function chooseMechanicsMove(input = {}) {
-  if (!input || typeof input !== 'object' || runtimeArrayIsArray(input)) {
-    throw new TypeError('mechanics hypothesis move input must be an object');
-  }
-  if (!runtimeArrayIsArray(input.legalActions) || input.legalActions.length === 0) {
+  const captured = capturePolicyDecisionRequest(input);
+  throwActorFeatureKnownnessError(captured.unknownInputs);
+  const request = captured.request;
+  const actions = request.legalActions;
+  const actionArrayCheck = policyIsArray(actions);
+  if (actionArrayCheck.status !== 'data' || !actionArrayCheck.value || actions.length === 0) {
     throw new TypeError('mechanics hypothesis chooser requires the caller-verified legal candidate array');
   }
   let result;
   try {
     result = strategicPolicy.chooseStrategicMove({
-      ...input,
+      ...request,
       actionValueModel: null,
       actionFeatureProvider: null
     });
   } catch (error) {
     if (!isIncompleteEngineStateError(error)) throw error;
-    result = incompleteEngineStateDecision(input, error);
+    result = incompleteEngineStateDecision(request, error);
   }
-  if (!runtimeArrayIsArray(result.rankedActions) || result.rankedActions.length !== input.legalActions.length) {
+  const rankedArrayCheck = policyIsArray(result.rankedActions);
+  if (rankedArrayCheck.status !== 'data' || !rankedArrayCheck.value
+      || result.rankedActions.length !== actions.length) {
     throw new TypeError('mechanics hypothesis chooser must score the complete caller-verified candidate array');
   }
   const seen = new POLICY_RUNTIME_INTRINSICS.setConstructor();
   let seenCandidateCount = 0;
   const rankedActions = runtimeArrayMap(result.rankedActions, row => {
     const index = row?._sourceCandidateIndex;
-    if (!POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(index) || index < 0 || index >= input.legalActions.length || runtimeSetHas(seen, index)) {
+    if (!POLICY_RUNTIME_INTRINSICS.numberIsSafeInteger(index)
+        || index < 0 || index >= actions.length || runtimeSetHas(seen, index)) {
       throw new TypeError('mechanics hypothesis chooser returned an invalid source candidate index');
     }
     runtimeSetAdd(seen, index);
     seenCandidateCount += 1;
     // The policy evaluates its normalized copy, but hypothesis aggregation
     // must see the exact object from the independent current-viewer provider.
-    return { ...row, action: input.legalActions[index] };
+    return { ...row, action: actions[index] };
   });
-  if (seenCandidateCount !== input.legalActions.length) {
+  if (seenCandidateCount !== actions.length) {
     throw new TypeError('mechanics hypothesis chooser omitted a caller-verified candidate');
   }
   return {
@@ -902,6 +907,7 @@ function chooseMechanicsMove(input = {}) {
     chosenAction: result.chosenAction == null ? null : rankedActions[0].action
   };
 }
+
 function withPolicySelector(options = {}) {
   if (!options || typeof options !== 'object' || runtimeArrayIsArray(options)) {
     throw new TypeError('runtime factory options must be an object');
