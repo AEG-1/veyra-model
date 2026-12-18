@@ -8,6 +8,7 @@
  * module and callable names describe the maintained responsibility.
  */
 const { getSkill, classesForSkill, skillBook } = __require('src/core/skill_rules.js');
+const NativeTokenTransitionContract = __require('src/core/native_token_transition_contract.js');
 
 // Capture the operations used by source-field completeness checks before page
 // code can poison same-realm built-ins between bootstrap and lazy provider use.
@@ -552,15 +553,27 @@ function exactActorLedger(actor, context = {}) {
   return inputs;
 }
 
-function tokenTransition(actor, cost) {
-  return {
-    cost,
-    gain: 0,
-    max: actor.tokensMax,
-    costPhase: 'before_action',
-    gainPhase: 'after_action',
-    gainOnlyIfActorAlive: true
-  };
+function tokenTransition(actor, skillName, cost) {
+  const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+    transition: {
+      cost,
+      gain: 0,
+      max: actor.tokensMax,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    skillName,
+    canonicalCost: cost,
+    suppliedSkillCost: cost,
+    suppliedSkillCostDeclared: true,
+    actorId: actor.id,
+    actorTokens: actor.tokens,
+    actorTokensMaxPresent: true,
+    actorTokensMaxValue: actor.tokensMax,
+    tokenLedgerStateErrorCode: 'STRATEGY_TOKEN_STATE_INVALID'
+  });
+  return prepared.tokenTransition;
 }
 
 function skillCostIsCanonical(skill, canonical) {
@@ -695,7 +708,7 @@ function buildHealEnvelope(args, binding, canonical) {
     decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
     turnBonus: 1,
     resourceTransition: null,
-    tokenTransition: tokenTransition(actor, canonical.cost),
+    tokenTransition: tokenTransition(actor, skill.name, canonical.cost),
     evidence: {
       turnBonus: 'native Heal support-action cadence rule: turnBonus=1',
       resourceTransition: 'R189 Heal rule: no advanced-resource transition',
@@ -908,7 +921,7 @@ function buildAttackEnvelope(args, binding, canonical) {
     decisionBinding: cloneActionEnvelopeDecisionBinding(binding),
     turnBonus: 1,
     resourceTransition: resource.transition,
-    tokenTransition: tokenTransition(actor, canonical.cost),
+    tokenTransition: tokenTransition(actor, skill.name, canonical.cost),
     procConfig: [],
     procCatalogComplete: true,
     evidence: {
