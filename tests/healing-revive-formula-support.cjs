@@ -1439,6 +1439,55 @@ async function main() {
     field + ' destination rejection must preserve HP, alive, aggregate shield and Revive ledger');
   }
 
+  // Descriptor-preflight also rejects a target HP accessor before its
+  // callback can mutate a separately preflighted caller transaction (for
+  // example, Black Sky Rain's caster queue) after the damage has committed.
+  {
+    const target = makeCombatant('r402-damage-hp-accessor', 'ally', {
+      hp: 0, maxHP: 1000, className: 'Paladin'
+    });
+    assert.equal(api.effects.reviveUnit(target).revived, true);
+    const beforeDescriptors = Object.getOwnPropertyDescriptors(target);
+    const beforeState = {
+      alive: target.alive,
+      shield: target.shield,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns
+    };
+    let hpGetterCalls = 0;
+    Object.defineProperty(target, 'hp', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        hpGetterCalls += 1;
+        return 100;
+      }
+    });
+    const accessorDescriptors = Object.getOwnPropertyDescriptors(target);
+    assert.throws(
+      () => api.effects.applyDamage(target, 125, {
+        source: 'r402-damage-hp-accessor-preflight',
+        tag: 'death_test'
+      }),
+      error => error.code === 'STRATEGY_DAMAGE_COMMIT_STATE_INVALID'
+        && error.field === 'hp' && error.reason === 'accessor',
+      'HP accessors must reject before shield absorption or caller-owned callbacks'
+    );
+    assert.equal(hpGetterCalls, 0,
+      'damage preflight must never invoke a target HP getter');
+    assert.deepEqual(Object.getOwnPropertyDescriptors(target), accessorDescriptors,
+      'rejected HP accessor must preserve the complete own descriptor graph');
+    assert.deepEqual({
+      alive: target.alive,
+      shield: target.shield,
+      reviveShieldAmount: target.reviveShieldAmount,
+      reviveShieldTurns: target.reviveShieldTurns
+    }, beforeState,
+    'HP accessor rejection must preserve alive, shield and Revive ledger state');
+    assert.equal(beforeDescriptors.hp.value, 100,
+      'the fixture starts with a plain data HP value before installing its accessor');
+  }
+
   // An active Revive tuple on a Proxy wrapper is not Engine-owned identity.
   // Reject it before any property get trap can run or damage can be applied.
   const proxiedReviveDeathTarget = makeCombatant('proxied-revive-death-cleanup', 'ally', {
