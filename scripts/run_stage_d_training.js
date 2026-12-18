@@ -35,7 +35,7 @@ const WPR_FEATURE_PROVIDER_ID = IS_R557_V4
 const GAME_AI_VERSION = 'stage-d-game-ai-r376-rotation-with-legal-fallback-v1';
 const ENGINE_FIRST_VERSION = 'stage-d-engine-first-legal-baseline-v1';
 const ENGINE_LAST_VERSION = 'stage-d-engine-last-legal-baseline-v1';
-const ACTION_FEATURE_SCHEMA = 'veyra.stage_d.actor_observable_action_features.v1';
+const ACTION_FEATURE_SCHEMA = 'veyra.stage_d.actor_observable_action_features.v2';
 
 let STACK = null;
 function resetTrainingModulesForTest() {
@@ -51,12 +51,13 @@ function trainingModules() {
   const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source.js'));
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
   const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr.js'));
+  const AdvancedResource = require(path.join(ROOT, 'src/core/advanced_resource.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
   const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
   const R550 = require(path.join(ROOT, 'scripts/candidate_coverage_bridge.js'));
-  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, AdvancedResource, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
   return STACK;
 }
 
@@ -478,8 +479,10 @@ const LOCKED_SOURCE_PATHS_V4 = Object.freeze([
   'config/engine-module-inventory.json',
   'src/core/native_token_transition_contract.js',
   'src/core/native_transition.js',
+  'src/core/advanced_resource.js',
   'src/core/engine.js',
   'tests/current-viewer-token-cost-evidence.cjs',
+  'tests/advanced-resource-alias-consistency.cjs',
   'tests/cost-resource-formula-support.cjs',
   'tests/native-action-target-identity-contract-r817.cjs',
   'tests/native-token-ledger-settlement-transaction-contract.cjs',
@@ -1664,6 +1667,14 @@ function createFeatureSchema(skillNames) {
     'actor_resource_known', 'actor_resource_fraction',
     'candidate_cost_known', 'candidate_cost',
     'candidate_resource_cost_known', 'candidate_resource_cost',
+    'candidate_resource_transition_known', 'candidate_resource_transition_present',
+    'candidate_resource_transition_delta_known', 'candidate_resource_transition_delta',
+    'candidate_resource_transition_max_known', 'candidate_resource_transition_max',
+    'candidate_resource_transition_consumed_before_gain_known',
+    'candidate_resource_transition_consumed_before_gain',
+    'candidate_resource_transition_gain_allowed_known', 'candidate_resource_transition_gain_allowed',
+    'candidate_resource_transition_requested_gain_known', 'candidate_resource_transition_requested_gain',
+    'candidate_resource_transition_applied_gain_known', 'candidate_resource_transition_applied_gain',
     'candidate_target_known', 'candidate_target_count_known', 'candidate_kind_known',
     'candidate_target_count',
     'candidate_target_is_self', 'candidate_target_is_opponent',
@@ -1712,6 +1723,7 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
     ? sideStats.opponent.hpFractions.reduce((sum, row) => sum + row, 0) / sideStats.opponent.hpFractions.length : 0;
   const actorRef = observation.perspective?.actorRef;
   const actor = observation.units.find(unit => unit.ref === actorRef);
+  const resourceTransitionActor = actor && actor.side === 'self' ? actor : null;
   if (actor && actor.side === 'self') {
     const hp = numeric(actor.public?.hp);
     const maxHp = numeric(actor.public?.maxHP);
@@ -1745,6 +1757,81 @@ function buildActionFeatures(observation, candidate, mode, featureNames, skillNa
   if (resourceCost !== null) {
     values.candidate_resource_cost_known = 1;
     values.candidate_resource_cost = resourceCost;
+  }
+
+  // Distinguish omitted transition evidence from an explicit no-transition
+  // action. For present transitions, preview through the shared Engine
+  // reducer; if the actor's resource ledger is incomplete, preserve known
+  // presence while leaving the effect unknown rather than fabricating zero.
+  let transitionDescriptor;
+  try {
+    transitionDescriptor = Object.getOwnPropertyDescriptor(candidate, 'resourceTransition');
+  } catch (_transitionDescriptorError) {
+    transitionDescriptor = null;
+  }
+  if (transitionDescriptor && Object.prototype.hasOwnProperty.call(transitionDescriptor, 'value')
+      && transitionDescriptor.value !== undefined) {
+    const transition = transitionDescriptor.value;
+    values.candidate_resource_transition_known = 1;
+    if (transition === null) {
+      values.candidate_resource_transition_delta_known = 1;
+      values.candidate_resource_transition_delta = 0;
+    } else {
+      values.candidate_resource_transition_present = 1;
+      if (resourceTransitionActor) {
+        const formulaTransition = !!transition && typeof transition === 'object'
+          && !!transition.formula;
+        const requiresAliveKnown = !formulaTransition && transition.gainOnlyIfAlive !== false;
+        let actorAliveKnown = false;
+        if (!requiresAliveKnown) {
+          actorAliveKnown = true;
+        } else {
+          try {
+            const aliveDescriptor = Object.getOwnPropertyDescriptor(
+              resourceTransitionActor.public, 'alive'
+            );
+            actorAliveKnown = !!aliveDescriptor
+              && Object.prototype.hasOwnProperty.call(aliveDescriptor, 'value')
+              && typeof aliveDescriptor.value === 'boolean';
+          } catch (_aliveDescriptorError) {
+            actorAliveKnown = false;
+          }
+        }
+        if (actorAliveKnown) {
+          try {
+            const preview = trainingModules().AdvancedResource.previewResourceTransition(
+              resourceTransitionActor.public, transition
+            );
+            if (preview) {
+              values.candidate_resource_transition_delta_known = 1;
+              values.candidate_resource_transition_delta = preview.delta;
+              values.candidate_resource_transition_max_known = 1;
+              values.candidate_resource_transition_max = preview.max;
+              if (typeof preview.consumedBeforeGain === 'boolean') {
+                values.candidate_resource_transition_consumed_before_gain_known = 1;
+                values.candidate_resource_transition_consumed_before_gain =
+                  preview.consumedBeforeGain ? 1 : 0;
+              }
+              if (typeof preview.gainAllowed === 'boolean') {
+                values.candidate_resource_transition_gain_allowed_known = 1;
+                values.candidate_resource_transition_gain_allowed = preview.gainAllowed ? 1 : 0;
+              }
+              if (typeof preview.requestedGain === 'number') {
+                values.candidate_resource_transition_requested_gain_known = 1;
+                values.candidate_resource_transition_requested_gain = preview.requestedGain;
+              }
+              if (typeof preview.appliedGain === 'number') {
+                values.candidate_resource_transition_applied_gain_known = 1;
+                values.candidate_resource_transition_applied_gain = preview.appliedGain;
+              }
+            }
+          } catch (_transitionPreviewError) {
+            // A malformed transition or incomplete actor resource ledger is
+            // unknown to the feature model, not a zero-delta action.
+          }
+        }
+      }
+    }
   }
   const targets = [];
   if (typeof candidate.target === 'string') targets.push(candidate.target);
