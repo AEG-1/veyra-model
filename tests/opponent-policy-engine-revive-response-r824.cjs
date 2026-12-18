@@ -14,6 +14,7 @@ const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const GameAI = global.__require('training/opponents/game_ai_behavior_policy_r376.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
+const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
 
 const DIGEST = value => String(value).repeat(64);
 const ROOT_ID = 'r824-revive-root-paladin';
@@ -1180,6 +1181,76 @@ assert.deepEqual(actorScopedRevivePolicy.describe().actorReviveTargetRules, {
     error => error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
     'a numeric string must not be coerced into observed Revive recipient maxHP'
   );
+}
+
+// The strategic decision consumer normalizes the roster before its
+// deterministic attack preview. An exact Effects-issued combatant with an
+// active Revive tuple must retain its private ownership capability through
+// that first snapshot boundary; a Proxy wrapper around the same object must
+// not inherit the capability.
+{
+  function makeStrategicPolicyRoster({ wrapTarget = false } = {}) {
+    const actor = makeCombatant({
+      id: 'r824-strategic-policy-revive-actor',
+      side: 'ally',
+      className: 'Paladin',
+      position: 1,
+      hp: 50000,
+      maxHP: 50000,
+      attackCore: 12000,
+      defenseCore: 1000
+    });
+    const target = makeCombatant({
+      id: 'r824-strategic-policy-revive-target',
+      side: 'enemy',
+      className: 'Paladin',
+      position: 1,
+      hp: 50000,
+      maxHP: 50000,
+      attackCore: 1000,
+      defenseCore: 1000
+    });
+    target.shield = 250;
+    target.reviveShieldAmount = 250;
+    target.reviveShieldTurns = 1;
+    assert.equal(effects.validateTauntState(actor).turns, 0);
+    const presentedTarget = wrapTarget ? new Proxy(target, {}) : target;
+    return [actor, presentedTarget];
+  }
+
+  const ownedRoster = makeStrategicPolicyRoster();
+  const strategicDecision = StrategicPolicy.chooseStrategicMove({
+    state: { combatants: ownedRoster },
+    actorId: ownedRoster[0].id,
+    legalActions: [{
+      actorId: ownedRoster[0].id,
+      targetId: ownedRoster[1].id,
+      skill: 'Slash'
+    }],
+    luckSamples: 0,
+    randomSeed: 8241501
+  });
+  assert.equal(strategicDecision.selectionStatus, 'ranked',
+    'StrategicPolicy must preserve exact Effects identity through roster normalization and deterministic attack preview');
+  assert.equal(strategicDecision.rankedActions.length, 1);
+  assert.equal(strategicDecision.rankedActions[0].rankingEligible, true);
+  assert.equal(ownedRoster[1].reviveShieldTurns, 1,
+    'forecasting must not consume the caller-owned Revive clock');
+
+  const wrappedRoster = makeStrategicPolicyRoster({ wrapTarget: true });
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: { combatants: wrappedRoster },
+    actorId: wrappedRoster[0].id,
+    legalActions: [{
+      actorId: wrappedRoster[0].id,
+      targetId: wrappedRoster[1].id,
+      skill: 'Slash'
+    }],
+    luckSamples: 0,
+    randomSeed: 8241502
+  }), error => error?.code === 'STRATEGY_REVIVE_SHIELD_DAMAGE_STATE_INVALID'
+    && error.reason === 'active_state_untrusted',
+  'a Proxy wrapper must not acquire Effects ownership during StrategicPolicy materialization');
 }
 
 console.log(
