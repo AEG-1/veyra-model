@@ -795,7 +795,7 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
   const FIXTURE_EVIDENCE =
     'TEST-ONLY synthetic R824 R388 max-HP-rider world; not observed opponent behavior or source-backed legality evidence';
   const POLICY_SEED = 38801;
-  const DIGEST = value => String(value).repeat(64);
+  const DIGEST = value => runner.hashJson({ fixture: value });
   const CHAOS_EVIDENCE_REF = 'TEST-ONLY:r824-r388-chaos-owner-start-inputs';
   const CHAOS_EVIDENCE_SHA256 = DIGEST('8');
   const CHAOS_OWNER_START_PROVIDER_ID = 'r824-r388-synthetic-chaos-owner-start';
