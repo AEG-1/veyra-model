@@ -860,9 +860,14 @@ const aegisObservedLogIds = [];
         if (!sourceStates.valid || !sourceStates.value
             || typeof sourceStates.value !== 'object'
             || LIVE_MECHANICS_ARRAY_IS_ARRAY(sourceStates.value)) return null;
-        const stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
-          sourceStates.value, 'aegisProtections'
-        );
+        let stateDescriptor;
+        try {
+          stateDescriptor = LIVE_MECHANICS_GET_OWN_PROPERTY_DESCRIPTOR(
+            sourceStates.value, 'aegisProtections'
+          );
+        } catch (_stateReflectionFailure) {
+          return null;
+        }
         if (stateDescriptor) {
           if (!hasOwnDataDescriptorValue(stateDescriptor) || stateDescriptor.enumerable !== true
               || typeof stateDescriptor.value !== 'string') return null;
