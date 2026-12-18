@@ -1513,6 +1513,7 @@ module.exports = {
   auditHiddenProfileDomainContract,
   buildOpponentRuntimeStateBelief,
   projectOpponentRuntimeStateFeatures,
-  projectResponseEventSequenceR246: LiveCombatStatObservationR246.projectResponseEventSequenceR246
+  projectResponseEventSequenceR246: LiveCombatStatObservationR246.projectResponseEventSequenceR246,
+  projectTauntLifecycleContextR246: LiveCombatStatObservationR246.projectTauntLifecycleContextR246
 };
 
