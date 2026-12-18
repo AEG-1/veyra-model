@@ -1472,9 +1472,13 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
 
   function frostfireMaterializerStateIsUncopyable(row, descriptors) {
     const ledger = descriptors.frostfireEffects;
-    // Never erase an accessor/non-enumerable own ledger: that would turn an
-    // unknown current status into an apparently empty Engine baseline.
+    const sidecar = descriptors.frostfireEffectsFieldState;
+    // Never erase an accessor/non-enumerable own ledger or knownness sidecar:
+    // both would turn an unknown current status into an apparently empty
+    // Engine baseline after the row is detached.
     if (ledger && (!hasOwnDataDescriptorValue(ledger) || ledger.enumerable !== true)) return true;
+    if (sidecar && (!hasOwnDataDescriptorValue(sidecar) || sidecar.enumerable !== true
+        || typeof sidecar.value !== 'string')) return true;
 
     let rowPrototype;
     try {
@@ -1530,11 +1534,12 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
         return null;
       }
       // The later materializer receives a plain descriptor snapshot. Before
-      // discarding the source prototype/map, prove that neither carries a
-      // hidden Frostfire ledger or a contradictory legacy knownness tag.
-      // Otherwise a forged top-level 'absent' sidecar could survive while the
-      // inherited/accessor source member disappears during this projection.
-      if (frostfireMaterializerStateIsUncopyable(row, descriptors)) return null;
+      // discarding the source prototype/map, classify any hidden Frostfire
+      // ledger or contradictory legacy knownness tag. Keep the unrelated
+      // baseline and other mechanics, but overwrite only the Frostfire
+      // knownness sidecar with an explicit uninspectable marker.
+      const frostfireKnownnessUninspectable =
+        frostfireMaterializerStateIsUncopyable(row, descriptors);
       const snapshot = {};
       const keys = LIVE_MECHANICS_REFLECT_OWN_KEYS(descriptors);
       for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
@@ -1572,9 +1577,15 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
           });
           continue;
         }
+        if (frostfireKnownnessUninspectable && key === 'frostfireEffectsFieldState') continue;
         if (!descriptor || !hasOwnDataDescriptorValue(descriptor) || !descriptor.enumerable) continue;
         LIVE_MECHANICS_DEFINE_PROPERTY(snapshot, key, {
           value: descriptor.value, enumerable: true, configurable: true, writable: true
+        });
+      }
+      if (frostfireKnownnessUninspectable) {
+        LIVE_MECHANICS_DEFINE_PROPERTY(snapshot, 'frostfireEffectsFieldState', {
+          value: 'uninspectable', enumerable: true, configurable: true, writable: true
         });
       }
       output[rowIndex] = snapshot;
