@@ -2309,6 +2309,86 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       'restore the exact original Math.round descriptor after the option snapshot');
   }
 
+  // The patch envelope must be captured once as own-data state. Otherwise
+  // a Proxy can pass validation with one recipient and rebind the validated
+  // Frostfire value to another recipient on the later unitId read.
+  {
+    const rebindingBaseline = structuredClone(frostfireBaseline);
+    const otherRecipient = structuredClone(rebindingBaseline.find(unit => unit.id === 'recipient'));
+    otherRecipient.id = 'other-recipient';
+    otherRecipient.frostfireEffectsFieldState = 'present';
+    otherRecipient.frostfireEffects = [{
+      remainingDamage: 3,
+      totalDamage: 5,
+      turns: 2,
+      turnsRemaining: 2
+    }];
+    rebindingBaseline.push(otherRecipient);
+
+    let unitIdGetCalls = 0;
+    let pathGetCalls = 0;
+    const rebindingPatch = new Proxy({
+      unitId: 'recipient',
+      path: ['frostfireEffects'],
+      op: 'set',
+      value: [{
+        remainingDamage: 5,
+        totalDamage: 10,
+        turns: 2,
+        turnsRemaining: 1
+      }]
+    }, {
+      get(target, key, receiver) {
+        if (key === 'unitId') {
+          unitIdGetCalls += 1;
+          return unitIdGetCalls === 1 ? 'recipient' : 'other-recipient';
+        }
+        if (key === 'path') pathGetCalls += 1;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const rebindingGroup = {
+      ...partialClockGroup,
+      options: [
+        partialClockGroup.options[0],
+        {
+          ...partialClockGroup.options[1],
+          patches: [rebindingPatch]
+        }
+      ]
+    };
+    const rebindingSet = LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: rebindingBaseline,
+      sourceCursor,
+      hypothesisGroups: [rebindingGroup]
+    });
+    assert.equal(unitIdGetCalls, 0,
+      'patch envelope capture must never read caller-controlled unitId properties');
+    assert.equal(pathGetCalls, 0,
+      'patch envelope capture must never read caller-controlled path properties');
+    const changedRecipient = rebindingSet.scenarios[1].initialState.find(
+      unit => unit.id === 'recipient'
+    );
+    const protectedRecipient = rebindingSet.scenarios[1].initialState.find(
+      unit => unit.id === 'other-recipient'
+    );
+    assert.deepEqual(changedRecipient.frostfireEffects, [{
+      remainingDamage: 5,
+      totalDamage: 10,
+      turns: 2,
+      turnsRemaining: 1
+    }], 'Frostfire materialization must remain bound to the descriptor-validated recipient');
+    assert.deepEqual(protectedRecipient.frostfireEffects, [{
+      remainingDamage: 3,
+      totalDamage: 5,
+      turns: 2,
+      turnsRemaining: 2
+    }], 'the patch must not overwrite a second source-present recipient after validation');
+  }
+
   let getterCalls = 0;
   const accessorEffect = { totalDamage: 10, turns: 2, turnsRemaining: 2 };
   Object.defineProperty(accessorEffect, 'remainingDamage', {

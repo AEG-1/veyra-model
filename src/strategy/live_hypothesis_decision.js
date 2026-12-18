@@ -602,6 +602,85 @@ function record(value, label) {
   if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) throw new TypeError(label + ' must be an object');
   return value;
 }
+
+function snapshotHypothesisPatchPath(path) {
+  let isArray;
+  let prototype;
+  let descriptors;
+  let keys;
+  try {
+    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(path);
+    if (isArray) prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(path);
+    if (isArray) descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(path);
+    if (isArray) keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+  } catch (_reflectionError) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path must be safely inspectable own-data state');
+  }
+  if (!isArray || prototype !== LIVE_EMPTY_ARRAY_PROTOTYPE) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path must be a native array');
+  }
+  const lengthDescriptor = descriptors.length;
+  if (!lengthDescriptor || lengthDescriptor.enumerable !== false
+      || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
+      || !LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+      || lengthDescriptor.value < 1 || lengthDescriptor.value > 3
+      || keys.length !== lengthDescriptor.value + 1) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path must be a bounded dense own-data array');
+  }
+  const detachedPath = new LIVE_PROVIDER_ARRAY(lengthDescriptor.value);
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const descriptor = descriptors[LIVE_EMPTY_STRING(index)];
+    if (!descriptor || descriptor.enumerable !== true
+        || !LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch path entries must be enumerable own data');
+    }
+    detachedPath[index] = descriptor.value;
+  }
+  return detachedPath;
+}
+
+function snapshotHypothesisPatchEnvelope(value) {
+  let isArray;
+  let prototype;
+  let descriptors;
+  let keys;
+  try {
+    isArray = LIVE_EMPTY_ARRAY_IS_ARRAY(value);
+    if (!isArray) prototype = LIVE_EMPTY_GET_PROTOTYPE_OF(value);
+    if (!isArray) descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(value);
+    if (!isArray) keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
+  } catch (_reflectionError) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope must be safely inspectable own-data state');
+  }
+  if (!value || typeof value !== 'object' || isArray
+      || (prototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && prototype !== null)
+      || keys.length > 32) {
+    throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope must be a bounded plain own-data record');
+  }
+  const snapshot = LIVE_PROVIDER_OBJECT_CREATE(null);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (typeof key !== 'string') {
+      throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope keys must be strings');
+    }
+    const descriptor = descriptors[key];
+    if (!descriptor) {
+      throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope descriptors must be complete');
+    }
+    if (descriptor.enumerable !== true) continue;
+    if (!LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+      throw new LIVE_PROVIDER_TYPE_ERROR('hypothesis patch envelope fields must be enumerable own data');
+    }
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(snapshot, key, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+  }
+  snapshot.path = snapshotHypothesisPatchPath(snapshot.path);
+  return snapshot;
+}
 function clone(value) {
   return structuredClone(value);
 }
@@ -1988,8 +2067,7 @@ function buildLiveHypothesisSet({
       }
       const normalizedPatches = [];
       for (let patchIndex = 0; patchIndex < option.patches.length; patchIndex += 1) {
-        const patch = option.patches[patchIndex];
-        record(patch, 'hypothesis patch');
+        const patch = snapshotHypothesisPatchEnvelope(option.patches[patchIndex]);
         const normalizedValue = validateHypothesisPatch({ ...patch, roster: baseline });
         if (patch.path[0] === 'frostfireEffects') {
           normalizedPatches[patchIndex] = {
