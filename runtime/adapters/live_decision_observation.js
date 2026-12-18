@@ -14,6 +14,15 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const { normalizeGameClientBattleState, resolveGameClientMatchIdentity } = gameClientState;
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
 const EFFECT_MEMBER_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
+const CONTROLLED_ACTOR_PROFILE_SOURCE_FIELDS = Object.freeze([
+  Object.freeze({ channel: 'attackCore', sourceField: 'attack_core_effective' }),
+  Object.freeze({ channel: 'attackEquipment', sourceField: 'equipment_attack' }),
+  Object.freeze({ channel: 'petAttackContribution', sourceField: 'pet_attack_contribution' }),
+  Object.freeze({ channel: 'defenseCore', sourceField: 'defense_core_effective' }),
+  Object.freeze({ channel: 'defenseEquipment', sourceField: 'equipment_defense' }),
+  Object.freeze({ channel: 'petDefenseContribution', sourceField: 'pet_defense_contribution' }),
+  Object.freeze({ channel: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
+]);
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -123,6 +132,178 @@ function projectCurrentRosterEffectMemberObservations(unit, { matchId, turnNo, l
   });
 }
 
+function projectCurrentViewerCombatProfile(state, eventEvidence, myBattleSide) {
+  const requiredChannelCount = CONTROLLED_ACTOR_PROFILE_SOURCE_FIELDS.length;
+  const profileIdentity = {
+    source: 'pvp_battle_state.php_via_R246_current_roster_snapshot',
+    temporalScope: 'same_response_roster_snapshot',
+    matchId: eventEvidence.matchId,
+    turnNo: eventEvidence.turnNo,
+    observedAtLogId: eventEvidence.lastLogId,
+    requiredChannelCount
+  };
+
+  // Never expose a roster profile for an opponent merely because that unit is
+  // currently acting. All four viewer/turn bindings must hold first.
+  if (state.decision.isViewerTurn !== true
+      || state.decision.meUserIdMatchesPageUserId !== true
+      || state.turn.side !== myBattleSide
+      || typeof state.turn.key !== 'string') {
+    const unavailableChannels = [];
+    for (let index = 0; index < CONTROLLED_ACTOR_PROFILE_SOURCE_FIELDS.length; index += 1) {
+      unavailableChannels.push(CONTROLLED_ACTOR_PROFILE_SOURCE_FIELDS[index].channel);
+    }
+    return {
+      schemaVersion: '1.0.0',
+      observationKind: 'controlled_actor_combat_profile_channels',
+      ...profileIdentity,
+      status: 'not_current_viewer_turn',
+      actor: null,
+      channels: null,
+      completeness: {
+        requiredChannelCount,
+        observedChannelCount: 0,
+        allRequiredSourceChannelsObserved: false,
+        unavailableChannels
+      },
+      readiness: {
+        currentViewerTurnBound: false,
+        sourceChannelsReadyForObservation: false,
+        nativeEngineBaseInputsReady: false,
+        nativeCandidateEligibilityGateReady: false,
+        reasonCode: 'current_turn_is_not_bound_to_the_current_viewer'
+      },
+      semantics: 'no_roster_profile_values_are_exported_outside_the_exact_current_viewer_turn'
+    };
+  }
+
+  let stateActor = null;
+  let stateActorMatches = 0;
+  const viewerSideRoster = state.teams[myBattleSide];
+  for (let index = 0; index < viewerSideRoster.length; index += 1) {
+    const candidate = viewerSideRoster[index];
+    if (candidate.key === state.turn.key) {
+      stateActor = candidate;
+      stateActorMatches += 1;
+    }
+  }
+  if (stateActorMatches !== 1 || !stateActor) {
+    fail('R248_CONTROLLED_PROFILE_ACTOR_BINDING_INVALID',
+      'the current viewer turn key must resolve to exactly one unit on the viewer side', {
+        actorUnitKey: state.turn.key,
+        actorSide: myBattleSide,
+        matchCount: stateActorMatches
+      });
+  }
+
+  let sourceRow = null;
+  let sourceRows = 0;
+  for (let index = 0; index < eventEvidence.rosterState.length; index += 1) {
+    const candidate = eventEvidence.rosterState[index];
+    if (candidate.unitKey === stateActor.key
+        && candidate.side === myBattleSide
+        && String(candidate.slot) === String(stateActor.slot)) {
+      sourceRow = candidate;
+      sourceRows += 1;
+    }
+  }
+  if (sourceRows !== 1 || !sourceRow
+      || sourceRow.matchId !== eventEvidence.matchId
+      || sourceRow.turnNo !== eventEvidence.turnNo
+      || sourceRow.observedAtLogId !== eventEvidence.lastLogId) {
+    fail('R248_CONTROLLED_PROFILE_SOURCE_BINDING_INVALID',
+      'the R246 profile row must match the exact R244 viewer actor and same-response watermark', {
+        actorUnitKey: stateActor.key,
+        actorSide: stateActor.side,
+        actorSlot: stateActor.slot,
+        sourceRowCount: sourceRows
+      });
+  }
+
+  const fieldStates = isRecord(sourceRow.combatStatFieldStates)
+    ? sourceRow.combatStatFieldStates : {};
+  const values = isRecord(sourceRow.combatStatValues) ? sourceRow.combatStatValues : {};
+  const channels = {};
+  const unavailableChannels = [];
+  let observedChannelCount = 0;
+
+  for (let index = 0; index < CONTROLLED_ACTOR_PROFILE_SOURCE_FIELDS.length; index += 1) {
+    const spec = CONTROLLED_ACTOR_PROFILE_SOURCE_FIELDS[index];
+    const sourceFieldState = Object.prototype.hasOwnProperty.call(fieldStates, spec.sourceField)
+      ? fieldStates[spec.sourceField] : 'not_captured';
+    const hasOwnValue = Object.prototype.hasOwnProperty.call(values, spec.sourceField);
+    const rawValue = hasOwnValue ? values[spec.sourceField] : undefined;
+    let knownness = 'not_captured';
+    let observedValue = null;
+
+    if (sourceFieldState === 'absent') {
+      knownness = 'absent';
+    } else if (sourceFieldState === 'inherited') {
+      knownness = 'inherited_not_own_data';
+    } else if (sourceFieldState === 'reflection_error') {
+      knownness = 'reflection_error';
+    } else if (!hasOwnValue) {
+      knownness = 'not_captured';
+    } else if (rawValue === null) {
+      knownness = 'explicit_null';
+    } else if (rawValue === undefined) {
+      knownness = 'explicit_undefined';
+    } else if (typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0) {
+      knownness = rawValue === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+      observedValue = rawValue;
+      observedChannelCount += 1;
+    } else {
+      knownness = typeof rawValue === 'number'
+        ? 'malformed_nonnegative_numeric_value' : 'malformed_non_numeric_value';
+    }
+
+    if (knownness !== 'observed_numeric_zero' && knownness !== 'observed_numeric_positive') {
+      unavailableChannels.push(spec.channel);
+    }
+    channels[spec.channel] = {
+      sourceField: spec.sourceField,
+      sourceFieldState,
+      sourcePath: 'teams.' + myBattleSide + '.players_by_num.' + String(stateActor.slot)
+        + '.' + spec.sourceField,
+      knownness,
+      value: observedValue,
+      evidenceClass: observedValue === null ? 'unknown' : 'observed_context',
+      temporalScope: 'same_response_roster_snapshot',
+      semantics: 'current_roster_profile_value_not_native_engine_base_stat_input'
+    };
+  }
+
+  const allRequiredSourceChannelsObserved = observedChannelCount === requiredChannelCount;
+  return {
+    schemaVersion: '1.0.0',
+    observationKind: 'controlled_actor_combat_profile_channels',
+    ...profileIdentity,
+    status: allRequiredSourceChannelsObserved ? 'all_required_source_channels_observed'
+      : observedChannelCount > 0 ? 'partial_source_channels_observed'
+        : 'no_source_channel_values_observed',
+    actor: {
+      unitKey: stateActor.key,
+      side: myBattleSide,
+      slot: String(stateActor.slot)
+    },
+    channels,
+    completeness: {
+      requiredChannelCount,
+      observedChannelCount,
+      allRequiredSourceChannelsObserved,
+      unavailableChannels
+    },
+    readiness: {
+      currentViewerTurnBound: true,
+      sourceChannelsReadyForObservation: allRequiredSourceChannelsObserved,
+      nativeEngineBaseInputsReady: false,
+      nativeCandidateEligibilityGateReady: false,
+      reasonCode: 'current_roster_profile_channels_are_not_validated_native_engine_base_stat_inputs'
+    },
+    semantics: 'effective_roster_profile_values_are_source_observed_but_not_promoted_to_engine_base_stats_or_action_gates'
+  };
+}
+
 function buildLiveDecisionObservationResearch248(payload, {
   myBattleSide,
   pageUserId,
@@ -162,6 +343,7 @@ function buildLiveDecisionObservationResearch248(payload, {
       expectedTurnNo: Number(expectedTurnNo), actualTurnNo: state.match.turnNo
     });
   }
+  const controlledActorProfile = projectCurrentViewerCombatProfile(state, eventEvidence, myBattleSide);
 
   const allUnits = [...state.teams.ally, ...state.teams.enemy];
   const byUnitKey = new Map();
@@ -274,7 +456,7 @@ function buildLiveDecisionObservationResearch248(payload, {
   }));
   const responseBatchContiguous = eventEvidence.cursor.status === 'contiguous_response_batch_only';
   const blockers = [
-    'current_state_payload_does_not_supply_complete_base_equipment_pet_attack_defense_state',
+    'current_roster_profile_channels_are_not_validated_native_engine_base_stat_inputs',
     'exchange_formula_observations_are_historical_exchange_snapshots_not_current_stat_profiles',
     'aggregate_shield_value_is_not_source_owned_shield_layer_ownership_or_expiry',
     'status_effect_current_display_does_not_supply_all_source_owner_and_scheduler_lifecycle_fields',
@@ -282,11 +464,16 @@ function buildLiveDecisionObservationResearch248(payload, {
     'client_target_affordances_are_not_server_authoritative_legal_action_parity'
   ];
   if (!responseBatchContiguous) blockers.unshift('current_response_log_batch_has_cursor_gaps');
+  if (controlledActorProfile.status === 'not_current_viewer_turn') {
+    blockers.push('current_viewer_profile_not_bound_on_non_viewer_turn');
+  } else if (!controlledActorProfile.completeness.allRequiredSourceChannelsObserved) {
+    blockers.push('current_viewer_profile_has_unknown_or_malformed_source_channels');
+  }
   if (unmatchedFormulaRoles) blockers.push('some_formula_actor_or_target_keys_do_not_match_the_current_roster');
   if (unmatchedNonAttackEventRefs) blockers.push('some_detailed_event_actor_or_target_keys_do_not_match_the_current_roster');
 
   return {
-    schemaVersion: '1.1.0',
+    schemaVersion: '1.2.0',
     source: 'shared_live_decision_observation_research248',
     matchId,
     matchIdentity,
@@ -315,6 +502,7 @@ function buildLiveDecisionObservationResearch248(payload, {
       opponentPrivateSkillInventory: null
     },
     currentTurn: state.turn,
+    controlledActorProfile,
     teams: {
       ally: state.teams.ally.map(unit => unit.key),
       enemy: state.teams.enemy.map(unit => unit.key)
@@ -344,6 +532,8 @@ function buildLiveDecisionObservationResearch248(payload, {
       responseBatchOnly: true,
       fullMatchHistoryCertified: false,
       currentCombatantBaseStatsComplete: false,
+      controlledActorProfileSourceChannelsObserved: controlledActorProfile.completeness.observedChannelCount,
+      controlledActorProfileSourceChannelsComplete: controlledActorProfile.completeness.allRequiredSourceChannelsObserved,
       sourceOwnedEffectAndShieldLifecycleComplete: false,
       nativeCurrentStateComplete: false,
       serverLegalActionSetVerified: false,
@@ -353,6 +543,7 @@ function buildLiveDecisionObservationResearch248(payload, {
     },
     semantics: {
       currentRoster: 'viewer-relative_state_response_observation_at_last_log_cursor',
+      controlledActorProfile: 'same_response_current_viewer_turn_profile_fields_only_effective_values_no_engine_base_stat_binding',
       rosterEffects: 'same-response_actor-bound_member_field_states_only_not_engine_ledger_state',
       aggregateShield: 'current_observed_aggregate_only_not_source_owned_layer_ledger',
       formulaEvidence: 'per-exchange_evidence_only_no_current_stat_promotion',
