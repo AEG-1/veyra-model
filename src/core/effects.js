@@ -9537,7 +9537,7 @@ function commitTimedModifierPlans(plans) {
     const plan = plans[planIndex];
     for (let updateIndex = 0; updateIndex < plan.counterUpdates.length; updateIndex += 1) {
       const update = plan.counterUpdates[updateIndex];
-      counterWrites.push({
+      effectsAppendArrayValue(counterWrites, {
         kind: 'counter',
         target: update.effect,
         field: 'turns',
@@ -9560,7 +9560,7 @@ function commitTimedModifierPlans(plans) {
     }
     if (duplicateParent) continue;
     const beforeDescriptor = plan.effectsDescriptor;
-    parentWrites.push({
+    effectsAppendArrayValue(parentWrites, {
       kind: 'effects',
       target: plan.unit,
       field: 'effects',
@@ -9573,7 +9573,13 @@ function commitTimedModifierPlans(plans) {
     });
   }
 
-  const allWrites = counterWrites.concat(parentWrites);
+  const allWrites = [];
+  for (let index = 0; index < counterWrites.length; index += 1) {
+    effectsAppendArrayValue(allWrites, counterWrites[index]);
+  }
+  for (let index = 0; index < parentWrites.length; index += 1) {
+    effectsAppendArrayValue(allWrites, parentWrites[index]);
+  }
   const inspectAll = (expectedKey, mismatchReason) => {
     for (let index = 0; index < allWrites.length; index += 1) {
       const write = allWrites[index];
