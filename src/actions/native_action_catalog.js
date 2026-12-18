@@ -20,6 +20,12 @@ const TOKEN_BOUNDARY_OBJECT_KEYS = Object.keys;
 const TOKEN_BOUNDARY_ERROR = Error;
 const TOKEN_BOUNDARY_ARRAY_SLICE = Array.prototype.slice;
 const TOKEN_BOUNDARY_ARRAY_MAP = Array.prototype.map;
+const TOKEN_BOUNDARY_ARRAY_FILTER = Array.prototype.filter;
+const TOKEN_BOUNDARY_ARRAY_INCLUDES = Array.prototype.includes;
+const TOKEN_BOUNDARY_ARRAY_SORT = Array.prototype.sort;
+const TOKEN_BOUNDARY_ARRAY_JOIN = Array.prototype.join;
+const TOKEN_BOUNDARY_OBJECT_ENTRIES = Object.entries;
+const TOKEN_BOUNDARY_OBJECT_FROM_ENTRIES = Object.fromEntries;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
 const TOKEN_BOUNDARY_OBJECT_IS_FROZEN = Object.isFrozen;
 const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
@@ -42,6 +48,31 @@ function tokenBoundaryWeakMapSet(map, key, value) {
 
 function tokenBoundaryArrayMap(array, callback) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_MAP, array, [callback]);
+}
+
+function tokenBoundaryArrayFilter(array, callback) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_FILTER, array, [callback]);
+}
+function tokenBoundaryArrayIncludes(array, value) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_INCLUDES, array, [value]);
+}
+function tokenBoundaryArraySort(array, compare) {
+  const args = arguments.length > 1 ? [compare] : [];
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_SORT, array, args);
+}
+function tokenBoundaryArrayJoin(array, separator) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_ARRAY_JOIN, array, [separator]);
+}
+function tokenBoundaryObjectEntries(object) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_OBJECT_ENTRIES, Object, [object]);
+}
+function tokenBoundaryObjectFromEntries(entries) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_OBJECT_FROM_ENTRIES, Object, [entries]);
+}
+function tokenBoundaryAppend(array, value) {
+  TOKEN_BOUNDARY_DEFINE_PROPERTY(array, array.length, {
+    value, configurable: true, enumerable: true, writable: true
+  });
 }
 
 function tokenBoundarySetAdd(set, value) {
@@ -956,7 +987,7 @@ function snapshotAvailabilityProviderResult(value, { includeDecisionBinding = fa
 }
 
 function validateStatus(result, skill, actorId, actor, context = {}, roster = [], unresolvedAvailabilityPolicy = 'error') {
-  if (!['error', 'exclude_skill'].includes(unresolvedAvailabilityPolicy)) {
+  if (!tokenBoundaryArrayIncludes(['error', 'exclude_skill'], unresolvedAvailabilityPolicy)) {
     throw new TypeError("unresolvedAvailabilityPolicy must be 'error' or 'exclude_skill'");
   }
   const skillName = skill.name;
@@ -964,13 +995,13 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
     fail('STRATEGY_SKILL_AVAILABILITY_UNDECLARED', `availability provider must return a status for ${actorId}:${skillName}`);
   }
   const allowedTopLevel = tokenBoundarySetFromArray(['status', 'evidence', 'gates']);
-  const unknownTopLevel = TOKEN_BOUNDARY_OBJECT_KEYS(result).filter(key => !tokenBoundarySetHas(allowedTopLevel, key));
+  const unknownTopLevel = tokenBoundaryArrayFilter(TOKEN_BOUNDARY_OBJECT_KEYS(result), key => !tokenBoundarySetHas(allowedTopLevel, key));
   if (unknownTopLevel.length) {
     fail('STRATEGY_SKILL_AVAILABILITY_FIELDS_INVALID',
-      `availability for ${actorId}:${skillName} contains unsupported fields: ${unknownTopLevel.sort().join(', ')}`,
-      { fields: unknownTopLevel.sort() });
+      `availability for ${actorId}:${skillName} contains unsupported fields: ${tokenBoundaryArrayJoin(tokenBoundaryArraySort(unknownTopLevel), ', ')}`,
+      { fields: tokenBoundaryArraySort(unknownTopLevel) });
   }
-  if (!['available', 'unavailable', 'unknown'].includes(result.status)) {
+  if (!tokenBoundaryArrayIncludes(['available', 'unavailable', 'unknown'], result.status)) {
     fail('STRATEGY_SKILL_AVAILABILITY_INVALID', `availability for ${actorId}:${skillName} must be available, unavailable, or unknown`);
   }
   if (typeof result.evidence !== 'string' || !result.evidence.trim()) {
@@ -981,12 +1012,12 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
       `availability for ${actorId}:${skillName} requires explicit assessments for all eligibility gates`,
       { requiredGates: tokenBoundaryArraySlice(AVAILABILITY_GATES) });
   }
-  const missingGates = AVAILABILITY_GATES.filter(key => !tokenBoundaryHasOwn(result.gates, key));
-  const unknownGates = TOKEN_BOUNDARY_OBJECT_KEYS(result.gates).filter(key => !AVAILABILITY_GATES.includes(key));
+  const missingGates = tokenBoundaryArrayFilter(AVAILABILITY_GATES, key => !tokenBoundaryHasOwn(result.gates, key));
+  const unknownGates = tokenBoundaryArrayFilter(TOKEN_BOUNDARY_OBJECT_KEYS(result.gates), key => !tokenBoundaryArrayIncludes(AVAILABILITY_GATES, key));
   if (missingGates.length || unknownGates.length) {
     fail('STRATEGY_SKILL_AVAILABILITY_GATES_INVALID',
       `availability gates for ${actorId}:${skillName} must contain the exact required gate set`,
-      { missingGates, unknownGates: unknownGates.sort() });
+      { missingGates, unknownGates: tokenBoundaryArraySort(unknownGates) });
   }
 
   const gates = {};
@@ -997,11 +1028,11 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
         `availability gate ${gateName} for ${actorId}:${skillName} must be an object`, { gate: gateName });
     }
     const allowedGateFields = tokenBoundarySetFromArray(['status', 'evidence', 'reason']);
-    const extraGateFields = TOKEN_BOUNDARY_OBJECT_KEYS(gate).filter(key => !tokenBoundarySetHas(allowedGateFields, key));
+    const extraGateFields = tokenBoundaryArrayFilter(TOKEN_BOUNDARY_OBJECT_KEYS(gate), key => !tokenBoundarySetHas(allowedGateFields, key));
     if (extraGateFields.length) {
       fail('STRATEGY_SKILL_AVAILABILITY_GATE_FIELDS_INVALID',
         `availability gate ${gateName} for ${actorId}:${skillName} contains unsupported fields`,
-        { gate: gateName, fields: extraGateFields.sort() });
+        { gate: gateName, fields: tokenBoundaryArraySort(extraGateFields) });
     }
     if (!tokenBoundarySetHas(AVAILABILITY_GATE_STATUSES, gate.status)) {
       fail('STRATEGY_SKILL_AVAILABILITY_GATE_STATUS_INVALID',
@@ -1017,7 +1048,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
         `availability gate ${gateName} for ${actorId}:${skillName} reason must be a nonempty string when supplied`,
         { gate: gateName });
     }
-    if (['blocked', 'unknown'].includes(gate.status) && !gate.reason) {
+    if (tokenBoundaryArrayIncludes(['blocked', 'unknown'], gate.status) && !gate.reason) {
       fail('STRATEGY_SKILL_AVAILABILITY_GATE_REASON_MISSING',
         `availability gate ${gateName} for ${actorId}:${skillName} requires a reason when blocked or unknown`,
         { gate: gateName, status: gate.status });
@@ -1075,13 +1106,13 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
     }
   }
 
-  const providerOwnedGates = AVAILABILITY_GATES.filter(name => name !== 'ultimateReadiness');
-  const providerBlocked = providerOwnedGates.filter(name => gates[name].status === 'blocked');
-  const providerUnresolved = providerOwnedGates.filter(name => gates[name].status === 'unknown');
+  const providerOwnedGates = tokenBoundaryArrayFilter(AVAILABILITY_GATES, name => name !== 'ultimateReadiness');
+  const providerBlocked = tokenBoundaryArrayFilter(providerOwnedGates, name => gates[name].status === 'blocked');
+  const providerUnresolved = tokenBoundaryArrayFilter(providerOwnedGates, name => gates[name].status === 'unknown');
   const statusWasBasedOnlyOnNativeResourceGate = nativeNonUltimateResourceRule
-    && ['blocked', 'unknown'].includes(declaredResourceReadiness)
+    && tokenBoundaryArrayIncludes(['blocked', 'unknown'], declaredResourceReadiness)
     && providerBlocked.length === 0 && providerUnresolved.length === 0
-    && ['unknown', 'unavailable'].includes(result.status);
+    && tokenBoundaryArrayIncludes(['unknown', 'unavailable'], result.status);
 
   // The callback owns six gates. Ultimate readiness is derived from the
   // Engine's exact current/max resource state and is intentionally excluded
@@ -1097,16 +1128,14 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
   }
   if (providerUnresolved.length && unresolvedAvailabilityPolicy !== 'exclude_skill' && providerBlocked.length === 0) {
     fail('STRATEGY_SKILL_AVAILABILITY_UNRESOLVED',
-      `availability for ${actorId}:${skillName} has unresolved eligibility gates: ${providerUnresolved.join(', ')}`,
-      { unresolvedGates: providerUnresolved, reasons: Object.fromEntries(providerUnresolved.map(name => [name, gates[name].reason])) });
+      `availability for ${actorId}:${skillName} has unresolved eligibility gates: ${tokenBoundaryArrayJoin(providerUnresolved, ', ')}`,
+      { unresolvedGates: providerUnresolved, reasons: tokenBoundaryObjectFromEntries(tokenBoundaryArrayMap(providerUnresolved, name => [name, gates[name].reason])) });
   }
   const nativeUltimateBlocked = Boolean(skill.ultimate && gates.ultimateReadiness.status === 'blocked');
   const nativeUltimateUnknown = Boolean(skill.ultimate && gates.ultimateReadiness.status === 'unknown');
   const allBlocked = providerBlocked.length > 0 || nativeUltimateBlocked;
-  const unresolvedGates = [
-    ...providerUnresolved,
-    ...(nativeUltimateUnknown ? ['ultimateReadiness'] : [])
-  ];
+  const unresolvedGates = tokenBoundaryArraySlice(providerUnresolved);
+  if (nativeUltimateUnknown) tokenBoundaryAppend(unresolvedGates, 'ultimateReadiness');
   if (nativeUltimateUnknown && unresolvedAvailabilityPolicy !== 'exclude_skill' && !allBlocked) {
     fail('STRATEGY_SKILL_AVAILABILITY_UNRESOLVED',
       `native ultimate readiness for ${actorId}:${skillName} is unresolved`,
@@ -3213,7 +3242,7 @@ function createNativeLegalActionProvider({
           evidence: {
             availabilityEvidence: availability.evidence,
             gates: tokenBoundaryClone(availability.gates),
-            unresolvedGateDetails: unresolvedGates.map(gateName => ({
+            unresolvedGateDetails: tokenBoundaryArrayMap(unresolvedGates, gateName => ({
               gateName, reason: availability.gates[gateName].reason, evidence: availability.gates[gateName].evidence
             })),
             policy: 'exclude_this_skill_keep_other_independently_validated_actions'
@@ -3225,9 +3254,16 @@ function createNativeLegalActionProvider({
         continue;
       }
       if (availability.status === 'unavailable') {
-        const blockedGates = Object.entries(availability.gates)
-          .filter(([, gate]) => gate.status === 'blocked')
-          .map(([gateName, gate]) => ({ gateName, reason: gate.reason, evidence: gate.evidence }));
+        const blockedGates = [];
+        const availabilityGateEntries = tokenBoundaryObjectEntries(availability.gates);
+        for (let gateIndex = 0; gateIndex < availabilityGateEntries.length; gateIndex += 1) {
+          const entry = availabilityGateEntries[gateIndex];
+          const gateName = entry[0];
+          const gate = entry[1];
+          if (gate.status === 'blocked') {
+            tokenBoundaryAppend(blockedGates, { gateName, reason: gate.reason, evidence: gate.evidence });
+          }
+        }
         skillDispositionByName.set(skillName, {
           skillName, kind: skill.kind, status: 'excluded',
           reasonCode: 'availability_gate_blocked',
