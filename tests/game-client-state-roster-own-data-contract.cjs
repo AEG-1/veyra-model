@@ -74,6 +74,173 @@ function normalize(payload) {
   });
 }
 
+const normalizeMetadata = descriptor =>
+  currentViewerSkillDescriptorMetadata.normalizeDescriptorMetadata(descriptor, 0);
+
+// R422 preserves exact readiness descriptor wire states on the normalized
+// same-response skill metadata. These values are informational, not legality.
+{
+  const explicitStates = normalizeMetadata({
+    cooldown_remaining: null,
+    charges_remaining: undefined,
+    available: ''
+  });
+  assert.equal(explicitStates.readinessSourceStates.cooldownRemaining, 'null');
+  assert.equal(explicitStates.readinessSourceStates.chargesRemaining, 'undefined');
+  assert.equal(explicitStates.readinessSourceStates.available, 'empty_string');
+  assert.equal(explicitStates.cooldownRemaining, null);
+  assert.equal(explicitStates.chargesRemaining, null);
+  assert.equal(explicitStates.available, null);
+
+  const primitiveStates = normalizeMetadata({
+    cooldown_remaining: 0,
+    charges_remaining: 2,
+    available: false
+  });
+  assert.deepEqual(primitiveStates.readinessSourceStates, {
+    cooldownRemaining: 'number_zero',
+    chargesRemaining: 'number_positive',
+    available: 'boolean_false'
+  });
+
+  const coercedStates = normalizeMetadata({
+    cooldown_remaining: '0',
+    charges_remaining: '2',
+    available: '1'
+  });
+  assert.deepEqual(coercedStates.readinessSourceStates, {
+    cooldownRemaining: 'numeric_string_zero',
+    chargesRemaining: 'numeric_string_positive',
+    available: 'numeric_string_positive'
+  });
+  assert.equal(coercedStates.cooldownRemaining, 0);
+  assert.equal(coercedStates.chargesRemaining, 2);
+  assert.equal(coercedStates.available, true);
+
+  const duplicateAliases = normalizeMetadata({
+    cooldown_remaining: 1,
+    cooldownRemaining: 2
+  });
+  assert.equal(duplicateAliases.readinessSourceStates.cooldownRemaining, 'multiple_aliases');
+
+  let inheritedGetterCalls = 0;
+  const inheritedPrototype = {};
+  Object.defineProperty(inheritedPrototype, 'cooldown_remaining', {
+    enumerable: true,
+    get() {
+      inheritedGetterCalls += 1;
+      throw new Error('inherited cooldown descriptor getter must not execute');
+    }
+  });
+  const inheritedDescriptor = Object.create(inheritedPrototype);
+  const inheritedMetadata = normalizeMetadata(inheritedDescriptor);
+  assert.equal(inheritedMetadata.readinessSourceStates.cooldownRemaining, 'inherited');
+  assert.equal(inheritedMetadata.cooldownRemaining, null);
+  assert.equal(inheritedGetterCalls, 0,
+    'inherited readiness descriptors are classified without executing getters');
+
+  const repeatedAliasParent = Object.create(null);
+  Object.defineProperty(repeatedAliasParent, 'cooldown_remaining', {
+    value: 9, enumerable: true
+  });
+  const repeatedAliasChild = Object.create(repeatedAliasParent);
+  Object.defineProperty(repeatedAliasChild, 'cooldown_remaining', {
+    value: 4, enumerable: true
+  });
+  const repeatedAlias = normalizeMetadata(Object.create(repeatedAliasChild));
+  assert.equal(repeatedAlias.readinessSourceStates.cooldownRemaining, 'inherited',
+    'the same inherited alias at multiple prototype depths remains inherited, not conflicting');
+
+  const splitAliasParent = Object.create(null);
+  Object.defineProperty(splitAliasParent, 'cooldown_remaining', {
+    value: 9, enumerable: true
+  });
+  const splitAliasChild = Object.create(splitAliasParent);
+  Object.defineProperty(splitAliasChild, 'cooldownRemaining', {
+    value: 4, enumerable: true
+  });
+  const splitAliases = normalizeMetadata(Object.create(splitAliasChild));
+  assert.equal(splitAliases.readinessSourceStates.cooldownRemaining, 'multiple_aliases',
+    'distinct inherited snake/camel aliases remain a conflict');
+
+  let ownGetterCalls = 0;
+  const accessorDescriptor = {};
+  Object.defineProperty(accessorDescriptor, 'cooldown_remaining', {
+    enumerable: true,
+    get() {
+      ownGetterCalls += 1;
+      throw new Error('own cooldown descriptor getter must not execute');
+    }
+  });
+  assert.throws(() => normalizeMetadata(accessorDescriptor),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].cooldown_remaining'
+      && error.valueType === 'accessor');
+  assert.equal(ownGetterCalls, 0,
+    'own readiness descriptor accessors are rejected without getter execution');
+}
+
+// Descriptor traps can mutate same-realm built-ins. The R422 primitive
+// classifier must use its captured Number and String intrinsics after those
+// callbacks rather than trusting mutable globals/prototypes.
+{
+  const originalStringTrim = String.prototype.trim;
+  const originalNumber = global.Number;
+  const originalNumberIsFinite = originalNumber.isFinite;
+  const originalNumberIsSafeInteger = originalNumber.isSafeInteger;
+  let trapTriggered = false;
+  let poisonedCalls = 0;
+  let result = null;
+  const descriptor = new Proxy({
+    skill_numeric_id: '7',
+    cooldown_remaining: '  ',
+    charges_remaining: '2',
+    available: '1'
+  }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'skill_numeric_id' && !trapTriggered) {
+        trapTriggered = true;
+        String.prototype.trim = function poisonedTrim() {
+          poisonedCalls += 1;
+          throw new Error('mutable String.prototype.trim must not be called');
+        };
+        originalNumber.isFinite = function poisonedIsFinite() {
+          poisonedCalls += 1;
+          throw new Error('mutable Number.isFinite must not be called');
+        };
+        originalNumber.isSafeInteger = function poisonedIsSafeInteger() {
+          poisonedCalls += 1;
+          throw new Error('mutable Number.isSafeInteger must not be called');
+        };
+        global.Number = function poisonedNumber() {
+          poisonedCalls += 1;
+          throw new Error('mutable global Number must not be called');
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  try {
+    result = normalizeMetadata(descriptor);
+  } finally {
+    String.prototype.trim = originalStringTrim;
+    originalNumber.isFinite = originalNumberIsFinite;
+    originalNumber.isSafeInteger = originalNumberIsSafeInteger;
+    global.Number = originalNumber;
+  }
+  assert.equal(trapTriggered, true);
+  assert.equal(poisonedCalls, 0,
+    'readiness normalization uses captured numeric and trim intrinsics after source descriptor callbacks');
+  assert.equal(result.skillNumericId, 7,
+    'captured integer validation must survive the same descriptor callback');
+  assert.equal(result.cooldownRemaining, 0);
+  assert.equal(result.chargesRemaining, 2);
+  assert.equal(result.available, true);
+  assert.equal(result.readinessSourceStates.cooldownRemaining, 'whitespace_string');
+  assert.equal(result.readinessSourceStates.chargesRemaining, 'numeric_string_positive');
+  assert.equal(result.readinessSourceStates.available, 'numeric_string_positive');
+}
+
 // R244 must remain usable after its same-realm caller has poisoned Array
 // iteration. Exercise both the normalized decision snapshot and Native roster
 // projection under a throwing iterator, then verify the exact original is

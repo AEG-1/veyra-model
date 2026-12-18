@@ -595,11 +595,16 @@ let presentationRanking;
       descriptor: {
         id: 12345, name: 'Slash',
         descriptorMetadata: {
-          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v1',
+          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
           cooldownRemaining: 0,
           chargesRemaining: 2,
           available: false,
           sourceFieldsPresent: ['cooldown_remaining', 'chargesRemaining', 'available'],
+          readinessSourceStates: {
+            cooldownRemaining: 'number_zero',
+            chargesRemaining: 'number_positive',
+            available: 'boolean_false'
+          },
           rawDescriptor: { name: 'Slash', id: 12345, private: 'must-not-export' }
         }
       }
@@ -639,9 +644,9 @@ let presentationRanking;
     currentViewerDescriptorObservation: {
       source: 'same_response_current_viewer_me_skills',
       authority: 'observational_only_not_legality',
-      cooldownRemaining: { status: 'observed', value: 0 },
-      chargesRemaining: { status: 'observed', value: 2 },
-      available: { status: 'observed', value: false }
+      cooldownRemaining: { status: 'observed', value: 0, sourceState: 'number_zero' },
+      chargesRemaining: { status: 'observed', value: 2, sourceState: 'number_positive' },
+      available: { status: 'observed', value: false, sourceState: 'boolean_false' }
     }
   }, 'the ranked candidate carries only bounded, non-identity action display evidence');
   const presentationJson = JSON.stringify(presentation);
@@ -683,11 +688,14 @@ let presentationRanking;
         id: 12345,
         name: 'Slash',
         descriptorMetadata: {
-          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v1',
+          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
           cooldownRemaining: null,
           chargesRemaining: 0,
           available: null,
-          sourceFieldsPresent: ['cooldownRemaining', 'chargesRemaining', 'available']
+          sourceFieldsPresent: ['cooldownRemaining', 'chargesRemaining', 'available'],
+          readinessSourceStates: {
+            cooldownRemaining: 'null', chargesRemaining: 'number_zero', available: 'null'
+          }
         }
       }
     }
@@ -702,10 +710,10 @@ let presentationRanking;
   });
   const nullFields = nullRanking.rankedCandidates[0].availabilityByWorld[0]
     .candidatePresentation.currentViewerDescriptorObservation;
-  assert.deepEqual(nullFields.cooldownRemaining,{status:'present_without_value',value:null});
-  assert.deepEqual(nullFields.chargesRemaining,{status:'observed',value:0},
+  assert.deepEqual(nullFields.cooldownRemaining,{status:'present_without_value',value:null,sourceState:'null'});
+  assert.deepEqual(nullFields.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'},
     'explicit zero charge count remains an observation');
-  assert.deepEqual(nullFields.available,{status:'present_without_value',value:null});
+  assert.deepEqual(nullFields.available,{status:'present_without_value',value:null,sourceState:'null'});
   assert.equal(nullRanking.rankedCandidates[0].status,'ranked',
     'null and zero UI descriptor observations remain non-authoritative');
 
@@ -735,7 +743,7 @@ let presentationRanking;
     .candidatePresentation.currentViewerDescriptorObservation;
   assert.equal(cooldownGetterCalls, 0,
     'descriptor presentation must not execute an accessor-backed normalized value');
-  assert.deepEqual(accessorObservation.cooldownRemaining,{status:'invalid_value',value:null});
+  assert.deepEqual(accessorObservation.cooldownRemaining,{status:'invalid_value',value:null,sourceState:'null'});
   assert.equal(accessorRanking.rankedCandidates[0].status,'ranked');
 
   let sourceFieldGetCalls = 0;
@@ -770,9 +778,9 @@ let presentationRanking;
     .candidatePresentation.currentViewerDescriptorObservation;
   assert.equal(sourceFieldGetCalls, 0,
     'source-field alias resolution must consume own descriptors, not array [[Get]]');
-  assert.deepEqual(proxiedObservation.cooldownRemaining,{status:'present_without_value',value:null});
-  assert.deepEqual(proxiedObservation.chargesRemaining,{status:'observed',value:0});
-  assert.deepEqual(proxiedObservation.available,{status:'present_without_value',value:null});
+  assert.deepEqual(proxiedObservation.cooldownRemaining,{status:'present_without_value',value:null,sourceState:'null'});
+  assert.deepEqual(proxiedObservation.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'});
+  assert.deepEqual(proxiedObservation.available,{status:'present_without_value',value:null,sourceState:'null'});
 
 
   const conflictAction = {
@@ -785,7 +793,10 @@ let presentationRanking;
         descriptorMetadata: {
           ...baseAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata,
           cooldownRemaining: 3,
-          sourceFieldsPresent: ['cooldown_remaining','cooldownRemaining','chargesRemaining']
+          sourceFieldsPresent: ['cooldown_remaining','cooldownRemaining','chargesRemaining'],
+          readinessSourceStates: {
+            cooldownRemaining: 'multiple_aliases', chargesRemaining: 'number_zero', available: 'null'
+          }
         }
       }
     }
@@ -798,8 +809,8 @@ let presentationRanking;
   });
   const conflict = conflictRanking.rankedCandidates[0].availabilityByWorld[0]
     .candidatePresentation.currentViewerDescriptorObservation;
-  assert.deepEqual(conflict.cooldownRemaining,{status:'multiple_aliases',value:null});
-  assert.deepEqual(conflict.chargesRemaining,{status:'observed',value:0});
+  assert.deepEqual(conflict.cooldownRemaining,{status:'multiple_aliases',value:null,sourceState:'multiple_aliases'});
+  assert.deepEqual(conflict.chargesRemaining,{status:'observed',value:0,sourceState:'number_zero'});
 
   const absentAction = {
     ...baseAction,
@@ -809,9 +820,12 @@ let presentationRanking;
         id: 12345,
         name: 'Slash',
         descriptorMetadata: {
-          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v1',
+          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
           cooldownRemaining: null, chargesRemaining: null, available: null,
-          sourceFieldsPresent: ['unrelated_field']
+          sourceFieldsPresent: ['unrelated_field'],
+          readinessSourceStates: {
+            cooldownRemaining: 'absent', chargesRemaining: 'absent', available: 'absent'
+          }
         }
       }
     }
@@ -824,9 +838,9 @@ let presentationRanking;
   });
   const absent = absentRanking.rankedCandidates[0].availabilityByWorld[0]
     .candidatePresentation.currentViewerDescriptorObservation;
-  assert.deepEqual(absent.cooldownRemaining,{status:'absent',value:null});
-  assert.deepEqual(absent.chargesRemaining,{status:'absent',value:null});
-  assert.deepEqual(absent.available,{status:'absent',value:null});
+  assert.deepEqual(absent.cooldownRemaining,{status:'absent',value:null,sourceState:'absent'});
+  assert.deepEqual(absent.chargesRemaining,{status:'absent',value:null,sourceState:'absent'});
+  assert.deepEqual(absent.available,{status:'absent',value:null,sourceState:'absent'});
 
   // Descriptor display is bound to the exact current hypothesis response and
   // candidate skill. Stale or transplanted R420 identity withholds only the
@@ -907,6 +921,63 @@ let presentationRanking;
     missingIdentityRanking.rankedCandidates[0].availabilityByWorld[0].candidatePresentation,
     'currentViewerDescriptorObservation'
   ), false, 'a schema label without full R420 identity must not be displayed');
+
+  const inheritedReadinessAction = {
+    ...baseAction,
+    currentViewerSkillDescriptor: {
+      ...baseAction.currentViewerSkillDescriptor,
+      descriptor: {
+        ...baseAction.currentViewerSkillDescriptor.descriptor,
+        descriptorMetadata: {
+          schema: 'veyra.current_viewer_skill_descriptor_metadata.r422.v2',
+          cooldownRemaining: null, chargesRemaining: null, available: null,
+          sourceFieldsPresent: ['unrelated_field'],
+          readinessSourceStates: {
+            cooldownRemaining: 'inherited', chargesRemaining: 'absent', available: 'absent'
+          }
+        }
+      }
+    }
+  };
+  const inheritedRanking = rankDescriptorAction(inheritedReadinessAction);
+  const inheritedObservation = inheritedRanking.rankedCandidates[0].availabilityByWorld[0]
+    .candidatePresentation.currentViewerDescriptorObservation;
+  assert.deepEqual(inheritedObservation.cooldownRemaining,
+    { status: 'inherited', value: null, sourceState: 'inherited' },
+    'inherited readiness fields remain distinct from absent fields');
+  assert.equal(inheritedRanking.rankedCandidates[0].status, 'ranked',
+    'inherited informational readiness fields do not alter candidate disposition');
+  assert.deepEqual(inheritedRanking.rankedCandidates[0].scoreRange, validScoreRange,
+    'inherited informational readiness fields do not alter policy scores');
+
+  for (const sourceState of ['undefined', 'empty_string']) {
+    const wireStateAction = {
+      ...baseAction,
+      currentViewerSkillDescriptor: {
+        ...baseAction.currentViewerSkillDescriptor,
+        descriptor: {
+          ...baseAction.currentViewerSkillDescriptor.descriptor,
+          descriptorMetadata: {
+            ...baseAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata,
+            cooldownRemaining: null,
+            readinessSourceStates: {
+              cooldownRemaining: sourceState,
+              chargesRemaining: 'number_zero',
+              available: 'null'
+            }
+          }
+        }
+      }
+    };
+    const wireStateRanking = rankDescriptorAction(wireStateAction);
+    const wireStateObservation = wireStateRanking.rankedCandidates[0].availabilityByWorld[0]
+      .candidatePresentation.currentViewerDescriptorObservation;
+    assert.deepEqual(wireStateObservation.cooldownRemaining,
+      { status: 'present_without_value', value: null, sourceState },
+      'null-normalized cooldown descriptors retain their distinct ' + sourceState + ' wire state');
+    assert.equal(wireStateRanking.rankedCandidates[0].status, 'ranked');
+    assert.deepEqual(wireStateRanking.rankedCandidates[0].scoreRange, validScoreRange);
+  }
 }
 // Direct-consumer boundary: unresolved legal candidates remain in the
 // published identity set, but never cross the policy scorer callback.
