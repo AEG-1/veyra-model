@@ -258,6 +258,11 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
     }
   });
   const presentation = presentationRanking.rankedCandidates[0].availabilityByWorld[0].candidatePresentation;
+  assert.equal(Object.hasOwn(presentationRanking.rankedCandidates[0], 'candidatePresentation'), false,
+    'the candidate union never substitutes one world’s mechanics descriptor for all worlds');
+  assert.ok(presentationRanking.rankedCandidates[0].availabilityByWorld.every(world =>
+    world.candidatePresentation?.tokenCost === 4),
+  'each available world exposes its own candidate mechanics descriptor');
   assert.deepEqual(presentation, {
     actionType: 'skill',
     skillKind: 'atk',

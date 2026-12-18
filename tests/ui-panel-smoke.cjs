@@ -336,6 +336,105 @@ for (const expected of [
   assert.ok(readablePreview.includes('Candidate 5: rank 2–4; score -0.17 to 0.33; availability 2/3 modeled worlds; ranges cover present worlds only.'),
     'the fifth summary remains visible at the end of the five-row display bound');
 
+// Mechanics attached to a candidate union may differ by hypothesis world.
+// Render every retained row and preserve the world-specific targets, costs,
+// readiness gates and evidence disposition.
+{
+  const baseStatus = status;
+  const baseCandidate = baseStatus.lastResult.hypothesisAnalysis.rankedCandidates[0];
+  const world0 = baseCandidate.availabilityByWorld[0];
+  const world1 = {
+    ...world0,
+    worldIndex:1,
+    candidatePresentation:{
+      ...world0.candidatePresentation,
+      targetCount:1,
+      targetBinding:'single_target',
+      tokenCost:6,
+      readinessStatus:'unknown',
+      readinessGates:{
+        ...world0.candidatePresentation.readinessGates,
+        charges:'unknown'
+      }
+    },
+    candidateDisposition:{
+      ...world0.candidateDisposition,
+      candidateOrigin:'hypothesis_modified_candidate',
+      candidateDerivedFromHypothesis:true,
+      legalityStatus:'conditional_inferred_hypothesis_candidate',
+      hypothesisAssumptions:[{
+        assumption:'Token cost and target availability may differ in this mechanics world.',
+        evidenceClass:'cross_source_inference'
+      }]
+    }
+  };
+  const world2 = { ...world0, worldIndex:2 };
+  status = {
+    ...baseStatus,
+    lastResult:{
+      ...baseStatus.lastResult,
+      hypothesisAnalysis:{
+        ...baseStatus.lastResult.hypothesisAnalysis,
+        rankedCandidates:[
+          {
+            ...baseCandidate,
+            availability:{presentWorldCount:3,totalWorldCount:3},
+            availabilityByWorldCount:3,
+            availabilityByWorld:[world0,world1,world2]
+          },
+          ...baseStatus.lastResult.hypothesisAnalysis.rankedCandidates.slice(1)
+        ]
+      }
+    }
+  };
+  panel.refresh();
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 world 2 action: attack skill; 1 target \(target IDs hidden\); token cost 6 \(canonical fixed rule\); readiness unknown\./,
+    'the preview shows the modified world’s own target/cost/readiness');
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 world 2 readiness gates: .*charges=unknown/,
+    'the preview shows that world’s distinct readiness gate');
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 world 3: available;/,
+    'the preview does not truncate the candidate union after two worlds');
+  status = baseStatus;
+  panel.refresh();
+}
+
+// The host bounds candidate world detail at 16 rows. The panel renders the
+// entire retained prefix and tells the user when more modeled worlds exist.
+{
+  const baseStatus = status;
+  const baseCandidate = baseStatus.lastResult.hypothesisAnalysis.rankedCandidates[0];
+  const firstWorld = baseCandidate.availabilityByWorld[0];
+  const eighteenWorlds = Array.from({length:18},(_,index)=>({ ...firstWorld, worldIndex:index }));
+  status = {
+    ...baseStatus,
+    lastResult:{
+      ...baseStatus.lastResult,
+      hypothesisAnalysis:{
+        ...baseStatus.lastResult.hypothesisAnalysis,
+        rankedCandidates:[{
+          ...baseCandidate,
+          availability:{presentWorldCount:18,totalWorldCount:18},
+          availabilityByWorldCount:18,
+          availabilityByWorld:eighteenWorlds
+        },...baseStatus.lastResult.hypothesisAnalysis.rankedCandidates.slice(1)]
+      }
+    }
+  };
+  panel.refresh();
+  assert.match(decisionPreviewText.textContent,/Candidate 1 world 16: available;/,
+    'the final host-retained world row is rendered');
+  assert.match(decisionPreviewText.textContent,
+    /Candidate 1 world details: 16 of 18 modeled worlds shown; display is capped at 16\./,
+    'the panel discloses the omitted detail tail');
+  assert.doesNotMatch(decisionPreviewText.textContent,/Candidate 1 world 17:/,
+    'the panel does not exceed the 16-world host bound');
+  status = baseStatus;
+  panel.refresh();
+}
+
 
 // A stale or unbound source watermark makes the panel withhold all ranked
 // candidates even when a caller supplies candidate rows alongside it.

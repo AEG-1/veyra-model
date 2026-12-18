@@ -589,11 +589,20 @@ export function mountVeyraStatusPanel({
                     ? '; ranges cover present worlds only' : '')
                 : 'availability unavailable';
               const worlds = displayArrayRows(ownDataValue(row, 'availabilityByWorld'), 16);
+              const declaredWorldCount = boundedDisplayInteger(
+                ownDataValue(row, 'availabilityByWorldCount'), 0, 256);
+              if (declaredWorldCount !== null && declaredWorldCount > worlds.length) {
+                candidateLines.push(candidateLabel + ' world details: ' + String(worlds.length)
+                  + ' of ' + String(declaredWorldCount) + ' modeled worlds shown; display is capped at 16.');
+              }
               let assumptionsRendered = 0;
-              for (let worldIndex = 0; worldIndex < Math.min(worlds.length, 2); worldIndex += 1) {
+              for (let worldIndex = 0; worldIndex < worlds.length; worldIndex += 1) {
                 const world = worlds[worldIndex];
                 const disposition = ownDataValue(world, 'candidateDisposition');
                 const worldStatus = ownDataValue(world, 'status');
+                const sourceWorldIndex = boundedDisplayInteger(
+                  ownDataValue(world, 'worldIndex'), 0, 255);
+                const worldNumber = sourceWorldIndex === null ? worldIndex + 1 : sourceWorldIndex + 1;
                 const origin = ownDataValue(disposition, 'candidateOrigin');
                 const originLabel = origin === 'baseline_current_viewer_candidate' ? 'baseline candidate'
                   : origin === 'hypothesis_modified_candidate' ? 'hypothesis-modified candidate'
@@ -612,7 +621,7 @@ export function mountVeyraStatusPanel({
                   : targetStatus === 'excluded' ? 'target excluded'
                     : targetStatus === 'not_materialized' ? 'target not materialized'
                       : 'target disposition unknown';
-                candidateLines.push(candidateLabel + ' world ' + String(worldIndex + 1) + ': '
+                candidateLines.push(candidateLabel + ' world ' + String(worldNumber) + ': '
                   + (worldStatus === 'available' ? 'available'
                     : worldStatus === 'not_available' ? 'not available'
                       : worldStatus === 'outcome_unresolved' ? 'outcome unresolved' : 'status unknown')
@@ -641,7 +650,7 @@ export function mountVeyraStatusPanel({
                   const readinessLabel = readinessStatus === 'ready' || readinessStatus === 'blocked'
                       || readinessStatus === 'unknown' || readinessStatus === 'incomplete'
                     ? readinessStatus : 'not observed';
-                  const worldLabel = candidateLabel + ' world ' + String(worldIndex + 1);
+                  const worldLabel = candidateLabel + ' world ' + String(worldNumber);
                   candidateLines.push(worldLabel + ' action: ' + actionLabel + '; ' + targetLabel
                     + '; token cost ' + (tokenCost === null ? 'not observed' : String(tokenCost))
                     + ' (' + tokenEvidence + '); readiness ' + readinessLabel + '.');
