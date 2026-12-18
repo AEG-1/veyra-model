@@ -1619,7 +1619,11 @@ function buildLiveHypothesisSet({
         record(patch, 'hypothesis patch');
         validateHypothesisPatch({ ...patch, roster: baseline });
       }
-      return clone(option);
+      return snapshotLiveProviderData(
+        option,
+        'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']',
+        { nodes: 0, active: [], activeCount: 0 }
+      );
     });
     return { id: group.id, rationale: group.rationale, evidenceRefs: liveProviderArraySlice(group.evidenceRefs, 0), options };
   });
