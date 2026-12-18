@@ -2251,8 +2251,14 @@ function buildLiveHypothesisSet({
     trustedBuiltScenarioAegisOverkillPolicy.set(
       scenario, engineAssumptions.aegisOverkillPolicy
     );
+    const scenarioTokenTransitionPolicy = engineAssumptions.tokenTransitionPolicy === null
+      ? null
+      : LIVE_PROVIDER_OBJECT_FREEZE({
+        ...engineAssumptions.tokenTransitionPolicy,
+        actorId: scenario.initialActorId
+      });
     trustedBuiltScenarioTokenTransitionPolicy.set(
-      scenario, engineAssumptions.tokenTransitionPolicy
+      scenario, scenarioTokenTransitionPolicy
     );
     liveProviderArrayPush(scenarios, freezeHypothesisGraph(scenario));
   }
