@@ -1788,6 +1788,72 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     assert.equal(poisonedClockSet.coverage.generatedScenarioCount, 2);
   }
 
+  // A Proxy-backed own-data Frostfire effect can poison a caller intrinsic
+  // during validation. The validated hypothesis option must be detached
+  // through the same bounded own-data snapshot, not structuredClone(Proxy).
+  {
+    const originalRound = Object.getOwnPropertyDescriptor(Math, 'round');
+    let poisonInstalled = false;
+    let poisonedCalls = 0;
+    const effect = new Proxy({
+      remainingDamage: 5,
+      totalDamage: 10,
+      turns: 2,
+      turnsRemaining: 1
+    }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'totalDamage' && !poisonInstalled) {
+          poisonInstalled = true;
+          Object.defineProperty(Math, 'round', {
+            ...originalRound,
+            value() {
+              poisonedCalls += 1;
+              throw new Error('Frostfire option snapshot must use the captured Engine rounding rule');
+            }
+          });
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const proxyGroup = {
+      ...partialClockGroup,
+      options: [
+        partialClockGroup.options[0],
+        {
+          ...partialClockGroup.options[1],
+          patches: [{
+            unitId: 'recipient', path: ['frostfireEffects'], op: 'set', value: [effect]
+          }]
+        }
+      ]
+    };
+    let proxyOptionSet;
+    try {
+      proxyOptionSet = LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001,
+        turnNo: 4,
+        actorId: 'actor',
+        baselineState: frostfireBaseline,
+        sourceCursor,
+        hypothesisGroups: [proxyGroup]
+      });
+    } finally {
+      Object.defineProperty(Math, 'round', originalRound);
+    }
+    assert.equal(poisonInstalled, true,
+      'the Frostfire own-data descriptor callback must poison Math.round');
+    assert.equal(poisonedCalls, 0,
+      'validation and option detachment must use the captured Math.round');
+    assert.equal(proxyOptionSet.coverage.generatedScenarioCount, 2);
+    assert.deepEqual(
+      proxyOptionSet.scenarios[1].initialState.find(unit => unit.id === 'recipient').frostfireEffects,
+      [{ remainingDamage: 5, totalDamage: 10, turns: 2, turnsRemaining: 1 }],
+      'the detached Proxy option retains its exact own-data Engine Frostfire state'
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Math, 'round'), originalRound,
+      'restore the exact original Math.round descriptor after the option snapshot');
+  }
+
   let getterCalls = 0;
   const accessorEffect = { totalDamage: 10, turns: 2, turnsRemaining: 2 };
   Object.defineProperty(accessorEffect, 'remainingDamage', {
