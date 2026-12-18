@@ -39,6 +39,7 @@ function finite(value, label) {
 const MATERIAL_STATE_INTRINSICS = Object.freeze({
   getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
   getPrototypeOf: Object.getPrototypeOf,
+  objectPrototype: Object.prototype,
   ownKeys: Reflect.ownKeys,
   defineProperty: Object.defineProperty,
   objectCreate: Object.create,
@@ -446,6 +447,22 @@ function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIn
     return { valid: true, value };
   }
 
+  // This sidecar is a source-knownness ledger, not an inheritance-backed
+  // defaults object. Accept only the normalizer's plain/null-prototype record
+  // shape. A custom prototype could make a missing own tag look populated to
+  // callers outside this descriptor-only snapshot path.
+  let prototype;
+  try {
+    prototype = MATERIAL_STATE_INTRINSICS.getPrototypeOf(value);
+  } catch (_reflectionError) {
+    recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'reflection_failure');
+    return { valid: false, value: undefined };
+  }
+  if (prototype !== null && prototype !== MATERIAL_STATE_INTRINSICS.objectPrototype) {
+    recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'invalid_prototype');
+    return { valid: false, value: undefined };
+  }
+
   // The deterministic Engine consumes five R246 mechanic tags plus the two
   // Advanced Resource aliases. The current-viewer attack resolver also needs
   // the seven R244 combat-stat source states to avoid defaulting absent channels
@@ -459,6 +476,26 @@ function snapshotMaterialResourceSourceStates(value, snapshotRecord, combatantIn
     'defense_core_effective', 'equipment_defense',
     'pet_defense_contribution', 'pet_defense_raw_total'
   ];
+  // Object.prototype is the legitimate prototype for normalized records, but
+  // a page can poison it after module initialization. Reject only inherited
+  // source-state names relevant to this ledger, without invoking accessors.
+  if (prototype === MATERIAL_STATE_INTRINSICS.objectPrototype) {
+    for (let index = 0; index < fields.length; index += 1) {
+      let inheritedDescriptor;
+      try {
+        inheritedDescriptor = MATERIAL_STATE_INTRINSICS.getOwnPropertyDescriptor(
+          prototype, fields[index]
+        );
+      } catch (_reflectionError) {
+        recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'reflection_failure');
+        return { valid: false, value: undefined };
+      }
+      if (inheritedDescriptor) {
+        recordMaterialSnapshotFieldFailure(snapshotRecord, 'sourceFieldStates', 'inherited_source_field');
+        return { valid: false, value: undefined };
+      }
+    }
+  }
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index];
     let descriptor;
@@ -1468,6 +1505,10 @@ const CURRENT_VIEWER_DEFENDER_COMBAT_CHANNELS = Object.freeze([
 ]);
 
 function readCurrentViewerCombatStatReceipt(unit) {
+  const sourceFieldFailure = readMaterialSnapshotFieldFailure(unit, 'sourceFieldStates');
+  if (sourceFieldFailure === 'invalid_prototype' || sourceFieldFailure === 'inherited_source_field') {
+    return { present: true, valid: false, state: sourceFieldFailure };
+  }
   const sourceStates = inspectMaterialOwnField(unit, 'sourceFieldStates');
   if (sourceStates.state === 'missing') return { present: false, valid: true, states: null };
   if (sourceStates.state !== 'value' || sourceStates.value == null
