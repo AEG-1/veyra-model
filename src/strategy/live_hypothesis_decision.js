@@ -1751,12 +1751,26 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     };
   }
   const gates = action?.legalityEvidence?.availabilityGates;
-  const gateStatus = gates && typeof gates === 'object' && !Array.isArray(gates)
-    ? Object.fromEntries(liveProviderArrayMap(Object.entries(gates), ([name, gate]) => [name, {
-      status: gate?.status ?? null,
-      reasonCode: gate?.reasonCode ?? null,
-      reason: gate?.reason ?? null
-    }]))
+  const gateStatus = gates && typeof gates === 'object' && !LIVE_EMPTY_ARRAY_IS_ARRAY(gates)
+    ? (() => {
+      const gateNames = Object.keys(gates);
+      const projectedGates = {};
+      for (let index = 0; index < gateNames.length; index += 1) {
+        const name = gateNames[index];
+        const gate = gates[name];
+        LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(projectedGates, name, {
+          value: {
+            status: gate?.status ?? null,
+            reasonCode: gate?.reasonCode ?? null,
+            reason: gate?.reason ?? null
+          },
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      }
+      return projectedGates;
+    })()
     : null;
   return {
     status: unresolved || action?.outcomeStatus === 'unresolved' ? 'outcome_unresolved' : 'available',
