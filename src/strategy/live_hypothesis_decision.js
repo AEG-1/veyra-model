@@ -105,6 +105,18 @@ function liveProviderArraySort(array, compare) {
 function liveProviderArrayIncludes(array, value) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_INCLUDES, array, [value]);
 }
+function liveProviderUniqueArray(values) {
+  const seen = new LIVE_PROVIDER_SET();
+  const unique = new LIVE_PROVIDER_ARRAY();
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (!liveProviderSetHas(seen, value)) {
+      liveProviderSetAdd(seen, value);
+      liveProviderArrayPush(unique, value);
+    }
+  }
+  return unique;
+}
 function liveProviderSetHas(set, value) {
   return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_SET_HAS, set, [value]);
 }
@@ -1507,7 +1519,7 @@ function buildLiveHypothesisSet({
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(unmodeledMechanics)) {
     throw new TypeError('unmodeledMechanics must be an array');
   }
-  const normalizedUnmodeledMechanics = unmodeledMechanics.map((item, index) => {
+  const normalizedUnmodeledMechanics = liveProviderArrayMap(unmodeledMechanics, (item, index) => {
     record(item, 'unmodeledMechanics[' + index + ']');
     const targetScope = item.targetScope ?? 'recipient';
     const targetIdentityValid = targetScope === 'global'
@@ -1519,9 +1531,9 @@ function buildLiveHypothesisSet({
         || typeof item.disposition !== 'string' || !liveProviderStringTrim(item.disposition)
         || typeof item.rationale !== 'string' || !liveProviderStringTrim(item.rationale)
         || !LIVE_EMPTY_ARRAY_IS_ARRAY(item.eventLogIds) || item.eventLogIds.length === 0
-        || !item.eventLogIds.every(id => LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(id) && id > 0)
+        || !liveProviderArrayEvery(item.eventLogIds, id => LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(id) && id > 0)
         || !LIVE_EMPTY_ARRAY_IS_ARRAY(item.evidenceRefs) || item.evidenceRefs.length === 0
-        || !item.evidenceRefs.every(ref => typeof ref === 'string' && liveProviderStringTrim(ref))
+        || !liveProviderArrayEvery(item.evidenceRefs, ref => typeof ref === 'string' && liveProviderStringTrim(ref))
         || (item.sourceActorId != null
           && (typeof item.sourceActorId !== 'string' || !liveProviderStringTrim(item.sourceActorId)))) {
       throw new TypeError('unmodeled mechanic entries require a typed target scope, disposition, rationale, event ids and evidence refs');
@@ -1534,13 +1546,13 @@ function buildLiveHypothesisSet({
       ...(item.sourceActorId == null ? {} : { sourceActorId: item.sourceActorId }),
       disposition: item.disposition,
       rationale: item.rationale,
-      eventLogIds: [...new Set(item.eventLogIds)].sort((a, b) => a - b),
-      evidenceRefs: [...new Set(item.evidenceRefs)].sort()
+      eventLogIds: liveProviderArraySort(liveProviderUniqueArray(item.eventLogIds), (a, b) => a - b),
+      evidenceRefs: liveProviderArraySort(liveProviderUniqueArray(item.evidenceRefs))
     };
   });
   if (!LIVE_EMPTY_ARRAY_IS_ARRAY(hypothesisGroups)
       || (hypothesisGroups.length === 0 && normalizedUnmodeledMechanics.length === 0)) return null;
-  const groups = hypothesisGroups.map((group, groupIndex) => {
+  const groups = liveProviderArrayMap(hypothesisGroups, (group, groupIndex) => {
     record(group, 'hypothesisGroups[' + groupIndex + ']');
     if (typeof group.id !== 'string' || !liveProviderStringTrim(group.id)
         || typeof group.rationale !== 'string' || !liveProviderStringTrim(group.rationale)
@@ -1548,7 +1560,7 @@ function buildLiveHypothesisSet({
         || !LIVE_EMPTY_ARRAY_IS_ARRAY(group.options) || group.options.length < 2) {
       throw new TypeError('each live hypothesis group requires identity, rationale, evidence refs and at least two options');
     }
-    const options = group.options.map((option, optionIndex) => {
+    const options = liveProviderArrayMap(group.options, (option, optionIndex) => {
       record(option, 'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']');
       if (typeof option.id !== 'string' || !liveProviderStringTrim(option.id)
           || typeof option.assumption !== 'string' || !liveProviderStringTrim(option.assumption)
@@ -1556,17 +1568,18 @@ function buildLiveHypothesisSet({
           || !LIVE_EMPTY_ARRAY_IS_ARRAY(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
-      for (const patch of option.patches) {
+      for (let patchIndex = 0; patchIndex < option.patches.length; patchIndex += 1) {
+        const patch = option.patches[patchIndex];
         record(patch, 'hypothesis patch');
         validateHypothesisPatch({ ...patch, roster: baseline });
       }
       return clone(option);
     });
-    return { id: group.id, rationale: group.rationale, evidenceRefs: group.evidenceRefs.slice(), options };
+    return { id: group.id, rationale: group.rationale, evidenceRefs: liveProviderArraySlice(group.evidenceRefs, 0), options };
   });
   let theoreticalCount = 1;
-  for (const group of groups) {
-    theoreticalCount *= group.options.length;
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    theoreticalCount *= groups[groupIndex].options.length;
     if (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(theoreticalCount)) {
       theoreticalCount = Number.MAX_SAFE_INTEGER;
       break;
@@ -1582,9 +1595,12 @@ function buildLiveHypothesisSet({
   const selected = [];
   function emit() {
     const initialState = clone(baseline);
-    for (const row of selected) {
-      for (const patch of row.option.patches) {
-        const recipient = initialState.find(unit => String(unit.id) === String(patch.unitId));
+    for (let selectedIndex = 0; selectedIndex < selected.length; selectedIndex += 1) {
+      const row = selected[selectedIndex];
+      for (let patchIndex = 0; patchIndex < row.option.patches.length; patchIndex += 1) {
+        const patch = row.option.patches[patchIndex];
+        const recipient = liveProviderArrayFind(initialState,
+          unit => String(unit.id) === String(patch.unitId));
         if (patch.path.length === 2
             && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns') {
           const bleedState = clone(patch.value);
@@ -1646,7 +1662,7 @@ function buildLiveHypothesisSet({
         }
       }
     }
-    const trace = selected.map(row => ({
+    const trace = liveProviderArrayMap(selected, row => ({
       groupId: row.group.id,
       optionId: row.option.id,
       assumption: row.option.assumption,
@@ -1657,15 +1673,14 @@ function buildLiveHypothesisSet({
       } : {})
     }));
     const scenario = {
-      scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + trace
-        .map(row => row.groupId + '=' + row.optionId).join('+'),
+      scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId).join('+'),
       sourceMatchId: 'live-match:' + String(matchId),
       sourceMatchStartedAtMs: 0,
       sourceMatchFinalAtMs: 0,
       scenarioStartedAtMs: 0,
       randomSeed: 0,
       initialActorId: actorId,
-      initiativeOrder: baselineIdentity.map(unit => unit.id),
+      initiativeOrder: liveProviderArrayMap(baselineIdentity, unit => unit.id),
       initialState,
       syntheticOnly: false,
       hypothesisOnly: true,
@@ -1674,7 +1689,7 @@ function buildLiveHypothesisSet({
     trustedBuiltScenarioAegisOverkillPolicy.set(
       scenario, aegisOverkillPolicyFromTrustedTrace(trace)
     );
-    scenarios.push(freezeHypothesisGraph(scenario));
+    liveProviderArrayPush(scenarios, freezeHypothesisGraph(scenario));
   }
   function visit(index) {
     if (index === groups.length) {
@@ -1682,28 +1697,60 @@ function buildLiveHypothesisSet({
       return;
     }
     const group = groups[index];
-    for (const option of group.options) {
-      selected.push({ group, option });
+    for (let optionIndex = 0; optionIndex < group.options.length; optionIndex += 1) {
+      selected[selected.length] = { group, option: group.options[optionIndex] };
       visit(index + 1);
-      selected.pop();
+      selected.length -= 1;
     }
   }
   visit(0);
-  const optionCoverageByGroup = Object.fromEntries(groups.map(group => {
-    const represented = [...new Set(scenarios.flatMap(scenario =>
-      scenario.hypothesisTrace.filter(row => row.groupId === group.id).map(row => row.optionId)))];
-    return [group.id, represented];
-  }));
-  const optionCoverageComplete = groups.every(group =>
-    group.options.every(option => optionCoverageByGroup[group.id].includes(option.id)));
+  const optionCoverageByGroup = {};
+  let optionCoverageComplete = true;
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const group = groups[groupIndex];
+    const representedOptionIds = new LIVE_PROVIDER_ARRAY();
+    for (let scenarioIndex = 0; scenarioIndex < scenarios.length; scenarioIndex += 1) {
+      const trace = scenarios[scenarioIndex].hypothesisTrace;
+      for (let traceIndex = 0; traceIndex < trace.length; traceIndex += 1) {
+        if (trace[traceIndex].groupId === group.id) {
+          liveProviderArrayPush(representedOptionIds, trace[traceIndex].optionId);
+        }
+      }
+    }
+    const represented = liveProviderUniqueArray(representedOptionIds);
+    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(optionCoverageByGroup, group.id, {
+      value: represented, enumerable: true, configurable: true, writable: true
+    });
+    for (let optionIndex = 0; optionIndex < group.options.length; optionIndex += 1) {
+      if (!liveProviderArrayIncludes(represented, group.options[optionIndex].id)) {
+        optionCoverageComplete = false;
+      }
+    }
+  }
   // A single unchanged baseline world is useful only as a diagnostic when a
   // known mechanic is explicitly unmodeled. The ranker withholds maximin in
   // that case; it is never promoted as a complete scenario comparison.
   if (scenarios.length < 2 && normalizedUnmodeledMechanics.length === 0) return null;
-  const evidenceRefs = [...new Set([
-    ...groups.flatMap(group => group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))),
-    ...normalizedUnmodeledMechanics.flatMap(item => item.evidenceRefs)
-  ])].sort();
+  const evidenceRefValues = new LIVE_PROVIDER_ARRAY();
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const group = groups[groupIndex];
+    for (let refIndex = 0; refIndex < group.evidenceRefs.length; refIndex += 1) {
+      liveProviderArrayPush(evidenceRefValues, group.evidenceRefs[refIndex]);
+    }
+    for (let optionIndex = 0; optionIndex < group.options.length; optionIndex += 1) {
+      const optionRefs = group.options[optionIndex].evidenceRefs || [];
+      for (let refIndex = 0; refIndex < optionRefs.length; refIndex += 1) {
+        liveProviderArrayPush(evidenceRefValues, optionRefs[refIndex]);
+      }
+    }
+  }
+  for (let mechanicIndex = 0; mechanicIndex < normalizedUnmodeledMechanics.length; mechanicIndex += 1) {
+    const refs = normalizedUnmodeledMechanics[mechanicIndex].evidenceRefs;
+    for (let refIndex = 0; refIndex < refs.length; refIndex += 1) {
+      liveProviderArrayPush(evidenceRefValues, refs[refIndex]);
+    }
+  }
+  const evidenceRefs = liveProviderArraySort(liveProviderUniqueArray(evidenceRefValues));
   const hypothesisSet = {
     schema: HYPOTHESIS_SET_SCHEMA,
     // Keep the response identity inside the trusted set so Browser Shadow's
