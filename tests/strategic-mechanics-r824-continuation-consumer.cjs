@@ -546,12 +546,13 @@ assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
   const evidence = 'synthetic Native availability poison fixture';
   const methodNames = ['map', 'filter', 'includes', 'sort', 'join'];
   const originalMethods = [];
-  const poisonCalls = { map: 0, filter: 0, includes: 0, sort: 0, join: 0, entries: 0 };
+  const poisonCalls = { map: 0, filter: 0, includes: 0, sort: 0, join: 0, entries: 0, mapGet: 0 };
   for (let index = 0; index < methodNames.length; index += 1) {
     const name = methodNames[index];
     originalMethods[index] = Object.getOwnPropertyDescriptor(Array.prototype, name);
   }
   const originalEntries = Object.getOwnPropertyDescriptor(Object, 'entries');
+  const originalMapGet = Object.getOwnPropertyDescriptor(Map.prototype, 'get');
   const poison = () => {
     for (let index = 0; index < methodNames.length; index += 1) {
       const name = methodNames[index];
@@ -568,6 +569,13 @@ assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
       value() {
         poisonCalls.entries += 1;
         throw new Error('mutable Object.entries must not run after availability callbacks');
+      }
+    });
+    Object.defineProperty(Map.prototype, 'get', {
+      ...originalMapGet,
+      value() {
+        poisonCalls.mapGet += 1;
+        throw new Error('mutable Map.prototype.get must not run after availability callbacks');
       }
     });
   };
@@ -605,6 +613,7 @@ assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
       Object.defineProperty(Array.prototype, methodNames[index], originalMethods[index]);
     }
     Object.defineProperty(Object, 'entries', originalEntries);
+    Object.defineProperty(Map.prototype, 'get', originalMapGet);
   }
   assert.equal(failure, null, 'Native validation/reporting must complete after hostile availability callbacks');
   for (let index = 0; index < methodNames.length; index += 1) {
@@ -613,6 +622,8 @@ assert.equal(NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(
   }
   assert.equal(poisonCalls.entries, 0,
     'post-callback blocked-gate projection must use captured Object.entries');
+  assert.equal(poisonCalls.mapGet, 0,
+    'post-callback resource-readiness validation must use captured Map.prototype.get');
   assert.equal(actions.length, 0, 'the source-blocked candidate remains excluded');
   const metadata = Object.getOwnPropertyDescriptor(actions, '_nativeDecisionMetadata')?.value;
   assert.ok(metadata && NativeActionCatalog.verifyNativeDecisionMetadataForIssuedActionSet(actions, metadata),
