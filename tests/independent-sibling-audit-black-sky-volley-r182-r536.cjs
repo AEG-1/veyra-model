@@ -134,6 +134,35 @@ function makeRosterWithOwner(){
   attackCore:200+i*10,defenseCore:450+i*10,poisonTurns:0}));
  return [owner,...enemies];
 }
+// An immediate target validation failure must not create or refresh a
+// caster-owned Rain tick. Shield ledger inspection is deliberately descriptor
+// based: the accessor is rejected without executing it, and the queue remains
+// byte-for-byte equivalent for both new-entry and same-target refresh paths.
+function assertRainQueueUnchangedOnRejectedImmediateDamage({ refresh }) {
+ const owner=fighter({id:'black-sky-atomic-owner-'+(refresh?'refresh':'new'),side:'ally',className:'Archer',resource:0});
+ const target=fighter({id:'black-sky-atomic-target-'+(refresh?'refresh':'new'),side:'enemy',className:'Paladin',resource:25});
+ if(refresh) owner.blackSkyRainQueue=[{
+  targetId:target.id,damage:7,turnsRemaining:1,poisonedMultiplier:1.5
+ }];
+ const queueBefore=structuredClone(owner.blackSkyRainQueue);
+ const hpBefore=target.hp;
+ let shieldGetterCalls=0;
+ Object.defineProperty(target,'shield',{
+  configurable:true,enumerable:true,
+  get(){shieldGetterCalls+=1;throw new Error('Rain must not read an accessor-backed shield');}
+ });
+ const shieldDescriptor=Object.getOwnPropertyDescriptor(target,'shield');
+ assert.throws(()=>api.effects.addRain(owner,target,25),error=>
+  error?.code==='STRATEGY_SHIELD_LEDGER_INPUT_INVALID' && error.reason==='own_accessor');
+ assert.equal(shieldGetterCalls,0,'immediate Rain damage must reject shield accessors without invoking them');
+ assert.equal(target.hp,hpBefore,'rejected immediate Rain damage must not change target HP');
+ assert.deepEqual(owner.blackSkyRainQueue,queueBefore,
+  'rejected immediate Rain damage must not create or refresh a caster-owned Rain tick');
+ assert.deepEqual(Object.getOwnPropertyDescriptor(target,'shield'),shieldDescriptor);
+}
+assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:false});
+assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
+
 function cast(rig,seed){
  const [owner,...enemies]=rig;
  const result=api.engine.resolveAttack({attacker:owner,defender:enemies[0],skill:{name:SKILL},
