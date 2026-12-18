@@ -206,6 +206,7 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
 {
  const owner=fighter({id:'black-sky-inherited-queue-owner',side:'ally',className:'Archer'});
  const target=fighter({id:'black-sky-inherited-queue-target',side:'enemy',className:'Paladin'});
+ delete owner.blackSkyRainQueue;
  let inheritedGetterCalls=0;
  Object.setPrototypeOf(owner,{
   get blackSkyRainQueue(){inheritedGetterCalls+=1;return [];}
