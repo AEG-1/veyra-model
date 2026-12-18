@@ -3473,6 +3473,7 @@ assert.equal(r389RevokedUnitRowGets, 0,
     candidates: [invalidPoisonedCandidate]
   };
   let validSelection;
+  let fallbackSelection;
   let validFailure = null;
   let invalidFailure = null;
   try {
@@ -3481,6 +3482,16 @@ assert.equal(r389RevokedUnitRowGets, 0,
     } catch (error) {
       validFailure = error;
     }
+    const fallbackPoisonedCandidate = makePoisoningCandidate(
+      'candidate:0', 'Deadeye Release'
+    );
+    fallbackSelection = r389DirectPolicy.selectAction({
+      observation: r389DirectInput.observation,
+      candidates: [
+        fallbackPoisonedCandidate,
+        { handle: 'candidate:1', skill: 'Slash' }
+      ]
+    });
     try {
       r389DirectPolicy.selectAction(invalidPoisonedInput);
     } catch (error) {
@@ -3500,6 +3511,8 @@ assert.equal(r389RevokedUnitRowGets, 0,
     'a valid candidate set must survive same-realm intrinsic poisoning');
   assert.equal(validSelection, 'candidate:1',
     'the ordinary Slash row must remain non-ultimate; R389 selects the later canonical ultimate');
+  assert.equal(fallbackSelection, 'candidate:0',
+    'when the poisoned candidate set has no supported ultimate, R389 must preserve its first-candidate fallback');
   assert.ok(invalidFailure instanceof nativeTypeError,
     'invalid candidate identity must retain the captured native TypeError class');
   assert.equal(invalidFailure.code, 'R389_CANDIDATE_SET_INVALID',
