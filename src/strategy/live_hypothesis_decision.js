@@ -43,6 +43,83 @@ const LIVE_PROVIDER_STRING = String;
 const LIVE_PROVIDER_NUMBER_IS_FINITE = Number.isFinite;
 const LIVE_PROVIDER_OBJECT_IS = Object.is;
 
+// Capture collection operations used by the shared hypothesis scorer. Provider
+// callbacks may run same-realm Proxy traps before scoring resumes, so no later
+// Array/Map/Set/String prototype dispatch may trust the mutable page realm.
+const LIVE_PROVIDER_ARRAY = Array;
+const LIVE_PROVIDER_ARRAY_MAP = Array.prototype.map;
+const LIVE_PROVIDER_ARRAY_FILTER = Array.prototype.filter;
+const LIVE_PROVIDER_ARRAY_FIND = Array.prototype.find;
+const LIVE_PROVIDER_ARRAY_SOME = Array.prototype.some;
+const LIVE_PROVIDER_ARRAY_EVERY = Array.prototype.every;
+const LIVE_PROVIDER_ARRAY_FLAT_MAP = Array.prototype.flatMap;
+const LIVE_PROVIDER_ARRAY_SLICE = Array.prototype.slice;
+const LIVE_PROVIDER_ARRAY_PUSH = Array.prototype.push;
+const LIVE_PROVIDER_ARRAY_SORT = Array.prototype.sort;
+const LIVE_PROVIDER_ARRAY_INCLUDES = Array.prototype.includes;
+const LIVE_PROVIDER_SET = Set;
+const LIVE_PROVIDER_SET_HAS = Set.prototype.has;
+const LIVE_PROVIDER_SET_ADD = Set.prototype.add;
+const LIVE_PROVIDER_MAP = Map;
+const LIVE_PROVIDER_MAP_HAS = Map.prototype.has;
+const LIVE_PROVIDER_MAP_GET = Map.prototype.get;
+const LIVE_PROVIDER_MAP_SET = Map.prototype.set;
+const LIVE_PROVIDER_STRING_TRIM = String.prototype.trim;
+const LIVE_PROVIDER_STRING_STARTS_WITH = String.prototype.startsWith;
+
+function liveProviderArrayMap(array, callback) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_MAP, array, [callback]);
+}
+function liveProviderArrayFilter(array, callback) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_FILTER, array, [callback]);
+}
+function liveProviderArrayFind(array, callback) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_FIND, array, [callback]);
+}
+function liveProviderArraySome(array, callback) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_SOME, array, [callback]);
+}
+function liveProviderArrayEvery(array, callback) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_EVERY, array, [callback]);
+}
+function liveProviderArrayFlatMap(array, callback) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_FLAT_MAP, array, [callback]);
+}
+function liveProviderArraySlice(array, start, end) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(
+    LIVE_PROVIDER_ARRAY_SLICE, array, end === undefined ? [start] : [start, end]);
+}
+function liveProviderArrayPush(array, value) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_PUSH, array, [value]);
+}
+function liveProviderArraySort(array, compare) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_SORT, array, [compare]);
+}
+function liveProviderArrayIncludes(array, value) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_ARRAY_INCLUDES, array, [value]);
+}
+function liveProviderSetHas(set, value) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_SET_HAS, set, [value]);
+}
+function liveProviderSetAdd(set, value) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_SET_ADD, set, [value]);
+}
+function liveProviderMapHas(map, key) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_MAP_HAS, map, [key]);
+}
+function liveProviderMapGet(map, key) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_MAP_GET, map, [key]);
+}
+function liveProviderMapSet(map, key, value) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_MAP_SET, map, [key, value]);
+}
+function liveProviderStringTrim(value) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_STRING_TRIM, value, []);
+}
+function liveProviderStringStartsWith(value, prefix) {
+  return LIVE_EMPTY_SET_REFLECT_APPLY(LIVE_PROVIDER_STRING_STARTS_WITH, value, [prefix]);
+}
+
 function captureLiveProviderIntrinsicSnapshot(target, label) {
   const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(target);
   const entries = new LIVE_EMPTY_SET_ARRAY_CONSTRUCTOR(keys.length);
