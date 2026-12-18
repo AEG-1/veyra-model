@@ -26,6 +26,7 @@ const TOKEN_BOUNDARY_ARRAY_SORT = Array.prototype.sort;
 const TOKEN_BOUNDARY_ARRAY_JOIN = Array.prototype.join;
 const TOKEN_BOUNDARY_OBJECT_ENTRIES = Object.entries;
 const TOKEN_BOUNDARY_OBJECT_FROM_ENTRIES = Object.fromEntries;
+const TOKEN_BOUNDARY_MAP_GET = Map.prototype.get;
 const TOKEN_BOUNDARY_OBJECT_FREEZE = Object.freeze;
 const TOKEN_BOUNDARY_OBJECT_IS_FROZEN = Object.isFrozen;
 const TOKEN_BOUNDARY_STRUCTURED_CLONE = typeof globalThis.structuredClone === 'function'
@@ -68,6 +69,9 @@ function tokenBoundaryObjectEntries(object) {
 }
 function tokenBoundaryObjectFromEntries(entries) {
   return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_OBJECT_FROM_ENTRIES, Object, [entries]);
+}
+function tokenBoundaryMapGet(map, key) {
+  return TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_MAP_GET, map, [key]);
 }
 function tokenBoundaryAppend(array, value) {
   TOKEN_BOUNDARY_DEFINE_PROPERTY(array, array.length, {
@@ -227,40 +231,72 @@ function hasCapturedNoAdvancedResourceReadinessRule(skillName, skill) {
 }
 
 function hasCapturedNonUltimateResourceReadinessRule(skillName, actor, context = {}, roster = []) {
-  const rule = NON_ULTIMATE_RESOURCE_SKILLS.get(skillName);
+  const rule = tokenBoundaryMapGet(NON_ULTIMATE_RESOURCE_SKILLS, skillName);
   if (!rule) return null;
-  const declaredNames = ADVANCED_RESOURCE_NAME_KEYS
-    .filter(key => tokenBoundaryHasOwn(actor, key) && actor[key] != null)
-    .map(key => actor[key]);
-  if (!declaredNames.length || declaredNames.some(name => typeof name !== 'string' || !name.trim())) return null;
-  if (declaredNames.some(name => name !== declaredNames[0])) return null;
+  const declaredNames = [];
+  for (let keyIndex = 0; keyIndex < ADVANCED_RESOURCE_NAME_KEYS.length; keyIndex += 1) {
+    const key = ADVANCED_RESOURCE_NAME_KEYS[keyIndex];
+    if (tokenBoundaryHasOwn(actor, key) && actor[key] != null) {
+      tokenBoundaryAppend(declaredNames, actor[key]);
+    }
+  }
+  if (!declaredNames.length) return null;
+  for (let nameIndex = 0; nameIndex < declaredNames.length; nameIndex += 1) {
+    const name = declaredNames[nameIndex];
+    if (typeof name !== 'string'
+        || !TOKEN_BOUNDARY_REFLECT_APPLY(TOKEN_BOUNDARY_STRING_TRIM, name, [])) return null;
+    if (name !== declaredNames[0]) return null;
+  }
   const resourceName = declaredNames[0];
-  const scopes = rule.scopesByResource.get(resourceName) || [];
-  for (const scope of scopes) {
-    if (scope.modes && !scope.modes.includes(context.mode)) continue;
+  const scopes = tokenBoundaryMapGet(rule.scopesByResource, resourceName) || [];
+  for (let scopeIndex = 0; scopeIndex < scopes.length; scopeIndex += 1) {
+    const scope = scopes[scopeIndex];
+    if (scope.modes && !tokenBoundaryArrayIncludes(scope.modes, context.mode)) continue;
     if (scope.rosterCombatantsPerSide != null) {
-      if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(roster) || roster.length !== scope.rosterCombatantsPerSide * 2) continue;
-      const sideCounts = new Map();
-      for (const unit of roster) {
-        if (!unit || unit.side == null) { sideCounts.clear(); break; }
-        const side = String(unit.side);
-        sideCounts.set(side, (sideCounts.get(side) || 0) + 1);
+      if (!TOKEN_BOUNDARY_ARRAY_IS_ARRAY(roster)
+          || roster.length !== scope.rosterCombatantsPerSide * 2) continue;
+      let allyCount = 0;
+      let enemyCount = 0;
+      let rosterKnown = true;
+      for (let unitIndex = 0; unitIndex < roster.length; unitIndex += 1) {
+        const unit = roster[unitIndex];
+        if (!unit || (unit.side !== 'ally' && unit.side !== 'enemy')) {
+          rosterKnown = false;
+          break;
+        }
+        if (unit.side === 'ally') allyCount += 1;
+        else enemyCount += 1;
       }
-      if (sideCounts.size !== 2 || [...sideCounts.values()].some(count => count !== scope.rosterCombatantsPerSide)) continue;
+      if (!rosterKnown || allyCount !== scope.rosterCombatantsPerSide
+          || enemyCount !== scope.rosterCombatantsPerSide) continue;
     }
     if (scope.explicitCurrentResourceRequired || scope.explicitResourceMaxRequired
         || scope.supportedCurrentResourceValues) {
-      const hasCurrent = ['resource', 'advancedResource', 'advanced_resource']
-        .some(key => tokenBoundaryHasOwn(actor, key) && actor[key] != null);
-      const hasMax = ['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max']
-        .some(key => tokenBoundaryHasOwn(actor, key) && actor[key] != null);
+      let hasCurrent = false;
+      const currentKeys = ['resource', 'advancedResource', 'advanced_resource'];
+      for (let keyIndex = 0; keyIndex < currentKeys.length; keyIndex += 1) {
+        const key = currentKeys[keyIndex];
+        if (tokenBoundaryHasOwn(actor, key) && actor[key] != null) {
+          hasCurrent = true;
+          break;
+        }
+      }
+      let hasMax = false;
+      const maxKeys = ['resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'];
+      for (let keyIndex = 0; keyIndex < maxKeys.length; keyIndex += 1) {
+        const key = maxKeys[keyIndex];
+        if (tokenBoundaryHasOwn(actor, key) && actor[key] != null) {
+          hasMax = true;
+          break;
+        }
+      }
       if ((scope.explicitCurrentResourceRequired && !hasCurrent)
           || (scope.explicitResourceMaxRequired && !hasMax)) continue;
       let state;
       try { state = readAdvancedResource(actor); } catch (_) { continue; }
       if (scope.resourceMax != null && state.max !== scope.resourceMax) continue;
       if (scope.supportedCurrentResourceValues
-          && !scope.supportedCurrentResourceValues.includes(state.value)) continue;
+          && !tokenBoundaryArrayIncludes(scope.supportedCurrentResourceValues, state.value)) continue;
     }
     return scope.evidence;
   }
