@@ -734,8 +734,8 @@ for (const testCase of directShieldIdentityCases) {
       && error.field === 'id'
       && error.reason === 'source_changed_during_snapshot',
     'a later non-primitive recipient ID must invalidate the shared shield snapshot');
-  assert.equal(idDescriptorReads, 2,
-    'the final source read-set confirmation must revalidate the initially captured ID');
+  assert.equal(idDescriptorReads, 3,
+    'identity is read at entry and snapshot capture, then revalidated in the final complete source read-set');
   assert.equal(coercionCalls, 0,
     'an object returned by the second ID descriptor must never be coerced');
   assert.equal(rawSaint.hp, hpBefore,
