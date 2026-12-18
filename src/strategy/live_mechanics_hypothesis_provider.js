@@ -1806,9 +1806,99 @@ const seenAegisLogIds = new LIVE_MECHANICS_SET();
       || LIVE_MECHANICS_STRING(a.recipientId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.recipientId ?? ''))
       || LIVE_MECHANICS_STRING(a.sourceActorId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.sourceActorId ?? '')));
 
+  // The actor's token balance/max are same-response Native state. The
+  // transition chronology (debit timing, free-proc/refund and death settlement)
+  // is not established by that snapshot. Carry bounded, unweighted alternatives
+  // into the existing Engine world consumer; do not alter the observed baseline
+  // or create a parallel token catalogue/ledger.
+  const tokenTransitionHypothesisGroups = [];
+  const tokenActor = liveMechanicsMapGet(unitsById, actorId);
+  const actorTokens = tokenActor ? inspectProjectedOwnField(tokenActor, 'tokens')
+    : { valid: false, present: false, value: undefined };
+  const actorTokensMax = tokenActor ? inspectProjectedOwnField(tokenActor, 'tokensMax')
+    : { valid: false, present: false, value: undefined };
+  if (actorTokens.valid && actorTokens.present
+      && actorTokensMax.valid && actorTokensMax.present
+      && Number.isSafeInteger(actorTokens.value) && actorTokens.value >= 0
+      && Number.isSafeInteger(actorTokensMax.value) && actorTokensMax.value > 0
+      && actorTokens.value <= actorTokensMax.value) {
+    const tokenEvidenceRef = 'live-response:' + LIVE_MECHANICS_STRING(matchId)
+      + ':cursor:' + LIVE_MECHANICS_STRING(eventEvidence.cursor.lastLogId)
+      + ':actor:' + actorId + ':token-ledger';
+    const tokenEvidenceRefs = [tokenEvidenceRef];
+    const tokenPolicies = [
+      {
+        id: 'r244-baseline-before-action-no-gain',
+        assumption: 'Simulator baseline: debit canonical skill cost before resolution; no post-action gain; no refund or free proc. This is the current maintained Native transition contract, retained as the comparison world.',
+        policy: {
+          costMode: 'canonical',
+          costPhase: 'before_action',
+          gainMode: 'none',
+          gainOnlyIfActorAlive: true
+        }
+      },
+      {
+        id: 'canonical-cost-after-action',
+        assumption: 'Simulator alternative: the same canonical cost is charged after successful action resolution instead of before action. Candidate admission still uses the current Native provider proof and this world does not make an unaffordable action eligible.',
+        policy: {
+          costMode: 'canonical',
+          costPhase: 'after_action',
+          gainMode: 'none',
+          gainOnlyIfActorAlive: true
+        }
+      },
+      {
+        id: 'eligible-free-proc-no-debit',
+        assumption: 'Simulator alternative: a conditional free-proc waives the canonical debit for this action. The current observed Native candidate and cost receipt are not rewritten, and no probability is assigned to the proc.',
+        policy: {
+          costMode: 'free_proc',
+          costPhase: 'before_action',
+          gainMode: 'none',
+          gainOnlyIfActorAlive: true
+        }
+      },
+      {
+        id: 'full-cost-refund-only-if-actor-alive',
+        assumption: 'Simulator alternative: debit the full canonical cost before action, then refund that canonical amount after resolution only if the actor survives. This is a separate hypothesis, not a claimed game rule.',
+        policy: {
+          costMode: 'canonical',
+          costPhase: 'before_action',
+          gainMode: 'refund_cost',
+          gainOnlyIfActorAlive: true
+        }
+      },
+      {
+        id: 'full-cost-refund-even-if-actor-dies',
+        assumption: 'Simulator alternative: debit the full canonical cost before action, then refund that canonical amount after resolution even if the actor dies. Death/terminal settlement is unresolved; this remains an unweighted comparison world.',
+        policy: {
+          costMode: 'canonical',
+          costPhase: 'before_action',
+          gainMode: 'refund_cost',
+          gainOnlyIfActorAlive: false
+        }
+      }
+    ];
+    liveMechanicsArrayAppend(tokenTransitionHypothesisGroups, {
+      id: 'native-token-settlement-actor-' + actorId,
+      rationale: 'The current controlled actor has an own-data token balance and cap in this same-response snapshot. The six-field Native contract provides canonical cost/readiness binding, but existing source evidence does not establish debit timing, free-proc/refund behavior or death-time gains. Compare bounded Engine settlement alternatives without changing captured values, candidate identity, legality proof or probability.',
+      evidenceRefs: tokenEvidenceRefs,
+      options: tokenPolicies.map(row => ({
+        id: row.id,
+        assumption: row.assumption,
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs: tokenEvidenceRefs,
+        patches: [],
+        engineAssumptions: {
+          tokenTransitionPolicy: row.policy
+        }
+      }))
+    });
+  }
+
   const hypothesisGroupArrays = [
     aegisHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
-    judgmentSealHypothesisGroups, tauntHypothesisGroups
+    judgmentSealHypothesisGroups, tauntHypothesisGroups, tokenTransitionHypothesisGroups
   ];
   const hypothesisGroups = [];
   for (let groupArrayIndex = 0; groupArrayIndex < hypothesisGroupArrays.length; groupArrayIndex += 1) {
