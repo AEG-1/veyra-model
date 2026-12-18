@@ -1538,6 +1538,50 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     assert.equal(reflectionFeatures.actor_resource_known, 0);
   }
 
+  // A descriptor trap isolated to one supported own resource alias must not
+  // discard the actor row or its otherwise-valid legal candidates. Preserve
+  // that alias as unknown and keep the reducer from trusting a canonical
+  // sibling; descriptor failures on other actor fields remain fatal.
+  {
+    const rawActor = {
+      id: 'actor-1', side: 'ally', position: 1, class: 'Warrior', role: 'Warrior',
+      hp: 100, maxHP: 100, alive: true, shield: 0, tokens: 10, tokensMax: 40,
+      resource: 40, resourceMax: 100, advancedResource: 60
+    };
+    let aliasDescriptorFailures = 0;
+    const descriptorFailureActor = new Proxy(rawActor, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'advancedResource') {
+          aliasDescriptorFailures += 1;
+          throw new Error('advancedResource descriptor reflection failed');
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const input = StrategicObservation.buildActorObservableSelectorInput({
+      roster: [descriptorFailureActor, {
+        id: 'target-1', side: 'enemy', position: 1, class: 'Warrior', role: 'Warrior',
+        hp: 100, maxHP: 100, alive: true, shield: 0
+      }],
+      actorId: 'actor-1', perspectiveSide: 'ally',
+      legalActions: [baseAction()], ply: 0
+    });
+    const actorRow = input.observation.units.find(unit => unit.side === 'self');
+    const features = Runner.buildActionFeatures(
+      input.observation, input.candidates[0], '1v1', featureNames, skillNames
+    );
+    assert.ok(aliasDescriptorFailures > 0,
+      'the fixture must exercise a failing own-alias descriptor lookup');
+    assert.equal(input.candidates.length, 1,
+      'an ancillary resource alias descriptor failure must not remove a valid legal candidate');
+    assert.equal(Object.prototype.hasOwnProperty.call(actorRow.public, 'advancedResource'), true);
+    assert.equal(actorRow.public.advancedResource, undefined,
+      'a failed own-alias descriptor lookup is retained as explicit unknown evidence');
+    assert.equal(features.actor_resource_known, 0,
+      'a failed alternate alias cannot be hidden by a readable canonical resource pair');
+    assert.equal(features.actor_resource_fraction, 0);
+  }
+
   // Uncloneable own resource aliases must also survive as explicit unknowns.
   // Otherwise sanitization could drop a function/symbol and promote a valid
   // canonical sibling into a falsely complete AdvancedResource ledger.
