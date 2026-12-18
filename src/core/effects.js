@@ -4141,7 +4141,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         ? left.writable === right.writable && EFFECTS_OBJECT_IS(left.value, right.value)
         : left.get === right.get && left.set === right.set);
   };
-  const rememberRead = (record, field, descriptor) => {
+  const rememberRead = (record, field, descriptor, { preserveOnRollback = false } = {}) => {
     const expected = descriptor || null;
     for (let index = 0; index < readSet.length; index += 1) {
       const entry = readSet[index];
@@ -4151,6 +4151,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           'A cleanse input changed while its read set was being captured',
           { field: EFFECTS_STRING_CONSTRUCTOR(field), reason: 'snapshot_changed' });
       }
+      if (preserveOnRollback) entry.preserveOnRollback = true;
       return;
     }
     if (readSet.length >= EFFECTS_NATIVE_SNAPSHOT_MAX_ARRAY_LENGTH
@@ -4159,11 +4160,14 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
         'Blessed Recovery cleanse read set exceeded its bound',
         { field: EFFECTS_STRING_CONSTRUCTOR(field), reason: 'read_set_limit' });
     }
-    effectsAppendArrayValue(readSet, { record, field, descriptor: expected });
+    effectsAppendArrayValue(readSet, {
+      record, field, descriptor: expected, preserveOnRollback
+    });
   };
-  const validateReadSet = () => {
+  const validateReadSet = ({ skipPreserved = false } = {}) => {
     for (let index = 0; index < readSet.length; index += 1) {
       const entry = readSet[index];
+      if (skipPreserved && entry.preserveOnRollback) continue;
       let current;
       try {
         current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.field) || null;
@@ -4177,6 +4181,12 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   const restoreReadSet = () => {
     for (let index = 0; index < readSet.length; index += 1) {
       const entry = readSet[index];
+      // The source array is not written by the cleanse transaction. A
+      // descriptor trap that publishes a new row/length during commit is an
+      // external source update, not a partial transaction write. Once the
+      // parent pointer is restored, keep that update reachable rather than
+      // overwriting it with the stale preflight snapshot.
+      if (entry.preserveOnRollback) continue;
       let current;
       try {
         current = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.field) || null;
@@ -4191,11 +4201,11 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           EFFECTS_REFLECT_DEFINE_PROPERTY(entry.record, entry.field, entry.descriptor);
         }
       } catch (_rollbackError) {
-        // Verify the complete set below; a Proxy may reject a restore while
-        // leaving the original own descriptor intact.
+        // Verify the transaction-owned row fields below; a Proxy may reject a
+        // restore while leaving the original descriptor intact.
       }
     }
-    if (!validateReadSet()) {
+    if (!validateReadSet({ skipPreserved: true })) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_ROLLBACK_FAILED',
         'Blessed Recovery cleanse read set could not be restored after a late mutation',
         { reason: 'read_set_rollback_failed' });
@@ -4302,7 +4312,10 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
       reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
         label + ' length must be an own bounded safe integer', { field, reason: 'invalid_length' });
     }
-    rememberRead(array, 'length', lengthDescriptor);
+    // The cleanse replaces the parent pointer but never writes this source
+    // array. Preserve caller-published length/slot changes if a later reflection
+    // trap mutates the original array during commit and forces parent rollback.
+    rememberRead(array, 'length', lengthDescriptor, { preserveOnRollback: true });
     const entries = new EFFECTS_ARRAY_CONSTRUCTOR();
     for (let index = 0; index < lengthDescriptor.value; index += 1) {
       let slot;
@@ -4321,7 +4334,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
             label + '[' + index + '] must not be inherited or uninspectable',
             { field, index, reason: inherited.status === 'present' ? 'inherited' : 'reflection_failure' });
         }
-        rememberRead(array, indexKey, null);
+        rememberRead(array, indexKey, null, { preserveOnRollback: true });
         if (sparsePolicy === 'skip') continue;
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           label + '[' + index + '] must be a dense own-data entry',
@@ -4332,7 +4345,7 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
           label + '[' + index + '] must be an own data property',
           { field, index, reason: 'accessor' });
       }
-      rememberRead(array, EFFECTS_STRING_CONSTRUCTOR(index), slot);
+      rememberRead(array, EFFECTS_STRING_CONSTRUCTOR(index), slot, { preserveOnRollback: true });
       effectsAppendArrayValue(entries, { index, value: slot.value });
     }
     return { field, label, parentDescriptor: parent.descriptor, array, entries };
