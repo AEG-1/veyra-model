@@ -1260,6 +1260,35 @@ assert.equal(unknownFeatures.candidate_target_count_known, 0, 'missing target co
     candidate_resource_transition_delta_known: 0
   });
   assert.equal(Object.prototype.hasOwnProperty.call(missing.candidate, 'resourceTransition'), false);
+
+  // An unknown producer disposition must take the feature builder's bounded
+  // malformed fallback instead of throwing across a selector/feature version
+  // mismatch. Restore the exact export descriptor before continuing.
+  {
+    const key = 'getActorObservableResourceTransitionDisposition';
+    const originalDescriptor = Object.getOwnPropertyDescriptor(StrategicObservation, key);
+    assert.ok(originalDescriptor && typeof originalDescriptor.value === 'function');
+    assert.equal(originalDescriptor.writable, true);
+    try {
+      Object.defineProperty(StrategicObservation, key, {
+        ...originalDescriptor,
+        value: () => 'future_unrecognized_disposition'
+      });
+      const normalized = featureFromSelector(baseAction());
+      assert.equal(normalized.features.candidate_resource_transition_state_known, 1);
+      assert.equal(normalized.features.candidate_resource_transition_state_malformed, 1,
+        'unknown producer values map to the stable malformed disposition');
+      assert.equal(normalized.features.candidate_resource_transition_state_missing, 0);
+      assert.equal(normalized.features.candidate_resource_transition_known, 1);
+      assert.equal(normalized.features.candidate_resource_transition_present, 1);
+      assert.equal(normalized.features.candidate_resource_transition_delta_known, 0);
+    } finally {
+      Object.defineProperty(StrategicObservation, key, originalDescriptor);
+    }
+    assert.deepEqual(Object.getOwnPropertyDescriptor(StrategicObservation, key), originalDescriptor,
+      'the temporary producer-version canary restores the exact module export descriptor');
+  }
+
   assert.equal(Object.prototype.hasOwnProperty.call(missing.candidate, 'resourceTransitionState'), true);
   assert.equal(missing.candidate.resourceTransitionState, 'missing',
     'projected state must replace, not trust, a caller-supplied sidecar');
