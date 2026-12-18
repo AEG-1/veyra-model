@@ -1367,6 +1367,9 @@ function createPreparedRootReuseProbeWorlds(primaryWorlds) {
   const probeWorlds = [];
   const probeCandidateSets = [];
   const probeHp = BENCHMARK_MANIFEST.preparedRootReuseProbe.controlledActorHp;
+  const probeOpponentHp = BENCHMARK_MANIFEST.preparedRootReuseProbe.opponentHp;
+  assert.ok(Number.isSafeInteger(probeOpponentHp) && probeOpponentHp > 0,
+    'prepared-root reuse probe must declare a durable positive opponent HP');
   for (const primaryWorld of primaryWorlds) {
     const scenario = structuredClone(primaryWorld.scenario);
     scenario.scenarioId = primaryWorld.worldId + '-prepared-root-reuse';
@@ -1376,7 +1379,19 @@ function createPreparedRootReuseProbeWorlds(primaryWorlds) {
     assert.ok(controlledActor, 'prepared-root reuse probe must retain its controlled actor');
     controlledActor.hp = probeHp;
     controlledActor.maxHP = probeHp;
+    // Keep the independent opponent side durable too. Without this, low-HP
+    // primary opponents can all die before a later controlled-actor decision,
+    // correctly making a continuation receipt unavailable and invalidating
+    // this prepared-root reuse equivalence probe's 72/72 continuation target.
+    for (let unitIndex = 0; unitIndex < scenario.initialState.length; unitIndex += 1) {
+      const unit = scenario.initialState[unitIndex];
+      if (unit.side === 'enemy' && unit.hp > 0) {
+        unit.hp = probeOpponentHp;
+        unit.maxHP = probeOpponentHp;
+      }
+    }
     scenario.benchmarkControlledActorHp = probeHp;
+    scenario.benchmarkPreparedRootOpponentHp = probeOpponentHp;
     scenario.benchmarkControlledActorHpBand = 'prepared_root_reuse_probe';
 
     const mechanics = mechanicsWorlds.find(row =>
