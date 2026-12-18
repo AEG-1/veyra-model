@@ -1141,12 +1141,17 @@ const seenAegisLogIds = new Set();
   }
 
   function inspectPlainSourceStateMap(sourceActor) {
-    const states = ownEnumerableDataValue(sourceActor, 'sourceFieldStates');
-    if (!states || !states.value || typeof states.value !== 'object'
-        || LIVE_MECHANICS_ARRAY_IS_ARRAY(states.value)) return null;
-    const prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(states.value);
-    if (prototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE && prototype !== null) return null;
-    return states.value;
+    try {
+      const states = ownEnumerableDataValue(sourceActor, 'sourceFieldStates');
+      if (!states || !states.value || typeof states.value !== 'object'
+          || LIVE_MECHANICS_ARRAY_IS_ARRAY(states.value)) return null;
+      const prototype = LIVE_MECHANICS_GET_PROTOTYPE_OF(states.value);
+      if (prototype !== LIVE_MECHANICS_OBJECT_PROTOTYPE && prototype !== null) return null;
+      return states.value;
+    } catch (_sidecarReflectionError) {
+      // An uninspectable sidecar is unknown, never evidence of source absence.
+      return null;
+    }
   }
 
   // The hypothesis materializer takes a structuredClone snapshot. Never pass
