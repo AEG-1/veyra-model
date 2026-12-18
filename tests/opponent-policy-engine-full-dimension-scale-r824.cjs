@@ -735,6 +735,13 @@ function runWorkload({
   assert.ok(Number.isFinite(maxPerPageRssDeltaBytes));
 
   const pairedDecisionStability = buildPairedDecisionStabilityReport({ allCells, selectedWorlds, selectedPolicies });
+  for (const comparison of pairedDecisionStability.policyComparisons) {
+    assert.equal(
+      comparison.decisionChoice.compared + comparison.decisionChoice.tieWithheld,
+      comparison.pairedWorldCount,
+      'every paired response-policy choice must be reported or explicitly withheld as a tie'
+    );
+  }
   const metrics = {
     benchmarkSchema: BENCHMARK_MANIFEST.schema,
     benchmarkId: BENCHMARK_MANIFEST.benchmarkId,
@@ -762,6 +769,13 @@ function runWorkload({
     expectedCellCount,
     completedCellCount: allCells.length,
     omittedCellCount: 0,
+    worldPolicyDecisionCellCount: allCells.length,
+    pairedChoiceComparisonCount: pairedDecisionStability.policyComparisons.reduce(
+      (total, row) => total + row.decisionChoice.compared, 0
+    ),
+    pairedChoiceTieWithheldCount: pairedDecisionStability.policyComparisons.reduce(
+      (total, row) => total + row.decisionChoice.tieWithheld, 0
+    ),
     candidateCountByMechanicsWorld: Object.fromEntries(mechanicsWorlds.map(mechanics => [mechanics.id, mechanics.rootCandidateCount])),
     candidateOutcomeCount,
     reusePrevalidatedRootActionSet,
