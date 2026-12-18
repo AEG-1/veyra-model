@@ -3337,27 +3337,25 @@ assert.equal(r389DirectPolicy.selectAction(r389MissingResourceInput), 'candidate
     'the original candidate source reflects the caller-published skill update');
 }
 
-// The source read-set is shared across both snapshots: a candidate reflection
-// callback that mutates an already-captured actor meter also prevents an
-// ultimate discharge. This guards against separately-valid candidate and actor
-// snapshots that are inconsistent with each other.
+// The source read-set is shared across both snapshots. An actor readiness
+// descriptor trap can mutate a candidate row that was already classified;
+/// detached actor and candidate snapshots must not be combined across that
+// callback boundary to select the stale second candidate.
 {
   const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const nativeDefineProperty = Object.defineProperty;
+  const firstCandidate = { handle: 'candidate:0', skill: 'Slash' };
+  const secondCandidate = { handle: 'candidate:1', skill: 'Piercing Starshot' };
+  let changed = false;
   const rawPublic = { resource: 100, resourceMax: 100 };
   const publicRow = new Proxy(rawPublic, {
     getOwnPropertyDescriptor(target, key) {
-      return nativeGetOwnPropertyDescriptor(target, key);
-    }
-  });
-  const secondCandidate = { handle: 'candidate:1', skill: 'Piercing Starshot' };
-  const firstCandidate = new Proxy({ handle: 'candidate:0', skill: 'Slash' }, {
-    getOwnPropertyDescriptor(target, key) {
       const descriptor = nativeGetOwnPropertyDescriptor(target, key);
-      if (key === 'skill') {
-        nativeDefineProperty(rawPublic, 'resource', {
-          ...nativeGetOwnPropertyDescriptor(rawPublic, 'resource'),
-          value: 75
+      if (key === 'resourceMax' && !changed) {
+        changed = true;
+        nativeDefineProperty(firstCandidate, 'skill', {
+          ...nativeGetOwnPropertyDescriptor(firstCandidate, 'skill'),
+          value: 'Sanctified Verdict'
         });
       }
       return descriptor;
@@ -3371,8 +3369,11 @@ assert.equal(r389DirectPolicy.selectAction(r389MissingResourceInput), 'candidate
     candidates: [firstCandidate, secondCandidate]
   };
   assert.equal(r389DirectPolicy.selectAction(input), 'candidate:0',
-    'candidate reflection that changes the previously captured actor meter must invalidate the shared source read set');
-  assert.equal(rawPublic.resource, 75);
+    'the shared source read set must discard stale candidate classification after actor reflection mutates it');
+  assert.equal(changed, true,
+    'the actor resourceMax descriptor trap must mutate the previously captured first candidate');
+  assert.equal(firstCandidate.skill, 'Sanctified Verdict',
+    'the candidate source retains the caller-published supported-skill update');
 }
 
 function r389InputWithActorRows(rows) {
