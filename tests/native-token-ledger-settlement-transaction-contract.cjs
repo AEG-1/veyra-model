@@ -406,7 +406,9 @@ function noMutationResolver({ state }) {
   // generic resolver validation path.
   {
     const roster = makeRoster();
+    const before = structuredClone(roster);
     let resolvedOpponent = null;
+    let opponentAliveGetterCalls = 0;
     const resolver = ({ state }) => {
       const afterState = state.slice();
       resolvedOpponent = { ...state[1] };
@@ -414,7 +416,10 @@ function noMutationResolver({ state }) {
       Object.defineProperty(resolvedOpponent, 'alive', {
         configurable: true,
         enumerable: true,
-        get() { throw new Error('non-actor alive getter must not execute'); }
+        get() {
+          opponentAliveGetterCalls += 1;
+          throw new Error('non-actor alive getter must not execute');
+        }
       });
       afterState[1] = resolvedOpponent;
       return {
@@ -426,12 +431,15 @@ function noMutationResolver({ state }) {
     assert.throws(() => transitionWith(resolver)(roster, action(), {
       rng: new RandomStream(765),
       eventKey: 'native-token-life-gate-actor-scope'
-    }), error => error?.code !== 'STRATEGY_TOKEN_LEDGER_STATE_INVALID'
-      || error.field !== 'alive',
-    'the token-specific alive disposition must not be attributed to another unit');
+    }), error => error?.code === 'STRATEGY_NATIVE_ACTION_INPUT_INVALID'
+      && error.field === 'roster[1].alive'
+      && error.reason === 'accessor',
+    'a non-actor accessor remains rejected by the existing general input boundary');
+    assert.equal(opponentAliveGetterCalls, 0);
     assert.equal(roster[0].tokens, 10);
     assert.equal(roster[0].resource, 0);
-    assert.equal(resolvedOpponent.tokens, undefined);
+    assert.equal(resolvedOpponent.tokens, 20);
+    assert.deepEqual(roster, before);
   }
 
   // Even when the resolver returns a Proxy around an own boolean data
