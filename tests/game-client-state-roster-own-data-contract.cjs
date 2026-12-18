@@ -2239,15 +2239,25 @@ function addCombatProfile(row, values = {}) {
   const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
   const target = bridge.roster.find(unit => unit.side === 'enemy');
   const ownStates = actor.sourceFieldStates;
-  const inheritedStates = Object.create({
-    attack_core_effective: 'number_positive'
-  });
+  const inheritedSourceTags = {
+    attack_core_effective: ownStates.attack_core_effective,
+    equipment_attack: ownStates.equipment_attack,
+    pet_attack_contribution: ownStates.pet_attack_contribution,
+    defense_core_effective: ownStates.defense_core_effective,
+    equipment_defense: ownStates.equipment_defense,
+    pet_defense_contribution: ownStates.pet_defense_contribution,
+    pet_defense_raw_total: ownStates.pet_defense_raw_total
+  };
+  const inheritedStates = Object.create(inheritedSourceTags);
   for (const key of Object.keys(ownStates)) {
-    if (key === 'attack_core_effective') continue;
+    if (Object.prototype.hasOwnProperty.call(inheritedSourceTags, key)) continue;
     Object.defineProperty(inheritedStates, key, {
       value: ownStates[key], enumerable: true, configurable: true, writable: true
     });
   }
+  assert.equal(inheritedStates.attack_core_effective, 'number_positive');
+  assert.equal(Object.prototype.hasOwnProperty.call(inheritedStates, 'attack_core_effective'), false,
+    'all seven R244 combat provenance tags exist only on the sidecar prototype');
   Object.defineProperty(actor, 'sourceFieldStates', {
     value: inheritedStates, enumerable: true, configurable: true, writable: true
   });
