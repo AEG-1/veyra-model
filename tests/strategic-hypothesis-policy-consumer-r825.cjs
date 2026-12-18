@@ -2709,7 +2709,8 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     tokenActor.tokens - tokenSkill.cost,
     tokenActor.tokens
   ], 'the dead-actor settlement ledger distinguishes declared gain, no refund, gated refund and death-independent refund');
-  assert.deepEqual(settled.map(row => row.gainAllowed), [true, true, true, false, false, true]);
+  assert.deepEqual(settled.map(row => row.gainAllowed), [false, false, false, false, false, true],
+    'gainAllowed records the actor-alive gate even when a world requests no gain, matching NativeTransition.applyTokenGain');
 
   const survivingDeclaredGain = StrategicPolicy.chooseStrategicMove({
     state: { combatants: tokenBaseline },
