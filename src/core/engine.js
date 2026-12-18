@@ -3281,28 +3281,33 @@ function riderSnapshotDescriptorSetMatches(snapshot) {
 function assertRiderSnapshotIntrinsicsUnchanged() {
   const guard = initializeRiderSnapshotIntrinsicGuard();
   for (let index = 0; index < guard.prototypeSnapshots.length; index += 1) {
-    if (!riderSnapshotDescriptorSetMatches(guard.prototypeSnapshots[index])) {
-      rejectRiderOutcomeSnapshot();
+    const snapshot = guard.prototypeSnapshots[index];
+    if (!riderSnapshotDescriptorSetMatches(snapshot)) {
+      rejectRiderOutcomeSnapshot('prototype:' + snapshot.label);
     }
   }
   for (let index = 0; index < guard.constructorSnapshots.length; index += 1) {
-    if (!riderSnapshotDescriptorSetMatches(guard.constructorSnapshots[index])) {
-      rejectRiderOutcomeSnapshot();
+    const snapshot = guard.constructorSnapshots[index];
+    if (!riderSnapshotDescriptorSetMatches(snapshot)) {
+      rejectRiderOutcomeSnapshot('constructor:' + snapshot.label);
     }
   }
   for (let index = 0; index < RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES.length; index += 1) {
+    const name = RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index];
     const current = RIDER_SNAPSHOT_GET_OWN_PROPERTY_DESCRIPTOR(
-      RIDER_SNAPSHOT_INTRINSIC_GLOBAL, RIDER_SNAPSHOT_GUARDED_GLOBAL_NAMES[index]
+      RIDER_SNAPSHOT_INTRINSIC_GLOBAL, name
     );
     if (!riderSnapshotSameOwnDescriptor(current, guard.globalDescriptors[index])) {
-      rejectRiderOutcomeSnapshot();
+      rejectRiderOutcomeSnapshot('global:' + name);
     }
   }
 }
 
 const RIDER_OUTCOME_SNAPSHOT_FAILURE = Symbol('riderOutcomeSnapshotFailure');
+let RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL = null;
 
-function rejectRiderOutcomeSnapshot() {
+function rejectRiderOutcomeSnapshot(detail = null) {
+  RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL = typeof detail === 'string' ? detail : null;
   throw RIDER_OUTCOME_SNAPSHOT_FAILURE;
 }
 
@@ -3424,7 +3429,16 @@ function snapshotRiderOutcomes(value) {
       value: 'STRATEGY_RIDER_OUTCOMES_INVALID',
       writable: true, enumerable: true, configurable: true
     });
-    if (error === RIDER_OUTCOME_SNAPSHOT_FAILURE) throw invalid;
+    if (error === RIDER_OUTCOME_SNAPSHOT_FAILURE) {
+      if (RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL !== null) {
+        RIDER_SNAPSHOT_OBJECT_DEFINE_PROPERTY(invalid, 'integrityField', {
+          value: RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL,
+          writable: false, enumerable: true, configurable: true
+        });
+      }
+      RIDER_OUTCOME_SNAPSHOT_FAILURE_DETAIL = null;
+      throw invalid;
+    }
     // Proxy reflection traps may already have executed; this boundary cannot
     // detect arbitrary Proxy behavior. Any reflection exception is normalized
     // without reading caller-controlled fields from the thrown value.
