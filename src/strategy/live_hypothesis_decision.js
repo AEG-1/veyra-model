@@ -912,13 +912,49 @@ function validateFrostfireEffectsPatch({ roster, unitId, path, op, value }) {
   }
   const recipient = roster.find(unit => LIVE_EMPTY_STRING(unit.id) === LIVE_EMPTY_STRING(unitId));
   if (!recipient) throw new TypeError('Frostfire hypothesis patch requires an existing recipient');
-  const sourceFieldStates = recipient.sourceFieldStates;
-  const sourcePresent = Object.prototype.hasOwnProperty.call(recipient, 'frostfireEffects')
-    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, 'frostfireEffects')
-      && sourceFieldStates.frostfireEffects !== 'absent');
+  // A Frostfire patch is permitted only when R244 explicitly proved the
+  // target ledger absent. The top-level sidecar is authoritative; do not
+  // infer absence from a missing ledger value or the bounded R246 map.
+  let sourcePresent = true;
+  try {
+    const ledgerDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(recipient, 'frostfireEffects');
+    const knownnessDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+      recipient, 'frostfireEffectsFieldState'
+    );
+    if (knownnessDescriptor
+        && LIVE_EMPTY_REFLECT_APPLY(LIVE_EMPTY_HAS_OWN_PROPERTY, knownnessDescriptor, ['value'])
+        && knownnessDescriptor.value === 'absent'
+        && !ledgerDescriptor) {
+      sourcePresent = false;
+      const sourceStatesDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+        recipient, 'sourceFieldStates'
+      );
+      if (sourceStatesDescriptor) {
+        if (!LIVE_EMPTY_REFLECT_APPLY(
+          LIVE_EMPTY_HAS_OWN_PROPERTY, sourceStatesDescriptor, ['value'])
+            || !sourceStatesDescriptor.value
+            || typeof sourceStatesDescriptor.value !== 'object'
+            || LIVE_EMPTY_ARRAY_IS_ARRAY(sourceStatesDescriptor.value)) {
+          sourcePresent = true;
+        } else {
+          const legacyStateDescriptor = LIVE_EMPTY_GET_OWN_PROPERTY_DESCRIPTOR(
+            sourceStatesDescriptor.value, 'frostfireEffects'
+          );
+          if (legacyStateDescriptor
+              && (!LIVE_EMPTY_REFLECT_APPLY(
+                LIVE_EMPTY_HAS_OWN_PROPERTY, legacyStateDescriptor, ['value'])
+                || legacyStateDescriptor.value !== 'absent')) {
+            sourcePresent = true;
+          }
+        }
+      }
+    }
+  } catch (_) {
+    sourcePresent = true;
+  }
   if (sourcePresent) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
-      'a Frostfire hypothesis may not overwrite a source-present frostfireEffects field');
+      'a Frostfire hypothesis requires an own-data R244 frostfireEffectsFieldState of absent and may not overwrite a present or unknown target ledger');
   }
 
   let arrayKeys;
