@@ -2351,6 +2351,7 @@ function snapshotNativeCombatantRoster(roster, {
 
     for (let requiredIndex = 0; requiredIndex < requiredOwnDataFields.length; requiredIndex += 1) {
       const field = requiredOwnDataFields[requiredIndex];
+      if (!isRequiredOwnDataField(field, descriptors)) continue;
       if (!nativeSnapshotHasOwn(descriptors, field)) {
         throw tokenLedgerError('STRATEGY_TOKEN_LEDGER_STATE_INVALID', field, 'missing_own_data');
       }
