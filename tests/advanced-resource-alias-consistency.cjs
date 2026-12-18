@@ -366,11 +366,19 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
 }
 
 // Descriptor-backed aliases are captured during preflight and carried
-// through commit. A Proxy that rejects a second descriptor read must still
-// complete the resource transition without re-entering its reflection traps.
+// through commit. A present alias is inspected once for preflight and once
+// after the full alias write set has committed.
 {
   const descriptorReads = new Map();
-  const backing = { resource: 50, resourceMax: 100 };
+  const backing = {
+    resource: 50,
+    advancedResource: 50,
+    advanced_resource: 50,
+    resourceMax: 100,
+    resource_max: 100,
+    advancedResourceMax: 100,
+    advanced_resource_max: 100
+  };
   const aliases = [
     'resource', 'advancedResource', 'advanced_resource',
     'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
@@ -380,19 +388,204 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
       if (aliases.includes(key)) {
         const reads = (descriptorReads.get(key) || 0) + 1;
         descriptorReads.set(key, reads);
-        if (reads > 1) throw new Error('resource alias descriptor was re-read');
+        if (reads > 2) throw new Error('resource alias descriptor was read more than twice');
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
   const transition = applyAdvancedResourceAction(unit);
   assert.equal(transition.after, 75);
-  assert.equal(backing.resource, 75);
-  assert.equal(backing.resourceMax, 100);
   for (const key of aliases) {
-    assert.equal(descriptorReads.get(key), 1, key + ' descriptor is inspected once across read and commit');
+    assert.equal(backing[key], key.toLowerCase().includes('max') ? 100 : 75);
+    assert.equal(descriptorReads.get(key), 2,
+      key + ' descriptor is read once for preflight and once for commit verification');
   }
 }
+
+// A late alias write failure must roll back every earlier resource alias.
+{
+  const backing = {
+    resource: 50,
+    advancedResource: 50,
+    advanced_resource: 50,
+    resourceMax: 100,
+    resource_max: 100,
+    advancedResourceMax: 100,
+    advanced_resource_max: 100
+  };
+  const aliases = [
+    'resource', 'advancedResource', 'advanced_resource',
+    'resourceMax', 'resource_max', 'advancedResourceMax', 'advanced_resource_max'
+  ];
+  const before = {};
+  for (const key of aliases) {
+    Object.defineProperty(before, key, {
+      value: Object.getOwnPropertyDescriptor(backing, key),
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
+  }
+  const writeFailure = new Error('injected late resource alias commit failure');
+  let rejectedWrite = false;
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'resource_max' && descriptor?.value === 100 && !rejectedWrite) {
+        rejectedWrite = true;
+        // A hostile trap may mutate the target before rejecting the commit.
+        Reflect.defineProperty(target, key, { ...descriptor, value: 99 });
+        throw writeFailure;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.field === 'resource_max'
+      && error.cause === writeFailure,
+  'a late maximum-alias write failure must surface a typed commit error after rollback');
+  assert.equal(rejectedWrite, true, 'the failure must occur after the canonical resource write');
+  for (const key of aliases) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(backing, key), before[key],
+      key + ' descriptor is restored exactly after a later alias write fails');
+  }
+}
+
+// A missing maximum may be materialized on successful settlement when
+// the caller supplies the explicit validated cap. The new descriptor is part
+// of the same verified commit as the current resource value.
+{
+  const backing = { resource: 50 };
+  const descriptorReads = { resource: 0, resourceMax: 0 };
+  const unit = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (Object.hasOwn(descriptorReads, key)) descriptorReads[key] += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const transition = applyAdvancedResourceAction(unit, { max: 100 });
+  assert.equal(transition.after, 75);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(backing, 'resource'), {
+    value: 75, writable: true, enumerable: true, configurable: true
+  });
+  assert.deepEqual(Object.getOwnPropertyDescriptor(backing, 'resourceMax'), {
+    value: 100, writable: true, enumerable: true, configurable: true
+  });
+  assert.deepEqual(descriptorReads, { resource: 2, resourceMax: 2 },
+    'both existing and newly created descriptors are verified after commit');
+}
+
+// A Proxy may acknowledge creation of a missing canonical maximum
+// without applying it. The post-commit descriptor sweep must detect the
+// absent alias and roll back the earlier current-resource write.
+{
+  const backing = { resource: 50 };
+  let noOpAcknowledged = false;
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'resourceMax' && descriptor?.value === 100) {
+        noOpAcknowledged = true;
+        return true;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit, { max: 100 }), error =>
+    error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.field === 'resourceMax',
+  'a successful no-op alias-creation acknowledgement must not be reported as an applied transition');
+  assert.equal(noOpAcknowledged, true);
+  assert.equal(backing.resource, 50,
+    'the canonical resource write is rolled back after the missing maximum alias is detected');
+  assert.equal(Object.hasOwn(backing, 'resourceMax'), false,
+    'the uncreated maximum alias remains absent after rollback');
+}
+
+// If the rollback itself is acknowledged without restoring the target, the
+// transition must report that stronger failure and preserve the commit error.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const writeFailure = new Error('injected second-alias failure');
+  let restoreAcknowledgedWithoutWrite = false;
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw writeFailure;
+      if (key === 'resource' && descriptor?.value === 50 && target.resource === 75) {
+        restoreAcknowledgedWithoutWrite = true;
+        return true;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_ROLLBACK_FAILED'
+      && error.field === 'resource'
+      && error.cause?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.cause?.field === 'advancedResource'
+      && error.cause?.cause === writeFailure,
+  'an unverifiable resource rollback must be explicit and retain the commit failure as cause');
+  assert.equal(restoreAcknowledgedWithoutWrite, true);
+  assert.equal(backing.resource, 75,
+    'the deliberately failed restore leaves the original descriptor visibly unrecovered');
+}
+
+
+ 
+// A resource Proxy can poison Error.prototype.code during the first write and
+// then reject a later alias. Commit diagnostics must bypass the inherited
+// setter so the rollback still completes and the typed cause is preserved.
+{
+  const NativeError = Error;
+  const nativeDefineProperty = Object.defineProperty;
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDeleteProperty = Reflect.deleteProperty;
+  const originalCodeDescriptor = nativeGetOwnPropertyDescriptor(NativeError.prototype, 'code');
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const writeFailure = new NativeError('injected alias failure after prototype poison');
+  let setterCalls = 0;
+  let poisonInstalled = false;
+  let failure = null;
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'resource' && descriptor?.value === 75 && !poisonInstalled) {
+        poisonInstalled = true;
+        nativeDefineProperty(NativeError.prototype, 'code', {
+          configurable: true,
+          set() {
+            setterCalls += 1;
+            throw new NativeError('poisoned Error.prototype.code setter');
+          }
+        });
+      }
+      if (key === 'advancedResource' && descriptor?.value === 75) throw writeFailure;
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  try {
+    applyAdvancedResourceAction(unit);
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalCodeDescriptor) {
+      nativeDefineProperty(NativeError.prototype, 'code', originalCodeDescriptor);
+    } else {
+      nativeDeleteProperty(NativeError.prototype, 'code');
+    }
+  }
+  assert.ok(failure instanceof NativeError,
+    'resource commit failure retains the module-captured Error constructor');
+  assert.equal(failure.code, 'RESOURCE_TRANSITION_COMMIT_FAILED',
+    'commit diagnostics use an own data code instead of the poisoned inherited setter');
+  assert.equal(failure.field, 'advancedResource');
+  assert.strictEqual(failure.cause, writeFailure);
+  assert.equal(poisonInstalled, true);
+  assert.equal(setterCalls, 0, 'resource commit errors never dispatch through Error.prototype.code');
+  assert.equal(backing.resource, 50, 'prototype poisoning does not interrupt resource rollback');
+  assert.equal(backing.advancedResource, 50, 'the failed alias retains its original value');
+  assert.deepEqual(nativeGetOwnPropertyDescriptor(NativeError.prototype, 'code'), originalCodeDescriptor,
+    'the exact original Error.prototype.code descriptor is restored');
+}
+
 
 {
   let getterReads = 0;
@@ -407,6 +600,194 @@ for (const state of ['absent', 'null', 'undefined', 'empty_string', 'nonempty_st
   assert.equal(getterReads, 0, 'owner-turn resource-name accessor is not invoked');
 }
 
+
+// The value thrown by a Proxy-backed write is untrusted too. Reading its
+// `code` property through [[Get]] or a hostile descriptor trap must not skip
+// rollback or replace the original thrown value in the commit diagnostic.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const writeFailure = new Error('injected failure with hostile diagnostic proxy');
+  let codeGetterCalls = 0;
+  let codeDescriptorCalls = 0;
+  const hostileCause = new Proxy(writeFailure, {
+    get(target, key, receiver) {
+      if (key === 'code') {
+        codeGetterCalls += 1;
+        throw new Error('hostile cause code getter');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'code') {
+        codeDescriptorCalls += 1;
+        throw new Error('hostile cause code descriptor');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw hostileCause;
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.field === 'advancedResource'
+      && error.cause === hostileCause
+      && error.causeCode === null,
+  'hostile thrown-value diagnostics must not interrupt resource rollback');
+  assert.equal(codeGetterCalls, 0,
+    'commit and rollback diagnostics never invoke a thrown value code getter');
+  assert.equal(codeDescriptorCalls, 1,
+    'commit diagnostics inspect an own data code descriptor once and tolerate reflection failure');
+  assert.equal(backing.resource, 50,
+    'the canonical resource alias is restored after a hostile thrown value');
+  assert.equal(backing.advancedResource, 50,
+    'the failing resource alias retains its original descriptor');
+}
+
+// A caller-thrown Proxy may spoof the public commit error code. Its
+// descriptor is diagnostic data only; provenance must come from the
+// module-private brand, and the external Proxy is always wrapped.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const hostileWriteError = new Error('caller supplied a spoofed commit code');
+  let codeGetterCalls = 0;
+  let codeDescriptorCalls = 0;
+  const hostileCause = new Proxy(hostileWriteError, {
+    get(target, key, receiver) {
+      if (key === 'code') {
+        codeGetterCalls += 1;
+        throw new Error('spoofed cause code getter must never run');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'code') {
+        codeDescriptorCalls += 1;
+        return {
+          value: 'RESOURCE_TRANSITION_COMMIT_FAILED',
+          configurable: true,
+          enumerable: true,
+          writable: true
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw hostileCause;
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  let failure;
+  try { applyAdvancedResourceAction(unit); } catch (error) { failure = error; }
+  assert.ok(failure instanceof Error,
+    'a caller-thrown Proxy is wrapped in a module-created Error');
+  assert.notStrictEqual(failure, hostileCause,
+    'a spoofed public code never grants internal error provenance');
+  assert.equal(failure.code, 'RESOURCE_TRANSITION_COMMIT_FAILED');
+  assert.equal(failure.field, 'advancedResource');
+  assert.strictEqual(failure.cause, hostileCause,
+    'the exact caller-thrown object remains available as the cause');
+  assert.equal(failure.causeCode, 'RESOURCE_TRANSITION_COMMIT_FAILED',
+    'the spoofed descriptor may be retained as diagnostic metadata only');
+  assert.equal(codeGetterCalls, 0,
+    'provenance classification never reads the caller Proxy code getter');
+  assert.equal(codeDescriptorCalls, 1,
+    'the external cause code is inspected once for metadata only');
+  assert.equal(backing.resource, 50);
+  assert.equal(backing.advancedResource, 50);
+  assert.equal(backing.resourceMax, 100);
+}
+
+// The same spoofed code cannot interrupt rollback-failure reporting. A no-op
+// restore is deliberately rejected, and the resulting error uses the locally
+// known commit code rather than reading code from the caller's Proxy.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const hostileWriteError = new Error('caller supplied a spoofed commit code');
+  let codeGetterCalls = 0;
+  let codeDescriptorCalls = 0;
+  let restoreAcknowledgedWithoutWrite = false;
+  const hostileCause = new Proxy(hostileWriteError, {
+    get(target, key, receiver) {
+      if (key === 'code') {
+        codeGetterCalls += 1;
+        throw new Error('spoofed cause code getter must never run');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'code') {
+        codeDescriptorCalls += 1;
+        return {
+          value: 'RESOURCE_TRANSITION_COMMIT_FAILED',
+          configurable: true,
+          enumerable: true,
+          writable: true
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw hostileCause;
+      if (key === 'resource' && descriptor?.value === 50 && target.resource === 75) {
+        restoreAcknowledgedWithoutWrite = true;
+        return true;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_ROLLBACK_FAILED'
+      && error.field === 'resource'
+      && error.cause?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.cause?.cause === hostileCause
+      && error.cause?.causeCode === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.causeCode === 'RESOURCE_TRANSITION_COMMIT_FAILED',
+  'rollback failure is locally typed even when the original Proxy spoofs the commit code');
+  assert.equal(restoreAcknowledgedWithoutWrite, true);
+  assert.equal(codeGetterCalls, 0,
+    'rollback diagnostics never invoke the spoofed Proxy code getter');
+  assert.equal(codeDescriptorCalls, 1,
+    'rollback diagnostics reuse the single captured external cause code');
+  assert.equal(backing.resource, 75,
+    'the no-op restore remains visible as the intentional rollback-failed condition');
+  assert.equal(backing.advancedResource, 50);
+  assert.equal(backing.resourceMax, 100);
+}
+
+// A Proxy can throw a nullish value. The typed commit failure still
+// retains that exact thrown value as an own cause field while restoring state.
+{
+  const backing = { resource: 50, advancedResource: 50, resourceMax: 100 };
+  const unit = new Proxy(backing, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'advancedResource' && descriptor?.value === 75) throw undefined;
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  assert.throws(() => applyAdvancedResourceAction(unit), error =>
+    error?.code === 'RESOURCE_TRANSITION_COMMIT_FAILED'
+      && error.field === 'advancedResource'
+      && Object.hasOwn(error, 'cause')
+      && error.cause === undefined
+      && Object.hasOwn(error, 'causeCode')
+      && error.causeCode === null,
+  'nullish thrown values remain explicit in typed resource commit diagnostics');
+  assert.equal(backing.resource, 50,
+    'a nullish thrown value still triggers exact resource rollback');
+  assert.equal(backing.advancedResource, 50,
+    'the failing alias remains at its original value');
+}
 
 // A source descriptor trap can mutate the shared page realm before the
 // resource reader finishes. Alias normalization must not dispatch through

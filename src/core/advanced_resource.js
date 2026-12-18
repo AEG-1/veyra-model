@@ -21,6 +21,14 @@ const RESOURCE_TRANSITION_NUMBER_IS_FINITE = Number.isFinite;
 const RESOURCE_TRANSITION_MATH_MIN = Math.min;
 const RESOURCE_TRANSITION_MATH_MAX = Math.max;
 const RESOURCE_TRANSITION_REFLECT_APPLY = Reflect.apply;
+const RESOURCE_TRANSITION_ERROR = Error;
+const RESOURCE_TRANSITION_OBJECT_IS = Object.is;
+const RESOURCE_TRANSITION_OBJECT_IS_EXTENSIBLE = Object.isExtensible;
+const RESOURCE_TRANSITION_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
+const RESOURCE_TRANSITION_INTERNAL_COMMIT_ERRORS = new WeakSet();
+const RESOURCE_TRANSITION_WEAKSET_ADD = WeakSet.prototype.add;
+const RESOURCE_TRANSITION_WEAKSET_HAS = WeakSet.prototype.has;
+const RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE = 'RESOURCE_TRANSITION_COMMIT_FAILED';
 
 function resourceTransitionHasOwn(value, key) {
   return RESOURCE_TRANSITION_REFLECT_APPLY(RESOURCE_TRANSITION_HAS_OWN_PROPERTY, value, [key]);
@@ -314,6 +322,74 @@ function readAdvancedResource(unit, { max: maxOverride } = {}) {
   return state;
 }
 
+function resourceCommitError(message, code, details = {}) {
+  const error = new RESOURCE_TRANSITION_ERROR(message);
+  // Caller-owned Proxy traps can run before this diagnostic is created. Define
+  // each field as an own data property so poisoned Error.prototype setters
+  // cannot mask the commit failure or interrupt the rollback path.
+  RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'code', {
+    value: code, configurable: true, enumerable: true, writable: true
+  });
+  if (details.field != null) {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'field', {
+      value: details.field, configurable: true, enumerable: true, writable: true
+    });
+  }
+  if (resourceTransitionHasOwn(details, 'cause')) {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'cause', {
+      value: details.cause, configurable: true, enumerable: true, writable: true
+    });
+  }
+  if (resourceTransitionHasOwn(details, 'causeCode')) {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'causeCode', {
+      value: details.causeCode, configurable: true, enumerable: true, writable: true
+    });
+  }
+  if (details.rollbackField != null) {
+    RESOURCE_TRANSITION_DEFINE_PROPERTY(error, 'rollbackField', {
+      value: details.rollbackField, configurable: true, enumerable: true, writable: true
+    });
+  }
+  if (code === RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE) {
+    RESOURCE_TRANSITION_REFLECT_APPLY(
+      RESOURCE_TRANSITION_WEAKSET_ADD,
+      RESOURCE_TRANSITION_INTERNAL_COMMIT_ERRORS,
+      [error]
+    );
+  }
+  return error;
+}
+
+function resourceIsInternalCommitError(value) {
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  return RESOURCE_TRANSITION_REFLECT_APPLY(
+    RESOURCE_TRANSITION_WEAKSET_HAS,
+    RESOURCE_TRANSITION_INTERNAL_COMMIT_ERRORS,
+    [value]
+  );
+}
+
+function resourceCauseCode(cause) {
+  if (cause === null || (typeof cause !== 'object' && typeof cause !== 'function')) return null;
+  try {
+    const descriptor = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(cause, 'code');
+    if (!descriptor || !resourceTransitionHasOwn(descriptor, 'value')) return null;
+    return typeof descriptor.value === 'string' ? descriptor.value : null;
+  } catch (_reflectionError) {
+    // The original thrown value is untrusted: a Proxy or accessor must not
+    // interrupt rollback merely because diagnostics inspect its error code.
+    return null;
+  }
+}
+
+function resourceDescriptorMatches(actual, expected) {
+  if (actual === null || expected === null) return actual === expected;
+  return actual.configurable === expected.configurable
+    && actual.enumerable === expected.enumerable
+    && actual.writable === expected.writable
+    && RESOURCE_TRANSITION_OBJECT_IS(actual.value, expected.value);
+}
+
 function writeAdvancedResource(unit, value, max, aliasKeys) {
   // Use the exact descriptors captured during preflight. Assignment through a
   // Proxy can internally re-read its target descriptor, so define the captured
@@ -325,15 +401,36 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
     for (let index = 0; index < captured.length; index += 1) {
       if (captured[index].key === canonicalKey) { canonical = captured[index]; break; }
     }
+    const descriptor = canonical?.descriptor || null;
     resourceArrayAppend(operations, {
       key: canonicalKey,
-      descriptor: canonical?.descriptor || null,
-      nextValue
+      descriptor,
+      nextValue,
+      nextDescriptor: descriptor
+        ? {
+          configurable: descriptor.configurable,
+          enumerable: descriptor.enumerable,
+          writable: descriptor.writable,
+          value: nextValue
+        }
+        : { value: nextValue, writable: true, enumerable: true, configurable: true }
     });
     for (let index = 0; index < captured.length; index += 1) {
       const entry = captured[index];
       if (entry.key !== canonicalKey) {
-        resourceArrayAppend(operations, { key: entry.key, descriptor: entry.descriptor, nextValue });
+        resourceArrayAppend(operations, {
+          key: entry.key,
+          descriptor: entry.descriptor,
+          nextValue,
+          nextDescriptor: entry.descriptor
+            ? {
+              configurable: entry.descriptor.configurable,
+              enumerable: entry.descriptor.enumerable,
+              writable: entry.descriptor.writable,
+              value: nextValue
+            }
+            : { value: nextValue, writable: true, enumerable: true, configurable: true }
+        });
       }
     }
   };
@@ -345,7 +442,7 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
   for (let index = 0; index < operations.length; index += 1) {
     const { key, descriptor, nextValue } = operations[index];
     if (descriptor && !descriptor.configurable && !descriptor.writable
-        && !Object.is(descriptor.value, nextValue)) {
+        && !RESOURCE_TRANSITION_OBJECT_IS(descriptor.value, nextValue)) {
       throw new TypeError(`Combatant ${key} resource field is not writable`);
     }
   }
@@ -356,7 +453,7 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
   if (needsCreate) {
     let extensible;
     try {
-      extensible = Object.isExtensible(unit);
+      extensible = RESOURCE_TRANSITION_OBJECT_IS_EXTENSIBLE(unit);
     } catch (_reflectionError) {
       throw new TypeError('Combatant resource fields cannot be safely created');
     }
@@ -364,11 +461,101 @@ function writeAdvancedResource(unit, value, max, aliasKeys) {
       throw new TypeError('Combatant resource fields cannot be created on a non-extensible record');
     }
   }
-  for (let index = 0; index < operations.length; index += 1) {
-    const { key, descriptor, nextValue } = operations[index];
-    Object.defineProperty(unit, key, descriptor
-      ? { ...descriptor, value: nextValue }
-      : { value: nextValue, writable: true, enumerable: true, configurable: true });
+
+  let activeField = null;
+  try {
+    for (let index = 0; index < operations.length; index += 1) {
+      const operation = operations[index];
+      activeField = operation.key;
+      RESOURCE_TRANSITION_DEFINE_PROPERTY(unit, operation.key, operation.nextDescriptor);
+    }
+
+    // A Proxy defineProperty trap may acknowledge a write without applying it.
+    // Verify the complete alias set before reporting an applied transition.
+    for (let index = 0; index < operations.length; index += 1) {
+      const operation = operations[index];
+      let actual;
+      try {
+        actual = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(unit, operation.key) || null;
+      } catch (cause) {
+        throw resourceCommitError(
+          'Advanced resource alias commit could not be verified',
+          'RESOURCE_TRANSITION_COMMIT_FAILED',
+          { field: operation.key, cause, causeCode: resourceCauseCode(cause) }
+        );
+      }
+      if (!resourceDescriptorMatches(actual, operation.nextDescriptor)) {
+        throw resourceCommitError(
+          'Advanced resource alias commit did not produce the requested descriptor',
+          'RESOURCE_TRANSITION_COMMIT_FAILED',
+          { field: operation.key }
+        );
+      }
+    }
+  } catch (cause) {
+    // A public error-code descriptor is caller-controlled: a Proxy can spoof
+    // RESOURCE_TRANSITION_COMMIT_FAILED without being an error created here.
+    // Only the module-private WeakSet brand proves internal provenance.
+    const internalCommitFailure = resourceIsInternalCommitError(cause);
+    const causeCode = internalCommitFailure
+      ? RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE
+      : resourceCauseCode(cause);
+    const commitFailure = internalCommitFailure
+      ? cause
+      : resourceCommitError(
+        'Advanced resource alias commit failed',
+        RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE,
+        { field: activeField, cause, causeCode }
+      );
+    const commitFailureCode = RESOURCE_TRANSITION_INTERNAL_COMMIT_ERROR_CODE;
+
+    // Restore every captured alias in reverse order, including an operation
+    // whose Proxy trap may have mutated the target before throwing. An absent
+    // alias is restored by deletion; a present alias uses its exact descriptor.
+    let rollbackField = null;
+    for (let index = operations.length - 1; index >= 0; index -= 1) {
+      const operation = operations[index];
+      try {
+        if (operation.descriptor) {
+          RESOURCE_TRANSITION_DEFINE_PROPERTY(unit, operation.key, operation.descriptor);
+        } else if (!RESOURCE_TRANSITION_REFLECT_DELETE_PROPERTY(unit, operation.key)) {
+          if (rollbackField === null) rollbackField = operation.key;
+        }
+      } catch (_rollbackError) {
+        if (rollbackField === null) rollbackField = operation.key;
+      }
+    }
+
+    // Require two complete descriptor sweeps. A Proxy that reports a
+    // successful no-op restore must not be mistaken for an atomic rollback.
+    for (let sweep = 0; sweep < 2; sweep += 1) {
+      for (let index = 0; index < operations.length; index += 1) {
+        const operation = operations[index];
+        let actual;
+        try {
+          actual = RESOURCE_TRANSITION_GET_OWN_PROPERTY_DESCRIPTOR(unit, operation.key) || null;
+        } catch (_verificationError) {
+          if (rollbackField === null) rollbackField = operation.key;
+          continue;
+        }
+        if (!resourceDescriptorMatches(actual, operation.descriptor)) {
+          if (rollbackField === null) rollbackField = operation.key;
+        }
+      }
+    }
+
+    if (rollbackField !== null) {
+      throw resourceCommitError(
+        'Advanced resource alias rollback could not be verified',
+        'RESOURCE_TRANSITION_ROLLBACK_FAILED',
+        {
+          field: rollbackField,
+          cause: commitFailure,
+          causeCode: commitFailureCode
+        }
+      );
+    }
+    throw commitFailure;
   }
 }
 
