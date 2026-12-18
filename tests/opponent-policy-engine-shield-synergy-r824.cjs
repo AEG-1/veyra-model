@@ -992,6 +992,26 @@ assert.throws(() => Ensemble.createR388MaxHpRiderValuePolicyDescriptor({
       decisionPointIdentity,
       worldInventory: { complete: false },
       continuationPolicy: 'material_baseline',
+      // Venom Rend advances the simulated owner's Chaos on repeated turns.
+      // Keep the Engine's real owner-start threshold gate enabled and provide
+      // explicit deterministic fixture inputs rather than truncating the
+      // continuation horizon to hide the Eruption/Recovery transition.
+      chaosEruptionInputsProvider: () => ({
+        slashBase: 1,
+        turnBonus: 1,
+        evasionRolls: {},
+        evidenceRef: 'fixture://r824-r388/chaos-eruption',
+        evidenceSha256: DIGEST('8')
+      }),
+      chaosRecoveryHealMultiplierProvider: () => ({
+        complete: true,
+        stage: 'pre_poison',
+        multiplier: 1,
+        evidenceRef: 'fixture://r824-r388/chaos-recovery',
+        evidenceSha256: DIGEST('9')
+      }),
+      chaosOwnerStartProviderId: 'r824-r388-synthetic-chaos-owner-start-v1',
+      chaosOwnerStartProviderConfigHash: DIGEST('a'),
       horizonPlies: 32,
       maxCandidates: 1,
       maxCells: 4,
