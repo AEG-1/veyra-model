@@ -234,7 +234,6 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   const actor = makeActor('r526-rg-proxy-id-no-reentry');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
   const actorId = actor.id;
-  const originalLayer = actor.radiantGuardShieldLayer;
   const originalShield = actor.shield;
   let idReads = 0;
   Object.defineProperty(actor, 'radiantGuardShieldLayer', {
@@ -244,6 +243,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
       throw new Error('shield-layer accessor must be rejected from its descriptor');
     }
   });
+  const accessorDescriptor = Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer');
   const proxy = new Proxy(actor, {
     get(target, field, receiver) {
       if (field === 'id') {
@@ -264,8 +264,8 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
   assert.equal(idReads, 2,
     'Native error translation must use captured error.unitId and never re-read actor.id');
   assert.equal(actor.shield, originalShield);
-  assert.equal(actor.radiantGuardShieldLayer, originalLayer,
-    'rejecting a shield accessor must not replace the original layer');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer'), accessorDescriptor,
+    'rejecting a shield accessor must preserve its original descriptor');
 }
 
 {
