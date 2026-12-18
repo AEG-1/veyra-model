@@ -2890,7 +2890,7 @@ const r389Worlds = worlds.map((world, index) => {
     worldId: world.worldId + (index === 0 ? '-r389-ultimate-ready' : '-r389-ultimate-not-ready'),
     evidenceClass: 'simulator_assumption',
     evidenceRef: 'fixture://r824/r389-ultimate-world-' + String(index + 1),
-    evidenceSha256: DIGEST(index === 0 ? 'g' : 'h'),
+    evidenceSha256: DIGEST(index === 0 ? '7' : '8'),
     scenario
   };
 });
