@@ -3242,6 +3242,7 @@ module.exports = {
   createNativeStochasticSearchRuntime,
   defaultPublicOutcome,
   projectNativeTokenSettlementDecisionSourceBinding,
+  validateNativeTokenReadinessEvidence,
   createCaptureBackedActionResolvers,
   composeCaptureBackedActionResolvers,
   assertCaptureBackedActionResolverTable,
