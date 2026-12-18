@@ -699,6 +699,98 @@ for (const malformed of [
     'strict Native error reporting must use captured Array.prototype.sort');
 }
 
+// Availability callbacks can poison Array#filter after Native has loaded.
+// A valid unavailable result must retain its exact blocked-gate disposition.
+{
+  const evidence = 'synthetic availability filter hardening fixture';
+  const gates = {
+    cooldown: { status: 'blocked', evidence, reason: 'cooldown observed active' },
+    charges: { status: 'satisfied', evidence },
+    ultimateReadiness: { status: 'not_applicable', evidence },
+    resourceReadiness: { status: 'satisfied', evidence },
+    statusRestrictions: { status: 'satisfied', evidence },
+    modeRestrictions: { status: 'satisfied', evidence },
+    skillSpecificRestrictions: { status: 'satisfied', evidence }
+  };
+  const originalFilter = Object.getOwnPropertyDescriptor(Array.prototype, 'filter');
+  let poisonedFilterCalls = 0;
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: nonEmptyNativeCatalog,
+    availabilityProvider() {
+      Object.defineProperty(Array.prototype, 'filter', {
+        ...originalFilter,
+        value() {
+          poisonedFilterCalls += 1;
+          throw new Error('Native availability validation must use captured Array.prototype.filter');
+        }
+      });
+      return { status: 'unavailable', evidence, gates };
+    }
+  });
+  let issued;
+  try {
+    issued = provider(baseScenario.initialState, actorId);
+  } finally {
+    Object.defineProperty(Array.prototype, 'filter', originalFilter);
+  }
+  assert.equal(poisonedFilterCalls, 0,
+    'Native availability validation and blocked disposition must not dispatch through mutable Array.prototype.filter');
+  assert.equal(issued.length, 0, 'a blocked availability gate yields no legal action');
+  const metadata = Object.getOwnPropertyDescriptor(issued, '_nativeDecisionMetadata')?.value;
+  let disposition = null;
+  for (let index = 0; index < metadata.skillDispositionReport.length; index += 1) {
+    if (metadata.skillDispositionReport[index].skillName === rootSkill.name) {
+      disposition = metadata.skillDispositionReport[index];
+      break;
+    }
+  }
+  assert.equal(disposition?.reasonCode, 'availability_gate_blocked');
+  assert.equal(disposition?.evidence?.blockedGates?.length, 1);
+  assert.equal(disposition?.evidence?.blockedGates?.[0]?.gateName, 'cooldown');
+}
+
+// A poisoned filter cannot suppress strict rejection of an unknown provider
+// field. The validator must still return its own typed schema error.
+{
+  const evidence = 'synthetic malformed availability fixture';
+  const gates = {
+    cooldown: { status: 'satisfied', evidence },
+    charges: { status: 'satisfied', evidence },
+    ultimateReadiness: { status: 'not_applicable', evidence },
+    resourceReadiness: { status: 'satisfied', evidence },
+    statusRestrictions: { status: 'satisfied', evidence },
+    modeRestrictions: { status: 'satisfied', evidence },
+    skillSpecificRestrictions: { status: 'satisfied', evidence }
+  };
+  const originalFilter = Object.getOwnPropertyDescriptor(Array.prototype, 'filter');
+  let poisonedFilterCalls = 0;
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: nonEmptyNativeCatalog,
+    availabilityProvider() {
+      Object.defineProperty(Array.prototype, 'filter', {
+        ...originalFilter,
+        value() {
+          poisonedFilterCalls += 1;
+          throw new Error('Native schema validation must use captured Array.prototype.filter');
+        }
+      });
+      return { status: 'available', evidence, gates, unauthorizedField: true };
+    }
+  });
+  let failure;
+  try {
+    provider(baseScenario.initialState, actorId);
+  } catch (error) {
+    failure = error;
+  } finally {
+    Object.defineProperty(Array.prototype, 'filter', originalFilter);
+  }
+  assert.equal(poisonedFilterCalls, 0,
+    'strict availability schema validation must not dispatch through mutable Array.prototype.filter');
+  assert.equal(failure?.code, 'STRATEGY_SKILL_AVAILABILITY_FIELDS_INVALID',
+    'an extra top-level provider field remains rejected under a poisoned filter');
+}
+
 const standardProvider = createLegalActionsProvider();
 const baselineLegalActions = Runner.prepareCounterfactualRootDecision({
   scenario: baseScenario,
