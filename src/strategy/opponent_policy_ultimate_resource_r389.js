@@ -1,6 +1,6 @@
 'use strict';
 
-const crypto = __nativeRequire('crypto');
+const R389_SHA256_HEX = __require('src/core/sha256.js').sha256Hex;
 const SkillRules = __require('src/core/skill_rules.js');
 
 const R389_POLICY_VERSION = 'r389-full-meter-ultimate-discharge-v1';
@@ -249,7 +249,7 @@ function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
     worldProbabilitiesAssigned: false,
     observedOpponentBehaviorClaimed: false
   });
-  const configSha256 = sha256Hex(JSON.stringify(identity));
+  const configSha256 = R389_SHA256_HEX(JSON.stringify(identity));
 
   function createPolicy() {
     let decisionCount = 0;
