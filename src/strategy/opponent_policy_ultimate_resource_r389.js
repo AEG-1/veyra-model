@@ -16,6 +16,7 @@ const R389_ARRAY_IS_ARRAY = Array.isArray;
 const R389_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const R389_NUMBER_IS_FINITE = Number.isFinite;
 const R389_OBJECT_FREEZE = Object.freeze;
+const R389_OBJECT_IS = Object.is;
 const R389_REFLECT_APPLY = Reflect.apply;
 const R389_TYPE_ERROR = TypeError;
 const R389_DEFINE_PROPERTY = Object.defineProperty;
@@ -39,6 +40,7 @@ const R389_SUPPORTED_ULTIMATES = R389_OBJECT_FREEZE([
   'Heaven Mercy'
 ]);
 const R389_SUPPORTED_ULTIMATE_SET = new R389_SET_CONSTRUCTOR(R389_SUPPORTED_ULTIMATES);
+const R389_MAX_SOURCE_READ_SET = 2048;
 
 function r389HasOwn(value, key) {
   return R389_REFLECT_APPLY(R389_HAS_OWN_PROPERTY, value, [key]);
@@ -62,7 +64,56 @@ function r389SupportedUltimateHas(skillName) {
   return R389_REFLECT_APPLY(R389_SET_HAS, R389_SUPPORTED_ULTIMATE_SET, [skillName]) === true;
 }
 
-function r389OwnEnumerableDataValue(record, key) {
+function r389RememberSourceRead(sourceReadSet, record, key, descriptor) {
+  if (sourceReadSet == null) return true;
+  if (sourceReadSet.length >= R389_MAX_SOURCE_READ_SET) return false;
+  R389_DEFINE_PROPERTY(sourceReadSet, r389String(sourceReadSet.length), {
+    value: { record, key, descriptor: descriptor || null },
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
+  return true;
+}
+
+function r389SameSourceDescriptor(actual, expected) {
+  if (actual === undefined) actual = null;
+  if (expected === undefined) expected = null;
+  if (actual === null || expected === null) return actual === expected;
+  const actualHasValue = r389HasOwn(actual, 'value');
+  const expectedHasValue = r389HasOwn(expected, 'value');
+  return actualHasValue === expectedHasValue
+    && actual.enumerable === expected.enumerable
+    && actual.configurable === expected.configurable
+    && (actualHasValue
+      ? actual.writable === expected.writable && R389_OBJECT_IS(actual.value, expected.value)
+      : actual.get === expected.get && actual.set === expected.set);
+}
+
+function r389ValidateSourceReadSet(sourceReadSet) {
+  // Own-property reflection is caller-controlled: a later Proxy descriptor
+  // trap can mutate a source already captured earlier in the same snapshot.
+  // Two forward sweeps catch capture-time reentrancy; the final reverse sweep
+  // catches a one-shot mutation published by the last descriptor trap of the
+  // second forward validation pass.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 2;
+    for (let offset = 0; offset < sourceReadSet.length; offset += 1) {
+      const index = reverse ? sourceReadSet.length - 1 - offset : offset;
+      const entry = sourceReadSet[index];
+      let current;
+      try {
+        current = R389_GET_OWN_PROPERTY_DESCRIPTOR(entry.record, entry.key) || null;
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!r389SameSourceDescriptor(current, entry.descriptor)) return false;
+    }
+  }
+  return true;
+}
+
+function r389OwnEnumerableDataValue(record, key, sourceReadSet = null) {
   if (!record || typeof record !== 'object') {
     return { known: false, value: undefined };
   }
@@ -70,6 +121,9 @@ function r389OwnEnumerableDataValue(record, key) {
   try {
     descriptor = R389_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
   } catch (_reflectionError) {
+    return { known: false, value: undefined };
+  }
+  if (!r389RememberSourceRead(sourceReadSet, record, key, descriptor)) {
     return { known: false, value: undefined };
   }
   if (!descriptor || descriptor.enumerable !== true || !r389HasOwn(descriptor, 'value')) {
@@ -86,7 +140,7 @@ function r389InspectArray(value) {
   }
 }
 
-function r389OwnArrayLength(array, maximumLength, label) {
+function r389OwnArrayLength(array, maximumLength, label, sourceReadSet = null) {
   const arrayState = r389InspectArray(array);
   if (!arrayState.known || !arrayState.isArray) return null;
   let descriptor;
@@ -95,6 +149,7 @@ function r389OwnArrayLength(array, maximumLength, label) {
   } catch (_reflectionError) {
     return null;
   }
+  if (!r389RememberSourceRead(sourceReadSet, array, 'length', descriptor)) return null;
   if (!descriptor || descriptor.enumerable !== false
       || !r389HasOwn(descriptor, 'value')
       || !R389_NUMBER_IS_SAFE_INTEGER(descriptor.value)
@@ -125,10 +180,10 @@ function r389PolicyError(code, message, details = {}) {
   return error;
 }
 
-function r389SnapshotCandidates(input) {
-  const candidateEntry = r389OwnEnumerableDataValue(input, 'candidates');
+function r389SnapshotCandidates(input, sourceReadSet = null) {
+  const candidateEntry = r389OwnEnumerableDataValue(input, 'candidates', sourceReadSet);
   const candidates = candidateEntry.known ? candidateEntry.value : null;
-  const candidateCount = r389OwnArrayLength(candidates, 256, 'candidates');
+  const candidateCount = r389OwnArrayLength(candidates, 256, 'candidates', sourceReadSet);
   if (candidateCount === null || candidateCount === 0) {
     throw r389PolicyError(
       'R389_CANDIDATE_SET_INVALID',
@@ -138,7 +193,7 @@ function r389SnapshotCandidates(input) {
 
   const rows = [];
   for (let index = 0; index < candidateCount; index += 1) {
-    const candidateEntry = r389OwnEnumerableDataValue(candidates, r389String(index));
+    const candidateEntry = r389OwnEnumerableDataValue(candidates, r389String(index), sourceReadSet);
     if (!candidateEntry.known) {
       throw r389PolicyError(
         'R389_CANDIDATE_SET_INVALID',
@@ -156,8 +211,8 @@ function r389SnapshotCandidates(input) {
         { candidateIndex: index }
       );
     }
-    const handle = r389OwnEnumerableDataValue(candidate, 'handle');
-    const skillName = r389OwnEnumerableDataValue(candidate, 'skill');
+    const handle = r389OwnEnumerableDataValue(candidate, 'handle', sourceReadSet);
+    const skillName = r389OwnEnumerableDataValue(candidate, 'skill', sourceReadSet);
     if (!handle.known || handle.value !== 'candidate:' + r389String(index)
         || !skillName.known || typeof skillName.value !== 'string'
         || !r389HasNonWhitespace(skillName.value)) {
@@ -201,39 +256,39 @@ function r389SnapshotCandidates(input) {
   return rows;
 }
 
-function r389ActorHasFullResource(input) {
-  const observationEntry = r389OwnEnumerableDataValue(input, 'observation');
+function r389ActorHasFullResource(input, sourceReadSet = null) {
+  const observationEntry = r389OwnEnumerableDataValue(input, 'observation', sourceReadSet);
   if (!observationEntry.known || !observationEntry.value) return false;
 
   const observation = observationEntry.value;
   const observationArrayState = r389InspectArray(observation);
   if (typeof observation !== 'object'
       || !observationArrayState.known || observationArrayState.isArray) return false;
-  const perspectiveEntry = r389OwnEnumerableDataValue(observation, 'perspective');
-  const unitsEntry = r389OwnEnumerableDataValue(observation, 'units');
+  const perspectiveEntry = r389OwnEnumerableDataValue(observation, 'perspective', sourceReadSet);
+  const unitsEntry = r389OwnEnumerableDataValue(observation, 'units', sourceReadSet);
   const perspectiveArrayState = r389InspectArray(perspectiveEntry.value);
   if (!perspectiveEntry.known || !perspectiveEntry.value
       || typeof perspectiveEntry.value !== 'object'
       || !perspectiveArrayState.known || perspectiveArrayState.isArray) return false;
 
   const units = unitsEntry.known ? unitsEntry.value : null;
-  const unitCount = r389OwnArrayLength(units, 64, 'observation.units');
+  const unitCount = r389OwnArrayLength(units, 64, 'observation.units', sourceReadSet);
   if (unitCount === null) return false;
 
-  const actorRefEntry = r389OwnEnumerableDataValue(perspectiveEntry.value, 'actorRef');
+  const actorRefEntry = r389OwnEnumerableDataValue(perspectiveEntry.value, 'actorRef', sourceReadSet);
   if (!actorRefEntry.known || typeof actorRefEntry.value !== 'string'
       || !actorRefEntry.value) return false;
 
   let matchingUnit = null;
   let matchingUnitCount = 0;
   for (let index = 0; index < unitCount; index += 1) {
-    const unitEntry = r389OwnEnumerableDataValue(units, r389String(index));
+    const unitEntry = r389OwnEnumerableDataValue(units, r389String(index), sourceReadSet);
     if (!unitEntry.known) return false;
     const unit = unitEntry.value;
     const unitArrayState = r389InspectArray(unit);
     if (!unit || typeof unit !== 'object'
         || !unitArrayState.known || unitArrayState.isArray) return false;
-    const refEntry = r389OwnEnumerableDataValue(unit, 'ref');
+    const refEntry = r389OwnEnumerableDataValue(unit, 'ref', sourceReadSet);
     if (!refEntry.known) return false;
     if (refEntry.value !== actorRefEntry.value) continue;
 
@@ -243,13 +298,13 @@ function r389ActorHasFullResource(input) {
   }
   if (matchingUnitCount !== 1 || matchingUnit === null) return false;
 
-  const publicEntry = r389OwnEnumerableDataValue(matchingUnit, 'public');
+  const publicEntry = r389OwnEnumerableDataValue(matchingUnit, 'public', sourceReadSet);
   const publicArrayState = r389InspectArray(publicEntry.value);
   if (!publicEntry.known || !publicEntry.value
       || typeof publicEntry.value !== 'object'
       || !publicArrayState.known || publicArrayState.isArray) return false;
-  const resource = r389OwnEnumerableDataValue(publicEntry.value, 'resource');
-  const resourceMax = r389OwnEnumerableDataValue(publicEntry.value, 'resourceMax');
+  const resource = r389OwnEnumerableDataValue(publicEntry.value, 'resource', sourceReadSet);
+  const resourceMax = r389OwnEnumerableDataValue(publicEntry.value, 'resourceMax', sourceReadSet);
   return resource.known && resourceMax.known
     && typeof resource.value === 'number'
     && typeof resourceMax.value === 'number'
@@ -299,8 +354,19 @@ function createR389FullMeterUltimateDischargePolicyDescriptor(options = {}) {
       version: R389_POLICY_VERSION,
       configSha256,
       selectAction(input) {
-        const candidates = r389SnapshotCandidates(input);
-        const resourceReady = r389ActorHasFullResource(input);
+        const sourceReadSet = [];
+        const candidates = r389SnapshotCandidates(input, sourceReadSet);
+        const resourceReady = r389ActorHasFullResource(input, sourceReadSet);
+        // The detached rows and meter pair are usable only if every original
+        // candidate/observation descriptor still matches after both snapshots.
+        // A reentrant callback makes readiness unknown, so retain the ordinary
+        // first Engine candidate rather than selecting from stale ultimate or
+        // actor-resource values.
+        const sourceStable = r389ValidateSourceReadSet(sourceReadSet);
+        if (!sourceStable) {
+          decisionCount += 1;
+          return candidates[0].handle;
+        }
         if (resourceReady) {
           for (let index = 0; index < candidates.length; index += 1) {
             if (candidates[index].isSupportedUltimate) {

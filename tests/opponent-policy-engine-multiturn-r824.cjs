@@ -3262,6 +3262,119 @@ delete r389MissingResourceInput.observation.units[0].public.resource;
 assert.equal(r389DirectPolicy.selectAction(r389MissingResourceInput), 'candidate:0',
   'R389 must not infer readiness from a missing resource observation');
 
+// The actor meter is detached through own descriptors, but the source
+// descriptors must remain stable through the complete candidate + observation
+// snapshot. A later resourceMax trap cannot publish a lower current resource
+// while the detached pair still looks like 100/100.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const rawPublic = { resource: 100, resourceMax: 100 };
+  let changed = false;
+  const publicRow = new Proxy(rawPublic, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'resourceMax' && !changed) {
+        changed = true;
+        nativeDefineProperty(target, 'resource', {
+          ...nativeGetOwnPropertyDescriptor(target, 'resource'),
+          value: 75
+        });
+      }
+      return descriptor;
+    }
+  });
+  const input = {
+    observation: {
+      perspective: { actorRef: 'self:archer' },
+      units: [{ ref: 'self:archer', public: publicRow }]
+    },
+    candidates: r389DirectInput.candidates
+  };
+  assert.equal(r389DirectPolicy.selectAction(input), 'candidate:0',
+    'a source meter changed while its pair was captured, so R389 must use the ordinary first candidate');
+  assert.equal(changed, true,
+    'the source resourceMax descriptor trap publishes the late lower resource');
+  assert.equal(rawPublic.resource, 75,
+    'the original source actor meter retains the caller-published value');
+}
+
+// Candidate snapshots use the same read set as actor readiness. A later
+// candidate's skill descriptor cannot mutate an earlier candidate after its
+// handle/skill were copied and still let the stale ultimate classification win.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const firstCandidate = { handle: 'candidate:0', skill: 'Slash' };
+  const secondCandidate = { handle: 'candidate:1', skill: 'Deadeye Release' };
+  const thirdCandidateRaw = { handle: 'candidate:2', skill: 'Piercing Starshot' };
+  let changed = false;
+  const thirdCandidate = new Proxy(thirdCandidateRaw, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'skill' && !changed) {
+        changed = true;
+        nativeDefineProperty(firstCandidate, 'skill', {
+          ...nativeGetOwnPropertyDescriptor(firstCandidate, 'skill'),
+          value: 'Sanctified Verdict'
+        });
+      }
+      return descriptor;
+    }
+  });
+  const input = {
+    observation: {
+      perspective: { actorRef: 'self:archer' },
+      units: [{ ref: 'self:archer', public: { resource: 100, resourceMax: 100 } }]
+    },
+    candidates: [firstCandidate, secondCandidate, thirdCandidate]
+  };
+  assert.equal(r389DirectPolicy.selectAction(input), 'candidate:0',
+    'a later candidate mutation invalidates the detached candidate classification and falls back to the first original handle');
+  assert.equal(changed, true,
+    'the later candidate descriptor trap mutates an earlier candidate after its snapshot');
+  assert.equal(firstCandidate.skill, 'Sanctified Verdict',
+    'the original candidate source reflects the caller-published skill update');
+}
+
+// The source read-set is shared across both snapshots: a candidate reflection
+// callback that mutates an already-captured actor meter also prevents an
+// ultimate discharge. This guards against separately-valid candidate and actor
+// snapshots that are inconsistent with each other.
+{
+  const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const nativeDefineProperty = Object.defineProperty;
+  const rawPublic = { resource: 100, resourceMax: 100 };
+  const publicRow = new Proxy(rawPublic, {
+    getOwnPropertyDescriptor(target, key) {
+      return nativeGetOwnPropertyDescriptor(target, key);
+    }
+  });
+  const secondCandidate = { handle: 'candidate:1', skill: 'Piercing Starshot' };
+  const firstCandidate = new Proxy({ handle: 'candidate:0', skill: 'Slash' }, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = nativeGetOwnPropertyDescriptor(target, key);
+      if (key === 'skill') {
+        nativeDefineProperty(rawPublic, 'resource', {
+          ...nativeGetOwnPropertyDescriptor(rawPublic, 'resource'),
+          value: 75
+        });
+      }
+      return descriptor;
+    }
+  });
+  const input = {
+    observation: {
+      perspective: { actorRef: 'self:archer' },
+      units: [{ ref: 'self:archer', public: publicRow }]
+    },
+    candidates: [firstCandidate, secondCandidate]
+  };
+  assert.equal(r389DirectPolicy.selectAction(input), 'candidate:0',
+    'candidate reflection that changes the previously captured actor meter must invalidate the shared source read set');
+  assert.equal(rawPublic.resource, 75);
+}
+
 function r389InputWithActorRows(rows) {
   return {
     observation: {
