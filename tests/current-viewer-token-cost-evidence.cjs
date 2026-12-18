@@ -1595,6 +1595,10 @@ console.log('Current-viewer token-cost source contract passed: JSON-number own c
   payload.teams.ally.players_by_num['1'].shield = 0;
   payload.teams.ally.players_by_num['1'].reviveShieldAmount = 0;
   payload.teams.ally.players_by_num['1'].reviveShieldTurns = 0;
+  // Native models the complete combatant ledger even for non-acting rows;
+  // give the unrelated public enemy row an explicit fixture balance too.
+  payload.teams.enemy.players_by_num['1'].tokens = 20;
+  payload.teams.enemy.players_by_num['1'].tokens_max = 40;
   payload.teams.ally.players_by_num['2'] = {
     key: 'ally:2',
     username: 'Revive Recipient',
