@@ -63,6 +63,7 @@ const NATIVE_SNAPSHOT_ARRAY_IS_ARRAY = Array.isArray;
 const NATIVE_SNAPSHOT_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const NATIVE_SNAPSHOT_NUMBER_IS_FINITE = Number.isFinite;
 const NATIVE_SNAPSHOT_OBJECT_IS = Object.is;
+const NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA = 'veyra.native_token_settlement.v1';
 const NATIVE_SNAPSHOT_REFLECT_SET = Reflect.set;
 const NATIVE_SNAPSHOT_REFLECT_DEFINE_PROPERTY = Reflect.defineProperty;
 const NATIVE_SNAPSHOT_REFLECT_DELETE_PROPERTY = Reflect.deleteProperty;
@@ -1291,6 +1292,8 @@ function applyTokenGain(actor, token) {
     gainPhase: token.gainPhase,
     afterCost: token.afterCost,
     requestedGain: token.gain,
+    eligibleGain: requestedGain,
+    gainOnlyIfActorAlive: token.gainOnlyIfActorAlive,
     gainAllowed,
     appliedGain: after - beforeGain,
     overflow: NATIVE_SNAPSHOT_MATH_MAX(0, beforeGain + requestedGain - token.max),
@@ -1304,6 +1307,11 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
   const actorAfter = byId(afterState, action.actorId, 'post-action actor');
   const targetBefore = action.targetId == null ? null : byId(beforeState, action.targetId, 'pre-action target');
   const targetAfter = action.targetId == null ? null : byId(afterState, action.targetId, 'post-action target');
+  const legalityEvidence = action.legalityEvidence && typeof action.legalityEvidence === 'object'
+    ? action.legalityEvidence : null;
+  const tokenCostEvidence = legalityEvidence?.tokenCost;
+  const currentViewerSkillEvidence = legalityEvidence?.currentViewerSkillDescriptor;
+  const tokenTransitionEvidence = legalityEvidence?.tokenTransition;
   const event = {
     type: 'action_resolved',
     actorId: action.actorId,
@@ -1314,7 +1322,36 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
     actorShieldDelta: Number(actorAfter.shield || 0) - Number(actorBefore.shield || 0),
     tokensAfter: tokenResult.after,
     tokenCost: tokenResult.cost,
-    tokenGain: tokenResult.appliedGain
+    tokenGain: tokenResult.appliedGain,
+    // This is the modeled Engine settlement, not a server acceptance receipt.
+    // Retain the declared gain separately from the gain request allowed by the
+    // post-action survival gate so death suppression is auditable.
+    tokenSettlement: {
+      schema: NATIVE_TOKEN_SETTLEMENT_EVENT_SCHEMA,
+      before: tokenResult.before,
+      cost: tokenResult.cost,
+      costPhase: tokenResult.costPhase,
+      afterCost: tokenResult.afterCost,
+      gainPhase: tokenResult.gainPhase,
+      declaredGain: tokenResult.requestedGain,
+      requestedGain: tokenResult.eligibleGain,
+      gainOnlyIfActorAlive: tokenResult.gainOnlyIfActorAlive,
+      gainAllowed: tokenResult.gainAllowed,
+      appliedGain: tokenResult.appliedGain,
+      overflow: tokenResult.overflow,
+      after: tokenResult.after,
+      max: tokenResult.max,
+      provenance: {
+        canonicalCostSource: typeof tokenCostEvidence?.source === 'string'
+          ? tokenCostEvidence.source : null,
+        canonicalCostAuthority: typeof tokenCostEvidence?.authority === 'string'
+          ? tokenCostEvidence.authority : null,
+        currentViewerDescriptorSource: typeof currentViewerSkillEvidence?.source === 'string'
+          ? currentViewerSkillEvidence.source : null,
+        transitionEvidence: typeof tokenTransitionEvidence === 'string'
+          ? tokenTransitionEvidence : null
+      }
+    }
   };
   if (targetBefore && targetAfter) {
     event.targetHpDelta = targetAfter.hp - targetBefore.hp;
