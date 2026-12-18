@@ -33,6 +33,12 @@ const TARGET_RANDOMIZATION_PROTOCOL = 'sha256_policy_seed_actor_ply_target_type_
 const TARGET_TYPES = Object.freeze([
   'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
 ]);
+const POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS = Object.freeze([
+  'poisonedTargetMaxHpDamage'
+]);
+const POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD = 'poisonedCritDamageBonus';
+const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
+const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1';
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
   st_low: 0.485,
@@ -430,7 +436,7 @@ function snapshotTargetPublicState(unit) {
 
   const snapshot = Object.create(null);
   const fields = [
-    'alive', 'hp', 'maxHP', 'role', 'class', 'stunTurns', 'tauntTurnsRemaining'
+    'alive', 'hp', 'maxHP', 'shield', 'role', 'class', 'stunTurns', 'tauntTurnsRemaining'
   ];
   for (const field of fields) {
     let descriptor;
@@ -454,6 +460,11 @@ function snapshotTargetPublicState(unit) {
     } else if (field === 'hp' || field === 'maxHP') {
       const number = targetNumberFromPublicSnapshot(value);
       if (Number.isFinite(number)) snapshot[field] = number;
+    } else if (field === 'shield') {
+      const known = mechanicCountersEligible
+        && typeof value === 'number' && Number.isFinite(value) && value >= 0;
+      snapshot.shieldKnown = known;
+      if (known) snapshot.shield = value;
     } else if (field === 'role' || field === 'class') {
       if (typeof value === 'string') snapshot[field] = value;
     } else if (field === 'alive') {
@@ -463,8 +474,161 @@ function snapshotTargetPublicState(unit) {
 
   snapshot.stunTurnsKnown = snapshot.stunTurnsKnown === true;
   snapshot.tauntTurnsRemainingKnown = snapshot.tauntTurnsRemainingKnown === true;
+  snapshot.shieldKnown = snapshot.shieldKnown === true;
+  const poisonStatus = snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible);
+  snapshot.poisonedKnown = poisonStatus.known;
+  if (poisonStatus.known) snapshot.poisoned = poisonStatus.poisoned;
   return snapshot;
 }
+function snapshotTargetPoisonStatus(publicSource, mechanicCountersEligible) {
+  let turnsDescriptor;
+  let poisonedDescriptor;
+  try {
+    turnsDescriptor = Object.getOwnPropertyDescriptor(publicSource, 'poisonTurns');
+    poisonedDescriptor = Object.getOwnPropertyDescriptor(publicSource, 'poisoned');
+  } catch (_reflectionError) {
+    return { known: false };
+  }
+  const turnsPresent = turnsDescriptor !== undefined;
+  const poisonedPresent = poisonedDescriptor !== undefined;
+  if (!turnsPresent && !poisonedPresent) return { known: false };
+  const isEnumerableOwnData = descriptor => descriptor
+    && descriptor.enumerable === true
+    && Object.prototype.hasOwnProperty.call(descriptor, 'value');
+  if (!mechanicCountersEligible
+      || (turnsPresent && !isEnumerableOwnData(turnsDescriptor))
+      || (poisonedPresent && !isEnumerableOwnData(poisonedDescriptor))) {
+    return { known: false };
+  }
+
+  const turns = turnsPresent ? turnsDescriptor.value : undefined;
+  const poisoned = poisonedPresent ? poisonedDescriptor.value : undefined;
+  if (turnsPresent && (!Number.isSafeInteger(turns) || turns < 0)) {
+    return { known: false };
+  }
+  if (poisonedPresent && typeof poisoned !== 'boolean') return { known: false };
+  if (turnsPresent && poisonedPresent && (turns > 0) !== poisoned) {
+    return { known: false };
+  }
+  return {
+    known: true,
+    poisoned: turnsPresent ? turns > 0 : poisoned
+  };
+}
+
+function readKnownActorCritChance(input) {
+  const observation = input?.observation;
+  const actorRef = observation?.perspective?.actorRef;
+  const units = observation?.units;
+  if (typeof actorRef !== 'string' || !Array.isArray(units)) return null;
+  for (let index = 0; index < units.length; index += 1) {
+    const unit = units[index];
+    if (!unit || unit.ref !== actorRef) continue;
+    const actorPrivateDescriptor = Object.getOwnPropertyDescriptor(unit, 'actorPrivate');
+    if (!actorPrivateDescriptor || actorPrivateDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(actorPrivateDescriptor, 'value')
+        || !isRecord(actorPrivateDescriptor.value)) return null;
+    const critChanceDescriptor = Object.getOwnPropertyDescriptor(
+      actorPrivateDescriptor.value, 'critChance'
+    );
+    if (!critChanceDescriptor || critChanceDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(critChanceDescriptor, 'value')) return null;
+    const value = critChanceDescriptor.value;
+    return typeof value === 'number' && Number.isFinite(value)
+      && value >= 0 && value <= 1 ? value : null;
+  }
+  return null;
+}
+
+function actorHasNoActiveTimedEffects(input) {
+  const observation = input?.observation;
+  const actorRef = observation?.perspective?.actorRef;
+  const units = observation?.units;
+  if (typeof actorRef !== 'string' || !Array.isArray(units)) return false;
+  for (let index = 0; index < units.length; index += 1) {
+    const unit = units[index];
+    if (!unit || unit.ref !== actorRef) continue;
+    const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+    if (!publicDescriptor || publicDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(publicDescriptor, 'value')
+        || !isRecord(publicDescriptor.value)) return false;
+    const effectsDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'effects');
+    // Engine activeModifier/activeAdditiveModifier both read timed rows from
+    // actor.effects. An absent projected list is not positive evidence that
+    // the list was empty; R384 requires an explicit own-data array.
+    if (!effectsDescriptor || effectsDescriptor.enumerable !== true
+        || !Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')) return false;
+    let effectsAreArray;
+    try {
+      effectsAreArray = Array.isArray(effectsDescriptor.value);
+    } catch (_reflectionError) {
+      return false;
+    }
+    if (!effectsAreArray) return false;
+    const effects = effectsDescriptor.value;
+    for (let effectIndex = 0; effectIndex < effects.length; effectIndex += 1) {
+      let effectDescriptor;
+      try {
+        effectDescriptor = Object.getOwnPropertyDescriptor(effects, String(effectIndex));
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!effectDescriptor) continue;
+      if (effectDescriptor.enumerable !== true
+          || !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')) return false;
+      const effect = effectDescriptor.value;
+      if (effect == null || typeof effect === 'string') continue;
+      if (!isRecord(effect)) return false;
+      let turnsDescriptor;
+      try {
+        turnsDescriptor = Object.getOwnPropertyDescriptor(effect, 'turns');
+      } catch (_reflectionError) {
+        return false;
+      }
+      if (!turnsDescriptor) continue;
+      if (turnsDescriptor.enumerable !== true
+          || !Object.prototype.hasOwnProperty.call(turnsDescriptor, 'value')
+          || typeof turnsDescriptor.value !== 'number'
+          || !Number.isFinite(turnsDescriptor.value)) return false;
+      if (turnsDescriptor.value > 0) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function skillHasPoisonedTargetValue(skillName, input) {
+  const riders = getSkill(skillName)?.riders;
+  if (!isRecord(riders)) return false;
+  for (let index = 0; index < POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS.length; index += 1) {
+    const value = riders[POISONED_TARGET_DIRECT_DAMAGE_RIDER_FIELDS[index]];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return true;
+  }
+  const critBonus = riders[POISONED_TARGET_CRIT_DAMAGE_RIDER_FIELD];
+  if (typeof critBonus !== 'number' || !Number.isFinite(critBonus) || critBonus <= 0) {
+    return false;
+  }
+  // The Engine adds the skill's own critChanceBonus to a known actor base
+  // chance before the critical trigger. Account for both here: Final Wish and
+  // Piercing Starshot can therefore have a conditional Poison damage benefit
+  // even when the actor's known base crit chance is exactly zero. The public
+  // actor projection omits timed-modifier magnitudes, so any active actor
+  // timed effect makes this path unresolved; explicit forceCrit is the only
+  // rider that overrides those modifiers and can bypass that uncertainty.
+  if (riders.forceCrit === true) return true;
+  const actorCritChance = readKnownActorCritChance(input);
+  if (actorCritChance === null || !actorHasNoActiveTimedEffects(input)) return false;
+  const skillCritChanceBonus = typeof riders.critChanceBonus === 'number'
+    && Number.isFinite(riders.critChanceBonus) && riders.critChanceBonus > 0
+    ? riders.critChanceBonus : 0;
+  return actorCritChance > 0 || skillCritChanceBonus > 0;
+}
+
+function skillHasShieldTargetValue(skillName) {
+  const multiplier = getSkill(skillName)?.riders?.damageVsShieldMultiplier;
+  return typeof multiplier === 'number' && Number.isFinite(multiplier) && multiplier > 1;
+}
+
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const observation = input.observation;
   const byRef = new Map(observation.units.map(unit => [unit.ref, unit]));
@@ -476,8 +640,22 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       publicByRef.set(unit.ref, snapshotTargetPublicState(unit));
     }
   }
-  const legal = input.candidates.filter(row => row.skill === chosenSkill && row.target
-    && ['attack', 'atk'].includes(String(row.kind).toLowerCase()) && byRef.has(row.target));
+  const selectedLegal = input.candidates.filter(row => row.skill === chosenSkill && row.target
+    && ['attack', 'atk'].includes(String(row.kind).toLowerCase()));
+  let allLegalPoisonStatesKnown = selectedLegal.length > 0;
+  let allLegalShieldStatesKnown = selectedLegal.length > 0;
+  for (let index = 0; index < selectedLegal.length; index += 1) {
+    const targetRef = selectedLegal[index].target;
+    const publicState = byRef.has(targetRef) ? publicByRef.get(targetRef) : null;
+    if (!publicState || publicState.poisonedKnown !== true) allLegalPoisonStatesKnown = false;
+    if (!publicState || publicState.shieldKnown !== true) allLegalShieldStatesKnown = false;
+    if (!allLegalPoisonStatesKnown && !allLegalShieldStatesKnown) break;
+  }
+  // Candidate references missing from the observation are unresolved legal
+  // targets, not proof that their state is irrelevant. Keep them in the
+  // completeness gate above, but only materialize targets that can be safely
+  // ranked from the actor-observable projection.
+  const legal = selectedLegal.filter(row => byRef.has(row.target));
   const unique = new Map();
   for (const row of legal) {
     const unit = byRef.get(row.target);
@@ -490,11 +668,15 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       hpMax: publicState.maxHP,
       slot: getUnitSlot(row.target),
       role: targetRoleFromPublicSnapshot(publicState),
+      shieldKnown: publicState.shieldKnown === true,
+      ...(publicState.shieldKnown === true ? { shield: publicState.shield } : {}),
       stunTurnsKnown: publicState.stunTurnsKnown,
       ...(publicState.stunTurnsKnown ? { stunTurns: publicState.stunTurns } : {}),
       tauntTurnsRemainingKnown: publicState.tauntTurnsRemainingKnown,
       ...(publicState.tauntTurnsRemainingKnown
-        ? { tauntTurnsRemaining: publicState.tauntTurnsRemaining } : {})
+        ? { tauntTurnsRemaining: publicState.tauntTurnsRemaining } : {}),
+      poisonedKnown: publicState.poisonedKnown === true,
+      ...(publicState.poisonedKnown === true ? { poisoned: publicState.poisoned } : {})
     });
   }
   let candidates = [...unique.values()];
@@ -536,6 +718,35 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
         && publicState.alive !== false && publicState.hp > 0;
     });
     if (livingFront) candidates = candidates.filter(row => row.slot !== 5);
+  }
+  // R384 is a simulator-only preference derived from canonical skill riders
+  // and explicitly named Engine target-value special cases.
+  // It is applied only when every current legal target has a consistent,
+  // observable Poison state and at least one target is poisoned. Any unknown,
+  // malformed or contradictory target state leaves the existing policy pool
+  // untouched; unknown is never coerced to unpoisoned.
+  if (configuration.poisonedTargetSynergyPreference === true
+      && allLegalPoisonStatesKnown
+      && skillHasPoisonedTargetValue(chosenSkill, input)) {
+    const poisonedCandidates = [];
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (candidate.poisoned === true) poisonedCandidates.push(candidate);
+    }
+    if (poisonedCandidates.length > 0) candidates = poisonedCandidates;
+  }
+  // R386 follows the maintained Engine's selected-defender shield rider.
+  // Require finite own-data shield state for every current legal target;
+  // aggregate public shield is sufficient for this Engine predicate, but is not
+  // source-owned layer provenance or evidence of an authenticated server rule.
+  if (configuration.shieldAwareTargetPreference === true
+      && allLegalShieldStatesKnown && skillHasShieldTargetValue(chosenSkill)) {
+    const shieldedCandidates = [];
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (candidate.shieldKnown === true && candidate.shield > 0) shieldedCandidates.push(candidate);
+    }
+    if (shieldedCandidates.length > 0) candidates = shieldedCandidates;
   }
   // Paired branches reuse the same seed/actor/ply/type variate. Canonicalize
   // its target-index mapping so provider enumeration order cannot change the
@@ -1113,7 +1324,9 @@ function snapshotGameAiConfiguration(configuration) {
     'tauntAwareTargetPreference',
     'stunAwareTargetPreference',
     'stunAvoidanceTargetPreference',
-    'retiredClientBacklineGuardHypothesis'
+    'retiredClientBacklineGuardHypothesis',
+    'poisonedTargetSynergyPreference',
+    'shieldAwareTargetPreference'
   ]);
   const snapshot = {};
   for (const key of keys) {
@@ -1198,6 +1411,22 @@ function createGameAiBehaviorPolicy(options = {}) {
   const profileInputs = snapshotGameAiActorProfiles(profiles, 'profiles');
   const defaultProfileInput = snapshotGameAiActorProfile(defaultProfile, 'defaultProfile');
   configuration = snapshotGameAiConfiguration(configuration);
+  if (configuration.poisonedTargetSynergyPreference != null
+      && typeof configuration.poisonedTargetSynergyPreference !== 'boolean') {
+    throw new TypeError('configuration.poisonedTargetSynergyPreference must be boolean when supplied');
+  }
+  const poisonedTargetSynergyEnabled = configuration.poisonedTargetSynergyPreference === true;
+  const isR384PoisonSynergyVersion = version === R384_POISON_SYNERGY_POLICY_VERSION;
+  if (poisonedTargetSynergyEnabled !== isR384PoisonSynergyVersion) {
+    r384ConfigurationError('R384_POLICY_VERSION_MISMATCH',
+      'the poisoned-target synergy preference requires the exact R384 policy version and cannot be disabled under that version');
+  }
+  const shieldAwareTargetPreferenceEnabled = configuration.shieldAwareTargetPreference === true;
+  const isR386ShieldSynergyVersion = version === R386_SHIELD_SYNERGY_POLICY_VERSION;
+  if (shieldAwareTargetPreferenceEnabled !== isR386ShieldSynergyVersion) {
+    r386ConfigurationError('R386_POLICY_VERSION_MISMATCH',
+      'the shield-aware target preference requires the exact R386 policy version and cannot be disabled under that version');
+  }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
     throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
@@ -1309,6 +1538,23 @@ function createGameAiBehaviorPolicy(options = {}) {
         stunAvoidanceTargetPreference: configuration.stunAvoidanceTargetPreference === true
           ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
           : 'disabled',
+        poisonedTargetSynergyPreference: configuration.poisonedTargetSynergyPreference === true
+          ? 'prefer_known_poisoned_targets_only_when_all_current_legal_targets_have_consistent_public_poison_state_and_the_selected_skill_has_a_target_specific_poison_damage_rule_or_a_crit_only_poison_rider_with_a_known_positive_effective_crit_chance_from_actor_base_plus_skill_rider_or_force_crit_and_no_unresolved_active_actor_timed_effects'
+          : 'disabled',
+        poisonedTargetSynergyQualification: configuration.poisonedTargetSynergyPreference === true
+          ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality'
+          : 'not_applicable',
+        shieldAwareTargetPreference: configuration.shieldAwareTargetPreference === true
+          ? 'prefer_known_shielded_targets_only_when_all_current_legal_targets_have_finite_own_data_public_shield_and_the_selected_skill_has_a_canonical_damageVsShieldMultiplier_greater_than_one'
+          : 'disabled',
+        shieldAwareTargetQualification: configuration.shieldAwareTargetPreference === true
+          ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality;aggregate_public_shield_value_only'
+          : 'not_applicable',
+        policyFamily: configuration.shieldAwareTargetPreference === true
+          ? 'r386_shield_aware_target_synergy'
+          : configuration.poisonedTargetSynergyPreference === true
+            ? 'r384_poisoned_target_synergy'
+            : 'r376_game_managed_rotation',
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
           : 'disabled_default_not_server_legality',
@@ -1321,6 +1567,94 @@ function createGameAiBehaviorPolicy(options = {}) {
     }
   });
 }
+function r384ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+
+function createR384PoisonSynergyPolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined
+      && safeOptions.version !== R384_POISON_SYNERGY_POLICY_VERSION) {
+    r384ConfigurationError('R384_POLICY_VERSION_MISMATCH',
+      'R384 poison-synergy policy version is pinned and cannot be overridden');
+  }
+  const callerConfiguration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  if (callerConfiguration.poisonedTargetSynergyPreference === false) {
+    r384ConfigurationError('R384_POISON_SYNERGY_CONFIGURATION_INVALID',
+      'R384 poison-synergy policy cannot disable its version-pinned target preference');
+  }
+  const configuration = Object.freeze({
+    ...callerConfiguration,
+    poisonedTargetSynergyPreference: true
+  });
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined
+      ? 'veyra-r384-poisoned-target-synergy-policy'
+      : safeOptions.id,
+    version: R384_POISON_SYNERGY_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 38401 : safeOptions.seed,
+    profiles: safeOptions.profiles === undefined
+      ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles'),
+    defaultProfile: safeOptions.defaultProfile === undefined
+      ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile'),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id,
+    version: R384_POISON_SYNERGY_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
+
+function r386ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+
+function createR386ShieldSynergyPolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined
+      && safeOptions.version !== R386_SHIELD_SYNERGY_POLICY_VERSION) {
+    r386ConfigurationError('R386_POLICY_VERSION_MISMATCH',
+      'R386 shield-synergy policy version is pinned and cannot be overridden');
+  }
+  const callerConfiguration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  if (callerConfiguration.shieldAwareTargetPreference === false) {
+    r386ConfigurationError('R386_SHIELD_SYNERGY_CONFIGURATION_INVALID',
+      'R386 shield-synergy policy cannot disable its version-pinned target preference');
+  }
+  const configuration = Object.freeze({
+    ...callerConfiguration,
+    shieldAwareTargetPreference: true
+  });
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined
+      ? 'veyra-r386-shield-aware-target-synergy-policy'
+      : safeOptions.id,
+    version: R386_SHIELD_SYNERGY_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 38601 : safeOptions.seed,
+    profiles: safeOptions.profiles === undefined
+      ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles'),
+    defaultProfile: safeOptions.defaultProfile === undefined
+      ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile'),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id,
+    version: R386_SHIELD_SYNERGY_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
+
 function createInferredActorProfile(observations, options = {}, rng = Math.random) {
   const { targetObservations = [], ...rotationOptions } = options;
   const inference = inferRotationHypotheses(observations, rotationOptions);
@@ -1467,6 +1801,10 @@ module.exports = {
   chooseTargetFromCandidates,
   normalizeTargetPosterior,
   createGameAiBehaviorPolicy,
+  createR384PoisonSynergyPolicyDescriptor,
+  R384_POISON_SYNERGY_POLICY_VERSION,
+  createR386ShieldSynergyPolicyDescriptor,
+  R386_SHIELD_SYNERGY_POLICY_VERSION,
   assessRotationTraceSource,
   stableJson,
   hashConfig,

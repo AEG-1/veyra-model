@@ -2354,6 +2354,10 @@ function resolveAction(roster, action, eventId, traceEvents,
     targetDamage: preview.result.damage.target.dealt,
     lifecycleUncertainty: clone(preview.result.lifecycleUncertainty || []),
     damageStages: clone(preview.result.damage.stages),
+    // Preserve the Engine's resolved skill-rider boundary in the R824 trace.
+    // Consumers can then audit conditional target multipliers from the exact
+    // continuation event rather than infer them from selected target identity.
+    skillRiders: clone(preview.result.skillRiders || null),
     targetDamageTransaction: clone(preview.result.damage.target),
     targetMarkMultiplier,
     retaliationDamage: preview.result.damage.retaliation.dealt,
