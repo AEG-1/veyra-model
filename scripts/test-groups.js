@@ -77,6 +77,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
     'tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs',
     'tests/judgment-seal-source-action-clock-r551.cjs',
+    'tests/strategic-counterfactual-runner-exploit-trait-contract.cjs',
   ]),
   'action-runtime': Object.freeze([
     'tests/terminal-state-contract.cjs',
