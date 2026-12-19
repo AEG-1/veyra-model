@@ -3579,6 +3579,176 @@ assert.deepEqual(activeSealState.find(unit => unit.id === 'warrior-2').effects, 
 assert.deepEqual(roster[1].effects, [],
   'provider hypotheses must not mutate the source Engine ledger');
 
+// Elemental Dominion is an atomic pair of target-side Engine riders.
+// An attack row does not prove that the cast connected, so retain only
+// unweighted inactive/paired-active worlds when the recipient's current
+// effects projection is explicitly missing and this is the unique final event.
+{
+  const elementalDominionRoster = structuredClone(input.currentRoster);
+  const elementalDominionApplier = elementalDominionRoster.find(unit => unit.id === 'paladin-1');
+  const elementalDominionRecipient = elementalDominionRoster.find(unit => unit.id === 'rogue-1');
+  elementalDominionApplier.class = 'Grand Mage';
+  elementalDominionApplier.advancedResourceName = 'Arcane Charge';
+  elementalDominionApplier.sourceFieldStates = {
+    ...(elementalDominionApplier.sourceFieldStates || {}),
+    alive: 'boolean_true',
+    hp: 'number_positive'
+  };
+  elementalDominionRecipient.effects = [];
+  elementalDominionRecipient.effectsFieldPresent = false;
+  elementalDominionRecipient.effectsFieldState = 'missing';
+  elementalDominionRecipient.sourceFieldStates = {
+    ...(elementalDominionRecipient.sourceFieldStates || {}),
+    alive: 'boolean_true',
+    hp: 'number_positive'
+  };
+  const elementalDominionAttackObservation = {
+    source: 'pvp_battle_state.php',
+    observationKind: 'attack_exchange_formula_snapshot',
+    temporalScope: 'this_exchange_only',
+    matchId: 7001,
+    logId: 44,
+    actor: { key: 'ally:1', side: 'ally' },
+    target: { key: 'enemy:1', side: 'enemy' },
+    skill: { name: 'Elemental Dominion' },
+    formulaFieldsPresent: ['damage', 'evasion']
+  };
+  const elementalDominionEvidence = {
+    ...eventEvidence,
+    cursor: { sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only' },
+    logRows: [{ logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }],
+    attackObservations: [elementalDominionAttackObservation],
+    supportObservations: [],
+    effectObservations: []
+  };
+  const elementalDominionSensitivity = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: elementalDominionRoster,
+    eventEvidence: elementalDominionEvidence
+  });
+  assert.equal(elementalDominionSensitivity.coverage.hypothesisGroupCount, 1);
+  assert.equal(elementalDominionSensitivity.coverage.generatedScenarioCount, 2);
+  assert.equal(elementalDominionSensitivity.coverage.optionCoverageComplete, true);
+  assert.equal(elementalDominionSensitivity.coverage.mechanicCoverageComplete, false,
+    'a source attack row does not prove a connected cast or an observed two-applier-action clock');
+  assert.deepEqual(elementalDominionSensitivity.scenarios.map(scenario => ({
+    option: scenario.hypothesisTrace[0].optionId,
+    effects: scenario.initialState.find(unit => unit.id === 'rogue-1').effects,
+    evidenceClass: scenario.hypothesisTrace[0].evidenceClass,
+    evidenceRefs: scenario.hypothesisTrace[0].evidenceRefs
+  })), [
+    {
+      option: 'no-active-paired-riders-at-current-cursor',
+      effects: [],
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['live-response:7001:log:44']
+    },
+    {
+      option: 'active-paired-riders-two-applier-actions',
+      effects: [
+        {
+          key: 'outgoing_damage', multiplier: 0.85, turns: 2,
+          source: 'Elemental Dominion', applierId: 'paladin-1'
+        },
+        {
+          key: 'source_damage_taken', multiplier: 1.20, turns: 2,
+          source: 'Elemental Dominion', applierId: 'paladin-1'
+        }
+      ],
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['live-response:7001:log:44']
+    }
+  ]);
+  assert.ok(elementalDominionSensitivity.coverage.unmodeledMechanics.some(row =>
+    row.mechanic === 'Elemental Dominion'
+      && row.sourceActorId === 'paladin-1'
+      && row.recipientId === 'rogue-1'
+      && row.disposition === 'application_and_paired_applier_owned_clock_unresolved'
+      && row.eventLogIds.includes(44)),
+  'paired-rider sensitivities must retain unresolved application and applier-clock coverage');
+  const elementalDominionActiveState = structuredClone(elementalDominionSensitivity.scenarios[1].initialState);
+  const elementalDominionTarget = elementalDominionActiveState.find(unit => unit.id === 'rogue-1');
+  assert.equal(effects.activeOutgoingDamageModifier(elementalDominionTarget), 0.85);
+  assert.equal(effects.activeModifierFrom(elementalDominionTarget, 'source_damage_taken', 'paladin-1'), 1.20);
+  assert.equal(effects.activeModifierFrom(elementalDominionTarget, 'source_damage_taken', 'other-applier'), 1);
+  assert.deepEqual(effects.advanceApplierAction(elementalDominionActiveState, 'rogue-1'), [],
+    'recipient actions must not consume either Elemental Dominion applier-owned clock');
+  assert.ok(elementalDominionTarget.effects.every(row => row.turns === 2));
+  assert.deepEqual(effects.advanceApplierAction(elementalDominionActiveState, 'paladin-1'), []);
+  assert.ok(elementalDominionTarget.effects.every(row => row.turns === 1));
+  const expiredElementalDominion = effects.advanceApplierAction(elementalDominionActiveState, 'paladin-1');
+  assert.deepEqual(expiredElementalDominion.map(row => [row.targetId, row.source, row.key]), [
+    ['rogue-1', 'Elemental Dominion', 'outgoing_damage'],
+    ['rogue-1', 'Elemental Dominion', 'source_damage_taken']
+  ]);
+  assert.deepEqual(elementalDominionTarget.effects, []);
+  assert.deepEqual(elementalDominionRoster.find(unit => unit.id === 'rogue-1').effects, [],
+    'materialized sensitivity alternatives must not mutate the source current roster');
+
+  const sourcePresentRoster = structuredClone(elementalDominionRoster);
+  const sourcePresentRecipient = sourcePresentRoster.find(unit => unit.id === 'rogue-1');
+  sourcePresentRecipient.effectsFieldPresent = true;
+  sourcePresentRecipient.effectsFieldState = 'present';
+  sourcePresentRecipient.effects = [{
+    key: 'damage_taken', multiplier: 1.1, turns: 1,
+    source: 'Existing effect', applierId: 'other-applier'
+  }];
+  const sourcePresent = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: sourcePresentRoster,
+    eventEvidence: elementalDominionEvidence
+  });
+  assert.equal(sourcePresent.coverage.hypothesisGroupCount, 0,
+    'a source-present effects ledger must never be replaced by an Elemental Dominion sensitivity');
+
+  const nonFinalEvidence = {
+    ...elementalDominionEvidence,
+    cursor: { sinceLogId: 43, lastLogId: 45, status: 'contiguous_response_batch_only' },
+    logRows: [
+      { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true },
+      { logId: 45, kind: 'support', hasDetails: true, hasFormula: true }
+    ]
+  };
+  const nonFinal = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: structuredClone(elementalDominionRoster),
+    eventEvidence: nonFinalEvidence
+  });
+  assert.equal(nonFinal.coverage.hypothesisGroupCount, 0,
+    'an earlier Elemental Dominion attack is not projected across a later same-response action');
+
+  const competingStatusEvidence = {
+    ...elementalDominionEvidence,
+    cursor: { sinceLogId: 42, lastLogId: 44, status: 'contiguous_response_batch_only' },
+    logRows: [
+      { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+      { logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }
+    ],
+    effectObservations: [{
+      source: 'pvp_battle_state.php',
+      kind: 'status',
+      matchId: 7001,
+      logId: 43,
+      temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer',
+      actor: { key: 'ally:1', side: 'ally' },
+      target: { key: 'enemy:1', side: 'enemy' },
+      effect: 'Elemental Dominion',
+      effectSource: { status: 'single_field', field: 'effect', fieldState: 'nonempty_string' }
+    }]
+  };
+  const competingStatus = buildLiveMechanicsHypothesisSet({
+    ...input,
+    actorId: 'paladin-1',
+    currentRoster: structuredClone(elementalDominionRoster),
+    eventEvidence: competingStatusEvidence
+  });
+  assert.equal(competingStatus.coverage.hypothesisGroupCount, 0,
+    'a same-response Elemental Dominion status row must block a guessed patch over unknown paired-rider state');
+}
+
 // A candidate can be forecast after the applier is defeated only when the
 // same-response roster preserves a fully typed false/zero life tuple. The
 // worlds distinguish inactive (not applied or cleared on death) from a
