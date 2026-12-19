@@ -5268,7 +5268,14 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   // mutate HP, shields, counters or the phase marker.
   const burnStatus = inspectBurnStatus(unit);
   const bleedStatus = inspectBleedStatus(unit);
-  inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
+  const ownerStartPhase = inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
+  if (ownerStartPhase.value === true) {
+    dotOwnerStartStateFailure(
+      'dotOwnerStartTicksApplied',
+      'already_applied',
+      'DoT owner-start phase has already been applied for this owner turn'
+    );
+  }
   const ownerStartReadSet = captureDotOwnerStartReadSet(
     unit, poisonStatus, burnStatus, bleedStatus
   );
