@@ -1222,6 +1222,10 @@ function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
           field + '[' + index + '].' + key, 'reflection_failure', unitId
         );
       }
+      // The descriptor callback above is caller-controlled. Recheck before
+      // performing even detached publication, so an intrinsic mutation is
+      // reported at the exact Aegis row boundary that triggered it.
+      assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
       if (!descriptor) {
         if (key === 'source') {
           ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
