@@ -1856,32 +1856,38 @@ assert.equal(tauntOnly.scenarios.every(row => row.syntheticOnly === false && row
     },
     eventEvidence: mixedCasterEvidence
   });
-  assert.equal(mixedCasterSet.coverage.hypothesisGroupCount, 2);
-  assert.equal(mixedCasterSet.coverage.generatedScenarioCount, 9);
-  assert.equal(mixedCasterSet.coverage.theoreticalScenarioCount, 9);
+  assert.equal(mixedCasterSet.coverage.hypothesisGroupCount, 1,
+    'the repeated rogue chain is withheld while the independent mage event remains modelled');
+  assert.equal(mixedCasterSet.coverage.generatedScenarioCount, 3);
+  assert.equal(mixedCasterSet.coverage.theoreticalScenarioCount, 3);
   assert.equal(mixedCasterSet.coverage.optionCoverageComplete, true);
   assert.equal(mixedCasterSet.coverage.mechanicCoverageComplete, false);
   assert.equal(mixedCasterSet.coverage.probabilitiesAssigned, false);
-  const worldSignatures = [...new Set(mixedCasterSet.scenarios.map(scenario => {
+  assert.deepEqual(mixedCasterSet.scenarios.map(scenario => {
     const rogue = scenario.initialState.find(unit => unit.id === 'rogue-1');
     const mage = scenario.initialState.find(unit => unit.id === 'mage-2');
-    return rogue.tauntTurnsRemaining + ':' + rogue.tauntSkipNextOwnerEnd
-      + '|' + mage.tauntTurnsRemaining + ':' + mage.tauntSkipNextOwnerEnd;
-  }))].sort();
-  assert.deepEqual(worldSignatures, [
-    '0:false|0:false',
-    '0:false|1:false',
-    '0:false|1:true',
-    '1:false|0:false',
-    '1:false|1:false',
-    '1:false|1:true',
-    '1:true|0:false',
-    '1:true|1:false',
-    '1:true|1:true'
-  ]);
-  assert.ok(mixedCasterSet.scenarios.every(scenario =>
-    scenario.hypothesisTrace.length === 2
-      && scenario.hypothesisTrace.every(trace => trace.evidenceClass === 'simulator_assumption')));
+    return {
+      rogue: [rogue.tauntTurnsRemaining, rogue.tauntSkipNextOwnerEnd, rogue.tauntSource],
+      mage: [mage.tauntTurnsRemaining, mage.tauntSkipNextOwnerEnd, mage.tauntSource],
+      trace: scenario.hypothesisTrace.map(row => [row.groupId, row.optionId, row.evidenceClass])
+    };
+  }), [
+    {
+      rogue: [0, false, null],
+      mage: [0, false, null],
+      trace: [['taunt-caster-mage-2-logs-49', 'not-applied-or-expired-before-decision', 'simulator_assumption']]
+    },
+    {
+      rogue: [0, false, null],
+      mage: [1, true, 'Taunt'],
+      trace: [['taunt-caster-mage-2-logs-49', 'active-caster-owned-one-action-taunt-fresh-latch', 'simulator_assumption']]
+    },
+    {
+      rogue: [0, false, null],
+      mage: [1, false, 'Taunt'],
+      trace: [['taunt-caster-mage-2-logs-49', 'active-caster-owned-one-action-taunt-after-first-owner-end', 'simulator_assumption']]
+    }
+  ], 'only the independent single-event caster contributes a bounded hypothesis group');
   assert.deepEqual([...new Set(mixedCasterSet.coverage.unmodeledMechanics
     .filter(row => row.mechanic === 'Taunt' && row.sourceActorId === 'rogue-1')
     .flatMap(row => row.eventLogIds))].sort(), [47, 48],
