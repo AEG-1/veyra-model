@@ -3564,13 +3564,11 @@ function candidatePresentationForAction(action, hypothesisSet, actorSide) {
 
 function copyHypothesisRateEvidence(value) {
   if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return null;
-  const allowedDispositions = [
-    'borrowed_unmatched_sensitivity',
-    'matched_historical_sensitivity',
-    'not_applicable_expired_baseline',
-    'unweighted_historical_per_unit_sensitivity'
-  ];
-  if (!allowedDispositions.includes(value.disposition)) return null;
+  const disposition = value.disposition;
+  if (disposition !== 'borrowed_unmatched_sensitivity'
+      && disposition !== 'matched_historical_sensitivity'
+      && disposition !== 'not_applicable_expired_baseline'
+      && disposition !== 'unweighted_historical_per_unit_sensitivity') return null;
   const matchedApplicationCount = value.matchedApplicationCount;
   if (matchedApplicationCount !== null
       && (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(matchedApplicationCount)
