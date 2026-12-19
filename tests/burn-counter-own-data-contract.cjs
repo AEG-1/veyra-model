@@ -1458,4 +1458,48 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.burnTurns, 1);
 }
 
+// The standalone Burn liveness read must be rebound after the transaction
+// snapshot. The fifth alive descriptor request is the first post-snapshot read;
+// its Proxy trap publishes a new value but returns the stale descriptor. The
+// full snapshot confirmation must detect the mixed decision before damage.
+{
+  const target = makeTarget('burn-standalone-snapshot-alive', {
+    hp: 1000,
+    burnTurns: 1,
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  });
+  let aliveDescriptorCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, field) {
+      if (field === 'alive') {
+        aliveDescriptorCalls += 1;
+        if (aliveDescriptorCalls === 5) {
+          const stale = Reflect.getOwnPropertyDescriptor(inner, 'alive');
+          Object.defineProperty(inner, 'alive', { ...stale, value: false });
+          return stale;
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, field);
+    },
+    get(inner, field, receiver) {
+      if (field === 'alive') throw new Error('standalone Burn must not use Proxy [[Get]] for liveness');
+      return Reflect.get(inner, field, receiver);
+    }
+  });
+
+  assert.throws(() => effects.tickBurnWhenDue(proxy), error =>
+    error?.code === 'STRATEGY_DOT_OWNER_START_STATE_INVALID'
+      && error.field === 'alive'
+      && error.reason === 'read_set_changed_after_preflight',
+    'a post-snapshot liveness callback cannot authorize Burn from a stale descriptor');
+  assert.equal(aliveDescriptorCalls >= 6, true,
+    'the callback is followed by a full transaction read-set confirmation');
+  assert.equal(target.alive, false,
+    'the caller-published liveness mutation is preserved by rollback');
+  assert.equal(target.hp, 1000, 'the stale pre-snapshot alive decision cannot apply Burn damage');
+  assert.equal(target.burnTurns, 1);
+  assert.equal(target.burnActionPending, false);
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, snapshot-backed receipts, no getter execution and no partial mutation.');
