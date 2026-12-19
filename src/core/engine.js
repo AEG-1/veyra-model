@@ -3861,6 +3861,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     },
     procs, riderEvents, expiredSourceEffects, ragnarokHpCost, resourceEvent, chaosMarkTransition,
     skillRiders: { skillDamageBase: damage.stages.afterSkill, skillRiderMultiplier, markMultiplier, targetDebuffCount: debuffCount,
+      postHit: riders.postHit ?? null,
       spellbreakerCutBonusApplied: hasSpellbreakerCutOutcome ? spellbreakerCutOutcome.bonusApplied : null },
     uncertainty: [
       ...[crit, retaliationCrit, evade, ...procs]
