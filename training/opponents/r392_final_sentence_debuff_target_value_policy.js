@@ -51,7 +51,7 @@ const R392_INTRINSICS = (() => {
   const globalNames = [
     'Object', 'Array', 'Map', 'Set', 'String', 'Number',
     'Boolean', 'Function', 'Date', 'RegExp', 'Math', 'JSON',
-    'Reflect', 'Error', 'TypeError', 'RangeError', 'Promise'
+    'Reflect', 'Error', 'TypeError', 'RangeError', 'Promise', 'structuredClone'
   ];
 
   function captureDescriptorSet(target) {
