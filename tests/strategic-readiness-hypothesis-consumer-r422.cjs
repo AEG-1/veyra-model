@@ -13,9 +13,13 @@ const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const DecisionKernel = require('../src/entry/player_decision_kernel.js');
 const ConsumerModule = require('../src/strategy/strategic_hypothesis_policy_consumer.js');
 const Consumer = DecisionKernel.strategicHypothesisPolicy;
+const ReadinessRankings = require('../src/strategy/current_viewer_readiness_rankings.js');
 assert.equal(Consumer.READINESS_RESULT_SCHEMA, ConsumerModule.READINESS_RESULT_SCHEMA);
 assert.equal(Consumer.scoreStrategicMovesAcrossReadinessHypotheses,
   ConsumerModule.scoreStrategicMovesAcrossReadinessHypotheses);
+assert.equal(Consumer.READINESS_RANKINGS_RESULT_SCHEMA, ReadinessRankings.RESULT_SCHEMA);
+assert.equal(Consumer.scoreStrategicMovesAcrossReadinessHypothesisRankings,
+  ReadinessRankings.scoreStrategicMovesAcrossReadinessHypothesisRankings);
 
 const baselineState = [
   {
@@ -533,5 +537,56 @@ assert.equal(noKnownBlockAny.status, 'withheld_incomplete_readiness_evidence');
 assert.equal(noKnownBlockAny.unknownCandidateHandles.length, 1);
 assert.deepEqual(noKnownBlockAny.blockedCandidateHandles, []);
 assert.equal(noKnownBlockResult.recommendation.status, 'withheld_incomplete_readiness_evidence');
+
+// The public DecisionKernel also exposes every surviving candidate in each
+// readiness interpretation, not only the unique winner. These are the same
+// robust mechanics-world scores, filtered by the unweighted readiness overlay.
+const rankedNoCooldownAction = {
+  ...availableDescriptor,
+  actionId: 'readiness-heal-recipient',
+  targetId: 'recipient'
+};
+const rankingResult = Consumer.scoreStrategicMovesAcrossReadinessHypothesisRankings({
+  hypothesisSet,
+  actorId: 'actor',
+  legalActions: [positiveCooldown, rankedNoCooldownAction],
+  candidateSetProvider: () => ({
+    legalActions: [positiveCooldown, rankedNoCooldownAction],
+    complete: true
+  }),
+  policyOptions
+});
+assert.equal(rankingResult.schema, Consumer.READINESS_RANKINGS_RESULT_SCHEMA);
+assert.equal(rankingResult.liveSubmissionAuthorized, false);
+assert.equal(rankingResult.probabilitiesAssigned, false);
+assert.equal(rankingResult.readinessRankings.length, 5);
+const ignoredRanking = rankingResult.readinessRankings.find(row => row.id === 'descriptor_ignored');
+assert.equal(ignoredRanking.candidateRankings.length, 2);
+assert.equal(ignoredRanking.candidateRankings.length, ignoredRanking.candidateCount);
+assert.equal(ignoredRanking.rankingMetric,
+  'highest_worst_case_policy_score_across_mechanics_worlds');
+assert.ok(ignoredRanking.candidateRankings.every(row =>
+  typeof row.candidateHandle === 'string' && Number.isFinite(row.worstCaseScore)
+    && Number.isSafeInteger(row.rank) && row.rank >= 1));
+for (let index = 1; index < ignoredRanking.candidateRankings.length; index += 1) {
+  assert.ok(ignoredRanking.candidateRankings[index - 1].worstCaseScore
+    >= ignoredRanking.candidateRankings[index].worstCaseScore,
+  'readiness candidates are ranked by descending robust mechanics-world score');
+  if (ignoredRanking.candidateRankings[index - 1].worstCaseScore
+      === ignoredRanking.candidateRankings[index].worstCaseScore) {
+    assert.equal(ignoredRanking.candidateRankings[index - 1].rank,
+      ignoredRanking.candidateRankings[index].rank,
+      'equal candidate scores share a competition rank');
+  }
+}
+const positiveCooldownRanking = rankingResult.readinessRankings.find(row =>
+  row.id === 'positive_cooldown_blocks');
+assert.equal(positiveCooldownRanking.candidateCount, 1);
+assert.equal(positiveCooldownRanking.candidateRankings.length, 1);
+assert.equal(positiveCooldownRanking.candidateRankings[0].rank, 1);
+assert.equal(positiveCooldownRanking.blockedCandidateHandles.length, 1);
+assert.equal(positiveCooldownRanking.candidateRankings.some(row =>
+  positiveCooldownRanking.blockedCandidateHandles.includes(row.candidateHandle)), false,
+  'explicitly blocked candidates cannot reappear in the ranked projection');
 
 console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, separate unweighted cooldown/charge/available interpretations, unknown-state abstention, no inferred legality or live submission');
