@@ -116,7 +116,17 @@ function descriptorAction(readiness, { staleMatch = false, accessorCooldown = fa
       chargesRemaining: readiness.chargesSourceState,
       available: readiness.availableSourceState
     },
-    sourceFieldsPresent: ['cooldown_remaining', 'charges_remaining', 'available']
+    sourceFieldsPresent: [
+      'available', 'charges_remaining', 'cooldown_remaining', 'cost', 'id', 'name'
+    ],
+    rawDescriptor: {
+      id: 'heal-1',
+      name: 'Heal',
+      cost: 5,
+      cooldown_remaining: readiness.cooldownRemaining,
+      charges_remaining: readiness.chargesRemaining,
+      available: readiness.available
+    }
   };
   if (accessorCooldown) {
     delete descriptorMetadata.cooldownRemaining;
@@ -143,6 +153,7 @@ function descriptorAction(readiness, { staleMatch = false, accessorCooldown = fa
       descriptor: {
         id: 'heal-1',
         name: 'Heal',
+        tokenCost: null,
         descriptorMetadata
       }
     },
@@ -168,7 +179,7 @@ function descriptorAction(readiness, { staleMatch = false, accessorCooldown = fa
         source: descriptorSource,
         identity: descriptorIdentity,
         descriptorSchema: 'rich_base',
-        sourceFieldsPresent: ['cooldown_remaining', 'charges_remaining', 'available']
+        sourceFieldsPresent: descriptorMetadata.sourceFieldsPresent.slice()
       },
       tokenCost: {
         source: 'data/skill_book.json',
