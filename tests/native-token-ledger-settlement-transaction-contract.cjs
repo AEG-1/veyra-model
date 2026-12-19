@@ -140,6 +140,7 @@ function noMutationResolver({ state }) {
 // before its resolver runs. The original caller-owned root remains unchanged.
 {
   const initialRoster = makeRoster();
+  const initialRosterSnapshot = structuredClone(initialRoster);
   let healResolverCalls = 0;
   const healTransition = transitionWith(({ state }) => {
     healResolverCalls += 1;
@@ -150,8 +151,8 @@ function noMutationResolver({ state }) {
   });
 
   assert.equal(healResolverCalls, 1);
-  assert.equal(initialRoster[0].tokens, 10,
-    'the first Native transition keeps its caller-owned input roster unchanged');
+  assert.deepEqual(initialRoster, initialRosterSnapshot,
+    'the first Native transition leaves the entire caller-owned input roster unchanged');
   assert.equal(healResult.afterState[0].tokens, 9,
     'the first action publishes the canonical settled balance');
 
