@@ -1560,7 +1560,7 @@ export function createVeyraBrowserShadowHost({
           ownDataValue(candidate, 'inputOrder'), 0, 999999);
         if (typeof handle !== 'string'
             || !hostRegExpTest(/^candidate:(0|[1-9][0-9]*)$/, handle)
-            || candidateIndex === null) {
+            || candidateIndex === null || candidateIndex >= candidateLength) {
           candidateOrdinalMappingComplete = false;
           continue;
         }
@@ -1665,6 +1665,11 @@ export function createVeyraBrowserShadowHost({
       }
     }
     const observationCoverage = ownDataValue(raw, 'observationCoverage');
+    const reportedCandidateCount = boundedDiagnosticInteger(
+      ownDataValue(observationCoverage, 'totalCandidateCount'), 0, 1000000);
+    if (candidateLength === null || reportedCandidateCount !== candidateLength) {
+      candidateOrdinalMappingComplete = false;
+    }
     const recommendation = ownDataValue(raw, 'recommendation');
     const recommendationHandle = ownDataValue(recommendation, 'candidateHandle');
     const recommendationCandidateIndex = recommendationHandle == null
