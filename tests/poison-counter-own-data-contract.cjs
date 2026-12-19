@@ -456,6 +456,58 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.dotOwnerStartTicksApplied, true);
 }
 
+// Miracle Thread is a later callback-capable owner-turn write. It must
+// share the cooldown/Party AP transaction so its Proxy callback cannot mutate
+// the already-staged cooldown and leave a partial owner-turn receipt.
+{
+  const target = makeTarget('owner-turn-miracle-thread-cross-field-transaction', {
+    poisonTurns: 1,
+    poisoned: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2,
+    miracleThreadHealCut: 1,
+    partyArmorPenTurns: 1,
+    partyArmorPenBuff: 20,
+    partyArmorPenApplierId: 'owner-turn-miracle-thread-caster',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 30
+  });
+  let miracleThreadCallback = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'miracleThreadHealCut' && !miracleThreadCallback) {
+        miracleThreadCallback = true;
+        const cooldownDescriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
+        Object.defineProperty(inner, 'oathShieldCooldown', {
+          ...cooldownDescriptor, value: 99
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID'
+      && error.field === 'oathShieldCooldown'
+      && error.reason === 'source_changed_during_snapshot');
+  assert.equal(miracleThreadCallback, true,
+    'the Miracle Thread decrement must be included in the shared transaction');
+  assert.equal(target.oathShieldCooldown, 2,
+    'the transaction must restore cooldown after the Miracle Thread callback mutates it');
+  assert.equal(target.miracleThreadHealCut, 1,
+    'the transaction must roll back the Miracle Thread decrement');
+  assert.equal(target.partyArmorPenTurns, 1,
+    'the transaction must roll back the Party AP clock');
+  assert.equal(target.partyArmorPenBuff, 20);
+  assert.equal(target.partyArmorPenApplierId, 'owner-turn-miracle-thread-caster');
+  assert.equal(target.partyArmorPenSkipNextOwnerEnd, false);
+  assert.equal(target.armorPenBuff, 30);
+  assert.equal(target.poisonTurns, 1,
+    'the owner-turn Poison decrement must roll back with Miracle Thread');
+  assert.equal(target.poisoned, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
 // Blessed Recovery consumes the same pair transaction when its named
 // outcome cleanses Poison. A failed pair write cannot partially clear the
 // recipient or report a successful cleanse.
