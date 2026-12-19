@@ -407,6 +407,30 @@ const R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS = Object.freeze([
   Object.freeze({ engineField: 'petDefenseRaw', sourceField: 'pet_defense_raw_total' })
 ]);
 
+const R244_OWNER_PRIVATE_EFFECT_STATE_SCHEMA =
+  'veyra.owner_private_effect_state_observation.r244.v1';
+const R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS = Object.freeze([
+  Object.freeze({ engineField: 'poisonTurns', sourceField: 'poisonTurns', valueKind: 'nonnegative_integer' }),
+  Object.freeze({ engineField: 'poisoned', sourceField: 'poisoned', valueKind: 'boolean' }),
+  Object.freeze({ engineField: 'bleedStacks', sourceField: 'bleedStacks', valueKind: 'nonnegative_integer' }),
+  Object.freeze({ engineField: 'bleedTurns', sourceField: 'bleedTurns', valueKind: 'nonnegative_integer' }),
+  Object.freeze({ engineField: 'reviveShieldAmount', sourceField: 'reviveShieldAmount', valueKind: 'nonnegative_number' }),
+  Object.freeze({ engineField: 'reviveShieldTurns', sourceField: 'reviveShieldTurns', valueKind: 'nonnegative_integer' }),
+  Object.freeze({ engineField: 'chaosMarks', sourceField: 'chaosMarks', valueKind: 'nonnegative_integer' }),
+  Object.freeze({ engineField: 'stunTurns', sourceField: 'stunTurns', valueKind: 'nonnegative_integer' }),
+  Object.freeze({ engineField: 'burnTurns', sourceField: 'burnTurns', valueKind: 'nonnegative_integer' }),
+  Object.freeze({ engineField: 'burnDamagePenaltyActive', sourceField: 'burnDamagePenaltyActive', valueKind: 'boolean' }),
+  Object.freeze({ engineField: 'burnActionPending', sourceField: 'burnActionPending', valueKind: 'boolean' }),
+  Object.freeze({ engineField: 'tauntTurnsRemaining', sourceField: 'tauntTurnsRemaining', valueKind: 'nonnegative_integer' }),
+  Object.freeze({ engineField: 'tauntSkipNextOwnerEnd', sourceField: 'tauntSkipNextOwnerEnd', valueKind: 'boolean' }),
+  Object.freeze({
+    engineField: 'tauntSource',
+    sourceField: 'tauntSource',
+    valueKind: 'taunt_source',
+    allowedValues: Object.freeze(['Taunt', 'Rampage Howl', 'Observed'])
+  })
+]);
+
 const PUBLIC_EVENT_FIELDS = Object.freeze([
   'type', 'phase', 'turnNo', 'actorSide', 'actorPosition', 'actorClass',
   'skillName', 'targetSide', 'targetPosition', 'targetClass', 'resultType',
@@ -1654,6 +1678,135 @@ function resolveActorObservableR244ProfileBinding(observation) {
   return binding;
 }
 
+function readCurrentViewerPrivateEffectState(observation) {
+  const binding = resolveActorObservableR244ProfileBinding(observation);
+  const unavailable = bindingStatus => {
+    const fields = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+    for (let index = 0; index < R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS.length; index += 1) {
+      const spec = R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS[index];
+      ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fields, spec.engineField, {
+        configurable: false, enumerable: true, writable: false,
+        value: Object.freeze({ category: 'uninspectable', value: 0 })
+      });
+    }
+    return Object.freeze({
+      schema: R244_OWNER_PRIVATE_EFFECT_STATE_SCHEMA,
+      bindingStatus,
+      fields: Object.freeze(fields)
+    });
+  };
+  if (!binding) return unavailable('unavailable');
+
+  const snapshotRead = actorObservationReadOwnDataField(binding, 'ownerPrivateEffectStateSnapshot');
+  if (snapshotRead.status !== 'data' || !snapshotRead.value
+      || typeof snapshotRead.value !== 'object'
+      || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(snapshotRead.value)) return unavailable('uninspectable');
+  const snapshot = snapshotRead.value;
+  const read = field => actorObservationReadOwnDataField(snapshot, field);
+  const schema = read('schema');
+  const source = read('source');
+  const temporalScope = read('temporalScope');
+  const matchId = read('matchId');
+  const turnNo = read('turnNo');
+  const lastLogId = read('lastLogId');
+  const actorUnitKey = read('actorUnitKey');
+  const actorSide = read('actorSide');
+  const position = read('position');
+  const fieldsRead = read('fields');
+  if (schema.status !== 'data' || schema.value !== 'veyra.current_viewer_effect_state.r244.v1'
+      || source.status !== 'data' || source.value !== 'pvp_battle_state.php'
+      || temporalScope.status !== 'data' || temporalScope.value !== 'current_same_response_roster_snapshot'
+      || matchId.status !== 'data' || matchId.value !== binding.matchId
+      || turnNo.status !== 'data' || turnNo.value !== binding.turnNo
+      || lastLogId.status !== 'data' || lastLogId.value !== binding.lastLogId
+      || actorUnitKey.status !== 'data' || actorUnitKey.value !== binding.actorUnitKey
+      || actorSide.status !== 'data' || actorSide.value !== binding.actorSide
+      || position.status !== 'data' || position.value !== binding.position
+      || fieldsRead.status !== 'data' || !ACTOR_OBSERVATION_ARRAY_IS_ARRAY(fieldsRead.value)) {
+    return unavailable('uninspectable');
+  }
+  const length = actorObservationReadOwnDataField(fieldsRead.value, 'length');
+  if (length.status !== 'data'
+      || length.value !== R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS.length) return unavailable('uninspectable');
+
+  const projectedFields = ACTOR_OBSERVATION_OBJECT_CREATE(null);
+  for (let index = 0; index < R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS.length; index += 1) {
+    const spec = R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS[index];
+    const slot = actorObservationReadOwnDataField(fieldsRead.value, String(index));
+    if (slot.status !== 'data' || !slot.value || typeof slot.value !== 'object'
+        || ACTOR_OBSERVATION_ARRAY_IS_ARRAY(slot.value)) return unavailable('uninspectable');
+    const fieldRead = actorObservationReadOwnDataField(slot.value, 'engineField');
+    const sourceRead = actorObservationReadOwnDataField(slot.value, 'sourceField');
+    const pathRead = actorObservationReadOwnDataField(slot.value, 'sourcePath');
+    const stateRead = actorObservationReadOwnDataField(slot.value, 'state');
+    const hasValueRead = actorObservationReadOwnDataField(slot.value, 'hasOwnDataValue');
+    const valueRead = actorObservationReadOwnDataField(slot.value, 'value');
+    const expectedPath = 'teams.' + binding.actorSide
+      + '.players_by_num.' + binding.position + '.' + spec.sourceField;
+    if (fieldRead.status !== 'data' || fieldRead.value !== spec.engineField
+        || sourceRead.status !== 'data' || sourceRead.value !== spec.sourceField
+        || pathRead.status !== 'data' || pathRead.value !== expectedPath
+        || stateRead.status !== 'data' || typeof stateRead.value !== 'string'
+        || hasValueRead.status !== 'data' || typeof hasValueRead.value !== 'boolean') {
+      return unavailable('uninspectable');
+    }
+
+    const sourceState = stateRead.value;
+    const hasOwnDataValue = hasValueRead.value;
+    let category = 'uninspectable';
+    let value = 0;
+    if (!hasOwnDataValue) {
+      if (valueRead.status !== 'missing') return unavailable('uninspectable');
+      if (sourceState === 'absent') category = 'missing';
+      else if (sourceState === 'accessor') category = 'accessor';
+      else if (sourceState === 'inherited') category = 'inherited';
+    } else if (valueRead.status !== 'data') {
+      // Own object/function fields are deliberately not retained in the
+      // capability; their classifier state remains a malformed source value.
+      if (['empty_array', 'nonempty_array', 'empty_object', 'nonempty_object',
+        'malformed_type', 'non_finite_number', 'number_negative', 'empty_string',
+        'nonempty_string', 'undefined'].includes(sourceState)) category = 'malformed';
+    } else {
+      const sourceValue = valueRead.value;
+      if (sourceValue === null && sourceState === 'null') {
+        category = 'null';
+      } else if (spec.valueKind === 'nonnegative_integer'
+          && typeof sourceValue === 'number'
+          && ACTOR_OBSERVATION_NUMBER_IS_SAFE_INTEGER(sourceValue) && sourceValue >= 0
+          && sourceState === (sourceValue === 0 ? 'number_zero' : 'number_positive')) {
+        category = 'known';
+        value = sourceValue;
+      } else if (spec.valueKind === 'nonnegative_number'
+          && typeof sourceValue === 'number'
+          && ACTOR_OBSERVATION_NUMBER_IS_FINITE(sourceValue) && sourceValue >= 0
+          && sourceState === (sourceValue === 0 ? 'number_zero' : 'number_positive')) {
+        category = 'known';
+        value = sourceValue;
+      } else if (spec.valueKind === 'boolean' && typeof sourceValue === 'boolean'
+          && sourceState === (sourceValue ? 'boolean_true' : 'boolean_false')) {
+        category = sourceValue ? 'true' : 'false';
+        value = sourceValue ? 1 : 0;
+      } else if (spec.valueKind === 'taunt_source' && typeof sourceValue === 'string'
+          && sourceState === 'nonempty_string'
+          && spec.allowedValues.indexOf(sourceValue) !== -1) {
+        category = sourceValue === 'Taunt' ? 'taunt'
+          : sourceValue === 'Rampage Howl' ? 'rampage_howl' : 'observed';
+      } else {
+        category = 'malformed';
+      }
+    }
+    ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(projectedFields, spec.engineField, {
+      configurable: false, enumerable: true, writable: false,
+      value: Object.freeze({ category, value })
+    });
+  }
+  return Object.freeze({
+    schema: R244_OWNER_PRIVATE_EFFECT_STATE_SCHEMA,
+    bindingStatus: 'bound',
+    fields: Object.freeze(projectedFields)
+  });
+}
+
 function getActorObservableR244ProfileBinding(observation) {
   const binding = resolveActorObservableR244ProfileBinding(observation);
   if (!binding) return null;
@@ -2463,9 +2616,12 @@ module.exports = {
   ACTOR_PRIVATE_STAT_FIELDS,
   R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
   R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS,
+  R244_OWNER_PRIVATE_EFFECT_STATE_SCHEMA,
+  R244_OWNER_PRIVATE_EFFECT_STATE_FIELDS,
   PUBLIC_EVENT_FIELDS,
   getActorObservableR244ProfileBinding,
   getActorObservableR244ProfileBindingTransferDiagnostics,
+  readCurrentViewerPrivateEffectState,
   readCurrentViewerSkillReadiness,
   projectVeyraDecisionObservation,
   projectSchedulerState,
