@@ -5378,6 +5378,63 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     .some(row => row.evidenceRefs.some(ref => ref ===
       'live-response:7001:cursor:41:actor:paladin-1:token-ledger'))),
   'each Engine settlement alternative must retain its exact same-response actor ledger reference');
+
+  // The token-candidate conversion builds two local arrays after consuming
+  // Native-issued source actions: the candidate identity bindings and the
+  // resulting per-candidate settlement options. A hostile page prototype
+  // setter must not silently discard either array's first new row.
+  const originalArrayZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalArrayOne = Object.getOwnPropertyDescriptor(Array.prototype, '1');
+  let inheritedSetterCalls = 0;
+  let setterGuardedTokenSet = null;
+  let setterGuardError = null;
+  const inheritedIndexSetter = function () {
+    inheritedSetterCalls += 1;
+  };
+  try {
+    Object.defineProperty(Array.prototype, '0', {
+      set: inheritedIndexSetter,
+      enumerable: false,
+      configurable: true
+    });
+    Object.defineProperty(Array.prototype, '1', {
+      set: inheritedIndexSetter,
+      enumerable: false,
+      configurable: true
+    });
+    setterGuardedTokenSet = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: tokenRoster,
+      currentLegalActions: tokenCandidates
+    });
+  } catch (error) {
+    setterGuardError = error;
+  } finally {
+    if (originalArrayZero) Object.defineProperty(Array.prototype, '0', originalArrayZero);
+    else delete Array.prototype[0];
+    if (originalArrayOne) Object.defineProperty(Array.prototype, '1', originalArrayOne);
+    else delete Array.prototype[1];
+  }
+  assert.equal(setterGuardError, null,
+    'Native token candidate materialization must complete while inherited numeric setters are installed; error='
+      + String(setterGuardError && setterGuardError.stack));
+  assert.equal(inheritedSetterCalls, 0,
+    'candidate bindings and settlement options must be published through captured own-data writes');
+  assert.ok(setterGuardedTokenSet,
+    'the setter-guarded provider must return a complete token hypothesis set');
+  const setterGuardedPolicies = [];
+  for (const scenario of setterGuardedTokenSet.scenarios) {
+    for (const trace of scenario.hypothesisTrace) {
+      if (trace.engineAssumptions?.tokenTransitionPolicy) {
+        setterGuardedPolicies.push(trace.engineAssumptions.tokenTransitionPolicy);
+      }
+    }
+  }
+  assert.equal(setterGuardedPolicies.length, 8,
+    'both current token candidates must retain all four candidate-specific zero-gain settlement alternatives');
+  assert.equal(new Set(setterGuardedPolicies.map(policy =>
+    policy.candidateExecutionIdentity)).size, 2,
+  'the inherited-setter guard must retain both exact Native action identities');
 }
  
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
