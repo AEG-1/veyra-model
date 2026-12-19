@@ -1745,19 +1745,21 @@ function snapshotOwnerPrivateActionValueResearchGraph(root) {
     requireDataFunction(intrinsics.arrayPrototype, 'sort', intrinsics.arraySort);
     requireDataFunction(intrinsics.reflectObject, 'ownKeys', intrinsics.reflectOwnKeys);
     requireDataFunction(intrinsics.reflectObject, 'apply', intrinsics.reflectApply);
-    const objectPrototype = intrinsics.reflectApply(
+    const objectPrototypeDescriptor = intrinsics.reflectApply(
       intrinsics.objectGetOwnPropertyDescriptor, intrinsics.objectConstructor, ['prototype']
     );
-    const arrayPrototype = intrinsics.reflectApply(
+    if (!objectPrototypeDescriptor
+        || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, objectPrototypeDescriptor, ['value'])
+        || objectPrototypeDescriptor.value !== intrinsics.objectPrototype) {
+      reject(path, 'ambient_object_constructor_prototype_mutated');
+    }
+    const arrayPrototypeDescriptor = intrinsics.reflectApply(
       intrinsics.objectGetOwnPropertyDescriptor, intrinsics.arrayConstructor, ['prototype']
     );
-    if (!objectPrototype
-        || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, objectPrototype, ['value'])
-        || objectPrototype.value !== intrinsics.objectPrototype
-        || !arrayPrototype
-        || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, arrayPrototype, ['value'])
-        || arrayPrototype.value !== intrinsics.arrayPrototype) {
-      reject(path, 'ambient_intrinsic_prototype_mutated');
+    if (!arrayPrototypeDescriptor
+        || !intrinsics.reflectApply(intrinsics.objectHasOwnProperty, arrayPrototypeDescriptor, ['value'])
+        || arrayPrototypeDescriptor.value !== intrinsics.arrayPrototype) {
+      reject(path, 'ambient_array_constructor_prototype_mutated');
     }
   }
 
