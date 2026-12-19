@@ -451,6 +451,34 @@ assert.equal(decisionPreviewText.textContent.includes('private-raw-wire-value'),
 
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
+  'Turn-cycle observations (R439; log segments only): 1 owner-turn segments; 1 actions; 1 timeout markers; 0 explicit skips.',
+  'Observed turn classifications: 1 timeout-associated AI action.',
+  'History coverage: the observed batch begins at log zero; complete match history is not certified.',
+  'Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.'
+]) {
+  assert.ok(readablePreview.includes(expected), 'human preview surfaces only bounded R439 aggregate evidence: ' + expected);
+}
+
+// Turn-cycle evidence is independent from a decision result: an observation can
+// be useful even when the current response has no actor-bound decision preview.
+const savedLastResult = status.lastResult;
+status = { ...status, lastResult: null };
+panel.refresh();
+assert.match(decisionPreviewText.textContent, /Turn-cycle observations \(R439; log segments only\): 1 owner-turn segments/);
+assert.match(decisionPreviewText.textContent, /No decision preview yet/);
+
+// A summary that claims scheduler authority is not a valid observation-only
+// projection and must not be rendered as if it came from the R439 host contract.
+status = {
+  ...status,
+  lastResult: savedLastResult,
+  turnCycleObservation: { ...turnCycleSummary, schedulerOrderCertified: true }
+};
+panel.refresh();
+assert.doesNotMatch(decisionPreviewText.textContent, /Turn-cycle observations \(R439/);
+status = { ...status, turnCycleObservation: turnCycleSummary };
+panel.refresh();
+for (const expected of [
   'Actor mapping: verified for turn 4.',
   'Source watermark: same-origin state GET; page match pinned; actor side ally; response turn 4 = Engine turn 4.',
   'Engine candidates: 2 returned; candidate-set completeness unverified.',
