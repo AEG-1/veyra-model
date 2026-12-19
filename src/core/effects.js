@@ -5994,7 +5994,21 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
     const item = pending[index];
     if (!item.target) continue;
     try {
-      item.aliveSnapshot = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+      if (item.preparedSnapshot) {
+        // Native preflight's original descriptor remains authoritative after
+        // drain too. The permissive direct-call helper treats a missing own
+        // alive property as dead; that must not downgrade a prepared live
+        // target after a Proxy-backed queue callback deletes the property.
+        const alive = confirmMeteorTargetAliveOwnData(
+          item.target, item.targetId, item.preparedSnapshot
+        );
+        item.aliveSnapshot = {
+          alive,
+          descriptor: item.preparedSnapshot.descriptor
+        };
+      } else {
+        item.aliveSnapshot = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+      }
     } catch (_postDrainError) {
       postDrainFailureReason = 'post_drain_liveness_unverified';
       break;
@@ -6012,7 +6026,17 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
         if (!item.target) continue;
         let current;
         try {
-          current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+          if (item.preparedSnapshot) {
+            const alive = confirmMeteorTargetAliveOwnData(
+              item.target, item.targetId, item.preparedSnapshot
+            );
+            current = {
+              alive,
+              descriptor: item.preparedSnapshot.descriptor
+            };
+          } else {
+            current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+          }
         } catch (_postDrainError) {
           postDrainFailureReason = 'post_drain_liveness_unverified';
           break outer;
