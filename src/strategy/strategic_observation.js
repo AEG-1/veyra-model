@@ -1220,6 +1220,7 @@ function projectUnit(unit, index, actorId, publicFields, actorPrivateFields, ref
       if (value !== undefined) output.actorPrivate[field] = value;
     }
   }
+    output.actorPrivateProfile = projectActorPrivateCombatProfile(unit);
   return output;
 }
 
@@ -1937,6 +1938,8 @@ function auditHiddenProfileDomainContract({ roster, perspectiveSide = 'ally', do
 module.exports = {
   PUBLIC_UNIT_FIELDS,
   ACTOR_PRIVATE_STAT_FIELDS,
+  R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA,
+  R244_OWNER_PRIVATE_COMBAT_PROFILE_CHANNELS,
   PUBLIC_EVENT_FIELDS,
   projectVeyraDecisionObservation,
   projectSchedulerState,
