@@ -421,17 +421,13 @@ assert.notEqual(revivePolicy.configSha256, damageValueRevivePolicy.configSha256,
 assert.equal(damageValueRevivePolicy.version,
   Ensemble.R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION);
 assert.ok(
-  scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).attackCore
-    + scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).attackEquipment
-    + scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).petAttackContribution
-    > scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackCore
-      + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).attackEquipment
-      + scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).petAttackContribution,
-  'the lower-maxHP fallen candidate must have a strictly greater declared damageDealt sum');
+  scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).damageDealt
+    > scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).damageDealt,
+  'the lower-maxHP fallen candidate must have strictly greater public cumulative damageDealt');
 
 
 // Direct selector regression: the R394 alternative must prefer the strongest
-// declared raw damageDealt sum even when that recipient has lower maxHP.
+// public cumulative damageDealt even when that recipient has lower maxHP.
 // This is a simulator proxy only, not predicted post-Revive damage.
 function makeR394ReviveSelectorInput() {
   return {
@@ -677,7 +673,7 @@ for (const cell of evaluation.evaluation.worldCells) {
         'both explicit Revive policy alternatives must select a declared native support candidate when a dead same-side target exists');
       assert.equal(reviveEvent.targetId, expectedReviveTargetId,
         usesR394
-          ? 'R394 must choose the lower-maxHP target with the greater declared damageDealt sum'
+          ? 'R394 must choose the lower-maxHP target with the greater public cumulative damageDealt'
           : 'highest_max_hp must choose the one-million-maxHP fallen ally over the earlier 250k-maxHP legal candidate');
       assert.equal(reviveEvent.reviveTransition.targetId, expectedReviveTargetId);
       const otherRecipientBefore = reviveEvent.stateBeforeSnapshot.find(unit =>
