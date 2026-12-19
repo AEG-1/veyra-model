@@ -88,7 +88,17 @@ assert.ok(engineWorkflow.includes(
   'types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]'));
 assert.ok(engineWorkflow.includes('name: R508 modular draft fast feedback (not full validation)'));
 assert.ok(engineWorkflow.includes('npm run test:smoke:fast'));
-assert.ok(engineWorkflow.includes('npm run test:smoke'));
+// Full R508 validation schedules every canonical group on the same exact
+// generated build: five independent groups in a bounded matrix, plus the
+// complete training-evaluation group with its existing two-worker guard.
+assert.ok(engineWorkflow.includes('name: R508 modular integrity, builds and smoke tests'));
+assert.ok(engineWorkflow.includes('modular_source_smoke_groups:'));
+assert.ok(engineWorkflow.includes('max-parallel: 2'));
+assert.ok(engineWorkflow.includes('fail-fast: false'));
+assert.ok(engineWorkflow.includes('npm run test:training-evaluation'));
+assert.ok(engineWorkflow.includes('veyra-generated-build-provenance-${{ github.sha }}'));
+assert.ok(engineWorkflow.includes('needs.modular_source_smoke_groups.result'));
+assert.ok(engineWorkflow.includes('needs.modular_source_training_evaluation.result'));
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'veyra-path-routing-'));
 try {
