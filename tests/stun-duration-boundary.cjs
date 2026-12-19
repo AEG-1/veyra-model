@@ -581,6 +581,19 @@ for (const [name, overrides, expectedCode] of [
     'the applier cooldown is rolled back');
 }
 
+// An absent optional layer ledger retains the existing no-layer behavior;
+// the transaction creates it as an own data property and can delete it on rollback.
+{
+  const owner = fighter('oathshield-absent-layer-owner', 'ally');
+  const recipient = fighter('oathshield-absent-layer-recipient', 'ally');
+  delete recipient.oathShieldLayer;
+  const applied = effects.oathshieldOnStun(owner, recipient, 0.12);
+  assert.equal(applied.activated, true);
+  assert.equal(Object.hasOwn(recipient, 'oathShieldLayer'), true);
+  assert.equal(recipient.oathShieldLayer.remaining, 12000);
+  assert.equal(owner.oathShieldCooldown, 3);
+}
+
 // Accessor-backed recipient identity is not a valid receipt binding. Do
 // not invoke it, and leave both the shield recipient and cooldown owner intact.
 {
