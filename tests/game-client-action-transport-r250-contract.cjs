@@ -7089,7 +7089,7 @@ async function main() {
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 2);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
       'source_bound_native_provider_per_mechanics_world');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
@@ -7105,7 +7105,7 @@ async function main() {
     assert.equal(typeof conditionalRecommendation.candidateHandle, 'string');
     assert.ok(Number.isFinite(conditionalRecommendation.conditionalModeledScore));
     assert.equal(conditionalRecommendation.mechanicCoverageComplete, false);
-    assert.equal(conditionalRecommendation.modeledWorldCount, 2);
+    assert.equal(conditionalRecommendation.modeledWorldCount, 3);
     assert.equal(conditionalRecommendation.qualification,
       'conditional_on_enumerated_mechanics_unmodeled_states_remain');
     assert.deepEqual(conditionalRecommendation.unmodeledMechanics,
@@ -7115,8 +7115,8 @@ async function main() {
     assert.equal(conditionalRecommendation.liveSubmissionAuthorized, false);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
       row.worstCaseScore === null), true);
-    assert.deepEqual(poisonHypothesisWorldTurns, [null, null],
-      'the real scorer sees both Taunt worlds with the same unchanged, unclassified Poison recipient');
+    assert.deepEqual(poisonHypothesisWorldTurns, [null, null, null],
+      'the real scorer sees all three Taunt worlds with the same unchanged, unclassified Poison recipient');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
