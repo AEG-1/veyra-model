@@ -910,6 +910,9 @@ for (const [field, value] of [
     advancedResourceName: 'Runic Energy'
   });
   delete attacker.advancedResourceName;
+  // The shared fighter fixture starts with an own empty ledger. Remove it so
+  // the prototype-installed ledger below is genuinely inherited.
+  delete attacker.aegisProtections;
   const defender = fighter({
     id: 'runic-revoked-aegis-array-defender',
     side: 'enemy',
