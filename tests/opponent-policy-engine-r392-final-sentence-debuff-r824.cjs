@@ -408,6 +408,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
         hp: 10000, attackCore: 2000
       })
     ];
+    initialState.find(unit => String(unit.id) === ROOT_ID).debuffCount = 0;
     initialState.find(unit => String(unit.id) === LOW_HP_ID).debuffCount = 1;
     initialState.find(unit => String(unit.id) === HIGH_DEBUFF_ID).debuffCount = 3;
     return {
@@ -533,6 +534,11 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
   const targetUnit = scenarios[0].initialState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
   assert.ok(targetUnit);
   assert.ok(Number.isSafeInteger(targetUnit.debuffCount) && targetUnit.debuffCount >= 0);
+  assert.equal(
+    scenarios[0].initialState.find(unit => String(unit.id) === ROOT_ID).debuffCount,
+    0,
+    'the third current legal target must carry an explicit known zero so the R392 comparison is complete'
+  );
   for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '3', null]) {
     const invalidState = structuredClone(scenarios[0].initialState);
     const invalidTarget = invalidState.find(unit => String(unit.id) === HIGH_DEBUFF_ID);
@@ -594,7 +600,7 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
       responseSkill: 'Final Sentence',
       finalSentenceCost: SkillRules.getSkill('Final Sentence').cost,
       targetIds: [ROOT_ID, LOW_HP_ID, HIGH_DEBUFF_ID],
-      debuffCounts: [1, 3]
+      debuffCounts: [0, 1, 3]
     })
   };
   const beliefProviderIdentity = {
