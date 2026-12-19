@@ -70,20 +70,39 @@ function r824IsSafeArrayIndexSetter(target, key) {
 function captureR824IntrinsicSurface(target, ignoreArrayIndexProperties = false) {
   const observedKeys = R824_REFLECT_OWN_KEYS(target);
   let keyCount = 0;
+  let ignoredIndexCount = 0;
   for (let index = 0; index < observedKeys.length; index += 1) {
     const key = observedKeys[index];
-    if (!ignoreArrayIndexProperties || !r824IsCanonicalArrayIndexKey(key)
-        || !r824IsSafeArrayIndexSetter(target, key)) {
+    if (ignoreArrayIndexProperties && r824IsCanonicalArrayIndexKey(key)
+        && r824IsSafeArrayIndexSetter(target, key)) {
+      ignoredIndexCount += 1;
+    } else {
       keyCount += 1;
     }
   }
   const keys = new R824_ARRAY_CONSTRUCTOR(keyCount);
   const descriptors = new R824_ARRAY_CONSTRUCTOR(keyCount);
+  // Setter-only numeric properties already present at module load are safe
+  // for slot publication, but they remain part of the captured baseline:
+  // removing/replacing one later is still an intrinsic mutation.
+  const ignoredIndexKeys = new R824_ARRAY_CONSTRUCTOR(ignoredIndexCount);
+  const ignoredIndexDescriptors = new R824_ARRAY_CONSTRUCTOR(ignoredIndexCount);
   let snapshotIndex = 0;
+  let ignoredIndexSnapshotIndex = 0;
   for (let index = 0; index < observedKeys.length; index += 1) {
     const key = observedKeys[index];
     if (ignoreArrayIndexProperties && r824IsCanonicalArrayIndexKey(key)
-        && r824IsSafeArrayIndexSetter(target, key)) continue;
+        && r824IsSafeArrayIndexSetter(target, key)) {
+      R824_OBJECT_DEFINE_PROPERTY(ignoredIndexKeys, ignoredIndexSnapshotIndex, {
+        value: key, enumerable: true, configurable: true, writable: true
+      });
+      R824_OBJECT_DEFINE_PROPERTY(ignoredIndexDescriptors, ignoredIndexSnapshotIndex, {
+        value: R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, key),
+        enumerable: true, configurable: true, writable: true
+      });
+      ignoredIndexSnapshotIndex += 1;
+      continue;
+    }
     R824_OBJECT_DEFINE_PROPERTY(keys, snapshotIndex, {
       value: key, enumerable: true, configurable: true, writable: true
     });
@@ -93,7 +112,10 @@ function captureR824IntrinsicSurface(target, ignoreArrayIndexProperties = false)
     });
     snapshotIndex += 1;
   }
-  return { target, keys, descriptors, ignoreArrayIndexProperties };
+  return {
+    target, keys, descriptors, ignoreArrayIndexProperties,
+    ignoredIndexKeys, ignoredIndexDescriptors
+  };
 }
 
 // Array/Map prototype methods are used after caller-owned target-mark Proxy
@@ -1422,6 +1444,23 @@ function r824SameOwnPropertyDescriptor(current, expected) {
 
 function r824IntrinsicSurfaceIntact(snapshot) {
   const observedKeys = R824_REFLECT_OWN_KEYS(snapshot.target);
+  if (snapshot.ignoreArrayIndexProperties) {
+    // Baseline setter-only slots are allowed only while their exact own
+    // descriptors remain intact; the later-added setter exception must not
+    // also become a way to remove or replace a pre-existing intrinsic slot.
+    for (let index = 0; index < snapshot.ignoredIndexKeys.length; index += 1) {
+      const key = snapshot.ignoredIndexKeys[index];
+      let descriptor;
+      try {
+        descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
+      } catch (_descriptorError) {
+        return false;
+      }
+      if (!r824SameOwnPropertyDescriptor(descriptor, snapshot.ignoredIndexDescriptors[index])) {
+        return false;
+      }
+    }
+  }
   let expectedArrayLength = null;
   if (snapshot.ignoreArrayIndexProperties) {
     // Array.prototype is itself an Array exotic object. Installing a
