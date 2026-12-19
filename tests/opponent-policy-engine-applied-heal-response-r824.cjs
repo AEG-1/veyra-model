@@ -212,10 +212,11 @@ for (const scenario of [
 // absence in that projection remains the documented simulator zero assumption.
 {
   const fixture = makeFixture();
-  const clean = fixture.input.observation.units.find(unit => unit.ref === 'self:3');
-  clean.public.miracleThreadHealCut = 1;
+  const input = structuredClone(fixture.input);
+  const clean = input.observation.units.find(unit => unit.ref === 'self:3');
+  clean.public = { ...clean.public, miracleThreadHealCut: 1 };
   const policy = descriptor.createPolicy();
-  assert.equal(policy.selectAction(fixture.input), 'candidate:0',
+  assert.equal(policy.selectAction(input), 'candidate:0',
     'an explicitly supplied Miracle Thread cut must affect the shared applied-heal calculation');
 }
 console.log('R824 R391 applied-Heal response passed: exact shared Engine heal scoring, per-decision multiplier binding, fail-closed modifier/Poison handling, state rollback, and explicit Miracle Thread assumption.');
