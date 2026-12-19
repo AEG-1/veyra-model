@@ -426,9 +426,8 @@ function capturedReviveResolver({ state, action, actor, target }) {
 function capturedSanctifiedBreachResolver({ state, action, actor }) {
   const skill = getSkill('Sanctified Breach');
   if (action.skill?.kind !== 'support') {
-    const error = new Error('Sanctified Breach must be declared as a support action');
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_KIND_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_KIND_MISMATCH',
+      'Sanctified Breach must be declared as a support action');
   }
   const kits = skillBook().kits || {};
   const kitNames = NATIVE_SNAPSHOT_OBJECT_KEYS(kits);
@@ -441,33 +440,27 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     }
   }
   if (!nativeSnapshotArrayIncludes(allowedClasses, actor.class)) {
-    const error = new Error(`Sanctified Breach is not in the ${actor.class} class kit`);
-    error.code = 'STRATEGY_SKILL_NOT_IN_CLASS_KIT';
-    error.allowedClasses = allowedClasses;
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SKILL_NOT_IN_CLASS_KIT',
+      `Sanctified Breach is not in the ${actor.class} class kit`, { allowedClasses });
   }
   if (action.expiryClock !== 'recipient_owner_turn') {
-    const error = new Error('Sanctified Breach requires an explicit recipient_owner_turn expiryClock');
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED',
+      'Sanctified Breach requires an explicit recipient_owner_turn expiryClock');
   }
   if (action.buffRate != null && Number(action.buffRate) !== 0.10) {
-    const error = new Error(`Sanctified Breach buffRate ${action.buffRate} does not match captured 0.10`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_RATE_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_RATE_MISMATCH',
+      `Sanctified Breach buffRate ${action.buffRate} does not match captured 0.10`);
   }
   if (action.durationFullTurns != null && Number(action.durationFullTurns) !== 1) {
-    const error = new Error(`Sanctified Breach duration ${action.durationFullTurns} does not match captured one full turn`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_DURATION_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_DURATION_MISMATCH',
+      `Sanctified Breach duration ${action.durationFullTurns} does not match captured one full turn`);
   }
   if (!NATIVE_SNAPSHOT_NUMBER_IS_FINITE(Number(skill.cost)) || Number(skill.cost) !== 3) {
     throw new Error('Sanctified Breach canonical token cost is unavailable or changed');
   }
   if (typeof action.tokenTransition?.cost !== 'number' || action.tokenTransition.cost !== skill.cost) {
-    const error = new Error(`Sanctified Breach requires the captured effective token cost ${skill.cost}`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_TOKEN_COST_MISMATCH',
+      `Sanctified Breach requires the captured effective token cost ${skill.cost}`);
   }
   const recipients = [];
   let casterIsLivingRecipient = false;
@@ -479,21 +472,17 @@ function capturedSanctifiedBreachResolver({ state, action, actor }) {
     }
   }
   if (!casterIsLivingRecipient) {
-    const error = new Error('Sanctified Breach caster must be among the living party recipients');
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_CASTER_NOT_LIVING';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_CASTER_NOT_LIVING',
+      'Sanctified Breach caster must be among the living party recipients');
   }
   if (recipients.length < 1 || recipients.length > 5) {
-    const error = new Error(`Sanctified Breach found ${recipients.length} living same-side recipients; expected 1–5`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_PARTY_SIZE_INVALID';
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_PARTY_SIZE_INVALID',
+      `Sanctified Breach found ${recipients.length} living same-side recipients; expected 1–5`);
   }
   if (!NATIVE_SNAPSHOT_NUMBER_IS_INTEGER(action.targetCount) || action.targetCount !== recipients.length) {
-    const error = new Error(`Sanctified Breach targetCount must equal the ${recipients.length} living same-side recipients`);
-    error.code = 'STRATEGY_SANCTIFIED_BREACH_TARGET_COUNT_MISMATCH';
-    error.expected = recipients.length;
-    error.actual = action.targetCount;
-    throw error;
+    throw nativeErrorWithOwnData('STRATEGY_SANCTIFIED_BREACH_TARGET_COUNT_MISMATCH',
+      `Sanctified Breach targetCount must equal the ${recipients.length} living same-side recipients`,
+      { expected: recipients.length, actual: action.targetCount });
   }
   const applied = partyArmorPenetration(recipients, 0.10, 1, { appliedById: actor.id });
   return {
