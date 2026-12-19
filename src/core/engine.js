@@ -1284,6 +1284,40 @@ function validateAttackAegisProtectionState(unit, unitId = null) {
   return validated;
 }
 
+
+function cloneAttackAegisCombatantSnapshot(value, unitId = null) {
+  let snapshot;
+  let snapshotError = null;
+  try {
+    snapshot = cloneCombatantSnapshot(value);
+  } catch (error) {
+    snapshotError = error;
+  }
+  // cloneCombatantSnapshot delegates to Effects' bounded own-data graph
+  // clone. Its nested row descriptor reads are caller Proxy callbacks too;
+  // recheck before the preview graph is handed to another consumer.
+  assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
+  if (snapshotError) throw snapshotError;
+  return snapshot;
+}
+
+function cloneAttackAegisEngineOwnedCombatants(value, unitId = null) {
+  let snapshot;
+  let snapshotError = null;
+  try {
+    snapshot = cloneAegisEngineOwnedCombatants(value);
+  } catch (error) {
+    snapshotError = error;
+  }
+  // Effects validates and detaches the complete participant graph here.
+  // A Proxy may mutate the intrinsic baseline from an Aegis row descriptor
+  // during that traversal; reject at this exact boundary, before a later
+  // whole-combatant check obscures the source.
+  assertAttackSnapshotIntrinsicsUnchanged('aegisProtections', unitId);
+  if (snapshotError) throw snapshotError;
+  return snapshot;
+}
+
 function snapshotAttackCombatantFields(unit, fields) {
   let isArray;
   try { isArray = ENGINE_ARRAY_IS_ARRAY(unit); }
@@ -2484,8 +2518,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // Preview the primary split on retained clones. Final Wish's separate
         // post-hit split is then preflighted against the post-primary states,
         // before any live participant can be mutated.
-        const previewRecipient = cloneAegisEngineOwnedCombatants(targetBeforeHitPreview);
-        const previewProtector = cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(protector));
+        const previewRecipient = cloneAttackAegisEngineOwnedCombatants(targetBeforeHitPreview, defender.id);
+        const previewProtector = cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(protector, protector.id), protector.id);
         incomingAegisPreviewTarget = previewRecipient;
         incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
@@ -2640,7 +2674,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // uses the retained recipient/protector clones from the primary split.
   const previewDefender = incomingAegisPreviewTarget
     || (hasAegisLifecycle
-      ? cloneAegisEngineOwnedCombatants(targetBeforeHitPreview)
+      ? cloneAttackAegisEngineOwnedCombatants(targetBeforeHitPreview, defender.id)
       : cloneCombatantSnapshot(targetBeforeHitPreview));
   const previewProtector = incomingAegisPreviewProtector;
   let previewTargetEvent = null;
@@ -2681,11 +2715,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     applyClericPassive(previewDefender, previewTargetEvent?.input ?? 0);
   }
   const previewAttackerAfterExchange = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(attackerRead))
+    ? cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(attackerRead, attackerRead.id), attackerRead.id)
     : cloneCombatantSnapshot(attackerRead);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
+    ? cloneAttackAegisEngineOwnedCombatants(cloneAttackAegisCombatantSnapshot(allCombatants), null)
     : cloneCombatantSnapshot(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
   const replacePreviewUnit = (unit, replacement) => {
