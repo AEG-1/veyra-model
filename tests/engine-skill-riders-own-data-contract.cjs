@@ -561,6 +561,75 @@ for (const field of [
     'read-set drift must reject before participant mutation');
 }
 
+// An earlier modifier's descriptor callback during the reverse
+// confirmation can mutate a later field that was already checked in reverse.
+// The forward sweep must catch that opposite-direction drift.
+{
+  const attacker = fighter({
+    id: 'modifier-reverse-confirmation-drift-attacker',
+    side: 'ally',
+    className: 'Assassin'
+  });
+  const defender = fighter({
+    id: 'modifier-reverse-confirmation-drift-target',
+    side: 'enemy',
+    className: 'Warrior'
+  });
+  const backing = {
+    armorPenBuff: 0,
+    outgoingMultiplier: 1,
+    outgoingSkillMultiplier: 1,
+    barMultiplier: 1,
+    globalDamageMultiplier: 1,
+    postGlobalTargetMultiplier: 1,
+    targetGuardMultiplier: 1,
+    retaliationPostGlobalMultiplier: 1
+  };
+  let targetGuardDescriptorReads = 0;
+  const modifiers = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'targetGuardMultiplier') {
+        targetGuardDescriptorReads += 1;
+        if (targetGuardDescriptorReads === 2) {
+          const descriptor = Reflect.getOwnPropertyDescriptor(target, 'retaliationPostGlobalMultiplier');
+          Reflect.defineProperty(target, 'retaliationPostGlobalMultiplier', {
+            ...descriptor,
+            value: 2
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const before = [descriptorSnapshot(attacker), descriptorSnapshot(defender)];
+  let failure;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      modifiers,
+      eventKey: 'modifier-reverse-confirmation-drift',
+      rng: new api.triggers.RandomStream(55842),
+      combatants: [attacker, defender],
+      procConfig: [],
+      riderOutcomes: {},
+      resourceTransition: null
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(targetGuardDescriptorReads, 3,
+    'the source Proxy must run on capture, reverse confirmation and forward confirmation');
+  assert.ok(failure, 'reverse-confirmation modifier drift must fail closed');
+  assert.equal(failure.code, 'STRATEGY_ATTACK_MODIFIERS_INVALID');
+  assert.equal(failure.field, 'modifiers.retaliationPostGlobalMultiplier');
+  assert.equal(backing.retaliationPostGlobalMultiplier, 2,
+    'only the deliberate caller Proxy callback may mutate its modifier source');
+  assert.deepEqual([descriptorSnapshot(attacker), descriptorSnapshot(defender)], before,
+    'the forward confirmation must reject after the reverse callback without Engine mutation');
+}
+
 // Penetration fields retain their established shield-ledger input
 // contract, but present values still must be primitive finite numbers.
 for (const [field, value] of [
