@@ -1718,7 +1718,9 @@ async function main() {
           {candidateHandle:'candidate:1',inputOrder:2,status:'ranked',
             scoreRange:{min:0.8,max:0.8},rankRange:{best:1,worst:1}},
           {candidateHandle:'candidate:0',inputOrder:0,status:'ranked',
-            scoreRange:{min:0.2,max:0.2},rankRange:{best:2,worst:2}}
+            scoreRange:{min:0.2,max:0.2},rankRange:{best:2,worst:2}},
+          {candidateHandle:'candidate:2',inputOrder:1,status:'unavailable_in_all_worlds',
+            scoreRange:null,rankRange:null}
         ]
       },
       liveCurrentViewerReadinessRankings:{
@@ -1728,13 +1730,13 @@ async function main() {
         authority:'observational_only_not_legality',
         rankingMetric:'highest_worst_case_policy_score_across_mechanics_worlds',
         observationCoverage:{
-          complete:true,totalCandidateCount:2,boundCandidateCount:2,
-          fullyObservedCandidateCount:2,unknownFields:[]
+          complete:true,totalCandidateCount:3,boundCandidateCount:3,
+          fullyObservedCandidateCount:3,unknownFields:[]
         },
         readinessRankings:[{
           id:'descriptor_ignored',status:'unique_best_under_interpretation',
           candidateCount:2,blockedCandidateHandles:[],unknownCandidateHandles:[],
-          unscoredCandidateHandles:[],unknownFields:[],
+          unscoredCandidateHandles:['candidate:2'],unknownFields:[],
           candidateRankings:[
             {candidateHandle:'candidate:1',candidateIndex:2,rank:1,worstCaseScore:0.8},
             {candidateHandle:'candidate:0',candidateIndex:0,rank:2,worstCaseScore:0.2}
