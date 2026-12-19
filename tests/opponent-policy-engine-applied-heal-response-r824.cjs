@@ -35,7 +35,11 @@ function makeFixture({
   secondMultiplier = MULTIPLIER,
   missingSecondMultiplier = false,
   accessorSecondMultiplier = false,
-  poisonKnown = true
+  poisonKnown = true,
+  poisonedHP = 2800,
+  poisonedMaxHP = 3000,
+  cleanHP = 800,
+  cleanMaxHP = 1600
 } = {}) {
   const healer = makeUnit({
     id: 'r824-r391-healer', side: 'enemy', className: 'Cleric',
@@ -43,13 +47,13 @@ function makeFixture({
   });
   const poisoned = makeUnit({
     id: 'r824-r391-poisoned-target', side: 'enemy', className: 'Paladin',
-    position: 2, hp: 2800, maxHP: 3000
+    position: 2, hp: poisonedHP, maxHP: poisonedMaxHP
   });
   poisoned.poisonTurns = 1;
   poisoned.poisoned = true;
   const healthyStatus = makeUnit({
     id: 'r824-r391-clean-target', side: 'enemy', className: 'Paladin',
-    position: 3, hp: 800, maxHP: 1600
+    position: 3, hp: cleanHP, maxHP: cleanMaxHP
   });
   const opposing = makeUnit({
     id: 'r824-r391-opponent', side: 'ally', className: 'Paladin',
@@ -124,9 +128,14 @@ function engineHeal(target, multiplier = MULTIPLIER) {
 
 // The same helper used by the Native transition resolves Poison after the
 // complete candidate multiplier. Nominal base-heal value favors the poisoned
-// target (150 > 80), but the actual recoverable result favors the clean target.
+// target (150 > 100), but the clean recipient still receives more recovery
+// under both possible hidden Miracle Thread states because its missing HP caps
+// the heal. R391 can therefore make the same choice without inventing a status.
 {
-  const fixture = makeFixture();
+  const fixture = makeFixture({
+    poisonedHP: 2850, poisonedMaxHP: 3000,
+    cleanHP: 3900, cleanMaxHP: 4000
+  });
   const targetRows = fixture.input.observation.units.filter(unit => unit.side === 'self');
   const poisonedView = targetRows.find(unit => unit.ref === 'self:2');
   const cleanView = targetRows.find(unit => unit.ref === 'self:3');
@@ -144,8 +153,8 @@ function engineHeal(target, multiplier = MULTIPLIER) {
 
   const poisonedApplied = engineHeal(fixture.poisoned);
   const cleanApplied = engineHeal(fixture.healthyStatus);
-  assert.ok(Math.min(3000 - 2800, Math.round(3000 * RATE)) >
-    Math.min(1600 - 800, Math.round(1600 * RATE)),
+  assert.ok(Math.min(3000 - 2850, Math.round(3000 * RATE)) >
+    Math.min(4000 - 3900, Math.round(4000 * RATE)),
   'the nominal base-heal estimate must prefer the poisoned recipient');
   assert.ok(cleanApplied > poisonedApplied,
     'the maintained Engine heal helper must produce more actual recovery on the clean recipient');
@@ -158,7 +167,9 @@ function engineHeal(target, multiplier = MULTIPLIER) {
   assert.equal(policy.describe().appliedHealAmountSource,
     'src/core/effects.js applySkillHeal shared_with_native_transition');
   assert.match(policy.describe().appliedHealTargetQualification,
-    /simulator_assumption_only.*absent_miracleThreadHealCut_is_modeled_as_zero/);
+    /conditional_simulator_hypothesis_only.*missing_miracleThreadHealCut_is_unknown_not_zero/);
+  assert.match(policy.describe().appliedHealUnknownHandling,
+    /enumerate_no_cut_and_positive_cut_alternatives.*without_probabilities/);
   assert.equal(fixture.poisoned.hp, 2800);
   assert.equal(fixture.healthyStatus.hp, 800,
     'ranking must apply healing only to detached recipient snapshots, never the source roster');
@@ -207,17 +218,37 @@ for (const scenario of [
   assert.deepEqual(policy.snapshotState(), before);
 }
 
-// A source-provided own-data Miracle Thread cut, when explicitly supplied by a
-// provider, is used. The ordinary projection above deliberately omits it;
-// absence in that projection remains the documented simulator zero assumption.
+// An explicitly supplied own-data counter removes uncertainty for that target.
+// Here the poisoned target has no cut and the clean target has one, so the
+// exact shared helper selects the poisoned target. Neither hidden state is
+// inferred from the standard public projection.
 {
   const fixture = makeFixture();
   const input = structuredClone(fixture.input);
+  const poisoned = input.observation.units.find(unit => unit.ref === 'self:2');
   const clean = input.observation.units.find(unit => unit.ref === 'self:3');
+  poisoned.public = { ...poisoned.public, miracleThreadHealCut: 0 };
   clean.public = { ...clean.public, miracleThreadHealCut: 1 };
   const policy = descriptor.createPolicy();
   assert.equal(policy.selectAction(input), 'candidate:0',
-    'an explicitly supplied Miracle Thread cut must affect the shared applied-heal calculation');
+    'explicit recipient-specific own-data Miracle Thread counters must affect the shared applied-heal calculation');
+}
+
+// When the hidden-state combinations produce different winners, R391 must
+// preserve the existing target selection rather than inventing a probability
+// or choosing one arbitrary status value.
+{
+  const fixture = makeFixture();
+  const baseline = GameAI.createGameAiBehaviorPolicy({
+    id: 'r824-r391-ambiguity-baseline',
+    version: 'r391-ambiguity-baseline-v1',
+    seed: 39102,
+    defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'first_legal' }
+  });
+  const expectedFallback = baseline.selectAction(fixture.input);
+  const policy = descriptor.createPolicy();
+  assert.equal(policy.selectAction(fixture.input), expectedFallback,
+    'R391 must preserve upstream selection when no single applied-heal winner is robust across unknown Miracle Thread states');
 }
 
 // An inherited Miracle Thread value is not an absent source field. It must

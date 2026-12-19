@@ -1314,7 +1314,8 @@ function applyAppliedHealTargetPreference(profile, input, selected) {
     'selected Heal action has no current legal support-target candidates');
 
   let decisionMultiplier = null;
-  const ranked = rows.map(row => {
+  let unknownMiracleThreadCount = 0;
+  const candidates = rows.map(row => {
     const getField = field => {
       let descriptor;
       try { descriptor = Object.getOwnPropertyDescriptor(row, field); }
@@ -1372,8 +1373,9 @@ function applyAppliedHealTargetPreference(profile, input, selected) {
       'R391 cannot score a recipient with unreadable Poison or Miracle Thread state',
       { targetRef, unreadableFields: unreadable });
 
-    let miracleThreadHealCut = 0;
     const miracleDescriptor = targetRead.fieldDescriptors.miracleThreadHealCut;
+    let miracleThreadKnown = false;
+    let miracleThreadHealCut = null;
     if (miracleDescriptor) {
       if (miracleDescriptor.enumerable !== true
           || !Object.prototype.hasOwnProperty.call(miracleDescriptor, 'value')
@@ -1384,40 +1386,98 @@ function applyAppliedHealTargetPreference(profile, input, selected) {
           'R391 requires any present Miracle Thread counter to be an own enumerable nonnegative safe integer',
           { targetRef, field: 'miracleThreadHealCut' });
       }
+      miracleThreadKnown = true;
       miracleThreadHealCut = miracleDescriptor.value;
     }
-    const targetForHeal = {
-      id: targetRef, side: 'self', slotVacant: false, alive: health.alive,
-      hp, maxHP, miracleThreadHealCut
-    };
-    if (Object.prototype.hasOwnProperty.call(health, 'poisonTurns')) {
-      targetForHeal.poisonTurns = health.poisonTurns;
-    }
-    if (Object.prototype.hasOwnProperty.call(health, 'poisoned')) {
-      targetForHeal.poisoned = health.poisoned;
-    }
-    let applied;
-    try {
-      applied = applySkillHeal(targetForHeal, {
-        rate: healRate, healMultiplier: multiplier, healMultiplierComplete: true,
-        healMultiplierStage: 'pre_poison', source: 'R391 applied-heal target ranking'
-      });
-    } catch (error) {
-      throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
-        'R391 requires the same explicit recipient mechanics state as the maintained Engine Heal helper',
-        { targetRef, engineErrorCode: error && typeof error.code === 'string' ? error.code : 'unknown' });
-    }
+    const unknownMiracleThreadIndex = miracleThreadKnown ? null : unknownMiracleThreadCount++;
     return {
-      candidate: row, appliedHealAmount: applied.healed,
-      healthFraction: hp / maxHP, slot: targetSlot, index: candidateIndex
+      candidate: row,
+      multiplier,
+      targetRef,
+      alive: health.alive,
+      hp,
+      maxHP,
+      poisonTurns: Object.prototype.hasOwnProperty.call(health, 'poisonTurns')
+        ? health.poisonTurns : undefined,
+      poisoned: Object.prototype.hasOwnProperty.call(health, 'poisoned')
+        ? health.poisoned : undefined,
+      miracleThreadKnown,
+      miracleThreadHealCut,
+      unknownMiracleThreadIndex,
+      healthFraction: hp / maxHP,
+      slot: targetSlot,
+      index: candidateIndex
     };
   });
+
+  // Miracle Thread is intentionally absent from the standard actor public
+  // projection. Missing state therefore remains unknown: enumerate both
+  // mechanics-equivalent cases (no cut / positive cut), without assigning a
+  // probability. Only adopt an applied-heal winner that is stable across all
+  // combinations; otherwise preserve the upstream policy selection.
+  const scenarioCount = 2 ** unknownMiracleThreadCount;
+  if (!Number.isSafeInteger(scenarioCount) || scenarioCount > 256) {
+    throw appliedHealPolicyError('R391_HEAL_HYPOTHESIS_LIMIT',
+      'R391 cannot enumerate more than 256 combinations of unknown Miracle Thread state',
+      { unknownMiracleThreadCount });
+  }
+  const robustWinners = new Set();
+  for (let scenario = 0; scenario < scenarioCount; scenario += 1) {
+    const ranked = candidates.map(candidate => {
+      const miracleThreadHealCut = candidate.miracleThreadKnown
+        ? candidate.miracleThreadHealCut
+        : ((scenario >> candidate.unknownMiracleThreadIndex) & 1);
+      const targetForHeal = {
+        id: candidate.targetRef,
+        side: 'self',
+        slotVacant: false,
+        alive: candidate.alive,
+        hp: candidate.hp,
+        maxHP: candidate.maxHP,
+        miracleThreadHealCut
+      };
+      if (candidate.poisonTurns !== undefined) {
+        targetForHeal.poisonTurns = candidate.poisonTurns;
+      }
+      if (candidate.poisoned !== undefined) {
+        targetForHeal.poisoned = candidate.poisoned;
+      }
+      let applied;
+      try {
+        applied = applySkillHeal(targetForHeal, {
+          rate: healRate,
+          healMultiplier: candidate.multiplier,
+          healMultiplierComplete: true,
+          healMultiplierStage: 'pre_poison',
+          source: 'R391 applied-heal target ranking'
+        });
+      } catch (error) {
+        throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+          'R391 requires the same explicit recipient mechanics state as the maintained Engine Heal helper',
+          {
+            targetRef: candidate.targetRef,
+            engineErrorCode: error && typeof error.code === 'string' ? error.code : 'unknown'
+          });
+      }
+      return {
+        candidate,
+        appliedHealAmount: applied.healed,
+        healthFraction: candidate.healthFraction,
+        slot: candidate.slot,
+        index: candidate.index
+      };
+    });
+    ranked.sort((left, right) => right.appliedHealAmount - left.appliedHealAmount
+      || left.healthFraction - right.healthFraction
+      || left.slot - right.slot || left.index - right.index);
+    robustWinners.add(ranked[0].index);
+    if (robustWinners.size > 1) break;
+  }
   if (!confirm()) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
     'R391 recipient state changed while Heal candidate modifiers were inspected');
-  ranked.sort((left, right) => right.appliedHealAmount - left.appliedHealAmount
-    || left.healthFraction - right.healthFraction
-    || left.slot - right.slot || left.index - right.index);
-  return ranked[0].candidate;
+  if (robustWinners.size !== 1) return selected;
+  const winnerIndex = robustWinners.values().next().value;
+  return candidates.find(candidate => candidate.index === winnerIndex).candidate;
 }
 
 function snapshotSupportRecipientPrototypeReadSet(publicSource, fields) {
@@ -2144,10 +2204,13 @@ function createGameAiBehaviorPolicy(options = {}) {
           ? 'prefer_candidates_with_the_largest_known_maxHP_times_the_canonical_poison_conditioned_targetMaxHpDamage_rate_only_when_every_current_legal_target_has_own_positive_numeric_maxHP_and_consistent_public_poison_state'
           : 'disabled',
         appliedHealTargetPreference: configuration.appliedHealTargetPreference === true
-          ? 'rank_current_legal_Heal_candidates_by_the_maintained_applySkillHeal_result_using_complete_same-decision_pre_poison_multiplier_and_explicit_recipient_status'
+          ? 'rank_current_legal_Heal_candidates_by_the_maintained_applySkillHeal_result_using_complete_same-decision_pre_poison_multiplier_and_explicit_Poison_state'
           : 'disabled',
         appliedHealTargetQualification: configuration.appliedHealTargetPreference === true
-          ? 'simulator_assumption_only_not_observed_opponent_behavior_or_server_target_legality;absent_miracleThreadHealCut_is_modeled_as_zero_not_as_source_observed_neutral_state'
+          ? 'conditional_simulator_hypothesis_only_not_observed_opponent_behavior_or_server_target_legality;missing_miracleThreadHealCut_is_unknown_not_zero'
+          : 'not_applicable',
+        appliedHealUnknownHandling: configuration.appliedHealTargetPreference === true
+          ? 'enumerate_no_cut_and_positive_cut_alternatives_for_each_missing_Miracle_Thread_counter_without_probabilities;adopt_the_applied_heal_winner_only_if_identical_across_every_combination_else_retain_upstream_policy_choice'
           : 'not_applicable',
         appliedHealAmountSource: configuration.appliedHealTargetPreference === true
           ? 'src/core/effects.js applySkillHeal shared_with_native_transition' : 'not_applicable',
