@@ -5955,10 +5955,14 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
   }
 }
 
-function finalWishBurst(target, { evaded = false } = {}) {
+function finalWishBurst(target, { evaded = false, maxHPValue } = {}) {
   if (evaded) return { triggered: false, reason: 'attack_evaded' };
   if (!isPoisonActive(target)) return { triggered: false, reason: 'target_not_poisoned' };
-  return { triggered: true, ...applyDamage(target, target.maxHP * 0.02, { ignoreShield: true, source: 'Final Wish', tag: 'poison_burst' }) };
+  // resolveAttack supplies the descriptor-captured value for both preview
+  // and commit. Keep the legacy direct Effects API compatible for callers
+  // which do not provide that Engine-owned snapshot.
+  const resolvedMaxHP = maxHPValue === undefined ? target.maxHP : maxHPValue;
+  return { triggered: true, ...applyDamage(target, resolvedMaxHP * 0.02, { ignoreShield: true, source: 'Final Wish', tag: 'poison_burst' }) };
 }
 
 // Meteor stores its chosen target and resolves its base from the caster's current
