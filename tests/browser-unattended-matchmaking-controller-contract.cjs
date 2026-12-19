@@ -267,7 +267,7 @@ for (const acknowledgementStatus of ['started', 'in_match']) {
     'MATCHMAKING_START_RESPONSE_MATCH_ID_MISMATCH');
   assert.equal(h.controller.getStatus().pendingOperation, 'start',
     'the possibly-sent request identity remains pending after a mismatched acknowledgement');
-  assert.equal(h.controller.getStatus().lastRequestOutcome, 'ambiguous');
+  assert.equal(h.controller.getStatus().requestOutcome, 'ambiguous');
 
   await h.fireNext();
   assert.equal(h.controller.getStatus().status, 'ambiguous_reconciliation_required',
@@ -280,7 +280,7 @@ for (const acknowledgementStatus of ['started', 'in_match']) {
   assert.equal(h.controller.getStatus().status, 'in_match',
     'only a reconciliation for the originally requested match may resolve the start');
   assert.equal(h.controller.getStatus().pendingOperation, null);
-  assert.equal(h.controller.getStatus().lastRequestOutcome, 'reconciled');
+  assert.equal(h.controller.getStatus().requestOutcome, 'reconciled');
   assert.deepEqual(calls.filter(row => row.method === 'startMatch'), [{
     method: 'startMatch',
     requestId,
