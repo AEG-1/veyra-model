@@ -12,6 +12,7 @@ const EFFECTS_WEAKSET_DELETE = WeakSet.prototype.delete;
 const EFFECTS_REFLECT_APPLY = Reflect.apply;
 const EFFECTS_REFLECT_OWN_KEYS = Reflect.ownKeys;
 const EFFECTS_ARRAY_CONSTRUCTOR = Array;
+const EFFECTS_ARRAY_PROTOTYPE = Array.prototype;
 const EFFECTS_ARRAY_PUSH = Array.prototype.push;
 const EFFECTS_ARRAY_IS_ARRAY = Array.isArray;
 const EFFECTS_ARRAY_FROM = Array.from;
@@ -254,6 +255,7 @@ const ENGINE_OWNED_BLACK_SKY_RAIN_ROWS = ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_ROWS;
 // Queue arrays are separate capabilities: only arrays created or committed by
 // this module may be treated as replaceable Engine-owned queue containers.
 const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUES = new EFFECTS_WEAKSET_CONSTRUCTOR();
+const ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_SNAPSHOTS = new EFFECTS_WEAKSET_CONSTRUCTOR();
 const TAUNT_SOURCES = effectsSetFromArray(['Taunt', 'Rampage Howl', 'Observed']);
 
 function assertEngineOwnedAegisParticipant(participant, label) {
@@ -11320,7 +11322,7 @@ function prepareBlackSkyRainQueueCommit(owner, targetId, effect) {
       blackSkyRainQueueFailure('queue_reflection_failure',
         'Black Sky rain queue structure could not be inspected');
     }
-    if (queuePrototype !== EFFECTS_ARRAY_CONSTRUCTOR.prototype
+    if (queuePrototype !== EFFECTS_ARRAY_PROTOTYPE
         || !lengthDescriptor || !effectsHasOwnProperty(lengthDescriptor, 'value')
         || !EFFECTS_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
         || lengthDescriptor.value < 0
@@ -11731,12 +11733,14 @@ function inspectBlackSkyRainQueue(owner) {
   const snapshot = EFFECTS_OBJECT_FREEZE({
     owner, ownerDescriptor, queue, queuePrototype, lengthDescriptor, rows
   });
+  effectsWeakSetAdd(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_SNAPSHOTS, snapshot);
   assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
   return snapshot;
 }
 
 function assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot) {
-  if (!snapshot || snapshot.owner !== owner) {
+  if (!snapshot || !effectsWeakSetHas(ENGINE_OWNED_BLACK_SKY_RAIN_QUEUE_SNAPSHOTS, snapshot)
+      || snapshot.owner !== owner) {
     blackSkyRainQueueFailure('queue_snapshot_invalid',
       'Black Sky rain queue snapshot is not bound to this owner', 'blackSkyRainQueue');
   }
@@ -11798,7 +11802,9 @@ function assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot) {
 
 function captureBlackSkyRainPoisonReadSet(target) {
   const entries = [];
-  for (const field of ['poisonTurns', 'poisoned']) {
+  const fields = ['poisonTurns', 'poisoned'];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
     let descriptor;
     try {
       descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, field) || null;
@@ -11837,6 +11843,7 @@ function buildBlackSkyRainTickPlan(owner, combatants, queueSnapshot = undefined)
     ? inspectBlackSkyRainQueue(owner) : queueSnapshot;
   if (!snapshot) return null;
   assertBlackSkyRainQueueSnapshotUnchanged(owner, snapshot);
+  if (snapshot.rows.length === 0) return null;
   if (!EFFECTS_ARRAY_IS_ARRAY(combatants)) {
     blackSkyRainQueueFailure('combatants_invalid',
       'Black Sky rain requires the current combatant list', 'combatants');
