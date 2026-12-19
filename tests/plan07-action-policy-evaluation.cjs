@@ -3521,7 +3521,7 @@ try {
       ply: 1
     }).observation;
   }
-  function makeSourceBoundR244TrainingObservation(attackCore) {
+  function makeSourceBoundR244TrainingObservation(attackCore, mutateProfile = null) {
     const payload = {
       ok: true,
       match_id: 7001,
@@ -3559,6 +3559,8 @@ try {
     const engineActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
     assert.equal(engineActor.shield, 0,
       'same-response Native profile fixture retains the explicit aggregate shield input');
+    const sourceBoundActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+    if (typeof mutateProfile === 'function') mutateProfile(sourceBoundActor.currentCombatProfile);
     const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
     const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
       roster: engineInput.roster,
@@ -3681,6 +3683,9 @@ try {
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 1);
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceR244, 0);
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 3);
+  assert.equal(r244EngineFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 1,
+    'Engine-only projections cannot read or inherit the source profile scale');
+  assert.equal(r244EngineFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
 
   // The R244/source denominator is independent from the strictly required
   // Engine/R455 public.maxHP denominator. Invalid source-scale evidence is
@@ -3746,11 +3751,11 @@ try {
       label + ': R455 still uses the valid Engine/public maxHP denominator');
     assert.equal(r455FeaturesForUnknownSourceScale.actorShieldFraction, 0,
       label + ': R455 keeps its ordinary Engine shield fraction');
-    assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleKnown, 0, label + ': source maxHP scale is not known');
-    assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleMissing
-      + scaleFeatures.actorPrivateR244_maxHpScaleNull
-      + scaleFeatures.actorPrivateR244_maxHpScaleMalformed
-      + scaleFeatures.actorPrivateR244_maxHpScaleUninspectable, 1,
+    assert.equal(scaleFeatures.actorPrivateR244_sourceMaxHpScaleKnown, 0, label + ': source maxHP scale is not known');
+    assert.equal(scaleFeatures.actorPrivateR244_sourceMaxHpScaleMissing
+      + scaleFeatures.actorPrivateR244_sourceMaxHpScaleNull
+      + scaleFeatures.actorPrivateR244_sourceMaxHpScaleMalformed
+      + scaleFeatures.actorPrivateR244_sourceMaxHpScaleUninspectable, 1,
     label + ': exactly one invalid source scale state is emitted');
     assert.equal(scaleFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0,
       label + ': source normalized value is suppressed');
@@ -3804,25 +3809,30 @@ try {
     assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
   }
 
-  // The same-response profile envelope requires a typed match, turn, log
-  // cursor and actor-row key. An incomplete/ill-typed envelope must not turn
-  // otherwise numeric sourceFieldStates into trusted owner-private features.
+  // Mutate an adapter-minted profile after Native row construction but before
+  // observation projection. The private binding remains tied to the original
+  // object and response; self-consistent-looking public claims cannot rewrite it.
   for (const invalidIdentity of [
-    { matchId: '' },
-    { turnNo: -1 },
-    { lastLogId: '91' },
-    { actorUnitKey: '' }
+    ['matchId', ''],
+    ['turnNo', -1],
+    ['lastLogId', '91'],
+    ['actorUnitKey', '']
   ]) {
-    const invalidIdentityObservation = makeR244Observation({}, invalidIdentity);
+    const invalidIdentityObservation = makeSourceBoundR244TrainingObservation(200, profile => {
+      profile[invalidIdentity[0]] = invalidIdentity[1];
+    });
     const invalidIdentityRow = invalidIdentityObservation.units.find(row =>
       row.ref === invalidIdentityObservation.perspective.actorRef);
     assert.equal(invalidIdentityRow.actorPrivateProfile.provenance,
-      'invalid_r244_profile_uninspectable');
+      'invalid_r244_profile_uninspectable', invalidIdentity[0] + ' must invalidate the bound profile');
+    assert.equal(invalidIdentityRow.actorPrivateProfile.channels.attackCore.stateCategory,
+      'uninspectable', invalidIdentity[0] + ' must not fall back to source-field ledger values');
     const invalidIdentityFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
       invalidIdentityObservation, r244AttackCandidate
     );
     assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreKnown, 0);
     assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreUninspectable, 1);
+    assert.equal(invalidIdentityFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
   }
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
@@ -3845,8 +3855,10 @@ try {
   assert.equal(boundFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0);
   assert.equal(boundFeatures.actorPrivateR244_attackCoreSourceAttackInteraction, 2);
   assert.equal(boundFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 0);
-  assert.equal(boundFeatures.actorPrivateR244_maxHpScaleKnown, 1);
-  assert.equal(boundFeatures.actorPrivateR244_maxHpScaleMissing, 0);
+  assert.equal(boundFeatures.actorPrivateR244_sourceMaxHpScaleKnown, 1);
+  assert.equal(boundFeatures.actorPrivateR244_sourceMaxHpScaleMissing, 0);
+  assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1);
+  assert.equal(boundFeatures.actorPrivateR244_engineMaxHpScaleMissing, 0);
 
   const differentEngineScaleObservation = structuredClone(boundObservation);
   const differentEngineActor = differentEngineScaleObservation.units.find(row =>
