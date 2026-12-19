@@ -481,7 +481,6 @@ function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined, black
     hasChaosRecovery,
     hasChaosEruption,
     hasWitchHunt,
-    hasBlackSkyRain: blackSkyRainQueueSnapshot.rows.some(row => row.values.turnsRemaining > 0)
   };
 }
 
@@ -499,7 +498,6 @@ function validateBlackSkyRainResolutionInput(actor, roster, queueSnapshot) {
         actorId: String(actor.id), field: 'side', value: actor.side
       });
   }
-  const validatedTargets = [];
   for (let index = 0; index < queueRows.length; index += 1) {
     const effect = queueRows[index].values;
     if (effect.turnsRemaining <= 0) continue;
@@ -608,7 +606,6 @@ function validateBlackSkyRainResolutionInput(actor, roster, queueSnapshot) {
           actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed'
         });
     }
-    validatedTargets.push(target);
   }
   try {
     return effects.preflightBlackSkyRainTick(actor, roster, queueSnapshot);
