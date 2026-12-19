@@ -4897,11 +4897,6 @@ async function main() {
         } } }
       }
     });
-    // me is the same controlled actor as ally:1 in this current-viewer state
-    // response. Keep its duplicate token balance in sync with the row varied
-    // by this source-knownness test; deliberately malformed strings remain
-    // paired on both sides and are not promoted to numeric source evidence.
-    payload.me.tokens = tokens;
     const bridged = gameClientState.buildGameClientNativeEngineInput({
       payload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
@@ -5454,9 +5449,6 @@ async function main() {
   // through R244 without injecting multiplier fields, then prove R445 refuses
   // to invent a neutral value or infer one from the page.
   const currentGetHealPayload = battlePayload();
-  // The duplicate me/turn-owner token values describe the same actor in this
-  // response; keep them aligned when this fixture raises the roster balance.
-  currentGetHealPayload.me.tokens = 40;
   currentGetHealPayload.me.skills = [{
     id: 'live-heal-0',
     name: 'Heal',
