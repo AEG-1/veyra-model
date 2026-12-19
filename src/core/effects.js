@@ -9253,7 +9253,7 @@ function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
  * this plan only makes its coupled writes atomic with respect to the rest of
  * advanceOwnerTurn().
  */
-function preparePartyArmorPenOwnerTurnPlan(unit) {
+function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = []) {
   // This planner runs on every owner turn, including units with no Party AP
   // grant. Capture descriptor operations before the first participant read so
   // its staged destinations use the same hostile-Proxy boundary as grants.
@@ -9285,12 +9285,20 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     ['partyArmorPenSkipNextOwnerEnd', skipNextOwnerEnd, false],
     ['armorPenBuff', armorPenBuff, 0]
   ];
+  for (let additionalIndex = 0; additionalIndex < additionalSourceSnapshots.length; additionalIndex += 1) {
+    sourceSnapshots[sourceSnapshots.length] = additionalSourceSnapshots[additionalIndex];
+  }
   const validateSourceSnapshots = () => {
     for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
       const sourceSnapshot = sourceSnapshots[snapshotIndex];
       const field = sourceSnapshot[0];
       const snapshot = sourceSnapshot[1];
       const fallback = sourceSnapshot[2];
+      const customValidation = sourceSnapshot[3];
+      if (typeof customValidation === 'function') {
+        customValidation();
+        continue;
+      }
       const current = readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback);
       const expected = snapshot.descriptor;
       const actual = current.descriptor;
@@ -9362,6 +9370,22 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     }
   };
 
+  // Stage additional fields first, so a later Party AP Proxy callback cannot
+  // silently overwrite a cross-field cooldown mutation before verification.
+  for (let additionalIndex = 0; additionalIndex < additionalSourceSnapshots.length; additionalIndex += 1) {
+    const additional = additionalSourceSnapshots[additionalIndex];
+    if (additional.length <= 4
+        || PARTY_AP_OBJECT_IS(additional[1].value, additional[4])) continue;
+    writes[writeCount] = {
+      field: additional[0],
+      destination: preparePartyArmorPenField(
+        unit, unitId, additional[0], additional[2], descriptorOps
+      ),
+      value: additional[4]
+    };
+    writeCount += 1;
+  }
+
   if (turns.value > 0) {
     if (skipNextOwnerEnd.value === true) {
       // The casting action owns this first owner-end; consume only its skip latch.
@@ -9414,10 +9438,12 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       for (let snapshotIndex = 0; snapshotIndex < sourceSnapshots.length; snapshotIndex += 1) {
         const [field, snapshot] = sourceSnapshots[snapshotIndex];
         let write = null;
+        let writeIndexForField = -1;
         for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
           const candidate = writes[writeIndex];
           if (candidate.field === field) {
             write = candidate;
+            writeIndexForField = writeIndex;
             break;
           }
         }
@@ -9427,6 +9453,7 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
           unit,
           unitId,
           field,
+          writeIndex: writeIndexForField,
           beforeDescriptor,
           expectedDescriptor: write
             ? expectedPartyArmorPenDescriptor(write.destination, write.value)
@@ -9434,6 +9461,30 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
         };
         transactionCount += 1;
       }
+
+      const inspectTransaction = (completedWriteCount = writeCount) => {
+        for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
+          const row = transactionSet[transactionIndex];
+          let actual;
+          try {
+            actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, row.field);
+          } catch (error) {
+            return { write: row, reason: 'post_write_reflection_failed', cause: error };
+          }
+          // A write callback may mutate a different field that is still
+          // scheduled later in this same transaction. Compare completed
+          // writes with their next descriptors, but keep every not-yet-written
+          // field pinned to its original read snapshot so the following write
+          // cannot silently overwrite a cross-field callback mutation.
+          const expectedDescriptor = row.writeIndex >= 0
+              && row.writeIndex < completedWriteCount
+            ? row.expectedDescriptor : row.beforeDescriptor;
+          if (!samePartyArmorPenDescriptor(actual, expectedDescriptor)) {
+            return { write: row, reason: 'postcondition_mismatch' };
+          }
+        }
+        return null;
+      };
 
       let writeFailure = null;
       for (let writeIndex = 0; writeIndex < writeCount; writeIndex += 1) {
@@ -9444,29 +9495,18 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
           writeFailure = { write: { unitId, field: write.field }, reason: 'write_threw', cause: error };
           break;
         }
+        // Inspect the mixed before/after read-set twice after each write.
+        // The second pass catches a one-shot mutation caused by a later
+        // descriptor trap during the first verification pass.
+        writeFailure = inspectTransaction(writeIndex + 1);
+        if (!writeFailure) writeFailure = inspectTransaction(writeIndex + 1);
+        if (writeFailure) break;
       }
 
-      const inspectTransaction = () => {
-        for (let transactionIndex = 0; transactionIndex < transactionCount; transactionIndex += 1) {
-          const row = transactionSet[transactionIndex];
-          let actual;
-          try {
-            actual = PARTY_AP_GET_OWN_PROPERTY_DESCRIPTOR(unit, row.field);
-          } catch (error) {
-            return { write: row, reason: 'post_write_reflection_failed', cause: error };
-          }
-          if (!samePartyArmorPenDescriptor(actual, row.expectedDescriptor)) {
-            return { write: row, reason: 'postcondition_mismatch' };
-          }
-        }
-        return null;
-      };
-
+      // Retain the final complete two-pass postcondition sweep as a guard for
+      // callbacks raised by the transaction's last write and verification.
       if (!writeFailure) writeFailure = inspectTransaction();
       if (!writeFailure) {
-        // A later getOwnPropertyDescriptor Proxy trap can mutate an earlier
-        // field after its first-pass check. Complete a second batch pass after
-        // every first-pass reflection trap has finished.
         writeFailure = inspectTransaction();
       }
 
@@ -9526,6 +9566,17 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
             rollbackFailure.reason,
             rollbackFailure.cause || null
           );
+        }
+        if (writeFailure.write.field === 'oathShieldCooldown'
+            || writeFailure.write.field === 'miracleThreadHealCut') {
+          const failureReason = writeFailure.reason === 'post_write_reflection_failed'
+            ? 'reflection_failure'
+            : writeFailure.reason === 'write_threw' ? 'write_failure'
+              : 'source_changed_during_snapshot';
+          if (writeFailure.write.field === 'miracleThreadHealCut') {
+            ownerTurnMiracleThreadHealCutFailure(failureReason);
+          }
+          ownerTurnOathShieldCooldownFailure(failureReason);
         }
         throw partyArmorPenTransactionError(
           'STRATEGY_PARTY_AP_WRITE_FAILED',
@@ -9618,7 +9669,8 @@ function inspectMiracleThreadHealCut(unit, {
   missingCode = errorCode,
   errorMessage = 'Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property',
   missingMessage = errorMessage,
-  errorConstructor = TypeError
+  errorConstructor = TypeError,
+  returnSnapshot = false
 } = {}) {
   const field = 'miracleThreadHealCut';
   const fail = reason => {
@@ -9670,7 +9722,82 @@ function inspectMiracleThreadHealCut(unit, {
   if (typeof value !== 'number' || !EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
     fail('invalid_value');
   }
-  return value;
+  return returnSnapshot ? { value, descriptor } : value;
+}
+
+function ownerTurnMiracleThreadHealCutFailure(reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property'
+  );
+  error.code = 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID';
+  error.field = 'miracleThreadHealCut';
+  error.reason = reason;
+  throw error;
+}
+
+function assertOwnerTurnMiracleThreadHealCutStable(unit, snapshot) {
+  let actual;
+  try {
+    actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'miracleThreadHealCut') || null;
+  } catch (_reflectionError) {
+    ownerTurnMiracleThreadHealCutFailure('reflection_failure');
+  }
+  if (!sameOwnerTurnOwnDataDescriptor(actual, snapshot.descriptor)) {
+    ownerTurnMiracleThreadHealCutFailure('source_changed_during_snapshot');
+  }
+}
+
+function ownerTurnOathShieldCooldownFailure(reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Oath Shield cooldown must be an own nonnegative safe-integer data property'
+  );
+  error.code = 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID';
+  error.field = 'oathShieldCooldown';
+  error.reason = reason;
+  throw error;
+}
+
+function inspectOwnerTurnOathShieldCooldown(unit) {
+  const field = 'oathShieldCooldown';
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+  } catch (_reflectionError) {
+    ownerTurnOathShieldCooldownFailure('reflection_failure');
+  }
+  if (!descriptor) {
+    const inherited = effectsHasInheritedOwnDescriptor(unit, field);
+    if (inherited.status !== 'absent') {
+      ownerTurnOathShieldCooldownFailure(
+        inherited.status === 'present' ? 'inherited_property' : 'reflection_failure'
+      );
+    }
+    // Preserve the legacy absent-field receipt; no decrement is needed.
+    return { value: undefined, descriptor: null };
+  }
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    ownerTurnOathShieldCooldownFailure('accessor');
+  }
+  const value = descriptor.value;
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
+    ownerTurnOathShieldCooldownFailure('invalid_value');
+  }
+  if (value > 0 && descriptor.writable !== true) {
+    ownerTurnOathShieldCooldownFailure('not_writable');
+  }
+  return { value, descriptor };
+}
+
+function assertOwnerTurnOathShieldCooldownStable(unit, snapshot) {
+  let actual;
+  try {
+    actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'oathShieldCooldown') || null;
+  } catch (_reflectionError) {
+    ownerTurnOathShieldCooldownFailure('reflection_failure');
+  }
+  if (!sameOwnerTurnOwnDataDescriptor(actual, snapshot.descriptor)) {
+    ownerTurnOathShieldCooldownFailure('source_changed_during_snapshot');
+  }
 }
 
 // Taunt and Bleed each commit their own verified tuple. Owner-end also
@@ -9690,7 +9817,8 @@ function sameOwnerTurnOwnDataDescriptor(actual, expected) {
 }
 
 function restoreOwnerTurnStatusDescriptors(
-  unit, tauntState, bleedStatus, poisonStatus, burnStatus, dotOwnerPhase, cause
+  unit, tauntState, bleedStatus, poisonStatus, burnStatus,
+  dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState, cause
 ) {
   let rollbackFailureField = null;
   const originalDescriptors = [
@@ -9704,7 +9832,9 @@ function restoreOwnerTurnStatusDescriptors(
     ['burnTurns', burnStatus.descriptors.burnTurns],
     ['burnDamagePenaltyActive', burnStatus.descriptors.burnDamagePenaltyActive],
     ['burnActionPending', burnStatus.descriptors.burnActionPending],
-    ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor]
+    ['dotOwnerStartTicksApplied', dotOwnerPhase.descriptor],
+    ['miracleThreadHealCut', miracleThreadHealCutState.descriptor],
+    ['oathShieldCooldown', oathShieldCooldownState.descriptor]
   ];
   const restore = (field, descriptor) => {
     try {
@@ -9829,12 +9959,12 @@ function advanceOwnerTurn(unit) {
     effectsWeakSetAdd(EFFECTS_OWNER_TURN_ADVANCE_IN_PROGRESS, unit);
   }
   try {
-  const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
   // expiry must not clamp away another source or hide a malformed aggregate.
   const shieldLedger = inspectShieldLedger(unit);
   const reviveLayer = shieldLedger.activeLayers.find(layer => layer.key === 'revive');
+  const reviveShieldState = shieldLedger.layers.find(layer => layer.key === 'revive') || null;
   if (reviveLayer && (shieldLedger.genericRemaining > SHIELD_EPSILON
       || shieldLedger.activeLayers.some(layer => layer.key !== 'revive'))) {
     const error = new Error(`${unit.id || 'unit'} active Revive shield overlaps another tracked or generic shield source; expiry allocation is unresolved`);
@@ -9849,6 +9979,22 @@ function advanceOwnerTurn(unit) {
   // after the upcoming action has had the full remaining duration.
   const oath = validateOathShieldLayerState(unit);
   const mana = validateManaShieldLayerState(unit);
+  const oathShieldCooldownState = inspectOwnerTurnOathShieldCooldown(unit);
+  const manaShieldTurnsDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'manaShieldTurns');
+  if (manaShieldTurnsDescriptor
+      && !effectsHasOwnProperty(manaShieldTurnsDescriptor, 'value')) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Mana Shield duration counter must be an own data property'
+    );
+    error.code = 'STRATEGY_MANA_SHIELD_LAYER_STATE_INVALID';
+    error.field = 'manaShieldTurns';
+    error.reason = 'accessor';
+    throw error;
+  }
+  const manaShieldTurnsBefore = manaShieldTurnsDescriptor
+    ? manaShieldTurnsDescriptor.value : undefined;
+  const manaShieldLayerForReceipt = mana ? { ...mana.layer } : null;
+  const oathShieldLayerForReceipt = oath ? { ...oath.layer } : null;
   // Captures establish a five-turn Mana Shield duration, but do not establish
   // what happens to a positive residual at expiry. Never silently delete it or
   // reclassify it as generic shield. Reject before changing any owner-turn state.
@@ -9871,7 +10017,10 @@ function advanceOwnerTurn(unit) {
   // Miracle Thread is another owner-turn countdown. A safe own-data snapshot
   // prevents coercive reads and precision-loss decrements before any owner-end
   // field is mutated.
-  const miracleThreadHealCutBefore = inspectMiracleThreadHealCut(unit);
+  const miracleThreadHealCutState = inspectMiracleThreadHealCut(unit, {
+    returnSnapshot: true
+  });
+  const miracleThreadHealCutBefore = miracleThreadHealCutState.value;
   const miracleThreadHealCutAfter = miracleThreadHealCutBefore > 0
     ? miracleThreadHealCutBefore - 1 : miracleThreadHealCutBefore;
   const dotDurationBefore = {
@@ -9934,7 +10083,18 @@ function advanceOwnerTurn(unit) {
   if (burnTurnsAfter === 0) {
     burnUpdates.burnDamagePenaltyActive = false;
   }
+  const oathShieldCooldownAfter = oathShieldCooldownState.value > 0
+    ? oathShieldCooldownState.value - 1 : oathShieldCooldownState.value;
+  let partyArmorPenTurnAfter = null;
   try {
+    const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit, [
+      ['oathShieldCooldown', oathShieldCooldownState, null,
+        () => assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState),
+        oathShieldCooldownAfter],
+      ['miracleThreadHealCut', miracleThreadHealCutState, 0,
+        () => assertOwnerTurnMiracleThreadHealCutStable(unit, miracleThreadHealCutState),
+        miracleThreadHealCutAfter]
+    ]);
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
     }
@@ -9960,11 +10120,12 @@ function advanceOwnerTurn(unit) {
     if (dotOwnerTurnWasPrepared) {
       writeDotOwnerStartPhaseMarker(unit, dotOwnerPhase);
     }
-    partyArmorPenOwnerTurnPlan.commit();
+    partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
   } catch (ownerTurnCommitError) {
     restoreOwnerTurnStatusDescriptors(
       unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
-      dotOwnerPhase, ownerTurnCommitError
+      dotOwnerPhase, oathShieldCooldownState, miracleThreadHealCutState,
+      ownerTurnCommitError
     );
     throw ownerTurnCommitError;
   }
@@ -9974,34 +10135,52 @@ function advanceOwnerTurn(unit) {
     bleedTurns: bleedTurnsAfter,
     bleedStacks: bleedStacksAfter
   };
-  if (miracleThreadHealCutBefore > 0) unit.miracleThreadHealCut = miracleThreadHealCutAfter;
-  if (unit.oathShieldCooldown > 0) unit.oathShieldCooldown--;
+  let manaShieldTurnsAfter = manaShieldTurnsBefore;
+  let manaShieldLayerAfter = manaShieldLayerForReceipt;
   if (mana) {
-    mana.layer.turnsRemaining--;
-    unit.manaShieldTurns = mana.layer.turnsRemaining;
-    if (mana.layer.turnsRemaining === 0) unit.manaShieldLayer = null;
+    manaShieldTurnsAfter = mana.turnsRemaining - 1;
+    mana.layer.turnsRemaining = manaShieldTurnsAfter;
+    manaShieldLayerAfter.turnsRemaining = manaShieldTurnsAfter;
+    unit.manaShieldTurns = manaShieldTurnsAfter;
+    if (manaShieldTurnsAfter === 0) {
+      unit.manaShieldLayer = null;
+      manaShieldLayerAfter = null;
+    }
   }
   // Captures expose duration_full_turns=2 and status counters of 1/2; this
   // runtime interpretation advances the recipient's own-turn clock.
   let oathShieldExpired = 0;
+  let oathShieldLayerAfter = oathShieldLayerForReceipt;
+  let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
   if (oath) {
-    oath.layer.turnsRemaining--;
-    if (oath.layer.turnsRemaining === 0) {
-      oathShieldExpired = oath.layer.remaining;
-      unit.shield = EFFECTS_MATH_MAX(0, unit.shield - oathShieldExpired);
+    const oathTurnsAfter = oath.turnsRemaining - 1;
+    oath.layer.turnsRemaining = oathTurnsAfter;
+    oathShieldLayerAfter.turnsRemaining = oathTurnsAfter;
+    if (oathTurnsAfter === 0) {
+      oathShieldExpired = oath.remaining;
+      shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
+        0, shieldRemainingAfterOwnerTurn - oathShieldExpired
+      );
+      unit.shield = shieldRemainingAfterOwnerTurn;
       unit.oathShieldLayer = null;
+      oathShieldLayerAfter = null;
     }
   }
   let reviveShieldExpired = 0;
-  if ((Number(unit.reviveShieldTurns) || 0) > 0) {
-    unit.reviveShieldTurns = EFFECTS_MATH_MAX(0, unit.reviveShieldTurns - 1);
-    if (unit.reviveShieldTurns === 0) {
+  const reviveTurnsBefore = reviveShieldState ? reviveShieldState.turnsRemaining : 0;
+  if (reviveTurnsBefore > 0) {
+    const reviveTurnsAfter = reviveTurnsBefore - 1;
+    unit.reviveShieldTurns = reviveTurnsAfter;
+    if (reviveTurnsAfter === 0) {
       // A positive Revive layer was proven to be the only active/aggregate
       // shield source above. Remove its exact residual; a depleted Revive
       // clock may coexist with a later shield grant and therefore expires 0.
-      reviveShieldExpired = Number(unit.reviveShieldAmount) || 0;
+      reviveShieldExpired = reviveShieldState.remaining;
       if (reviveShieldExpired > 0) {
-        unit.shield = EFFECTS_MATH_MAX(0, unit.shield - reviveShieldExpired);
+        shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
+          0, shieldRemainingAfterOwnerTurn - reviveShieldExpired
+        );
+        unit.shield = shieldRemainingAfterOwnerTurn;
       }
       unit.reviveShieldAmount = 0;
     }
@@ -10016,16 +10195,18 @@ function advanceOwnerTurn(unit) {
     }
     unit.effects = recipientTimedEffectPlan.nextEffects;
   }
-  return { oathShieldCooldown: unit.oathShieldCooldown, manaShieldTurns: unit.manaShieldTurns,
-    manaShieldLayer: unit.manaShieldLayer ? { ...unit.manaShieldLayer } : null,
+  return { oathShieldCooldown: oathShieldCooldownAfter, manaShieldTurns: manaShieldTurnsAfter,
+    manaShieldLayer: manaShieldLayerAfter,
     oathShieldExpired, reviveShieldExpired,
-    oathShieldLayer: unit.oathShieldLayer ? { ...unit.oathShieldLayer } : null,
-    burnActionPending: unit.burnActionPending,
+    oathShieldLayer: oathShieldLayerAfter,
+    // Use the Burn tuple's committed snapshot; its dedicated regression and
+    // lifecycle receipt fix are consolidated here from the narrow Burn PR.
+    burnActionPending: burnUpdates.burnActionPending,
     dotDurationClock: dotOwnerTurnWasPrepared ? 'recipient_owner_turn_end' : 'owner_start_not_applied',
     dotDurationBefore, dotDurationAfter, dotOwnerStartTicksApplied: dotOwnerTurnWasPrepared ? false : dotOwnerPhase.value,
-    partyArmorPenTurns: unit.partyArmorPenTurns || 0,
-    partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd === true,
-    partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
+    partyArmorPenTurns: partyArmorPenTurnAfter.partyArmorPenTurns,
+    partyArmorPenSkipNextOwnerEnd: partyArmorPenTurnAfter.partyArmorPenSkipNextOwnerEnd,
+    partyArmorPenApplierId: partyArmorPenTurnAfter.partyArmorPenApplierId,
     tauntTurnsRemaining: tauntStateAfter.turns,
     tauntSkipNextOwnerEnd: tauntStateAfter.skip,
     tauntSource: tauntStateAfter.source,

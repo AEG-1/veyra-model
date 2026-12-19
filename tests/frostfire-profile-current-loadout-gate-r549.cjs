@@ -116,6 +116,81 @@ assert.equal(historicalCandidates.currentLoadoutConfirmed, false);
   assert.deepEqual(Object.getOwnPropertyDescriptor(Object, 'freeze'), originals.objectFreeze);
 }
 
+// Historical candidate collection and insertion sort must create own numeric
+// slots directly; an inherited Array index setter must neither intercept nor
+// drop rate values. Restore the exact prototype descriptors and length.
+{
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalIndexOne = Object.getOwnPropertyDescriptor(Array.prototype, '1');
+  const originalLength = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
+  let inheritedSetterCalls = 0;
+  let guardedResult = null;
+  const restore = (key, descriptor) => {
+    if (descriptor) Object.defineProperty(Array.prototype, key, descriptor);
+    else delete Array.prototype[key];
+  };
+  try {
+    Object.defineProperty(Array.prototype, '0', {
+      set() { inheritedSetterCalls += 1; },
+      enumerable: false,
+      configurable: true
+    });
+    Object.defineProperty(Array.prototype, '1', {
+      set() { inheritedSetterCalls += 1; },
+      enumerable: false,
+      configurable: true
+    });
+    guardedResult = historicalFrostfireRateCandidates();
+  } finally {
+    restore('0', originalIndexZero);
+    restore('1', originalIndexOne);
+    Object.defineProperty(Array.prototype, 'length', originalLength);
+  }
+  assert.equal(inheritedSetterCalls, 0,
+    'historical Frostfire rate collection/sort must publish own data slots');
+  assert.deepEqual(guardedResult.rates, [0.06, 0.08, 0.10, 0.12, 0.15],
+    'hostile inherited setters must not drop or reorder historical rates');
+  assert.equal(guardedResult.resolvedUnitCount, 361);
+  assert.equal(Object.isFrozen(guardedResult.rates), true);
+}
+
+// Historical-rate materialization must not use [[Set]] for numeric slots.
+// A page-installed no-store setter would otherwise swallow rates[0], leave the
+// result length at zero and cause every one of the 361 profiles to retry it.
+{
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  const originalDefineProperty = Object.defineProperty;
+  let setterCalls = 0;
+  let result;
+  let failure = null;
+  try {
+    originalDefineProperty(Array.prototype, '0', {
+      configurable: true,
+      enumerable: false,
+      set() { setterCalls += 1; }
+    });
+    try {
+      result = historicalFrostfireRateCandidates();
+    } catch (error) {
+      failure = error;
+    }
+  } finally {
+    if (originalIndexZero) originalDefineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+  assert.equal(setterCalls, 0,
+    'historical Frostfire candidate materialization must not dispatch inherited numeric setters');
+  assert.equal(failure, null);
+  assert.deepEqual(result.rates, [0.06, 0.08, 0.10, 0.12, 0.15]);
+  assert.equal(result.resolvedUnitCount, 361);
+  for (let index = 0; index < result.rates.length; index += 1) {
+    assert.equal(Object.hasOwn(result.rates, index), true,
+      'each historical rate must remain an own array element');
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, '0'), originalIndexZero,
+    'the exact inherited index-zero descriptor is restored');
+}
+
 // Unknown identities remain unobserved rather than inheriting another unit's rate.
 assert.equal(runtimeFrostfireRate('not-in-pinned-profile').status, 'not_observed');
 
