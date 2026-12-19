@@ -1230,18 +1230,38 @@ function applySupportTargetPreference(profile, input, selected) {
     }
     if (useHighestNominalBaseHeal) {
       const unmodeledRecipientModifiers = [];
-      if ((typeof health.poisonTurns === 'number' && Number.isSafeInteger(health.poisonTurns)
-          && health.poisonTurns > 0) || health.poisoned === true) {
+      // A missing field is not a neutral modifier. The public snapshot only
+      // contains own-data fields that were actually observed; R390 may rank a
+      // nominal base-heal estimate only when the canonical Poison clock and
+      // Miracle Thread cut are both explicitly known.
+      const poisonTurnsKnown = Object.hasOwn(health, 'poisonTurns')
+        && Number.isSafeInteger(health.poisonTurns) && health.poisonTurns >= 0;
+      if (!poisonTurnsKnown) {
+        unmodeledRecipientModifiers.push('poison_state_unknown');
+      } else if (health.poisonTurns > 0) {
         unmodeledRecipientModifiers.push('poison_reduction');
       }
-      if (typeof health.miracleThreadHealCut === 'number'
-          && Number.isSafeInteger(health.miracleThreadHealCut)
-          && health.miracleThreadHealCut > 0) {
+      if (Object.hasOwn(health, 'poisoned')) {
+        if (typeof health.poisoned !== 'boolean') {
+          unmodeledRecipientModifiers.push('poison_state_unknown');
+        } else if (health.poisoned === true
+            && !unmodeledRecipientModifiers.includes('poison_reduction')) {
+          unmodeledRecipientModifiers.push('poison_reduction');
+        }
+      }
+
+      const miracleThreadHealCutKnown = Object.hasOwn(health, 'miracleThreadHealCut')
+        && typeof health.miracleThreadHealCut === 'number'
+        && Number.isFinite(health.miracleThreadHealCut)
+        && health.miracleThreadHealCut >= 0;
+      if (!miracleThreadHealCutKnown) {
+        unmodeledRecipientModifiers.push('miracle_thread_heal_cut_unknown');
+      } else if (health.miracleThreadHealCut > 0) {
         unmodeledRecipientModifiers.push('miracle_thread_heal_cut');
       }
       if (unmodeledRecipientModifiers.length > 0) {
         const error = new TypeError(
-          'R390 nominal base-heal ranking cannot estimate Engine-applied healing for a recipient with known unmodeled reductions'
+          'R390 nominal base-heal ranking requires explicit neutral Poison and Miracle Thread state; incomplete modifier evidence is not neutral'
         );
         error.code = 'R390_HEAL_MODIFIERS_UNMODELED';
         error.targetRef = targetRef;
