@@ -249,6 +249,56 @@ assert.equal(undefinedDuration.defender.stunTurns, 1);
 const valid = applyEngineStun('stun-duration-engine-valid', true, 4);
 assert.equal(valid.defender.stunTurns, 4);
 
+// Attacker-recipient Stun is a supported proc destination. Its write
+// descriptor must be captured and validated before any exchange mutation.
+{
+  const attacker = fighter('stun-attacker-recipient-valid-attacker', 'ally');
+  const defender = fighter('stun-attacker-recipient-valid-defender', 'enemy');
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey: 'stun-attacker-recipient-valid',
+    rng: new api.triggers.RandomStream(55004),
+    procConfig: [{
+      name: 'stun-attacker-recipient', chance: 1, effect: 'stun',
+      duration: 3, recipient: 'attacker'
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null, riderOutcomes: {}
+  });
+  const stunProc = result.procs.find(row => row.effect === 'stun');
+  assert.equal(stunProc.applied.status, 'applied');
+  assert.equal(stunProc.applied.turns, 3);
+  assert.equal(attacker.stunTurns, 3);
+}
+
+// An invalid attacker Stun destination is rejected before the exchange can
+// change either combatant. This is distinct from the defender's formula clock.
+{
+  const attacker = fighter('stun-attacker-recipient-invalid-attacker', 'ally');
+  const defender = fighter('stun-attacker-recipient-invalid-defender', 'enemy');
+  delete attacker.stunTurns;
+  const attackerBefore = structuredClone(attacker);
+  const defenderBefore = structuredClone(defender);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey: 'stun-attacker-recipient-invalid',
+    rng: new api.triggers.RandomStream(55005),
+    procConfig: [{
+      name: 'stun-attacker-recipient-invalid', chance: 1, effect: 'stun',
+      duration: 3, recipient: 'attacker'
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null, riderOutcomes: {}
+  }), error => error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns'
+      && error.reason === 'missing_own_data'
+      && error.unitRole === 'attacker');
+  assert.deepEqual(attacker, attackerBefore,
+    'invalid attacker Stun state must reject before HP, shield, rider or status mutation');
+  assert.deepEqual(defender, defenderBefore,
+    'invalid attacker Stun state must leave the opposing combatant untouched');
+}
+
 // A triggered Stun proc may explicitly target the attacker. Its destination
 // counter is validated against the live recipient before the Engine begins
 // the exchange commit; invalid input must not leave HP, shields, resources or
