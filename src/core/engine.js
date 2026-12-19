@@ -1694,12 +1694,21 @@ function snapshotAttackCombatantFields(unit, fields) {
     attackCombatantSnapshotFailure('combatant', 'object_required');
   }
   const snapshot = ENGINE_OBJECT_CREATE(null);
+  // Preserve every requested top-level own descriptor, including absence.
+  // Nested effect/Aegis snapshots have their own row read sets, but cannot
+  // detect a later top-level Proxy descriptor callback replacing the parent
+  // field after its nested value has already been detached.
+  const descriptors = new ENGINE_ARRAY_CONSTRUCTOR(fields.length);
   let unitId = null;
   for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
     const field = fields[fieldIndex];
     let descriptor;
     try { descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field); }
     catch (_reflectionError) { attackCombatantSnapshotFailure(field, 'reflection_failure', unitId); }
+    ENGINE_OBJECT_DEFINE_PROPERTY(descriptors, ENGINE_STRING_CONSTRUCTOR(fieldIndex), {
+      value: descriptor === undefined ? undefined : descriptor,
+      enumerable: true, writable: false, configurable: false
+    });
     if (!descriptor) {
       if (field === 'aegisProtections') {
         assertAttackSnapshotIntrinsicsUnchanged(field, unitId);
@@ -1756,6 +1765,27 @@ function snapshotAttackCombatantFields(unit, fields) {
     ENGINE_OBJECT_DEFINE_PROPERTY(snapshot, field, {
       value, enumerable: true, writable: false, configurable: false
     });
+  }
+
+  // Descriptor traps are callbacks. A later field can replace an earlier
+  // top-level effects/targetMarks descriptor after its nested array has passed
+  // validation. Alternate bounded forward/reverse passes so a one-shot drift
+  // in either direction is detected before the detached snapshot is published.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const reverse = pass === 1;
+    for (let offset = 0; offset < fields.length; offset += 1) {
+      const fieldIndex = reverse ? fields.length - 1 - offset : offset;
+      const field = fields[fieldIndex];
+      let current;
+      try {
+        current = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(field, 'reflection_failure', unitId);
+      }
+      if (!sameAttackModifierOwnDescriptor(current || undefined, descriptors[fieldIndex])) {
+        attackCombatantSnapshotFailure(field, 'read_set_changed', unitId);
+      }
+    }
   }
   assertAttackSnapshotIntrinsicsUnchanged('combatant', unitId);
   return ENGINE_OBJECT_FREEZE(snapshot);

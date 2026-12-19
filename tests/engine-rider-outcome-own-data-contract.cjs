@@ -2183,6 +2183,57 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
 }
 
 
+// The top-level combatant descriptors form one read set too. A later
+// descriptor callback must not replace an earlier valid effects/targetMarks
+// value after its nested array has already been detached.
+{
+  const attacker = fighter('top-level-read-set-attacker', 'ally');
+  const rawDefender = fighter('top-level-read-set-defender', 'enemy');
+  Object.defineProperty(rawDefender, 'effects', {
+    value: [], enumerable: true, writable: true, configurable: true
+  });
+  const before = structuredClone([attacker, rawDefender]);
+  const substituteEffects = [{ key: 'attack_core', turns: 2, multiplier: 0.5 }];
+  let laterFieldCallback = false;
+  const defender = new Proxy(rawDefender, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'burnActionPending') laterFieldCallback = true;
+      if (key === 'effects' && laterFieldCallback && descriptor) {
+        // The underlying record remains unchanged. Only the Proxy's reported
+        // own descriptor changes, which is sufficient to forge a mixed snapshot.
+        return { ...descriptor, value: substituteEffects };
+      }
+      return descriptor;
+    }
+  });
+
+  let failure = null;
+  try {
+    api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'attack-top-level-combatant-read-set-drift',
+      rng: new api.triggers.RandomStream(55498),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(laterFieldCallback, true,
+    'the later requested burnActionPending descriptor must trigger the parent-field substitution');
+  assert.ok(failure, 'a later parent descriptor callback must not replace a captured effects value');
+  assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+  assert.equal(failure.field, 'effects');
+  assert.equal(failure.reason, 'read_set_changed');
+  assert.deepEqual([attacker, rawDefender], before,
+    'top-level read-set drift must reject before HP, shield, Aegis or participant mutation');
+}
+
 // Target-mark formula reads and own-action cleanup must share the detached
 // attacker/defender snapshots. A Proxy can otherwise replace filter/some
 // results after the nested rows have already passed descriptor validation.
