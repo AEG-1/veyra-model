@@ -10955,21 +10955,34 @@ function advanceOwnerTurn(unit) {
       finalStateRollbackError = rollbackError;
     }
 
-    const rollbackError = finalStateRollbackError
-      || statusRollbackError || shieldRollbackError || timedEffectRollbackError;
+    // Prefer the first rollback failure produced by the owner-status restore:
+    // it already carries the original Party AP/inner-commit error as its cause.
+    // The final cross-state sweep can report the same conflict again, but must
+    // not replace that causal error with a later, secondary rollback exception.
+    const rollbackError = statusRollbackError || finalStateRollbackError
+      || shieldRollbackError || timedEffectRollbackError;
     if (rollbackError) {
-      if (rollbackError !== statusRollbackError && statusRollbackError) {
-        rollbackError.cause = statusRollbackError;
+      const secondaryRollbackErrors = [];
+      if (statusRollbackError && statusRollbackError !== rollbackError) {
+        effectsAppendArrayValue(secondaryRollbackErrors, statusRollbackError);
       }
-      if (rollbackError !== shieldRollbackError && shieldRollbackError) {
-        rollbackError.cause = shieldRollbackError;
+      if (finalStateRollbackError && finalStateRollbackError !== rollbackError) {
+        effectsAppendArrayValue(secondaryRollbackErrors, finalStateRollbackError);
       }
-      if (rollbackError !== timedEffectRollbackError && timedEffectRollbackError) {
-        rollbackError.cause = timedEffectRollbackError;
+      if (shieldRollbackError && shieldRollbackError !== rollbackError) {
+        effectsAppendArrayValue(secondaryRollbackErrors, shieldRollbackError);
       }
-      if (rollbackError !== finalStateRollbackError && finalStateRollbackError) {
-        rollbackError.cause = finalStateRollbackError;
+      if (timedEffectRollbackError && timedEffectRollbackError !== rollbackError) {
+        effectsAppendArrayValue(secondaryRollbackErrors, timedEffectRollbackError);
       }
+      if (secondaryRollbackErrors.length > 0) {
+        EFFECTS_OBJECT_DEFINE_PROPERTY(rollbackError, 'rollbackFailures', {
+          value: secondaryRollbackErrors,
+          writable: true, enumerable: false, configurable: true
+        });
+      }
+      // Preserve rollbackError.cause: the primary status error points at the
+      // original failed Party AP transaction, not a secondary rollback check.
       throw rollbackError;
     }
     throw ownerTurnCommitError;
