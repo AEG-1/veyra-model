@@ -683,4 +683,35 @@ assert.deepEqual(
 assert.equal(reusedReadinessRankings.liveSubmissionAuthorized, false);
 assert.equal(reusedReadinessRankings.probabilitiesAssigned, false);
 
-console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, projection reuse, stable candidate ordinals, unweighted readiness sensitivity, unknown-state abstention, no inferred legality or live submission');
+// Readiness order is score-sorted, but each displayed ordinal must continue
+// to address the original current-response candidate array, not the sorted
+// row position. This catches an easy-to-miss identity swap when scores differ.
+const reorderedProjection = ReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings({
+  status:'withheld_readiness_interpretation_sensitivity',
+  source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+  authority:'observational_only_not_legality',
+  readinessHypotheses:[{
+    id:'descriptor_ignored',
+    candidateCount:2,
+    blockedCandidateHandles:[],
+    unknownCandidateHandles:[],
+    unscoredCandidateHandles:[]
+  }],
+  baselineAnalysis:{
+    ranking:{
+      rankedCandidates:[
+        {candidateHandle:'candidate:0',status:'ranked',worstCaseScore:0.2},
+        {candidateHandle:'candidate:1',status:'ranked',worstCaseScore:0.8}
+      ]
+    }
+  }
+});
+assert.deepEqual(
+  reorderedProjection.readinessRankings[0].candidateRankings.map(row => [
+    row.candidateHandle, row.candidateIndex, row.rank
+  ]),
+  [['candidate:1',1,1],['candidate:0',0,2]],
+  'score sorting never changes the source-array ordinal used to resolve a candidate'
+);
+
+console.log('R422 current-viewer readiness hypothesis consumer passed: exact response binding, projection reuse, source-ordinal identity, unweighted readiness sensitivity, unknown-state abstention, no inferred legality or live submission');
