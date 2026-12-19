@@ -499,6 +499,9 @@ assert.equal(hostileErrorGetterCalls, 0,
     { target: Array.prototype, key: Symbol.iterator },
     { target: Array.prototype, key: 'constructor' },
     { target: Array, key: Symbol.species },
+    { target: WPR_ARRAY_ITERATOR_PROTOTYPE, key: 'next' },
+    { target: WPR_MAP_ITERATOR_PROTOTYPE, key: 'next' },
+    { target: WPR_SET_ITERATOR_PROTOTYPE, key: 'next' },
     { target: Function.prototype, key: 'call' },
     { target: RegExp.prototype, key: 'exec' }
   ];
