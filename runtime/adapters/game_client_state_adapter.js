@@ -2121,23 +2121,25 @@ function buildGameClientNativeEngineInput({
           combatStatChannelsComplete: combatProfileComplete,
           fields: combatProfileFieldEvidence
         };
-        const profileChannelSnapshots = Object.freeze(applicableCombatProfileFields.map(({ spec, snapshot }) => {
+        const profileChannelSnapshots = [];
+        for (let profileIndex = 0; profileIndex < applicableCombatProfileFields.length; profileIndex += 1) {
+          const { spec, snapshot } = applicableCombatProfileFields[profileIndex];
           const channel = {
             engineField: spec.nativeField,
             sourceField: spec.sourceField,
             state: snapshot.state
           };
-          // Pin only finite numeric observations to the opaque response token.
-          // Malformed object/function values remain represented by knownness,
-          // never by a retained mutable source reference.
+          // number_zero/number_positive are emitted only by the R244 strict
+          // finite-number classifier. Pin these primitive values to the
+          // response token; malformed object/function values remain knownness.
           if ((snapshot.state === 'number_zero' || snapshot.state === 'number_positive')
               && snapshot.hasOwnDataValue === true
-              && typeof snapshot.value === 'number' && Number.isFinite(snapshot.value)
-              && snapshot.value >= 0) {
+              && typeof snapshot.value === 'number' && snapshot.value >= 0) {
             channel.value = snapshot.value;
           }
-          return Object.freeze(channel);
-        }));
+          profileChannelSnapshots[profileChannelSnapshots.length] = Object.freeze(channel);
+        }
+        Object.freeze(profileChannelSnapshots);
         if (nativeProfileResponseBindingReady
             && currentViewerBinding.unitKey === battleKey
             && currentViewerBinding.side === side
