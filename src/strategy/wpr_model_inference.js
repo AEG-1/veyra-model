@@ -77,6 +77,7 @@ const WPR_SNAPSHOT_INTRINSICS = Object.freeze({
   setHas: Set.prototype.has,
   setValues: Set.prototype.values,
   mapConstructor: Map,
+  mapSizeDescriptor: Object.getOwnPropertyDescriptor(Map.prototype, 'size'),
   mapDelete: Map.prototype.delete,
   mapGet: Map.prototype.get,
   mapHas: Map.prototype.has,
@@ -224,6 +225,25 @@ function wprSnapshotIntrinsicsIntact() {
       || arraySpeciesDescriptor.set !== expectedSpeciesDescriptor.set
       || arraySpeciesDescriptor.enumerable !== expectedSpeciesDescriptor.enumerable
       || arraySpeciesDescriptor.configurable !== expectedSpeciesDescriptor.configurable) return false;
+
+  // The conditional-world validator reads Map#size after a model snapshot.
+  // Bind the native accessor descriptor too, so a Proxy callback cannot replace
+  // it and alter complete-grid validation after snapshot acceptance.
+  let mapSizeDescriptor;
+  try {
+    mapSizeDescriptor = WPR_SNAPSHOT_INTRINSICS.objectGetOwnPropertyDescriptor(
+      WPR_SNAPSHOT_INTRINSICS.mapConstructor.prototype, 'size'
+    );
+  } catch (_reflectionError) {
+    return false;
+  }
+  const expectedMapSizeDescriptor = WPR_SNAPSHOT_INTRINSICS.mapSizeDescriptor;
+  if (!mapSizeDescriptor || !expectedMapSizeDescriptor
+      || wprSnapshotHasOwn(mapSizeDescriptor, 'value')
+      || mapSizeDescriptor.get !== expectedMapSizeDescriptor.get
+      || mapSizeDescriptor.set !== expectedMapSizeDescriptor.set
+      || mapSizeDescriptor.enumerable !== expectedMapSizeDescriptor.enumerable
+      || mapSizeDescriptor.configurable !== expectedMapSizeDescriptor.configurable) return false;
   return true;
 }
 
