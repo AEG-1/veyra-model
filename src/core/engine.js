@@ -1154,31 +1154,62 @@ function snapshotAttackEffectRows(value, field, unitId = null) {
 
 function snapshotAttackAegisProtectionRows(value, field, unitId = null) {
   if (value == null) return value;
-  if (!ENGINE_ARRAY_IS_ARRAY(value)) {
+  let isArray;
+  try {
+    isArray = ENGINE_ARRAY_IS_ARRAY(value);
+  } catch (_reflectionError) {
+    attackCombatantSnapshotFailure(field, 'reflection_failure', unitId);
+  }
+  if (!isArray) {
     attackCombatantSnapshotFailure(field, 'invalid_array_type', unitId);
   }
-  const lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, 'length');
+  } catch (_reflectionError) {
+    attackCombatantSnapshotFailure(field + '.length', 'reflection_failure', unitId);
+  }
   if (!lengthDescriptor
       || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, lengthDescriptor, ['value'])
-      || !ENGINE_NUMBER_IS_FINITE(lengthDescriptor.value)
-      || lengthDescriptor.value % 1 !== 0
+      || !ENGINE_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
       || lengthDescriptor.value < 0 || lengthDescriptor.value > 256) {
     attackCombatantSnapshotFailure(field + '.length', 'invalid_array_length', unitId);
   }
   const rows = [];
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
-    const slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    let slot;
+    try {
+      slot = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId);
+    }
     if (!slot || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, slot, ['value'])) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'own_data_element_required', unitId);
     }
     const sourceRow = slot.value;
-    if (!sourceRow || typeof sourceRow !== 'object' || ENGINE_ARRAY_IS_ARRAY(sourceRow)) {
+    if (!sourceRow || typeof sourceRow !== 'object') {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'record_required', unitId);
+    }
+    let sourceRowIsArray;
+    try {
+      sourceRowIsArray = ENGINE_ARRAY_IS_ARRAY(sourceRow);
+    } catch (_reflectionError) {
+      attackCombatantSnapshotFailure(field + '[' + index + ']', 'reflection_failure', unitId);
+    }
+    if (sourceRowIsArray) {
       attackCombatantSnapshotFailure(field + '[' + index + ']', 'record_required', unitId);
     }
     const row = ENGINE_OBJECT_CREATE(null);
     for (let fieldIndex = 0; fieldIndex < ATTACKER_AEGIS_ROW_FIELDS.length; fieldIndex += 1) {
       const key = ATTACKER_AEGIS_ROW_FIELDS[fieldIndex];
-      const descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
+      let descriptor;
+      try {
+        descriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(sourceRow, key);
+      } catch (_reflectionError) {
+        attackCombatantSnapshotFailure(
+          field + '[' + index + '].' + key, 'reflection_failure', unitId
+        );
+      }
       if (!descriptor) {
         if (key === 'source') {
           ENGINE_OBJECT_DEFINE_PROPERTY(row, key, {
@@ -1263,7 +1294,25 @@ function snapshotAttackCombatantFields(unit, fields) {
     if (field === 'aegisProtections') {
       // Use the exact ledger identity returned by canonical validation; do not
       // validate a later read and then snapshot the earlier descriptor value.
-      const validatedLedger = validateAegisProtectionState(unit);
+      let validatedLedger;
+      try {
+        validatedLedger = validateAegisProtectionState(unit);
+      } catch (validationError) {
+        let codeDescriptor = null;
+        try {
+          codeDescriptor = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(validationError, 'code');
+        } catch (_reflectionError) {
+          // A thrown Proxy/error object is itself untrusted input.
+        }
+        const validationCode = codeDescriptor
+          && ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, codeDescriptor, ['value'])
+          ? codeDescriptor.value : null;
+        if (validationCode !== 'STRATEGY_AEGIS_STATE_INVALID'
+            && validationCode !== 'STRATEGY_AEGIS_STATE_DUPLICATE_LINK') {
+          attackCombatantSnapshotFailure(field, 'reflection_failure', unitId);
+        }
+        throw validationError;
+      }
       value = snapshotAttackAegisProtectionRows(validatedLedger, field, unitId);
       // Revalidate the detached rows. This catches a Proxy that changes a
       // member while its own descriptors are being copied, and the explicit
