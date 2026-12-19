@@ -524,6 +524,10 @@
         readinessFieldSourceState(raw, ['free_token_chance_mode'], index),
         rawDescriptorSnapshot, 'free_token_chance_mode')
     });
+    const resourceDescriptorSourceStates = Object.freeze({
+      descriptorResourceCost: readinessFieldSourceState(raw, ['resource_cost', 'resCost'], index),
+      requiresFullResource: readinessFieldSourceState(raw, ['requires_full_resource', 'full'], index)
+    });
     const metadata = {
       schema: METADATA_SCHEMA,
       descriptorSchema: richAdvanced ? 'rich_advanced' : richBase ? 'rich_base' : 'legacy',
@@ -1081,6 +1085,49 @@
     return true;
   }
 
+  // R244's normalized inventory snapshot omits non-enumerable descriptor
+  // metadata. Carry the R422 resource-cost/full-resource knownness capsule
+  // separately, alongside token chance and page-mode capsules.
+  function copyCurrentViewerResourceDescriptorSourceStates(source, target) {
+    if (!source || typeof source !== 'object' || !target || typeof target !== 'object') {
+      return false;
+    }
+    const statesDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(
+      source, 'resourceDescriptorSourceStates'
+    );
+    if (!statesDescriptor || !own(statesDescriptor, 'value')
+        || statesDescriptor.enumerable !== false
+        || statesDescriptor.configurable !== false
+        || statesDescriptor.writable !== false
+        || !statesDescriptor.value || typeof statesDescriptor.value !== 'object'
+        || R420_ARRAY_IS_ARRAY(statesDescriptor.value)) return false;
+    const sourceStates = statesDescriptor.value;
+    const copiedStates = {};
+    const fields = ['descriptorResourceCost', 'requiresFullResource'];
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      const valueDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(sourceStates, field);
+      if (!valueDescriptor || !own(valueDescriptor, 'value')
+          || valueDescriptor.enumerable !== true
+          || valueDescriptor.configurable !== false
+          || valueDescriptor.writable !== false
+          || typeof valueDescriptor.value !== 'string') return false;
+      R420_DEFINE_PROPERTY(copiedStates, field, {
+        value: valueDescriptor.value,
+        enumerable: true,
+        configurable: false,
+        writable: false
+      });
+    }
+    R420_DEFINE_PROPERTY(target, 'resourceDescriptorSourceStates', {
+      value: Object.freeze(copiedStates),
+      enumerable: false,
+      configurable: false,
+      writable: false
+    });
+    return true;
+  }
+
   function readinessRawWireValue(metadata, field) {
     const firstAlias = field === 'cooldownRemaining' ? 'cooldown_remaining'
       : field === 'chargesRemaining' ? 'charges_remaining' : 'available';
@@ -1165,6 +1212,17 @@
     if (rawField.enumerable !== true) return { status: 'non_enumerable', value: undefined };
     if (sourceMatches !== 1) return { status: 'uninspectable', value: undefined };
     return { status: 'data', value: rawField.value };
+  }
+
+  function resourceDescriptorRawWireValue(metadata, aliases) {
+    let selected = null;
+    for (let index = 0; index < aliases.length; index += 1) {
+      const observed = tokenDescriptorRawWireValue(metadata, aliases[index]);
+      if (observed.status === 'missing') continue;
+      if (selected !== null) return { status: 'uninspectable', value: undefined };
+      selected = observed;
+    }
+    return selected || { status: 'missing', value: undefined };
   }
 
   function tokenDescriptorFieldObservation(sourceState, rawWire, fieldKind) {
@@ -1515,6 +1573,81 @@
     return { bindingStatus: 'bound', ...readiness };
   }
 
+  function resourceDescriptorFieldObservation(sourceState, rawWire, normalizedValue, fieldKind) {
+    const observed = (category, value = 0) => ({ category, value, sourceState });
+    if (sourceState === 'absent' && rawWire.status === 'missing') return observed('missing');
+    if (sourceState === 'inherited') return observed('inherited');
+    if (sourceState === 'multiple_aliases') return observed('multiple_aliases');
+    if (sourceState === 'non_enumerable' || rawWire.status === 'non_enumerable') {
+      return observed('non_enumerable');
+    }
+    if (sourceState === 'accessor' || rawWire.status === 'accessor') return observed('accessor');
+    if (sourceState === 'reflection_error' || sourceState === 'not_reported'
+        || rawWire.status === 'uninspectable') return observed('uninspectable');
+    if (sourceState === 'null') {
+      return rawWire.status === 'data' && rawWire.value === null && normalizedValue === null
+        ? observed('null') : observed('uninspectable');
+    }
+    if (sourceState === 'empty_string') {
+      return rawWire.status === 'data' && rawWire.value === '' && normalizedValue === null
+        ? observed('empty_string') : observed('uninspectable');
+    }
+    if (sourceState === 'undefined' || sourceState === 'malformed_type'
+        || sourceState === 'non_numeric_string' || sourceState === 'whitespace_string'
+        || sourceState === 'number_negative' || sourceState === 'numeric_string_negative') {
+      return observed('malformed');
+    }
+    if (rawWire.status !== 'data') return observed('uninspectable');
+
+    const raw = rawWire.value;
+    if (fieldKind === 'number') {
+      if (sourceState === 'boolean_false' || sourceState === 'boolean_true') {
+        const expected = sourceState === 'boolean_true';
+        return typeof raw === 'boolean' && raw === expected
+          && normalizedValue === (expected ? 1 : 0)
+          ? observed(expected ? 'true' : 'false') : observed('uninspectable');
+      }
+      if (sourceState === 'number_zero' || sourceState === 'number_positive') {
+        const valid = typeof raw === 'number' && R420_NUMBER_IS_FINITE(raw)
+          && raw >= 0 && normalizedValue === raw
+          && (sourceState === 'number_zero' ? raw === 0 : raw > 0);
+        return valid
+          ? observed(sourceState, normalizedValue) : observed('uninspectable');
+      }
+      if (sourceState === 'numeric_string_zero' || sourceState === 'numeric_string_positive') {
+        const numeric = typeof raw === 'string' ? R420_NUMBER(raw) : NaN;
+        const valid = typeof raw === 'string' && R420_NUMBER_IS_FINITE(numeric)
+          && numeric >= 0 && normalizedValue === numeric
+          && (sourceState === 'numeric_string_zero' ? numeric === 0 : numeric > 0);
+        return valid ? observed(sourceState, normalizedValue) : observed('uninspectable');
+      }
+      return observed('malformed');
+    }
+
+    if (fieldKind === 'boolean') {
+      if (sourceState === 'boolean_true' || sourceState === 'boolean_false') {
+        const expected = sourceState === 'boolean_true';
+        return typeof raw === 'boolean' && raw === expected && normalizedValue === expected
+          ? observed(expected ? 'true' : 'false') : observed('uninspectable');
+      }
+      if (sourceState === 'number_zero' || sourceState === 'number_positive') {
+        const expected = sourceState === 'number_positive';
+        return typeof raw === 'number' && raw === (expected ? 1 : 0)
+          && normalizedValue === expected
+          ? observed(expected ? 'number_one' : 'number_zero') : observed('malformed');
+      }
+      if (sourceState === 'numeric_string_zero' || sourceState === 'numeric_string_positive') {
+        const expected = sourceState === 'numeric_string_positive';
+        return typeof raw === 'string' && raw === (expected ? '1' : '0')
+          && normalizedValue === expected
+          ? observed(expected ? 'numeric_string_one' : 'numeric_string_zero')
+          : observed('malformed');
+      }
+      return observed('malformed');
+    }
+    return observed('uninspectable');
+  }
+
   function readBoundCurrentViewerTokenDescriptorObservations(
     source, ownerProfileBinding, actorId, skillName
   ) {
@@ -1575,6 +1708,74 @@
       ),
       freeTokenChanceMode: tokenDescriptorFieldObservation(
         modeState.value, tokenDescriptorRawWireValue(metadata, 'free_token_chance_mode'), 'mode'
+      )
+    };
+  }
+
+  function readBoundCurrentViewerSkillResourceDescriptorObservations(
+    source, ownerProfileBinding, actorId, skillName
+  ) {
+    const emptyFields = {
+      descriptorResourceCost: { category: 'uninspectable', value: 0, sourceState: 'not_reported' },
+      requiresFullResource: { category: 'uninspectable', value: 0, sourceState: 'not_reported' }
+    };
+    const uninspectable = { bindingStatus: 'uninspectable', ...emptyFields };
+    const stale = { bindingStatus: 'stale', ...emptyFields };
+    const skillMismatch = { bindingStatus: 'skill_mismatch', ...emptyFields };
+    if (!source || typeof source !== 'object') return uninspectable;
+    const capability = R420_REFLECT_APPLY(
+      R420_WEAK_MAP_GET, CURRENT_VIEWER_SKILL_READINESS_CAPABILITY, [source]
+    );
+    if (!capability) return uninspectable;
+    if (!ownerProfileBinding || typeof ownerProfileBinding !== 'object'
+        || !ownerProfileBinding.sourceResponseIdentity
+        || capability.sourceResponseIdentity !== ownerProfileBinding.sourceResponseIdentity
+        || capability.matchId !== R420_STRING(ownerProfileBinding.matchId)
+        || capability.lastLogId !== ownerProfileBinding.lastLogId
+        || capability.turnNo !== ownerProfileBinding.turnNo
+        || capability.actorBattleKey !== ownerProfileBinding.actorUnitKey
+        || capability.viewerUserId !== ownerProfileBinding.viewerUserId
+        || capability.viewerSide !== ownerProfileBinding.actorSide
+        || capability.pageUserId !== ownerProfileBinding.pageUserId
+        || capability.pageUserIdType !== ownerProfileBinding.pageUserIdType
+        || capability.actorId !== R420_STRING(actorId)
+        || capability.actorId !== R420_STRING(ownerProfileBinding.actorId)) return stale;
+    if (capability.skillName !== R420_STRING(skillName)) return skillMismatch;
+
+    const metadata = capability.descriptorMetadata;
+    if (!metadata || typeof metadata !== 'object' || R420_ARRAY_IS_ARRAY(metadata)) {
+      return uninspectable;
+    }
+    const statesDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(
+      metadata, 'resourceDescriptorSourceStates'
+    );
+    const costDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'descriptorResourceCost');
+    const fullResourceDescriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'requiresFullResource');
+    if (!statesDescriptor || !own(statesDescriptor, 'value')
+        || statesDescriptor.enumerable !== false || !statesDescriptor.value
+        || typeof statesDescriptor.value !== 'object' || R420_ARRAY_IS_ARRAY(statesDescriptor.value)
+        || !costDescriptor || !own(costDescriptor, 'value')
+        || !fullResourceDescriptor || !own(fullResourceDescriptor, 'value')) return uninspectable;
+    const states = statesDescriptor.value;
+    const costState = R420_GET_OWN_PROPERTY_DESCRIPTOR(states, 'descriptorResourceCost');
+    const fullResourceState = R420_GET_OWN_PROPERTY_DESCRIPTOR(states, 'requiresFullResource');
+    if (!costState || !own(costState, 'value') || typeof costState.value !== 'string'
+        || !fullResourceState || !own(fullResourceState, 'value')
+        || typeof fullResourceState.value !== 'string') return uninspectable;
+
+    return {
+      bindingStatus: 'bound',
+      descriptorResourceCost: resourceDescriptorFieldObservation(
+        costState.value,
+        resourceDescriptorRawWireValue(metadata, ['resource_cost', 'resCost']),
+        costDescriptor.value,
+        'number'
+      ),
+      requiresFullResource: resourceDescriptorFieldObservation(
+        fullResourceState.value,
+        resourceDescriptorRawWireValue(metadata, ['requires_full_resource', 'full']),
+        fullResourceDescriptor.value,
+        'boolean'
       )
     };
   }
@@ -1665,6 +1866,8 @@
     copyCurrentViewerSkillReadinessCapability,
     copyCurrentViewerTokenDescriptorSourceStates,
     copyCurrentViewerAllowedModesSourceState,
+    copyCurrentViewerResourceDescriptorSourceStates,
+    readBoundCurrentViewerSkillResourceDescriptorObservations,
     readBoundCurrentViewerSkillReadiness,
     readBoundCurrentViewerSkillAllowedModes,
     readBoundCurrentViewerTokenDescriptorObservations
