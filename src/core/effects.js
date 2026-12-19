@@ -6003,6 +6003,117 @@ function confirmMeteorTargetAliveOwnData(target, targetId, expectedSnapshot) {
   return current.alive;
 }
 
+function meteorQueueRowStateFailure(field, reason, targetId = null) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Meteor queued targetId and multiplier must remain own data descriptors');
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+    value: 'STRATEGY_METEOR_QUEUE_ROW_STATE_INVALID',
+    enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+    value: field, enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+    value: reason, enumerable: true, writable: true, configurable: true
+  });
+  EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'targetId', {
+    value: typeof targetId === 'string' ? targetId : null,
+    enumerable: true, writable: true, configurable: true
+  });
+  throw error;
+}
+
+function readMeteorQueueRowOwnDataField(row, field) {
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(row, field) || null;
+  } catch (_reflectionError) {
+    meteorQueueRowStateFailure(field, 'reflection_failure');
+  }
+  if (!descriptor) meteorQueueRowStateFailure(field, 'missing_own_data');
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    meteorQueueRowStateFailure(field, 'accessor');
+  }
+  return EFFECTS_OBJECT_FREEZE({
+    value: descriptor.value,
+    writable: descriptor.writable === true,
+    enumerable: descriptor.enumerable === true,
+    configurable: descriptor.configurable === true
+  });
+}
+
+function sameMeteorQueueRowOwnDataField(left, right) {
+  return Boolean(left && right
+    && EFFECTS_OBJECT_IS(left.value, right.value)
+    && left.writable === right.writable
+    && left.enumerable === right.enumerable
+    && left.configurable === right.configurable);
+}
+
+function snapshotMeteorQueueRowOwnData(row) {
+  if (!row || typeof row !== 'object' || EFFECTS_ARRAY_IS_ARRAY(row)) {
+    meteorQueueRowStateFailure('row', 'invalid_row');
+  }
+  const targetIdDescriptor = readMeteorQueueRowOwnDataField(row, 'targetId');
+  if (typeof targetIdDescriptor.value !== 'string' || !targetIdDescriptor.value.trim()) {
+    meteorQueueRowStateFailure('targetId', 'invalid_value');
+  }
+  const multiplierDescriptor = readMeteorQueueRowOwnDataField(row, 'multiplier');
+  if (typeof multiplierDescriptor.value !== 'number'
+      || !EFFECTS_NUMBER_IS_FINITE(multiplierDescriptor.value)
+      || multiplierDescriptor.value < 0) {
+    meteorQueueRowStateFailure('multiplier', 'invalid_value', targetIdDescriptor.value);
+  }
+  return EFFECTS_OBJECT_FREEZE({
+    targetId: targetIdDescriptor.value,
+    multiplier: multiplierDescriptor.value,
+    targetIdDescriptor,
+    multiplierDescriptor
+  });
+}
+
+function confirmMeteorQueueRowOwnData(row, expectedSnapshot) {
+  if (!expectedSnapshot) {
+    meteorQueueRowStateFailure('row', 'missing_preflight_snapshot');
+  }
+  const currentTargetId = readMeteorQueueRowOwnDataField(row, 'targetId');
+  if (!sameMeteorQueueRowOwnDataField(
+    currentTargetId, expectedSnapshot.targetIdDescriptor)) {
+    meteorQueueRowStateFailure(
+      'targetId', 'read_set_changed', expectedSnapshot.targetId);
+  }
+  const currentMultiplier = readMeteorQueueRowOwnDataField(row, 'multiplier');
+  if (!sameMeteorQueueRowOwnDataField(
+    currentMultiplier, expectedSnapshot.multiplierDescriptor)) {
+    meteorQueueRowStateFailure(
+      'multiplier', 'read_set_changed', expectedSnapshot.targetId);
+  }
+  return true;
+}
+
+function createMeteorUnresolvedQueueRowEvents(owner, pending, reason, field) {
+  const events = [];
+  const actorId = EFFECTS_STRING_CONSTRUCTOR(owner.id);
+  for (let index = 0; index < pending.length; index += 1) {
+    const item = pending[index];
+    effectsArrayPush(events, {
+      source: 'Meteor Sigil',
+      tag: 'delayed_explosion',
+      status: 'unresolved_queue_row',
+      actorId,
+      targetId: item.targetId,
+      input: 0,
+      blocked: 0,
+      dealt: 0,
+      ignored: true,
+      errorCode: 'STRATEGY_METEOR_QUEUE_ROW_STATE_INVALID',
+      field: field || 'row',
+      reason
+    });
+  }
+  return events;
+}
+
 function createMeteorUnresolvedTargetEvents(owner, pending, reason) {
   const events = [];
   const actorId = EFFECTS_STRING_CONSTRUCTOR(owner.id);
@@ -6031,6 +6142,7 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
   const queueLength = queue.length;
   const pending = [];
   let preDrainFailureReason = null;
+  let preDrainQueueRowFailure = null;
   if (preparedTargetAliveReadSet !== null
       && (!EFFECTS_ARRAY_IS_ARRAY(preparedTargetAliveReadSet)
         || preparedTargetAliveReadSet.length !== queueLength
@@ -6040,28 +6152,66 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
     preDrainFailureReason = 'prepared_read_set_mismatch';
   }
 
-  // Resolve the complete target/liveness read set before consuming any queued
-  // work. A caller-owned target Proxy may throw during descriptor inspection;
-  // in that case the queue and every target remain untouched for a safe retry.
+  // Use preflighted values when Native supplied them. Never re-read queued
+  // targetId/multiplier through [[Get]]: a Proxy get trap must not replace the
+  // decision-time multiplier after Native has prepared the turn.
   for (let index = 0; index < queueLength; index += 1) {
-    const meteor = queue[index];
-    const targetId = meteor.targetId;
-    const multiplier = meteor.multiplier;
-    let target = null;
-    for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
-      const candidate = units[unitIndex];
-      if (candidate && String(candidate.id) === targetId) {
-        target = candidate;
-        break;
-      }
-    }
+    const queueRow = queue[index];
     const preparedEntry = preparedTargetAliveReadSet === null
       ? null : preparedTargetAliveReadSet[index];
-    if (preparedTargetAliveReadSet !== null
-        && (!preparedEntry || preparedEntry.meteor !== meteor
-          || preparedEntry.target !== target || preparedEntry.targetId !== targetId)) {
+    const meteor = preparedEntry ? preparedEntry.meteor : queueRow;
+    let rowSnapshot = preparedEntry ? preparedEntry.rowSnapshot : null;
+
+    if (preparedTargetAliveReadSet !== null && !preparedEntry) {
       preDrainFailureReason = preDrainFailureReason || 'prepared_read_set_mismatch';
     }
+    if (preparedEntry) {
+      if (queueRow !== preparedEntry.meteor) {
+        preDrainFailureReason = preDrainFailureReason || 'prepared_read_set_mismatch';
+      }
+      if (!rowSnapshot
+          || !EFFECTS_OBJECT_IS(preparedEntry.targetId, rowSnapshot.targetId)
+          || !EFFECTS_OBJECT_IS(preparedEntry.multiplier, rowSnapshot.multiplier)) {
+        preDrainQueueRowFailure = preDrainQueueRowFailure
+          || { field: 'row', reason: 'prepared_read_set_mismatch' };
+      } else {
+        try {
+          confirmMeteorQueueRowOwnData(meteor, rowSnapshot);
+        } catch (rowError) {
+          preDrainQueueRowFailure = preDrainQueueRowFailure || {
+            field: rowError?.field || 'row',
+            reason: rowError?.reason || 'prepared_read_set_mismatch'
+          };
+        }
+      }
+    } else {
+      try {
+        rowSnapshot = snapshotMeteorQueueRowOwnData(meteor);
+      } catch (rowError) {
+        if (preparedTargetAliveReadSet === null) throw rowError;
+        preDrainQueueRowFailure = preDrainQueueRowFailure || {
+          field: rowError?.field || 'row',
+          reason: rowError?.reason || 'invalid_row'
+        };
+      }
+    }
+
+    const targetId = preparedEntry ? preparedEntry.targetId : rowSnapshot?.targetId;
+    const multiplier = preparedEntry ? preparedEntry.multiplier : rowSnapshot?.multiplier;
+    const targetFromRoster = typeof targetId === 'string'
+      ? (() => {
+        for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+          const candidate = units[unitIndex];
+          if (candidate && String(candidate.id) === targetId) return candidate;
+        }
+        return null;
+      })()
+      : null;
+    const target = preparedEntry ? preparedEntry.target : targetFromRoster;
+    if (preparedEntry && targetFromRoster !== preparedEntry.target) {
+      preDrainFailureReason = preDrainFailureReason || 'prepared_read_set_mismatch';
+    }
+
     let aliveSnapshot = { alive: false, descriptor: null };
     const preparedSnapshot = preparedEntry ? preparedEntry.snapshot : null;
     if (target) {
@@ -6085,7 +6235,7 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
       }
     }
     effectsArrayPush(pending, {
-      meteor, target, targetId, multiplier, aliveSnapshot, preparedSnapshot
+      meteor, target, targetId, multiplier, aliveSnapshot, preparedSnapshot, rowSnapshot
     });
   }
 
@@ -6115,44 +6265,51 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
             alive: !!(entry.snapshot && entry.snapshot.alive === true),
             descriptor: entry.snapshot ? entry.snapshot.descriptor : null
           },
-          preparedSnapshot: entry.snapshot
+          preparedSnapshot: entry.snapshot,
+          rowSnapshot: entry.rowSnapshot
         });
       }
     }
   }
 
-  // Reconfirm every target descriptor after the full roster has been read.
-  // This catches a later Proxy descriptor callback changing an earlier target
-  // before queue consumption, without invoking target.alive getters.
-  for (let index = 0; index < pending.length; index += 1) {
-    const item = pending[index];
-    if (!item.target) continue;
-    if (item.preparedSnapshot) {
-      try {
-        confirmMeteorTargetAliveOwnData(
-          item.target, item.targetId, item.preparedSnapshot
-        );
-      } catch (readError) {
-        if (preparedTargetAliveReadSet === null) throw readError;
-        preDrainFailureReason = preDrainFailureReason
-          || (readError?.reason || 'prepared_liveness_unverified');
+  // Alternate full read-set sweeps. Row descriptor callbacks can mutate a
+  // target already inspected, and target callbacks can mutate a queued row.
+  // Confirm both bindings together before any queue consumption.
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (let offset = 0; offset < pending.length; offset += 1) {
+      const index = pass % 2 === 0 ? offset : pending.length - 1 - offset;
+      const item = pending[index];
+      if (item.target) {
+        try {
+          if (item.preparedSnapshot && preparedTargetAliveReadSet !== null) {
+            confirmMeteorTargetAliveOwnData(
+              item.target, item.targetId, item.preparedSnapshot
+            );
+          } else {
+            const current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+            if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
+              if (preparedTargetAliveReadSet === null) {
+                meteorTargetStateFailure(item.targetId, 'read_set_changed');
+              }
+              preDrainFailureReason = preDrainFailureReason || 'read_set_changed';
+            }
+          }
+        } catch (readError) {
+          if (preparedTargetAliveReadSet === null) throw readError;
+          preDrainFailureReason = preDrainFailureReason
+            || (readError?.reason || 'prepared_liveness_unverified');
+        }
       }
-      continue;
-    }
-    let current;
-    try {
-      current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
-    } catch (readError) {
-      if (preparedTargetAliveReadSet === null) throw readError;
-      preDrainFailureReason = preDrainFailureReason
-        || (readError?.reason || 'prepared_liveness_unverified');
-      continue;
-    }
-    if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
-      if (preparedTargetAliveReadSet === null) {
-        meteorTargetStateFailure(item.targetId, 'read_set_changed');
+      if (item.rowSnapshot) {
+        try {
+          confirmMeteorQueueRowOwnData(item.meteor, item.rowSnapshot);
+        } catch (rowError) {
+          preDrainQueueRowFailure = preDrainQueueRowFailure || {
+            field: rowError?.field || 'row',
+            reason: rowError?.reason || 'read_set_changed'
+          };
+        }
       }
-      preDrainFailureReason = preDrainFailureReason || 'read_set_changed';
     }
   }
 
@@ -6165,91 +6322,176 @@ function resolveMeteorAtTurnStart(owner, units, preparedTargetAliveReadSet = nul
   }
   for (let index = 0; index < queueLength; index += 1) {
     const item = pending[index];
-    if (queue[index] !== item.meteor
-        || !EFFECTS_OBJECT_IS(queue[index].targetId, item.targetId)
-        || !EFFECTS_OBJECT_IS(queue[index].multiplier, item.multiplier)) {
+    if (queue[index] !== item.meteor) {
       if (preparedTargetAliveReadSet === null) {
         meteorTargetStateFailure(item.targetId, 'queue_changed');
       }
       preDrainFailureReason = preDrainFailureReason || 'queue_changed';
     }
+    if (item.rowSnapshot) {
+      try {
+        confirmMeteorQueueRowOwnData(item.meteor, item.rowSnapshot);
+      } catch (rowError) {
+        preDrainQueueRowFailure = preDrainQueueRowFailure || {
+          field: rowError?.field || 'row',
+          reason: rowError?.reason || 'read_set_changed'
+        };
+      }
+    }
   }
-  if (preDrainFailureReason !== null) {
-    return createMeteorUnresolvedTargetEvents(owner, pending, preDrainFailureReason);
+
+  // Queue-row own-descriptor reads above are callback-capable. Reconfirm both
+  // target liveness and row descriptors after the queue-slot sweep.
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (let offset = 0; offset < pending.length; offset += 1) {
+      const index = pass % 2 === 0 ? offset : pending.length - 1 - offset;
+      const item = pending[index];
+      if (item.target) {
+        try {
+          if (item.preparedSnapshot && preparedTargetAliveReadSet !== null) {
+            confirmMeteorTargetAliveOwnData(item.target, item.targetId, item.preparedSnapshot);
+          } else {
+            const current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+            if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
+              if (preparedTargetAliveReadSet === null) {
+                meteorTargetStateFailure(item.targetId, 'read_set_changed');
+              }
+              preDrainFailureReason = preDrainFailureReason || 'read_set_changed';
+            }
+          }
+        } catch (readError) {
+          if (preparedTargetAliveReadSet === null) throw readError;
+          preDrainFailureReason = preDrainFailureReason
+            || (readError?.reason || 'prepared_liveness_unverified');
+        }
+      }
+      if (item.rowSnapshot) {
+        try {
+          confirmMeteorQueueRowOwnData(item.meteor, item.rowSnapshot);
+        } catch (rowError) {
+          preDrainQueueRowFailure = preDrainQueueRowFailure || {
+            field: rowError?.field || 'row',
+            reason: rowError?.reason || 'read_set_changed'
+          };
+        }
+      }
+    }
+  }
+
+  if (preDrainFailureReason !== null || preDrainQueueRowFailure !== null) {
+    const unresolved = [];
+    if (preDrainFailureReason !== null) {
+      effectsArrayPush(unresolved,
+        ...createMeteorUnresolvedTargetEvents(owner, pending, preDrainFailureReason));
+    }
+    if (preDrainQueueRowFailure !== null) {
+      effectsArrayPush(unresolved,
+        ...createMeteorUnresolvedQueueRowEvents(owner, pending,
+          preDrainQueueRowFailure.reason, preDrainQueueRowFailure.field));
+    }
+    return unresolved;
   }
 
   EFFECTS_REFLECT_APPLY(EFFECTS_ARRAY_SPLICE, queue, [0, queueLength]);
 
-  // Queue truncation is callback-capable for a Proxy-backed meteorQueue.
-  // Re-read target liveness after the drain boundary so a queue trap cannot
-  // make a previously-live target dead and still receive the delayed hit.
-  // If post-drain inspection fails, the queue is already consumed. Return an
-  // explicit unresolved result for the staged batch instead of throwing and
-  // silently losing the queued work without either damage or a receipt.
+  // Queue truncation can mutate both target descriptors and queued row data.
+  // Once drained, any newly uninspectable or changed field yields an explicit
+  // unresolved receipt and the staged batch receives no partial damage.
   let postDrainFailureReason = null;
+  let postDrainQueueRowFailure = null;
   for (let index = 0; index < pending.length; index += 1) {
     const item = pending[index];
-    if (!item.target) continue;
-    try {
-      if (item.preparedSnapshot) {
-        // Native preflight's original descriptor remains authoritative after
-        // drain too. The permissive direct-call helper treats a missing own
-        // alive property as dead; that must not downgrade a prepared live
-        // target after a Proxy-backed queue callback deletes the property.
-        const alive = confirmMeteorTargetAliveOwnData(
-          item.target, item.targetId, item.preparedSnapshot
-        );
-        item.aliveSnapshot = {
-          alive,
-          descriptor: item.preparedSnapshot.descriptor
-        };
-      } else {
-        item.aliveSnapshot = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+    if (item.target) {
+      try {
+        if (item.preparedSnapshot && preparedTargetAliveReadSet !== null) {
+          const alive = confirmMeteorTargetAliveOwnData(
+            item.target, item.targetId, item.preparedSnapshot
+          );
+          item.aliveSnapshot = {
+            alive,
+            descriptor: item.preparedSnapshot.descriptor
+          };
+        } else {
+          item.aliveSnapshot = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+        }
+      } catch (_postDrainError) {
+        postDrainFailureReason = 'post_drain_liveness_unverified';
+        break;
       }
-    } catch (_postDrainError) {
-      postDrainFailureReason = 'post_drain_liveness_unverified';
-      break;
+    }
+    if (item.rowSnapshot) {
+      try {
+        confirmMeteorQueueRowOwnData(item.meteor, item.rowSnapshot);
+      } catch (rowError) {
+        postDrainQueueRowFailure = postDrainQueueRowFailure || {
+          field: rowError?.field || 'row',
+          reason: 'post_drain_row_unverified'
+        };
+      }
     }
   }
-  // The descriptor reads above can themselves invoke Proxy callbacks. Use
-  // bounded confirmation sweeps before any target damage is committed. Since
-  // the queue has drained, uninspectable or unstable state becomes an explicit
-  // unresolved outcome for the whole staged batch, with no partial damage.
+
+  // Bounded alternating post-drain sweeps catch cross-row/target callbacks
+  // before damage is applied. The multiplier used below remains the captured
+  // Native-prepared numeric value, never a fresh property read.
   if (postDrainFailureReason === null) {
     outer: for (let pass = 0; pass < 3; pass += 1) {
       for (let offset = 0; offset < pending.length; offset += 1) {
         const index = pass % 2 === 0 ? offset : pending.length - 1 - offset;
         const item = pending[index];
-        if (!item.target) continue;
-        let current;
-        try {
-          if (item.preparedSnapshot) {
-            const alive = confirmMeteorTargetAliveOwnData(
-              item.target, item.targetId, item.preparedSnapshot
-            );
-            current = {
-              alive,
-              descriptor: item.preparedSnapshot.descriptor
-            };
-          } else {
-            current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+        if (item.target) {
+          let current;
+          try {
+            if (item.preparedSnapshot && preparedTargetAliveReadSet !== null) {
+              const alive = confirmMeteorTargetAliveOwnData(
+                item.target, item.targetId, item.preparedSnapshot
+              );
+              current = {
+                alive,
+                descriptor: item.preparedSnapshot.descriptor
+              };
+            } else {
+              current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+            }
+          } catch (_postDrainError) {
+            postDrainFailureReason = 'post_drain_liveness_unverified';
+            break outer;
           }
-        } catch (_postDrainError) {
-          postDrainFailureReason = 'post_drain_liveness_unverified';
-          break outer;
+          if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
+            postDrainFailureReason = 'read_set_changed_after_queue_drain';
+            break outer;
+          }
+          item.aliveSnapshot = current;
         }
-        if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
-          postDrainFailureReason = 'read_set_changed_after_queue_drain';
-          break outer;
+        if (item.rowSnapshot) {
+          try {
+            confirmMeteorQueueRowOwnData(item.meteor, item.rowSnapshot);
+          } catch (rowError) {
+            postDrainQueueRowFailure = postDrainQueueRowFailure || {
+              field: rowError?.field || 'row',
+              reason: 'post_drain_row_unverified'
+            };
+          }
         }
-        item.aliveSnapshot = current;
       }
+      if (postDrainQueueRowFailure !== null) break;
     }
   }
 
-  if (postDrainFailureReason !== null) {
-    return createMeteorUnresolvedTargetEvents(owner, pending, postDrainFailureReason);
+  if (postDrainFailureReason !== null || postDrainQueueRowFailure !== null) {
+    const unresolved = [];
+    if (postDrainFailureReason !== null) {
+      effectsArrayPush(unresolved,
+        ...createMeteorUnresolvedTargetEvents(owner, pending, postDrainFailureReason));
+    }
+    if (postDrainQueueRowFailure !== null) {
+      effectsArrayPush(unresolved,
+        ...createMeteorUnresolvedQueueRowEvents(owner, pending,
+          postDrainQueueRowFailure.reason, postDrainQueueRowFailure.field));
+    }
+    return unresolved;
   }
+
   const events = [];
   for (let index = 0; index < pending.length; index += 1) {
     const item = pending[index];
@@ -14332,7 +14574,8 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState, inspectWitchHuntAlive,
   finalWishBurst, meteorCast, resolveMeteorAtTurnStart,
-  snapshotMeteorTargetAliveOwnData, confirmMeteorTargetAliveOwnData, fireballSplash,
+  snapshotMeteorTargetAliveOwnData, confirmMeteorTargetAliveOwnData,
+  snapshotMeteorQueueRowOwnData, confirmMeteorQueueRowOwnData, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,
   manaShieldAmount, addShield, stripShield, validateOathShieldLayerState, assertOathShieldAbsorptionResolvable,
