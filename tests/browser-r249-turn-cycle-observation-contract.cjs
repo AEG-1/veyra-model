@@ -144,6 +144,31 @@ async function testR249DelegatesExactlyOnceAndPreservesAbortSignal() {
       + '; frameLogCount=' + String(observations[0].frame?.eventEvidence?.logRows?.length ?? 'not-exposed'));
   assert.equal(observations[0].turnCycleObservation.ledger.ownerTurns[0].classification,
     'timeout_ai_action_observed');
+  const responseSequence = observations[0].frame?.eventEvidence?.responseEventSequence;
+  assert.ok(responseSequence,
+    'R249 must surface the same-response R246 event sequence through its R248 frame');
+  assert.equal(responseSequence.sourceResponse.identityKnownness,
+    'same_exact_response_as_r244_snapshot');
+  assert.deepEqual(responseSequence.events.map(event => ({
+    logId: event.logId,
+    responseOrdinal: event.responseOrdinal,
+    eventKind: event.eventKind,
+    actorRef: event.actorRef,
+    targetRef: event.targetRef,
+    actionIndex: event.actionIndex,
+    eventOrder: event.eventOrder,
+    decisionEligible: event.decisionEligible
+  })), [
+    { logId: 1, responseOrdinal: 0, eventKind: null, actorRef: null, targetRef: null,
+      actionIndex: null, eventOrder: null, decisionEligible: false },
+    { logId: 2, responseOrdinal: 1, eventKind: null, actorRef: null, targetRef: null,
+      actionIndex: null, eventOrder: null, decisionEligible: false },
+    { logId: 3, responseOrdinal: 2, eventKind: 'attack', actorRef: 'ally:1', targetRef: 'enemy:1',
+      actionIndex: null, eventOrder: null, decisionEligible: false }
+  ], 'R249 event evidence must preserve response-local position and roster binding without inventing chronology');
+  assert.equal(responseSequence.ordering.actionChronologyAuthenticated, false);
+  assert.equal(responseSequence.readiness.decisionPointReady, false);
+  assert.equal(responseSequence.readiness.wprReady, false);
   assert.equal(observations[0].qualification.extraNetworkRequests, 0);
   assert.equal(observations[0].qualification.transportPayloadReturnedUnchanged, true);
   assert.equal(observations[0].qualification.strategicDecisionAuthorized, false);
