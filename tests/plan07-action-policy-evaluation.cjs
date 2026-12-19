@@ -3587,6 +3587,20 @@ try {
       ply: 1
     });
     const observation = selectorInput.observation;
+    assert.deepEqual(
+      StrategicObservation.getActorObservableR244ProfileBindingTransferDiagnostics(observation),
+      {
+        adapterCapabilityPresent: true,
+        safeUnitCapabilityPresent: true,
+        selectorActorIdentityMatches: true,
+        projectedUnitCapabilityPresent: true,
+        actorRowProfilePresent: true,
+        actorProfileProvenance: 'r244_same_response_declared',
+        actorSourceSideMatchesBinding: true,
+        actorRowCapabilityPresent: true
+      },
+      'the exact adapter capability must survive each private roster/actor projection stage without exposing its token'
+    );
     assert.ok(StrategicObservation.getActorObservableR244ProfileBinding(observation),
       'the actor-observable selector must preserve the adapter-minted capability across both safe snapshots');
     // Retain the original current-response skill row for R420 test binding;
