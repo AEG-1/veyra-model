@@ -242,4 +242,43 @@ assert.ok(poisonedOverflowFailure instanceof TypeError,
   'an empty poisoned Object.entries result cannot bypass computed-stage overflow validation');
 assert.ok(poisonedOverflowFailure.message.includes('damage.stages.afterSkill must be a finite number'));
 
+// Finite-returning replacements of Math intrinsics can silently alter combat
+// scores without producing NaN/Infinity. The deterministic helper and critical
+// rounding must keep their captured arithmetic behavior after same-realm poison.
+const arithmeticPoisonInput = {
+  targetBase: 100,
+  retalBase: 40,
+  armorPenetration: 0.2,
+  targetShield: 10,
+  attackerShield: 5,
+  globalDamageMultiplier: 1,
+  turnBonusMultiplier: 1
+};
+const unpoisonedDamage = deterministicDamage(arithmeticPoisonInput);
+assert.equal(unpoisonedDamage.target.dealt, 90);
+assert.equal(unpoisonedDamage.retaliation.dealt, 27);
+const originalMathDescriptors = Object.fromEntries(
+  ['min', 'max', 'floor'].map(name => [name, Object.getOwnPropertyDescriptor(Math, name)])
+);
+let poisonedDamage;
+let poisonedCrit;
+try {
+  for (const name of ['min', 'max', 'floor']) {
+    Object.defineProperty(Math, name, {
+      ...originalMathDescriptors[name],
+      value: () => 0
+    });
+  }
+  poisonedDamage = deterministicDamage(arithmeticPoisonInput);
+  poisonedCrit = resolveCrit(10, true, 1.5);
+} finally {
+  for (const name of ['min', 'max', 'floor']) {
+    Object.defineProperty(Math, name, originalMathDescriptors[name]);
+  }
+}
+assert.deepEqual(poisonedDamage, unpoisonedDamage,
+  'page-replaced Math min/max/floor must not alter deterministic damage');
+assert.equal(poisonedCrit, 15,
+  'page-replaced Math.floor must not alter critical rounding');
+
 console.log('Armor-penetration crosswalk contract passed: six raw fields preserved, skill/poison/cap behavior, three ignored channels, and target-vs-retaliation asymmetry verified');
