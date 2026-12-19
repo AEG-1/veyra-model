@@ -7100,6 +7100,12 @@ async function main() {
       'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
         + JSON.stringify(capturedPoisonProviderError)
         + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
+    const tauntTransportEvent = capturedPoisonEventEvidence.effectObservations
+      .find(row => row.logId === 16);
+    assert.equal(tauntTransportEvent?.effect, 'Taunt');
+    assert.equal(tauntTransportEvent?.tauntSkill, 'Taunt',
+      'R250 must derive the allowlisted discriminator from R246 row.skill.name; observed='
+        + JSON.stringify(tauntTransportEvent));
     assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1,
       'the recognized earlier Taunt event retains its independent caster-owned alternatives');
     assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 3,
