@@ -772,7 +772,19 @@ function validateCalibrationPlan(
   return expected;
 }
 
+function requireCalibrationPlanCapability(plan, operation) {
+  const capability = isRecord(plan)
+    ? R557_V4_CALIBRATION_AUTHORIZATION_BY_PLAN.get(plan)
+    : null;
+  if (!capability || !capability.calibrationAuthorization) {
+    fail(operation + ' requires the exact source-authorized frozen calibration plan',
+      'R495_V4_PLAN_CAPABILITY_REQUIRED');
+  }
+  return capability;
+}
+
 function reserveCalibrationAttempt(plan, markerPath, Stack = loadModules()) {
+  requireCalibrationPlanCapability(plan, 'calibration attempt reservation');
   const markerCore = {
     schema: ATTEMPT_SCHEMA,
     planSha256: plan.planSha256,
@@ -790,6 +802,7 @@ function reserveCalibrationAttempt(plan, markerPath, Stack = loadModules()) {
   return marker;
 }
 function validateAttemptMarker(marker, plan, Stack = loadModules()) {
+  requireCalibrationPlanCapability(plan, 'calibration attempt validation');
   if (!isRecord(marker) || marker.schema !== ATTEMPT_SCHEMA
       || marker.planSha256 !== plan.planSha256
       || marker.trainingReceiptSha256 !== plan.trainingReceiptSha256
