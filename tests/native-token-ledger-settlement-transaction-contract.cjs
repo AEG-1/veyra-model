@@ -2113,6 +2113,69 @@ function noMutationResolver({ state }) {
     'a rejected built-in Heal resolver must preserve the caller-owned participant roster');
 }
 
+// The built-in Revive resolver also runs after caller action reflection.
+// Its typed same-side rejection must remain own data under the same hostile
+// inherited setter without entering the Revive mutation path.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const originalCodeDescriptor = nativeGetOwn(NativeError.prototype, 'code');
+  let setterCalls = 0;
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  const before = structuredClone(roster);
+  const reviveSkill = skillRules.getSkill('Revive');
+  const reviveAction = {
+    ...action(),
+    skill: reviveSkill,
+    tokenTransition: {
+      cost: reviveSkill.cost,
+      gain: 0,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const hostileAction = new Proxy(reviveAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        nativeDefine(NativeError.prototype, 'code', {
+          configurable: true,
+          set() { setterCalls += 1; }
+        });
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(788),
+      eventKey: 'native-revive-resolver-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (originalCodeDescriptor) nativeDefine(NativeError.prototype, 'code', originalCodeDescriptor);
+    else delete NativeError.prototype.code;
+  }
+  assert.equal(poisoned, true);
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_REVIVE_TARGET_NOT_ALLY',
+    'the default Revive resolver must preserve its precise same-side validation failure');
+  assert.equal(setterCalls, 0,
+    'Revive resolver failures must not invoke inherited Error.prototype.code setters');
+  const codeDescriptor = nativeGetOwn(failure, 'code');
+  assert.ok(codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, 'value'));
+  assert.equal(codeDescriptor.value, 'STRATEGY_REVIVE_TARGET_NOT_ALLY');
+  assert.deepEqual(nativeGetOwn(NativeError.prototype, 'code'), originalCodeDescriptor);
+  assert.deepEqual(roster, before,
+    'a rejected built-in Revive resolver must preserve caller-owned tokens, HP and shields');
+}
+
 // A caller action Proxy can poison Error.prototype before the later
 // attacker validation checks a state-derived crit multiplier. The maintained
 // combatant validator must preserve its exact typed error and unit identity.
