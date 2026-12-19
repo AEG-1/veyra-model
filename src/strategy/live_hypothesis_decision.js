@@ -1525,15 +1525,29 @@ function validateJudgmentSealEffectsPatch({ roster, unitId, path, op, value }) {
     for (let index = 0; index < 2; index += 1) {
       const rowDescriptor = arrayDescriptors[index];
       if (!hasOwnValue(rowDescriptor) || !rowDescriptor.enumerable
-          || !rowDescriptor.value || typeof rowDescriptor.value !== 'object'
-          || LIVE_EMPTY_ARRAY_IS_ARRAY(rowDescriptor.value)) {
+          || !rowDescriptor.value || typeof rowDescriptor.value !== 'object') {
         throw new TypeError('Elemental Dominion effect rows must be enumerable own-data records');
       }
-      const rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(rowDescriptor.value);
+      let rowIsArray;
+      let rowPrototype;
+      try {
+        rowIsArray = LIVE_EMPTY_ARRAY_IS_ARRAY(rowDescriptor.value);
+        if (!rowIsArray) rowPrototype = LIVE_EMPTY_GET_PROTOTYPE_OF(rowDescriptor.value);
+      } catch (_reflectionError) {
+        throw new TypeError('Elemental Dominion effect rows must be safely readable own-data records');
+      }
+      if (rowIsArray) {
+        throw new TypeError('Elemental Dominion effect rows must be enumerable own-data records');
+      }
       if (rowPrototype !== LIVE_EMPTY_OBJECT_PROTOTYPE && rowPrototype !== null) {
         throw new TypeError('Elemental Dominion effect rows must be plain own-data records');
       }
-      const descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(rowDescriptor.value);
+      let descriptors;
+      try {
+        descriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(rowDescriptor.value);
+      } catch (_reflectionError) {
+        throw new TypeError('Elemental Dominion effect rows must be safely readable own-data records');
+      }
       const keys = LIVE_EMPTY_REFLECT_OWN_KEYS(descriptors);
       if (keys.length !== expectedKeys.length) {
         throw new TypeError('Elemental Dominion effect rows require exactly five own data fields');
