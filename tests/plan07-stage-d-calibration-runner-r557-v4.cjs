@@ -115,9 +115,9 @@ assert.ok(calibrationWorkflow.includes(
 ), 'a still-retained attempt artifact must also block a later run');
 assert.ok(calibrationWorkflow.includes('name: ' + calibrationAttemptArtifact),
   'the marker must be uploaded under the artifact name checked by the absence guard');
-assert.match(calibrationWorkflow,
-  /cancel-in-progress:\\s*\\$\\{\\{\\s*github\\.event_name\\s*==\\s*'pull_request'\\s*\\}\\}/,
-  'only PR contract runs may be cancelled; protected-main one-shot execution is not cancellable');
+assert.ok(calibrationWorkflow.includes(
+  "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+), 'only PR contract runs may be cancelled; protected-main one-shot execution is not cancellable');
 
 assert.deepEqual([Runner.TRAINING_ROOT_COUNT, Runner.MODEL_SELECTION_ROOT_COUNT,
   Runner.CALIBRATION_ROOT_COUNT, Runner.FINAL_TEST_ROOT_COUNT], [20, 12, 12, 12]);
