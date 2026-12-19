@@ -304,10 +304,10 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   assert.equal(target.reviveShieldAmount, 0);
 }
 
-// A later DoT write callback may not replace the already-snapshotted Oath
-// cooldown and let the finalizer decrement a different value. The owner-turn
-// prelude and Party AP plan must roll back together when this cross-field
-// mutation is observed at the last pre-write boundary.
+// A Party AP setter callback may not replace the already-snapshotted Oath
+// cooldown and let the finalizer decrement a different value. The Party AP
+// ledger and owner-turn DoT prelude must roll back together when this
+// cross-field mutation is observed during the transactional write pass.
 {
   const target = makeTarget('owner-turn-cooldown-cross-field-mutation', {
     poisonTurns: 1,
@@ -323,7 +323,7 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
   let cooldownMutated = false;
   const proxy = new Proxy(target, {
     set(inner, field, value) {
-      if (field === 'poisonTurns' && !cooldownMutated) {
+      if (field === 'partyArmorPenTurns' && !cooldownMutated) {
         cooldownMutated = true;
         const descriptor = Object.getOwnPropertyDescriptor(inner, 'oathShieldCooldown');
         Object.defineProperty(inner, 'oathShieldCooldown', {
@@ -339,7 +339,7 @@ for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, 2 ** 53, '3', null, true]
       && error.field === 'oathShieldCooldown'
       && error.reason === 'source_changed_during_snapshot');
   assert.equal(cooldownMutated, true,
-    'the Poison writer must exercise a callback after the initial cooldown snapshot');
+    'the Party AP writer must exercise a callback after the initial cooldown snapshot');
   assert.equal(target.oathShieldCooldown, 2,
     'the callback-mutated cooldown must be restored to its original descriptor value');
   assert.equal(target.poisonTurns, 1,
