@@ -716,6 +716,58 @@ assert.deepEqual(
   'score sorting never changes the source-array ordinal used to resolve a candidate'
 );
 
+
+// Page code may install inherited numeric setters on Array.prototype. The
+// projection must publish every slot it creates with captured defineProperty,
+// including merge-sort buffers and the result arrays.
+{
+  const originalIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+  let inheritedSetterCalls = 0;
+  let setterSafeProjection;
+  Object.defineProperty(Array.prototype, '0', {
+    configurable: true,
+    enumerable: false,
+    get() { return undefined; },
+    set() { inheritedSetterCalls += 1; }
+  });
+  try {
+    setterSafeProjection =
+      ReadinessRankings.projectStrategicMovesAcrossReadinessHypothesisRankings({
+        status: 'withheld_readiness_interpretation_sensitivity',
+        source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+        authority: 'observational_only_not_legality',
+        readinessHypotheses: [{
+          id: 'descriptor_ignored',
+          candidateCount: 2,
+          blockedCandidateHandles: [],
+          unknownCandidateHandles: [],
+          unscoredCandidateHandles: []
+        }],
+        baselineAnalysis: {
+          ranking: {
+            rankedCandidates: [
+              {candidateHandle:'candidate:1',status:'ranked',worstCaseScore:0.8,inputOrder:1},
+              {candidateHandle:'candidate:0',status:'ranked',worstCaseScore:0.2,inputOrder:0}
+            ]
+          }
+        }
+      });
+  } finally {
+    if (originalIndexZero) Object.defineProperty(Array.prototype, '0', originalIndexZero);
+    else delete Array.prototype[0];
+  }
+  assert.equal(inheritedSetterCalls, 0,
+    'readiness projection must not dispatch through inherited numeric setters');
+  const setterSafeRows = setterSafeProjection.readinessRankings[0].candidateRankings;
+  assert.deepEqual(setterSafeRows.map(row => [
+    row.candidateHandle, row.candidateIndex, row.rank
+  ]), [['candidate:1',1,1],['candidate:0',0,2]],
+  'setter-safe array publication preserves exact candidate ordinals and ranking');
+  assert.equal(Object.prototype.hasOwnProperty.call(setterSafeProjection.readinessRankings, '0'), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(setterSafeRows, '0'), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(setterSafeRows, '1'), true);
+}
+
 for (const rankedCandidates of [
   [{ candidateHandle: 'candidate:0', status: 'ranked', worstCaseScore: 0.5, inputOrder: 1 }],
   [

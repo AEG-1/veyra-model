@@ -31,6 +31,19 @@ function setHas(set, value) {
   return SAFE_REFLECT_APPLY(SAFE_SET_HAS, set, [value]);
 }
 
+function safeArrayWrite(array, index, value) {
+  SAFE_DEFINE_PROPERTY(array, '' + index, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+}
+
+function safeArrayAppend(array, value) {
+  safeArrayWrite(array, array.length, value);
+}
+
 function nonemptyString(value) {
   return typeof value === 'string'
     && SAFE_REFLECT_APPLY(SAFE_STRING_TRIM, value, []) !== '';
@@ -72,7 +85,7 @@ function sortByWorstCaseScore(rows) {
   const length = rows.length;
   let source = new SAFE_ARRAY(length);
   let target = new SAFE_ARRAY(length);
-  for (let index = 0; index < length; index += 1) source[index] = rows[index];
+  for (let index = 0; index < length; index += 1) safeArrayWrite(source, index, rows[index]);
 
   for (let width = 1; width < length; width *= 2) {
     for (let start = 0; start < length; start += width * 2) {
@@ -83,21 +96,21 @@ function sortByWorstCaseScore(rows) {
       let output = start;
       while (left < middle && right < end) {
         if (source[left].worstCaseScore >= source[right].worstCaseScore) {
-          target[output] = source[left];
+          safeArrayWrite(target, output, source[left]);
           left += 1;
         } else {
-          target[output] = source[right];
+          safeArrayWrite(target, output, source[right]);
           right += 1;
         }
         output += 1;
       }
       while (left < middle) {
-        target[output] = source[left];
+        safeArrayWrite(target, output, source[left]);
         left += 1;
         output += 1;
       }
       while (right < end) {
-        target[output] = source[right];
+        safeArrayWrite(target, output, source[right]);
         right += 1;
         output += 1;
       }
@@ -178,7 +191,7 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
         fail('R422_READINESS_RANKING_CANDIDATE_SCORE_INVALID',
           'an eligible readiness candidate must retain a finite robust policy score');
       }
-      eligibleRows[eligibleRows.length] = candidate;
+      safeArrayAppend(eligibleRows, candidate);
     }
 
     const sortedRows = sortByWorstCaseScore(eligibleRows);
@@ -194,21 +207,21 @@ function projectStrategicMovesAcrossReadinessHypothesisRankings(analysis) {
       const candidate = sortedRows[index];
       const score = candidate.worstCaseScore;
       const rankValue = index === 0 || score !== previousScore ? index + 1 : previousRank;
-      candidateRankings[candidateRankings.length] = {
+      safeArrayAppend(candidateRankings, {
         candidateHandle: candidate.candidateHandle,
         candidateIndex: candidate.inputOrder,
         rank: rankValue,
         worstCaseScore: score
-      };
+      });
       previousScore = score;
       previousRank = rankValue;
     }
 
-    readinessRankings[readinessRankings.length] = {
+    safeArrayAppend(readinessRankings, {
       ...profile,
       rankingMetric: RANKING_METRIC,
       candidateRankings
-    };
+    });
   }
 
   return {
