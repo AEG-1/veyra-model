@@ -10736,10 +10736,3 @@ main().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
-, reconciliation and current-viewer contract tests passed; production remains locked');
-}
-
-main().catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
