@@ -1541,7 +1541,7 @@ export function createVeyraBrowserShadowHost({
     const schema = ownDataValue(raw, 'schema');
     const source = ownDataValue(raw, 'source');
     const authority = ownDataValue(raw, 'authority');
-    if (schema !== 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1'
+    if (schema !== 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v2'
         || source !== 'same-response pvp_battle_state.php me.skills; viewer-private current actor only'
         || authority !== 'observational_only_not_legality'
         || ownDataValue(raw, 'probabilitiesAssigned') !== false
@@ -1659,6 +1659,8 @@ export function createVeyraBrowserShadowHost({
           status: HOST_REFLECT_APPLY(HOST_ARRAY_INCLUDES, profileStatuses, [status]) ? status : 'not_observed',
           candidateCount: boundedDiagnosticInteger(
             ownDataValue(profile, 'candidateCount'), 0, 1000000),
+          mechanicsExcludedCandidateCount: boundedDiagnosticArrayLength(
+            ownDataValue(profile, 'mechanicsExcludedCandidateHandles'), 1000000),
           rankedCandidateCount: rankingCount,
           candidateRankings: HOST_OBJECT_FREEZE(candidateRankings)
         }));
@@ -1699,6 +1701,11 @@ export function createVeyraBrowserShadowHost({
           ownDataValue(observationCoverage, 'boundCandidateCount'), 0, 1000000),
         fullyObservedCandidateCount: boundedDiagnosticInteger(
           ownDataValue(observationCoverage, 'fullyObservedCandidateCount'), 0, 1000000),
+        candidateSetStableAcrossMechanicsWorlds:
+          typeof ownDataValue(observationCoverage, 'candidateSetStableAcrossMechanicsWorlds') === 'boolean'
+            ? ownDataValue(observationCoverage, 'candidateSetStableAcrossMechanicsWorlds') : null,
+        mechanicsExcludedCandidateCount: boundedDiagnosticInteger(
+          ownDataValue(observationCoverage, 'mechanicsExcludedCandidateCount'), 0, 1000000),
         unknownFieldCount: boundedDiagnosticArrayLength(
           ownDataValue(observationCoverage, 'unknownFields'), 1000000)
       }),
@@ -1711,6 +1718,61 @@ export function createVeyraBrowserShadowHost({
           ? recommendationCandidateIndex : null,
         liveSubmissionAuthorized: false
       }),
+      probabilitiesAssigned: false,
+      liveSubmissionAuthorized: false
+    });
+  }
+
+  function summarizeCurrentViewerReadinessSelection(value) {
+    if (!value || typeof value !== 'object'
+        || ownDataValue(value, 'schema')
+          !== 'veyra.strategic_current_viewer_readiness_hypothesis_selection.v2'
+        || ownDataValue(value, 'probabilitiesAssigned') !== false
+        || ownDataValue(value, 'liveSubmissionAuthorized') !== false) return null;
+    const status = ownDataValue(value, 'status');
+    const allowedStatuses = [
+      'selected_robust_candidate',
+      'withheld_invalid_readiness_analysis',
+      'withheld_incomplete_readiness_evidence',
+      'withheld_incomplete_candidate_coverage',
+      'withheld_no_candidate_common_to_all_mechanics_worlds',
+      'withheld_no_candidate_common_to_all_interpretations',
+      'withheld_robust_candidate_tie'
+    ];
+    if (!hostApply(HOST_ARRAY_INCLUDES, allowedStatuses, [status])) return null;
+    const allowedReasons = [
+      'readiness_analysis_identity_or_authority_invalid',
+      'same_response_readiness_or_native_candidate_coverage_incomplete',
+      'duplicate_or_invalid_mechanics_excluded_candidate_identity',
+      'mechanics_world_presence_exclusion_does_not_match_candidate_receipt',
+      'native_candidate_identity_or_mechanics_coverage_unstable',
+      'readiness_interpretation_set_incomplete',
+      'readiness_profile_missing_or_unknown',
+      'readiness_profile_mechanics_exclusion_count_mismatch',
+      'readiness_profile_mechanics_exclusion_identity_mismatch',
+      'readiness_profile_candidate_count_mismatch',
+      'readiness_profile_references_noncommon_candidate',
+      'readiness_profile_duplicate_block_disposition',
+      'no_candidate_is_present_with_a_resolved_outcome_in_every_mechanics_world',
+      'every_all_world_candidate_is_blocked_in_at_least_one_readiness_interpretation',
+      'multiple_common_candidates_share_the_highest_mechanics_worst_case_score',
+      'unique_highest_score_in_readiness_intersection'
+    ];
+    const reasonCode = ownDataValue(value, 'reasonCode');
+    return HOST_OBJECT_FREEZE({
+      schema: 'veyra.strategic_current_viewer_readiness_hypothesis_selection.v2',
+      status,
+      reasonCode: hostApply(HOST_ARRAY_INCLUDES, allowedReasons, [reasonCode])
+        ? reasonCode : null,
+      candidateCount: boundedDiagnosticInteger(
+        ownDataValue(value, 'candidateCount'), 0, 1000000),
+      commonCandidateCount: boundedDiagnosticInteger(
+        ownDataValue(value, 'commonCandidateCount'), 0, 1000000),
+      excludedCandidateCount: boundedDiagnosticInteger(
+        ownDataValue(value, 'excludedCandidateCount'), 0, 1000000),
+      mechanicsExcludedCandidateCount: boundedDiagnosticInteger(
+        ownDataValue(value, 'mechanicsExcludedCandidateCount'), 0, 1000000),
+      candidateSelected: status === 'selected_robust_candidate',
       probabilitiesAssigned: false,
       liveSubmissionAuthorized: false
     });
@@ -1810,10 +1872,12 @@ export function createVeyraBrowserShadowHost({
       || chosenDecisionBasis === 'live_hypothesis_world_union_robust_min_score'
       || chosenDecisionBasis === 'live_hypothesis_conditional_world_union_min_score';
     const rawReadinessSelection = ownDataValue(decision, 'liveCurrentViewerReadinessSelection');
+    const currentViewerReadinessSelection = sourceBindingStatus === 'same_response_bound'
+      ? summarizeCurrentViewerReadinessSelection(rawReadinessSelection) : null;
     const isRecognizedReadinessSelection = chosenDecisionBasis
         === 'current_viewer_readiness_robust_interpretation_intersection_min_score'
       && ownDataValue(rawReadinessSelection, 'schema')
-        === 'veyra.strategic_current_viewer_readiness_hypothesis_selection.v1'
+        === 'veyra.strategic_current_viewer_readiness_hypothesis_selection.v2'
       && ownDataValue(rawReadinessSelection, 'status') === 'selected_robust_candidate'
       && ownDataValue(rawReadinessSelection, 'probabilitiesAssigned') === false
       && ownDataValue(rawReadinessSelection, 'liveSubmissionAuthorized') === false;
@@ -1880,6 +1944,7 @@ export function createVeyraBrowserShadowHost({
         ? HOST_OBJECT_FREEZE({ ...lastReconciliation }) : HOST_OBJECT_FREEZE({ status: 'not_observed' }),
       hypothesisAnalysis,
       ...(currentViewerReadinessRankings ? { currentViewerReadinessRankings } : {}),
+      ...(currentViewerReadinessSelection ? { currentViewerReadinessSelection } : {}),
       multiWorldAnalysis,
       turnCycleObservation: lastTurnCycleObservation,
       turnCycleObservationError: lastTurnCycleObservationError,

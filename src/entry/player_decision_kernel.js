@@ -57,6 +57,10 @@ module.exports = Object.freeze({
     READINESS_RESULT_SCHEMA: strategicHypothesisPolicyConsumer.READINESS_RESULT_SCHEMA,
     scoreStrategicMovesAcrossReadinessHypotheses:
       strategicHypothesisPolicyConsumer.scoreStrategicMovesAcrossReadinessHypotheses,
+    READINESS_SELECTION_RESULT_SCHEMA:
+      strategicHypothesisPolicyConsumer.READINESS_SELECTION_RESULT_SCHEMA,
+    selectRobustCandidateAcrossReadinessHypotheses:
+      strategicHypothesisPolicyConsumer.selectRobustCandidateAcrossReadinessHypotheses,
     READINESS_RANKINGS_RESULT_SCHEMA: currentViewerReadinessRankings.RESULT_SCHEMA,
     scoreStrategicMovesAcrossReadinessHypothesisRankings:
       currentViewerReadinessRankings.scoreStrategicMovesAcrossReadinessHypothesisRankings
