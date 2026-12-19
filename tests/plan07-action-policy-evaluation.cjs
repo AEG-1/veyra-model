@@ -3471,6 +3471,7 @@ try {
       }
       sourceFieldStates[spec.sourceField] = state;
     }
+    sourceFieldStates.hp_max = 'number_positive';
     if (profileOptions.omitSourceLedger !== true) actor.sourceFieldStates = sourceFieldStates;
     const complete = r244Specs.every(spec =>
       sourceFieldStates[spec.sourceField] === 'number_zero'
@@ -3679,44 +3680,55 @@ try {
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceR244, 0);
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 3);
 
-  // A valid channel without a valid own-data maxHP does not get divided by a
-  // fabricated 1. Missing, null, accessor, malformed, zero, negative and non-finite scales all suppress normalized values.
+  // The R244/source denominator is independent from the strictly required
+  // Engine/R455 public.maxHP denominator. Invalid source-scale evidence is
+  // observable without weakening or bypassing the 66-feature R455 contract.
   let invalidScaleGetterCalls = 0;
   const invalidScaleCases = [
     ['missing', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      delete actor.public.maxHP;
+      delete actor.actorPrivateProfile.maxHpScale;
     }, 'Missing'],
     ['null', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      actor.public.maxHP = null;
+      actor.actorPrivateProfile.maxHpScale = null;
     }, 'Null'],
     ['accessor', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      Object.defineProperty(actor.public, 'maxHP', {
+      Object.defineProperty(actor.actorPrivateProfile, 'maxHpScale', {
         configurable: true, enumerable: true,
-        get() { invalidScaleGetterCalls += 1; return 100; }
+        get() { invalidScaleGetterCalls += 1; return { stateCategory: 'known', provenance: 'source_field_state_projection', value: 100 }; }
       });
     }, 'Uninspectable'],
     ['malformed', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      actor.public.maxHP = '100';
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'malformed', provenance: 'source_field_state_projection', state: 'nonempty_string'
+      };
     }, 'Malformed'],
     ['non_finite', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      actor.public.maxHP = Infinity;
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'known', provenance: 'source_field_state_projection', state: 'number_positive', value: Infinity
+      };
     }, 'Malformed'],
     ['malformed_object', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      actor.public.maxHP = { value: 100 };
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'known', provenance: 'source_field_state_projection', state: 'number_positive', value: { value: 100 }
+      };
     }, 'Malformed'],
     ['zero', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      actor.public.maxHP = 0;
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'known', provenance: 'source_field_state_projection', state: 'number_zero', value: 0
+      };
     }, 'Malformed'],
     ['negative', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      actor.public.maxHP = -100;
+      actor.actorPrivateProfile.maxHpScale = {
+        stateCategory: 'known', provenance: 'source_field_state_projection', state: 'number_negative', value: -100
+      };
     }, 'Malformed']
   ];
   for (const [label, mutate] of invalidScaleCases) {
@@ -3725,40 +3737,34 @@ try {
     const scaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
       observation, r244AttackCandidate
     );
-    assert.throws(
-      () => PolicyRuntime.buildActionValueFeatures(observation, r244AttackCandidate),
-      error => error && error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE',
-      label + ': the public R455 feature API remains strict'
+    const r455FeaturesForUnknownSourceScale = PolicyRuntime.buildActionValueFeatures(
+      observation, r244AttackCandidate
     );
-    assert.equal(scaleFeatures.actorHpFraction, 0,
-      label + ': v2 base HP fraction is an explicit zero placeholder');
-    assert.equal(scaleFeatures.actorShieldFraction, 0,
-      label + ': v2 base shield fraction is an explicit zero placeholder');
-    assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleKnown, 0, label + ': maxHP scale is not known');
+    assert.equal(r455FeaturesForUnknownSourceScale.actorHpFraction, 0.8,
+      label + ': R455 still uses the valid Engine/public maxHP denominator');
+    assert.equal(r455FeaturesForUnknownSourceScale.actorShieldFraction, 0,
+      label + ': R455 keeps its ordinary Engine shield fraction');
+    assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleKnown, 0, label + ': source maxHP scale is not known');
     assert.equal(scaleFeatures.actorPrivateR244_maxHpScaleMissing
       + scaleFeatures.actorPrivateR244_maxHpScaleNull
       + scaleFeatures.actorPrivateR244_maxHpScaleMalformed
       + scaleFeatures.actorPrivateR244_maxHpScaleUninspectable, 1,
-    label + ': exactly one invalid scale state is emitted');
+    label + ': exactly one invalid source scale state is emitted');
     assert.equal(scaleFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0,
       label + ': source normalized value is suppressed');
     assert.equal(scaleFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
-      label + ': engine normalized value is suppressed');
+      label + ': source channel never populates the Engine slot');
   }
-  assert.equal(invalidScaleGetterCalls, 0, 'invalid-scale accessor is not invoked');
-  let invalidScaleAccessorCalls = 0;
+  assert.equal(invalidScaleGetterCalls, 0, 'source maxHP scale accessor is never invoked');
   const accessorScaleObservation = structuredClone(r244HighObservation);
   const accessorScaleActor = accessorScaleObservation.units.find(row =>
     row.ref === accessorScaleObservation.perspective.actorRef);
-  Object.defineProperty(accessorScaleActor.public, 'maxHP', {
+  Object.defineProperty(accessorScaleActor.actorPrivateProfile, 'maxHpScale', {
     configurable: true, enumerable: true,
-    get() { invalidScaleAccessorCalls += 1; return 100; }
+    get() { invalidScaleGetterCalls += 1; return { stateCategory: 'known', provenance: 'source_field_state_projection', value: 100 }; }
   });
-  const accessorScaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
-    accessorScaleObservation, r244AttackCandidate
-  );
-  assert.equal(accessorScaleFeatures.actorPrivateR244_maxHpScaleUninspectable, 1);
-  assert.equal(invalidScaleAccessorCalls, 0, 'maxHP accessor is never invoked while classifying scale');
+  PolicyRuntime.buildOwnerPrivateActionValueFeatures(accessorScaleObservation, r244AttackCandidate);
+  assert.equal(invalidScaleGetterCalls, 0, 'source-scale accessor remains unexecuted by the feature provider');
 
   // A caller-created profile envelope is not a SourceResponseIdentity
   // capability. Plausible match/turn/log/actor strings remain untrusted when
@@ -3823,6 +3829,10 @@ try {
   const boundActorRow = boundObservation.units.find(row =>
     row.ref === boundObservation.perspective.actorRef);
   assert.equal(boundActorRow.actorPrivateProfile.provenance, 'r244_same_response_declared');
+  assert.equal(boundActorRow.actorPrivateProfile.maxHpScale.stateCategory, 'known');
+  assert.equal(boundActorRow.actorPrivateProfile.maxHpScale.sourcePath,
+    'teams.ally.players_by_num.1.hp_max');
+  assert.equal(boundActorRow.actorPrivateProfile.maxHpScale.value, 100);
   const boundFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
     boundObservation, r244AttackCandidate
   );
