@@ -137,7 +137,6 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0, expe
   assert.strictEqual(source.defender.effects, defenderEffects,
     'the caller-owned defender effect array remains present on the original combatant');
 }
-}
 
 // A descriptor callback while copying ordinary Slash effect rows must not
 // poison Array#filter and then reach the shared Effects modifier helper.
