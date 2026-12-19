@@ -301,10 +301,23 @@ assert.throws(() => resolveCrit(101, true, Number.POSITIVE_INFINITY), /Invalid c
 
 // Astral secondary splash must not bypass an active Aegis recipient.
 {
-  const attacker = fighter({ id: 'astral-aegis-attacker', side: 'ally' });
-  const primary = fighter({ id: 'astral-aegis-primary', side: 'enemy' });
-  const protectedSecondary = fighter({ id: 'astral-aegis-secondary', side: 'enemy' });
-  const protector = fighter({ id: 'astral-aegis-protector', side: 'enemy' });
+  function aegisFighter(id, side) {
+    return api.effects.makeCombatant({
+      id, side, class: side === 'ally' ? 'Grand Mage' : 'Paladin',
+      maxHP: 100000, hp: 100000, shield: 0,
+      attackCore: 1600, attackEquipment: 0,
+      defenseCore: 100, defenseEquipment: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Mana',
+      tokens: 100, tokensMax: 100, chaosMarks: 0
+    });
+  }
+  const attacker = aegisFighter('astral-aegis-attacker', 'ally');
+  const primary = aegisFighter('astral-aegis-primary', 'enemy');
+  const protectedSecondary = aegisFighter('astral-aegis-secondary', 'enemy');
+  const protector = aegisFighter('astral-aegis-protector', 'enemy');
   api.effects.applyAegisProtectionToRecipients([protectedSecondary], protector);
   assert.equal(protectedSecondary.aegisProtections.length, 1);
   assert.equal(protectedSecondary.aegisProtections[0].protectorId, protector.id);
