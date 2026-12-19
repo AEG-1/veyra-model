@@ -5780,7 +5780,7 @@ function resolveMeteorAtTurnStart(owner, units) {
     const aliveSnapshot = target
       ? readMeteorTargetAliveSnapshot(target, targetId)
       : { alive: false, descriptor: null };
-    pending.push({ meteor, target, targetId, multiplier, aliveSnapshot });
+    effectsArrayPush(pending, { meteor, target, targetId, multiplier, aliveSnapshot });
   }
 
   // Reconfirm every target descriptor after the full roster has been read.
