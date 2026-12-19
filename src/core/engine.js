@@ -1698,6 +1698,10 @@ function snapshotAttackCombatantFields(unit, fields) {
   // Nested effect/Aegis snapshots have their own row read sets, but cannot
   // detect a later top-level Proxy descriptor callback replacing the parent
   // field after its nested value has already been detached.
+  let aegisParentRequested = false;
+  for (let index = 0; index < fields.length; index += 1) {
+    if (fields[index] === 'aegisProtections') aegisParentRequested = true;
+  }
   const descriptors = new ENGINE_ARRAY_CONSTRUCTOR(fields.length);
   let unitId = null;
   for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
@@ -1768,14 +1772,20 @@ function snapshotAttackCombatantFields(unit, fields) {
   }
 
   // Descriptor traps are callbacks. A later field can replace an earlier
-  // top-level effects/targetMarks descriptor after its nested array has passed
-  // validation. Alternate bounded forward/reverse passes so a one-shot drift
-  // in either direction is detected before the detached snapshot is published.
+  // top-level effects/targetMarks/Aegis/source-state descriptor after its
+  // nested value has passed validation. Runic identity aliases deliberately
+  // keep their separate identity+meter fallback protocol.
   for (let pass = 0; pass < 3; pass += 1) {
     const reverse = pass === 1;
     for (let offset = 0; offset < fields.length; offset += 1) {
       const fieldIndex = reverse ? fields.length - 1 - offset : offset;
       const field = fields[fieldIndex];
+      const revalidateParentDescriptor = field === 'effects'
+        || field === 'targetMarks'
+        || field === 'aegisProtections'
+        || field === 'sourceFieldStates'
+        || (field === 'id' && aegisParentRequested);
+      if (!revalidateParentDescriptor) continue;
       let current;
       try {
         current = ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
