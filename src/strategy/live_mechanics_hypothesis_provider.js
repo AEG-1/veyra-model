@@ -20,6 +20,10 @@ const LIVE_MECHANICS_JSON_STRINGIFY = JSON.stringify;
 const LIVE_MECHANICS_MAP_GET = Map.prototype.get;
 const LIVE_MECHANICS_MAP_SET = Map.prototype.set;
 const LIVE_MECHANICS_MAP_HAS = Map.prototype.has;
+const LIVE_MECHANICS_MAP_FOR_EACH = Map.prototype.forEach;
+const LIVE_MECHANICS_OBJECT_ENTRIES = Object.entries;
+const LIVE_MECHANICS_STRING_OBJECT = String;
+const LIVE_MECHANICS_STRING_LOCALE_COMPARE = String.prototype.localeCompare;
 const LIVE_MECHANICS_OBJECT_PROTOTYPE = Object.prototype;
 const LIVE_MECHANICS_NUMBER = Number;
 const LIVE_MECHANICS_NUMBER_IS_FINITE = Number.isFinite;
@@ -65,6 +69,96 @@ function liveMechanicsArrayWrite(array, index, value) {
 function liveMechanicsArrayAppend(array, value) {
   liveMechanicsArrayWrite(array, array.length, value);
   return array.length;
+}
+function liveMechanicsArrayMap(array, callback) {
+  const result = [];
+  result.length = array.length;
+  for (let index = 0; index < array.length; index += 1) {
+    if (index in array) liveMechanicsArrayWrite(result, index, callback(array[index], index, array));
+  }
+  return result;
+}
+function liveMechanicsArrayFilter(array, callback) {
+  const result = [];
+  for (let index = 0; index < array.length; index += 1) {
+    if (index in array && callback(array[index], index, array)) {
+      liveMechanicsArrayAppend(result, array[index]);
+    }
+  }
+  return result;
+}
+function liveMechanicsArraySome(array, callback) {
+  for (let index = 0; index < array.length; index += 1) {
+    if (index in array && callback(array[index], index, array)) return true;
+  }
+  return false;
+}
+function liveMechanicsArrayEvery(array, callback) {
+  for (let index = 0; index < array.length; index += 1) {
+    if (index in array && !callback(array[index], index, array)) return false;
+  }
+  return true;
+}
+function liveMechanicsArrayFind(array, callback) {
+  for (let index = 0; index < array.length; index += 1) {
+    const value = array[index];
+    if (callback(value, index, array)) return value;
+  }
+  return undefined;
+}
+function liveMechanicsArrayFlatMap(array, callback) {
+  const result = [];
+  for (let index = 0; index < array.length; index += 1) {
+    if (!(index in array)) continue;
+    const mapped = callback(array[index], index, array);
+    if (LIVE_MECHANICS_ARRAY_IS_ARRAY(mapped)) {
+      for (let innerIndex = 0; innerIndex < mapped.length; innerIndex += 1) {
+        if (innerIndex in mapped) liveMechanicsArrayAppend(result, mapped[innerIndex]);
+      }
+    } else {
+      liveMechanicsArrayAppend(result, mapped);
+    }
+  }
+  return result;
+}
+function liveMechanicsArrayCopy(array) {
+  const result = [];
+  result.length = array.length;
+  for (let index = 0; index < array.length; index += 1) {
+    if (index in array) liveMechanicsArrayWrite(result, index, array[index]);
+  }
+  return result;
+}
+function liveMechanicsArraySort(array, compare) {
+  // These provider arrays are bounded. Indexed insertion sort preserves the
+  // ordering contract without dispatching through page-owned Array#sort.
+  for (let index = 1; index < array.length; index += 1) {
+    const value = array[index];
+    let cursor = index - 1;
+    while (cursor >= 0 && compare(array[cursor], value) > 0) {
+      liveMechanicsArrayWrite(array, cursor + 1, array[cursor]);
+      cursor -= 1;
+    }
+    liveMechanicsArrayWrite(array, cursor + 1, value);
+  }
+  return array;
+}
+function liveMechanicsMapEntriesArray(map) {
+  const result = [];
+  LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_MAP_FOR_EACH, map, [
+    (value, key) => liveMechanicsArrayAppend(result, [key, value])
+  ]);
+  return result;
+}
+function liveMechanicsMapValuesArray(map) {
+  const result = [];
+  LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_MAP_FOR_EACH, map, [
+    value => liveMechanicsArrayAppend(result, value)
+  ]);
+  return result;
+}
+function liveMechanicsObjectEntries(value) {
+  return LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_OBJECT_ENTRIES, Object, [value]);
 }
 
 
@@ -395,9 +489,9 @@ function reconcileAegisSessionActionRows({
   actionIntervals
 }) {
   if (!LIVE_MECHANICS_ARRAY_IS_ARRAY(actionIntervals)) return null;
-  const intervalStarts = actionIntervals.map(interval => interval?.afterLogId);
-  if (!intervalStarts.every(logId => LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId))) return null;
-  const relevantToAnyRelation = logId => intervalStarts.some(afterLogId => logId > afterLogId);
+  const intervalStarts = liveMechanicsArrayMap(actionIntervals, interval => interval?.afterLogId);
+  if (!liveMechanicsArrayEvery(intervalStarts, logId => LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(logId))) return null;
+  const relevantToAnyRelation = logId => liveMechanicsArraySome(intervalStarts, afterLogId => logId > afterLogId);
 
   const actionLogsById = new Map();
   for (let rowIndex = 0; rowIndex < logRows.length; rowIndex += 1) {
@@ -459,7 +553,10 @@ function reconcileAegisSessionActionRows({
       || !collect(supportObservations, 'support')) return null;
 
   const actionRows = [];
-  for (const [logId, sourceKind] of actionLogsById) {
+  const actionLogEntries = liveMechanicsMapEntriesArray(actionLogsById);
+  for (let entryIndex = 0; entryIndex < actionLogEntries.length; entryIndex += 1) {
+    const logId = actionLogEntries[entryIndex][0];
+    const sourceKind = actionLogEntries[entryIndex][1];
     const observations = liveMechanicsMapGet(observationsByLogId, logId) || [];
     if (observations.length !== 1) return null;
     const observation = observations[0];
@@ -479,7 +576,7 @@ function reconcileAegisSessionActionRows({
       skillName: observation.skillName
     });
   }
-  return actionRows.sort((a, b) => a.logId - b.logId);
+  return liveMechanicsArraySort(actionRows, (a, b) => a.logId - b.logId);
 }
 
 function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleKey, unitsById) {
@@ -617,14 +714,14 @@ function buildLiveMechanicsHypothesisSet({
         && !LIVE_MECHANICS_ARRAY_IS_ARRAY(eventEvidence.attackObservations))) return null;
 
   const nativeByBattleKey = new Map();
-  const nativeMappingEntries = Object.entries(nativeIdToBattleKey);
+  const nativeMappingEntries = liveMechanicsObjectEntries(nativeIdToBattleKey);
   for (let mappingIndex = 0; mappingIndex < nativeMappingEntries.length; mappingIndex += 1) {
     const mappingEntry = nativeMappingEntries[mappingIndex];
     const nativeId = mappingEntry[0];
     const battleKeyValue = mappingEntry[1];
     const battleKey = LIVE_MECHANICS_STRING(battleKeyValue ?? '');
     if (!nativeId || !battleKey || liveMechanicsMapHas(nativeByBattleKey, battleKey)
-        || liveMechanicsArrayIncludes([...nativeByBattleKey.values()], LIVE_MECHANICS_STRING(nativeId))) {
+        || liveMechanicsArrayIncludes(liveMechanicsMapValuesArray(nativeByBattleKey), LIVE_MECHANICS_STRING(nativeId))) {
       throw new TypeError('live hypothesis provider requires a one-to-one native id / page battle-key map');
     }
     liveMechanicsMapSet(nativeByBattleKey, battleKey, LIVE_MECHANICS_STRING(nativeId));
@@ -647,7 +744,7 @@ function buildLiveMechanicsHypothesisSet({
   let hasUnscopedIncompleteStatusObservation = false;
   const judgmentSealSensitivityByRecipient = new Map();
   let judgmentSealAttackCandidateCount = 0;
-  const judgmentSealStatusObservationPairs = (eventEvidence.effectObservations || []).flatMap(row => {
+  const judgmentSealStatusObservationPairs = liveMechanicsArrayFlatMap(eventEvidence.effectObservations || [], row => {
     const source = readOwnDataValue(row, 'source');
     const kind = readOwnDataValue(row, 'kind');
     const rowMatchId = readOwnDataValue(row, 'matchId');
@@ -758,7 +855,7 @@ const aegisObservedLogIds = [];
         // A malformed source-present ledger is not a basis for any hypothesis.
         return null;
       }
-      if (links.some(link => LIVE_MECHANICS_STRING(link.protectorId) === protectorId
+      if (liveMechanicsArraySome(links, link => LIVE_MECHANICS_STRING(link.protectorId) === protectorId
           && link.actionsRemaining > 0)) {
         const evidenceRef = liveRef(matchId, logId);
         let alreadyPresent = false;
@@ -790,9 +887,10 @@ const aegisObservedLogIds = [];
     }
   }
 
-  const aegisHypothesisGroups = [...latestAegisByRecipient.values()]
-    .sort((a, b) => a.logId - b.logId)
-    .map(row => {
+  const aegisHypothesisGroups = liveMechanicsArrayFilter(liveMechanicsArrayMap(
+    liveMechanicsArraySort(liveMechanicsMapValuesArray(latestAegisByRecipient),
+      (a, b) => a.logId - b.logId),
+    row => {
       const evidenceRef = liveRef(matchId, row.logId);
       const observedActions = row.observedProtectorActions || 0;
       const isExtendedDuration = actionsRemaining => actionsRemaining > 1
@@ -820,7 +918,7 @@ const aegisObservedLogIds = [];
         }
         if (!duplicate) liveMechanicsArrayAppend(remaining, candidate);
       }
-      const options = remaining.map(actionsRemaining => ({
+      const options = liveMechanicsArrayMap(remaining, actionsRemaining => ({
         id: actionsRemaining === 0 ? 'no-active-protection-at-current-cursor'
           : 'protector-action-duration-' + actionsRemaining,
         assumption: actionsRemaining === 0
@@ -850,8 +948,7 @@ const aegisObservedLogIds = [];
         evidenceRefs: [evidenceRef],
         options
       };
-    })
-    .filter(Boolean);
+    }), Boolean);
 
   // R423 requires a whole-roster own-data Aegis ledger, but the maintained
   // R244 adapter currently does not project that field. A logged Aegis event
@@ -1102,7 +1199,8 @@ const aegisObservedLogIds = [];
       liveMechanicsArrayAppend(aegisOverkillEvidenceRefs, evidenceRef);
     }
   }
-  aegisOverkillEvidenceRefs.sort();
+  liveMechanicsArraySort(aegisOverkillEvidenceRefs,
+    (left, right) => left === right ? 0 : left < right ? -1 : 1);
   let aegisOverkillPolicyGroups = aegisOverkillEvidenceRefs.length === 0 ? [] : [{
     id: 'aegis-redirect-overkill-allocation',
     rationale: 'The maintained Engine preserves the incoming 50/50 floor/remainder split and rejects when either participant share exceeds available HP. No source evidence selects cap versus overflow redistribution; both are explicit simulator-only alternatives and carry no probability.',
@@ -1180,7 +1278,8 @@ const aegisObservedLogIds = [];
   }
 
   function recordIncompleteStatusObservation(row, disposition, rationale, forceUnclassified = false) {
-    const pair = judgmentSealStatusObservationPairs.find(candidate => candidate.logId === row.logId);
+    const pair = liveMechanicsArrayFind(judgmentSealStatusObservationPairs,
+      candidate => candidate.logId === row.logId);
     if (!pair) return false;
     if (pair.targetId == null) hasUnscopedIncompleteStatusObservation = true;
     else liveMechanicsSetAdd(incompleteStatusRecipients, pair.targetId);
@@ -1241,8 +1340,9 @@ const aegisObservedLogIds = [];
     // identity into a full-response failure in the older typed-effect path.
     if (row && row.kind === 'status'
         && LIVE_MECHANICS_NUMBER_IS_SAFE_INTEGER(row.logId)
-        && judgmentSealStatusObservationPairs.some(pair => pair.logId === row.logId)) {
-      const statusPair = judgmentSealStatusObservationPairs.find(pair => pair.logId === row.logId);
+        && liveMechanicsArraySome(judgmentSealStatusObservationPairs, pair => pair.logId === row.logId)) {
+      const statusPair = liveMechanicsArrayFind(judgmentSealStatusObservationPairs,
+        pair => pair.logId === row.logId);
       const actor = readOwnDataValue(row, 'actor');
       const actorSide = actor.valid ? readOwnDataValue(actor.value, 'side') : { valid: false };
       const sourceActor = statusPair.actorId ? liveMechanicsMapGet(unitsById, statusPair.actorId) : null;
@@ -1627,7 +1727,9 @@ const aegisObservedLogIds = [];
   // Fail the full candidate set closed rather than scoring a partial baseline.
   if (hasUnscopedIncompleteStatusObservation) return null;
   const statusHypothesisGroups = [];
-  for (const sensitivity of statusSensitivityByMechanicRecipient.values()) {
+  const statusSensitivityValues = liveMechanicsMapValuesArray(statusSensitivityByMechanicRecipient);
+  for (let sensitivityIndex = 0; sensitivityIndex < statusSensitivityValues.length; sensitivityIndex += 1) {
+    const sensitivity = statusSensitivityValues[sensitivityIndex];
       if (liveMechanicsSetHas(incompleteStatusRecipients, sensitivity.recipientId)
           || !sensitivity.patchEligible || sensitivity.events.length === 0) continue;
       const eventCount = sensitivity.events.length;
@@ -1845,7 +1947,9 @@ const aegisObservedLogIds = [];
   // current actor/loadout fact. Preserve an expired baseline and one active
   // simulator alternative per distinct rate observed in the pinned corpus.
   const frostfireHypothesisGroups = [];
-  for (const sensitivity of frostfireSensitivityByRecipient.values()) {
+  const frostfireSensitivityValues = liveMechanicsMapValuesArray(frostfireSensitivityByRecipient);
+  for (let sensitivityIndex = 0; sensitivityIndex < frostfireSensitivityValues.length; sensitivityIndex += 1) {
+    const sensitivity = frostfireSensitivityValues[sensitivityIndex];
     if (!sensitivity.patchEligible || sensitivity.events.length === 0) continue;
     // The Effects contract is replacement, not max-clock accumulation:
     // addFrostfire() retains a single active target-scoped effect and the
@@ -2539,11 +2643,13 @@ const aegisObservedLogIds = [];
   // it is still a simulator assumption because the attack row does not prove
   // application. The source-death rule remains unmodeled.
   const judgmentSealHypothesisGroups = [];
-  for (const sensitivity of judgmentSealSensitivityByRecipient.values()) {
+  const judgmentSealSensitivityValues = liveMechanicsMapValuesArray(judgmentSealSensitivityByRecipient);
+  for (let sensitivityIndex = 0; sensitivityIndex < judgmentSealSensitivityValues.length; sensitivityIndex += 1) {
+    const sensitivity = judgmentSealSensitivityValues[sensitivityIndex];
     // A prior status can make only its own recipient's full effects ledger
     // ambiguous. The same two participants in the opposite direction are a
     // distinct recipient and must not suppress this candidate sensitivity.
-    const hasCompetingStatusIdentity = judgmentSealStatusObservationPairs.some(pair => {
+    const hasCompetingStatusIdentity = liveMechanicsArraySome(judgmentSealStatusObservationPairs, pair => {
       const isClassifiedOtherMechanic = liveMechanicsArrayIncludes(['Poison', 'Bleed', 'Burn', 'Taunt', 'Frostfire'], pair.effectName)
         && pair.effectSourceStatus === 'single_field'
         && liveMechanicsArrayIncludes(['effect', 'curse', 'status'], pair.effectSourceField)
@@ -2609,16 +2715,23 @@ const aegisObservedLogIds = [];
     });
   }
 
-  const unmodeledMechanics = [...unmodeledByMechanicTarget.values()]
-    .map(row => ({
+  const unmodeledMechanics = liveMechanicsArraySort(
+    liveMechanicsArrayMap(liveMechanicsMapValuesArray(unmodeledByMechanicTarget), row => ({
       ...row,
-      eventLogIds: row.eventLogIds.sort((a, b) => a - b),
-      evidenceRefs: row.evidenceRefs.sort()
-    }))
-    .sort((a, b) => a.mechanic.localeCompare(b.mechanic)
-      || LIVE_MECHANICS_STRING(a.targetScope ?? 'recipient').localeCompare(LIVE_MECHANICS_STRING(b.targetScope ?? 'recipient'))
-      || LIVE_MECHANICS_STRING(a.recipientId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.recipientId ?? ''))
-      || LIVE_MECHANICS_STRING(a.sourceActorId ?? '').localeCompare(LIVE_MECHANICS_STRING(b.sourceActorId ?? '')));
+      eventLogIds: liveMechanicsArraySort(row.eventLogIds, (a, b) => a - b),
+      evidenceRefs: liveMechanicsArraySort(row.evidenceRefs,
+        (a, b) => a === b ? 0 : a < b ? -1 : 1)
+    })),
+    (a, b) => LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_STRING_LOCALE_COMPARE, a.mechanic, [b.mechanic])
+      || LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_STRING_LOCALE_COMPARE,
+        LIVE_MECHANICS_STRING(a.targetScope ?? 'recipient'),
+        [LIVE_MECHANICS_STRING(b.targetScope ?? 'recipient')])
+      || LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_STRING_LOCALE_COMPARE,
+        LIVE_MECHANICS_STRING(a.recipientId ?? ''),
+        [LIVE_MECHANICS_STRING(b.recipientId ?? '')])
+      || LIVE_MECHANICS_REFLECT_APPLY(LIVE_MECHANICS_STRING_LOCALE_COMPARE,
+        LIVE_MECHANICS_STRING(a.sourceActorId ?? ''),
+        [LIVE_MECHANICS_STRING(b.sourceActorId ?? '')]));
 
   // The strict hypothesis materializer validates Frostfire patches against
   // this detached baseline, not the original event-time roster. Bind patch
@@ -3120,7 +3233,7 @@ function createLiveMechanicsHypothesisSession({
     const roster = LIVE_MECHANICS_ARRAY_IS_ARRAY(input.currentRoster) ? input.currentRoster : [];
     const nativeByBattleKey = new Map();
     const battleKeyByNativeId = new Map();
-    const nativeMappingEntries = Object.entries(input.nativeIdToBattleKey || {});
+    const nativeMappingEntries = liveMechanicsObjectEntries(input.nativeIdToBattleKey || {});
     for (let mappingIndex = 0; mappingIndex < nativeMappingEntries.length; mappingIndex += 1) {
       const mappingEntry = nativeMappingEntries[mappingIndex];
       const nativeId = mappingEntry[0];
@@ -3159,7 +3272,10 @@ function createLiveMechanicsHypothesisSession({
       liveMechanicsArrayAppend(recognizedAegisRows, resolved);
     }
     const actionIntervals = [];
-    for (const [recipientId, relation] of relations) {
+    const relationEntriesForIntervals = liveMechanicsMapEntriesArray(relations);
+    for (let relationIndex = 0; relationIndex < relationEntriesForIntervals.length; relationIndex += 1) {
+      const recipientId = relationEntriesForIntervals[relationIndex][0];
+      const relation = relationEntriesForIntervals[relationIndex][1];
       const recipient = liveMechanicsMapGet(units, recipientId);
       if (!recipient || !liveMechanicsHasOwn(recipient, 'aegisProtections')) {
         liveMechanicsArrayAppend(actionIntervals, {
@@ -3191,12 +3307,15 @@ function createLiveMechanicsHypothesisSession({
         throwIfCoverageIncomplete();
       }
     }
-    const newAegisRows = recognizedAegisRows
-      .slice().sort((a, b) => a.logId - b.logId);
+    const newAegisRows = liveMechanicsArraySort(liveMechanicsArrayCopy(recognizedAegisRows),
+      (a, b) => a.logId - b.logId);
 
     // Advance existing relation clocks using only subsequent, uniquely keyed
     // protector-owned action rows from the contiguous response batch.
-    for (const [recipientId, relation] of relations) {
+    const relationEntriesForAdvance = liveMechanicsMapEntriesArray(relations);
+    for (let relationIndex = 0; relationIndex < relationEntriesForAdvance.length; relationIndex += 1) {
+      const recipientId = relationEntriesForAdvance[relationIndex][0];
+      const relation = relationEntriesForAdvance[relationIndex][1];
       const recipient = liveMechanicsMapGet(units, recipientId);
       if (!recipient) {
         markCoverageIncomplete('aegis_relation_recipient_missing');
@@ -3275,7 +3394,10 @@ function createLiveMechanicsHypothesisSession({
 
     // Count subsequent protector actions after any newly observed casts. The
     // previous cursor ensures the same row is never consumed twice.
-    for (const [recipientId, relation] of relations) {
+    const relationEntriesForActions = liveMechanicsMapEntriesArray(relations);
+    for (let relationIndex = 0; relationIndex < relationEntriesForActions.length; relationIndex += 1) {
+      const recipientId = relationEntriesForActions[relationIndex][0];
+      const relation = relationEntriesForActions[relationIndex][1];
       if (relation.lastProcessedLogId < cursor.lastLogId) {
         for (let actionIndex = 0; actionIndex < actionRows.length; actionIndex += 1) {
         const action = actionRows[actionIndex];
@@ -3291,7 +3413,9 @@ function createLiveMechanicsHypothesisSession({
       }
     }
 
-    for (const relation of relations.values()) {
+    const remainingRelations = liveMechanicsMapValuesArray(relations);
+    for (let relationIndex = 0; relationIndex < remainingRelations.length; relationIndex += 1) {
+      const relation = remainingRelations[relationIndex];
       if (cursor.lastLogId - relation.eventLogId > maxLogSpan) {
         // A retention bound is not proof that the modeled two-action clock
         // expired. The relation remains retained and this session is fail-closed.
@@ -3304,7 +3428,9 @@ function createLiveMechanicsHypothesisSession({
       ? evidence.effectObservations : [];
     if (relations.size === 0 && effectObservations.length === 0) return null;
 
-    const rememberedAegis = [...relations.entries()].map(([recipientId, row]) => {
+    const rememberedAegis = liveMechanicsArrayMap(liveMechanicsMapEntriesArray(relations), entry => {
+      const recipientId = entry[0];
+      const row = entry[1];
       const protector = liveMechanicsMapGet(units, row.protectorId);
       const recipient = liveMechanicsMapGet(units, recipientId);
       if (!protector || !recipient) {
