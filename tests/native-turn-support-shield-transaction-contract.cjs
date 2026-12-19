@@ -680,7 +680,7 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     get(target, field, receiver) {
       if (field === 'id') {
         idReads += 1;
-        if (idReads > 2) throw new Error('Native shield rejection re-read Proxy actor.id');
+        throw new Error('Native shield rejection must not read Proxy actor.id');
       }
       return Reflect.get(target, field, receiver);
     }
@@ -693,8 +693,8 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
       assert.equal(error.reason, 'accessor');
       return true;
     });
-  assert.equal(idReads, 2,
-    'Native error translation must use captured error.unitId and never re-read actor.id');
+  assert.equal(idReads, 0,
+    'Native error translation must use captured error.unitId without dispatching the actor.id getter');
   assert.equal(actor.shield, originalShield);
   assert.deepEqual(Object.getOwnPropertyDescriptor(actor, 'radiantGuardShieldLayer'), accessorDescriptor,
     'rejecting a shield accessor must preserve its original descriptor');
