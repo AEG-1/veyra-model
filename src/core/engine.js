@@ -2694,7 +2694,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (riders.baseDamageMultiplier) skillRiderMultiplier *= riders.baseDamageMultiplier;
   if (riders.perDebuffMultiplier) {
     let countedDebuffs = Math.min(riders.maxDebuffStacks || 3, debuffCount);
-    const ownCondemn = (defender.targetMarks || []).some(m => m.applierId === attackerRead.id && m.source === 'Condemn');
+    const ownCondemn = (defenderModifierRead.targetMarks || []).some(m => m.applierId === attackerRead.id && m.source === 'Condemn');
     if (resolveCombatClass(attackerRead) === 'Inquisitor' && ownCondemn) countedDebuffs = Math.max(0, countedDebuffs - 1);
     skillRiderMultiplier *= 1 + riders.perDebuffMultiplier * countedDebuffs;
   }
@@ -2721,7 +2721,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     outgoingSkillMultiplier *= 2 - hpBeforeCost / attackerRead.maxHP;
   }
 
-  const currentMarks = (defender.targetMarks || []).filter(m => m.applierId === attackerRead.id && m.turns > 0);
+  const currentMarks = (defenderModifierRead.targetMarks || []).filter(m => m.applierId === attackerRead.id && m.turns > 0);
   const markMultiplier = currentMarks.reduce((v, m) => v * (m.multiplier || 1), 1);
 
   const damage = deterministicDamage({
@@ -3841,7 +3841,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // Rebuild from that post-clock state, retaining the early destination check.
     riderEvents.push(...aegisProtectionBatchPlan.reprepare().commit());
   }
-  for (const u of allCombatants) if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
+  for (const u of allCombatants) {
+    // Attacker and defender marks were already detached in the pre-action
+    // modifier snapshots. Reuse those exact rows for both formula evaluation
+    // and owner-action cleanup; do not dispatch through the caller's live
+    // targetMarks Proxy after snapshot validation.
+    const targetMarkRows = u === defender ? defenderModifierRead.targetMarks
+      : u === attackerRead ? attackerModifierRead.targetMarks : u.targetMarks;
+    if (Array.isArray(targetMarkRows)) {
+      u.targetMarks = targetMarkRows.filter(m => m.applierId !== attackerRead.id);
+    }
+  }
   const applyNextActionEffect = (unit, key, multiplier, turns, source = sk.name) => applyTimedModifier(unit, key, multiplier, turns, source, attacker.id);
   switch (sk.name) {
     case 'Taunt': {
