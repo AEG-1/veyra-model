@@ -3757,6 +3757,8 @@ try {
       + scaleFeatures.actorPrivateR244_sourceMaxHpScaleMalformed
       + scaleFeatures.actorPrivateR244_sourceMaxHpScaleUninspectable, 1,
     label + ': exactly one invalid source scale state is emitted');
+    assert.equal(scaleFeatures.actorPrivateR244_engineMaxHpScaleKnown, 1,
+      label + ': valid Engine denominator remains independently known');
     assert.equal(scaleFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0,
       label + ': source normalized value is suppressed');
     assert.equal(scaleFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
@@ -3772,6 +3774,62 @@ try {
   });
   PolicyRuntime.buildOwnerPrivateActionValueFeatures(accessorScaleObservation, r244AttackCandidate);
   assert.equal(invalidScaleGetterCalls, 0, 'source-scale accessor remains unexecuted by the feature provider');
+
+  // Cross the other direction: keep the exact response-bound R244 hp_max
+  // valid while corrupting only the Engine/public maxHP. Source values keep
+  // their source denominator; Engine values are suppressed with Engine-only
+  // scale knownness, while the exported R455 builder rejects the bad divisor.
+  let invalidEngineScaleGetterCalls = 0;
+  const invalidEngineScaleCases = [
+    ['missing', actor => { delete actor.public.maxHP; }, 'Missing'],
+    ['null', actor => { actor.public.maxHP = null; }, 'Null'],
+    ['accessor', actor => {
+      Object.defineProperty(actor.public, 'maxHP', {
+        configurable: true, enumerable: true,
+        get() { invalidEngineScaleGetterCalls += 1; return 100; }
+      });
+    }, 'Uninspectable'],
+    ['malformed', actor => { actor.public.maxHP = '100'; }, 'Malformed'],
+    ['non_finite', actor => { actor.public.maxHP = Infinity; }, 'Malformed'],
+    ['zero', actor => { actor.public.maxHP = 0; }, 'Malformed'],
+    ['negative', actor => { actor.public.maxHP = -100; }, 'Malformed']
+  ];
+  const validBoundScaleObservation = makeSourceBoundR244TrainingObservation(200);
+  for (const [label, mutate] of invalidEngineScaleCases) {
+    const observation = structuredClone(validBoundScaleObservation);
+    const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+    mutate(actor);
+    const features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      observation, r244AttackCandidate
+    );
+    assert.throws(
+      () => PolicyRuntime.buildActionValueFeatures(observation, r244AttackCandidate),
+      error => error && error.code === 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE',
+      label + ': R455 continues rejecting invalid Engine maxHP'
+    );
+    assert.equal(features.actorPrivateR244_sourceMaxHpScaleKnown, 1,
+      label + ': response-bound source scale remains independently known');
+    assert.equal(features.actorPrivateR244_sourceMaxHpScaleMissing, 0);
+    assert.equal(features.actorPrivateR244_engineMaxHpScaleKnown, 0,
+      label + ': invalid Engine scale is not promoted to known');
+    assert.equal(features.actorPrivateR244_engineMaxHpScale
+      + features.actorPrivateR244_engineMaxHpScaleMissing, 0,
+      'there is no generic Engine-scale alias');
+    const engineScaleStates = features.actorPrivateR244_engineMaxHpScaleMissing
+      + features.actorPrivateR244_engineMaxHpScaleNull
+      + features.actorPrivateR244_engineMaxHpScaleMalformed
+      + features.actorPrivateR244_engineMaxHpScaleUninspectable;
+    assert.equal(engineScaleStates, 1,
+      label + ': exactly one Engine maxHP scale state is emitted');
+    assert.equal(features.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2,
+      label + ': the source feature still divides by the bound R244 hp_max');
+    assert.equal(features.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
+      label + ': invalid Engine maxHP suppresses Engine-normalized channels');
+    assert.equal(features.actorHpFraction, 0,
+      label + ': v2 base HP fraction is zero when Engine maxHP is unknown');
+  }
+  assert.equal(invalidEngineScaleGetterCalls, 0,
+    'Engine maxHP accessors are never invoked while capturing v2 scale knownness');
 
   // A caller-created profile envelope is not a SourceResponseIdentity
   // capability. Plausible match/turn/log/actor strings remain untrusted when
@@ -3837,6 +3895,9 @@ try {
 
   assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
     'veyra.owner_private_action_features.r244.v2');
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_NAMES.length, 129);
+  assert.equal(PolicyRuntime.model.featureNames.length, 66);
+  assert.equal(PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length, 195);
   const boundObservation = makeSourceBoundR244TrainingObservation(200);
   const boundActorRow = boundObservation.units.find(row =>
     row.ref === boundObservation.perspective.actorRef);
