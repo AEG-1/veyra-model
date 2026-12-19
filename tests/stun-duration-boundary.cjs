@@ -216,6 +216,38 @@ assert.equal(undefinedDuration.defender.stunTurns, 1);
 const valid = applyEngineStun('stun-duration-engine-valid', true, 4);
 assert.equal(valid.defender.stunTurns, 4);
 
+// The Engine proc receipt uses the committed Stun snapshot returned by the
+// transition, not a fresh ordinary [[Get]] from the caller-owned target.
+{
+  const attacker = fighter('stun-engine-receipt-attacker', 'ally');
+  const target = fighter('stun-engine-receipt-target', 'enemy');
+  let stunGetCalls = 0;
+  const proxyTarget = new Proxy(target, {
+    get(inner, key, receiver) {
+      if (key === 'stunTurns') {
+        stunGetCalls += 1;
+        return 99;
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const result = api.engine.resolveAttack({
+    attacker, defender: proxyTarget, skill: { name: 'Slash' },
+    eventKey: 'stun-engine-receipt-snapshot',
+    rng: new api.triggers.RandomStream(55001),
+    procConfig: [{ name: 'stun-receipt', chance: 1, effect: 'stun', duration: 2 }],
+    combatants: [attacker, proxyTarget],
+    resourceTransition: null, riderOutcomes: {}
+  });
+  const stunProc = result.procs.find(row => row.effect === 'stun');
+  assert.equal(stunProc.applied.status, 'applied');
+  assert.equal(stunProc.applied.turns, 2,
+    'the Engine receipt must report the counter value that was actually committed');
+  assert.equal(stunGetCalls, 0,
+    'the Engine must not reopen the caller-owned Stun counter after its verified write');
+  assert.equal(Object.getOwnPropertyDescriptor(target, 'stunTurns').value, 2);
+}
+
 for (const invalidDuration of [0, null, false, NaN, 1.5, '2', 2 ** 54]) {
   const eventKey = 'stun-duration-engine-invalid-' + String(invalidDuration);
   const attacker = fighter(eventKey + '-attacker', 'ally');
