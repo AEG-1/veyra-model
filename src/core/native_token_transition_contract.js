@@ -498,7 +498,7 @@ function captureOwnStringArrayReadSet(value, label) {
     tokenReadinessFailure(label + '.length', 'invalid_bounded_length');
   }
   const values = [];
-  const descriptors = [];
+  const descriptors = {};
   DEFINE_PROPERTY(descriptors, 'length', {
     value: {
       value: lengthDescriptor.value,
