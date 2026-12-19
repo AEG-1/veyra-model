@@ -1933,7 +1933,7 @@ function sameSupportRecipientPrototypeReadSet(publicSource, captured, fields) {
   }
   return prototype === null;
 }
-function snapshotSupportRecipientPublicState(unit, readSet) {
+function snapshotSupportRecipientPublicState(unit, readSet, extraFields = []) {
   let wrapperDescriptor;
   try {
     wrapperDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
@@ -1955,9 +1955,11 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
   if (publicSource === null || typeof publicSource !== 'object' || isArray) return null;
 
   const fields = [
-    'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut',
-    'attackCore', 'attackEquipment', 'petAttackContribution'
+    'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
   ];
+  for (const field of extraFields) {
+    if (typeof field === 'string' && !fields.includes(field)) fields.push(field);
+  }
   const prototypeReadSet = snapshotSupportRecipientPrototypeReadSet(publicSource, fields);
   if (prototypeReadSet === null) return null;
   const snapshot = Object.create(null);
@@ -1989,7 +1991,8 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
     publicSource,
     fieldDescriptors,
     fieldReadFailures,
-    prototypeReadSet
+    prototypeReadSet,
+    fields
   });
   return snapshot;
 }
@@ -2012,9 +2015,8 @@ function confirmSupportRecipientPublicStateReadSet(readSet) {
     if (!sameSupportRecipientOwnDescriptor(currentWrapper, entry.wrapperDescriptor)) {
       return false;
     }
-    const fields = [
-      'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut',
-      'attackCore', 'attackEquipment', 'petAttackContribution'
+    const fields = entry.fields || [
+      'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
     ];
     if (!sameSupportRecipientPrototypeReadSet(
       entry.publicSource, entry.prototypeReadSet, fields
@@ -2071,7 +2073,8 @@ function applyReviveTargetPreference(profile, input, selected) {
     }
     byRef.set(unit.ref, unit);
     if (unit.side === 'self') {
-      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet));
+      publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, publicReadSet,
+        useDeclaredAttackContribution ? ['attackCore', 'attackEquipment', 'petAttackContribution'] : []));
     }
   }
   if (!confirmSupportRecipientPublicStateReadSet(publicReadSet)) {
