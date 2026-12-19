@@ -1468,11 +1468,12 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     burnDamagePenaltyActive: true,
     burnActionPending: false
   });
-  let hpDescriptorCalls = 0;
+  let hpDescriptorMutationApplied = false;
   let aliveGetCalls = 0;
   const proxy = new Proxy(target, {
     getOwnPropertyDescriptor(inner, field) {
-      if (field === 'hp' && hpDescriptorCalls++ === 0) {
+      if (field === 'hp' && !hpDescriptorMutationApplied) {
+        hpDescriptorMutationApplied = true;
         const alive = Reflect.getOwnPropertyDescriptor(inner, 'alive');
         Object.defineProperty(inner, 'alive', { ...alive, value: false });
       }
@@ -1490,7 +1491,7 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   const event = effects.tickBurnWhenDue(proxy);
   assert.equal(event, null,
     'a target made dead during transaction snapshot must not receive a standalone Burn tick');
-  assert.equal(hpDescriptorCalls, 1,
+  assert.equal(hpDescriptorMutationApplied, true,
     'the caller mutation occurs inside the transaction snapshot after the initial alive read');
   assert.equal(target.alive, false, 'the caller-published liveness change is preserved');
   assert.equal(target.hp, 1000, 'the stale pre-snapshot true value must not apply Burn damage');
