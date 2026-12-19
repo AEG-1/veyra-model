@@ -340,14 +340,15 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
  const owner=fighter({id:'black-sky-accessor-queue-owner',side:'ally',className:'Archer'});
  const target=fighter({id:'black-sky-accessor-queue-target',side:'enemy',className:'Paladin'});
  let getterCalls=0;
- const row={
-  targetId:target.id,turnsRemaining:2,poisonedMultiplier:1.5
- };
+ // Start with an Engine-branded owner, queue and row. Then corrupt only one
+ // own-data field so inspection reaches the accessor check instead of the
+ // earlier untrusted-queue capability boundary.
+ api.effects.addRain(owner,target,10,{turns:2,applyImmediately:false});
+ const row=owner.blackSkyRainQueue[0];
  Object.defineProperty(row,'damage',{
   enumerable:true,configurable:true,
   get(){getterCalls+=1;return 10;}
  });
- owner.blackSkyRainQueue=[row];
  const queue=owner.blackSkyRainQueue;
  const queueDescriptor=Object.getOwnPropertyDescriptor(owner,'blackSkyRainQueue');
  const targetHp=Object.getOwnPropertyDescriptor(target,'hp');
