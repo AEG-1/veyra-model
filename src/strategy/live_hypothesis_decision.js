@@ -2692,7 +2692,6 @@ function resolveTrustedScenarioActionRiderOutcomes(scenario) {
 
 function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
   const policies = resolveTrustedScenarioActionRiderOutcomes(scenario);
-  if (!policies.length) return actions;
   const byExecutionKey = new LIVE_PROVIDER_MAP();
   for (let index = 0; index < policies.length; index += 1) {
     const policy = policies[index];
@@ -2707,10 +2706,20 @@ function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
     liveProviderMapSet(byExecutionKey, policy.candidateExecutionIdentity, policy);
   }
   const output = new LIVE_PROVIDER_ARRAY(actions.length);
+  let uncoveredSpellbreakerCandidateCount = 0;
   for (let index = 0; index < actions.length; index += 1) {
     const action = actions[index];
-    const policy = liveProviderMapGet(byExecutionKey, candidateExecutionIdentity(action));
+    const executionKey = candidateExecutionIdentity(action);
+    const policy = liveProviderMapGet(byExecutionKey, executionKey);
     if (!policy) {
+      // A per-world candidate provider may introduce a valid R445 Spellbreaker
+      // candidate that was absent from the baseline array used to construct
+      // scenario capabilities. Keep it unresolved and count the uncovered
+      // provider occurrence explicitly; never guess a branch or reuse another
+      // target's private outcome policy.
+      if (validateR445SpellbreakerOutcomeCandidate(action, actorId, index)) {
+        uncoveredSpellbreakerCandidateCount += 1;
+      }
       output[index] = action;
       continue;
     }
@@ -2741,7 +2750,7 @@ function applyTrustedScenarioActionRiderOutcomes(actions, actorId, scenario) {
     liveProviderWeakSetAdd(trustedHypothesisOutcomeCandidates, resolved);
     output[index] = resolved;
   }
-  return output;
+  return { actions: output, uncoveredSpellbreakerCandidateCount };
 }
 
 function candidateContractIdentity(action) {
@@ -3567,6 +3576,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   let candidateSetsComplete = true;
   let candidateSetsVary = false;
   let anyUnresolvedOutcome = false;
+  let providerOutcomeUncoveredCandidateWorldCount = 0;
   const providerUnexpandedSpellbreakerExecutionKeys = new LIVE_PROVIDER_SET();
   const providerUnexpandedSpellbreakerWorldIndexes = new LIVE_PROVIDER_SET();
 
@@ -3649,7 +3659,11 @@ function scoreLiveCandidatesAcrossHypotheses({
     if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
       throw new TypeError('each mechanics world must provide a current-viewer candidate array');
     }
-    worldActions = applyTrustedScenarioActionRiderOutcomes(worldActions, actorId, scenarioForConsumer);
+    const outcomeProjection = applyTrustedScenarioActionRiderOutcomes(
+      worldActions, actorId, scenarioForConsumer);
+    worldActions = outcomeProjection.actions;
+    providerOutcomeUncoveredCandidateWorldCount +=
+      outcomeProjection.uncoveredSpellbreakerCandidateCount;
     if (!LIVE_EMPTY_ARRAY_IS_ARRAY(worldActions)) {
       fail('LIVE_HYPOTHESIS_ACTION_OUTCOME_PROJECTION_INVALID',
         'scenario-bound outcome projection must preserve the candidate array');
@@ -4166,6 +4180,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   const candidateSetCoverage = {
     complete: completeWorldPolicyGrid,
     variesAcrossWorlds: candidateSetsVary,
+    providerOutcomeUncoveredCandidateWorldCount,
     allWorlds: liveProviderArrayMap(worldCandidateSets, row => ({
       worldIndex: row.worldIndex,
       scenarioId: row.scenarioId,
