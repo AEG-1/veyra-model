@@ -83,6 +83,9 @@ const DIGEST = value => String(value).repeat(64);
     const poisonedRoot = initialState.find(unit => String(unit.id) === ROOT_ID);
     poisonedRoot.poisonTurns = 3;
     poisonedRoot.poisoned = true;
+    const poisonedLowerMaxHp = initialState.find(unit => String(unit.id) === LOW_HP_ID);
+    poisonedLowerMaxHp.poisonTurns = 3;
+    poisonedLowerMaxHp.poisoned = true;
     return {
       scenarioId,
       sourceMatchId: 'synthetic-' + scenarioId,
@@ -314,11 +317,16 @@ const DIGEST = value => String(value).repeat(64);
     assert.equal(firstResponse.skill, 'Venom Rend');
     const expectedTarget = cell.opponentPolicyIdentity.id === compound.id ? ROOT_ID : FRONT_ID;
     assert.equal(firstResponse.targetId, expectedTarget,
-      'both worlds retain the same poisoned controlled-side target; only R395 uses the canonical rider to prefer it over the low-HP unpoisoned target');
+      'R395 must narrow to known Poison targets then select the greater canonical maxHP rider; R376 retains the low-HP unpoisoned target');
     if (expectedTarget === ROOT_ID) {
-      const before = firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === ROOT_ID);
-      assert.ok(before && before.poisonTurns > 0 && before.poisoned === true,
-        'the R395 target choice must be supported by same-world, same-decision public Poison state');
+      const beforeRoot = firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === ROOT_ID);
+      const beforeLowerMaxHp = firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === LOW_HP_ID);
+      assert.ok(beforeRoot && beforeRoot.poisonTurns > 0 && beforeRoot.poisoned === true,
+        'the selected R395 target must carry same-world, same-decision public Poison state');
+      assert.ok(beforeLowerMaxHp && beforeLowerMaxHp.poisonTurns > 0 && beforeLowerMaxHp.poisoned === true,
+        'the alternative lower-maxHP target is also poisoned, so the compound choice exercises R388 rather than only R384');
+      assert.ok(beforeRoot.maxHP > beforeLowerMaxHp.maxHP,
+        'the Engine trace must contain two poisoned candidates with distinct current maxHP values');
     }
     assert.equal(cell.candidateOutcomes[0].candidateHandle, 'candidate:0');
     assert.equal(cell.candidateOutcomes[0].complete, true);
