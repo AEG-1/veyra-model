@@ -94,7 +94,8 @@ function runOwnerPrivateActionValueResearch(options = {}) {
   const providerBinding = result.providerBindings?.actionFeatures;
   if (!providerBinding || providerBinding.id !== PROVIDER_ID
       || providerBinding.configSha256 !== PROVIDER_CONFIG_SHA256
-      || !/^[a-f0-9]{64}$/i.test(providerBinding.implementationSha256 || '')) {
+      || providerBinding.implementationSha256
+        !== PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256) {
     fail('Engine learning pipeline did not retain the exact private feature-provider binding',
       'OWNER_PRIVATE_ACTION_PROVIDER_BINDING_MISMATCH');
   }
@@ -112,6 +113,9 @@ function runOwnerPrivateActionValueResearch(options = {}) {
   const modelArtifact = Object.freeze({
     schema: RESEARCH_MODEL_SCHEMA,
     featureSchema: FEATURE_SCHEMA,
+    providerId: PROVIDER_ID,
+    providerVersion: PROVIDER_VERSION,
+    providerConfigSha256: PROVIDER_CONFIG_SHA256,
     featureNames: Object.freeze(model.featureNames.slice()),
     providerBinding: Object.freeze({ ...providerBinding }),
     model
@@ -135,6 +139,9 @@ function createOwnerPrivateActionValueResearchRuntime(researchRun) {
       || researchRun.providerVersion !== PROVIDER_VERSION
       || researchRun.providerConfigSha256 !== PROVIDER_CONFIG_SHA256
       || !researchRun.modelArtifact || !researchRun.result
+      || researchRun.modelArtifact.providerId !== PROVIDER_ID
+      || researchRun.modelArtifact.providerVersion !== PROVIDER_VERSION
+      || researchRun.modelArtifact.providerConfigSha256 !== PROVIDER_CONFIG_SHA256
       || researchRun.result.schema !== 'veyra.engine_learning_pipeline_r369.v1') {
     fail('a completed, version-matched owner-private action-value research run is required',
       'OWNER_PRIVATE_ACTION_RESEARCH_ARTIFACT_INVALID');
@@ -146,6 +153,8 @@ function createOwnerPrivateActionValueResearchRuntime(researchRun) {
       || pairedBaseline.selection?.attemptCount !== researchRun.result.evaluation?.oracleRows
       || !resultBinding || resultBinding.id !== PROVIDER_ID
       || resultBinding.configSha256 !== PROVIDER_CONFIG_SHA256
+      || resultBinding.implementationSha256
+        !== PolicyRuntime.OWNER_PRIVATE_ACTION_RESEARCH_PROVIDER_IMPLEMENTATION_SHA256
       || resultBinding.implementationSha256 !== researchRun.modelArtifact.providerBinding?.implementationSha256
       || researchRun.result.artifacts?.actionValue?.model?.modelSha256
         !== researchRun.modelArtifact.model?.modelSha256) {
