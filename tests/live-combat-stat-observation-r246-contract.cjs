@@ -1141,6 +1141,57 @@ assert.equal(nonAttackBatch.effectObservations[0].formula.attack_core_base, form
   assert.equal(explicitNull.effectSource.fieldState, 'null');
 }
 
+// Taunt attribution crosses the R246 boundary only as an exact, own-data
+// discriminator. Private, unrelated, missing and accessor-backed skill names
+// never create a lifecycle identity; a non-Taunt effect cannot reuse the name.
+{
+  function observeEffect(effect, skill, includeSkill = true) {
+    const payload = makePayload({ effect }, 'status');
+    if (includeSkill) payload.new_logs[0].details.skill = skill;
+    else delete payload.new_logs[0].details.skill;
+    const batch = extractLiveCombatStatObservationsResearch246(payload);
+    assert.equal(batch.effectObservations.length, 1);
+    return batch.effectObservations[0];
+  }
+
+  const taunt = observeEffect('Taunt', { name: 'Taunt' });
+  assert.equal(taunt.tauntSkill, 'Taunt');
+  const rampage = observeEffect('Taunt', { name: 'Rampage Howl' });
+  assert.equal(rampage.tauntSkill, 'Rampage Howl');
+
+  for (const [effect, skill, includeSkill] of [
+    ['Taunt', { name: 'PRIVATE_TAUNT_SKILL' }, true],
+    ['Taunt', { name: 'Curse' }, true],
+    ['Taunt', null, true],
+    ['Taunt', null, false],
+    ['Poison', { name: 'Taunt' }, true],
+    ['Taunt', 'not-a-skill-record', true]
+  ]) {
+    const observation = observeEffect(effect, skill, includeSkill);
+    assert.equal(Object.hasOwn(observation, 'tauntSkill'), false,
+      'non-allowlisted skill/effect combinations must not receive a Taunt discriminator');
+  }
+
+  let skillNameGetterCalls = 0;
+  const accessorSkill = {};
+  Object.defineProperty(accessorSkill, 'name', {
+    enumerable: true,
+    get() {
+      skillNameGetterCalls += 1;
+      return 'Taunt';
+    }
+  });
+  const accessorPayload = makePayload({ effect: 'Taunt' }, 'status');
+  accessorPayload.new_logs[0].details.skill = accessorSkill;
+  assert.throws(
+    () => extractLiveCombatStatObservationsResearch246(accessorPayload),
+    error => error && error.code === 'R246_LOG_GRAPH_ACCESSOR_INVALID',
+    'an accessor-backed source skill name is rejected by the captured R246 graph boundary'
+  );
+  assert.equal(skillNameGetterCalls, 0,
+    'the nested skill-name accessor is never invoked');
+}
+
 // Keep the Engine arithmetic contract separate from R246 observation:
 // these tests exercise the canonical model functions, not historical parity.
 const combatMath = require('../src/core/combat_math.js');

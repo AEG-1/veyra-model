@@ -336,6 +336,24 @@ function readObservedSkillName(row) {
   }
   return nameField;
 }
+
+// Only Taunt effect rows may consume the transport's minimized Taunt
+// discriminator. Keep the general skill reader independent so a similarly
+// named skill on Poison/Bleed/other events cannot become Taunt identity.
+function readObservedTauntSkillName(row) {
+  const projected = readOwnDataValue(row, 'tauntSkill');
+  if (!projected.present) return readObservedSkillName(row);
+  if (!projected.valid) return projected;
+  if (projected.value == null) return { valid: true, present: false };
+  // A well-formed but unrecognized string is still valid source data. The
+  // caller's exact allowlist comparison below will keep it unmodeled and never
+  // copy the private value into policy output. Accessors/non-strings remain
+  // invalid at readOwnDataValue / this type check.
+  if (typeof projected.value === 'string') {
+    return { valid: true, present: true, value: projected.value };
+  }
+  return { valid: false, present: true };
+}
 function readOwnNonemptyText(value, field) {
   const result = readOwnDataValue(value, field);
   return result.valid && typeof result.value === 'string' && result.value.trim() ? result.value : null;
@@ -1343,20 +1361,36 @@ const aegisObservedLogIds = [];
       lastTauntEffectObservationLogId = row.logId;
       if (liveMechanicsSetHas(seenTauntCandidateLogIds, row.logId)) return null;
       liveMechanicsSetAdd(seenTauntCandidateLogIds, row.logId);
-      const skillNameField = readObservedSkillName(row);
+      const skillNameField = readObservedTauntSkillName(row);
+      // A caller-supplied malformed/accessor-backed raw skill record is not a
+      // typed Taunt event. Preserve the provider's null/no-candidate contract
+      // rather than retaining it as if the R246 own-data minimizer had approved
+      // a scalar marker. Missing/unknown but well-formed identity remains
+      // unmodeled evidence and never creates a lifecycle patch.
       if (!skillNameField.valid) return null;
-      const isRampageHowl = skillNameField.present
-        && skillNameField.value === 'Rampage Howl';
+      const isExplicitTauntSkill = skillNameField.present
+        && (skillNameField.value === 'Taunt' || skillNameField.value === 'Rampage Howl');
+      if (!isExplicitTauntSkill) {
+        // The R246 passive/status effect label alone does not identify which
+        // skill created the Taunt-like row. Missing, null, malformed and
+        // unrelated skill identities cannot be assigned the ordinary one-turn
+        // Taunt lifecycle or the longer Rampage Howl alternatives.
+        recordUnmodeledMechanic('Taunt', recipientId, row.logId,
+          'A same-response passive/status row names a Taunt effect but does not carry explicit own-data skill.name equal to Taunt or Rampage Howl. Preserve its actor/target/log identity as unmodeled evidence; do not infer a caster-owned duration or emit a Taunt state patch.',
+          sourceActorId, 'taunt_skill_identity_unestablished');
+        continue;
+      }
+      const isRampageHowl = skillNameField.value === 'Rampage Howl';
       recordUnmodeledMechanic('Taunt', recipientId, row.logId,
         isRampageHowl
           ? 'A same-response passive/status Taunt event names Rampage Howl and binds the logged actor, target, response match and cursor. It does not prove a non-evaded cast, rider application or full Rage consumption before resource gain. The logged target is not established as the aura holder.'
-          : 'A same-response passive/status event identifies a Taunt candidate effect and binds the logged actor, logged target, response match and log cursor. The logged target is not established as the aura holder. The maintained Engine models Taunt as a one-owner-action caster-owned tuple; bounded active/inactive worlds are simulator assumptions only and do not establish that the event applied.',
+          : 'A same-response passive/status Taunt event explicitly names Taunt and binds the logged actor, target, response match and cursor. It does not prove application; the maintained Engine models a one-owner-action caster-owned tuple and bounded active/inactive worlds are simulator assumptions only. The logged target is not established as the aura holder.',
         sourceActorId, 'application_and_taunt_lifecycle_unresolved');
       liveMechanicsArrayAppend(tauntCandidateEvents, {
         sourceActorId,
         recipientId,
         logId: row.logId,
-        skillName: isRampageHowl ? 'Rampage Howl' : 'Taunt'
+        skillName: skillNameField.value
       });
       continue;
     }
