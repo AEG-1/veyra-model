@@ -769,4 +769,747 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
     'the caller-published counter must not be overwritten by the stale Engine decrement');
 }
 
+// Recipient-owned clocks use the same descriptor-verified row/parent
+// transaction as applier-owned clocks. A no-op Proxy write must reject before
+// the owner-end prelude can consume its other status state.
+{
+  const row = timedRow(2, null);
+  const proxyRow = new Proxy(row, {
+    set(inner, key, value, receiver) {
+      if (key === 'turns') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  const target = fighter('timed-recipient-noop-row-write', 'ally', [proxyRow]);
+  const originalEffects = target.effects;
+  const originalTurns = Object.getOwnPropertyDescriptor(row, 'turns');
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.dotOwnerStartTicksApplied = true;
+  const before = {
+    poisonTurns: Object.getOwnPropertyDescriptor(target, 'poisonTurns'),
+    poisoned: Object.getOwnPropertyDescriptor(target, 'poisoned'),
+    burnTurns: Object.getOwnPropertyDescriptor(target, 'burnTurns'),
+    burnDamagePenaltyActive: Object.getOwnPropertyDescriptor(target, 'burnDamagePenaltyActive'),
+    burnActionPending: Object.getOwnPropertyDescriptor(target, 'burnActionPending'),
+    dotOwnerStartTicksApplied: Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied')
+  };
+
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'write_failure');
+  assert.strictEqual(target.effects, originalEffects);
+  assert.strictEqual(target.effects[0], proxyRow);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTurns);
+  for (const [field, descriptor] of Object.entries(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'a rejected recipient timer must not consume owner-end field ' + field);
+  }
+}
+
+// A later Party AP write can fail after the recipient timer commit. The
+// committed timer rows/parent must roll back together with the existing
+// DoT/Burn/phase and Party AP transaction state.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-party-ap-rollback', 'ally', [row]);
+  const originalEffects = target.effects;
+  const originalTurns = Object.getOwnPropertyDescriptor(row, 'turns');
+  Object.assign(target, {
+    poisonTurns: 2,
+    poisoned: true,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    bleedStacks: 2,
+    bleedTurns: 2,
+    dotOwnerStartTicksApplied: true,
+    tauntTurnsRemaining: 2,
+    tauntSkipNextOwnerEnd: false,
+    tauntSource: 'Taunt',
+    miracleThreadHealCut: 2,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 2,
+    partyArmorPenBuff: 0.10,
+    partyArmorPenApplierId: 'timed-recipient-party-applier',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 0.10
+  });
+  const beforeFields = [
+    'poisonTurns', 'poisoned', 'burnTurns', 'burnDamagePenaltyActive',
+    'burnActionPending', 'bleedStacks', 'bleedTurns',
+    'dotOwnerStartTicksApplied', 'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd',
+    'tauntSource', 'miracleThreadHealCut', 'oathShieldCooldown',
+    'partyArmorPenTurns', 'partyArmorPenBuff', 'partyArmorPenApplierId',
+    'partyArmorPenSkipNextOwnerEnd', 'armorPenBuff'
+  ];
+  const beforeDescriptors = Object.fromEntries(beforeFields.map(field =>
+    [field, Object.getOwnPropertyDescriptor(target, field)]));
+  const proxyTarget = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      if (key === 'partyArmorPenTurns') return false;
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.field === 'partyArmorPenTurns');
+  assert.strictEqual(target.effects, originalEffects,
+    'the timed-effect parent returns to its original identity after Party AP rejects');
+  assert.strictEqual(target.effects[0], row);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTurns,
+    'the recipient-owned timer returns to its exact pre-owner-end descriptor');
+  for (const [field, descriptor] of Object.entries(beforeDescriptors)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'a later owner-end failure restores ' + field);
+  }
+}
+
+// The source array is part of the owner-end timer read set. A phase-marker
+// callback that appends a new effect after the timer snapshot must not have
+// that caller-published row erased by the stale filtered replacement.
+{
+  const originalRow = timedRow(2, null);
+  const sourceRows = [originalRow];
+  const target = fighter('timed-recipient-source-array-drift', 'ally', sourceRows);
+  target.dotOwnerStartTicksApplied = true;
+  const publishedRow = timedRow(4, 'other-caster');
+  let published = false;
+  const proxyTarget = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      if (key === 'dotOwnerStartTicksApplied'
+          && descriptor.value === false && !published) {
+        published = true;
+        Object.defineProperty(sourceRows, '1', {
+          value: publishedRow,
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
+      }
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === null
+      && error.field === 'effects.length'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true,
+    'the owner-start phase callback must publish the new source row after snapshot');
+  assert.strictEqual(target.effects, sourceRows,
+    'the original effects parent remains authoritative after drift is rejected');
+  assert.strictEqual(target.effects[0], originalRow);
+  assert.strictEqual(target.effects[1], publishedRow,
+    'the caller-published row remains reachable after the timer transaction aborts');
+  assert.equal(originalRow.turns, 2,
+    'source-array drift is rejected before any recipient timer decrement');
+  assert.equal(publishedRow.turns, 4);
+}
+
+// Timed modifier filtering also pins the consumed row fields. A late
+// callback cannot reclassify a recipient-owned clock as applier-owned after
+// the owner-turn snapshot and still let the stale decrement commit.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-applier-id-drift', 'ally', [row]);
+  const originalEffects = target.effects;
+  target.dotOwnerStartTicksApplied = true;
+  let published = false;
+  const proxyTarget = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      if (key === 'dotOwnerStartTicksApplied'
+          && descriptor.value === false && !published) {
+        published = true;
+        Object.defineProperty(row, 'applierId', {
+          ...Object.getOwnPropertyDescriptor(row, 'applierId'),
+          value: 'other-caster'
+        });
+      }
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'applierId'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(published, true);
+  assert.strictEqual(target.effects, originalEffects);
+  assert.equal(row.turns, 2,
+    'the original recipient clock is not decremented after its owner changes');
+  assert.equal(row.applierId, 'other-caster',
+    'the caller-published ownership change remains visible after rejection');
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
+// A zero-turn row is filtered from the next effects parent. Its duration
+// descriptor therefore remains a source read (not a write target): if a later
+// owner-turn callback reactivates it, reject before publishing the stale
+// filtered array so the caller's live row remains reachable.
+{
+  const row = timedRow(0, null);
+  const target = fighter('timed-recipient-zero-row-reactivation', 'ally', [row]);
+  const originalEffects = target.effects;
+  target.dotOwnerStartTicksApplied = true;
+  let reactivated = false;
+  const proxyTarget = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      if (key === 'dotOwnerStartTicksApplied'
+          && descriptor.value === false && !reactivated) {
+        reactivated = true;
+        Object.defineProperty(row, 'turns', {
+          ...Object.getOwnPropertyDescriptor(row, 'turns'),
+          value: 1
+        });
+      }
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(reactivated, true);
+  assert.strictEqual(target.effects, originalEffects);
+  assert.strictEqual(target.effects[0], row);
+  assert.equal(row.turns, 1,
+    'the caller-published active clock remains reachable after the transaction aborts');
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
+// A descriptor-valid Mana Shield layer Proxy that acknowledges but drops
+// the nested owner-turn clock write must abort the complete owner-end prelude.
+// The root Mana counter is staged first, exercising partial shield rollback.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-mana-shield-rollback', 'ally', [row]);
+  target.manaShieldLayer = {
+    remaining: 0,
+    grantedTotal: 100,
+    turnsRemaining: 2
+  };
+  target.manaShieldTurns = 2;
+  const rawLayer = target.manaShieldLayer;
+  const proxyLayer = new Proxy(rawLayer, {
+    set(inner, key, value, receiver) {
+      if (key === 'turnsRemaining') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  target.manaShieldLayer = proxyLayer;
+  Object.assign(target, {
+    poisonTurns: 2,
+    poisoned: true,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    bleedStacks: 2,
+    bleedTurns: 2,
+    dotOwnerStartTicksApplied: true,
+    miracleThreadHealCut: 2,
+    oathShieldCooldown: 2,
+    partyArmorPenTurns: 2,
+    partyArmorPenBuff: 0.10,
+    partyArmorPenApplierId: 'timed-recipient-mana-shield-applier',
+    partyArmorPenSkipNextOwnerEnd: false,
+    armorPenBuff: 0.10
+  });
+
+  const originalEffects = target.effects;
+  const originalTurns = Object.getOwnPropertyDescriptor(row, 'turns');
+  const fields = [
+    'shield', 'manaShieldTurns', 'manaShieldLayer',
+    'poisonTurns', 'poisoned', 'burnTurns', 'burnDamagePenaltyActive',
+    'burnActionPending', 'bleedStacks', 'bleedTurns', 'dotOwnerStartTicksApplied',
+    'miracleThreadHealCut', 'oathShieldCooldown',
+    'partyArmorPenTurns', 'partyArmorPenBuff', 'partyArmorPenApplierId',
+    'partyArmorPenSkipNextOwnerEnd', 'armorPenBuff'
+  ];
+  const before = Object.fromEntries(fields.map(field =>
+    [field, Object.getOwnPropertyDescriptor(target, field)]));
+  const layerTurns = Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining');
+
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_SHIELD_STATE_INVALID'
+      && error.field === 'manaShieldLayer.turnsRemaining'
+      && error.reason === 'write_failure');
+  assert.strictEqual(target.effects, originalEffects,
+    'recipient timed-effect parent remains unchanged after a shield transition rejects');
+  assert.strictEqual(target.effects[0], row);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTurns,
+    'recipient timed-effect counter remains at its original descriptor');
+  assert.strictEqual(target.manaShieldLayer, proxyLayer,
+    'the original Mana Shield layer identity remains published');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining'), layerTurns,
+    'the nested Mana Shield layer clock remains unchanged');
+  for (const [field, descriptor] of Object.entries(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'owner-turn rejection restores exact descriptor for ' + field);
+  }
+}
+
+// The shield ledger intentionally normalizes explicit null aggregate and
+// Revive fields to zero. Owner-turn transactional verification must pin those
+// exact null descriptors without rejecting the normalized value.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-null-shield-fields', 'ally', [row]);
+  for (const field of ['shield', 'reviveShieldTurns', 'reviveShieldAmount']) {
+    Object.defineProperty(target, field, {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: null
+    });
+  }
+  const before = Object.fromEntries(
+    ['shield', 'reviveShieldTurns', 'reviveShieldAmount'].map(field =>
+      [field, Object.getOwnPropertyDescriptor(target, field)])
+  );
+
+  const result = api.effects.advanceOwnerTurn(target);
+  assert.equal(row.turns, 1,
+    'the recipient-owned timer still advances with explicit null shield observations');
+  assert.equal(result.effects, 1);
+  for (const [field, descriptor] of Object.entries(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'null shield observation remains exact after owner-turn expiry: ' + field);
+  }
+}
+
+// The original descriptor-only shield-ledger snapshot remains authoritative
+// after Mana/Oath validators access nested Proxy layers. A getter trap that
+// changes remaining to another otherwise-valid amount must abort owner-end
+// before recipient timer, DoT, shield, or Party AP state is committed.
+for (const kind of ['mana', 'oath']) {
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-' + kind + '-layer-get-drift', 'ally', [row]);
+  target.shield = 100;
+  const rawLayer = kind === 'mana'
+    ? { remaining: 50, grantedTotal: 100, turnsRemaining: 2 }
+    : { remaining: 50, capacity: 100, turnsRemaining: 2 };
+  let changed = false;
+  const proxyLayer = new Proxy(rawLayer, {
+    get(inner, key, receiver) {
+      if (key === 'remaining' && !changed) {
+        changed = true;
+        const descriptor = Object.getOwnPropertyDescriptor(inner, 'remaining');
+        Object.defineProperty(inner, 'remaining', { ...descriptor, value: 60 });
+        return 60;
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  if (kind === 'mana') {
+    target.manaShieldLayer = proxyLayer;
+    target.manaShieldTurns = 2;
+  } else {
+    target.oathShieldLayer = proxyLayer;
+  }
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.partyArmorPenTurns = 2;
+  target.partyArmorPenBuff = 0.10;
+  target.partyArmorPenApplierId = 'layer-get-drift-caster';
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0.10;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(row, 'turns');
+  const layerField = kind === 'mana' ? 'manaShieldLayer' : 'oathShieldLayer';
+  const originalLayerDescriptor = Object.getOwnPropertyDescriptor(target, layerField);
+  const beforeFields = [
+    'shield', 'manaShieldTurns', 'manaShieldLayer', 'oathShieldLayer',
+    'poisonTurns', 'poisoned', 'burnTurns', 'burnDamagePenaltyActive',
+    'burnActionPending', 'dotOwnerStartTicksApplied', 'miracleThreadHealCut',
+    'oathShieldCooldown', 'partyArmorPenTurns', 'partyArmorPenBuff',
+    'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd', 'armorPenBuff'
+  ];
+  const beforeDescriptors = Object.fromEntries(beforeFields.map(field =>
+    [field, Object.getOwnPropertyDescriptor(target, field)]));
+
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_SHIELD_STATE_INVALID'
+      && error.field === layerField
+      && error.reason === 'source_changed_after_preflight');
+  assert.equal(changed, true,
+    kind + ' nested get trap must run during the existing validator');
+  assert.strictEqual(target.effects, originalEffects);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTimer);
+  assert.strictEqual(Object.getOwnPropertyDescriptor(target, layerField).value, proxyLayer);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, layerField), originalLayerDescriptor);
+  assert.equal(rawLayer.remaining, 60,
+    'the caller-published nested layer update remains visible after rejection');
+  for (const [field, descriptor] of Object.entries(beforeDescriptors)) {
+    if (field === layerField) continue;
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'snapshot drift aborts before owner-turn field changes: ' + field);
+  }
+}
+
+// The final callback-capable prelude write is the DoT phase marker.
+// Its Proxy trap must not be allowed to republish a valid-but-unplanned Poison
+// clock that becomes the new expected owner-turn status baseline.
+{
+  const target = fighter('owner-turn-phase-marker-mutates-poison', 'ally', []);
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 1;
+  target.oathShieldCooldown = 1;
+  target.partyArmorPenTurns = 0;
+  target.partyArmorPenBuff = 0;
+  target.partyArmorPenApplierId = null;
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0;
+
+  const originalPoison = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const originalPoisoned = Object.getOwnPropertyDescriptor(target, 'poisoned');
+  const originalPhase = Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied');
+  let crossFieldMutation = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, field, descriptor) {
+      if (field === 'dotOwnerStartTicksApplied'
+          && descriptor.value === false && !crossFieldMutation) {
+        crossFieldMutation = true;
+        const poisonDescriptor = Object.getOwnPropertyDescriptor(inner, 'poisonTurns');
+        Object.defineProperty(inner, 'poisonTurns', {
+          ...poisonDescriptor, value: 9
+        });
+      }
+      return Reflect.defineProperty(inner, field, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED'
+      && error.field === 'poisonTurns'
+      && error.reason === 'rollback_failure');
+  assert.equal(crossFieldMutation, true,
+    'the phase-marker Proxy callback must run after the planned Poison decrement');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), {
+    ...originalPoison, value: 9
+  }, 'rollback preserves and reports the caller-published Poison value instead of overwriting it');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisoned'), originalPoisoned,
+    'the failed owner-turn retains the paired legacy Poison flag');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'dotOwnerStartTicksApplied'), originalPhase,
+    'the failed owner-turn restores the original DoT phase marker');
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.bleedTurns, 2);
+  assert.equal(target.bleedStacks, 2);
+  assert.equal(target.miracleThreadHealCut, 1);
+  assert.equal(target.oathShieldCooldown, 1);
+}
+
+// A nested Mana layer rollback callback can run after the DoT/owner-status
+// descriptors have already been restored. Revalidate those statuses after the
+// timed-effect rollback too, so a shield Proxy cannot silently republish Poison
+// state outside the failed owner-turn transaction.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-shield-rollback-cross-status', 'ally', [row]);
+  const rawLayer = { remaining: 0, grantedTotal: 100, turnsRemaining: 2 };
+  let poisonedFromShieldRollback = false;
+  const proxyLayer = new Proxy(rawLayer, {
+    set(inner, key, value) {
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      const accepted = Reflect.defineProperty(inner, key, descriptor);
+      if (key === 'turnsRemaining' && descriptor.value === 2
+          && inner.turnsRemaining === 2 && !poisonedFromShieldRollback) {
+        poisonedFromShieldRollback = true;
+        target.poisonTurns = 9;
+      }
+      return accepted;
+    }
+  });
+  target.manaShieldLayer = proxyLayer;
+  target.manaShieldTurns = 2;
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.partyArmorPenTurns = 2;
+  target.partyArmorPenBuff = 0.10;
+  target.partyArmorPenApplierId = 'shield-rollback-caster';
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0.10;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(row, 'turns');
+  const originalPoison = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const originalManaTurns = Object.getOwnPropertyDescriptor(target, 'manaShieldTurns');
+  const originalLayerTurns = Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining');
+  const proxyTarget = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      // Party AP commits use the descriptor destination path, not [[Set]].
+      // Reject its planned decrement so the test enters the outer rollback.
+      if (key === 'partyArmorPenTurns' && descriptor.value === 1) return false;
+      return Reflect.defineProperty(inner, key, descriptor);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxyTarget), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED'
+      && error.field === 'poisonTurns'
+      && error.reason === 'rollback_failure');
+  assert.equal(poisonedFromShieldRollback, true,
+    'the nested Mana layer rollback callback must mutate Poison after status rollback');
+  assert.strictEqual(target.effects, originalEffects,
+    'recipient timer parent is restored before cross-state rollback validation');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTimer,
+    'recipient timer row is restored even when a later status rollback check fails');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'manaShieldTurns'), originalManaTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining'), originalLayerTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), {
+    ...originalPoison, value: 9
+  }, 'the callback-published Poison state is reported, not silently overwritten');
+}
+
+// The timed-effect commit can also reject before it returns its retained
+// rollback handle. A subsequent shield rollback callback must still be checked
+// against the original status snapshot, after the timer transaction restored
+// its own failed row/parent writes.
+{
+  const rawRow = timedRow(2, null);
+  const proxyRow = new Proxy(rawRow, {
+    set(inner, key, value, receiver) {
+      if (key === 'turns') return true;
+      return Reflect.set(inner, key, value, receiver);
+    }
+  });
+  const target = fighter('timed-recipient-inner-commit-cross-status', 'ally', [proxyRow]);
+  const rawLayer = { remaining: 0, grantedTotal: 100, turnsRemaining: 2 };
+  let poisonedFromShieldRollback = false;
+  const proxyLayer = new Proxy(rawLayer, {
+    set(inner, key, value) {
+      return Reflect.set(inner, key, value, inner);
+    },
+    defineProperty(inner, key, descriptor) {
+      const accepted = Reflect.defineProperty(inner, key, descriptor);
+      if (key === 'turnsRemaining' && descriptor.value === 2
+          && inner.turnsRemaining === 2 && !poisonedFromShieldRollback) {
+        poisonedFromShieldRollback = true;
+        target.poisonTurns = 9;
+      }
+      return accepted;
+    }
+  });
+  target.manaShieldLayer = proxyLayer;
+  target.manaShieldTurns = 2;
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(rawRow, 'turns');
+  const originalPoison = Object.getOwnPropertyDescriptor(target, 'poisonTurns');
+  const originalManaTurns = Object.getOwnPropertyDescriptor(target, 'manaShieldTurns');
+  const originalLayerTurns = Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining');
+
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED'
+      && error.field === 'poisonTurns'
+      && error.reason === 'rollback_failure');
+  assert.equal(poisonedFromShieldRollback, true,
+    'the shield rollback callback must run after the failed timer commit rolled back its own writes');
+  assert.strictEqual(target.effects, originalEffects,
+    'the failed inner timer commit preserves the original effects parent');
+  assert.strictEqual(target.effects[0], proxyRow);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRow, 'turns'), originalTimer,
+    'the failed inner timer commit restores the original row descriptor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'manaShieldTurns'), originalManaTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawLayer, 'turnsRemaining'), originalLayerTurns);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'poisonTurns'), {
+    ...originalPoison, value: 9
+  }, 'the final owner-state guard reports rather than overwrites the callback-published Poison descriptor');
+}
+
+// The Party AP cross-status validator is itself callback-capable. When it
+// observes Poison after Party AP turns were decremented, its Proxy descriptor
+// trap must not be able to republish the already-checked Party AP counter and
+// let owner-end return success. Run that callback before the complete Party AP
+// read-set sweep so the republished counter is detected inside the transaction.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-party-ap-cross-status-callback', 'ally', [row]);
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.partyArmorPenTurns = 2;
+  target.partyArmorPenBuff = 0.10;
+  target.partyArmorPenApplierId = 'party-ap-cross-status-caster';
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0.10;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(row, 'turns');
+  const beforeFields = [
+    'poisonTurns', 'poisoned', 'burnTurns', 'burnDamagePenaltyActive',
+    'burnActionPending', 'bleedStacks', 'bleedTurns', 'dotOwnerStartTicksApplied',
+    'miracleThreadHealCut', 'oathShieldCooldown', 'partyArmorPenTurns',
+    'partyArmorPenBuff', 'partyArmorPenApplierId', 'partyArmorPenSkipNextOwnerEnd',
+    'armorPenBuff'
+  ];
+  const before = Object.fromEntries(beforeFields.map(field =>
+    [field, Object.getOwnPropertyDescriptor(target, field)]));
+  let partyApWriteStarted = false;
+  let republished = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      const accepted = Reflect.defineProperty(inner, key, descriptor);
+      if (key === 'partyArmorPenTurns' && descriptor.value === 1) {
+        partyApWriteStarted = true;
+      }
+      return accepted;
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (partyApWriteStarted && key === 'poisonTurns' && !republished) {
+        republished = true;
+        const descriptor = Reflect.getOwnPropertyDescriptor(inner, 'partyArmorPenTurns');
+        Reflect.defineProperty(inner, 'partyArmorPenTurns', {
+          ...descriptor, value: 9
+        });
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  assert.throws(() => api.effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_PARTY_AP_WRITE_FAILED'
+      && error.field === 'partyArmorPenTurns');
+  assert.equal(republished, true,
+    'the Poison descriptor callback must run after the Party AP counter write');
+  assert.strictEqual(target.effects, originalEffects,
+    'callback-published Party AP drift cannot let recipient timer expiry commit');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(row, 'turns'), originalTimer,
+    'the recipient-owned timer is rolled back when Party AP verification detects drift');
+  for (const [field, descriptor] of Object.entries(before)) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), descriptor,
+      'failed cross-status validation restores the original owner-turn descriptor ' + field);
+  }
+}
+
+// Count the callback-capable Poison descriptor reads made by the Party AP
+// transaction itself. A ninth read would only be possible from the old extra
+// post-commit status sweep. Arm a one-shot Party AP republish on that read:
+// the current implementation must return from the verified transaction
+// without ever invoking the callback outside its rollback boundary.
+{
+  const row = timedRow(2, null);
+  const target = fighter('timed-recipient-no-post-party-ap-descriptor-callback', 'ally', [row]);
+  target.poisonTurns = 2;
+  target.poisoned = true;
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.bleedStacks = 2;
+  target.bleedTurns = 2;
+  target.dotOwnerStartTicksApplied = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.partyArmorPenTurns = 2;
+  target.partyArmorPenBuff = 0.10;
+  target.partyArmorPenApplierId = 'party-ap-post-commit-read-caster';
+  target.partyArmorPenSkipNextOwnerEnd = false;
+  target.armorPenBuff = 0.10;
+
+  const originalEffects = target.effects;
+  const originalTimer = Object.getOwnPropertyDescriptor(row, 'turns');
+  let partyApWriteStarted = false;
+  let poisonDescriptorReads = 0;
+  let republishedAfterCommit = false;
+  const proxy = new Proxy(target, {
+    defineProperty(inner, key, descriptor) {
+      const accepted = Reflect.defineProperty(inner, key, descriptor);
+      if (key === 'partyArmorPenTurns' && descriptor.value === 1) {
+        partyApWriteStarted = true;
+      }
+      return accepted;
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (partyApWriteStarted && key === 'poisonTurns') {
+        poisonDescriptorReads += 1;
+        // Three Party AP writes each receive two mixed-set inspections, then
+        // the transaction executes its two complete final sweeps: 8 callbacks.
+        // The removed outer post-commit validation used to produce read 9.
+        if (poisonDescriptorReads === 9) {
+          republishedAfterCommit = true;
+          const descriptor = Reflect.getOwnPropertyDescriptor(inner, 'partyArmorPenTurns');
+          Reflect.defineProperty(inner, 'partyArmorPenTurns', {
+            ...descriptor, value: 9
+          });
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+
+  const result = api.effects.advanceOwnerTurn(proxy);
+  assert.equal(result.partyArmorPenTurns, 1);
+  assert.equal(target.partyArmorPenTurns, 1,
+    'the Party AP ledger remains at its transaction-verified postcondition');
+  assert.equal(poisonDescriptorReads, 8,
+    'there must be no ninth callback-capable owner-status sweep after Party AP commit returns');
+  assert.equal(republishedAfterCommit, false,
+    'a Proxy descriptor trap cannot republish Party AP after its rollback boundary');
+  assert.strictEqual(target.effects[0], row);
+  assert.equal(row.turns, 1,
+    'recipient-owned timer expiry commits exactly once with Party AP');
+  assert.equal(target.poisonTurns, 1);
+  assert.equal(target.burnTurns, 1);
+  assert.equal(target.bleedTurns, 1);
+  assert.equal(target.miracleThreadHealCut, 0);
+  assert.equal(target.oathShieldCooldown, 1);
+  assert.strictEqual(target.effects === originalEffects, false,
+    'successful recipient timer expiry publishes its verified filtered parent');
+}
+
 console.log('Timed modifier contract passed: own-data clocks are validated and bounded, observed read-set drift aborts without losing the tested source updates.');
