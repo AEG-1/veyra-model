@@ -441,6 +441,98 @@ function coercionSentinel(counter, label) {
   assert.ok(before, 'the fixture is a JSON-shaped response');
 }
 
+// Current-viewer resource wire states are retained independently from
+// the page's optimistic || defaults, and explicit duplicate resources must
+// agree with the exact same-response turn-owner roster row.
+{
+  const payload = battlePayload();
+  payload.me.tokens = 0;
+  payload.me.advanced_resource = 0;
+  payload.me.advanced_resource_max = 100;
+  const normalized = normalize(payload);
+  assert.deepEqual(normalized.me.sourceFieldStates, {
+    tokens: 'number_zero',
+    advanced_resource: 'number_zero',
+    advanced_resource_max: 'number_positive',
+    advanced_resource_name: 'absent'
+  });
+  assert.deepEqual(normalized.decision.clientActionChecks.uiFallbackApplied, {
+    tokenBalance: true,
+    advancedResource: true,
+    advancedResourceMax: false
+  }, 'the actual UI || fallback is marked even when the source value is explicit zero');
+}
+
+{
+  const payload = battlePayload();
+  payload.me.tokens = null;
+  payload.me.advanced_resource = undefined;
+  payload.me.advanced_resource_max = null;
+  const normalized = normalize(payload);
+  assert.deepEqual(normalized.me.sourceFieldStates, {
+    tokens: 'null',
+    advanced_resource: 'undefined',
+    advanced_resource_max: 'null',
+    advanced_resource_name: 'absent'
+  });
+  assert.deepEqual(normalized.decision.clientActionChecks.uiFallbackApplied, {
+    tokenBalance: true,
+    advancedResource: true,
+    advancedResourceMax: true
+  });
+}
+
+for (const [meField, mismatch, rosterField] of [
+  ['tokens', 1, 'tokens'],
+  ['advanced_resource', 1, 'advanced_resource'],
+  ['advanced_resource_max', 99, 'advanced_resource_max']
+]) {
+  const payload = battlePayload();
+  payload.me[meField] = mismatch;
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_ACTOR_RESOURCE_MISMATCH'
+      && error.field === meField
+      && error.meSourcePath === 'me.' + meField
+      && error.rosterSourcePath === 'teams.ally.players_by_num.1.' + rosterField
+      && error.valueType === 'numeric_mismatch',
+    meField + ' duplicate resource must not contradict the current turn roster'
+  );
+}
+
+// Unknown, null and malformed viewer-side copies do not fill or overwrite the
+// Engine roster. Only its own same-response source row can seed native state.
+{
+  const payload = battlePayload();
+  payload.me.tokens = 9;
+  payload.me.advanced_resource = 25;
+  payload.me.advanced_resource_max = 100;
+  const row = payload.teams.ally.players_by_num['1'];
+  delete row.tokens;
+  delete row.advanced_resource;
+  delete row.advanced_resource_max;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.sourceFieldStates.tokens, 'absent');
+  assert.equal(actor.sourceFieldStates.advanced_resource, 'absent');
+  assert.equal(actor.sourceFieldStates.advanced_resource_max, 'absent');
+  assert.equal(Object.hasOwn(actor, 'tokens'), false);
+  assert.equal(Object.hasOwn(actor, 'resource'), false);
+  assert.equal(Object.hasOwn(actor, 'resourceMax'), false);
+}
+
+{
+  const payload = battlePayload();
+  payload.me.tokens = '0';
+  const normalized = normalize(payload);
+  assert.equal(normalized.me.sourceFieldStates.tokens, 'nonempty_string',
+    'a numeric-looking viewer string remains distinguishable from a JSON number');
+  assert.equal(normalized.teams.ally[0].tokensFieldState, 'number_zero',
+    'the roster source state remains independently typed');
+}
+
 // The controlled skill inventory is exposed to the belief provider only
 // through an R244-owned WeakMap sidecar on the exact normalized response object.
 {
