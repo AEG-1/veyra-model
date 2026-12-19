@@ -4308,6 +4308,7 @@ function runPairedCounterfactualSimulations({
       randomization: 'deterministic_no_luck_channels; randomSeed retained as paired scenario identity only',
       supportedMechanics: [
         'catalogue-derived canonical attack-skill dispatch with explicit per-action cost ledgers',
+        'explicit own-data exploitTrait attacker state passed into the Engine capped per-debuff attack rider; no trait state is inferred',
         'native Frostfire, Poison, Burn, Bleed and Stun owner-turn lifecycle with guaranteed caller-supplied proc outcomes',
         'seven already-modeled timed modifier families with owner-action expiry',
         'source-owned Brand of Guilt and Death Mark 1.25 target marks; consumed on the applier next attack even when that attack selects another target',
