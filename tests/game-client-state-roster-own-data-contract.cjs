@@ -441,9 +441,8 @@ function coercionSentinel(counter, label) {
   assert.ok(before, 'the fixture is a JSON-shaped response');
 }
 
-// Current-viewer resource wire states are retained independently from
-// the page's optimistic || defaults, and explicit duplicate resources must
-// agree with the exact same-response turn-owner roster row.
+// Current-viewer UI resource wire states are kept separate from per-unit
+// Native ledgers, with the frontend's optimistic || defaults preserved.
 {
   const payload = battlePayload();
   payload.me.tokens = 0;
@@ -546,6 +545,43 @@ function coercionSentinel(counter, label) {
   assert.equal(actor.resourceMax, 100);
   assert.equal(actor.sourceFieldStates.tokens, 'number_positive');
   assert.equal(actor.sourceFieldStates.advanced_resource, 'number_positive');
+}
+
+// Only the page panel that consumes Advanced Resource gets those inputs
+// attached to its affordance. Heal-grid candidates still carry the global
+// viewer token precheck, but do not claim to consume the attack-panel meter gate.
+{
+  const payload = battlePayload();
+  payload.me.tokens = 3;
+  payload.me.advanced_resource = 0;
+  payload.me.advanced_resource_max = 100;
+  payload.me.skills = [{
+    id: 'heal-grid-1',
+    name: 'Heal',
+    target: 'ally_alive',
+    cost: 2,
+    resource_cost: 25,
+    requires_full_resource: 1
+  }];
+  const normalized = normalize(payload);
+  assert.equal(normalized.clientActionCandidates.length, 1);
+  const candidate = normalized.clientActionCandidates[0];
+  assert.equal(candidate.skillName, 'Heal');
+  assert.deepEqual(candidate.clientInputEvidence, {
+    tokenBalance: {
+      sourcePath: 'me.tokens',
+      sourceState: 'number_positive',
+      value: 3,
+      fallbackApplied: false,
+      temporalScope: 'same_response_viewer_ui_precheck'
+    }
+  });
+  assert.equal(Object.hasOwn(candidate.clientInputEvidence, 'advancedResource'), false);
+  assert.equal(Object.hasOwn(candidate.clientInputEvidence, 'advancedResourceMax'), false);
+  assert.equal(candidate.clientDisableReasons.includes('client_requires_full_advanced_resource'), false,
+    'the Heal panel does not use the skillsGrid full-meter UI check');
+  assert.equal(candidate.clientDisableReasons.includes('client_advanced_resource_below_skill_cost'), false,
+    'the Heal panel does not use the skillsGrid resource-cost UI check');
 }
 
 // Unknown, null and malformed viewer-side copies do not fill or overwrite the
