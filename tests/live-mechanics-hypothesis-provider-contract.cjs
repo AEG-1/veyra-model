@@ -1570,6 +1570,29 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     assert.deepEqual(savedGetOwnPropertyDescriptor(String.prototype, 'trim'), originalTrim);
     assert.deepEqual(savedGetOwnPropertyDescriptor(Object, 'freeze'), originalFreeze);
   }
+
+  // A new owner is the other legitimate history boundary. Even an invalid
+  // first batch for that verified new match cannot retain the prior match's
+  // relations or sticky coverage failure.
+  {
+    const ownerChangeSession = createLiveMechanicsHypothesisSession({
+      decisionModule: LiveHypothesisDecision
+    });
+    ownerChangeSession(input);
+    const invalidNewOwnerEvidence = structuredClone(otherActorBatch);
+    invalidNewOwnerEvidence.matchId = '7002';
+    invalidNewOwnerEvidence.cursor.status = 'response_batch_has_cursor_gaps';
+    assert.equal(ownerChangeSession({
+      ...input,
+      matchId: 7002,
+      turnNo: 5,
+      eventEvidence: invalidNewOwnerEvidence
+    }), null);
+    assert.equal(ownerChangeSession.getStatus().matchId, null);
+    assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0);
+    assert.equal(ownerChangeSession.getStatus().coverageComplete, true,
+      'a verified match change cleanly retires the previous session history');
+  }
 }
 
 
@@ -2437,9 +2460,9 @@ const rampageHowlAttackObservation = {
     }
   });
   assert.equal(statusResult, null,
-    'an accessor-backed raw status skill record is not a typed Taunt event');
+    'an accessor-backed R246 status skill name cannot qualify as a typed Taunt event');
   assert.equal(skillNameGetterCalls, 0,
-    'status classification inspects the nested skill name descriptor without invoking its getter');
+    'status classification must inspect the nested skill name descriptor without invoking it');
 
   const hostileAttack = {
     ...rampageHowlAttackObservation,
@@ -3738,10 +3761,9 @@ assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.so
   row.mechanic === 'Judgment Seal' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(44)),
 'a distinct final Seal attack remains independently visible');
 
-// Frostfire is also a separate mechanic from Judgment Seal. Its unresolved
-// target-owned damage ledger must remain visible without being misread as an
-// already-active damage_taken modifier that suppresses an independent Seal
-// sensitivity for the same recipient.
+// Frostfire is a distinct target-owned damage ledger from Judgment Seal's
+// applier-owned damage_taken modifier. Both sensitivities should compose as a
+// Cartesian product without either patch overwriting the other's state.
 const judgmentSealSameRecipientFrostfireEvidence = {
   ...judgmentSealSameRecipientPoisonEvidence,
   effectObservations: [{
@@ -3750,9 +3772,8 @@ const judgmentSealSameRecipientFrostfireEvidence = {
     actor: { key: 'enemy:1', side: 'enemy' },
     target: { key: 'ally:2', side: 'ally' },
     effect: 'Frostfire',
-    // The shared formula contract does not establish the target/protector
-    // subtraction stage. Keep this Aegis-redirected row classified but
-    // unmodeled while testing its independence from Judgment Seal.
+    // Keep both documented damage-stage readings, each with its own rate
+    // evidence qualification, while the source formula stage stays unresolved.
     formula: {
       target_damage_dealt: 1000,
       aegis_redirected_protector_post_shield_hp_damage: 250
@@ -3764,15 +3785,32 @@ const sameRecipientFrostfireKeepsSealSensitivity = buildLiveMechanicsHypothesisS
   currentRoster: sameRecipientPoisonRoster,
   eventEvidence: judgmentSealSameRecipientFrostfireEvidence
 });
-assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.hypothesisGroupCount, 1,
-  'a classified Frostfire event does not suppress an independent same-recipient Seal sensitivity');
-assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.generatedScenarioCount, 2);
+assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.hypothesisGroupCount, 2,
+  'Aegis Frostfire and Judgment Seal produce independent same-recipient groups');
+assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.generatedScenarioCount, 42,
+  'the 21 Frostfire alternatives compose with both independent Seal alternatives');
+assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.optionCoverageComplete, true);
 assert.deepEqual(
   sameRecipientFrostfireKeepsSealSensitivity.coverage.optionCoverageByGroup[
     'judgment-seal-recipient-warrior-2-44'
   ],
   ['no-active-modifier-at-current-cursor', 'active-applier-owned-one-action-clock']
 );
+const sameRecipientFrostfireOptions =
+  sameRecipientFrostfireKeepsSealSensitivity.coverage.optionCoverageByGroup[
+    'frostfire-recipient-warrior-2-log-43'
+  ];
+assert.equal(sameRecipientFrostfireOptions.length, 21);
+assert.ok(sameRecipientFrostfireOptions.includes('expired-before-decision-cursor'));
+assert.ok(sameRecipientFrostfireOptions.includes(
+  'active-historical-rate-600-aegis-target-damage-recipient-local'));
+assert.ok(sameRecipientFrostfireOptions.includes(
+  'active-historical-rate-600-aegis-target-damage-recipient-local-one-turn-remaining'));
+assert.ok(sameRecipientFrostfireOptions.includes(
+  'active-historical-rate-600-aegis-target-damage-includes-protector-share'));
+assert.ok(sameRecipientFrostfireOptions.includes(
+  'active-historical-rate-600-aegis-target-damage-includes-protector-share-one-turn-remaining'));
+
 assert.deepEqual(
   sameRecipientFrostfireKeepsSealSensitivity.coverage.unmodeledMechanics.map(row => [
     row.mechanic, row.recipientId, row.eventLogIds
@@ -3781,18 +3819,49 @@ assert.deepEqual(
     ['Frostfire', 'warrior-2', [43]],
     ['Judgment Seal', 'warrior-2', [44]]
   ],
-  'Frostfire and Judgment Seal remain separately attributed; the Frostfire rate/damage ledger is still unresolved'
+  'Frostfire and Judgment Seal remain separately attributed while formula, rate and lifecycle uncertainties remain visible'
 );
-assert.deepEqual(
-  sameRecipientFrostfireKeepsSealSensitivity.scenarios.map(scenario =>
-    scenario.initialState.find(unit => unit.id === 'warrior-2').effects
-  ),
-  [[], [{
-    key: 'damage_taken', multiplier: 1.32, turns: 1,
-    source: 'Judgment Seal', applierId: 'rogue-1'
-  }]],
-  'the only finite sensitivity patch is the Seal alternative, never a Frostfire patch'
-);
+
+// Every combined world carries one option from each mechanic. Frostfire only
+// writes frostfireEffects; Seal only writes effects. The product must retain
+// both independent choices in every scenario.
+let activeFrostfireWorldCount = 0;
+let expiredFrostfireWorldCount = 0;
+let activeSealWorldCount = 0;
+for (const scenario of sameRecipientFrostfireKeepsSealSensitivity.scenarios) {
+  const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+  const frostfireTrace = scenario.hypothesisTrace.find(row =>
+    row.groupId === 'frostfire-recipient-warrior-2-log-43');
+  const sealTrace = scenario.hypothesisTrace.find(row =>
+    row.groupId === 'judgment-seal-recipient-warrior-2-44');
+  assert.ok(frostfireTrace && sealTrace,
+    'each scenario must retain both independent mechanic choices');
+  const frostfireActive = Array.isArray(recipient.frostfireEffects)
+    && recipient.frostfireEffects.length === 1;
+  const sealActive = sealTrace.optionId === 'active-applier-owned-one-action-clock';
+  assert.equal(
+    frostfireActive,
+    frostfireTrace.optionId !== 'expired-before-decision-cursor',
+    'only active Frostfire options materialize the Frostfire ledger'
+  );
+  assert.deepEqual(
+    recipient.effects,
+    sealActive ? [{
+      key: 'damage_taken', multiplier: 1.32, turns: 1,
+      source: 'Judgment Seal', applierId: 'rogue-1'
+    }] : [],
+    'only the Seal option controls the independent damage_taken modifier'
+  );
+  if (frostfireActive) activeFrostfireWorldCount += 1;
+  else expiredFrostfireWorldCount += 1;
+  if (sealActive) activeSealWorldCount += 1;
+}
+assert.equal(activeFrostfireWorldCount, 40,
+  'twenty active Frostfire options each compose with both Seal worlds');
+assert.equal(expiredFrostfireWorldCount, 2,
+  'the expired Frostfire baseline composes with both Seal worlds');
+assert.equal(activeSealWorldCount, 21,
+  'the active Seal option composes with every Frostfire alternative');
 
 // R246 can emit a detailed status observation even when the source log row
 // is absent or lacks a usable formula. A mechanic label on that observation
@@ -5212,9 +5281,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   ]], 'repeated Burn rows remain source-bound while lifecycle chronology stays unresolved');
 }
 
-// A fully joined current-response Frostfire event can seed unweighted
-// historical-rate sensitivities when the source damage denominator and
-// explicit target-ledger absence are known. No current-loadout rate is inferred.
+// A fully joined Aegis-redirected Frostfire event exposes both candidate
+// damage fields, but their stage relationship is not established. Preserve
+// both arithmetic readings as separate, unweighted Engine worlds.
 {
   const frostfireObservation = {
     ...poisonObservation,
@@ -5233,19 +5302,173 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     effectObservations: [frostfireObservation]
   };
   const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
-  assert.equal(result.coverage.hypothesisGroupCount, 0,
-    'an Aegis redirect must not create Frostfire sensitivity worlds without a source-bound formula-stage relationship');
-  assert.equal(result.coverage.generatedScenarioCount, 1,
-    'Aegis-redirected Frostfire remains an explicit unmodeled event over the independent baseline');
-  assert.equal(result.scenarios.every(scenario => {
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 21,
+    'one expired world plus two formula-stage readings × five Aegis rates × two remaining-clock states');
+  assert.equal(result.coverage.optionCoverageComplete, true);
+  assert.equal(result.coverage.mechanicCoverageComplete, false);
+  assert.equal(result.hiddenStateSet.probabilitiesAssigned, false);
+
+  const frostfireGroupId = 'frostfire-recipient-warrior-2-log-47';
+  const frostfireOptionIds = result.coverage.optionCoverageByGroup[frostfireGroupId];
+  assert.equal(frostfireOptionIds.length, 21,
+    'the public hypothesis contract exposes the complete option inventory through coverage');
+  const traceForOption = optionId => {
+    const scenario = result.scenarios.find(candidate =>
+      candidate.hypothesisTrace.some(row =>
+        row.groupId === frostfireGroupId && row.optionId === optionId));
+    return scenario?.hypothesisTrace.find(row =>
+      row.groupId === frostfireGroupId && row.optionId === optionId) ?? null;
+  };
+  const direct = traceForOption('active-historical-rate-600-aegis-target-damage-recipient-local');
+  const subtract = traceForOption('active-historical-rate-600-aegis-target-damage-includes-protector-share');
+  assert.ok(direct && subtract);
+  assert.equal(direct.evidenceClass, 'simulator_assumption');
+  assert.equal(subtract.evidenceClass, 'simulator_assumption');
+  assert.deepEqual(direct.rateEvidence, {
+    disposition: 'borrowed_unmatched_sensitivity',
+    profileMatchBasis: 'subtractive_aegis_recipient_hp_damage_denominator',
+    matchedApplicationCount: null
+  });
+  assert.deepEqual(subtract.rateEvidence, {
+    disposition: 'matched_historical_sensitivity',
+    profileMatchBasis: 'subtractive_aegis_recipient_hp_damage_denominator',
+    matchedApplicationCount: 138
+  });
+  assert.match(direct.assumption, /borrowed, unmatched sensitivity candidates/);
+  assert.match(direct.assumption, /138 subtractive matches do not apply/);
+  assert.match(subtract.assumption, /138 of 138 Aegis event-rate matches/);
+  assert.ok(subtract.evidenceRefs.includes('data/unit_frostfire_profiles.json#applicationFormula'));
+  assert.ok(subtract.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisRecipientDamageFormula'));
+  assert.equal(direct.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisEventLevelCandidateRateCounts'), true);
+  assert.ok(direct.evidenceRefs.includes('live-response:7001:log:47#formula.target_damage_dealt'));
+  assert.ok(direct.evidenceRefs.includes(
+    'live-response:7001:log:47#formula.aegis_redirected_protector_post_shield_hp_damage'));
+  const directScenario = result.scenarios.find(scenario =>
+    scenario.hypothesisTrace.some(row =>
+      row.groupId === frostfireGroupId
+      && row.optionId === 'active-historical-rate-600-aegis-target-damage-recipient-local'));
+  const subtractScenario = result.scenarios.find(scenario =>
+    scenario.hypothesisTrace.some(row =>
+      row.groupId === frostfireGroupId
+      && row.optionId === 'active-historical-rate-600-aegis-target-damage-includes-protector-share'));
+  assert.equal(directScenario.initialState.find(unit => unit.id === 'warrior-2')
+    .frostfireEffects[0].totalDamage, 60);
+  assert.equal(subtractScenario.initialState.find(unit => unit.id === 'warrior-2')
+    .frostfireEffects[0].totalDamage, 45);
+  assert.match(direct.assumption, /target_damage_dealt as recipient-local/);
+  assert.match(subtract.assumption, /subtract aegis_redirected_protector_post_shield_hp_damage/);
+  assert.ok(frostfireOptionIds.includes('expired-before-decision-cursor'));
+  assert.ok(result.hiddenStateSet.evidenceRefs.includes(
+    'data/unit_frostfire_profiles.json#aegisEventLevelCandidateRateCounts'));
+
+  const activeWorlds = result.scenarios.filter(scenario => {
     const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
-    return !recipient.frostfireEffects || recipient.frostfireEffects.length === 0;
-  }), true, 'Aegis-redirected Frostfire must not be materialized with an assumed subtraction');
+    return Array.isArray(recipient.frostfireEffects) && recipient.frostfireEffects.length === 1;
+  });
+  assert.equal(activeWorlds.length, 20);
+  const directWorlds = activeWorlds.filter(scenario =>
+    scenario.hypothesisTrace[0].optionId.includes('aegis-target-damage-recipient-local'));
+  const subtractWorlds = activeWorlds.filter(scenario =>
+    scenario.hypothesisTrace[0].optionId.includes('aegis-target-damage-includes-protector-share'));
+  assert.equal(directWorlds.length, 10);
+  assert.equal(subtractWorlds.length, 10);
+  assert.ok(directWorlds.every(scenario =>
+    scenario.hypothesisTrace[0].rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
+      && scenario.hypothesisTrace[0].rateEvidence.matchedApplicationCount === null),
+  'each direct-recipient world retains its unmatched rate derivation in the immutable scenario trace');
+  assert.ok(subtractWorlds.every(scenario =>
+    scenario.hypothesisTrace[0].rateEvidence.disposition === 'matched_historical_sensitivity'
+      && scenario.hypothesisTrace[0].rateEvidence.matchedApplicationCount === 138),
+  'each subtractive world retains the matched Aegis rate count in the immutable scenario trace');
+
+  const rateEvidenceActions = [
+    { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'rogue-1' },
+    { actionId: 'guard', actorId: 'paladin-1', skill: { name: 'Guard' }, kind: 'atk', targetId: 'paladin-1' }
+  ];
+  const rateEvidenceRanking = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: result,
+    actorId: 'paladin-1',
+    legalActions: rateEvidenceActions,
+    scoreScenario({ legalActions }) {
+      return { rankedActions: legalActions.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.6 : 0.4
+      })) };
+    }
+  });
+  assert.equal(rateEvidenceRanking.worldCount, 21);
+  const rateEvidenceCandidate = rateEvidenceRanking.rankedCandidates[0];
+  assert.equal(rateEvidenceCandidate.availabilityByWorld.length, 21);
+  for (const world of rateEvidenceCandidate.availabilityByWorld) {
+    const traceEvidence = world.hypothesisTrace[0].rateEvidence;
+    const dispositionEvidence = world.candidateDisposition.hypothesisAssumptions[0].rateEvidence;
+    assert.deepEqual(dispositionEvidence, traceEvidence,
+      'candidate disposition must retain the same denominator-specific evidence as its source world');
+    if (world.hypothesisTrace[0].optionId.includes('aegis-target-damage-recipient-local')) {
+      assert.equal(dispositionEvidence.disposition, 'borrowed_unmatched_sensitivity');
+      assert.equal(dispositionEvidence.matchedApplicationCount, null);
+    } else if (world.hypothesisTrace[0].optionId.includes('aegis-target-damage-includes-protector-share')) {
+      assert.equal(dispositionEvidence.disposition, 'matched_historical_sensitivity');
+      assert.equal(dispositionEvidence.matchedApplicationCount, 138);
+    }
+  }
+  assert.ok(rateEvidenceRanking.hypothesisSet.assumptions.some(row =>
+    row.rateEvidence?.disposition === 'borrowed_unmatched_sensitivity'
+      && row.rateEvidence.matchedApplicationCount === null));
+  assert.ok(rateEvidenceRanking.hypothesisSet.assumptions.some(row =>
+    row.rateEvidence?.disposition === 'matched_historical_sensitivity'
+      && row.rateEvidence.matchedApplicationCount === 138));
+
+  const directOptionIds = frostfireOptionIds.filter(optionId =>
+    optionId.includes('aegis-target-damage-recipient-local'));
+  const subtractOptionIds = frostfireOptionIds.filter(optionId =>
+    optionId.includes('aegis-target-damage-includes-protector-share'));
+  assert.equal(directOptionIds.length, 10);
+  assert.equal(subtractOptionIds.length, 10);
+  assert.ok(directOptionIds.every(optionId =>
+    traceForOption(optionId)?.rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
+      && traceForOption(optionId)?.rateEvidence.matchedApplicationCount === null));
+  assert.ok(subtractOptionIds.every(optionId =>
+    traceForOption(optionId)?.rateEvidence.disposition === 'matched_historical_sensitivity'
+      && traceForOption(optionId)?.rateEvidence.matchedApplicationCount === 138));
+  assert.deepEqual([...new Set(activeWorlds.map(scenario =>
+    scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0].totalDamage
+  ))].sort((a, b) => a - b), [45, 60, 75, 80, 90, 100, 112, 120, 150]);
+
+  const malformedFormula = { target_damage_dealt: 1000,
+    aegis_redirected_protector_post_shield_hp_damage: '250' };
+  const malformedResult = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...frostfireEvidence,
+      effectObservations: [{ ...frostfireObservation, formula: malformedFormula }]
+    }
+  });
+  assert.equal(malformedResult.coverage.hypothesisGroupCount, 0,
+    'a malformed present Aegis redirect must not fall back to the non-Aegis denominator');
+  assert.equal(malformedResult.coverage.generatedScenarioCount, 1);
+
+  let redirectGetterCalls = 0;
+  const accessorFormula = { target_damage_dealt: 1000 };
+  Object.defineProperty(accessorFormula, 'aegis_redirected_protector_post_shield_hp_damage', {
+    enumerable: true,
+    get() { redirectGetterCalls += 1; return 250; }
+  });
+  const accessorResult = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...frostfireEvidence,
+      effectObservations: [{ ...frostfireObservation, formula: accessorFormula }]
+    }
+  });
+  assert.equal(redirectGetterCalls, 0);
+  assert.equal(accessorResult.coverage.hypothesisGroupCount, 0);
+  assert.equal(accessorResult.coverage.generatedScenarioCount, 1);
+
   assert.ok(result.coverage.unmodeledMechanics.some(row =>
     row.mechanic === 'Frostfire'
       && row.disposition === 'application_total_damage_and_current_loadout_unresolved'
-      && row.eventLogIds.includes(47)),
-  'the source-joined Aegis Frostfire row remains explicitly unmodeled');
+      && row.eventLogIds.includes(47)));
 }
 
 // Frostfire differs from Poison/Bleed/Burn: Effects.addFrostfire() keeps
@@ -5994,9 +6217,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
 }
 
 
-// A fully joined Frostfire status is an independent Engine mechanic. Even
-// though its own total damage/rate is unresolved, it must not suppress a
-// separate final Judgment Seal candidate for the same recipient.
+// A fully joined Frostfire status is an independent Engine mechanic.
+// Its Aegis damage hypotheses compose with the final Judgment Seal candidate
+// for the same recipient even though the effects projection is missing.
 {
   const frostfireWithSealEvidence = {
     ...judgmentSealCompetingStatusEvidence,
@@ -6006,8 +6229,6 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
       effect: 'Frostfire',
       actor: { key: 'enemy:1', side: 'enemy' },
       target: { key: 'ally:2', side: 'ally' },
-      // This cross-mechanic isolation fixture keeps Frostfire explicitly
-      // unmodeled now that only non-Aegis rows may seed rate sensitivities.
       formula: {
         target_damage_dealt: 1000,
         aegis_redirected_protector_post_shield_hp_damage: 250
@@ -6018,9 +6239,22 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     ...input,
     eventEvidence: frostfireWithSealEvidence
   });
-  assert.equal(frostfireWithSeal.coverage.hypothesisGroupCount, 1,
-    'a classified Frostfire event remains distinct from the missing Judgment Seal effects projection');
-  assert.equal(frostfireWithSeal.coverage.generatedScenarioCount, 2);
+  const frostfireGroupId = 'frostfire-recipient-warrior-2-log-43';
+  const sealGroupId = 'judgment-seal-recipient-warrior-2-44';
+  assert.equal(frostfireWithSeal.coverage.hypothesisGroupCount, 2,
+    'the independent Frostfire and missing-effects Judgment Seal sensitivities both remain represented');
+  assert.equal(frostfireWithSeal.coverage.generatedScenarioCount, 42,
+    'the 21 unweighted Frostfire worlds compose with both Seal alternatives');
+  assert.equal(frostfireWithSeal.coverage.optionCoverageComplete, true);
+  assert.equal(frostfireWithSeal.coverage.optionCoverageByGroup[frostfireGroupId].length, 21);
+  assert.deepEqual(frostfireWithSeal.coverage.optionCoverageByGroup[sealGroupId], [
+    'no-active-modifier-at-current-cursor',
+    'active-applier-owned-one-action-clock'
+  ]);
+  assert.ok(frostfireWithSeal.scenarios.every(scenario =>
+    scenario.hypothesisTrace.some(row => row.groupId === frostfireGroupId)
+      && scenario.hypothesisTrace.some(row => row.groupId === sealGroupId)),
+  'every complete world retains both independent mechanic choices');
   assert.ok(frostfireWithSeal.coverage.unmodeledMechanics.some(row =>
     row.mechanic === 'Frostfire'
       && row.recipientId === 'warrior-2'

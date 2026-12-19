@@ -2486,16 +2486,20 @@ function buildLiveHypothesisSet({
         }
       }
     }
-    const trace = liveProviderArrayMap(selected, row => ({
-      groupId: row.group.id,
-      optionId: row.option.id,
-      assumption: row.option.assumption,
-      evidenceClass: row.option.evidenceClass,
-      evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs,
-      ...(row.option.engineAssumptions ? {
-        engineAssumptions: clone(row.option.engineAssumptions)
-      } : {})
-    }));
+    const trace = liveProviderArrayMap(selected, row => {
+      const rateEvidence = copyHypothesisRateEvidence(row.option.rateEvidence);
+      return {
+        groupId: row.group.id,
+        optionId: row.option.id,
+        assumption: row.option.assumption,
+        evidenceClass: row.option.evidenceClass,
+        ...(rateEvidence ? { rateEvidence } : {}),
+        evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs,
+        ...(row.option.engineAssumptions ? {
+          engineAssumptions: clone(row.option.engineAssumptions)
+        } : {})
+      };
+    });
     const scenario = {
       scenarioId: 'live:' + LIVE_EMPTY_STRING(matchId) + ':' + LIVE_EMPTY_STRING(turnNo) + ':' + liveProviderArrayMap(trace, row => row.groupId + '=' + row.optionId).join('+'),
       sourceMatchId: 'live-match:' + LIVE_EMPTY_STRING(matchId),
@@ -2995,13 +2999,16 @@ function extendLiveHypothesisSetWithCandidateOutcomeAlternatives(hypothesisSet, 
     let suffix = '';
     for (let index = 0; index < selected.length; index += 1) {
       const selectedOption = selected[index];
-      liveProviderArrayPush(trace, {
+      const traceRow = {
         groupId: selectedOption.group.id,
         optionId: selectedOption.option.id,
         assumption: selectedOption.option.assumption,
         evidenceClass: selectedOption.option.evidenceClass,
         evidenceRefs: liveProviderArraySlice(selectedOption.option.evidenceRefs, 0)
-      });
+      };
+      const rateEvidence = copyHypothesisRateEvidence(selectedOption.option.rateEvidence);
+      if (rateEvidence) traceRow.rateEvidence = rateEvidence;
+      liveProviderArrayPush(trace, traceRow);
       liveProviderArrayPush(policies, selectedOption.option.policy);
       suffix += (suffix ? '+' : '') + selectedOption.group.id + '=' + selectedOption.option.id;
     }
@@ -3559,6 +3566,25 @@ function candidatePresentationForAction(action, hypothesisSet, actorSide) {
 }
 
 
+function copyHypothesisRateEvidence(value) {
+  if (!value || typeof value !== 'object' || LIVE_EMPTY_ARRAY_IS_ARRAY(value)) return null;
+  const disposition = value.disposition;
+  if (disposition !== 'borrowed_unmatched_sensitivity'
+      && disposition !== 'matched_historical_sensitivity'
+      && disposition !== 'not_applicable_expired_baseline'
+      && disposition !== 'unweighted_historical_per_unit_sensitivity') return null;
+  const matchedApplicationCount = value.matchedApplicationCount;
+  if (matchedApplicationCount !== null
+      && (!LIVE_EMPTY_NUMBER_IS_SAFE_INTEGER(matchedApplicationCount)
+        || matchedApplicationCount < 0)) return null;
+  return {
+    disposition: value.disposition,
+    profileMatchBasis: typeof value.profileMatchBasis === 'string'
+      ? value.profileMatchBasis : null,
+    matchedApplicationCount
+  };
+}
+
 function candidateDispositionForWorld(action, metadata, available, unresolved = null, {
   baselineAction = null,
   hypothesisTrace = []
@@ -3583,27 +3609,31 @@ function candidateDispositionForWorld(action, metadata, available, unresolved = 
     }
   }
   liveProviderArraySort(hypothesisEvidenceClasses, (left, right) => left.localeCompare(right));
-  const hypothesisAssumptions = liveProviderArrayMap(trace, row => ({
-    groupId: typeof row?.groupId === 'string' ? row.groupId : null,
-    optionId: typeof row?.optionId === 'string' ? row.optionId : null,
-    assumption: typeof row?.assumption === 'string' ? row.assumption : null,
-    evidenceClass: liveProviderSetHas(EVIDENCE_CLASSES, row?.evidenceClass) ? row.evidenceClass : null,
-    evidenceRefs: LIVE_EMPTY_ARRAY_IS_ARRAY(row?.evidenceRefs)
-      ? (() => {
-        const refs = [];
-        const seen = new LIVE_PROVIDER_SET();
-        for (let index = 0; index < row.evidenceRefs.length; index += 1) {
-          const value = row.evidenceRefs[index];
-          if (typeof value === 'string' && liveProviderStringTrim(value)
-              && !liveProviderSetHas(seen, value)) {
-            liveProviderSetAdd(seen, value);
-            liveProviderArrayPush(refs, value);
+  const hypothesisAssumptions = liveProviderArrayMap(trace, row => {
+    const rateEvidence = copyHypothesisRateEvidence(row?.rateEvidence);
+    return {
+      groupId: typeof row?.groupId === 'string' ? row.groupId : null,
+      optionId: typeof row?.optionId === 'string' ? row.optionId : null,
+      assumption: typeof row?.assumption === 'string' ? row.assumption : null,
+      evidenceClass: liveProviderSetHas(EVIDENCE_CLASSES, row?.evidenceClass) ? row.evidenceClass : null,
+      ...(rateEvidence ? { rateEvidence } : {}),
+      evidenceRefs: LIVE_EMPTY_ARRAY_IS_ARRAY(row?.evidenceRefs)
+        ? (() => {
+          const refs = [];
+          const seen = new LIVE_PROVIDER_SET();
+          for (let index = 0; index < row.evidenceRefs.length; index += 1) {
+            const value = row.evidenceRefs[index];
+            if (typeof value === 'string' && liveProviderStringTrim(value)
+                && !liveProviderSetHas(seen, value)) {
+              liveProviderSetAdd(seen, value);
+              liveProviderArrayPush(refs, value);
+            }
           }
-        }
-        return refs;
-      })()
-      : []
-  }));
+          return refs;
+        })()
+        : []
+    };
+  });
   const provenance = {
     candidateOrigin,
     candidateDerivedFromHypothesis,
@@ -4691,9 +4721,11 @@ function scoreLiveCandidatesAcrossHypotheses({
             const key = row.groupId + ':' + row.optionId;
             if (!liveProviderSetHas(seenAssumptionKeys, key)) {
               liveProviderSetAdd(seenAssumptionKeys, key);
+              const rateEvidence = copyHypothesisRateEvidence(row.rateEvidence);
               liveProviderArrayPush(assumptions, {
                 assumption: LIVE_EMPTY_STRING(row.assumption),
-                evidenceClass: LIVE_EMPTY_STRING(row.evidenceClass)
+                evidenceClass: LIVE_EMPTY_STRING(row.evidenceClass),
+                ...(rateEvidence ? { rateEvidence } : {})
               });
             }
           }
