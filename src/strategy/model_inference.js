@@ -17,6 +17,7 @@ const MODEL_INFERENCE_ARRAY_CONSTRUCTOR = Array;
 const MODEL_INFERENCE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const MODEL_INFERENCE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
 const MODEL_INFERENCE_REFLECT_OWN_KEYS = Reflect.ownKeys;
+const MODEL_INFERENCE_STRING = String;
 
 function modelInferenceIsArray(value) {
   return MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_ARRAY_IS_ARRAY, Array, [value]);
@@ -122,7 +123,7 @@ function finiteVector(v, names, label) {
       fail(`${label}.${key} must be finite`);
     }
     MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_OBJECT_DEFINE_PROPERTY, Object, [
-      values, MODEL_INFERENCE_REFLECT_APPLY(String, null, [index]), {
+      values, MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_STRING, null, [index]), {
         value: descriptor.value, enumerable: true, writable: true, configurable: true
       }
     ]);
