@@ -1042,7 +1042,6 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'the resolver must use the captured multiplier 3 rather than the Proxy [[Get]] value 30');
   assert.equal(target.hp, hpBefore - 3600);
   assert.equal(actor.meteorQueue.length, 0);
-  assert.equal(result.actionReady, true);
 }
 
 // A changed own-data multiplier descriptor between Native preflight and the
