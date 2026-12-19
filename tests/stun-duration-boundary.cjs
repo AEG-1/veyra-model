@@ -886,6 +886,47 @@ for (const [name, overrides, expectedCode] of [
     'the applier cooldown is rolled back');
 }
 
+// A shield setter may publish a competing later destination. The transaction
+// must not overwrite that callback-owned layer while proceeding to the cooldown
+// write, and it must roll back only the shield update it already attempted.
+{
+  const owner = fighter('oathshield-pending-layer-conflict-owner', 'ally');
+  const rawRecipient = fighter('oathshield-pending-layer-conflict-recipient', 'ally');
+  const shieldBefore = Object.getOwnPropertyDescriptor(rawRecipient, 'shield');
+  const layerBefore = Object.getOwnPropertyDescriptor(rawRecipient, 'oathShieldLayer');
+  const cooldownBefore = Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown');
+  const competingLayer = {
+    remaining: 37, capacity: 41, turnsRemaining: 2, source: 'caller-publication'
+  };
+  let competingWrite = false;
+  const recipient = new Proxy(rawRecipient, {
+    set(target, key, value, receiver) {
+      if (key === 'shield' && !competingWrite) {
+        competingWrite = true;
+        Object.defineProperty(target, 'oathShieldLayer', {
+          value: competingLayer, writable: true, enumerable: true, configurable: true
+        });
+      }
+      return Reflect.set(target, key, value, target);
+    }
+  });
+
+  assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+    error?.code === 'STRATEGY_OATHSHIELD_TRANSACTION_INVALID'
+      && error.field === 'oathShieldLayer'
+      && error.reason === 'destination_changed_after_preflight');
+  assert.equal(competingWrite, true,
+    'the shield write must trigger the callback-owned layer publication');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'shield'), shieldBefore,
+    'the transaction-owned aggregate shield write is rolled back');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'oathShieldLayer'), {
+    value: competingLayer, writable: true, enumerable: true, configurable: true
+  }, 'the competing caller-owned layer descriptor is preserved, not overwritten');
+  assert.notDeepEqual(Object.getOwnPropertyDescriptor(rawRecipient, 'oathShieldLayer'), layerBefore);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(owner, 'oathShieldCooldown'), cooldownBefore,
+    'the unattempted owner cooldown destination remains unchanged');
+}
+
 // The Oathshield transaction's private destination list must not use an
 // inherited Array index setter installed by recipient-controlled descriptor code.
 {
