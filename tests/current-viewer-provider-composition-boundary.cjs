@@ -424,6 +424,74 @@ const PolicyRuntime = require('../src/strategy/policy_runtime.js');
     gameClientActorUserId: 'u-1',
     gameClientPageUserId: 'u-1'
   };
+  // Capability issuance itself occurs after source snapshot registration.
+  // Poison page-realm Array intrinsics before the resolver runs, not merely
+  // before the later WeakMap read, to cover the pre-mint trust boundary.
+  const preMintSourceResponseIdentity =
+    SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalized);
+  const preMintOwnerProfileBinding = {
+    sourceResponseIdentity: preMintSourceResponseIdentity,
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorUnitKey: normalized.turn.key,
+    actorSide: normalized.turn.side,
+    viewerUserId: normalized.me.userId,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    actorId: bridge.actorId
+  };
+  const preMintIntrinsicDescriptors = {
+    arrayIsArray: Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    arrayIterator: Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)
+  };
+  let preMintPoisonedCalls = 0;
+  let descriptorResolvedUnderPoisonedIntrinsics = null;
+  const poisonPreMintIntrinsic = name => function poisonedPreMintPageIntrinsic() {
+    preMintPoisonedCalls += 1;
+    throw new Error('page-replaced ' + name + ' must not run while minting R420 readiness');
+  };
+  try {
+    Object.defineProperty(Array, 'isArray', {
+      ...preMintIntrinsicDescriptors.arrayIsArray,
+      value: poisonPreMintIntrinsic('Array.isArray')
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...preMintIntrinsicDescriptors.arrayIterator,
+      value: poisonPreMintIntrinsic('Array.prototype[Symbol.iterator]')
+    });
+    descriptorResolvedUnderPoisonedIntrinsics =
+      CurrentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+        context, bridge.actorId, 'Heal'
+      );
+  } finally {
+    Object.defineProperty(Array, 'isArray', preMintIntrinsicDescriptors.arrayIsArray);
+    Object.defineProperty(Array.prototype, Symbol.iterator, preMintIntrinsicDescriptors.arrayIterator);
+  }
+  assert.equal(preMintPoisonedCalls, 0,
+    'capability minting must use captured Array intrinsics and indexed loops');
+  assert.ok(descriptorResolvedUnderPoisonedIntrinsics,
+    'the exact transport-registered descriptor still resolves under poisoned page intrinsics');
+  assert.deepEqual(
+    CurrentViewerSkillDescriptorMetadata.readBoundCurrentViewerSkillReadiness(
+      descriptorResolvedUnderPoisonedIntrinsics,
+      preMintOwnerProfileBinding,
+      bridge.actorId,
+      'Heal'
+    ),
+    {
+      bindingStatus: 'bound',
+      cooldownRemaining: { category: 'known', value: 3 },
+      chargesRemaining: { category: 'known', value: 2 },
+      available: { category: 'false', value: 0 }
+    },
+    'the resolver must mint the exact source-bound capability despite post-load intrinsic replacement'
+  );
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array, 'isArray'),
+    preMintIntrinsicDescriptors.arrayIsArray, 'pre-mint Array.isArray descriptor is restored exactly');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator),
+    preMintIntrinsicDescriptors.arrayIterator, 'pre-mint array iterator descriptor is restored exactly');
+
   const actions = provider(bridge.roster, bridge.actorId, context);
   const healDisposition = actions._nativeDecisionMetadata.skillDispositionReport
     .find(row => row.skillName === 'Heal');
