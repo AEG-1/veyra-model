@@ -15,7 +15,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecip
   cleanseBurnDamagePenalty, mirrorAegisCounter, clericPassive, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
-const { readAdvancedResource, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
+const { readAdvancedResource, readAdvancedResourceName, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 
 // Status-proc configuration is inspected during browser Engine setup, which
 // may occur after same-realm page code has poisoned Array iteration. Capture
@@ -1473,6 +1473,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const skillOverrides = snapshotSkillOverrides(skill);
   const sk = getSkill(skillName, skillOverrides);
   const riders = snapshotSkillRiders(sk.riders ?? {});
+  if (riders.focusScaling === true) {
+    // The R182 Deadeye Release contract maps this rider to Focus. The numeric
+    // meter alone is insufficient: using another resource's balance would
+    // silently create a false crit-chance and crit-damage bonus.
+    const resourceName = readAdvancedResourceName(attackerProbe);
+    if (resourceName !== 'Focus') {
+      const error = new TypeError('focusScaling skill rider requires the Focus resource');
+      error.code = 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH';
+      error.skill = skillName;
+      error.resourceName = resourceName;
+      throw error;
+    }
+  }
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
   // inherited/accessor/malformed overrides must not become partial exchanges.
