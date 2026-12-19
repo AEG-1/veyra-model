@@ -867,6 +867,56 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
   assert.equal(actor.dotOwnerStartTicksApplied, true);
 }
 
+// Owner-end is also blocked while owner-start is ticking. A descriptor
+// callback cannot finalize the same recipient clocks halfway through the
+// owner-start transaction and let the outer tick use stale phase inputs.
+{
+  const actor = effects.makeCombatant({
+    id: 'direct-owner-start-blocks-owner-end-reentrant',
+    side: 'ally',
+    maxHP: 1000,
+    hp: 1000,
+    poisonTurns: 1
+  });
+  let attemptedNestedEnd = false;
+  let nestedEndError = null;
+  let descriptorReads = 0;
+  let nestedEndDescriptorReads = null;
+  let proxy;
+  proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'poisonTurns') {
+        descriptorReads += 1;
+        if (!attemptedNestedEnd) {
+          attemptedNestedEnd = true;
+          const beforeNested = descriptorReads;
+          try {
+            effects.advanceOwnerTurn(proxy);
+          } catch (error) {
+            nestedEndError = error;
+          }
+          nestedEndDescriptorReads = descriptorReads - beforeNested;
+        }
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const events = effects.tickStartOfOwnerTurn(proxy);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].tag, 'poison_tick');
+  assert.equal(attemptedNestedEnd, true);
+  assert.equal(nestedEndError?.code, 'STRATEGY_OWNER_TURN_ADVANCE_REENTRANT');
+  assert.equal(nestedEndError?.field, 'ownerTurnAdvance');
+  assert.equal(nestedEndError?.reason, 'in_progress');
+  assert.equal(nestedEndDescriptorReads, 0,
+    'nested owner-end must reject before reading any owner-turn source descriptor');
+  assert.equal(actor.hp, 990,
+    'the outer owner-start remains the only transition to commit Poison damage');
+  assert.equal(actor.poisonTurns, 1,
+    're-entrant owner-end cannot consume the Poison clock during owner-start');
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+}
+
 // The public Effects entrypoint enforces the same one-owner-start-per-turn
 // phase boundary as Native preparation. Repeated direct calls must not replay
 // Poison/Frostfire/Burn/Bleed damage before owner-turn finalization resets it.
