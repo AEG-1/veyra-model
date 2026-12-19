@@ -2001,6 +2001,7 @@ try {
   const StrategicObservation = require('../src/strategy/strategic_observation.js');
   const PolicyRuntime = require('../src/strategy/policy_runtime.js');
   const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+  const SourceResponseIdentity = require('../runtime/adapters/source_response_identity.js');
   const CurrentViewerSkillDescriptorMetadata =
     require('../src/actions/current_viewer_skill_descriptor_metadata.js');
   const makePublicUnit = (id, side, overrides = {}) => {
@@ -3587,8 +3588,23 @@ try {
         Object.setPrototypeOf(skillRow, inherited);
       }
     }
+    // Mirror the production transport's trusted pre-callback snapshot
+    // sequence. This exact normalized object is the only same-response state
+    // allowed to mint R420 readiness after Native/page callbacks begin.
+    const registeredNormalizedState = GameClientState.normalizeGameClientBattleState(payload, {
+      pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    GameClientState.freezeNormalizedR244State(registeredNormalizedState);
+    assert.equal(
+      SourceResponseIdentity.registerPreCallbackNormalizedR244State(
+        registeredNormalizedState, payload
+      ),
+      true,
+      'the transport registers exactly one frozen pre-callback snapshot per response object'
+    );
     const engineInput = GameClientState.buildGameClientNativeEngineInput({
-      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+      payload, pageUserId: 'u-1', myBattleSide: 'ally',
+      normalizedState: registeredNormalizedState
     });
     const engineActor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
     const nativeProfileCapability = GameClientState.readNativeR244CurrentViewerProfileBinding(
@@ -3651,14 +3667,18 @@ try {
     // Retain the original current-response skill row for R420 test binding;
     // readiness is not fabricated from the candidate or from another actor.
     R420_SOURCE_SKILLS_BY_OBSERVATION.set(observation, payload.me.skills[0]);
-    R420_SOURCE_CONTEXT_BY_OBSERVATION.set(observation, { payload, engineInput });
+    R420_SOURCE_CONTEXT_BY_OBSERVATION.set(observation, {
+      payload, engineInput, normalizedState: registeredNormalizedState
+    });
     const actorRow = observation.units.find(row => row.ref === observation.perspective.actorRef);
     assert.equal(actorRow.public.shield, 0,
       'same-response actor observation retains the explicit aggregate shield input');
     return observation;
   }
   function makeR420ReadinessCandidate(observation, baseCandidate, {
-    skillNameOverride = null
+    skillNameOverride = null,
+    normalizedStateOverride = null,
+    expectCapability = true
   } = {}) {
     const responseBinding = StrategicObservation.getActorObservableR244ProfileBinding(observation);
     assert.ok(responseBinding,
@@ -3667,9 +3687,8 @@ try {
       'the opaque SourceResponseIdentity token never leaves the observation module');
     const sourceContext = R420_SOURCE_CONTEXT_BY_OBSERVATION.get(observation);
     assert.ok(sourceContext, 'R420 candidate must retain the Native response context');
-    const normalizedState = GameClientState.normalizeGameClientBattleState(sourceContext.payload, {
-      pageUserId: 'u-1', myBattleSide: 'ally'
-    });
+    const normalizedState = normalizedStateOverride || sourceContext.normalizedState;
+    assert.ok(normalizedState, 'candidate resolver must receive the captured normalized source state');
     const rootConstruction = {
       matchId: String(normalizedState.match.matchId),
       lastLogId: normalizedState.stream.lastLogId,
@@ -3719,8 +3738,10 @@ try {
       CurrentViewerSkillDescriptorMetadata.copyCurrentViewerSkillReadinessCapability(
         resolvedBinding, candidate
       ),
-      true,
-      'the Native action candidate receives the resolver-owned response capability'
+      expectCapability,
+      expectCapability
+        ? 'the transport-registered snapshot issues a resolver-owned response capability'
+        : 'a re-normalized same-payload state cannot mint a response capability'
     );
     const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
       roster: sourceContext.engineInput.roster,
