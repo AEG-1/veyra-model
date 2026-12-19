@@ -1335,7 +1335,10 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   // These are candidate affordances, not server-authoritative legality.
   const uiTokens = clientStateNumber(meSource.tokens || 0, 'me.tokens');
   const uiAdvancedResource = clientStateNumber(meSource.advanced_resource || 0, 'me.advanced_resource');
-  const uiAdvancedResourceMax = Math.max(1, clientStateNumber(meSource.advanced_resource_max || 100, 'me.advanced_resource_max'));
+  const uiAdvancedResourceMaxPreClamp = clientStateNumber(
+    meSource.advanced_resource_max || 100, 'me.advanced_resource_max'
+  );
+  const uiAdvancedResourceMax = Math.max(1, uiAdvancedResourceMaxPreClamp);
   // These are viewer-level UI precheck inputs, not aliases for the per-unit
   // Native roster ledger. Preserve wire knownness and the exact frontend
   // fallback behavior on every affordance candidate that consumes them.
@@ -1364,7 +1367,9 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       sourcePath: 'me.advanced_resource_max',
       sourceState: meResourceSourceFieldStates.advanced_resource_max,
       value: uiAdvancedResourceMax,
+      preClampValue: uiAdvancedResourceMaxPreClamp,
       fallbackApplied: !meSource.advanced_resource_max,
+      minimumClampApplied: uiAdvancedResourceMaxPreClamp < 1,
       temporalScope: 'same_response_viewer_ui_precheck'
     })
   });
