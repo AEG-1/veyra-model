@@ -1422,6 +1422,32 @@ function r824SameOwnPropertyDescriptor(current, expected) {
 
 function r824IntrinsicSurfaceIntact(snapshot) {
   const observedKeys = R824_REFLECT_OWN_KEYS(snapshot.target);
+  let expectedArrayLength = null;
+  if (snapshot.ignoreArrayIndexProperties) {
+    // Array.prototype is itself an Array exotic object. Installing a
+    // permitted setter-only numeric property necessarily raises its own
+    // length to index + 1. Allow only that mechanically implied length change;
+    // direct/unrelated length mutation remains an integrity failure.
+    for (let index = 0; index < snapshot.keys.length; index += 1) {
+      if (snapshot.keys[index] !== 'length') continue;
+      const lengthDescriptor = snapshot.descriptors[index];
+      if (!lengthDescriptor
+          || !R824_OBJECT_HAS_OWN(lengthDescriptor, 'value')
+          || !R824_NUMBER_IS_SAFE_INTEGER(lengthDescriptor.value)
+          || lengthDescriptor.value < 0) return false;
+      expectedArrayLength = lengthDescriptor.value;
+      break;
+    }
+    if (expectedArrayLength === null) return false;
+    for (let index = 0; index < observedKeys.length; index += 1) {
+      const key = observedKeys[index];
+      if (!r824IsCanonicalArrayIndexKey(key)
+          || !r824IsSafeArrayIndexSetter(snapshot.target, key)) continue;
+      const impliedLength = R824_NUMBER_CONSTRUCTOR(key) + 1;
+      if (impliedLength > expectedArrayLength) expectedArrayLength = impliedLength;
+    }
+  }
+
   let snapshotIndex = 0;
   for (let index = 0; index < observedKeys.length; index += 1) {
     const key = observedKeys[index];
@@ -1429,7 +1455,16 @@ function r824IntrinsicSurfaceIntact(snapshot) {
         && r824IsSafeArrayIndexSetter(snapshot.target, key)) continue;
     if (snapshotIndex >= snapshot.keys.length || key !== snapshot.keys[snapshotIndex]) return false;
     const descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
-    if (!r824SameOwnPropertyDescriptor(descriptor, snapshot.descriptors[snapshotIndex])) return false;
+    const expectedDescriptor = snapshot.descriptors[snapshotIndex];
+    if (snapshot.ignoreArrayIndexProperties && key === 'length') {
+      if (!descriptor || !R824_OBJECT_HAS_OWN(descriptor, 'value')
+          || descriptor.value !== expectedArrayLength
+          || descriptor.enumerable !== expectedDescriptor.enumerable
+          || descriptor.configurable !== expectedDescriptor.configurable
+          || descriptor.writable !== expectedDescriptor.writable) return false;
+    } else if (!r824SameOwnPropertyDescriptor(descriptor, expectedDescriptor)) {
+      return false;
+    }
     snapshotIndex += 1;
   }
   return snapshotIndex === snapshot.keys.length;
