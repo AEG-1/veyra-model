@@ -451,6 +451,41 @@ assert.equal(decisionPreviewText.textContent.includes('private-raw-wire-value'),
 
 const readablePreview = decisionPreviewText.textContent;
 for (const expected of [
+  'Turn-cycle observations (R439; log segments only): 1 owner-turn segment; 1 action; 1 timeout marker; 0 explicit skips; 0 unassigned events.',
+  'Observed turn classifications: 1 timeout-associated AI action.',
+  'History coverage: the observed batch begins at log zero; complete match history is not certified.',
+  'Observation boundary: scheduler order, blank rotations, future opponent actions, server legality, training eligibility, and permission to submit are not established.'
+]) {
+  assert.ok(readablePreview.includes(expected), 'human preview surfaces only bounded R439 aggregate evidence: ' + expected);
+}
+
+// Turn-cycle evidence is independent from a decision result: an observation can
+// be useful even when the current response has no actor-bound decision preview.
+const savedLastResult = status.lastResult;
+status = { ...status, lastResult: null };
+panel.refresh();
+assert.match(decisionPreviewText.textContent, /Turn-cycle observations \(R439; log segments only\): 1 owner-turn segment;/);
+assert.match(decisionPreviewText.textContent, /No decision preview yet/);
+
+// A summary that claims scheduler authority is not a valid observation-only
+// projection and must not be rendered as if it came from the R439 host contract.
+status = {
+  ...status,
+  lastResult: savedLastResult,
+  turnCycleObservation: { ...turnCycleSummary, schedulerOrderCertified: true }
+};
+panel.refresh();
+assert.doesNotMatch(decisionPreviewText.textContent, /Turn-cycle observations \(R439/);
+status = {
+  ...status,
+  turnCycleObservation: { ...turnCycleSummary, accepted: false }
+};
+panel.refresh();
+assert.doesNotMatch(decisionPreviewText.textContent, /Turn-cycle observations \(R439/,
+  'an internally rejected batch cannot be displayed as accepted observations');
+status = { ...status, turnCycleObservation: turnCycleSummary };
+panel.refresh();
+for (const expected of [
   'Actor mapping: verified for turn 4.',
   'Source watermark: same-origin state GET; page match pinned; actor side ally; response turn 4 = Engine turn 4.',
   'Engine candidates: 2 returned; candidate-set completeness unverified.',
@@ -1127,6 +1162,9 @@ assert.deepEqual(renderedTurnCycleError.turnCycleObservationError,{
   phase:'r439_turn_cycle',
   requestSent:false
 },'the panel projects only the fixed phase/status error contract');
+assert.match(decisionPreviewText.textContent,
+  /Latest turn-cycle batch was rejected during turn-cycle classification; no gameplay request was sent\. The last accepted aggregate remains visible\./,
+  'the preview distinguishes a rejected incremental batch from the retained accepted aggregate');
 const renderedText = JSON.stringify(renderedStatus);
 for (const privateValue of ['PRIVATE_ACCOUNT_DETAIL','private-match-id','private-actor-id']) {
   assert.equal(renderedText.includes(privateValue),false,
