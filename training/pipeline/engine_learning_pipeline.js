@@ -3462,6 +3462,15 @@ function createEngineLearningPortfolioRuntimeFromArtifact(artifact, mode, {
   includeWpr = true
 } = {}) {
   validateEngineLearningPortfolioArtifact(artifact);
+  if (actionFeatureProvider == null) actionFeatureProvider = PolicyRuntime.buildOwnerPrivateActionValueFeatures;
+  if (actionFeatureProvider === PolicyRuntime.buildOwnerPrivateActionValueFeatures) {
+    actionFeatureProviderId = actionFeatureProviderId || 'veyra-r244-owner-private-action-features';
+    actionFeatureProviderConfigSha256 = actionFeatureProviderConfigSha256
+      || Learning.digest({
+        schema: PolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
+        featureNames: PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES
+      });
+  }
   if (!SUPPORTED_PORTFOLIO_MODES.includes(mode)) {
     fail('runtime mode must be 1v1 or 5v5', 'SELFPLAY_MODE_PORTFOLIO_RUNTIME_MODE_INVALID', { mode });
   }
