@@ -1210,17 +1210,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     throw error;
   }
   const skillName = skill.name;
-  // Keep the established attacker-probe error contract first for
-  // armorPenBuff/backStabPenetration own-data accessors (including unitId).
-  // The dedicated stat snapshot then revalidates their numeric values together
-  // with every attack/defense channel before formula arithmetic.
-  const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+  // Validate the exact arithmetic inputs before the broader attacker/Aegis
+  // participant snapshot. This preserves the Aegis trust boundary while
+  // ensuring an inherited damage channel fails under its own typed contract.
   const attackerDamageStatInputs = snapshotCombatDamageStatInputs(
     attacker, 'attacker', ATTACKER_DAMAGE_STAT_FIELDS
   );
   const defenderDamageStatInputs = snapshotCombatDamageStatInputs(
     defender, 'defender', DEFENDER_DAMAGE_STAT_FIELDS
   );
+  const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
   const attackerArmorPenBuff = combatDamageStatValue(attackerDamageStatInputs, 'armorPenBuff');
   const attackerBackStabPenetration = combatDamageStatValue(
     attackerDamageStatInputs, 'backStabPenetration'
