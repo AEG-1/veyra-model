@@ -23,6 +23,8 @@ const R824_ARRAY_CONSTRUCTOR = Array;
 const R824_NUMBER_CONSTRUCTOR = Number;
 const R824_REFLECT_CONSTRUCTOR = Reflect;
 const R824_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const R824_OBJECT_PROTOTYPE = Object.prototype;
+const R824_OBJECT_PROTOTYPE_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const R824_OBJECT_KEYS = Object.keys;
 const R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const R824_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -1165,48 +1167,52 @@ function validateFrostfireSourceFieldState(unit, index) {
   const field = 'frostfireEffectsFieldState';
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
   } catch (_reflectionError) {
-    throw new TypeError(`combatants[${index}].${field} could not be inspected`);
+    throw new R824_TYPE_ERROR(`combatants[${index}].${field} could not be inspected`);
   }
   if (!descriptor) {
     let prototype;
     try {
-      prototype = Object.getPrototypeOf(unit);
+      prototype = R824_OBJECT_GET_PROTOTYPE_OF(unit);
     } catch (_prototypeError) {
-      throw new TypeError(`combatants[${index}].${field} prototype could not be inspected`);
+      throw new R824_TYPE_ERROR(`combatants[${index}].${field} prototype could not be inspected`);
     }
-    const seen = new Set([unit]);
+    const seen = new R824_SET_CONSTRUCTOR();
+    R824_REFLECT_APPLY(R824_SET_ADD, seen, [unit]);
     let depth = 0;
     while (prototype !== null) {
-      if (seen.has(prototype) || depth >= 128) {
-        throw new TypeError(`combatants[${index}].${field} prototype chain is not inspectable`);
+      if (R824_REFLECT_APPLY(R824_SET_HAS, seen, [prototype]) || depth >= 128) {
+        throw new R824_TYPE_ERROR(`combatants[${index}].${field} prototype chain is not inspectable`);
       }
-      seen.add(prototype);
+      R824_REFLECT_APPLY(R824_SET_ADD, seen, [prototype]);
       depth += 1;
       let inherited;
       try {
-        inherited = Object.getOwnPropertyDescriptor(prototype, field);
+        inherited = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(prototype, field);
       } catch (_inheritedError) {
-        throw new TypeError(`combatants[${index}].${field} inherited descriptor could not be inspected`);
+        throw new R824_TYPE_ERROR(`combatants[${index}].${field} inherited descriptor could not be inspected`);
       }
       if (inherited) {
-        throw new TypeError(`combatants[${index}].${field} must be an own enumerable data property`);
+        throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be an own enumerable data property`);
       }
       try {
-        prototype = Object.getPrototypeOf(prototype);
+        prototype = R824_OBJECT_GET_PROTOTYPE_OF(prototype);
       } catch (_nextPrototypeError) {
-        throw new TypeError(`combatants[${index}].${field} prototype chain is not inspectable`);
+        throw new R824_TYPE_ERROR(`combatants[${index}].${field} prototype chain is not inspectable`);
       }
     }
+    assertR824ValidationIntrinsicsIntact(index, field);
     return null;
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || descriptor.enumerable !== true) {
-    throw new TypeError(`combatants[${index}].${field} must be an own enumerable data property`);
+  if (!R824_OBJECT_HAS_OWN(descriptor, 'value') || descriptor.enumerable !== true) {
+    throw new R824_TYPE_ERROR(`combatants[${index}].${field} must be an own enumerable data property`);
   }
-  if (typeof descriptor.value !== 'string' || !FROSTFIRE_SOURCE_FIELD_STATES.has(descriptor.value)) {
-    throw new TypeError(`combatants[${index}].${field} is not a recognized R244 source state`);
+  if (typeof descriptor.value !== 'string'
+      || !R824_REFLECT_APPLY(R824_SET_HAS, FROSTFIRE_SOURCE_FIELD_STATES, [descriptor.value])) {
+    throw new R824_TYPE_ERROR(`combatants[${index}].${field} is not a recognized R244 source state`);
   }
+  assertR824ValidationIntrinsicsIntact(index, field);
   return descriptor.value;
 }
 
@@ -1218,6 +1224,8 @@ function r824ValidationIntrinsicsIntact() {
     && R824_GLOBAL_THIS.Set === R824_SET_CONSTRUCTOR
     && R824_GLOBAL_THIS.TypeError === R824_TYPE_ERROR
     && R824_OBJECT_CONSTRUCTOR.defineProperty === R824_OBJECT_DEFINE_PROPERTY
+    && R824_OBJECT_CONSTRUCTOR.prototype === R824_OBJECT_PROTOTYPE
+    && R824_OBJECT_PROTOTYPE.hasOwnProperty === R824_OBJECT_PROTOTYPE_HAS_OWN_PROPERTY
     && R824_OBJECT_CONSTRUCTOR.keys === R824_OBJECT_KEYS
     && R824_OBJECT_CONSTRUCTOR.getOwnPropertyDescriptor === R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR
     && R824_OBJECT_CONSTRUCTOR.getPrototypeOf === R824_OBJECT_GET_PROTOTYPE_OF
