@@ -24,7 +24,14 @@ const ENGINE_SET_CONSTRUCTOR = Set;
 const ENGINE_SET_HAS = Set.prototype.has;
 const ENGINE_SET_ADD = Set.prototype.add;
 const ENGINE_REFLECT_APPLY = Reflect.apply;
+const ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const ENGINE_OBJECT_IS = Object.is;
+const ENGINE_OBJECT_CREATE = Object.create;
+const ENGINE_OBJECT_FREEZE = Object.freeze;
 const ENGINE_NUMBER_IS_FINITE = Number.isFinite;
+const ENGINE_ARRAY_IS_ARRAY = Array.isArray;
 
 function engineSetHas(set, value) {
   return ENGINE_REFLECT_APPLY(ENGINE_SET_HAS, set, [value]);
@@ -823,40 +830,147 @@ const ATTACKER_PROBE_FIELDS = Object.freeze([
   'sourceFieldStates'
 ]);
 
-// The Native bridge validates all combat-stat channels, but resolveAttack is
-// also a direct Engine consumer. Capture the formula channels here as own-data
-// snapshots and reject coercion-capable values before clash scoring or damage
-// derivation can multiply them. Missing/null channels retain the existing
-// zero-default compatibility behavior; present values must be primitive,
-// finite numbers.
 const ATTACKER_DAMAGE_STAT_FIELDS = Object.freeze([
-  'id', 'attackCore', 'attackEquipment', 'petAttackContribution',
-  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+  'attackCore', 'attackEquipment', 'petAttackContribution',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution'
 ]);
 const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
-  'id', 'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
 
-function validateAttackDamageStatSnapshot(snapshot, fields, unitRole) {
-  for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
-    const field = fields[fieldIndex];
-    if (field === 'id') continue;
-    const value = snapshot[field];
-    if (value == null) continue;
-    if (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value)) {
-      const error = new TypeError(
-        unitRole + '.' + field + ' must be a primitive finite number when present'
+function combatDamageStatInputFailure(role, field, reason) {
+  const error = new TypeError('Combatant damage stat input is not valid own numeric data');
+  error.code = 'STRATEGY_COMBAT_STAT_INPUT_INVALID';
+  error.role = role;
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function rejectInheritedCombatDamageStat(unit, role, field) {
+  let prototype;
+  try {
+    prototype = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_GET_PROTOTYPE_OF, Object, [unit]);
+  } catch (_reflectionError) {
+    combatDamageStatInputFailure(role, field, 'reflection_failure');
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 32) combatDamageStatInputFailure(role, field, 'prototype_chain_unbounded');
+    let descriptor;
+    try {
+      descriptor = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [prototype, field]
       );
-      error.code = 'STRATEGY_COMBAT_STAT_INPUT_INVALID';
-      error.unitRole = unitRole;
-      error.field = field;
-      error.reason = typeof value !== 'number' ? 'invalid_type' : 'non_finite';
-      const unitId = snapshot.id;
-      error.unitId = unitId == null ? null : unitId;
-      throw error;
+    } catch (_reflectionError) {
+      combatDamageStatInputFailure(role, field, 'reflection_failure');
+    }
+    if (descriptor !== undefined) combatDamageStatInputFailure(role, field, 'inherited_value');
+    try {
+      prototype = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_GET_PROTOTYPE_OF, Object, [prototype]);
+    } catch (_reflectionError) {
+      combatDamageStatInputFailure(role, field, 'reflection_failure');
+    }
+    depth += 1;
+  }
+}
+
+function snapshotCombatDamageStatInputs(unit, role, fields) {
+  if (!unit || typeof unit !== 'object') combatDamageStatInputFailure(role, 'combatant', 'object_required');
+  let isArray;
+  try {
+    isArray = ENGINE_REFLECT_APPLY(ENGINE_ARRAY_IS_ARRAY, null, [unit]);
+  } catch (_reflectionError) {
+    combatDamageStatInputFailure(role, 'combatant', 'reflection_failure');
+  }
+  if (isArray) combatDamageStatInputFailure(role, 'combatant', 'object_required');
+
+  const snapshot = ENGINE_OBJECT_CREATE(null);
+  const descriptors = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    let descriptor;
+    try {
+      descriptor = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [unit, field]
+      );
+    } catch (_reflectionError) {
+      combatDamageStatInputFailure(role, field, 'reflection_failure');
+    }
+    if (descriptor !== undefined) {
+      if (!ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value'])) {
+        combatDamageStatInputFailure(role, field, 'own_accessor');
+      }
+      const value = descriptor.value;
+      if (value !== null && value !== undefined
+          && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
+        combatDamageStatInputFailure(role, field, 'invalid_value');
+      }
+      snapshot[field] = value;
+    } else {
+      rejectInheritedCombatDamageStat(unit, role, field);
+      snapshot[field] = undefined;
+    }
+    descriptors[index] = descriptor;
+  }
+
+  for (let index = fields.length - 1; index >= 0; index -= 1) {
+    const field = fields[index], captured = descriptors[index];
+    let current;
+    try {
+      current = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [unit, field]
+      );
+    } catch (_reflectionError) {
+      combatDamageStatInputFailure(role, field, 'reflection_failure');
+    }
+    if (captured === undefined) {
+      if (current !== undefined) combatDamageStatInputFailure(role, field, 'source_changed');
+      rejectInheritedCombatDamageStat(unit, role, field);
+      continue;
+    }
+    if (current === undefined
+        || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, current, ['value'])
+        || !ENGINE_OBJECT_IS(current.value, captured.value)
+        || current.enumerable !== captured.enumerable
+        || current.configurable !== captured.configurable
+        || current.writable !== captured.writable) {
+      combatDamageStatInputFailure(role, field, 'source_changed');
     }
   }
-  return snapshot;
+
+  // A late reverse-sweep descriptor callback may mutate a field that was
+  // already confirmed. A final forward pass closes that callback window.
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index], captured = descriptors[index];
+    let current;
+    try {
+      current = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [unit, field]
+      );
+    } catch (_reflectionError) {
+      combatDamageStatInputFailure(role, field, 'reflection_failure');
+    }
+    if (captured === undefined) {
+      if (current !== undefined) combatDamageStatInputFailure(role, field, 'source_changed');
+      rejectInheritedCombatDamageStat(unit, role, field);
+      continue;
+    }
+    if (current === undefined
+        || !ENGINE_REFLECT_APPLY(ENGINE_OBJECT_HAS_OWN_PROPERTY, current, ['value'])
+        || !ENGINE_OBJECT_IS(current.value, captured.value)
+        || current.enumerable !== captured.enumerable
+        || current.configurable !== captured.configurable
+        || current.writable !== captured.writable) {
+      combatDamageStatInputFailure(role, field, 'source_changed');
+    }
+  }
+  return ENGINE_OBJECT_FREEZE(snapshot);
+}
+
+function combatDamageStatValue(snapshot, field) {
+  const value = snapshot[field];
+  return value === null || value === undefined ? 0 : value;
 }
 
 function engineAppendArrayValues(target, values) {
@@ -1077,15 +1191,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   const skillName = skill.name;
   const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
-  const attackerStatProbe = validateAttackDamageStatSnapshot(
-    snapshotAttackCombatantFields(attacker, ATTACKER_DAMAGE_STAT_FIELDS),
-    ATTACKER_DAMAGE_STAT_FIELDS,
-    'attacker'
+  const attackerDamageStatInputs = snapshotCombatDamageStatInputs(
+    attacker, 'attacker', ATTACKER_DAMAGE_STAT_FIELDS
   );
-  const defenderStatProbe = validateAttackDamageStatSnapshot(
-    snapshotAttackCombatantFields(defender, DEFENDER_DAMAGE_STAT_FIELDS),
-    DEFENDER_DAMAGE_STAT_FIELDS,
-    'defender'
+  const defenderDamageStatInputs = snapshotCombatDamageStatInputs(
+    defender, 'defender', DEFENDER_DAMAGE_STAT_FIELDS
   );
   const attackerArmorPenBuff = attackerProbe.armorPenBuff ?? 0;
   if (typeof attackerArmorPenBuff !== 'number' || !Number.isFinite(attackerArmorPenBuff)) {
@@ -1686,19 +1796,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   inspectShieldLedger(defender);
 
   const attackerCurrent = { ...cloneCombatantSnapshot(attackerRead),
-    attackCore: (attackerStatProbe.attackCore || 0) * activeModifier(attackerRead, 'attack_core'),
-    attackEquipment: (attackerStatProbe.attackEquipment || 0) * activeModifier(attackerRead, 'attack_equipment'),
-    petAttackContribution: (attackerStatProbe.petAttackContribution || 0) * activeModifier(attackerRead, 'pet_attack'),
-    defenseCore: (attackerStatProbe.defenseCore || 0) * activeModifier(attackerRead, 'defense_core'),
-    defenseEquipment: (attackerStatProbe.defenseEquipment || 0) * activeModifier(attackerRead, 'defense_equipment'),
-    petDefenseContribution: (attackerStatProbe.petDefenseContribution || 0) * activeModifier(attackerRead, 'pet_defense') };
+    attackCore: (combatDamageStatValue(attackerDamageStatInputs, 'attackCore')) * activeModifier(attackerRead, 'attack_core'),
+    attackEquipment: (combatDamageStatValue(attackerDamageStatInputs, 'attackEquipment')) * activeModifier(attackerRead, 'attack_equipment'),
+    petAttackContribution: (combatDamageStatValue(attackerDamageStatInputs, 'petAttackContribution')) * activeModifier(attackerRead, 'pet_attack'),
+    defenseCore: (combatDamageStatValue(attackerDamageStatInputs, 'defenseCore')) * activeModifier(attackerRead, 'defense_core'),
+    defenseEquipment: (combatDamageStatValue(attackerDamageStatInputs, 'defenseEquipment')) * activeModifier(attackerRead, 'defense_equipment'),
+    petDefenseContribution: (combatDamageStatValue(attackerDamageStatInputs, 'petDefenseContribution')) * activeModifier(attackerRead, 'pet_defense') };
   // A defender contributes its defense channels to this exchange. Its own
   // attack channels are not read until that unit becomes the acting attacker;
   // do not synthesize missing defender attack values merely to build a profile.
   const defenderCurrent = { ...cloneCombatantSnapshot(defender),
-    defenseCore: (defenderStatProbe.defenseCore || 0) * activeModifier(defender, 'defense_core'),
-    defenseEquipment: (defenderStatProbe.defenseEquipment || 0) * activeModifier(defender, 'defense_equipment'),
-    petDefenseContribution: (defenderStatProbe.petDefenseContribution || 0) * activeModifier(defender, 'pet_defense') };
+    defenseCore: (combatDamageStatValue(defenderDamageStatInputs, 'defenseCore')) * activeModifier(defender, 'defense_core'),
+    defenseEquipment: (combatDamageStatValue(defenderDamageStatInputs, 'defenseEquipment')) * activeModifier(defender, 'defense_equipment'),
+    petDefenseContribution: (combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution')) * activeModifier(defender, 'pet_defense') };
   const attackerWins = clashScore(attackerCurrent.attackCore, attackerCurrent.attackEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   const defenseWins = clashScore(attackerCurrent.defenseCore, attackerCurrent.defenseEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   // Caller-supplied damage modifiers are event-time formula inputs. Capture
@@ -1712,9 +1822,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     armorPenBuff: attackerArmorPenBuff + (attackModifiers.armorPenBuff || 0)
       + activeAdditiveModifier(attackerRead, 'armor_penetration')
   });
-  const defenderPetRaw = (defenderStatProbe.petDefenseRaw != null
-    ? defenderStatProbe.petDefenseRaw
-    : (defenderStatProbe.petDefenseContribution || 0) / 0.2) * activeModifier(defender, 'pet_defense');
+  const rawPetDefense = defenderDamageStatInputs.petDefenseRaw;
+  const defenderPetRaw = (rawPetDefense !== null && rawPetDefense !== undefined
+    ? rawPetDefense
+    : combatDamageStatValue(defenderDamageStatInputs, 'petDefenseContribution') / 0.2)
+    * activeModifier(defender, 'pet_defense');
   const defenseUsed = armorChannels({ core: defenderCurrent.defenseCore,
     equipment: defenderCurrent.defenseEquipment, pet: defenderPetRaw }, pen);
   const attackerWithCurrentPet = { ...attackerCurrent };
