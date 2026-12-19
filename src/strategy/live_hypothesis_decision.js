@@ -561,7 +561,25 @@ const EMPTY_TRUSTED_HYPOTHESIS_NATIVE_DECISION_KEYS = Object.freeze([]);
 const trustedScenarioActionRiderOutcomes = new WeakMap();
 const trustedBuiltScenarioActionRiderOutcomes = new WeakMap();
 const trustedHypothesisOutcomeCandidates = new LIVE_PROVIDER_WEAK_SET();
+// Full same-response token descriptor provenance stays outside the mechanics-only action graph.
+const currentViewerTokenDescriptorSidecars = new LIVE_PROVIDER_WEAK_MAP();
 const trustedHypothesisSets = new WeakSet();
+
+function copyCurrentViewerTokenDescriptorSidecar(source, target) {
+  if (!source || typeof source !== 'object' || !target || typeof target !== 'object') return false;
+  if (!liveProviderWeakMapHas(currentViewerTokenDescriptorSidecars, source)) return false;
+  liveProviderWeakMapSet(
+    currentViewerTokenDescriptorSidecars,
+    target,
+    liveProviderWeakMapGet(currentViewerTokenDescriptorSidecars, source)
+  );
+  return true;
+}
+function getCurrentViewerTokenDescriptorForSettlement(candidate) {
+  if (!candidate || typeof candidate !== 'object'
+      || !liveProviderWeakMapHas(currentViewerTokenDescriptorSidecars, candidate)) return null;
+  return liveProviderWeakMapGet(currentViewerTokenDescriptorSidecars, candidate);
+}
 
 function freezeHypothesisGraph(value, seen = new LIVE_PROVIDER_WEAK_SET()) {
   if (!value || typeof value !== 'object' || liveProviderWeakSetHas(seen, value)) return value;
@@ -958,15 +976,37 @@ function cloneCandidateActionForScoring(action) {
     });
   }
   const currentViewerDescriptor = snapshotScoringCurrentViewerTokenDescriptor(descriptors);
-  if (currentViewerDescriptor !== null) {
-    LIVE_EMPTY_OBJECT_DEFINE_PROPERTY(safeAction, 'currentViewerSkillDescriptor', {
-      value: currentViewerDescriptor,
-      enumerable: true,
-      configurable: true,
-      writable: true
-    });
+  const tokenTransition = ownScoringDataField(descriptors, 'tokenTransition', 'candidate action');
+  const legalityEvidence = ownScoringDataField(descriptors, 'legalityEvidence', 'candidate action');
+  let carriesCompleteCurrentViewerTokenBinding = false;
+  if (currentViewerDescriptor !== null && tokenTransition.present
+      && tokenTransition.value && typeof tokenTransition.value === 'object'
+      && !LIVE_EMPTY_ARRAY_IS_ARRAY(tokenTransition.value)
+      && legalityEvidence.present && legalityEvidence.value
+      && typeof legalityEvidence.value === 'object'
+      && !LIVE_EMPTY_ARRAY_IS_ARRAY(legalityEvidence.value)) {
+    const evidenceDescriptors = LIVE_PROVIDER_GET_OWN_PROPERTY_DESCRIPTORS(legalityEvidence.value);
+    const decisionBinding = ownScoringDataField(
+      evidenceDescriptors, 'runtimeDecisionBinding', 'candidate legalityEvidence'
+    );
+    const nestedDescriptor = ownScoringDataField(
+      evidenceDescriptors, 'currentViewerSkillDescriptor', 'candidate legalityEvidence'
+    );
+    carriesCompleteCurrentViewerTokenBinding = decisionBinding.present
+      && decisionBinding.value && typeof decisionBinding.value === 'object'
+      && !LIVE_EMPTY_ARRAY_IS_ARRAY(decisionBinding.value)
+      && nestedDescriptor.present && nestedDescriptor.value
+      && typeof nestedDescriptor.value === 'object'
+      && !LIVE_EMPTY_ARRAY_IS_ARRAY(nestedDescriptor.value);
   }
   const clonedAction = clone(safeAction);
+  if (carriesCompleteCurrentViewerTokenBinding) {
+    // This detached same-response proof is private metadata. It must never
+    // appear in candidate identity, policy scoring input, reports or UI rows.
+    liveProviderWeakMapSet(
+      currentViewerTokenDescriptorSidecars, clonedAction, currentViewerDescriptor
+    );
+  }
   if (liveProviderWeakSetHas(trustedHypothesisOutcomeCandidates, action)) {
     liveProviderWeakSetAdd(trustedHypothesisOutcomeCandidates, clonedAction);
   }
@@ -4673,6 +4713,8 @@ module.exports = {
   scoreLiveCandidatesAcrossHypotheses,
   candidateContractIdentity,
   candidateExecutionIdentity,
+  copyCurrentViewerTokenDescriptorSidecar,
+  getCurrentViewerTokenDescriptorForSettlement,
   summarizeExplicitNativeEmptyCandidateSetForTest: summarizeExplicitNativeEmptyCandidateSet,
   resolveTrustedHypothesisScenarioAegisOverkillPolicy,
   resolveTrustedHypothesisScenarioTokenTransitionPolicy,
