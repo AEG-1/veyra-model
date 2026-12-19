@@ -10073,6 +10073,7 @@ function restoreOwnerTurnStatusDescriptors(
     );
     error.code = 'STRATEGY_OWNER_TURN_ROLLBACK_FAILED';
     error.field = rollbackFailureField;
+    error.reason = 'rollback_failure';
     error.cause = cause;
     throw error;
   }
