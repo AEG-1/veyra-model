@@ -15,7 +15,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecip
   cleanseBurnDamagePenalty, mirrorAegisCounter, clericPassive, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
-const { readAdvancedResource, readAdvancedResourceName, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
+const { readAdvancedResource, readAdvancedResourceNameAndState, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 
 // Status-proc configuration is inspected during browser Engine setup, which
 // may occur after same-realm page code has poisoned Array iteration. Capture
@@ -1442,14 +1442,83 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     error.code = 'ACTION_ACTOR_NOT_ALIVE';
     throw error;
   }
+  // Snapshot the skill/rider contract before deciding whether this action
+  // consumes a resource-specific formula. Caller-owned descriptors may run
+  // Proxy callbacks, so any later resource rejection publishes diagnostics
+  // through the Engine-captured TypeError/defineProperty intrinsics.
+  const skillOverrides = snapshotSkillOverrides(skill);
+  const sk = getSkill(skillName, skillOverrides);
+  const riders = snapshotSkillRiders(sk.riders ?? {});
+
   // Snapshot event-time resource operands once so preview and the late live
   // commit cannot observe different caller-owned values.
   if (resourceTransition != null) {
     resourceTransition = snapshotResourceTransition(resourceTransition);
   }
-  // Validate the optional action-level resource ledger before mutating HP, shields,
-  // or effects. A bad captured row must not leave a half-applied action behind.
-  const attackerResourceState = readAdvancedResource(attackerProbe);
+
+  // A Focus-scaled rider binds both its identity and numeric meter to one
+  // atomic own-data observation of the original attacker. The initial
+  // attackerProbe is a detached combatant snapshot; reading identity and meter
+  // from that copy would preserve a stale name if a caller Proxy changed the
+  // original actor while the probe was being assembled.
+  let attackerResourceState;
+  let runicResourceName = null;
+  const attackerClass = resolveCombatClass(attackerProbe);
+  if (riders.focusScaling === true) {
+    const resourceSnapshot = readAdvancedResourceNameAndState(attacker);
+    if (resourceSnapshot.name !== 'Focus') {
+      const error = new ENGINE_TYPE_ERROR('focusScaling skill rider requires the Focus resource');
+      // Caller-owned skill/rider descriptor callbacks have already run by
+      // this point and may have installed inherited Error metadata setters.
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', {
+        value: 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH',
+        writable: true, enumerable: true, configurable: true
+      });
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'skill', {
+        value: skillName, writable: true, enumerable: true, configurable: true
+      });
+      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'resourceName', {
+        value: resourceSnapshot.name, writable: true, enumerable: true, configurable: true
+      });
+      throw error;
+    }
+    attackerResourceState = {
+      value: resourceSnapshot.value,
+      max: resourceSnapshot.max
+    };
+  } else {
+    attackerResourceState = readAdvancedResource(attackerProbe);
+    const probeIsFull = attackerResourceState.value >= attackerResourceState.max;
+    if (attackerClass === 'Magic Knight' && probeIsFull) {
+      try {
+        // Runic Momentum is also an identity-dependent full-meter rider. Read
+        // the name and meter from the original actor as one validated tuple;
+        // the copied probe may otherwise combine a stale Runic name with a
+        // newer Rage/Grace meter after a Proxy descriptor callback.
+        const resourceSnapshot = readAdvancedResourceNameAndState(attacker);
+        attackerResourceState = {
+          value: resourceSnapshot.value,
+          max: resourceSnapshot.max
+        };
+        if (resourceSnapshot.name === 'Runic Energy'
+            && resourceSnapshot.value >= resourceSnapshot.max) {
+          runicResourceName = resourceSnapshot.name;
+        }
+      } catch (error) {
+        // Missing/unknown identity historically did not activate Runic
+        // Momentum. Keep that neutral behavior, but read the numeric meter
+        // directly from the original actor rather than retaining a potentially
+        // mixed attackerProbe snapshot. Conflicting/invalid identity remains
+        // an input error and must not be hidden.
+        if (error?.code !== 'RESOURCE_STATE_UNKNOWN') throw error;
+        attackerResourceState = readAdvancedResource(attacker);
+      }
+    }
+  }
+
+  // Validate the optional action-level resource ledger before mutating HP,
+  // shields, or effects. The identity-dependent paths above have replaced the
+  // probe value with their exact atomic name+meter snapshot.
   const resourcePreview = resourceTransition != null
     ? applyResourceTransition({
       resource: attackerResourceState.value,
@@ -1458,19 +1527,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }, resourceTransition)
     : null;
   const fullResource = attackerResourceState.value >= attackerResourceState.max;
-  let runicResourceName = null;
-  if (resolveCombatClass(attackerProbe) === 'Magic Knight' && fullResource) {
-    try {
-      runicResourceName = readAdvancedResourceName(attackerProbe);
-    } catch (error) {
-      // A completely absent name historically did not activate Runic
-      // Momentum. Preserve that neutral path, but never select one populated
-      // alias when the other is null; conflicting/invalid names remain typed
-      // input errors instead of receiving the shield rider by precedence.
-      if (error?.code !== 'RESOURCE_STATE_UNKNOWN') throw error;
-    }
-  }
-  const isRunicMomentumAction = resolveCombatClass(attackerProbe) === 'Magic Knight'
+  const isRunicMomentumAction = attackerClass === 'Magic Knight'
     && runicResourceName === 'Runic Energy' && fullResource;
   const requiresShieldFormulaSnapshot = isRunicMomentumAction || skillName === 'Runebound Slash';
   const attackerFormulaSnapshot = requiresShieldFormulaSnapshot
@@ -1483,33 +1540,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     ? Object.assign(Object.create(null), attackerFormulaSnapshot, completeShieldPreflight.sourceSnapshot)
     : attacker;
   const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attackerRead;
-  const skillOverrides = snapshotSkillOverrides(skill);
-  const sk = getSkill(skillName, skillOverrides);
-  const riders = snapshotSkillRiders(sk.riders ?? {});
-  if (riders.focusScaling === true) {
-    // The R182 Deadeye Release contract maps this rider to Focus. The numeric
-    // meter alone is insufficient: using another resource's balance would
-    // silently create a false crit-chance and crit-damage bonus.
-    const resourceName = readAdvancedResourceName(attackerProbe);
-    if (resourceName !== 'Focus') {
-      const error = new ENGINE_TYPE_ERROR('focusScaling skill rider requires the Focus resource');
-      // Caller-owned skill/rider descriptor callbacks have already run by
-      // this point and may have installed inherited Error metadata setters.
-      // Publish the typed identity and diagnostics as own data properties so
-      // the Focus mismatch boundary remains trustworthy after those callbacks.
-      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'code', {
-        value: 'STRATEGY_SKILL_RIDER_RESOURCE_MISMATCH',
-        writable: true, enumerable: true, configurable: true
-      });
-      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'skill', {
-        value: skillName, writable: true, enumerable: true, configurable: true
-      });
-      ENGINE_OBJECT_DEFINE_PROPERTY(error, 'resourceName', {
-        value: resourceName, writable: true, enumerable: true, configurable: true
-      });
-      throw error;
-    }
-  }
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
   // inherited/accessor/malformed overrides must not become partial exchanges.
