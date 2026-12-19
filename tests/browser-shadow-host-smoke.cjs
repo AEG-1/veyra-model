@@ -1479,6 +1479,7 @@ async function main() {
                   rankedCandidates:[
                     {
                       candidateHandle:'candidate:0',
+                      inputOrder:0,
                       scoreRange:{min:-0.25,max:0.75},
                       rankRange:{best:1,worst:2},
                       availability:{presentWorldCount:3,totalWorldCount:3},
@@ -1548,11 +1549,13 @@ async function main() {
                     },
                     {
                       candidateHandle:'private-hypothesis-target',
+                      inputOrder:1,
                       scoreRange:{min:-0.5,max:0.1},
                       rankRange:{best:1,worst:2}
                     },
                     ...Array.from({length:4},(_,index)=>({
                       candidateHandle:'candidate:' + String(index + 1),
+                      inputOrder:index + 2,
                       scoreRange:{min:-0.2 + index * 0.01,max:0.3 + index * 0.01},
                       rankRange:{best:2,worst:4}
                     }))
@@ -1701,6 +1704,58 @@ async function main() {
     'the browser readiness projection never exposes opaque candidate handles');
   assert.equal(diagnosticStatus.lastResult.currentViewerReadinessRankings.liveSubmissionAuthorized,false);
   assert.equal(diagnosticStatus.lastResult.currentViewerReadinessRankings.probabilitiesAssigned,false);
+
+  // The raw hypothesis union is score-sorted, so host ordinals must come
+  // from each row's inputOrder rather than its sorted array position.
+  diagnosticOnResult({
+    status:'shadow_only', actorId:'private-actor-id', actorBattleKey:'private-battle-key', turnNo:4,
+    decision:{
+      liveHypothesisAnalysis:{
+        status:'complete_live_analysis', worldCount:1,
+        hypothesisSet:{complete:true,assumptions:[]}, probabilitiesAssigned:false,
+        recommendation:{status:'not_observed',candidateHandle:null,liveSubmissionAuthorized:false},
+        rankedCandidates:[
+          {candidateHandle:'candidate:1',inputOrder:2,status:'ranked',
+            scoreRange:{min:0.8,max:0.8},rankRange:{best:1,worst:1}},
+          {candidateHandle:'candidate:0',inputOrder:0,status:'ranked',
+            scoreRange:{min:0.2,max:0.2},rankRange:{best:2,worst:2}}
+        ]
+      },
+      liveCurrentViewerReadinessRankings:{
+        schema:'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+        status:'stable_across_enumerated_readiness_interpretations',
+        source:'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+        authority:'observational_only_not_legality',
+        rankingMetric:'highest_worst_case_policy_score_across_mechanics_worlds',
+        observationCoverage:{
+          complete:true,totalCandidateCount:2,boundCandidateCount:2,
+          fullyObservedCandidateCount:2,unknownFields:[]
+        },
+        readinessRankings:[{
+          id:'descriptor_ignored',status:'unique_best_under_interpretation',
+          candidateCount:2,blockedCandidateHandles:[],unknownCandidateHandles:[],
+          unscoredCandidateHandles:[],unknownFields:[],
+          candidateRankings:[
+            {candidateHandle:'candidate:1',candidateIndex:2,rank:1,worstCaseScore:0.8},
+            {candidateHandle:'candidate:0',candidateIndex:0,rank:2,worstCaseScore:0.2}
+          ]
+        }],
+        recommendation:{
+          status:'stable_across_enumerated_readiness_interpretations',
+          candidateHandle:'candidate:1',liveSubmissionAuthorized:false
+        },
+        probabilitiesAssigned:false,liveSubmissionAuthorized:false
+      }
+    },
+    submission:{status:'disabled',requestSent:false}
+  });
+  const reorderedHostRows = diagnosticHost.getStatus().lastResult.currentViewerReadinessRankings;
+  assert.deepEqual(reorderedHostRows.readinessRankings[0].candidateRankings.map(row=>row.candidateIndex),
+    [2,0],
+    'host handle resolution follows source inputOrder rather than score-sorted hypothesis row position');
+  assert.equal(JSON.stringify(reorderedHostRows).includes('candidate:1'),false,
+    'reordered readiness rows still strip opaque candidate handles');
+
   assert.equal(diagnosticStatus.lastResult.candidateSetStatus,'completeness_unverified',
     'an observed candidate count is not itself a completeness receipt');
   assert.equal(diagnosticStatus.lastResult.legalActionCount,2);
