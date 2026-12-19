@@ -204,9 +204,9 @@ const OWNER_PRIVATE_ACTION_SCALE_FEATURE_SUFFIXES = Object.freeze([
   'Known', 'Missing', 'Null', 'Malformed', 'Uninspectable'
 ]);
 for (let suffixIndex = 0; suffixIndex < OWNER_PRIVATE_ACTION_SCALE_FEATURE_SUFFIXES.length; suffixIndex += 1) {
-  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push(
-    'actorPrivateR244_maxHpScale' + OWNER_PRIVATE_ACTION_SCALE_FEATURE_SUFFIXES[suffixIndex]
-  );
+  const suffix = OWNER_PRIVATE_ACTION_SCALE_FEATURE_SUFFIXES[suffixIndex];
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push('actorPrivateR244_sourceMaxHpScale' + suffix);
+  OWNER_PRIVATE_ACTION_FEATURE_NAMES.push('actorPrivateR244_engineMaxHpScale' + suffix);
 }
 Object.freeze(OWNER_PRIVATE_ACTION_FEATURE_NAMES);
 const OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES =
@@ -265,7 +265,7 @@ function policyReadOwnDataField(record, field) {
   return { status: 'data', value: descriptor.value };
 }
 
-function captureActorFeatureProfile(actor) {
+function captureActorFeatureProfile(actor, { allowUnknownMaxHpScale = false } = {}) {
   const unknownInputs = [];
   const profile = {};
   if (!actor || typeof actor !== 'object') {
@@ -287,6 +287,20 @@ function captureActorFeatureProfile(actor) {
   for (let fieldIndex = 0; fieldIndex < REQUIRED_ACTOR_FEATURE_FIELDS.length; fieldIndex += 1) {
     const field = REQUIRED_ACTOR_FEATURE_FIELDS[fieldIndex];
     const captured = policyReadOwnDataField(actor, field);
+    if (field === 'maxHP' && allowUnknownMaxHpScale) {
+      // The opt-in v2 provider has separate source and Engine scale-knownness
+      // channels. Keep an invalid Engine scale as a zero base-feature
+      // placeholder here; the public R455 API remains strict below.
+      if (captured.status === 'data'
+          && typeof captured.value === 'number'
+          && POLICY_RUNTIME_INTRINSICS.numberIsFinite(captured.value)
+          && captured.value > 0) {
+        profile.maxHP = captured.value;
+      } else {
+        profile.maxHP = null;
+      }
+      continue;
+    }
     if (captured.status !== 'data') {
       unknownInputs.push({ field, state: captured.status });
       continue;
@@ -336,7 +350,7 @@ function throwActorFeatureKnownnessError(unknownInputs) {
   throw error;
 }
 
-function buildActionValueFeaturesInternal(observation, candidate) {
+function buildActionValueFeaturesInternal(observation, candidate, { allowUnknownMaxHpScale = false } = {}) {
   const unknownInputs = [];
   const unitsField = policyReadOwnDataField(observation, 'units');
   const unitsSnapshot = unitsField.status === 'data'
@@ -368,7 +382,7 @@ function buildActionValueFeaturesInternal(observation, candidate) {
     ? policyReadOwnDataField(actor, 'public')
     : { status: 'missing', value: undefined };
   const actorProfile = actorPublicField.status === 'data'
-    ? captureActorFeatureProfile(actorPublicField.value)
+    ? captureActorFeatureProfile(actorPublicField.value, { allowUnknownMaxHpScale })
     : {
       profile: {},
       unknownInputs: [{
@@ -546,14 +560,16 @@ function buildActionValueFeaturesInternal(observation, candidate) {
   const targetIndexMatch = POLICY_RUNTIME_INTRINSICS.reflectApply(
     POLICY_RUNTIME_INTRINSICS.stringMatch, target, [/:([0-9]+)$/]
   );
+  const actorMaxHpScaleKnown = typeof actorPublic.maxHP === 'number'
+    && POLICY_RUNTIME_INTRINSICS.numberIsFinite(actorPublic.maxHP) && actorPublic.maxHP > 0;
   const features = {
     // The canonical native action catalog encodes attack skills as "atk".
     // Keep the R455 feature vocabulary's attack/native distinction aligned
     // with both the strategic observation projection and public catalog.
     isAttack: kind === 'attack' || kind === 'atk' ? 1 : 0,
     isNative: kind === 'attack' || kind === 'atk' ? 0 : 1,
-    actorHpFraction: actorPublic.hp / actorPublic.maxHP,
-    actorShieldFraction: actorPublic.shield / actorPublic.maxHP,
+    actorHpFraction: actorMaxHpScaleKnown ? actorPublic.hp / actorPublic.maxHP : 0,
+    actorShieldFraction: actorMaxHpScaleKnown ? actorPublic.shield / actorPublic.maxHP : 0,
     actorResourceFraction: actorPublic.resource / actorPublic.resourceMax,
     actorTokenFraction: actorPublic.tokens / actorPublic.tokensMax,
     ownLivingFraction: own.length / Math.max(1, ownRoster.length),
@@ -608,7 +624,9 @@ function captureOwnerPrivateActionActor(observation) {
 function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   // Keep the frozen R455 projection byte-for-byte in shape. This separately
   // versioned feature map is opt-in until paired held-out evaluation qualifies it.
-  const features = buildActionValueFeatures(observation, candidate);
+  const features = buildActionValueFeaturesInternal(observation, candidate, {
+    allowUnknownMaxHpScale: true
+  });
   const actorCapture = captureOwnerPrivateActionActor(observation);
   const candidateIsAttack = features.isAttack === 1;
   const candidateIsNative = features.isNative === 1;
