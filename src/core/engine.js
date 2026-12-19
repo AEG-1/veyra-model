@@ -25,6 +25,7 @@ const ENGINE_SET_HAS = Set.prototype.has;
 const ENGINE_SET_ADD = Set.prototype.add;
 const ENGINE_REFLECT_APPLY = Reflect.apply;
 const ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const ENGINE_OBJECT_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const ENGINE_OBJECT_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const ENGINE_OBJECT_IS = Object.is;
 const ENGINE_OBJECT_CREATE = Object.create;
@@ -851,6 +852,36 @@ function combatDamageStatInputFailure(role, field, reason) {
 // numeric strings and objects with valueOf(), defeating the final numeric
 // boundary. Missing/null retain their existing zero defaults; present
 // non-null values must already be finite primitive numbers.
+function rejectInheritedCombatDamageStat(unit, role, field) {
+  let prototype;
+  try {
+    prototype = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_GET_PROTOTYPE_OF, Object, [unit]);
+  } catch (_reflectionError) {
+    combatDamageStatInputFailure(role, field, 'reflection_failure');
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 32) combatDamageStatInputFailure(role, field, 'prototype_chain_unbounded');
+    let descriptor;
+    try {
+      descriptor = ENGINE_REFLECT_APPLY(
+        ENGINE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [prototype, field]
+      );
+    } catch (_reflectionError) {
+      combatDamageStatInputFailure(role, field, 'reflection_failure');
+    }
+    if (descriptor !== undefined) {
+      combatDamageStatInputFailure(role, field, 'inherited_value');
+    }
+    try {
+      prototype = ENGINE_REFLECT_APPLY(ENGINE_OBJECT_GET_PROTOTYPE_OF, Object, [prototype]);
+    } catch (_reflectionError) {
+      combatDamageStatInputFailure(role, field, 'reflection_failure');
+    }
+    depth += 1;
+  }
+}
+
 function snapshotCombatDamageStatInputs(unit, role, fields) {
   if (!unit || typeof unit !== 'object') {
     combatDamageStatInputFailure(role, 'combatant', 'object_required');
@@ -887,6 +918,10 @@ function snapshotCombatDamageStatInputs(unit, role, fields) {
       }
       snapshot[field] = value;
     } else {
+      // Distinguish truly absent state from inherited profile data. The old
+      // direct property read could silently consume prototype values; do not
+      // turn an inherited stat into an assumed zero.
+      rejectInheritedCombatDamageStat(unit, role, field);
       snapshot[field] = undefined;
     }
     descriptors[index] = descriptor;
