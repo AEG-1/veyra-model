@@ -3587,6 +3587,25 @@ try {
         }
         Object.setPrototypeOf(skillRow, inherited);
       }
+      if (readinessOverrides.descriptorReadSequences) {
+        const readCounts = Object.create(null);
+        const sequences = readinessOverrides.descriptorReadSequences;
+        payload.me.skills[0] = new Proxy(skillRow, {
+          getOwnPropertyDescriptor(target, property) {
+            const descriptor = Reflect.getOwnPropertyDescriptor(target, property);
+            if (!descriptor || typeof property !== 'string'
+                || !Object.prototype.hasOwnProperty.call(sequences, property)) {
+              return descriptor;
+            }
+            const sequence = sequences[property];
+            if (!Array.isArray(sequence) || sequence.length === 0) return descriptor;
+            const readCount = (readCounts[property] || 0) + 1;
+            readCounts[property] = readCount;
+            const value = sequence[Math.min(readCount - 1, sequence.length - 1)];
+            return { ...descriptor, value };
+          }
+        });
+      }
     }
     // Mirror the production transport's trusted pre-callback snapshot
     // sequence. This exact normalized object is the only same-response state
@@ -4335,6 +4354,54 @@ try {
   assert.equal(whitespaceTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeWhitespaceString, 1);
   assert.equal(whitespaceTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceMalformed, 0);
   assert.equal(whitespaceTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeMalformed, 0);
+
+
+  // A descriptor Proxy that changes successive own-data reads must not be able
+  // to pair the hidden source-state capsule with a different rawDescriptor
+  // value. The JSON snapshot captures numeric zero and whitespace, while the
+  // later source-state reads report boolean false and empty string.
+  const changingTokenDescriptorObservation = makeSourceBoundR244TrainingObservation(
+    200, null, undefined, {
+      values: { free_token_chance: 0, free_token_chance_mode: 'captured-mode' },
+      descriptorReadSequences: {
+        free_token_chance: [0, 0, 0, 0, false],
+        free_token_chance_mode: [
+          'captured-mode', 'captured-mode', 'captured-mode', 'captured-mode', '  ', ''
+        ]
+      }
+    }
+  );
+  const changingTokenDescriptorCandidate = makeR420ReadinessCandidate(
+    changingTokenDescriptorObservation, r244AttackCandidate
+  );
+  const changingTokenDescriptorContext =
+    R420_SOURCE_CONTEXT_BY_OBSERVATION.get(changingTokenDescriptorObservation);
+  const changingTokenDescriptorMetadata =
+    changingTokenDescriptorContext.normalizedState.me.skills[0].descriptorMetadata;
+  const changingTokenDescriptorSourceStates = Object.getOwnPropertyDescriptor(
+    changingTokenDescriptorMetadata, 'tokenDescriptorSourceStates'
+  ).value;
+  assert.equal(changingTokenDescriptorMetadata.rawDescriptor.free_token_chance, 0);
+  assert.equal(changingTokenDescriptorMetadata.rawDescriptor.free_token_chance_mode, '  ');
+  assert.equal(changingTokenDescriptorSourceStates.freeTokenChance, 'reflection_error',
+    'boolean_false from a later descriptor read must not disagree with captured numeric zero');
+  assert.equal(changingTokenDescriptorSourceStates.freeTokenChanceMode, 'reflection_error',
+    'empty_string from a later descriptor read must not disagree with captured whitespace');
+  const changingTokenDescriptorRead =
+    StrategicObservation.readCurrentViewerTokenDescriptorObservations(
+      changingTokenDescriptorCandidate, changingTokenDescriptorObservation
+    );
+  assert.equal(changingTokenDescriptorRead.freeTokenChance.category, 'uninspectable');
+  assert.equal(changingTokenDescriptorRead.freeTokenChanceMode.category, 'uninspectable');
+  const changingTokenDescriptorFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    changingTokenDescriptorObservation, changingTokenDescriptorCandidate
+  );
+  assert.equal(changingTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceUninspectable, 1);
+  assert.equal(changingTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceFalse, 0);
+  assert.equal(changingTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceKnown, 0);
+  assert.equal(changingTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeUninspectable, 1);
+  assert.equal(changingTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeEmptyString, 0);
+  assert.equal(changingTokenDescriptorFeatures.actorPrivateR422_freeTokenChanceModeWhitespaceString, 0);
 
   // The feature callback receives only the projected candidate. The raw
   // R420 descriptor and legality echo are stripped; readiness arrives solely
