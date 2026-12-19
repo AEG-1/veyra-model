@@ -3,6 +3,7 @@
 require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
 function fighter(id, side) {
@@ -123,6 +124,41 @@ for (const testCase of [
   expectInvalidStat(testCase);
 }
 
+
+// Isolate the first attack so the rider intrinsic baseline is initialized only
+// after the realm is deliberately poisoned. The Engine module itself is loaded
+// first, retaining its captured Number.isFinite; the later guard sees the
+// settled poisoned realm, allowing this test to isolate the captured numeric
+// validator from the separate in-process integrity-mutation regression.
+{
+  const childScript = [
+    "const assert = require('node:assert/strict');",
+    "const api = require('./dist/veyra-headless-runtime-r508.cjs');",
+    "const resolveAttack = api.engine.resolveAttack;",
+    "const RandomStream = api.triggers.RandomStream;",
+    "const makeCombatant = api.effects.makeCombatant;",
+    "const attacker = makeCombatant({ id: 'child-poisoned-finite-attacker', side: 'ally', class: 'Warrior', hp: 100, maxHP: 100, shield: 0, attackCore: Infinity, attackEquipment: 0, petAttackContribution: 0, defenseCore: 10, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0, tokens: 40, tokensMax: 40, resource: 0, resourceMax: 100, critChance: 0, critMultiplier: 1 });",
+    "const defender = makeCombatant({ id: 'child-poisoned-finite-defender', side: 'enemy', class: 'Warrior', hp: 100, maxHP: 100, shield: 0, attackCore: 100, attackEquipment: 0, petAttackContribution: 0, defenseCore: 10, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0, tokens: 40, tokensMax: 40, resource: 0, resourceMax: 100, critChance: 0, critMultiplier: 1 });",
+    "const before = structuredClone([attacker, defender]);",
+    "const finiteDescriptor = Object.getOwnPropertyDescriptor(Number, 'isFinite');",
+    "Object.defineProperty(Number, 'isFinite', { ...finiteDescriptor, value: () => true });",
+    "let failure = null;",
+    "try { resolveAttack({ attacker, defender, skill: { name: 'Slash' }, rng: new RandomStream(90172), eventKey: 'child-prepoisoned-number-finite', procConfig: [], combatants: [attacker, defender] }); } catch (error) { failure = error; }",
+    "finally { Object.defineProperty(Number, 'isFinite', finiteDescriptor); }",
+    "assert.ok(failure, 'the captured Number.isFinite must reject an infinite damage stat');",
+    "assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');",
+    "assert.equal(failure.role, 'attacker');",
+    "assert.equal(failure.field, 'attackCore');",
+    "assert.equal(failure.reason, 'invalid_value');",
+    "assert.deepEqual([attacker, defender], before, 'invalid damage-stat input must not mutate either participant');"
+  ].join('\n');
+  const child = spawnSync(process.execPath, ['-e', childScript], {
+    cwd: process.cwd(), encoding: 'utf8'
+  });
+  assert.equal(child.status, 0,
+    'fresh-process captured Number.isFinite contract failed: ' + (child.stderr || child.stdout || child.error?.message || 'unknown child failure'));
+}
+
 {
   let coercionCalls = 0;
   const coercible = {
@@ -152,8 +188,9 @@ expectInvalidStat({
   accessor: true
 });
 
-// The same-realm Number.isFinite method is mutable. The Engine must use its
-// captured intrinsic when validating the raw damage-stat snapshot.
+// The same-realm Number.isFinite method is mutable. The attack snapshot
+// integrity guard rejects this changed intrinsic before formula/stat work;
+// it must not continue with an untrusted realm or mutate either combatant.
 {
   const originalIsFinite = Object.getOwnPropertyDescriptor(Number, 'isFinite');
   let failure;
@@ -171,12 +208,14 @@ expectInvalidStat({
     } catch (error) {
       failure = error;
     }
-    assert.ok(failure, 'poisoned Number.isFinite must not admit an infinite attackCore');
-    assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
-    assert.equal(failure.role, 'attacker');
-    assert.equal(failure.field, 'attackCore');
-    assert.equal(failure.reason, 'invalid_value');
-    assert.deepEqual(unchangedState(attacker, defender), before);
+    assert.ok(failure, 'an altered same-realm intrinsic must reject the attack snapshot');
+    assert.equal(failure.code, 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID');
+    assert.equal(failure.field, 'combatant');
+    assert.equal(failure.reason, 'intrinsic_mutation');
+    assert.equal(Object.hasOwn(failure, 'code'), true);
+    assert.equal(Object.hasOwn(failure, 'field'), true);
+    assert.deepEqual(unchangedState(attacker, defender), before,
+      'intrinsic mutation must be detected before combatant mutation');
   } finally {
     Object.defineProperty(Number, 'isFinite', originalIsFinite);
   }
@@ -200,51 +239,45 @@ expectInvalidStat({
 }
 
 function expectInheritedStatRejected(useAccessor) {
-  const originalPrototypeDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'attackCore');
-  assert.equal(originalPrototypeDescriptor, undefined,
-    'the test requires an unmodified Object.prototype.attackCore slot');
+  const attacker = plainNoAegisFighter('combat-stat-inherited-attacker', 'ally');
+  const defender = plainNoAegisFighter('combat-stat-inherited-defender', 'enemy');
+  const originalPrototype = Object.getPrototypeOf(attacker);
+  const inheritedPrototype = Object.create(originalPrototype);
   let inheritedGetterCalls = 0;
+  Object.defineProperty(inheritedPrototype, 'attackCore', useAccessor
+    ? {
+      get() {
+        inheritedGetterCalls += 1;
+        return 100;
+      },
+      enumerable: false,
+      configurable: true
+    }
+    : {
+      value: 100,
+      enumerable: false,
+      writable: true,
+      configurable: true
+    });
+  delete attacker.attackCore;
+  Object.setPrototypeOf(attacker, inheritedPrototype);
+  const before = unchangedState(attacker, defender);
+  let failure;
   try {
-    Object.defineProperty(Object.prototype, 'attackCore', useAccessor
-      ? {
-        get() {
-          inheritedGetterCalls += 1;
-          return 100;
-        },
-        enumerable: false,
-        configurable: true
-      }
-      : {
-        value: 100,
-        enumerable: false,
-        writable: true,
-        configurable: true
-      });
-    const attacker = plainNoAegisFighter('combat-stat-inherited-attacker', 'ally');
-    const defender = plainNoAegisFighter('combat-stat-inherited-defender', 'enemy');
-    delete attacker.attackCore;
-    const before = unchangedState(attacker, defender);
-    let failure;
-    try {
-      resolve(attacker, defender);
-    } catch (error) {
-      failure = error;
-    }
-    assert.ok(failure, 'inherited attackCore must not be used as observed combatant state');
-    assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
-    assert.equal(failure.role, 'attacker');
-    assert.equal(failure.field, 'attackCore');
-    assert.equal(failure.reason, 'inherited_value');
-    assert.equal(inheritedGetterCalls, 0, 'inherited stat getter must never execute');
-    assert.deepEqual(unchangedState(attacker, defender), before,
-      'inherited stat rejection must precede participant mutation');
+    resolve(attacker, defender);
+  } catch (error) {
+    failure = error;
   } finally {
-    if (originalPrototypeDescriptor) {
-      Object.defineProperty(Object.prototype, 'attackCore', originalPrototypeDescriptor);
-    } else {
-      delete Object.prototype.attackCore;
-    }
+    Object.setPrototypeOf(attacker, originalPrototype);
   }
+  assert.ok(failure, 'inherited attackCore must not be used as observed combatant state');
+  assert.equal(failure.code, 'STRATEGY_COMBAT_STAT_INPUT_INVALID');
+  assert.equal(failure.role, 'attacker');
+  assert.equal(failure.field, 'attackCore');
+  assert.equal(failure.reason, 'inherited_value');
+  assert.equal(inheritedGetterCalls, 0, 'inherited stat getter must never execute');
+  assert.deepEqual(unchangedState(attacker, defender), before,
+    'inherited stat rejection must precede participant mutation');
 }
 
 expectInheritedStatRejected(false);
