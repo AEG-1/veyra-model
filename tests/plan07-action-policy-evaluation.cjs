@@ -3674,6 +3674,7 @@ try {
     r244EngineObservation, r244AttackCandidate
   );
   assert.equal(r244EngineActor.actorPrivateProfile.provenance, 'engine_state_projection');
+  assert.equal(r244EngineFeatures.actorPrivateProfile, undefined);
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 3);
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreProvenanceEngineState, 1);
@@ -3845,6 +3846,20 @@ try {
   assert.equal(boundFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 0);
   assert.equal(boundFeatures.actorPrivateR244_maxHpScaleKnown, 1);
   assert.equal(boundFeatures.actorPrivateR244_maxHpScaleMissing, 0);
+
+  const differentEngineScaleObservation = structuredClone(boundObservation);
+  const differentEngineActor = differentEngineScaleObservation.units.find(row =>
+    row.ref === differentEngineScaleObservation.perspective.actorRef);
+  differentEngineActor.public.maxHP = 200;
+  const differentScaleFeatures = PolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    differentEngineScaleObservation, r244AttackCandidate
+  );
+  assert.equal(differentScaleFeatures.actorHpFraction, 0.4,
+    'the unchanged R455 base uses the current Engine/public denominator');
+  assert.equal(differentScaleFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 2,
+    'R244 source values retain their own same-response hp_max denominator');
+  assert.equal(differentScaleFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
+    'source profile values never migrate to the Engine denominator slot');
 
   const r244UnknownObservation = makeR244Observation({
     attackCore: { state: 'null' },
