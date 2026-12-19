@@ -970,7 +970,7 @@ function createR376OpponentPolicyDescriptor(options = {}) {
 
 const R380_SUPPORT_TRIAGE_POLICY_VERSION = 'r380-public-health-support-triage-v1';
 const R380_SUPPORT_TRIAGE_RULE = 'lowest_hp_fraction';
-const R390_NOMINAL_BASE_HEAL_POLICY_VERSION = 'r390-nominal-base-heal-value-neutral-assumption-v2';
+const R390_NOMINAL_BASE_HEAL_POLICY_VERSION = 'r390-nominal-base-heal-value-neutral-assumption-v3';
 const R390_NOMINAL_BASE_HEAL_TARGET_RULE = 'highest_nominal_base_heal';
 
 function normalizeR380SupportProfile(profile, label) {
