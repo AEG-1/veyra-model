@@ -9673,6 +9673,59 @@ function inspectMiracleThreadHealCut(unit, {
   return value;
 }
 
+function ownerTurnOathShieldCooldownFailure(reason) {
+  const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+    'Oath Shield cooldown must be an own nonnegative safe-integer data property'
+  );
+  error.code = 'STRATEGY_OATHSHIELD_COOLDOWN_STATE_INVALID';
+  error.field = 'oathShieldCooldown';
+  error.reason = reason;
+  throw error;
+}
+
+function inspectOwnerTurnOathShieldCooldown(unit) {
+  const field = 'oathShieldCooldown';
+  let descriptor;
+  try {
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
+  } catch (_reflectionError) {
+    ownerTurnOathShieldCooldownFailure('reflection_failure');
+  }
+  if (!descriptor) {
+    const inherited = effectsHasInheritedOwnDescriptor(unit, field);
+    if (inherited.status !== 'absent') {
+      ownerTurnOathShieldCooldownFailure(
+        inherited.status === 'present' ? 'inherited_property' : 'reflection_failure'
+      );
+    }
+    // Preserve the legacy absent-field receipt; no decrement is needed.
+    return { value: undefined, descriptor: null };
+  }
+  if (!effectsHasOwnProperty(descriptor, 'value')) {
+    ownerTurnOathShieldCooldownFailure('accessor');
+  }
+  const value = descriptor.value;
+  if (!EFFECTS_NUMBER_IS_SAFE_INTEGER(value) || value < 0) {
+    ownerTurnOathShieldCooldownFailure('invalid_value');
+  }
+  if (value > 0 && descriptor.writable !== true) {
+    ownerTurnOathShieldCooldownFailure('not_writable');
+  }
+  return { value, descriptor };
+}
+
+function assertOwnerTurnOathShieldCooldownStable(unit, snapshot) {
+  let actual;
+  try {
+    actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'oathShieldCooldown') || null;
+  } catch (_reflectionError) {
+    ownerTurnOathShieldCooldownFailure('reflection_failure');
+  }
+  if (!sameOwnerTurnOwnDataDescriptor(actual, snapshot.descriptor)) {
+    ownerTurnOathShieldCooldownFailure('source_changed_during_snapshot');
+  }
+}
+
 // Taunt and Bleed each commit their own verified tuple. Owner-end also
 // commits the Party AP ledger, whose final source recheck can still reject
 // after either tuple has been written (for example, a later Proxy descriptor
@@ -9835,6 +9888,7 @@ function advanceOwnerTurn(unit) {
   // expiry must not clamp away another source or hide a malformed aggregate.
   const shieldLedger = inspectShieldLedger(unit);
   const reviveLayer = shieldLedger.activeLayers.find(layer => layer.key === 'revive');
+  const reviveShieldState = shieldLedger.layers.find(layer => layer.key === 'revive') || null;
   if (reviveLayer && (shieldLedger.genericRemaining > SHIELD_EPSILON
       || shieldLedger.activeLayers.some(layer => layer.key !== 'revive'))) {
     const error = new Error(`${unit.id || 'unit'} active Revive shield overlaps another tracked or generic shield source; expiry allocation is unresolved`);
@@ -9849,6 +9903,22 @@ function advanceOwnerTurn(unit) {
   // after the upcoming action has had the full remaining duration.
   const oath = validateOathShieldLayerState(unit);
   const mana = validateManaShieldLayerState(unit);
+  const oathShieldCooldownState = inspectOwnerTurnOathShieldCooldown(unit);
+  const manaShieldTurnsDescriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'manaShieldTurns');
+  if (manaShieldTurnsDescriptor
+      && !effectsHasOwnProperty(manaShieldTurnsDescriptor, 'value')) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Mana Shield duration counter must be an own data property'
+    );
+    error.code = 'STRATEGY_MANA_SHIELD_LAYER_STATE_INVALID';
+    error.field = 'manaShieldTurns';
+    error.reason = 'accessor';
+    throw error;
+  }
+  const manaShieldTurnsBefore = manaShieldTurnsDescriptor
+    ? manaShieldTurnsDescriptor.value : undefined;
+  const manaShieldLayerForReceipt = mana ? { ...mana.layer } : null;
+  const oathShieldLayerForReceipt = oath ? { ...oath.layer } : null;
   // Captures establish a five-turn Mana Shield duration, but do not establish
   // what happens to a positive residual at expiry. Never silently delete it or
   // reclassify it as generic shield. Reject before changing any owner-turn state.
@@ -9922,6 +9992,7 @@ function advanceOwnerTurn(unit) {
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
+  assertOwnerTurnOathShieldCooldownStable(unit, oathShieldCooldownState);
   // The owner-turn DoT / Taunt / Bleed / Party AP prelude is one failure
   // boundary. Each existing writer keeps its own source validation and timing;
   // if a later tuple or Party AP reflection pass rejects, restore every exact
@@ -9934,6 +10005,7 @@ function advanceOwnerTurn(unit) {
   if (burnTurnsAfter === 0) {
     burnUpdates.burnDamagePenaltyActive = false;
   }
+  let partyArmorPenTurnAfter = null;
   try {
     if (tauntStateBefore.turns > 0) {
       writeTauntStatusFields(unit, tauntUpdates, tauntStateBefore);
@@ -9960,7 +10032,7 @@ function advanceOwnerTurn(unit) {
     if (dotOwnerTurnWasPrepared) {
       writeDotOwnerStartPhaseMarker(unit, dotOwnerPhase);
     }
-    partyArmorPenOwnerTurnPlan.commit();
+    partyArmorPenTurnAfter = partyArmorPenOwnerTurnPlan.commit();
   } catch (ownerTurnCommitError) {
     restoreOwnerTurnStatusDescriptors(
       unit, tauntStateBefore, bleedStatus, poisonStatus, burnStatus,
@@ -9975,33 +10047,57 @@ function advanceOwnerTurn(unit) {
     bleedStacks: bleedStacksAfter
   };
   if (miracleThreadHealCutBefore > 0) unit.miracleThreadHealCut = miracleThreadHealCutAfter;
-  if (unit.oathShieldCooldown > 0) unit.oathShieldCooldown--;
+  const oathShieldCooldownAfter = oathShieldCooldownState.value > 0
+    ? oathShieldCooldownState.value - 1 : oathShieldCooldownState.value;
+  if (oathShieldCooldownState.value > 0) {
+    unit.oathShieldCooldown = oathShieldCooldownAfter;
+  }
+  let manaShieldTurnsAfter = manaShieldTurnsBefore;
+  let manaShieldLayerAfter = manaShieldLayerForReceipt;
   if (mana) {
-    mana.layer.turnsRemaining--;
-    unit.manaShieldTurns = mana.layer.turnsRemaining;
-    if (mana.layer.turnsRemaining === 0) unit.manaShieldLayer = null;
+    manaShieldTurnsAfter = mana.turnsRemaining - 1;
+    mana.layer.turnsRemaining = manaShieldTurnsAfter;
+    manaShieldLayerAfter.turnsRemaining = manaShieldTurnsAfter;
+    unit.manaShieldTurns = manaShieldTurnsAfter;
+    if (manaShieldTurnsAfter === 0) {
+      unit.manaShieldLayer = null;
+      manaShieldLayerAfter = null;
+    }
   }
   // Captures expose duration_full_turns=2 and status counters of 1/2; this
   // runtime interpretation advances the recipient's own-turn clock.
   let oathShieldExpired = 0;
+  let oathShieldLayerAfter = oathShieldLayerForReceipt;
+  let shieldRemainingAfterOwnerTurn = shieldLedger.aggregate;
   if (oath) {
-    oath.layer.turnsRemaining--;
-    if (oath.layer.turnsRemaining === 0) {
-      oathShieldExpired = oath.layer.remaining;
-      unit.shield = EFFECTS_MATH_MAX(0, unit.shield - oathShieldExpired);
+    const oathTurnsAfter = oath.turnsRemaining - 1;
+    oath.layer.turnsRemaining = oathTurnsAfter;
+    oathShieldLayerAfter.turnsRemaining = oathTurnsAfter;
+    if (oathTurnsAfter === 0) {
+      oathShieldExpired = oath.remaining;
+      shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
+        0, shieldRemainingAfterOwnerTurn - oathShieldExpired
+      );
+      unit.shield = shieldRemainingAfterOwnerTurn;
       unit.oathShieldLayer = null;
+      oathShieldLayerAfter = null;
     }
   }
   let reviveShieldExpired = 0;
-  if ((Number(unit.reviveShieldTurns) || 0) > 0) {
-    unit.reviveShieldTurns = EFFECTS_MATH_MAX(0, unit.reviveShieldTurns - 1);
-    if (unit.reviveShieldTurns === 0) {
+  const reviveTurnsBefore = reviveShieldState ? reviveShieldState.turnsRemaining : 0;
+  if (reviveTurnsBefore > 0) {
+    const reviveTurnsAfter = reviveTurnsBefore - 1;
+    unit.reviveShieldTurns = reviveTurnsAfter;
+    if (reviveTurnsAfter === 0) {
       // A positive Revive layer was proven to be the only active/aggregate
       // shield source above. Remove its exact residual; a depleted Revive
       // clock may coexist with a later shield grant and therefore expires 0.
-      reviveShieldExpired = Number(unit.reviveShieldAmount) || 0;
+      reviveShieldExpired = reviveShieldState.remaining;
       if (reviveShieldExpired > 0) {
-        unit.shield = EFFECTS_MATH_MAX(0, unit.shield - reviveShieldExpired);
+        shieldRemainingAfterOwnerTurn = EFFECTS_MATH_MAX(
+          0, shieldRemainingAfterOwnerTurn - reviveShieldExpired
+        );
+        unit.shield = shieldRemainingAfterOwnerTurn;
       }
       unit.reviveShieldAmount = 0;
     }
@@ -10016,16 +10112,16 @@ function advanceOwnerTurn(unit) {
     }
     unit.effects = recipientTimedEffectPlan.nextEffects;
   }
-  return { oathShieldCooldown: unit.oathShieldCooldown, manaShieldTurns: unit.manaShieldTurns,
-    manaShieldLayer: unit.manaShieldLayer ? { ...unit.manaShieldLayer } : null,
+  return { oathShieldCooldown: oathShieldCooldownAfter, manaShieldTurns: manaShieldTurnsAfter,
+    manaShieldLayer: manaShieldLayerAfter,
     oathShieldExpired, reviveShieldExpired,
-    oathShieldLayer: unit.oathShieldLayer ? { ...unit.oathShieldLayer } : null,
-    burnActionPending: unit.burnActionPending,
+    oathShieldLayer: oathShieldLayerAfter,
+    burnActionPending: false,
     dotDurationClock: dotOwnerTurnWasPrepared ? 'recipient_owner_turn_end' : 'owner_start_not_applied',
     dotDurationBefore, dotDurationAfter, dotOwnerStartTicksApplied: dotOwnerTurnWasPrepared ? false : dotOwnerPhase.value,
-    partyArmorPenTurns: unit.partyArmorPenTurns || 0,
-    partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd === true,
-    partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
+    partyArmorPenTurns: partyArmorPenTurnAfter.partyArmorPenTurns,
+    partyArmorPenSkipNextOwnerEnd: partyArmorPenTurnAfter.partyArmorPenSkipNextOwnerEnd,
+    partyArmorPenApplierId: partyArmorPenTurnAfter.partyArmorPenApplierId,
     tauntTurnsRemaining: tauntStateAfter.turns,
     tauntSkipNextOwnerEnd: tauntStateAfter.skip,
     tauntSource: tauntStateAfter.source,
