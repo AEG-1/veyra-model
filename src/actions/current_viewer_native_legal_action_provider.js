@@ -28,6 +28,7 @@ const CURRENT_VIEWER_STRING_TRIM = String.prototype.trim;
 const CURRENT_VIEWER_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const CURRENT_VIEWER_ARRAY_IS_ARRAY = Array.isArray;
 const CURRENT_VIEWER_ERROR_CONSTRUCTOR = Error;
+const CURRENT_VIEWER_TYPE_ERROR_CONSTRUCTOR = TypeError;
 
 function currentViewerSetAdd(set, value) {
   CURRENT_VIEWER_REFLECT_APPLY(CURRENT_VIEWER_SET_ADD, set, [value]);
@@ -101,7 +102,7 @@ const CURRENT_VIEWER_PROVIDER_CONFIGURATION_FIELD_SET = currentViewerSetFromArra
 
 function readCurrentViewerProviderConfiguration(options) {
   if (!options || typeof options !== 'object' || CURRENT_VIEWER_ARRAY_IS_ARRAY(options)) {
-    throw new TypeError('current-viewer provider options must be an object');
+    throw new CURRENT_VIEWER_TYPE_ERROR_CONSTRUCTOR('current-viewer provider options must be an object');
   }
 
   let keys;
