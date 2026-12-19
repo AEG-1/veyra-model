@@ -189,6 +189,7 @@ const ROLLOUT_OPTION_KEYS = new Set([
   'reusePrevalidatedRootActionSet',
   'reusePrevalidatedRootDecision',
   'enableCellResultCache',
+  'captureOpponentPolicyDecisionTrace',
   'cellResultCacheMaxEntries',
   'cellResultCacheMaxBytes',
   'weights'
@@ -504,6 +505,7 @@ function normalizeRolloutOptions(value) {
     maxTotalBranches: supplied.maxTotalBranches ?? 10000,
     reusePrevalidatedRootActionSet: supplied.reusePrevalidatedRootActionSet ?? false,
     reusePrevalidatedRootDecision: supplied.reusePrevalidatedRootDecision ?? false,
+    captureOpponentPolicyDecisionTrace: supplied.captureOpponentPolicyDecisionTrace ?? false,
     weights: supplied.weights ?? {}
   };
   if (supplied.actorObservableContinuationPolicy != null) {
@@ -562,6 +564,9 @@ function normalizeRolloutOptions(value) {
     }
   }
   output.weights = Object.freeze({ ...weightOverrides });
+  if (typeof output.captureOpponentPolicyDecisionTrace !== 'boolean') {
+    throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.captureOpponentPolicyDecisionTrace must be Boolean');
+  }
   if (typeof output.reusePrevalidatedRootActionSet !== 'boolean') {
     throw new R824_CAPTURED_TYPE_ERROR('rolloutOptions.reusePrevalidatedRootActionSet must be Boolean');
   }

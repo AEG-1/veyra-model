@@ -560,6 +560,7 @@ const result = Ensemble.runOpponentPolicyEnsemble({
   maxCells: 4,
   maxTotalBranches: 256,
   enableCellResultCache: true,
+  captureOpponentPolicyDecisionTrace: true,
   cellResultCacheMaxEntries: 8,
   cellResultCacheMaxBytes: 67108864
 });
@@ -594,6 +595,7 @@ const cachedReplay = Ensemble.runOpponentPolicyEnsemble({
   maxCells: 4,
   maxTotalBranches: 256,
   enableCellResultCache: true,
+  captureOpponentPolicyDecisionTrace: true,
   cellResultCacheMaxEntries: 8,
   cellResultCacheMaxBytes: 67108864
 });
@@ -613,6 +615,24 @@ assert.deepEqual(
   cachedReplay.diagnostics.cells.map(cell => cell.opponentResponseActionTracesByCandidate),
   result.diagnostics.cells.map(cell => cell.opponentResponseActionTracesByCandidate),
   'an exact cell-cache replay must preserve the trajectory-bound opponent response diagnostics'
+);
+assert.deepEqual(
+  cachedReplay.diagnostics.cells.map(cell => cell.opponentPolicyDecisionTrace),
+  result.diagnostics.cells.map(cell => cell.opponentPolicyDecisionTrace),
+  'an exact cell-cache replay must preserve actor-visible opponent policy decision traces'
+);
+assert.deepEqual(
+  cachedReplay.diagnostics.pairedOpponentPolicyDecisionComparisons,
+  result.diagnostics.pairedOpponentPolicyDecisionComparisons,
+  'an exact cell-cache replay must preserve same-observation paired decision comparisons'
+);
+assert.ok(result.diagnostics.cells.every(cell =>
+  cell.opponentPolicyDecisionTrace?.complete === true
+    && cell.opponentPolicyDecisionTrace.decisionCount > 0),
+  'opt-in traces must preserve bounded actor-observable policy selections');
+assert.ok(result.diagnostics.pairedOpponentPolicyDecisionComparisons.some(row =>
+  row.matchedDecisionCount > 0),
+  'the paired comparator must match exact same-root, same-observation policy decisions'
 );
 assert.deepEqual(policySelectionCountsBeforeReplay, {
   low: lowestTargetSelections.length,
@@ -737,6 +757,7 @@ const policyIdentityCacheRevision = Ensemble.runOpponentPolicyEnsemble({
   maxCells: 4,
   maxTotalBranches: 256,
   enableCellResultCache: true,
+  captureOpponentPolicyDecisionTrace: true,
   cellResultCacheMaxEntries: 8,
   cellResultCacheMaxBytes: 67108864
 });
@@ -778,6 +799,7 @@ const transientCacheFailureRun = Ensemble.runOpponentPolicyEnsemble({
   maxCells: 4,
   maxTotalBranches: 256,
   enableCellResultCache: true,
+  captureOpponentPolicyDecisionTrace: true,
   cellResultCacheMaxEntries: 8,
   cellResultCacheMaxBytes: 67108864
 });
@@ -804,6 +826,7 @@ const transientCacheRetryRun = Ensemble.runOpponentPolicyEnsemble({
   maxCells: 4,
   maxTotalBranches: 256,
   enableCellResultCache: true,
+  captureOpponentPolicyDecisionTrace: true,
   cellResultCacheMaxEntries: 8,
   cellResultCacheMaxBytes: 67108864
 });
@@ -2576,7 +2599,8 @@ function evaluateR824ResponsePolicyConsumer({
   opponentPolicies,
   legalActionsProvider,
   legalActionProviderIdentity,
-  maxCells
+  maxCells,
+  captureOpponentPolicyDecisionTrace = false
 }) {
   return MechanicsR824.evaluateStrategicMovesAcrossMechanicsAndOpponentPolicies({
     hypothesisSet,
@@ -2595,7 +2619,8 @@ function evaluateR824ResponsePolicyConsumer({
         horizonPlies: 32,
         maxCandidates: baselineLegalActions.length,
         maxCells,
-        maxTotalBranches: 256
+        maxTotalBranches: 256,
+        captureOpponentPolicyDecisionTrace
       }
     })
   });
@@ -4364,7 +4389,8 @@ try {
     opponentPolicies: [r382ActiveStunControl, r382ActiveStunFocus, r383ActiveStunAvoidance],
     legalActionsProvider: r381ResponseLegalActionsProvider,
     legalActionProviderIdentity: r382ProviderIdentity,
-    maxCells: 6
+    maxCells: 6,
+    captureOpponentPolicyDecisionTrace: true
   });
 } finally {
   runner.runCounterfactualActionComparison = r382ActiveStunOriginalComparison;
@@ -4387,6 +4413,26 @@ assert.ok(r382ActiveStunConsumerResult.worldPolicyEvaluations.every(world =>
   'active-stun R382/R383 results must retain the complete candidate × mechanics-world × response-policy receipt grid');
 assert.equal(r382ActiveStunCaptures.length, 12,
   'the consumer must execute both mechanics-hypothesis branches across two state worlds × three policies');
+const r382PairedDecisionReports = r382ActiveStunConsumerResult.worldPolicyEvaluations
+  .flatMap(world => world.producerDiagnostics?.pairedOpponentPolicyDecisionComparisons || []);
+const r382FocusDecisionReport = r382PairedDecisionReports.find(row =>
+  row.comparisonPolicyIdentity?.id === r382ActiveStunFocus.id && row.matchedDecisionCount >= 3);
+const r383AvoidanceDecisionReport = r382PairedDecisionReports.find(row =>
+  row.comparisonPolicyIdentity?.id === r383ActiveStunAvoidance.id && row.matchedDecisionCount >= 3);
+assert.ok(r382FocusDecisionReport,
+  'R382 must be compared with R376 on actual same-observation, same-legal-set decisions');
+assert.ok(r383AvoidanceDecisionReport,
+  'R383 must be compared with R376 on actual same-observation, same-legal-set decisions');
+assert.ok(r382FocusDecisionReport.disagreedDecisionCount > 0,
+  'R382 must expose a paired decision disagreement when it focuses the known-active stunned ally');
+assert.ok(r383AvoidanceDecisionReport.agreedDecisionCount > 0,
+  'R383 must expose a paired decision agreement when it chooses the same legal low-HP alternative');
+assert.equal(r382FocusDecisionReport.complete, true);
+assert.equal(r383AvoidanceDecisionReport.complete, true);
+assert.equal(r382FocusDecisionReport.evidenceClass, 'simulator_assumption');
+assert.equal(r382FocusDecisionReport.probabilitiesAssigned, false);
+assert.equal(r382FocusDecisionReport.qualification,
+  'paired_simulator_policy_choice_behavior_only_not_observed_opponent_behavior_or_policy_quality_or_wpr');
 
 for (const captured of r382ActiveStunCaptures) {
   const isFocus = captured.policyId === r382ActiveStunFocus.id;
@@ -4407,6 +4453,10 @@ for (const captured of r382ActiveStunCaptures) {
       && cell.opponentPolicyIdentity?.id === captured.policyId);
   assert.ok(responseDiagnosticCell,
     'the existing Strategic Move consumer must expose the matching R824 producer response trace');
+  const policyDecisionTrace = responseDiagnosticCell.opponentPolicyDecisionTrace;
+  assert.ok(policyDecisionTrace && policyDecisionTrace.complete,
+    'the existing Strategic Move consumer must preserve the complete bounded actor-observable decision trace');
+  assert.ok(policyDecisionTrace.decisions.length > 0);
   assert.equal(responseDiagnosticCell.opponentResponseActionTracesByCandidate.length,
     captured.comparison.traces.length,
     'the response trace diagnostic must preserve every verified root candidate branch');
@@ -4443,6 +4493,21 @@ for (const captured of r382ActiveStunCaptures) {
         && event.targetId != null);
     assert.ok(firstEnemyAttack,
       'each candidate continuation must contain the designated enemy response');
+    const rootCandidateActionKey = runner.counterfactualActionExecutionKey(
+      r382ActiveStunPreparedRoot.legalActions[candidateIndex]
+    );
+    const matchingPolicyDecision = policyDecisionTrace.decisions.find(row =>
+      row.rootCandidateActionKey === rootCandidateActionKey
+        && row.selectedCandidateSkill === firstEnemyAttack.skill);
+    assert.ok(matchingPolicyDecision,
+      'the actor-observable selection trace must identify the exact forced-root branch that produced the Engine response');
+    assert.equal(matchingPolicyDecision.evidenceClass, 'simulator_assumption');
+    assert.ok(/^[a-f0-9]{64}$/i.test(matchingPolicyDecision.observationSha256));
+    assert.ok(/^[a-f0-9]{64}$/i.test(matchingPolicyDecision.legalCandidateSetSha256));
+    assert.ok(/^[a-f0-9]{64}$/i.test(matchingPolicyDecision.selectedCandidateSha256));
+    assert.ok(matchingPolicyDecision.actorRef);
+    assert.ok(matchingPolicyDecision.actorSide);
+    assert.ok(matchingPolicyDecision.selectedCandidateTarget);
     const projectedFirstEnemyAttack = responseTrace.actions.find(action =>
       action.actorId === firstEnemyAttack.actorId && action.skill === firstEnemyAttack.skill);
     assert.ok(projectedFirstEnemyAttack,
