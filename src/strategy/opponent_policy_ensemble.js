@@ -973,6 +973,7 @@ const R380_SUPPORT_TRIAGE_RULE = 'lowest_hp_fraction';
 const R390_NOMINAL_BASE_HEAL_POLICY_VERSION = 'r390-nominal-base-heal-value-neutral-assumption-v2';
 const R390_NOMINAL_BASE_HEAL_TARGET_RULE = 'highest_nominal_base_heal';
 const R391_APPLIED_HEAL_POLICY_VERSION = GameAI.R391_APPLIED_HEAL_POLICY_VERSION;
+const R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION = GameAI.R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION;
 
 function normalizeR380SupportProfile(profile, label) {
   const normalized = snapshotR376ActorProfile(profile, label);
@@ -1150,6 +1151,31 @@ function createR391AppliedHealValuePolicyDescriptor(options = {}) {
     id,
     version: R391_APPLIED_HEAL_POLICY_VERSION,
     seed: supplied.seed ?? 39101,
+    profiles,
+    defaultProfile,
+    configuration
+  });
+}
+
+/**
+ * Expose the version-pinned R394 Revive recipient heuristic through the R824
+ * ensemble. GameAI owns the descriptor-safe read set and deterministic target
+ * ranking; this adapter binds the immutable R394 policy identity.
+ */
+function createR394ReviveResourceFractionPolicyDescriptor(options = {}) {
+  const supplied = snapshotR824ResponsePolicyDescriptorOptions(options,
+    new Set(['id', 'profiles', 'defaultProfile', 'configuration', 'seed']), 'R394');
+  const id = requiredText(supplied.id, 'R394 descriptor id');
+  const profiles = supplied.profiles ?? {};
+  const defaultProfile = supplied.defaultProfile ?? {};
+  const configuration = supplied.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R394 profiles, defaultProfile and configuration must be objects');
+  }
+  return GameAI.createR394ReviveResourceFractionPolicyDescriptor({
+    id,
+    version: R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION,
+    seed: supplied.seed ?? 39401,
     profiles,
     defaultProfile,
     configuration
@@ -4247,6 +4273,8 @@ module.exports = Object.freeze({
   createR380SupportTriagePolicyDescriptor,
   createR390NominalBaseHealValuePolicyDescriptor,
   createR391AppliedHealValuePolicyDescriptor,
+  createR394ReviveResourceFractionPolicyDescriptor,
+  R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION,
   createR381TokenConservationPolicyDescriptor,
   createR382StunFocusPolicyDescriptor,
   createR383StunAvoidancePolicyDescriptor,
