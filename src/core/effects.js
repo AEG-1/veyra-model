@@ -9600,16 +9600,25 @@ function preparePartyArmorPenOwnerTurnPlan(unit, additionalSourceSnapshots = [])
 function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true } = {}) {
   const field = 'stunTurns';
   const fail = reason => {
-    const error = new TypeError('Stun owner-turn counter must be an own nonnegative safe-integer data property');
-    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
-    error.field = field;
-    error.reason = reason;
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Stun owner-turn counter must be an own nonnegative safe-integer data property'
+    );
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: 'STRATEGY_STUN_STATUS_STATE_INVALID',
+      writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+      value: field, writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+      value: reason, writable: true, enumerable: true, configurable: true
+    });
     throw error;
   };
   if (!unit || typeof unit !== 'object') fail('invalid_record');
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    descriptor = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, field);
   } catch (_reflectionError) {
     fail('reflection_failure');
   }
@@ -9622,14 +9631,76 @@ function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true 
   if (requireWritableWhenPositive && turns > 0 && descriptor.writable !== true) {
     fail('not_writable');
   }
-  return { turns, writable: descriptor.writable === true };
+  return { turns, writable: descriptor.writable === true, descriptor };
 }
 
 function consumeStunOnOwnerTurn(unit) {
-  const turns = inspectStunOwnerTurnCounter(unit).turns;
-  if (turns === 0) return { skipped: false, remaining: 0 };
-  const remaining = turns - 1;
-  unit.stunTurns = remaining;
+  const status = inspectStunOwnerTurnCounter(unit);
+  if (status.turns === 0) return { skipped: false, remaining: 0 };
+  const remaining = status.turns - 1;
+  let accepted = false;
+  try {
+    accepted = EFFECTS_REFLECT_SET(unit, 'stunTurns', remaining);
+  } catch (_writeError) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Stun owner-turn counter write did not commit its captured decrement'
+    );
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: 'STRATEGY_STUN_STATUS_STATE_INVALID',
+      writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+      value: 'stunTurns', writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+      value: 'write_failure', writable: true, enumerable: true, configurable: true
+    });
+    throw error;
+  }
+  if (!accepted) {
+    const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+      'Stun owner-turn counter write did not commit its captured decrement'
+    );
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+      value: 'STRATEGY_STUN_STATUS_STATE_INVALID',
+      writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+      value: 'stunTurns', writable: true, enumerable: true, configurable: true
+    });
+    EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+      value: 'write_failure', writable: true, enumerable: true, configurable: true
+    });
+    throw error;
+  }
+  const expected = { ...status.descriptor, value: remaining };
+  // A successful Proxy [[Set]] acknowledgement is not evidence that the Stun
+  // clock was consumed. Verify the exact own-data postcondition twice so a
+  // callback cannot silently preserve an extra skipped action.
+  for (let pass = 0; pass < 2; pass += 1) {
+    let actual;
+    try {
+      actual = EFFECTS_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(unit, 'stunTurns');
+    } catch (_reflectionError) {
+      actual = null;
+    }
+    if (!sameOwnerTurnOwnDataDescriptor(actual, expected)) {
+      const error = new EFFECTS_TYPE_ERROR_CONSTRUCTOR(
+        'Stun owner-turn counter write did not commit its captured decrement'
+      );
+      EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'code', {
+        value: 'STRATEGY_STUN_STATUS_STATE_INVALID',
+        writable: true, enumerable: true, configurable: true
+      });
+      EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'field', {
+        value: 'stunTurns', writable: true, enumerable: true, configurable: true
+      });
+      EFFECTS_OBJECT_DEFINE_PROPERTY(error, 'reason', {
+        value: 'write_failure', writable: true, enumerable: true, configurable: true
+      });
+      throw error;
+    }
+  }
   return { skipped: true, remaining };
 }
 function inspectDotOwnerStartTicksApplied(unit, {
