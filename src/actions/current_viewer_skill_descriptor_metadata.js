@@ -812,7 +812,16 @@
     if (normalizedState) {
       const sourceResponseIdentity =
         SourceResponseIdentity.getNormalizedR244SourceResponseIdentity(normalizedState);
-      if (sourceResponseIdentity && typeof sourceResponseIdentity === 'object') {
+      // SourceResponseIdentity is cached per raw payload object, so it alone
+      // cannot distinguish an immutable transport snapshot from a later
+      // re-normalization after caller mutation. Live readiness is issued only
+      // from the exact first snapshot registered by the trusted transport.
+      const isTransportRegisteredSnapshot = state !== null && typeof state === 'object'
+        && SourceResponseIdentity.isRegisteredPreCallbackNormalizedR244State(
+          normalizedState, state
+        );
+      if (sourceResponseIdentity && typeof sourceResponseIdentity === 'object'
+          && isTransportRegisteredSnapshot) {
         const metadata = currentMetadata;
         const readinessStatesDescriptor =
           R420_GET_OWN_PROPERTY_DESCRIPTOR(metadata, 'readinessSourceStates');
