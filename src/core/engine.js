@@ -1455,13 +1455,19 @@ function snapshotAttackAegisEngineOwnedInput(value, unitId = null) {
           'combatant[' + index + ']', 'descriptor_missing', unitId
         );
       }
-      // Match the established combatant preview sanitizer: accessor-backed
-      // status fields such as stunTurns remain unknown/absent, never invoked.
-      // Other Aegis-critical fields were already required to be own data by
-      // the explicit preflight above.
-      if (!ENGINE_REFLECT_APPLY(
+      const hasOwnDataValue = ENGINE_REFLECT_APPLY(
         ENGINE_OBJECT_HAS_OWN_PROPERTY, descriptor, ['value']
-      )) continue;
+      );
+      if (!hasOwnDataValue) {
+        // Preserve the established non-trigger exception: an accessor-backed
+        // stunTurns value is unknown and is never invoked by this unrelated
+        // Aegis preview. Other enumerable accessors must not disappear from
+        // the detached graph; keep their existing fail-closed behavior.
+        if (key === 'stunTurns' || descriptor.enumerable !== true) continue;
+        attackCombatantSnapshotFailure(
+          'combatant[' + index + ']', 'own_accessor', unitId
+        );
+      }
       ENGINE_OBJECT_DEFINE_PROPERTY(sanitizedParticipant, key, {
         value: descriptor.value,
         enumerable: descriptor.enumerable === true,
