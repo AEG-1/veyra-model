@@ -296,11 +296,12 @@ assertRainQueueUnchangedOnRejectedImmediateDamage({refresh:true});
   Object.getOwnPropertyDescriptor(firstRow,'turnsRemaining'),
   Object.getOwnPropertyDescriptor(secondRow,'turnsRemaining')
  ];
- const prepared=api.effects.preflightBlackSkyRainTick(owner,[firstTarget,secondTarget]);
+ const tickCombatants=[firstTarget,secondTarget];
+ const prepared=api.effects.preflightBlackSkyRainTick(owner,tickCombatants);
  assert.ok(prepared,'the complete two-target damage plan must preflight before writes');
  let tickFailure=null;
  try {
-  api.effects.tickBlackSkyRainWhenDue(owner,[firstTarget,secondTarget],prepared);
+  api.effects.tickBlackSkyRainWhenDue(owner,tickCombatants,prepared);
  } catch(error) {
   tickFailure=error;
  }
