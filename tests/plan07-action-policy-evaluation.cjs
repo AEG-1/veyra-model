@@ -3594,6 +3594,7 @@ try {
 
   // A valid channel without a valid own-data maxHP does not get divided by a
   // fabricated 1. Six distinct scale failures all suppress normalized values.
+  let invalidScaleGetterCalls = 0;
   const invalidScaleCases = [
     ['missing', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
@@ -3605,12 +3606,10 @@ try {
     }, 'Null'],
     ['accessor', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
-      let getterCalls = 0;
       Object.defineProperty(actor.public, 'maxHP', {
         configurable: true, enumerable: true,
-        get() { getterCalls += 1; return 100; }
+        get() { invalidScaleGetterCalls += 1; return 100; }
       });
-      observation.__scaleGetterCounter = getterCalls;
     }, 'Uninspectable'],
     ['malformed', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
@@ -3642,6 +3641,7 @@ try {
     assert.equal(scaleFeatures.actorPrivateR244_attackCoreEngineFractionOfMaxHP, 0,
       label + ': engine normalized value is suppressed');
   }
+  assert.equal(invalidScaleGetterCalls, 0, 'invalid-scale accessor is not invoked');
   let invalidScaleAccessorCalls = 0;
   const accessorScaleObservation = structuredClone(r244HighObservation);
   const accessorScaleActor = accessorScaleObservation.units.find(row =>
@@ -3689,7 +3689,7 @@ try {
     );
     assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreKnown, 0);
     assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreUninspectable, 1);
-    assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreFractionOfMaxHP, 0);
+    assert.equal(mismatchedFeatures.actorPrivateR244_attackCoreSourceFractionOfMaxHP, 0);
   }
 
   // The same-response profile envelope requires a typed match, turn, log
