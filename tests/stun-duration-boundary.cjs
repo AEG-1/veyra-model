@@ -299,7 +299,7 @@ assert.equal(valid.defender.stunTurns, 4);
       name: 'stun-attacker-recipient-drift', chance: 1, effect: 'stun',
       duration: 3, recipient: 'attacker'
     }],
-    combatants: [attackerTarget, defender],
+    combatants: [attacker, defender],
     resourceTransition: null, riderOutcomes: {}
   }), error => error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
       && error.field === 'stunTurns'
