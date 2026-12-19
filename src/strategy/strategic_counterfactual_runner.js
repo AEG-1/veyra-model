@@ -56,11 +56,24 @@ function r824IsCanonicalArrayIndexKey(key) {
   return key.length < 10 || key <= '4294967294';
 }
 
+function r824IsSafeArrayIndexSetter(target, key) {
+  const descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(target, key);
+  // A setter-only inherited numeric slot cannot forge a read value. The
+  // publication path uses captured defineProperty, so this setter cannot
+  // intercept the validated array writes either.
+  return Boolean(descriptor
+    && !R824_OBJECT_HAS_OWN(descriptor, 'value')
+    && descriptor.get === undefined
+    && typeof descriptor.set === 'function');
+}
+
 function captureR824IntrinsicSurface(target, ignoreArrayIndexProperties = false) {
   const observedKeys = R824_REFLECT_OWN_KEYS(target);
   let keyCount = 0;
   for (let index = 0; index < observedKeys.length; index += 1) {
-    if (!ignoreArrayIndexProperties || !r824IsCanonicalArrayIndexKey(observedKeys[index])) {
+    const key = observedKeys[index];
+    if (!ignoreArrayIndexProperties || !r824IsCanonicalArrayIndexKey(key)
+        || !r824IsSafeArrayIndexSetter(target, key)) {
       keyCount += 1;
     }
   }
@@ -69,7 +82,8 @@ function captureR824IntrinsicSurface(target, ignoreArrayIndexProperties = false)
   let snapshotIndex = 0;
   for (let index = 0; index < observedKeys.length; index += 1) {
     const key = observedKeys[index];
-    if (ignoreArrayIndexProperties && r824IsCanonicalArrayIndexKey(key)) continue;
+    if (ignoreArrayIndexProperties && r824IsCanonicalArrayIndexKey(key)
+        && r824IsSafeArrayIndexSetter(target, key)) continue;
     R824_OBJECT_DEFINE_PROPERTY(keys, snapshotIndex, {
       value: key, enumerable: true, configurable: true, writable: true
     });
@@ -84,10 +98,9 @@ function captureR824IntrinsicSurface(target, ignoreArrayIndexProperties = false)
 
 // Array/Map prototype methods are used after caller-owned target-mark Proxy
 // callbacks during roster ownership validation. Snapshot their callable and
-// iterator descriptor surfaces before input is inspected. Numeric properties
-// on Array.prototype are deliberately excluded: the supported publisher uses
-// captured Object.defineProperty for every slot, so inherited numeric setters
-// are inert and are independently covered by the own-slot publication test.
+// iterator descriptor surfaces before input is inspected. The only permitted
+// Array.prototype numeric exception is a setter-only accessor: it cannot forge
+// a read value, and captured defineProperty prevents it intercepting writes.
 const R824_ARRAY_PROTOTYPE_SURFACE = captureR824IntrinsicSurface(R824_ARRAY_PROTOTYPE, true);
 const R824_MAP_PROTOTYPE_SURFACE = captureR824IntrinsicSurface(R824_MAP_PROTOTYPE);
 const R824_MAP_GLOBAL_DESCRIPTOR =
@@ -1412,7 +1425,8 @@ function r824IntrinsicSurfaceIntact(snapshot) {
   let snapshotIndex = 0;
   for (let index = 0; index < observedKeys.length; index += 1) {
     const key = observedKeys[index];
-    if (snapshot.ignoreArrayIndexProperties && r824IsCanonicalArrayIndexKey(key)) continue;
+    if (snapshot.ignoreArrayIndexProperties && r824IsCanonicalArrayIndexKey(key)
+        && r824IsSafeArrayIndexSetter(snapshot.target, key)) continue;
     if (snapshotIndex >= snapshot.keys.length || key !== snapshot.keys[snapshotIndex]) return false;
     const descriptor = R824_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR(snapshot.target, key);
     if (!r824SameOwnPropertyDescriptor(descriptor, snapshot.descriptors[snapshotIndex])) return false;
