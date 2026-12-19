@@ -615,7 +615,51 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
     seed: POLICY_SEED,
     defaultProfile: { rotationSlots: ['Final Sentence'], targetType: 'st_low' }
   });
-  const r392 = makeR392Policy();
+  const r392Descriptor = makeR392Policy();
+  const r392InputTrace = [];
+  const r392 = Object.freeze({
+    id: r392Descriptor.id,
+    version: r392Descriptor.version,
+    configSha256: r392Descriptor.configSha256,
+    createPolicy() {
+      const policy = r392Descriptor.createPolicy();
+      return Object.freeze({
+        id: policy.id,
+        version: policy.version,
+        configSha256: policy.configSha256,
+        snapshotState: () => policy.snapshotState(),
+        restoreState: snapshot => policy.restoreState(snapshot),
+        describe: () => policy.describe(),
+        selectAction(input) {
+          const observation = input.observation;
+          const units = observation.units;
+          const actorRef = observation.perspective.actorRef;
+          const actor = units.find(unit => unit.ref === actorRef);
+          const finalSentenceTargets = input.candidates
+            .filter(candidate => candidate.skill === 'Final Sentence')
+            .map(candidate => {
+              const target = units.find(unit => unit.ref === candidate.target);
+              return {
+                handle: candidate.handle,
+                targetRef: candidate.target,
+                targetSide: target?.side ?? null,
+                alive: target?.public?.alive ?? null,
+                hp: target?.public?.hp ?? null,
+                debuffCount: target?.public?.debuffCount ?? null,
+                debuffCountPresent: !!target && Object.prototype.hasOwnProperty.call(target.public, 'debuffCount')
+              };
+            });
+          r392InputTrace.push({
+            actorClass: actor?.public?.class ?? null,
+            actorRef,
+            candidateCount: input.candidates.length,
+            finalSentenceTargets
+          });
+          return policy.selectAction(input);
+        }
+      });
+    }
+  });
 
   const comparisons = [];
   const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
@@ -670,6 +714,18 @@ assert.throws(() => R392.createR392FinalSentenceDebuffTargetValuePolicyDescripto
   const comparisonByCell = new Map(comparisons.map(row =>
     [row.scenarioId + '|' + row.policyId, row.comparison]
   ));
+  const r392DecisionInputs = r392InputTrace.filter(row => row.actorClass === 'Inquisitor');
+  assert.ok(r392DecisionInputs.length >= 2,
+    'the R392 policy must receive the live actor-observable Inquisitor decision in each world');
+  for (const input of r392DecisionInputs) {
+    assert.deepEqual(input.finalSentenceTargets.map(row => row.debuffCount).sort((a, b) => a - b),
+      [0, 1, 3],
+      'the actual legal target projection must retain every explicit own-data debuffCount');
+    assert.ok(input.finalSentenceTargets.every(row =>
+      row.targetSide === 'opponent' && row.alive === true && row.hp > 0 && row.debuffCountPresent),
+    'every current legal Final Sentence recipient must be an alive opponent with a known debuff count');
+  }
+
   for (const cell of evaluation.evaluation.worldCells) {
     const scenario = scenarios.find(row => row.scenarioId === cell.worldId);
     assert.ok(scenario, 'each R392 cell must retain its exact source-world fixture');
