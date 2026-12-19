@@ -834,6 +834,9 @@ const ATTACKER_DAMAGE_STAT_FIELDS = Object.freeze([
   'attackCore', 'attackEquipment', 'petAttackContribution',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution'
 ]);
+const ATTACKER_PENETRATION_STAT_FIELDS = Object.freeze([
+  'armorPenBuff', 'backStabPenetration'
+]);
 const DEFENDER_DAMAGE_STAT_FIELDS = Object.freeze([
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
@@ -1225,7 +1228,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Preserve the established shield-ledger input error contract for the
   // penetration fields owned by ATTACKER_PROBE_FIELDS, while still requiring
   // finite primitive numbers before they enter the penetration formula.
-  for (const field of ['armorPenBuff', 'backStabPenetration']) {
+  for (let index = 0; index < ATTACKER_PENETRATION_STAT_FIELDS.length; index += 1) {
+    const field = ATTACKER_PENETRATION_STAT_FIELDS[index];
     const value = attackerProbe[field];
     if (value !== null && value !== undefined
         && (typeof value !== 'number' || !ENGINE_NUMBER_IS_FINITE(value))) {
