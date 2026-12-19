@@ -199,13 +199,14 @@ jobs:
           path: |
             build/module-registry.json
             SHA256SUMS_SOURCE.txt
+            data/r173_simulator_identity.json
             build/SHA256SUMS_DIST.txt
             work/CURRENT_ENGINE.json
           if-no-files-found: error
           retention-days: 7
 
-  modular-source-validation:
-    name: R508 modular integrity, builds and smoke tests
+  modular_source_build:
+    name: R508 source/build and release guard
     needs: repository-preflight
     if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
@@ -222,12 +223,10 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node scripts/refresh-source-manifests.js
-      - name: Generate deterministic build outputs in the CI workspace
+      - name: Generate deterministic build outputs
         run: npm run build:refresh
       - name: Verify generated source and build outputs
         run: npm run build:verify
-      - name: Run module smoke and equivalence tests
-        run: npm run test:smoke
       - name: Confirm release build remains fail-closed
         shell: bash
         run: |
@@ -240,16 +239,114 @@ jobs:
             exit 1
           fi
           test ! -e dist/veyra-player-userscript-r508.js
-
-      - name: Upload exact generated source/build provenance
+      - name: Upload exact generated source/build provenance for isolated smoke jobs
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: veyra-generated-build-provenance-${{ github.sha }}
           path: |
+            dist/
             build/module-registry.json
-            SHA256SUMS_SOURCE.txt
             build/SHA256SUMS_DIST.txt
+            SHA256SUMS_SOURCE.txt
+            data/r173_simulator_identity.json
             work/CURRENT_ENGINE.json
           if-no-files-found: error
           retention-days: 30
+
+  modular_source_smoke_groups:
+    name: R508 smoke group (${{ matrix.group }})
+    needs: [repository-preflight, modular_source_build]
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        group: [mechanics, action-runtime, browser-userscript, historical-data]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download exact generated source/build provenance
+        uses: actions/download-artifact@v4
+        with:
+          name: veyra-generated-build-provenance-${{ github.sha }}
+          path: .
+      - name: Run complete registered smoke group
+        run: node scripts/run-test-groups.js "${{ matrix.group }}"
+
+  modular_source_repository_integrity:
+    name: R508 repository/build-integrity group
+    needs: [repository-preflight]
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Refresh exact-head source manifests and deterministic build outputs in the clean checkout
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: npm run build:refresh
+      - name: Run repository/build-integrity group in the refreshed source checkout
+        run: node scripts/run-test-groups.js repository-build-integrity
+
+  modular_source_training_evaluation:
+    name: R508 training-evaluation group
+    needs: [repository-preflight, modular_source_build]
+    if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download exact generated source/build provenance
+        uses: actions/download-artifact@v4
+        with:
+          name: veyra-generated-build-provenance-${{ github.sha }}
+          path: .
+      - name: Run complete training-evaluation group with bounded simulator workers
+        run: npm run test:training-evaluation
+
+  modular-source-validation:
+    name: R508 modular integrity, builds and smoke tests
+    needs:
+      - repository-preflight
+      - modular_source_build
+      - modular_source_smoke_groups
+      - modular_source_repository_integrity
+      - modular_source_training_evaluation
+    if: ${{ always() && needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every full validation lane to succeed
+        shell: bash
+        env:
+          PREFLIGHT_RESULT: ${{ needs.repository-preflight.result }}
+          BUILD_RESULT: ${{ needs.modular_source_build.result }}
+          SMOKE_GROUPS_RESULT: ${{ needs.modular_source_smoke_groups.result }}
+          REPOSITORY_INTEGRITY_RESULT: ${{ needs.modular_source_repository_integrity.result }}
+          TRAINING_EVALUATION_RESULT: ${{ needs.modular_source_training_evaluation.result }}
+        run: |
+          set -euo pipefail
+          for result in "$PREFLIGHT_RESULT" "$BUILD_RESULT" "$SMOKE_GROUPS_RESULT" "$REPOSITORY_INTEGRITY_RESULT" "$TRAINING_EVALUATION_RESULT"; do
+            if [[ "$result" != "success" ]]; then
+              echo "R508 full validation lane did not succeed: $result" >&2
+              exit 1
+            fi
+          done
+          echo "PASS R508 full validation: preflight, deterministic source/build/release checks, all four isolated smoke groups, repository/build integrity, and complete training-evaluation succeeded."

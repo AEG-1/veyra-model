@@ -292,7 +292,8 @@ for (const [name, entry] of Object.entries(report.targets)) {
 }
 assert.equal(report.registryMissing.length, 0);
 assert.equal(report.registryUntracked.length, 0);
-assert.equal(report.registryIntegrityMismatches.length, 0);
+assert.deepEqual(report.registryIntegrityMismatches, [],
+  'registered module byte/hash mismatches: ' + JSON.stringify(report.registryIntegrityMismatches));
 assert.equal(report.unresolvedBuilderDependencies.length, 0);
 
 assert.ok(report.summary.trackedFileCount > 0);
