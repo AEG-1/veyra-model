@@ -1065,7 +1065,13 @@ for (const supportTargetRule of ['lowest_hp_fraction', 'highest_nominal_base_hea
     const robustTarget = scenario.initialState.find(unit => String(unit.id) === robustHealTargetId);
     assert.ok(root && poisonTarget && robustTarget);
     // The forced root action must leave every response recipient alive.
+    // The Cleric receives its first response immediately after the root action;
+    // strengthen the remaining synthetic allies so the match reaches terminal
+    // state within the Engine's 32-ply horizon after that response is observed.
     root.attackCore = 1;
+    for (const ally of scenario.initialState) {
+      if (ally.side === 'ally' && String(ally.id) !== ROOT_ID) ally.attackCore = 300000;
+    }
     api.effects.addPoison(poisonTarget, 1);
     robustTarget.maxHP = 300000;
     assert.equal(robustTarget.hp, scaledScenarioHp(30000),
