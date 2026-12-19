@@ -647,6 +647,7 @@ function freshManaResidualExpiryOwner(id) {
   const lifecycle = createNativeTurnLifecycle();
   assert.throws(() => lifecycle.prepareActorTurn([actor], actor.id), error =>
     error.code === 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'
+      && error.unitId === actor.id
       && error.manaShieldRemaining === 31,
   'Native must preflight the unresolved positive Mana residual before entering an immediate Stun finalization');
   assert.deepEqual(actor, before,
