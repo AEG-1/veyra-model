@@ -2331,7 +2331,7 @@ function createNativeTurnLifecycle({
         actorState.ownerShieldSnapshot, { allowAbsent: false }
       );
       effects.assertManaShieldResidualExpiryResolved(
-        actorState.ownerShieldSnapshot, manaShieldAtStart, manaShieldResidualExpiryPolicy
+        actorState.ownerShieldSnapshot.id, manaShieldAtStart, manaShieldResidualExpiryPolicy
       );
     }
 
