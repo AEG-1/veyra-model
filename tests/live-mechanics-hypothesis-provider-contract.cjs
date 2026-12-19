@@ -5506,8 +5506,8 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   const mapMethodNames = ['get', 'set', 'has', 'delete', 'forEach', 'values', 'entries', Symbol.iterator];
   const savedDefineProperty = Object.defineProperty;
   const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
-  const savedMapPrototype = savedMapPrototype;
-  const savedWeakSetPrototype = savedWeakSetPrototype;
+  const savedMapPrototype = Map.prototype;
+  const savedWeakSetPrototype = WeakSet.prototype;
   const originalArrayDescriptors = {};
   const originalMapDescriptors = {};
   for (let index = 0; index < arrayMethodNames.length; index += 1) {
@@ -5643,9 +5643,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   for (let index = 0; index < mapMethodNames.length; index += 1) {
     const name = mapMethodNames[index];
     assert.equal(poisonedCalls['Map.' + String(name)], 0,
-      'live mechanics must not dispatch through page-owned savedMapPrototype.' + String(name));
+      'live mechanics must not dispatch through page-owned Map.prototype.' + String(name));
     assert.deepEqual(savedGetOwnPropertyDescriptor(savedMapPrototype, name), originalMapDescriptors[name],
-      'savedMapPrototype.' + String(name) + ' is restored with its exact descriptor');
+      'Map.prototype.' + String(name) + ' is restored with its exact descriptor');
   }
   assert.equal(poisonedCalls.objectEntries, 0,
     'live mechanics must use its captured Object.entries implementation');
