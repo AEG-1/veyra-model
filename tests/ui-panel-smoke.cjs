@@ -464,7 +464,7 @@ for (const expected of [
 const savedLastResult = status.lastResult;
 status = { ...status, lastResult: null };
 panel.refresh();
-assert.match(decisionPreviewText.textContent, /Turn-cycle observations \(R439; log segments only\): 1 owner-turn segments/);
+assert.match(decisionPreviewText.textContent, /Turn-cycle observations \(R439; log segments only\): 1 owner-turn segment;/);
 assert.match(decisionPreviewText.textContent, /No decision preview yet/);
 
 // A summary that claims scheduler authority is not a valid observation-only
