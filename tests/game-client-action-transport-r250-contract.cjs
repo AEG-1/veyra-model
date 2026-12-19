@@ -5730,7 +5730,27 @@ async function main() {
     const features = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
       observation, candidate
     );
-    return { payload, bridge, legalActions, observation, candidate, allowedModes, features };
+    // The normal selector clones both the owner actor row and the candidate.
+    // The private descriptor observation must survive those clones without
+    // becoming an enumerable candidate field.
+    const selectorInput = StrategicObservation.buildActorObservableSelectorInput({
+      roster: bridge.roster,
+      actorId: bridge.actorId,
+      legalActions,
+      perspectiveSide: 'ally',
+      ply: 0
+    });
+    const selectorCandidate = selectorInput.candidates[0];
+    const selectorAllowedModes = StrategicObservation.readCurrentViewerSkillAllowedModes(
+      selectorCandidate, selectorInput.observation
+    );
+    const selectorFeatures = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
+      selectorInput.observation, selectorCandidate
+    );
+    return {
+      payload, bridge, legalActions, observation, candidate, allowedModes, features,
+      selectorInput, selectorCandidate, selectorAllowedModes, selectorFeatures
+    };
   }
 
   const teamOnlyPageMode = pageAllowedModesFeatureProbe({
@@ -5753,6 +5773,12 @@ async function main() {
   assert.equal(teamOnlyPageMode.features.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 1,
     'a contradictory team-only page hint is visible to the model without blocking the current solo candidate');
   assert.equal(teamOnlyPageMode.legalActions[0].skill.name, 'Heal');
+  assert.deepEqual(teamOnlyPageMode.selectorAllowedModes, teamOnlyPageMode.allowedModes,
+    'R266 selector cloning must retain the same response-bound page mode observation');
+  assert.equal(teamOnlyPageMode.selectorFeatures.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 1,
+    'the cloned selector candidate must deliver the bound descriptor feature to the model');
+  assert.equal(Object.hasOwn(teamOnlyPageMode.selectorCandidate, 'allowedModesSourceState'), false,
+    'page-mode source knownness must remain in its opaque sidecar, not the public action record');
   const soloPageModes = pageAllowedModesFeatureProbe({
     present: true,
     value: ['solo']
@@ -5826,6 +5852,11 @@ async function main() {
   assert.equal(staleModeFeatures.actorPrivateR422_pageAllowedModesUninspectable, 1);
   assert.equal(staleModeFeatures.actorPrivateR422_pageAllowedModesNotListedForRosterMode, 0,
     'stale mode hints must not be compared with current roster mode');
+  const staleSelectorFeatures = StrategicPolicyRuntime.buildOwnerPrivateActionValueFeatures(
+    missingPageModes.selectorInput.observation, teamOnlyPageMode.selectorCandidate
+  );
+  assert.equal(staleSelectorFeatures.actorPrivateR422_pageAllowedModesBindingStale, 1,
+    'selector-cloned mode evidence must also fail closed across response identities');
 
   assert.equal(StrategicPolicyRuntime.OWNER_PRIVATE_ACTION_FEATURE_SCHEMA,
     'veyra.owner_private_action_features.r244.v7');
