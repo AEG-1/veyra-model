@@ -415,6 +415,97 @@ export function mountVeyraStatusPanel({
     return result;
   }
 
+  function projectDiagnosticCurrentViewerReadinessRankings(value) {
+    if (!isDisplayRecord(value)
+        || ownDataValue(value, 'schema')
+          !== 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1'
+        || ownDataValue(value, 'source')
+          !== 'same-response pvp_battle_state.php me.skills; viewer-private current actor only'
+        || ownDataValue(value, 'authority') !== 'observational_only_not_legality'
+        || ownDataValue(value, 'rankingMetric')
+          !== 'highest_worst_case_policy_score_across_mechanics_worlds'
+        || ownDataValue(value, 'probabilitiesAssigned') !== false
+        || ownDataValue(value, 'liveSubmissionAuthorized') !== false) return null;
+    const status = displayEnum(value, 'status', [
+      'stable_across_enumerated_readiness_interpretations',
+      'withheld_incomplete_readiness_evidence',
+      'withheld_incomplete_candidate_coverage',
+      'withheld_readiness_interpretation_sensitivity',
+      'withheld_unbound_source', 'not_observed'
+    ]);
+    const observationCoverage = ownDataValue(value, 'observationCoverage');
+    const projectedProfiles = [];
+    const profileIds = [
+      'descriptor_ignored', 'positive_cooldown_blocks', 'zero_charges_blocks',
+      'explicit_unavailable_blocks', 'any_observed_block'
+    ];
+    const profileStatuses = [
+      'unique_best_under_interpretation', 'withheld_incomplete_readiness_evidence',
+      'withheld_incomplete_candidate_coverage', 'withheld_all_candidates_blocked',
+      'withheld_no_robust_scored_candidates', 'withheld_readiness_tie', 'not_observed'
+    ];
+    const profiles = displayArrayRows(ownDataValue(value, 'readinessRankings'), 5);
+    for (let profileIndex = 0; profileIndex < profiles.length; profileIndex += 1) {
+      const profile = profiles[profileIndex];
+      const id = displayEnum({ id: ownDataValue(profile, 'id') }, 'id', profileIds);
+      if (id === null) continue;
+      const rawStatus = ownDataValue(profile, 'status');
+      const rankRows = displayArrayRows(ownDataValue(profile, 'candidateRankings'), 10);
+      const candidateRankings = [];
+      for (let rankIndex = 0; rankIndex < rankRows.length; rankIndex += 1) {
+        const row = rankRows[rankIndex];
+        const candidateIndex = boundedDisplayInteger(
+          ownDataValue(row, 'candidateIndex'), 0, 999999);
+        const rank = boundedDisplayInteger(ownDataValue(row, 'rank'), 1, MAX_DISPLAY_CANDIDATE_RANK);
+        const worstCaseScore = ownDataValue(row, 'worstCaseScore');
+        if (candidateIndex === null || rank === null
+            || !Number.isFinite(worstCaseScore) || Math.abs(worstCaseScore) > 1000000000) continue;
+        candidateRankings.push({ candidateIndex, rank, worstCaseScore });
+      }
+      projectedProfiles.push({
+        id,
+        status: profileStatuses.includes(rawStatus) ? rawStatus : 'not_observed',
+        candidateCount: boundedDisplayInteger(ownDataValue(profile, 'candidateCount'), 0, 1000000),
+        rankedCandidateCount: boundedDisplayInteger(ownDataValue(profile, 'rankedCandidateCount'), 0, 1000000),
+        candidateRankings
+      });
+    }
+    const recommendation = ownDataValue(value, 'recommendation');
+    return {
+      schema: 'veyra.strategic_current_viewer_readiness_hypothesis_rankings.v1',
+      status: status || 'not_observed',
+      source: 'same-response pvp_battle_state.php me.skills; viewer-private current actor only',
+      authority: 'observational_only_not_legality',
+      rankingMetric: 'highest_worst_case_policy_score_across_mechanics_worlds',
+      observationCoverage: {
+        complete: displayBoolean(observationCoverage, 'complete') === true,
+        totalCandidateCount: boundedDisplayInteger(
+          ownDataValue(observationCoverage, 'totalCandidateCount'), 0, 1000000),
+        boundCandidateCount: boundedDisplayInteger(
+          ownDataValue(observationCoverage, 'boundCandidateCount'), 0, 1000000),
+        fullyObservedCandidateCount: boundedDisplayInteger(
+          ownDataValue(observationCoverage, 'fullyObservedCandidateCount'), 0, 1000000),
+        unknownFieldCount: boundedDisplayInteger(
+          ownDataValue(observationCoverage, 'unknownFieldCount'), 0, 1000000)
+      },
+      readinessRankings: projectedProfiles,
+      recommendation: {
+        status: displayEnum(recommendation, 'status', [
+          'stable_across_enumerated_readiness_interpretations',
+          'withheld_incomplete_readiness_evidence',
+          'withheld_incomplete_candidate_coverage',
+          'withheld_readiness_interpretation_sensitivity',
+          'withheld_unbound_source', 'not_observed'
+        ]) || 'not_observed',
+        candidateIndex: boundedDisplayInteger(
+          ownDataValue(recommendation, 'candidateIndex'), 0, 999999),
+        liveSubmissionAuthorized: false
+      },
+      probabilitiesAssigned: false,
+      liveSubmissionAuthorized: false
+    };
+  }
+
   function projectDiagnosticLastResult(value) {
     if (!isDisplayRecord(value)) return null;
     const result = {};
@@ -562,6 +653,9 @@ export function mountVeyraStatusPanel({
         .filter(Boolean);
       result.hypothesisAnalysis = projectedHypothesis;
     }
+    const readinessRankings = projectDiagnosticCurrentViewerReadinessRankings(
+      ownDataValue(value, 'currentViewerReadinessRankings'));
+    if (readinessRankings) result.currentViewerReadinessRankings = readinessRankings;
 
     const multiWorld = ownDataValue(value, 'multiWorldAnalysis');
     if (isDisplayRecord(multiWorld)) {
@@ -955,6 +1049,86 @@ export function mountVeyraStatusPanel({
       if (candidateLines.length > 0) {
         lines.push('Modeled candidate summaries (rank and score ranges across the analyzed set):');
         lines.push(...candidateLines);
+      }
+    }
+
+    const readiness = ownDataValue(result, 'currentViewerReadinessRankings');
+    if (isDisplayRecord(readiness)
+        && ownDataValue(readiness, 'authority') === 'observational_only_not_legality'
+        && ownDataValue(readiness, 'probabilitiesAssigned') === false
+        && ownDataValue(readiness, 'liveSubmissionAuthorized') === false) {
+      const coverage = ownDataValue(readiness, 'observationCoverage');
+      const coverageComplete = ownDataValue(coverage, 'complete') === true;
+      const totalCandidates = boundedDisplayInteger(
+        ownDataValue(coverage, 'totalCandidateCount'), 0, 1000000);
+      const boundCandidates = boundedDisplayInteger(
+        ownDataValue(coverage, 'boundCandidateCount'), 0, 1000000);
+      const fullyObservedCandidates = boundedDisplayInteger(
+        ownDataValue(coverage, 'fullyObservedCandidateCount'), 0, 1000000);
+      const unknownFieldCount = boundedDisplayInteger(
+        ownDataValue(coverage, 'unknownFieldCount'), 0, 1000000);
+      const readinessStatus = ownDataValue(readiness, 'status');
+      lines.push('Current-viewer readiness sensitivity (same-response me.skills; observational only, not legality):');
+      if (readinessStatus === 'withheld_unbound_source') {
+        lines.push('Readiness rankings withheld because the source response is no longer bound to this Engine turn.');
+      } else {
+        lines.push('Observation coverage: ' + (coverageComplete ? 'complete' : 'incomplete')
+          + '; ' + String(boundCandidates === null ? 0 : boundCandidates) + '/'
+          + String(totalCandidates === null ? 0 : totalCandidates) + ' candidates bound; '
+          + String(fullyObservedCandidates === null ? 0 : fullyObservedCandidates)
+          + ' fully observed; ' + String(unknownFieldCount === null ? 0 : unknownFieldCount)
+          + ' unknown readiness fields.');
+        const profileLabels = {
+          descriptor_ignored: 'descriptor ignored',
+          positive_cooldown_blocks: 'positive cooldown blocks',
+          zero_charges_blocks: 'zero charges block',
+          explicit_unavailable_blocks: 'explicit unavailable blocks',
+          any_observed_block: 'any observed block'
+        };
+        const profileRows = displayArrayRows(ownDataValue(readiness, 'readinessRankings'), 5);
+        for (let profileIndex = 0; profileIndex < profileRows.length; profileIndex += 1) {
+          const profile = profileRows[profileIndex];
+          const profileId = ownDataValue(profile, 'id');
+          const profileLabel = Object.prototype.hasOwnProperty.call(profileLabels, profileId)
+            ? profileLabels[profileId] : 'unrecognized interpretation';
+          const profileStatus = ownDataValue(profile, 'status');
+          const candidateCount = boundedDisplayInteger(
+            ownDataValue(profile, 'candidateCount'), 0, 1000000);
+          const profileStatusLabel = profileStatus === 'unique_best_under_interpretation'
+            ? 'unique best under this interpretation'
+            : profileStatus === 'withheld_all_candidates_blocked' ? 'all candidates blocked'
+              : profileStatus === 'withheld_readiness_tie' ? 'top score tied'
+                : profileStatus === 'withheld_incomplete_readiness_evidence' ? 'withheld: readiness evidence incomplete'
+                  : profileStatus === 'withheld_incomplete_candidate_coverage' ? 'withheld: candidate coverage incomplete'
+                    : profileStatus === 'withheld_no_robust_scored_candidates' ? 'no robust scored candidates'
+                      : 'status not observed';
+          lines.push('  ' + profileLabel + ': '
+            + String(candidateCount === null ? 0 : candidateCount)
+            + ' eligible; ' + profileStatusLabel + '.');
+          const candidateRankings = displayArrayRows(
+            ownDataValue(profile, 'candidateRankings'), 10);
+          for (let rankIndex = 0; rankIndex < Math.min(candidateRankings.length, 5); rankIndex += 1) {
+            const row = candidateRankings[rankIndex];
+            const candidateIndex = boundedDisplayInteger(
+              ownDataValue(row, 'candidateIndex'), 0, 999999);
+            const rank = boundedDisplayInteger(ownDataValue(row, 'rank'), 1, MAX_DISPLAY_CANDIDATE_RANK);
+            const score = ownDataValue(row, 'worstCaseScore');
+            if (candidateIndex === null || rank === null || !Number.isFinite(score)
+                || Math.abs(score) > 1000000000) continue;
+            const roundedScore = Math.round(score * 1000) / 1000;
+            const displayScore = Object.is(roundedScore, -0) ? 0 : roundedScore;
+            lines.push('    Candidate ' + String(candidateIndex + 1)
+              + ': readiness rank ' + String(rank)
+              + '; worst-case policy score ' + String(displayScore) + '.');
+          }
+          const rankedCandidateCount = boundedDisplayInteger(
+            ownDataValue(profile, 'rankedCandidateCount'), 0, 1000000);
+          if (rankedCandidateCount !== null && rankedCandidateCount > Math.min(candidateRankings.length, 5)) {
+            lines.push('    ' + String(Math.min(candidateRankings.length, 5))
+              + ' of ' + String(rankedCandidateCount) + ' ranked candidates shown.');
+          }
+        }
+        lines.push('These are unweighted readiness interpretations of the same Native candidate set. They do not change legality, assign probabilities, or authorize action submission.');
       }
     }
 
