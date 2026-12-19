@@ -138,6 +138,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/opponent-policy-engine-brand-guilt-r824.cjs',
     'tests/opponent-policy-engine-brand-guilt-world-policy-r824.cjs',
     'tests/opponent-policy-engine-heal-response-r824.cjs',
+    'tests/opponent-policy-engine-applied-heal-response-r824.cjs',
     'tests/opponent-policy-engine-r381-token-conservation-r824.cjs',
     'tests/opponent-policy-engine-poison-synergy-r824.cjs',
     'tests/opponent-policy-engine-shield-synergy-r824.cjs',

@@ -18,6 +18,7 @@
  */
 
 const { getSkill, skillBook } = __require('src/core/skill_rules.js');
+const { applySkillHeal } = __require('src/core/effects.js');
 const crypto = nativeRequire('crypto');
 
 const SKIP_DURATION_OWN_ACTIONS = Object.freeze({
@@ -41,6 +42,7 @@ const R384_POISON_SYNERGY_POLICY_VERSION = 'r384-poisoned-target-synergy-v1';
 const R386_SHIELD_SYNERGY_POLICY_VERSION = 'r386-shield-aware-target-synergy-v1';
 const R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION = 'r387-final-sentence-poisoned-lifesteal-v1';
 const R388_MAX_HP_RIDER_VALUE_POLICY_VERSION = 'r388-max-hp-rider-target-value-v1';
+const R391_APPLIED_HEAL_POLICY_VERSION = 'r391-applied-heal-value-v1';
 const TARGET_PRIOR = Object.freeze({
   dyn_low: 0.212,
   st_low: 0.485,
@@ -1067,7 +1069,7 @@ function makeActorProfile(profile = {}) {
   const targetPosterior = normalizeTargetPosterior(targetPosteriorInput);
   const supportTargetRule = profile.supportTargetRule == null
     ? 'first_legal' : String(profile.supportTargetRule);
-  if (!['first_legal', 'lowest_hp_fraction', 'highest_nominal_base_heal'].includes(supportTargetRule)) {
+  if (!['first_legal', 'lowest_hp_fraction', 'highest_nominal_base_heal', 'highest_applied_heal'].includes(supportTargetRule)) {
     const error = new TypeError(`unsupported supportTargetRule: ${supportTargetRule}`);
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
     throw error;
@@ -1149,7 +1151,8 @@ function applyTargetPreference(profile, input, selected, configuration = {}, pol
 }
 function applySupportTargetPreference(profile, input, selected) {
   if (!selected || String(selected.kind).toLowerCase() !== 'heal'
-      || profile.supportTargetRule === 'first_legal') return selected;
+      || profile.supportTargetRule === 'first_legal'
+      || profile.supportTargetRule === 'highest_applied_heal') return selected;
   if (!['lowest_hp_fraction', 'highest_nominal_base_heal'].includes(profile.supportTargetRule)) {
     const error = new TypeError('unsupported support target rule in normalized actor profile');
     error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
@@ -1275,6 +1278,148 @@ function applySupportTargetPreference(profile, input, selected) {
 // Native support targeting consumes allied public state. Detach the exact
 // scalar fields through own data descriptors so accessors, inherited values
 // and throwing proxies cannot execute caller code or masquerade as known HP.
+function appliedHealPolicyError(code, message, details = undefined) {
+  const error = new TypeError(message);
+  error.code = code;
+  if (details && typeof details === 'object') Object.assign(error, details);
+  return error;
+}
+function applyAppliedHealTargetPreference(profile, input, selected) {
+  if (!selected || String(selected.kind).toLowerCase() !== 'heal'
+      || profile.supportTargetRule !== 'highest_applied_heal') return selected;
+  const healRate = getSkill(selected.skill)?.healRate;
+  if (typeof healRate !== 'number' || !Number.isFinite(healRate) || healRate <= 0) {
+    throw appliedHealPolicyError('R391_HEAL_RATE_INVALID', 'R391 requires a positive canonical Heal rate');
+  }
+  const units = input?.observation?.units;
+  if (!Array.isArray(units)) throw appliedHealPolicyError(
+    'R391_HEAL_OBSERVATION_INVALID', 'R391 requires the actor-observable recipient roster');
+  const byRef = new Map();
+  const publicByRef = new Map();
+  const readSet = [];
+  for (const unit of units) {
+    if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
+      throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+        'R391 requires unique structural recipient references');
+    }
+    byRef.set(unit.ref, unit);
+    if (unit.side === 'self') publicByRef.set(unit.ref, snapshotSupportRecipientPublicState(unit, readSet));
+  }
+  const confirm = () => confirmSupportRecipientPublicStateReadSet(readSet);
+  if (!confirm()) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+    'R391 recipient state changed during the roster snapshot');
+  const rows = input.candidates.filter(row => row?.skill === selected.skill
+    && String(row.kind).toLowerCase() === 'heal');
+  if (!rows.length) throw appliedHealPolicyError('R391_HEAL_CANDIDATES_MISSING',
+    'selected Heal action has no current legal support-target candidates');
+
+  let decisionMultiplier = null;
+  const ranked = rows.map(row => {
+    const getField = field => {
+      let descriptor;
+      try { descriptor = Object.getOwnPropertyDescriptor(row, field); }
+      catch (_error) { return undefined; }
+      return descriptor && descriptor.enumerable === true
+        && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? descriptor.value : undefined;
+    };
+    if (getField('outcomeStatus') === 'unresolved') {
+      throw appliedHealPolicyError('R391_HEAL_MULTIPLIER_INCOMPLETE',
+        'R391 cannot rank a Heal candidate with unresolved applied-heal mechanics');
+    }
+    const multiplier = getField('healMultiplier');
+    if (typeof multiplier !== 'number' || !Number.isFinite(multiplier) || multiplier <= 0
+        || getField('healMultiplierComplete') !== true
+        || getField('healMultiplierStage') !== 'pre_poison') {
+      throw appliedHealPolicyError('R391_HEAL_MULTIPLIER_INCOMPLETE',
+        'R391 requires a complete own-data positive pre_poison multiplier on every current Heal candidate',
+        { targetRef: row?.target ?? null });
+    }
+    if (decisionMultiplier === null) decisionMultiplier = multiplier;
+    else if (decisionMultiplier !== multiplier) {
+      throw appliedHealPolicyError('R391_HEAL_MULTIPLIER_SCOPE_INCONSISTENT',
+        'all Heal targets in one actor decision must share the same source-bound pre_poison multiplier',
+        { targetRef: row?.target ?? null });
+    }
+
+    const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(String(row.handle || ''));
+    const candidateIndex = handleMatch ? Number(handleMatch[1]) : NaN;
+    const targetRef = String(row.target || '');
+    const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
+    const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
+    const target = byRef.get(targetRef);
+    const health = publicByRef.get(targetRef);
+    const hp = health?.hp;
+    const maxHP = health?.maxHP;
+    if (!handleMatch || !Number.isSafeInteger(candidateIndex)
+        || candidateIndex < 0 || candidateIndex >= input.candidates.length
+        || input.candidates[candidateIndex] !== row
+        || !targetMatch || !Number.isSafeInteger(targetSlot) || targetSlot < 1
+        || !target || target.side !== 'self' || !isRecord(health)
+        || health.alive !== true || typeof hp !== 'number' || !Number.isFinite(hp)
+        || hp <= 0 || typeof maxHP !== 'number' || !Number.isFinite(maxHP)
+        || maxHP <= 0 || hp > maxHP) {
+      throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+        'R391 candidate must bind to a living same-side own-data HP/maxHP observation',
+        { candidateHandle: row?.handle ?? null, targetRef });
+    }
+    const targetRead = readSet.find(entry => entry.unit === target);
+    if (!targetRead) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+      'R391 could not bind the recipient snapshot to its own-data read set', { targetRef });
+    const unreadable = (targetRead.fieldReadFailures || [])
+      .filter(field => ['poisonTurns', 'poisoned', 'miracleThreadHealCut'].includes(field));
+    if (unreadable.length) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+      'R391 cannot score a recipient with unreadable Poison or Miracle Thread state',
+      { targetRef, unreadableFields: unreadable });
+
+    let miracleThreadHealCut = 0;
+    const miracleDescriptor = targetRead.fieldDescriptors.miracleThreadHealCut;
+    if (miracleDescriptor) {
+      if (miracleDescriptor.enumerable !== true
+          || !Object.prototype.hasOwnProperty.call(miracleDescriptor, 'value')
+          || typeof miracleDescriptor.value !== 'number'
+          || !Number.isSafeInteger(miracleDescriptor.value)
+          || miracleDescriptor.value < 0) {
+        throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+          'R391 requires any present Miracle Thread counter to be an own enumerable nonnegative safe integer',
+          { targetRef, field: 'miracleThreadHealCut' });
+      }
+      miracleThreadHealCut = miracleDescriptor.value;
+    }
+    const targetForHeal = {
+      id: targetRef, side: 'self', slotVacant: false, alive: health.alive,
+      hp, maxHP, miracleThreadHealCut
+    };
+    if (Object.prototype.hasOwnProperty.call(health, 'poisonTurns')) {
+      targetForHeal.poisonTurns = health.poisonTurns;
+    }
+    if (Object.prototype.hasOwnProperty.call(health, 'poisoned')) {
+      targetForHeal.poisoned = health.poisoned;
+    }
+    let applied;
+    try {
+      applied = applySkillHeal(targetForHeal, {
+        rate: healRate, healMultiplier: multiplier, healMultiplierComplete: true,
+        healMultiplierStage: 'pre_poison', source: 'R391 applied-heal target ranking'
+      });
+    } catch (error) {
+      throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+        'R391 requires the same explicit recipient mechanics state as the maintained Engine Heal helper',
+        { targetRef, engineErrorCode: error && typeof error.code === 'string' ? error.code : 'unknown' });
+    }
+    return {
+      candidate: row, appliedHealAmount: applied.healed,
+      healthFraction: hp / maxHP, slot: targetSlot, index: candidateIndex
+    };
+  });
+  if (!confirm()) throw appliedHealPolicyError('R391_HEAL_OBSERVATION_INVALID',
+    'R391 recipient state changed while Heal candidate modifiers were inspected');
+  ranked.sort((left, right) => right.appliedHealAmount - left.appliedHealAmount
+    || left.healthFraction - right.healthFraction
+    || left.slot - right.slot || left.index - right.index);
+  return ranked[0].candidate;
+}
+
 function snapshotSupportRecipientPublicState(unit, readSet) {
   let wrapperDescriptor;
   try {
@@ -1298,17 +1443,18 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
 
   const snapshot = Object.create(null);
   const fieldDescriptors = Object.create(null);
+  const fieldReadFailures = [];
   for (const field of [
     'alive', 'hp', 'maxHP', 'poisonTurns', 'poisoned', 'miracleThreadHealCut'
   ]) {
     let descriptor = null;
+    let readFailed = false;
     try {
       descriptor = Object.getOwnPropertyDescriptor(publicSource, field) ?? null;
     } catch (_reflectionError) {
-      // Preserve absence as unknown. The candidate validation below will
-      // reject a missing value; the read-set confirmation also rejects any
-      // descriptor that appears after this capture.
+      readFailed = true;
     }
+    if (readFailed) fieldReadFailures.push(field);
     fieldDescriptors[field] = descriptor;
     if (!descriptor || descriptor.enumerable !== true
         || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
@@ -1318,7 +1464,8 @@ function snapshotSupportRecipientPublicState(unit, readSet) {
     unit,
     wrapperDescriptor,
     publicSource,
-    fieldDescriptors
+    fieldDescriptors,
+    fieldReadFailures
   });
   return snapshot;
 }
@@ -1664,7 +1811,8 @@ function snapshotGameAiConfiguration(configuration) {
     'poisonedTargetSynergyPreference',
     'shieldAwareTargetPreference',
     'finalSentencePoisonedLifestealPreference',
-    'maxHpRiderTargetPreference'
+    'maxHpRiderTargetPreference',
+    'appliedHealTargetPreference'
   ]);
   const snapshot = {};
   for (const key of keys) {
@@ -1781,6 +1929,12 @@ function createGameAiBehaviorPolicy(options = {}) {
     r388ConfigurationError('R388_POLICY_VERSION_MISMATCH',
       'the max-HP rider target preference requires the exact R388 policy version and cannot be disabled under that version');
   }
+  const appliedHealTargetPreferenceEnabled = configuration.appliedHealTargetPreference === true;
+  const isR391AppliedHealValueVersion = version === R391_APPLIED_HEAL_POLICY_VERSION;
+  if (appliedHealTargetPreferenceEnabled !== isR391AppliedHealValueVersion) {
+    r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
+      'the applied-heal target preference requires the exact R391 policy version and cannot be disabled under that version');
+  }
   if (configuration.stunAwareTargetPreference != null
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
     throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
@@ -1798,6 +1952,12 @@ function createGameAiBehaviorPolicy(options = {}) {
   const normalizedProfiles = {};
   for (const [key, value] of Object.entries(profileInputs)) normalizedProfiles[key] = makeActorProfile(value);
   const normalizedDefault = makeActorProfile(defaultProfileInput);
+  if (isR391AppliedHealValueVersion
+      && [normalizedDefault, ...Object.values(normalizedProfiles)]
+        .some(profile => profile.supportTargetRule !== 'highest_applied_heal')) {
+    r391ConfigurationError('R391_POLICY_PROFILE_MISMATCH',
+      'R391 profiles must use the version-pinned highest_applied_heal support-target rule');
+  }
   const normalizedSeed = Number(seed) >>> 0;
   // Policy identity must be derived from the same normalized state the
   // simulator will actually use. Hashing caller-owned profiles here would
@@ -1837,7 +1997,8 @@ function createGameAiBehaviorPolicy(options = {}) {
       if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
       const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
       const supportTargeted = applySupportTargetPreference(profile, input, targeted);
-      const reviveTargeted = applyReviveTargetPreference(profile, input, supportTargeted);
+      const appliedHealTargeted = applyAppliedHealTargetPreference(profile, input, supportTargeted);
+      const reviveTargeted = applyReviveTargetPreference(profile, input, appliedHealTargeted);
       advanceProfile(profile, reviveTargeted, chosen.slotIndex);
       return reviveTargeted.handle;
     } catch (error) {
@@ -1907,6 +2068,14 @@ function createGameAiBehaviorPolicy(options = {}) {
         maxHpRiderTargetPreference: configuration.maxHpRiderTargetPreference === true
           ? 'prefer_candidates_with_the_largest_known_maxHP_times_the_canonical_poison_conditioned_targetMaxHpDamage_rate_only_when_every_current_legal_target_has_own_positive_numeric_maxHP_and_consistent_public_poison_state'
           : 'disabled',
+        appliedHealTargetPreference: configuration.appliedHealTargetPreference === true
+          ? 'rank_current_legal_Heal_candidates_by_the_maintained_applySkillHeal_result_using_complete_same-decision_pre_poison_multiplier_and_explicit_recipient_status'
+          : 'disabled',
+        appliedHealTargetQualification: configuration.appliedHealTargetPreference === true
+          ? 'simulator_assumption_only_not_observed_opponent_behavior_or_server_target_legality;absent_miracleThreadHealCut_is_modeled_as_zero_not_as_source_observed_neutral_state'
+          : 'not_applicable',
+        appliedHealAmountSource: configuration.appliedHealTargetPreference === true
+          ? 'src/core/effects.js applySkillHeal shared_with_native_transition' : 'not_applicable',
         maxHpRiderTargetQualification: configuration.maxHpRiderTargetPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_behavior_or_server_target_legality;ranks_only_the_canonical_maxHP_rider_component_not_total_expected_damage_after_other_target_modifiers'
           : 'not_applicable',
@@ -1916,7 +2085,9 @@ function createGameAiBehaviorPolicy(options = {}) {
         finalSentencePoisonedLifestealQualification: configuration.finalSentencePoisonedLifestealPreference === true
           ? 'explicit_simulator_assumption_not_observed_opponent_targeting_or_server_target_legality;uses_target_hp_upper_bound_not_damage_prediction;actual_lifesteal_requires_non_evaded_hit_and_living_actor'
           : 'not_applicable',
-        policyFamily: configuration.finalSentencePoisonedLifestealPreference === true
+        policyFamily: configuration.appliedHealTargetPreference === true
+          ? 'r391_applied_heal_value'
+          : configuration.finalSentencePoisonedLifestealPreference === true
           ? 'r387_final_sentence_poisoned_lifesteal'
           : configuration.maxHpRiderTargetPreference === true
             ? 'r388_max_hp_rider_target_value'
@@ -2113,6 +2284,48 @@ function createR388MaxHpRiderValuePolicyDescriptor(options = {}) {
   });
 }
 
+function r391ConfigurationError(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+function createR391AppliedHealValuePolicyDescriptor(options = {}) {
+  const safeOptions = snapshotGameAiPolicyOptions(options);
+  if (safeOptions.version !== undefined && safeOptions.version !== R391_APPLIED_HEAL_POLICY_VERSION) {
+    r391ConfigurationError('R391_POLICY_VERSION_MISMATCH',
+      'R391 applied-heal policy version is pinned and cannot be overridden');
+  }
+  const callerConfiguration = safeOptions.configuration === undefined
+    ? {} : snapshotGameAiConfiguration(safeOptions.configuration);
+  if (callerConfiguration.appliedHealTargetPreference === false) {
+    r391ConfigurationError('R391_POLICY_CONFIGURATION_INVALID',
+      'R391 applied-heal target preference cannot be disabled');
+  }
+  const configuration = Object.freeze({ ...callerConfiguration, appliedHealTargetPreference: true });
+  const sourceProfiles = safeOptions.profiles === undefined
+    ? {} : snapshotGameAiActorProfiles(safeOptions.profiles, 'profiles');
+  const profiles = {};
+  for (const [actorRef, profile] of Object.entries(sourceProfiles)) {
+    profiles[actorRef] = Object.freeze({ ...profile, supportTargetRule: 'highest_applied_heal' });
+  }
+  const sourceDefault = safeOptions.defaultProfile === undefined
+    ? {} : snapshotGameAiActorProfile(safeOptions.defaultProfile, 'defaultProfile');
+  const frozenOptions = Object.freeze({
+    id: safeOptions.id === undefined ? 'veyra-r391-applied-heal-value-policy' : safeOptions.id,
+    version: R391_APPLIED_HEAL_POLICY_VERSION,
+    seed: safeOptions.seed === undefined ? 39101 : safeOptions.seed,
+    profiles: Object.freeze(profiles),
+    defaultProfile: Object.freeze({ ...sourceDefault, supportTargetRule: 'highest_applied_heal' }),
+    configuration
+  });
+  const firstPolicy = createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: firstPolicy.id, version: R391_APPLIED_HEAL_POLICY_VERSION,
+    configSha256: firstPolicy.configSha256,
+    createPolicy: () => createGameAiBehaviorPolicy(frozenOptions)
+  });
+}
+
 function createInferredActorProfile(observations, options = {}, rng = Math.random) {
   const { targetObservations = [], ...rotationOptions } = options;
   const inference = inferRotationHypotheses(observations, rotationOptions);
@@ -2267,6 +2480,8 @@ module.exports = {
   R387_FINAL_SENTENCE_LIFESTEAL_POLICY_VERSION,
   createR388MaxHpRiderValuePolicyDescriptor,
   R388_MAX_HP_RIDER_VALUE_POLICY_VERSION,
+  createR391AppliedHealValuePolicyDescriptor,
+  R391_APPLIED_HEAL_POLICY_VERSION,
   assessRotationTraceSource,
   stableJson,
   hashConfig,
