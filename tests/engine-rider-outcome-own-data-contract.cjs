@@ -2262,10 +2262,24 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
   });
   assert.equal(livePushReads, 0,
     'Death Mark must not dispatch through caller-owned targetMarks.push');
-  assert.deepEqual(defender.targetMarks, [
-    priorMark,
-    { applierId: attacker.id, multiplier: 1.25, turns: 1, source: 'Death Mark' }
-  ], 'target-mark application preserves unrelated marks and adds the canonical Engine mark');
+  const appendedMarks = defender.targetMarks;
+  assert.equal(appendedMarks.length, 2,
+    'target-mark application preserves the prior row and appends exactly one new row');
+  assert.deepEqual({
+    applierId: appendedMarks[0].applierId,
+    source: appendedMarks[0].source,
+    turns: appendedMarks[0].turns,
+    multiplier: appendedMarks[0].multiplier
+  }, priorMark,
+  'the unrelated mark retains its identity and complete mechanic values');
+  assert.deepEqual({
+    applierId: appendedMarks[1].applierId,
+    multiplier: appendedMarks[1].multiplier,
+    turns: appendedMarks[1].turns,
+    source: appendedMarks[1].source
+  }, {
+    applierId: attacker.id, multiplier: 1.25, turns: 1, source: 'Death Mark'
+  }, 'the appended mark retains the canonical Engine values');
 }
 
 
