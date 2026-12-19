@@ -5809,6 +5809,31 @@ function resolveMeteorAtTurnStart(owner, units) {
   }
 
   EFFECTS_REFLECT_APPLY(EFFECTS_ARRAY_SPLICE, queue, [0, queueLength]);
+
+  // Queue truncation is callback-capable for a Proxy-backed meteorQueue.
+  // Re-read target liveness after the drain boundary so a queue trap cannot
+  // make a previously-live target dead and still receive the delayed hit.
+  for (let index = 0; index < pending.length; index += 1) {
+    const item = pending[index];
+    if (item.target) {
+      item.aliveSnapshot = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+    }
+  }
+  // The descriptor reads above can themselves invoke Proxy callbacks. Use
+  // bounded confirmation sweeps before any target damage is committed.
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (let offset = 0; offset < pending.length; offset += 1) {
+      const index = pass % 2 === 0 ? offset : pending.length - 1 - offset;
+      const item = pending[index];
+      if (!item.target) continue;
+      const current = readMeteorTargetAliveSnapshot(item.target, item.targetId);
+      if (!sameMeteorTargetAliveDescriptor(item.aliveSnapshot.descriptor, current.descriptor)) {
+        meteorTargetStateFailure(item.targetId, 'read_set_changed_after_queue_drain');
+      }
+      item.aliveSnapshot = current;
+    }
+  }
+
   const events = [];
   for (let index = 0; index < pending.length; index += 1) {
     const item = pending[index];

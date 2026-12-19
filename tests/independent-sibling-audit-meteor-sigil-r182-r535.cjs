@@ -280,4 +280,34 @@ assertMeteorTargetShieldAccessor({nested:true});
   'descriptor reflection failure must preserve the full pending queue');
 }
 
+
+/*
+ * The queue drain itself is a Proxy callback boundary. A queue set/delete trap
+ * that marks the selected target dead must be observed before the delayed hit
+ * is applied; the pre-drain liveness snapshot cannot authorize stale damage.
+ */
+{
+ const queued=cast({seed:53531,resource:0});
+ const originalHp=queued.target.hp;
+ const originalAlive=Object.getOwnPropertyDescriptor(queued.target,'alive');
+ let queueDrainCallback=false;
+ const originalQueue=queued.owner.meteorQueue;
+ const proxyQueue=new Proxy(originalQueue,{
+  set(target,key,value,receiver){
+   if(key==='length'&&value===0&&!queueDrainCallback){
+    queueDrainCallback=true;
+    Object.defineProperty(queued.target,'alive',{...originalAlive,value:false});
+   }
+   return Reflect.set(target,key,value,receiver);
+  }
+ });
+ queued.owner.meteorQueue=proxyQueue;
+ const events=api.effects.resolveMeteorAtTurnStart(queued.owner,[queued.target]);
+ assert.equal(queueDrainCallback,true,'the callback must run during the captured splice queue drain');
+ assert.deepEqual(events,[],'a target made dead by queue-drain reentry must not receive a delayed Meteor hit');
+ assert.equal(queued.target.hp,originalHp,'the stale pre-drain liveness decision must not apply damage');
+ assert.equal(queued.target.alive,false,'the caller-published death remains intact');
+ assert.equal(proxyQueue.length,0,'the already-resolved queue is drained once');
+}
+
 console.log('R535 Meteor Sigil R182 audit passed: 15 exact Arcane Charge 5v5 target candidates; Focus and 1v1 quarantined; 0/75 resource queues one explosion while full-at-start 100 queues two despite the no-consume +25 transition; delayed target-only explosions resolve at next owner turn start from current caster stats, drain the queue, and skip dead/missing targets; Tier 1 only');
