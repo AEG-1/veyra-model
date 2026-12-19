@@ -265,7 +265,7 @@ function policyReadOwnDataField(record, field) {
   return { status: 'data', value: descriptor.value };
 }
 
-function captureActorFeatureProfile(actor, { allowUnknownMaxHpScale = false } = {}) {
+function captureActorFeatureProfile(actor) {
   const unknownInputs = [];
   const profile = {};
   if (!actor || typeof actor !== 'object') {
@@ -287,21 +287,6 @@ function captureActorFeatureProfile(actor, { allowUnknownMaxHpScale = false } = 
   for (let fieldIndex = 0; fieldIndex < REQUIRED_ACTOR_FEATURE_FIELDS.length; fieldIndex += 1) {
     const field = REQUIRED_ACTOR_FEATURE_FIELDS[fieldIndex];
     const captured = policyReadOwnDataField(actor, field);
-    if (field === 'maxHP' && allowUnknownMaxHpScale) {
-      // The opt-in R244 v2 vector has an explicit scale-knownness channel.
-      // Preserve a missing/invalid divisor as null here so its HP/shield
-      // fractions can be zeroed below; the public R455 API remains strict.
-      if (captured.status !== 'data'
-          || captured.value === null
-          || typeof captured.value !== 'number'
-          || !POLICY_RUNTIME_INTRINSICS.numberIsFinite(captured.value)
-          || captured.value <= 0) {
-        profile.maxHP = null;
-        continue;
-      }
-      profile.maxHP = captured.value;
-      continue;
-    }
     if (captured.status !== 'data') {
       unknownInputs.push({ field, state: captured.status });
       continue;
@@ -351,7 +336,7 @@ function throwActorFeatureKnownnessError(unknownInputs) {
   throw error;
 }
 
-function buildActionValueFeaturesInternal(observation, candidate, { allowUnknownMaxHpScale = false } = {}) {
+function buildActionValueFeaturesInternal(observation, candidate) {
   const unknownInputs = [];
   const unitsField = policyReadOwnDataField(observation, 'units');
   const unitsSnapshot = unitsField.status === 'data'
@@ -383,7 +368,7 @@ function buildActionValueFeaturesInternal(observation, candidate, { allowUnknown
     ? policyReadOwnDataField(actor, 'public')
     : { status: 'missing', value: undefined };
   const actorProfile = actorPublicField.status === 'data'
-    ? captureActorFeatureProfile(actorPublicField.value, { allowUnknownMaxHpScale })
+    ? captureActorFeatureProfile(actorPublicField.value)
     : {
       profile: {},
       unknownInputs: [{
@@ -561,19 +546,14 @@ function buildActionValueFeaturesInternal(observation, candidate, { allowUnknown
   const targetIndexMatch = POLICY_RUNTIME_INTRINSICS.reflectApply(
     POLICY_RUNTIME_INTRINSICS.stringMatch, target, [/:([0-9]+)$/]
   );
-  const actorMaxHpScaleKnown = typeof actorPublic.maxHP === 'number'
-    && POLICY_RUNTIME_INTRINSICS.numberIsFinite(actorPublic.maxHP) && actorPublic.maxHP > 0;
   const features = {
     // The canonical native action catalog encodes attack skills as "atk".
     // Keep the R455 feature vocabulary's attack/native distinction aligned
     // with both the strategic observation projection and public catalog.
     isAttack: kind === 'attack' || kind === 'atk' ? 1 : 0,
     isNative: kind === 'attack' || kind === 'atk' ? 0 : 1,
-    // R455's public builder remains strict. The v2 private provider may emit
-    // zero placeholders only with the accompanying explicit maxHP scale
-    // knownness one-hot; no invalid divisor is substituted.
-    actorHpFraction: actorMaxHpScaleKnown ? actorPublic.hp / actorPublic.maxHP : 0,
-    actorShieldFraction: actorMaxHpScaleKnown ? actorPublic.shield / actorPublic.maxHP : 0,
+    actorHpFraction: actorPublic.hp / actorPublic.maxHP,
+    actorShieldFraction: actorPublic.shield / actorPublic.maxHP,
     actorResourceFraction: actorPublic.resource / actorPublic.resourceMax,
     actorTokenFraction: actorPublic.tokens / actorPublic.tokensMax,
     ownLivingFraction: own.length / Math.max(1, ownRoster.length),
@@ -628,9 +608,7 @@ function captureOwnerPrivateActionActor(observation) {
 function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   // Keep the frozen R455 projection byte-for-byte in shape. This separately
   // versioned feature map is opt-in until paired held-out evaluation qualifies it.
-  const features = buildActionValueFeaturesInternal(observation, candidate, {
-    allowUnknownMaxHpScale: true
-  });
+  const features = buildActionValueFeatures(observation, candidate);
   const actorCapture = captureOwnerPrivateActionActor(observation);
   const candidateIsAttack = features.isAttack === 1;
   const candidateIsNative = features.isNative === 1;
@@ -642,30 +620,15 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
   let channels = null;
   if (actorCapture.status === 'data') {
     const publicField = policyReadOwnDataField(actorCapture.actor, 'public');
-    if (publicField.status === 'data') {
-      const maxHpField = policyReadOwnDataField(publicField.value, 'maxHP');
-      if (maxHpField.status === 'missing') {
-        scaleCategory = 'missing';
-      } else if (maxHpField.status === 'data' && maxHpField.value === null) {
-        scaleCategory = 'null';
-      } else if (maxHpField.status === 'data'
-          && typeof maxHpField.value === 'number'
-          && POLICY_RUNTIME_INTRINSICS.numberIsFinite(maxHpField.value)
-          && maxHpField.value > 0) {
-        scaleCategory = 'known';
-        maxHp = maxHpField.value;
-      } else if (maxHpField.status === 'data') {
-        scaleCategory = 'malformed';
-      } else {
-        scaleCategory = 'uninspectable';
-      }
-    }
-
+    const engineMaxHp = publicField.status === 'data'
+      ? policyReadOwnDataField(publicField.value, 'maxHP')
+      : { status: publicField.status, value: undefined };
     const profileField = policyReadOwnDataField(actorCapture.actor, 'actorPrivateProfile');
     if (profileField.status === 'data') {
       const schemaField = policyReadOwnDataField(profileField.value, 'schema');
       const provenanceField = policyReadOwnDataField(profileField.value, 'provenance');
       const channelsField = policyReadOwnDataField(profileField.value, 'channels');
+      const scaleField = policyReadOwnDataField(profileField.value, 'maxHpScale');
       const validSchema = schemaField.status === 'data'
         && schemaField.value === StrategicObservation.R244_OWNER_PRIVATE_COMBAT_PROFILE_SCHEMA;
       const validChannels = channelsField.status === 'data' && channelsField.value
@@ -681,17 +644,66 @@ function buildOwnerPrivateActionValueFeatures(observation, candidate) {
         profileState = 'data';
         profileProvenance = provenanceField.value;
         channels = channelsField.value;
+        if (scaleField.status === 'missing') {
+          scaleCategory = 'missing';
+        } else if (scaleField.status === 'data' && scaleField.value === null) {
+          scaleCategory = 'null';
+        } else if (scaleField.status === 'data'
+            && typeof scaleField.value === 'object'
+            && !runtimeArrayIsArray(scaleField.value)) {
+          const scaleCategoryField = policyReadOwnDataField(scaleField.value, 'stateCategory');
+          const scaleProvenanceField = policyReadOwnDataField(scaleField.value, 'provenance');
+          const scaleValueField = policyReadOwnDataField(scaleField.value, 'value');
+          const proposedCategory = scaleCategoryField.status === 'data'
+            ? scaleCategoryField.value : null;
+          const scaleProvenance = scaleProvenanceField.status === 'data'
+            ? scaleProvenanceField.value : null;
+          if (scaleProvenance !== profileProvenance
+              || !runtimeArrayIncludes(['known', 'missing', 'null', 'malformed', 'uninspectable'],
+                proposedCategory)) {
+            scaleCategory = 'uninspectable';
+          } else if (proposedCategory === 'known') {
+            if (scaleValueField.status === 'data'
+                && typeof scaleValueField.value === 'number'
+                && POLICY_RUNTIME_INTRINSICS.numberIsFinite(scaleValueField.value)
+                && scaleValueField.value > 0) {
+              scaleCategory = 'known';
+              maxHp = scaleValueField.value;
+              // Engine-only scale must be the same bounded Engine denominator
+              // which the strict R455 feature vector has already validated.
+              if (profileProvenance === 'engine_state_projection'
+                  && (engineMaxHp.status !== 'data' || engineMaxHp.value !== maxHp)) {
+                scaleCategory = 'malformed';
+                maxHp = null;
+              }
+            } else {
+              scaleCategory = 'malformed';
+            }
+          } else {
+            scaleCategory = proposedCategory;
+            if (scaleValueField.status !== 'missing') scaleCategory = 'malformed';
+          }
+        } else {
+          scaleCategory = 'uninspectable';
+        }
       } else {
         profileState = 'uninspectable';
         profileProvenance = 'invalid';
+        scaleCategory = 'uninspectable';
       }
-    } else if (profileField.status !== 'missing') {
+    } else if (profileField.status === 'missing') {
+      profileState = 'missing';
+      profileProvenance = 'missing';
+      scaleCategory = 'missing';
+    } else {
       profileState = 'uninspectable';
       profileProvenance = 'invalid';
+      scaleCategory = 'uninspectable';
     }
   } else {
     profileState = 'uninspectable';
     profileProvenance = 'invalid';
+    scaleCategory = 'uninspectable';
   }
 
   const provenanceClass = value => {
