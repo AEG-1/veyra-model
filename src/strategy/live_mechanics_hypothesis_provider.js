@@ -320,6 +320,16 @@ function readOwnDataValue(value, field) {
 // descriptor explicitly; never consume a synthetic top-level discriminator or
 // invoke a caller-owned skill getter during candidate classification.
 function readObservedSkillName(row) {
+  const projectedTauntSkill = readOwnDataValue(row, 'tauntSkill');
+  if (projectedTauntSkill.present) {
+    if (!projectedTauntSkill.valid) return projectedTauntSkill;
+    if (projectedTauntSkill.value == null) return { valid: true, present: false };
+    if (projectedTauntSkill.value === 'Taunt'
+        || projectedTauntSkill.value === 'Rampage Howl') {
+      return { valid: true, present: true, value: projectedTauntSkill.value };
+    }
+    return { valid: false, present: true };
+  }
   const skillField = readOwnDataValue(row, 'skill');
   if (!skillField.present) return { valid: true, present: false };
   if (!skillField.valid) return skillField;
