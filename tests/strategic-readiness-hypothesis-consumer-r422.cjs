@@ -697,6 +697,31 @@ assert.equal(intersectionSelection.commonCandidateCount, 1);
 assert.equal(intersectionSelection.excludedCandidateCount, 1);
 assert.equal(intersectionSelection.probabilitiesAssigned, false);
 assert.equal(intersectionSelection.liveSubmissionAuthorized, false);
+
+// Candidate intersection bookkeeping must remain correct if a page-controlled
+// descriptor trap installs an inherited numeric setter before policy output.
+const originalArrayIndexZero = Object.getOwnPropertyDescriptor(Array.prototype, '0');
+let readinessArrayIndexSetterCalls = 0;
+let poisonedArrayReadinessSelection;
+try {
+  Object.defineProperty(Array.prototype, '0', {
+    configurable: true,
+    set() { readinessArrayIndexSetterCalls += 1; }
+  });
+  poisonedArrayReadinessSelection =
+    ConsumerModule.selectRobustCandidateAcrossReadinessHypotheses(reusedReadinessAnalysis);
+} finally {
+  if (originalArrayIndexZero) {
+    Object.defineProperty(Array.prototype, '0', originalArrayIndexZero);
+  } else {
+    delete Array.prototype[0];
+  }
+}
+assert.equal(readinessArrayIndexSetterCalls, 0,
+  'readiness intersection and published profile IDs must define own array slots');
+assert.equal(poisonedArrayReadinessSelection.status, 'selected_robust_candidate');
+assert.equal(poisonedArrayReadinessSelection.candidateHandle, intersectionSelection.candidateHandle);
+
 const intersectionCandidate = rankingResult.baselineAnalysis.ranking.rankedCandidates.find(row =>
   row.candidateHandle === intersectionSelection.candidateHandle);
 assert.ok(intersectionCandidate);
