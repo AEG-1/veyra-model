@@ -64,7 +64,7 @@ function finalWishBurstWithAegis(target, protector, {
   // A protector defeated by the primary exchange is dormant for subsequent
   // interception; preserve Final Wish's normal recipient-only behavior.
   if (!protector || protector.alive !== true) {
-    return { ...finalWishBurst(target, { evaded }),
+    return { ...finalWishBurst(target, { evaded, maxHPValue }),
       aegisPostHitDisposition: 'protector_defeated_before_post_hit_full_recipient' };
   }
   const resolvedMaxHP = maxHPValue === undefined ? target.maxHP : maxHPValue;
@@ -1658,6 +1658,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const skillOverrides = snapshotSkillOverrides(skill);
   const sk = getSkill(skillName, skillOverrides);
   const riders = snapshotSkillRiders(sk.riders ?? {});
+  // Final Wish consumes the recipient's maxHP after the primary hit. Bind it
+  // before combatant cloning or preview so neither phase reopens a caller
+  // getter or observes a different value after the live HP write.
+  let finalWishMaxHPValue;
+  if (riders.postHit === 'final_wish_burst') {
+    const finalWishMaxHPInputs = snapshotCombatDamageStatInputs(defender, 'defender', ['maxHP']);
+    finalWishMaxHPValue = combatDamageStatValue(finalWishMaxHPInputs, 'maxHP');
+    if (typeof finalWishMaxHPValue !== 'number'
+        || !ENGINE_NUMBER_IS_FINITE(finalWishMaxHPValue) || finalWishMaxHPValue <= 0) {
+      combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
+    }
+  }
 
   // Snapshot event-time resource operands once so preview and the late live
   // commit cannot observe different caller-owned values.
@@ -2372,18 +2384,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
     retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
   const evaded = evade.triggered === true;
-  // Final Wish consumes the recipient's maxHP after the primary hit. Bind
-  // that value before preview/commit so neither phase reopens a caller getter
-  // or observes a different value after the live HP write.
-  let finalWishMaxHPValue;
-  if (riders.postHit === 'final_wish_burst' && !evaded) {
-    const finalWishMaxHPInputs = snapshotCombatDamageStatInputs(defender, 'defender', ['maxHP']);
-    finalWishMaxHPValue = combatDamageStatValue(finalWishMaxHPInputs, 'maxHP');
-    if (typeof finalWishMaxHPValue !== 'number'
-        || !ENGINE_NUMBER_IS_FINITE(finalWishMaxHPValue) || finalWishMaxHPValue <= 0) {
-      combatDamageStatInputFailure('defender', 'maxHP', 'invalid_value');
-    }
-  }
   // Cache Stun trigger outcomes after evasion is known. Each uses the same
   // fork label and probability as the later proc consumer; no parent-stream
   // draw is added, and the exact cached result is reused below.
