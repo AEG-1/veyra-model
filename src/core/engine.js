@@ -1209,13 +1209,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     throw error;
   }
   const skillName = skill.name;
-  const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
+  // Validate the exact arithmetic inputs before the broader attacker/Aegis
+  // participant snapshot. This preserves the Aegis trust boundary while
+  // ensuring an inherited damage channel fails under its own typed contract.
   const attackerDamageStatInputs = snapshotCombatDamageStatInputs(
     attacker, 'attacker', ATTACKER_DAMAGE_STAT_FIELDS
   );
   const defenderDamageStatInputs = snapshotCombatDamageStatInputs(
     defender, 'defender', DEFENDER_DAMAGE_STAT_FIELDS
   );
+  const attackerProbe = snapshotAttackCombatantFields(attacker, ATTACKER_PROBE_FIELDS);
   const attackerArmorPenBuff = attackerProbe.armorPenBuff ?? 0;
   if (typeof attackerArmorPenBuff !== 'number' || !Number.isFinite(attackerArmorPenBuff)) {
     attackCombatantSnapshotFailure('armorPenBuff', 'invalid_value', attackerProbe.id);
