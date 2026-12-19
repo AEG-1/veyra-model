@@ -33,6 +33,8 @@ function makeCombatant({
   maxHP = hp,
   attackCore,
   attackEquipment = 0,
+  resource = 0,
+  resourceMax = 100,
   defenseCore = 5
 }) {
   const unit = effects.makeCombatant({
@@ -46,8 +48,8 @@ function makeCombatant({
     tokens: 100,
     tokensMax: 100,
     advancedResourceName: className === 'Cleric' ? 'Grace' : 'Oath',
-    resource: 0,
-    resourceMax: 100,
+    resource,
+    resourceMax,
     armorPenBuff: 0,
     critChance: 0,
     critMultiplier: 1,
@@ -99,7 +101,9 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       maxHP: position === 5 ? 1000000 : position === 4 ? 250000
         : position === 1 ? 140000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
-      attackEquipment: position === 1 ? reviverAttackEquipment : 0
+      attackEquipment: position === 1 ? reviverAttackEquipment : 0,
+      resource: position === 4 ? 75 : position === 5 ? 25 : 0,
+      resourceMax: 100
     });
     enemy.damageDealt = position === 4 ? 5000 : position === 5 ? 1500 : 0;
     if (position >= 4) {
@@ -130,7 +134,7 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
 
 const scenarios = [
   makeScenario('r824-revive-response-standard', 0),
-  makeScenario('r824-revive-response-higher-damage-dealt-world', 200)
+  makeScenario('r824-revive-response-higher-resource-world', 200)
 ];
 const declaredSkillsByClass = new Map();
 const declaredNativeSkillsByClass = new Map();
@@ -397,8 +401,8 @@ const revivePolicy = Ensemble.createR376OpponentPolicyDescriptor({
     reviveTargetRule: 'highest_max_hp'
   }
 });
-const damageValueRevivePolicy = Ensemble.createR394ReviveDamageDealtPolicyDescriptor({
-  id: 'r824-opponent-cleric-revive-highest-damageDealt',
+const resourceFractionRevivePolicy = Ensemble.createR394ReviveResourceFractionPolicyDescriptor({
+  id: 'r824-opponent-cleric-revive-highest-resource-fraction',
   seed: 82473,
   defaultProfile: {
     rotationSlots: ['Revive', 'Power Slash'],
@@ -416,14 +420,16 @@ const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
 });
 assert.notEqual(revivePolicy.configSha256, attackPolicy.configSha256,
   'the max-HP Revive and attack response policies must have distinct immutable identities');
-assert.notEqual(revivePolicy.configSha256, damageValueRevivePolicy.configSha256,
-  'the R394 damageDealt Revive policy must have a distinct immutable identity');
+assert.notEqual(revivePolicy.configSha256, resourceFractionRevivePolicy.configSha256,
+  'the R394 resource-fraction Revive policy must have a distinct immutable identity');
 assert.equal(damageValueRevivePolicy.version,
-  Ensemble.R394_REVIVE_DAMAGE_DEALT_POLICY_VERSION);
+  Ensemble.R394_REVIVE_RESOURCE_FRACTION_POLICY_VERSION);
 assert.ok(
-  scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).damageDealt
-    > scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).damageDealt,
-  'the lower-maxHP fallen candidate must have strictly greater public damageDealt field');
+  scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).resource
+    / scenarios[0].initialState.find(unit => unit.id === LOWER_VALUE_FALLEN_ID).resourceMax
+    > scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).resource
+      / scenarios[0].initialState.find(unit => unit.id === FALLEN_ID).resourceMax,
+  'the lower-maxHP fallen candidate must have a strictly greater public resource fraction');
 
 
 // Direct selector regression: the R394 alternative must prefer the strongest
@@ -447,7 +453,7 @@ function makeR394ReviveSelectorInput() {
           side: 'self',
           public: {
             alive: false, hp: 0, maxHP: 250000,
-            damageDealt: 5000
+            resource: 75, resourceMax: 100
           }
         },
         {
@@ -455,7 +461,7 @@ function makeR394ReviveSelectorInput() {
           side: 'self',
           public: {
             alive: false, hp: 0, maxHP: 1000000,
-            damageDealt: 1500
+            resource: 25, resourceMax: 100
           }
         }
       ]
@@ -476,68 +482,77 @@ function makeR394ReviveSelectorInput() {
     'the existing highest_max_hp baseline continues to choose the larger restoration target');
   const maxHpOnlyInput = makeR394ReviveSelectorInput();
   for (const unit of maxHpOnlyInput.observation.units.filter(row => row.ref !== 'self:1')) {
-    delete unit.public.damageDealt;
+    delete unit.public.resource;
+    delete unit.public.resourceMax;
   }
   assert.equal(revivePolicy.createPolicy().selectAction(maxHpOnlyInput), 'candidate:1',
     'the existing max-HP alternative does not require the new R394 damageDealt read set');
 }
 for (const [label, mutate] of [
-  ['accessor-backed public damageDealt', damageState => {
+  ['accessor-backed public resource', resourceState => {
     let getterCalls = 0;
-    Object.defineProperty(damageState, 'damageDealt', {
+    Object.defineProperty(resourceState, 'resource', {
       enumerable: true,
       configurable: true,
-      get() { getterCalls += 1; return 5000; }
+      get() { getterCalls += 1; return 75; }
     });
     return () => assert.equal(getterCalls, 0,
-      'R394 must not invoke an accessor-backed public damageDealt field');
+      'R394 must not invoke an accessor-backed resource field');
   }],
-  ['missing public damageDealt', damageState => {
-    delete damageState.damageDealt;
+  ['missing public resource', resourceState => {
+    delete resourceState.resource;
     return () => {};
   }],
-  ['inherited public damageDealt', damageState => {
-    delete damageState.damageDealt;
-    Object.setPrototypeOf(damageState, { damageDealt: 5000 });
+  ['inherited public resource', resourceState => {
+    delete resourceState.resource;
+    Object.setPrototypeOf(resourceState, { resource: 75 });
     return () => {};
   }],
-  ['negative public damageDealt', damageState => {
-    damageState.damageDealt = -1;
+  ['negative public resource', resourceState => {
+    resourceState.resource = -1;
     return () => {};
   }],
-  ['nonfinite public damageDealt', damageState => {
-    damageState.damageDealt = Infinity;
+  ['nonfinite public resource', resourceState => {
+    resourceState.resource = Infinity;
+    return () => {};
+  }],
+  ['zero public resource maximum', resourceState => {
+    resourceState.resourceMax = 0;
+    return () => {};
+  }],
+  ['resource exceeding public maximum', resourceState => {
+    resourceState.resource = 101;
     return () => {};
   }]
 ]) {
   const input = makeR394ReviveSelectorInput();
   const targetPublic = input.observation.units.find(unit => unit.ref === 'self:2').public;
   const verify = mutate(targetPublic);
-  const policy = damageValueRevivePolicy.createPolicy();
+  const policy = resourceFractionRevivePolicy.createPolicy();
   const before = policy.snapshotState();
   assert.throws(() => policy.selectAction(input), error =>
-    error?.code === 'R394_REVIVE_DAMAGE_OBSERVATION_INVALID'
-      && (error.field == null || error.field === 'damageDealt'),
-    label + ' must fail closed rather than selecting from incomplete public contribution evidence');
+    error?.code === 'R394_REVIVE_RESOURCE_OBSERVATION_INVALID'
+      && (error.field == null || error.field === 'resource' || error.field === 'resourceMax'),
+    label + ' must fail closed rather than selecting from incomplete public resource evidence');
   verify();
   assert.deepEqual(policy.snapshotState(), before,
-    'rejected R394 public contribution evidence must not advance the Revive actor rotation');
+    'rejected R394 resource evidence must not advance the Revive actor rotation');
 }
 
 // A later public descriptor callback cannot rewrite the captured
-// damageDealt field value and silently change the R394 ranking input.
+// resource fraction and silently change the R394 ranking input.
 {
   const input = makeR394ReviveSelectorInput();
   const publicState = input.observation.units.find(unit => unit.ref === 'self:2').public;
-  const originalDamageDealt = Object.getOwnPropertyDescriptor(publicState, 'damageDealt');
+  const originalResource = Object.getOwnPropertyDescriptor(publicState, 'resource');
   let descriptorReads = 0;
   const proxy = new Proxy(publicState, {
     getOwnPropertyDescriptor(target, key) {
-      if (key === 'damageDealt') {
+      if (key === 'resource') {
         descriptorReads += 1;
         if (descriptorReads === 2) {
-          Reflect.defineProperty(target, 'damageDealt', {
-            ...originalDamageDealt,
+          Reflect.defineProperty(target, 'resource', {
+            ...originalResource,
             value: 1
           });
         }
@@ -546,15 +561,15 @@ for (const [label, mutate] of [
     }
   });
   input.observation.units.find(unit => unit.ref === 'self:2').public = proxy;
-  const policy = damageValueRevivePolicy.createPolicy();
+  const policy = resourceFractionRevivePolicy.createPolicy();
   assert.throws(() => policy.selectAction(input), error =>
     error?.code === 'R376_REVIVE_TARGET_OBSERVATION_INVALID',
-    'the Revive target read-set must reject public damageDealt drift during descriptor confirmation');
+    'the Revive target read-set must reject resource drift during descriptor confirmation');
   assert.equal(descriptorReads >= 2, true);
-  assert.equal(publicState.damageDealt, 1,
-    'the caller-published conflicting damageDealt remains visible after rejection');
-  assert.equal(originalDamageDealt.value, 5000,
-    'the fixture began with the intended own-data cumulative damage value');
+  assert.equal(publicState.resource, 1,
+    'the caller-published conflicting resource value remains visible after rejection');
+  assert.equal(originalResource.value, 75,
+    'the fixture began with the intended own-data resource value');
 }
 
 const capturedRuns = [];
