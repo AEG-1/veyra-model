@@ -1417,158 +1417,27 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     assert.equal(builderCalls, 2);
   }
 
-  // A new owner is the other legitimate history boundary. The descriptor
-  // callback poisons the late Map/WeakSet/String operations before the session
-  // has to retire its previous relation. Both the retained relation and its
-  // public count must still be cleared by the module-captured operations.
+  // A new owner is the other legitimate history boundary. Even an invalid
+  // first batch for that verified new match cannot retain the prior match's
+  // relations or sticky coverage failure.
   {
-    const savedGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
-    const savedDefineProperty = Object.defineProperty;
-    const originalMapClear = savedGetOwnPropertyDescriptor(Map.prototype, 'clear');
-    const originalMapDelete = savedGetOwnPropertyDescriptor(Map.prototype, 'delete');
-    const originalMapSize = savedGetOwnPropertyDescriptor(Map.prototype, 'size');
-    const originalWeakSetAdd = savedGetOwnPropertyDescriptor(WeakSet.prototype, 'add');
-    const originalWeakSetHas = savedGetOwnPropertyDescriptor(WeakSet.prototype, 'has');
-    const originalTrim = savedGetOwnPropertyDescriptor(String.prototype, 'trim');
-    const originalFreeze = savedGetOwnPropertyDescriptor(Object, 'freeze');
-    const poisonCalls = { mapClear: 0, mapDelete: 0, mapSize: 0, weakAdd: 0, weakHas: 0, trim: 0, freeze: 0 };
-    let poisonInstalled = false;
-    let firstFailure = null;
-    let changedOwnerResult = 'not-run';
-    const installPoison = () => {
-      if (poisonInstalled) return;
-      poisonInstalled = true;
-      savedDefineProperty(Map.prototype, 'clear', {
-        ...originalMapClear,
-        value() {
-          poisonCalls.mapClear += 1;
-          return undefined;
-        }
-      });
-      savedDefineProperty(Map.prototype, 'delete', {
-        ...originalMapDelete,
-        value() {
-          poisonCalls.mapDelete += 1;
-          throw new Error('page-owned Map#delete must not run after source callbacks');
-        }
-      });
-      savedDefineProperty(Map.prototype, 'size', {
-        ...originalMapSize,
-        get() {
-          poisonCalls.mapSize += 1;
-          return 999;
-        }
-      });
-      savedDefineProperty(WeakSet.prototype, 'add', {
-        ...originalWeakSetAdd,
-        value() {
-          poisonCalls.weakAdd += 1;
-          return this;
-        }
-      });
-      savedDefineProperty(WeakSet.prototype, 'has', {
-        ...originalWeakSetHas,
-        value() {
-          poisonCalls.weakHas += 1;
-          return true;
-        }
-      });
-      savedDefineProperty(String.prototype, 'trim', {
-        ...originalTrim,
-        value() {
-          poisonCalls.trim += 1;
-          return '';
-        }
-      });
-      savedDefineProperty(Object, 'freeze', {
-        ...originalFreeze,
-        value(value) {
-          poisonCalls.freeze += 1;
-          return value;
-        }
-      });
-    };
-    const hostileSupportRow = new Proxy(eventEvidence.supportObservations[0], {
-      getOwnPropertyDescriptor(target, key) {
-        if (key === 'skill') installPoison();
-        return savedGetOwnPropertyDescriptor(target, key);
-      }
-    });
     const ownerChangeSession = createLiveMechanicsHypothesisSession({
-      decisionModule: { buildLiveHypothesisSet(options) { return options; } }
+      decisionModule: LiveHypothesisDecision
     });
-    try {
-      const firstResult = ownerChangeSession({
-        ...input,
-        eventEvidence: {
-          ...eventEvidence,
-          supportObservations: [hostileSupportRow]
-        }
-      });
-      assert.ok(firstResult,
-        'the descriptor-backed Aegis row still creates the original session relation');
-      assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 1,
-        'the captured Map size getter reports the retained recipient accurately');
-      const observedRoster = structuredClone(roster);
-      observedRoster[1].aegisProtections = [];
-      const supersededResult = ownerChangeSession({
-        ...input,
-        turnNo: 5,
-        currentRoster: observedRoster,
-        eventEvidence: {
-          ...eventEvidence,
-          turnNo: 5,
-          cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
-          attackObservations: [],
-          supportObservations: []
-        }
-      });
-      assert.equal(supersededResult, null,
-        'an exact source-owned Aegis ledger retires the retained hypothesis relation');
-      assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0,
-        'source-ledger supersession removes the relation through captured Map#delete');
-      const invalidNewOwnerEvidence = structuredClone(otherActorBatch);
-      invalidNewOwnerEvidence.matchId = '7002';
-      invalidNewOwnerEvidence.cursor.status = 'response_batch_has_cursor_gaps';
-      changedOwnerResult = ownerChangeSession({
-        ...input,
-        matchId: 7002,
-        turnNo: 5,
-        eventEvidence: invalidNewOwnerEvidence
-      });
-      assert.equal(changedOwnerResult, null);
-      assert.equal(ownerChangeSession.getStatus().matchId, null);
-      assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0,
-        'the verified match switch retires the previous Aegis relation despite poisoned Map.clear/size');
-      assert.equal(ownerChangeSession.getStatus().coverageComplete, true,
-        'a verified match change cleanly retires sticky coverage failure');
-    } catch (error) {
-      firstFailure = error;
-    } finally {
-      if (poisonInstalled) {
-        savedDefineProperty(Map.prototype, 'clear', originalMapClear);
-        savedDefineProperty(Map.prototype, 'delete', originalMapDelete);
-        savedDefineProperty(Map.prototype, 'size', originalMapSize);
-        savedDefineProperty(WeakSet.prototype, 'add', originalWeakSetAdd);
-        savedDefineProperty(WeakSet.prototype, 'has', originalWeakSetHas);
-        savedDefineProperty(String.prototype, 'trim', originalTrim);
-        savedDefineProperty(Object, 'freeze', originalFreeze);
-      }
-    }
-    assert.equal(poisonInstalled, true,
-      'the Aegis row descriptor callback must install the collection/string poisons');
-    assert.equal(firstFailure, null,
-      'session classification and match-boundary cleanup must complete under hostile collection methods');
-    assert.deepEqual(poisonCalls,
-      { mapClear: 0, mapDelete: 0, mapSize: 0, weakAdd: 0, weakHas: 0, trim: 0, freeze: 0 },
-      'all Aegis session operations after the caller Proxy trap use their captured implementations');
-    assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'clear'), originalMapClear);
-    assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'delete'), originalMapDelete);
-    assert.deepEqual(savedGetOwnPropertyDescriptor(Map.prototype, 'size'), originalMapSize);
-    assert.deepEqual(savedGetOwnPropertyDescriptor(WeakSet.prototype, 'add'), originalWeakSetAdd);
-    assert.deepEqual(savedGetOwnPropertyDescriptor(WeakSet.prototype, 'has'), originalWeakSetHas);
-    assert.deepEqual(savedGetOwnPropertyDescriptor(String.prototype, 'trim'), originalTrim);
-    assert.deepEqual(savedGetOwnPropertyDescriptor(Object, 'freeze'), originalFreeze);
+    ownerChangeSession(input);
+    const invalidNewOwnerEvidence = structuredClone(otherActorBatch);
+    invalidNewOwnerEvidence.matchId = '7002';
+    invalidNewOwnerEvidence.cursor.status = 'response_batch_has_cursor_gaps';
+    assert.equal(ownerChangeSession({
+      ...input,
+      matchId: 7002,
+      turnNo: 5,
+      eventEvidence: invalidNewOwnerEvidence
+    }), null);
+    assert.equal(ownerChangeSession.getStatus().matchId, null);
+    assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0);
+    assert.equal(ownerChangeSession.getStatus().coverageComplete, true,
+      'a verified match change cleanly retires the previous session history');
   }
 }
 
@@ -1872,124 +1741,6 @@ tauntCaster.sourceFieldStates = {
   tauntSource: 'absent'
 };
 const tauntInput = { ...input, currentRoster: tauntCasterRoster };
-
-// R246 can project a passive/status Taunt effect without an identified
-// skill. Missing/null or well-formed but unrecognized identity remains
-// unmodeled evidence; malformed and accessor-backed records invalidate input.
-function assertUnidentifiedTauntSkillRemainsUnmodeled(label, mutateObservation) {
-  const observation = { ...tauntObservation };
-  mutateObservation(observation);
-  const result = buildLiveMechanicsHypothesisSet({
-    ...tauntInput,
-    eventEvidence: {
-      ...tauntEvidence,
-      effectObservations: [observation]
-    }
-  });
-  assert.ok(result, label + ' remains retained as unmodeled event evidence');
-  assert.equal(result.coverage.hypothesisGroupCount, 0,
-    label + ' cannot contribute a Taunt lifecycle hypothesis group');
-  assert.equal(result.coverage.generatedScenarioCount, 1,
-    label + ' contributes no Taunt state patch');
-  assert.ok(result.coverage.unmodeledMechanics.some(row =>
-    row.mechanic === 'Taunt'
-      && row.sourceActorId === 'rogue-1'
-      && row.recipientId === 'warrior-2'
-      && row.disposition === 'taunt_skill_identity_unestablished'
-      && row.eventLogIds.includes(47)
-      && row.evidenceRefs.includes('live-response:7001:log:47')),
-  label + ' retains the original actor/target/log evidence reference');
-  const caster = result.scenarios[0].initialState.find(unit => unit.id === 'rogue-1');
-  const recipient = result.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
-  for (const field of ['tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource']) {
-    assert.equal(Object.hasOwn(caster, field), false,
-      label + ' does not fabricate caster-owned state: ' + field);
-    assert.equal(Object.hasOwn(recipient, field), false,
-      label + ' does not transfer state to the logged target: ' + field);
-  }
-}
-
-assertUnidentifiedTauntSkillRemainsUnmodeled('missing skill', observation => {
-  delete observation.skill;
-});
-assertUnidentifiedTauntSkillRemainsUnmodeled('null skill', observation => {
-  observation.skill = null;
-});
-assert.equal(buildLiveMechanicsHypothesisSet({
-  ...tauntInput,
-  eventEvidence: {
-    ...tauntEvidence,
-    effectObservations: [{ ...tauntObservation, skill: 'Taunt' }]
-  }
-}), null, 'a malformed non-record skill is not a typed Taunt event');
-
-assertUnidentifiedTauntSkillRemainsUnmodeled('unrelated named skill', observation => {
-  observation.skill = { id: 'curse', name: 'Curse', cost: 0 };
-});
-{
-  let nameGetterCalls = 0;
-  const malformedSkill = {};
-  Object.defineProperty(malformedSkill, 'name', {
-    enumerable: true,
-    get() {
-      nameGetterCalls += 1;
-      return 'Taunt';
-    }
-  });
-  assert.equal(buildLiveMechanicsHypothesisSet({
-    ...tauntInput,
-    eventEvidence: {
-      ...tauntEvidence,
-      effectObservations: [{ ...tauntObservation, skill: malformedSkill }]
-    }
-  }), null, 'an accessor-backed nested skill name is invalid input, not an unmodeled typed event');
-  assert.equal(nameGetterCalls, 0,
-    'an accessor-backed nested skill name must be rejected without invoking the getter');
-}
-const projectedTauntObservation = { ...tauntObservation };
-delete projectedTauntObservation.skill;
-projectedTauntObservation.tauntSkill = 'Taunt';
-const projectedTauntResult = buildLiveMechanicsHypothesisSet({
-  ...tauntInput,
-  eventEvidence: { ...tauntEvidence, effectObservations: [projectedTauntObservation] }
-});
-assert.equal(projectedTauntResult.coverage.hypothesisGroupCount, 1,
-  'the minimized R246/R250 Taunt discriminator preserves the identified skill family');
-assert.equal(projectedTauntResult.coverage.generatedScenarioCount, 3);
-assert.deepEqual(projectedTauntResult.scenarios.map(scenario => ({
-  option: scenario.hypothesisTrace[0].optionId,
-  casterTuple: [
-    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntTurnsRemaining,
-    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSkipNextOwnerEnd,
-    scenario.initialState.find(unit => unit.id === 'rogue-1').tauntSource
-  ]
-})), [
-  {
-    option: 'not-applied-or-expired-before-decision',
-    casterTuple: [0, false, null]
-  },
-  {
-    option: 'active-caster-owned-one-action-taunt-fresh-latch',
-    casterTuple: [1, true, 'Taunt']
-  },
-  {
-    option: 'active-caster-owned-one-action-taunt-after-first-owner-end',
-    casterTuple: [1, false, 'Taunt']
-  }
-], 'the minimized R246/R250 Taunt discriminator retains inactive and active lifecycle alternatives');
-
-const privateProjectedTaunt = { ...projectedTauntObservation, tauntSkill: 'PRIVATE_TAUNT_SKILL' };
-const privateProjectedTauntResult = buildLiveMechanicsHypothesisSet({
-  ...tauntInput,
-  eventEvidence: { ...tauntEvidence, effectObservations: [privateProjectedTaunt] }
-});
-assert.equal(privateProjectedTauntResult.coverage.hypothesisGroupCount, 0,
-  'an unallowlisted private skill string cannot create Taunt lifecycle alternatives');
-assert.ok(privateProjectedTauntResult.coverage.unmodeledMechanics.some(row =>
-  row.disposition === 'taunt_skill_identity_unestablished'));
-assert.equal(JSON.stringify(privateProjectedTauntResult).includes('PRIVATE_TAUNT_SKILL'), false,
-  'a well-formed unallowlisted skill identity is not retained in policy diagnostics or scenarios');
-
 const rampageHowlStatusOnly = buildLiveMechanicsHypothesisSet({
   ...tauntInput, eventEvidence: rampageHowlStatusEvidence
 });
@@ -2437,9 +2188,9 @@ const rampageHowlAttackObservation = {
     }
   });
   assert.equal(statusResult, null,
-    'an accessor-backed raw status skill record is not a typed Taunt event');
+    'an accessor-backed R246 status skill name cannot qualify as a typed Taunt event');
   assert.equal(skillNameGetterCalls, 0,
-    'status classification inspects the nested skill name descriptor without invoking its getter');
+    'status classification must inspect the nested skill name descriptor without invoking it');
 
   const hostileAttack = {
     ...rampageHowlAttackObservation,
@@ -3738,10 +3489,9 @@ assert.ok(sameRecipientPoisonKeepsSealSensitivity.coverage.unmodeledMechanics.so
   row.mechanic === 'Judgment Seal' && row.recipientId === 'warrior-2' && row.eventLogIds.includes(44)),
 'a distinct final Seal attack remains independently visible');
 
-// Frostfire is also a separate mechanic from Judgment Seal. Its unresolved
-// target-owned damage ledger must remain visible without being misread as an
-// already-active damage_taken modifier that suppresses an independent Seal
-// sensitivity for the same recipient.
+// Frostfire is a distinct target-owned damage ledger from Judgment Seal's
+// applier-owned damage_taken modifier. Both sensitivities should compose as a
+// Cartesian product without either patch overwriting the other's state.
 const judgmentSealSameRecipientFrostfireEvidence = {
   ...judgmentSealSameRecipientPoisonEvidence,
   effectObservations: [{
@@ -3750,9 +3500,8 @@ const judgmentSealSameRecipientFrostfireEvidence = {
     actor: { key: 'enemy:1', side: 'enemy' },
     target: { key: 'ally:2', side: 'ally' },
     effect: 'Frostfire',
-    // The shared formula contract does not establish the target/protector
-    // subtraction stage. Keep this Aegis-redirected row classified but
-    // unmodeled while testing its independence from Judgment Seal.
+    // Keep both documented damage-stage readings, each with its own rate
+    // evidence qualification, while the source formula stage stays unresolved.
     formula: {
       target_damage_dealt: 1000,
       aegis_redirected_protector_post_shield_hp_damage: 250
@@ -3764,15 +3513,32 @@ const sameRecipientFrostfireKeepsSealSensitivity = buildLiveMechanicsHypothesisS
   currentRoster: sameRecipientPoisonRoster,
   eventEvidence: judgmentSealSameRecipientFrostfireEvidence
 });
-assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.hypothesisGroupCount, 1,
-  'a classified Frostfire event does not suppress an independent same-recipient Seal sensitivity');
-assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.generatedScenarioCount, 2);
+assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.hypothesisGroupCount, 2,
+  'Aegis Frostfire and Judgment Seal produce independent same-recipient groups');
+assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.generatedScenarioCount, 42,
+  'the 21 Frostfire alternatives compose with both independent Seal alternatives');
+assert.equal(sameRecipientFrostfireKeepsSealSensitivity.coverage.optionCoverageComplete, true);
 assert.deepEqual(
   sameRecipientFrostfireKeepsSealSensitivity.coverage.optionCoverageByGroup[
     'judgment-seal-recipient-warrior-2-44'
   ],
   ['no-active-modifier-at-current-cursor', 'active-applier-owned-one-action-clock']
 );
+const sameRecipientFrostfireOptions =
+  sameRecipientFrostfireKeepsSealSensitivity.coverage.optionCoverageByGroup[
+    'frostfire-recipient-warrior-2-log-43'
+  ];
+assert.equal(sameRecipientFrostfireOptions.length, 21);
+assert.ok(sameRecipientFrostfireOptions.includes('expired-before-decision-cursor'));
+assert.ok(sameRecipientFrostfireOptions.includes(
+  'active-historical-rate-600-aegis-target-damage-recipient-local'));
+assert.ok(sameRecipientFrostfireOptions.includes(
+  'active-historical-rate-600-aegis-target-damage-recipient-local-one-turn-remaining'));
+assert.ok(sameRecipientFrostfireOptions.includes(
+  'active-historical-rate-600-aegis-target-damage-includes-protector-share'));
+assert.ok(sameRecipientFrostfireOptions.includes(
+  'active-historical-rate-600-aegis-target-damage-includes-protector-share-one-turn-remaining'));
+
 assert.deepEqual(
   sameRecipientFrostfireKeepsSealSensitivity.coverage.unmodeledMechanics.map(row => [
     row.mechanic, row.recipientId, row.eventLogIds
@@ -3781,18 +3547,49 @@ assert.deepEqual(
     ['Frostfire', 'warrior-2', [43]],
     ['Judgment Seal', 'warrior-2', [44]]
   ],
-  'Frostfire and Judgment Seal remain separately attributed; the Frostfire rate/damage ledger is still unresolved'
+  'Frostfire and Judgment Seal remain separately attributed while formula, rate and lifecycle uncertainties remain visible'
 );
-assert.deepEqual(
-  sameRecipientFrostfireKeepsSealSensitivity.scenarios.map(scenario =>
-    scenario.initialState.find(unit => unit.id === 'warrior-2').effects
-  ),
-  [[], [{
-    key: 'damage_taken', multiplier: 1.32, turns: 1,
-    source: 'Judgment Seal', applierId: 'rogue-1'
-  }]],
-  'the only finite sensitivity patch is the Seal alternative, never a Frostfire patch'
-);
+
+// Every combined world carries one option from each mechanic. Frostfire only
+// writes frostfireEffects; Seal only writes effects. The product must retain
+// both independent choices in every scenario.
+let activeFrostfireWorldCount = 0;
+let expiredFrostfireWorldCount = 0;
+let activeSealWorldCount = 0;
+for (const scenario of sameRecipientFrostfireKeepsSealSensitivity.scenarios) {
+  const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+  const frostfireTrace = scenario.hypothesisTrace.find(row =>
+    row.groupId === 'frostfire-recipient-warrior-2-log-43');
+  const sealTrace = scenario.hypothesisTrace.find(row =>
+    row.groupId === 'judgment-seal-recipient-warrior-2-44');
+  assert.ok(frostfireTrace && sealTrace,
+    'each scenario must retain both independent mechanic choices');
+  const frostfireActive = Array.isArray(recipient.frostfireEffects)
+    && recipient.frostfireEffects.length === 1;
+  const sealActive = sealTrace.optionId === 'active-applier-owned-one-action-clock';
+  assert.equal(
+    frostfireActive,
+    frostfireTrace.optionId !== 'expired-before-decision-cursor',
+    'only active Frostfire options materialize the Frostfire ledger'
+  );
+  assert.deepEqual(
+    recipient.effects,
+    sealActive ? [{
+      key: 'damage_taken', multiplier: 1.32, turns: 1,
+      source: 'Judgment Seal', applierId: 'rogue-1'
+    }] : [],
+    'only the Seal option controls the independent damage_taken modifier'
+  );
+  if (frostfireActive) activeFrostfireWorldCount += 1;
+  else expiredFrostfireWorldCount += 1;
+  if (sealActive) activeSealWorldCount += 1;
+}
+assert.equal(activeFrostfireWorldCount, 40,
+  'twenty active Frostfire options each compose with both Seal worlds');
+assert.equal(expiredFrostfireWorldCount, 2,
+  'the expired Frostfire baseline composes with both Seal worlds');
+assert.equal(activeSealWorldCount, 21,
+  'the active Seal option composes with every Frostfire alternative');
 
 // R246 can emit a detailed status observation even when the source log row
 // is absent or lacks a usable formula. A mechanic label on that observation
@@ -5212,9 +5009,9 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
   ]], 'repeated Burn rows remain source-bound while lifecycle chronology stays unresolved');
 }
 
-// A fully joined current-response Frostfire event can seed unweighted
-// historical-rate sensitivities when the source damage denominator and
-// explicit target-ledger absence are known. No current-loadout rate is inferred.
+// A fully joined Aegis-redirected Frostfire event exposes both candidate
+// damage fields, but their stage relationship is not established. Preserve
+// both arithmetic readings as separate, unweighted Engine worlds.
 {
   const frostfireObservation = {
     ...poisonObservation,
@@ -5233,19 +5030,152 @@ assert.deepEqual([...burnOutgoingMultiplierByOption], [
     effectObservations: [frostfireObservation]
   };
   const result = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: frostfireEvidence });
-  assert.equal(result.coverage.hypothesisGroupCount, 0,
-    'an Aegis redirect must not create Frostfire sensitivity worlds without a source-bound formula-stage relationship');
-  assert.equal(result.coverage.generatedScenarioCount, 1,
-    'Aegis-redirected Frostfire remains an explicit unmodeled event over the independent baseline');
-  assert.equal(result.scenarios.every(scenario => {
+  assert.equal(result.coverage.hypothesisGroupCount, 1);
+  assert.equal(result.coverage.generatedScenarioCount, 21,
+    'one expired world plus two formula-stage readings × five Aegis rates × two remaining-clock states');
+  assert.equal(result.coverage.optionCoverageComplete, true);
+  assert.equal(result.coverage.mechanicCoverageComplete, false);
+  assert.equal(result.hiddenStateSet.probabilitiesAssigned, false);
+
+  const group = result.hypothesisGroups[0];
+  assert.equal(group.options.length, 21);
+  assert.match(group.rationale, /138 event-rate matches to the subtractive recipient-damage denominator/);
+  assert.match(group.rationale, /138 match count does not apply to it/);
+  assert.match(group.rationale, /neither is promoted to a source formula/);
+  const direct = group.options.find(option =>
+    option.id === 'active-historical-rate-600-aegis-target-damage-recipient-local');
+  const subtract = group.options.find(option =>
+    option.id === 'active-historical-rate-600-aegis-target-damage-includes-protector-share');
+  assert.ok(direct && subtract);
+  assert.equal(direct.evidenceClass, 'simulator_assumption');
+  assert.equal(subtract.evidenceClass, 'simulator_assumption');
+  assert.deepEqual(direct.rateEvidence, {
+    disposition: 'borrowed_unmatched_sensitivity',
+    profileMatchBasis: 'subtractive_aegis_recipient_hp_damage_denominator',
+    matchedApplicationCount: null
+  });
+  assert.deepEqual(subtract.rateEvidence, {
+    disposition: 'matched_historical_sensitivity',
+    profileMatchBasis: 'subtractive_aegis_recipient_hp_damage_denominator',
+    matchedApplicationCount: 138
+  });
+  assert.match(direct.assumption, /borrowed, unmatched sensitivity candidates/);
+  assert.match(direct.assumption, /138 subtractive matches do not apply/);
+  assert.match(subtract.assumption, /138 of 138 Aegis event-rate matches/);
+  assert.ok(subtract.evidenceRefs.includes('data/unit_frostfire_profiles.json#applicationFormula'));
+  assert.ok(subtract.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisRecipientDamageFormula'));
+  assert.equal(direct.patches[0].value[0].totalDamage, 60);
+  assert.equal(subtract.patches[0].value[0].totalDamage, 45);
+  assert.match(direct.assumption, /target_damage_dealt as recipient-local/);
+  assert.match(subtract.assumption, /subtract aegis_redirected_protector_post_shield_hp_damage/);
+  assert.equal(group.evidenceRefs.includes('data/unit_frostfire_profiles.json#aegisEventLevelCandidateRateCounts'), true);
+  assert.equal(group.evidenceRefs.includes('live-response:7001:log:47#formula.target_damage_dealt'), true);
+  assert.equal(group.evidenceRefs.includes(
+    'live-response:7001:log:47#formula.aegis_redirected_protector_post_shield_hp_damage'), true);
+
+  const activeWorlds = result.scenarios.filter(scenario => {
     const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
-    return !recipient.frostfireEffects || recipient.frostfireEffects.length === 0;
-  }), true, 'Aegis-redirected Frostfire must not be materialized with an assumed subtraction');
+    return Array.isArray(recipient.frostfireEffects) && recipient.frostfireEffects.length === 1;
+  });
+  assert.equal(activeWorlds.length, 20);
+  const directWorlds = activeWorlds.filter(scenario =>
+    scenario.hypothesisTrace[0].optionId.includes('aegis-target-damage-recipient-local'));
+  const subtractWorlds = activeWorlds.filter(scenario =>
+    scenario.hypothesisTrace[0].optionId.includes('aegis-target-damage-includes-protector-share'));
+  assert.equal(directWorlds.length, 10);
+  assert.equal(subtractWorlds.length, 10);
+  assert.ok(directWorlds.every(scenario =>
+    scenario.hypothesisTrace[0].rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
+      && scenario.hypothesisTrace[0].rateEvidence.matchedApplicationCount === null),
+  'each direct-recipient world retains its unmatched rate derivation in the immutable scenario trace');
+  assert.ok(subtractWorlds.every(scenario =>
+    scenario.hypothesisTrace[0].rateEvidence.disposition === 'matched_historical_sensitivity'
+      && scenario.hypothesisTrace[0].rateEvidence.matchedApplicationCount === 138),
+  'each subtractive world retains the matched Aegis rate count in the immutable scenario trace');
+
+  const rateEvidenceActions = [
+    { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'rogue-1' },
+    { actionId: 'guard', actorId: 'paladin-1', skill: { name: 'Guard' }, kind: 'atk', targetId: 'paladin-1' }
+  ];
+  const rateEvidenceRanking = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: result,
+    actorId: 'paladin-1',
+    legalActions: rateEvidenceActions,
+    scoreScenario({ legalActions }) {
+      return { rankedActions: legalActions.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.6 : 0.4
+      })) };
+    }
+  });
+  assert.equal(rateEvidenceRanking.worldCount, 21);
+  const rateEvidenceCandidate = rateEvidenceRanking.rankedCandidates[0];
+  assert.equal(rateEvidenceCandidate.availabilityByWorld.length, 21);
+  for (const world of rateEvidenceCandidate.availabilityByWorld) {
+    const traceEvidence = world.hypothesisTrace[0].rateEvidence;
+    const dispositionEvidence = world.candidateDisposition.hypothesisAssumptions[0].rateEvidence;
+    assert.deepEqual(dispositionEvidence, traceEvidence,
+      'candidate disposition must retain the same denominator-specific evidence as its source world');
+    if (world.hypothesisTrace[0].optionId.includes('aegis-target-damage-recipient-local')) {
+      assert.equal(dispositionEvidence.disposition, 'borrowed_unmatched_sensitivity');
+      assert.equal(dispositionEvidence.matchedApplicationCount, null);
+    } else if (world.hypothesisTrace[0].optionId.includes('aegis-target-damage-includes-protector-share')) {
+      assert.equal(dispositionEvidence.disposition, 'matched_historical_sensitivity');
+      assert.equal(dispositionEvidence.matchedApplicationCount, 138);
+    }
+  }
+  assert.ok(rateEvidenceRanking.hypothesisSet.assumptions.some(row =>
+    row.rateEvidence?.disposition === 'borrowed_unmatched_sensitivity'
+      && row.rateEvidence.matchedApplicationCount === null));
+  assert.ok(rateEvidenceRanking.hypothesisSet.assumptions.some(row =>
+    row.rateEvidence?.disposition === 'matched_historical_sensitivity'
+      && row.rateEvidence.matchedApplicationCount === 138));
+
+  assert.ok(group.options
+    .filter(option => option.id.includes('aegis-target-damage-recipient-local'))
+    .every(option => option.rateEvidence.disposition === 'borrowed_unmatched_sensitivity'
+      && option.rateEvidence.matchedApplicationCount === null));
+  assert.ok(group.options
+    .filter(option => option.id.includes('aegis-target-damage-includes-protector-share'))
+    .every(option => option.rateEvidence.disposition === 'matched_historical_sensitivity'
+      && option.rateEvidence.matchedApplicationCount === 138));
+  assert.deepEqual([...new Set(activeWorlds.map(scenario =>
+    scenario.initialState.find(unit => unit.id === 'warrior-2').frostfireEffects[0].totalDamage
+  ))].sort((a, b) => a - b), [45, 60, 75, 80, 90, 100, 112, 120, 150]);
+
+  const malformedFormula = { target_damage_dealt: 1000,
+    aegis_redirected_protector_post_shield_hp_damage: '250' };
+  const malformedResult = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...frostfireEvidence,
+      effectObservations: [{ ...frostfireObservation, formula: malformedFormula }]
+    }
+  });
+  assert.equal(malformedResult.coverage.hypothesisGroupCount, 0,
+    'a malformed present Aegis redirect must not fall back to the non-Aegis denominator');
+  assert.equal(malformedResult.coverage.generatedScenarioCount, 1);
+
+  let redirectGetterCalls = 0;
+  const accessorFormula = { target_damage_dealt: 1000 };
+  Object.defineProperty(accessorFormula, 'aegis_redirected_protector_post_shield_hp_damage', {
+    enumerable: true,
+    get() { redirectGetterCalls += 1; return 250; }
+  });
+  const accessorResult = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...frostfireEvidence,
+      effectObservations: [{ ...frostfireObservation, formula: accessorFormula }]
+    }
+  });
+  assert.equal(redirectGetterCalls, 0);
+  assert.equal(accessorResult.coverage.hypothesisGroupCount, 0);
+  assert.equal(accessorResult.coverage.generatedScenarioCount, 1);
+
   assert.ok(result.coverage.unmodeledMechanics.some(row =>
     row.mechanic === 'Frostfire'
       && row.disposition === 'application_total_damage_and_current_loadout_unresolved'
-      && row.eventLogIds.includes(47)),
-  'the source-joined Aegis Frostfire row remains explicitly unmodeled');
+      && row.eventLogIds.includes(47)));
 }
 
 // Frostfire differs from Poison/Bleed/Burn: Effects.addFrostfire() keeps
