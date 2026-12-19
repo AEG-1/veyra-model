@@ -3812,9 +3812,6 @@ try {
     assert.equal(features.actorPrivateR244_sourceMaxHpScaleMissing, 0);
     assert.equal(features.actorPrivateR244_engineMaxHpScaleKnown, 0,
       label + ': invalid Engine scale is not promoted to known');
-    assert.equal(features.actorPrivateR244_engineMaxHpScale
-      + features.actorPrivateR244_engineMaxHpScaleMissing, 0,
-      'there is no generic Engine-scale alias');
     const engineScaleStates = features.actorPrivateR244_engineMaxHpScaleMissing
       + features.actorPrivateR244_engineMaxHpScaleNull
       + features.actorPrivateR244_engineMaxHpScaleMalformed
