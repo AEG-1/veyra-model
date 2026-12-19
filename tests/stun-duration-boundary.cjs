@@ -71,6 +71,39 @@ assert.equal(direct.stunTurns, 5, 'longer reapplication refreshes to the maximum
     'a failed Stun refresh rolls back the exact attempted descriptor');
 }
 
+// A reflection trap can fail after the Proxy setter has already published
+// the attempted value. The writer must still restore its owned update when the
+// descriptor inspection recovers, then report that post-write reflection failed.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-direct-application-postwrite-reflection-failure', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  const before = Object.getOwnPropertyDescriptor(target, 'stunTurns');
+  let writePublished = false;
+  let threwPostWriteReflection = false;
+  const proxy = new Proxy(target, {
+    set(inner, key, value, receiver) {
+      const accepted = Reflect.set(inner, key, value, inner);
+      if (key === 'stunTurns') writePublished = true;
+      return accepted;
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'stunTurns' && writePublished && !threwPostWriteReflection) {
+        threwPostWriteReflection = true;
+        throw new Error('injected post-write Stun descriptor reflection failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assert.throws(() => effects.addStun(proxy, 5), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'reflection_failure');
+  assert.equal(threwPostWriteReflection, true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(target, 'stunTurns'), before,
+    'a one-shot post-write reflection failure still restores the owned Stun refresh');
+}
+
 // A callback-published third value is not this transition's write. Preserve it
 // and report a rollback conflict rather than replacing it with the old clock.
 {
