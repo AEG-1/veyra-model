@@ -2552,6 +2552,10 @@ assert.equal(accessorCalled, false);
   assert.equal(expected.terminal?.winningSide, 'ally');
 
   const poisonedKeys = [Symbol.iterator, 'map', 'filter', 'reduce', '0', '1'];
+  // Defining numeric properties on Array.prototype also grows its own length.
+  // Deleting those properties does not shrink that length again, so preserve
+  // and restore its exact descriptor after every injected index is removed.
+  const originalArrayPrototypeLength = Object.getOwnPropertyDescriptor(Array.prototype, 'length');
   const originalDescriptors = [];
   for (let index = 0; index < poisonedKeys.length; index += 1) {
     originalDescriptors[index] = {
@@ -2613,8 +2617,11 @@ assert.equal(accessorCalled, false);
         delete Array.prototype[original.key];
       }
     }
+    Object.defineProperty(Array.prototype, 'length', originalArrayPrototypeLength);
   }
 
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Array.prototype, 'length'),
+    originalArrayPrototypeLength, 'restore the exact original Array.prototype.length descriptor');
   assert.equal(poisonInstalled, true,
     'the source descriptor trap must poison the Array intrinsics during snapshot');
   for (let index = 0; index < originalDescriptors.length; index += 1) {
@@ -3823,6 +3830,257 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     assert.deepEqual(baseline, baselineBefore,
       'resolver-side ' + mutation.field + ' mutation cannot publish resource or token changes');
   }
+}
+
+// R267 composes the finite R445 Spellbreaker Cut trigger alternatives with
+// the existing per-target candidate union. Each target receives its own binary
+// group; probabilities, live authority and source candidate mutation stay off.
+{
+  function riderFighter(id, side, className) {
+    return SourceEffects.makeCombatant({
+      id, side, class: className,
+      maxHP: 100000, hp: 100000, shield: 0,
+      tokens: 40, tokensMax: 40,
+      resource: 0, resourceMax: 100, advancedResourceName: 'Runic Energy',
+      attackCore: 1400, attackEquipment: 280, petAttackContribution: 0,
+      defenseCore: 500, defenseEquipment: 100, petDefenseContribution: 0, petDefenseRaw: 0,
+      critChance: 0, critMultiplier: 1,
+      retaliationCritChance: 0, retaliationCritMultiplier: 1,
+      evadeChance: 0, armorPenBuff: 0, miracleThreadHealCut: 0,
+      poisonTurns: 0, stunTurns: 0, bleedStacks: 0, bleedTurns: 0,
+      burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: false,
+      oathShieldCooldown: 0
+    });
+  }
+
+  const riderActor = riderFighter('r267-spellbreaker-actor', 'ally', 'Magic Knight');
+  const riderTargetA = riderFighter('r267-spellbreaker-target-a', 'enemy', 'Paladin');
+  const riderTargetB = riderFighter('r267-spellbreaker-target-b', 'enemy', 'Paladin');
+  const riderBaseline = [riderActor, riderTargetA, riderTargetB];
+  const riderBaselineBefore = structuredClone(riderBaseline);
+  const spellbreakerSkill = getSkill('Spellbreaker Cut');
+  assert.equal(spellbreakerSkill.riders.bonusWhenBuffRemoved, 0.5);
+  assert.equal(spellbreakerSkill.cost, 8);
+
+  const r445Hypotheses = {
+    schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+    hypothesisId: 'spellbreaker_cut_buff_removal',
+    status: 'bounded_symbolic_not_scored',
+    probabilitiesAssigned: false,
+    options: [
+      { id: 'bonus_not_applied', bonusApplied: false, evidenceClass: 'simulator_assumption' },
+      { id: 'bonus_applied', bonusApplied: true, bonusWhenBuffRemoved: 0.5, evidenceClass: 'simulator_assumption' }
+    ],
+    unresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome']
+  };
+  function spellbreakerCandidate(targetId, actionIndex) {
+    const evidence = 'R445 bounded alternative; event-time buff-removal trigger is unresolved.';
+    return {
+      actionId: 'r267-spellbreaker-' + actionIndex,
+      actorId: riderActor.id,
+      targetId,
+      targetIds: [],
+      targetCount: 1,
+      skill: spellbreakerSkill,
+      kind: 'atk',
+      turnBonus: 1,
+      modifiers: {},
+      procConfig: [],
+      procCatalogComplete: true,
+      resourceTransition: {
+        gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true
+      },
+      tokenTransition: {
+        cost: spellbreakerSkill.cost, gain: 0, max: riderActor.tokensMax,
+        costPhase: 'before_action', gainPhase: 'after_action', gainOnlyIfActorAlive: true
+      },
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'spellbreaker_cut_outcome_unresolved',
+      outcomeUnresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome'],
+      outcomeEvidence: evidence,
+      legalityEvidence: {
+        outcome: {
+          status: 'unresolved',
+          reasonCode: 'spellbreaker_cut_outcome_unresolved',
+          unresolvedInputs: ['eventTimeSpellbreakerCutBonusAppliedOutcome'],
+          evidence,
+          hypotheses: structuredClone(r445Hypotheses)
+        }
+      }
+    };
+  }
+
+  const spellbreakerActions = [
+    spellbreakerCandidate(riderTargetA.id, 0),
+    spellbreakerCandidate(riderTargetB.id, 1)
+  ];
+  const sourceActionsBefore = structuredClone(spellbreakerActions);
+  const riderHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7267,
+    turnNo: 9,
+    actorId: riderActor.id,
+    baselineState: riderBaseline,
+    sourceCursor: {
+      sinceLogId: 90,
+      lastLogId: 91,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'independent-base-world-control',
+      rationale: 'Two paired starting worlds keep the pre-existing mechanics-world dimension in the product.',
+      evidenceRefs: ['fixture://r267/spellbreaker/base-world-control'],
+      options: [
+        {
+          id: 'base-world-a',
+          assumption: 'Simulator control world A; no additional state patch.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        },
+        {
+          id: 'base-world-b',
+          assumption: 'Simulator control world B; no additional state patch.',
+          evidenceClass: 'simulator_assumption',
+          patches: []
+        }
+      ]
+    }]
+  });
+  assert.equal(riderHypothesisSet.scenarios.length, 2);
+
+  const riderDecision = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: riderHypothesisSet,
+    actorId: riderActor.id,
+    legalActions: spellbreakerActions
+  });
+  assert.equal(riderDecision.candidateOutcomeExpansion.status, 'expanded');
+  assert.equal(riderDecision.candidateOutcomeExpansion.addedGroupCount, 2,
+    'each target candidate receives an independent outcome group');
+  assert.equal(riderDecision.candidateOutcomeExpansion.generatedScenarioCount, 8,
+    'two starting worlds crossed with two independent binary target outcomes produce eight complete worlds');
+  assert.equal(riderDecision.ranking.worldCount, 8);
+  assert.equal(riderDecision.ranking.hypothesisSet.scenarioCoverage.complete, true);
+  assert.equal(riderDecision.probabilitiesAssigned, false);
+  assert.equal(riderDecision.liveSubmissionAuthorized, false);
+  assert.equal(riderDecision.ranking.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(riderDecision.worldPolicyEvaluations.length, 8);
+  assert.ok(riderDecision.worldPolicyEvaluations.every(row =>
+    row.status === 'scored' && row.rankingEligibleCandidateCount === 2),
+  'both candidate outcomes reach the maintained Engine scorer in every complete world');
+
+  for (const targetId of [riderTargetA.id, riderTargetB.id]) {
+    const executionKey = LiveHypothesis.candidateExecutionIdentity(
+      spellbreakerActions.find(action => action.targetId === targetId));
+    const candidate = riderDecision.ranking.rankedCandidates.find(row => row.executionKey === executionKey);
+    assert.ok(candidate);
+    assert.equal(candidate.status, 'ranked');
+    assert.equal(candidate.availability.presentWorldCount, 8);
+    assert.equal(candidate.contractStable, true,
+      'the conditional result copy must not change the Native candidate contract identity');
+    assert.ok(candidate.scoreRange.min < candidate.scoreRange.max,
+      'the canonical +50% branch must change the deterministic Engine score for this target');
+  }
+
+  assert.equal(spellbreakerActions.every(action => action.outcomeStatus === 'unresolved'
+    && action.riderOutcomes === undefined && action.hypothesisOutcome === undefined), true,
+  'R267 must not resolve or mutate the source Native candidate objects');
+  assert.deepEqual(spellbreakerActions, sourceActionsBefore);
+  assert.deepEqual(riderBaseline, riderBaselineBefore,
+    'outcome materialization must not mutate the shared starting combatants');
+  assert.equal(riderHypothesisSet.scenarios.length, 2,
+    'the caller-owned base hypothesis set remains unchanged');
+
+  let accessorReads = 0;
+  const accessorCandidate = spellbreakerCandidate('r267-accessor-target', 90);
+  Object.defineProperty(accessorCandidate, 'skill', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      accessorReads += 1;
+      throw new Error('conditional outcome expansion must not execute candidate accessors');
+    }
+  });
+  assert.throws(() =>
+    LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
+      riderHypothesisSet, [accessorCandidate], riderActor.id
+    ),
+  /own-data property/);
+  assert.equal(accessorReads, 0,
+    'the pre-scorer outcome expansion rejects accessor-backed skill identity without invoking it');
+
+  // R422 readiness metadata is independent of R445 candidate outcome
+  // inference. An otherwise supported Spellbreaker candidate may carry a
+  // page-private readiness descriptor with unavailable/accessor-backed
+  // cooldown state; the R267 expander must not traverse or gate on it.
+  {
+    let readinessGetterCalls = 0;
+    const withReadiness = spellbreakerCandidate('r267-readiness-opaque-target', 91);
+    const readinessMetadata = {};
+    Object.defineProperty(readinessMetadata, 'cooldownRemaining', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        readinessGetterCalls += 1;
+        throw new Error('R267 must not traverse unrelated R422 readiness metadata');
+      }
+    });
+    withReadiness.currentViewerSkillDescriptor = {
+      descriptor: { descriptorMetadata: readinessMetadata }
+    };
+    const readinessIndependentExpansion =
+      LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
+        riderHypothesisSet, [withReadiness], riderActor.id
+      );
+    assert.equal(readinessIndependentExpansion.status, 'expanded');
+    assert.equal(readinessIndependentExpansion.addedGroupCount, 1);
+    assert.equal(readinessGetterCalls, 0,
+      'R267 must leave page-private R422 readiness metadata to its dedicated consumer');
+  }
+
+  // A per-world provider can add candidates that were not present in the
+  // baseline legalActions array. Until those provider-owned candidates join
+  // the outcome-expansion union, they must be explicitly reported as
+  // unsupported rather than silently falling through to the generic
+  // unresolved-outcome path.
+  const providerOnlyCalls = [];
+  const providerOnlyAction = spellbreakerCandidate(riderTargetA.id, 101);
+  const providerOnlyDecision = Consumer.scoreStrategicMovesAcrossMechanicsHypotheses({
+    hypothesisSet: riderHypothesisSet,
+    actorId: riderActor.id,
+    legalActions: [],
+    candidateSetProvider({ worldIndex }) {
+      providerOnlyCalls.push(worldIndex);
+      return { complete: true, legalActions: [providerOnlyAction] };
+    }
+  });
+  assert.deepEqual(providerOnlyCalls, [0, 1],
+    'the provider-only candidate is checked in every existing mechanics world');
+  assert.equal(providerOnlyDecision.candidateOutcomeExpansion.status,
+    'provider_produced_spellbreaker_candidate_not_expanded');
+  assert.equal(providerOnlyDecision.candidateOutcomeExpansion.providerUnsupportedCandidateCount, 1);
+  assert.deepEqual(providerOnlyDecision.candidateOutcomeExpansion.providerAffectedWorldIndexes, [0, 1]);
+  assert.equal(providerOnlyDecision.ranking.providerOutcomeExpansion.status,
+    'provider_produced_spellbreaker_candidate_not_expanded');
+  assert.equal(providerOnlyDecision.ranking.recommendation.status,
+    'withheld_provider_produced_spellbreaker_outcome_not_expanded');
+  assert.equal(providerOnlyDecision.ranking.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(providerOnlyDecision.ranking.candidateSetCoverage.allWorlds.every(row =>
+    row.candidateCount === 1 && row.scoreableCandidateCount === 0
+      && row.outcomeUnresolvedCandidateCount === 1), true);
+  assert.equal(providerOnlyDecision.worldPolicyEvaluations.every(row =>
+    row.status === 'abstained_unresolved_action_outcome'
+      && row.candidateCount === 1 && row.scoreableCandidateCount === 0), true);
+  assert.equal(providerOnlyDecision.probabilitiesAssigned, false);
+  assert.equal(providerOnlyDecision.liveSubmissionAuthorized, false);
+
+  const overBudgetActions = Array.from({ length: 9 }, (_, index) =>
+    spellbreakerCandidate('r267-budget-target-' + index, index));
+  const overBudget = LiveHypothesis.extendLiveHypothesisSetWithCandidateOutcomeAlternatives(
+    riderHypothesisSet, overBudgetActions, riderActor.id);
+  assert.equal(overBudget.status, 'scenario_budget_exceeded');
+  assert.equal(overBudget.hypothesisSet, riderHypothesisSet,
+    'over-budget products must return the untouched base set, never a truncated Cartesian prefix');
+  assert.equal(overBudget.generatedScenarioCount, riderHypothesisSet.scenarios.length);
+  assert.equal(overBudget.probabilitiesAssigned, false);
 }
 
 console.log('Strategic mechanics-hypothesis policy consumer contract passed: source candidate identity, per-world gated StrategicPolicy scoring, conditional availability, advanced-resource parity, resolver-ledger conflict rejection and no probability/live-action authorization.');
