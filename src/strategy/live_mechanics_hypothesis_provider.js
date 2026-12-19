@@ -2,6 +2,7 @@
 
 const Effects = __require('src/core/effects.js');
 const FrostfireProfiles = __require('src/core/frostfire_profiles.js');
+const NativeActionCatalog = __require('src/actions/native_action_catalog.js');
 
 // Capture page-realm reflection primitives before any source-owned descriptor
 // or Proxy trap is inspected in the Taunt hypothesis path.
@@ -2513,24 +2514,88 @@ const aegisObservedLogIds = [];
 
 const tokenTransitionHypothesisGroups = [];
   const tokenActor = liveMechanicsMapGet(unitsById, actorId);
-  const actorTokens = tokenActor ? inspectProjectedOwnField(tokenActor, 'tokens')
+  const hypothesisOnlyTokenCandidates =
+    NativeActionCatalog.getNativeHypothesisOnlyTokenCandidatesForIssuedActionSet(currentLegalActions);
+  let actorTokens = tokenActor ? inspectProjectedOwnField(tokenActor, 'tokens')
     : { valid: false, present: false, value: undefined };
-  const actorTokensMax = tokenActor ? inspectProjectedOwnField(tokenActor, 'tokensMax')
+  let actorTokensMax = tokenActor ? inspectProjectedOwnField(tokenActor, 'tokensMax')
     : { valid: false, present: false, value: undefined };
+
+  // The current-viewer Native adapter can issue an exact own-roster token
+  // candidate without attaching the mechanics provider's generic
+  // sourceFieldStates tags to tokens/tokensMax. In that case use the already
+  // verified Native issuer snapshot only after matching both fields against
+  // fresh own-data values on the same actor row. This is not viewer UI data or
+  // a source-knownness claim; it is the decision-local Native preflight fact.
+  if (hypothesisOnlyTokenCandidates.length > 0) {
+    const issuerBinding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(
+      hypothesisOnlyTokenCandidates[0]
+    );
+    const rosterTokens = tokenActor ? readOwnDataValue(tokenActor, 'tokens')
+      : { valid: false, present: false, value: undefined };
+    const rosterTokensMax = tokenActor ? readOwnDataValue(tokenActor, 'tokensMax')
+      : { valid: false, present: false, value: undefined };
+    if (!issuerBinding || issuerBinding.actorId !== actorId
+        || !rosterTokens.valid || !rosterTokens.present
+        || !rosterTokensMax.valid || !rosterTokensMax.present
+        || rosterTokens.value !== issuerBinding.actorTokens
+        || rosterTokensMax.value !== issuerBinding.actorTokensMax
+        || !Number.isSafeInteger(issuerBinding.actorTokens) || issuerBinding.actorTokens < 0
+        || !Number.isSafeInteger(issuerBinding.actorTokensMax) || issuerBinding.actorTokensMax < 1
+        || issuerBinding.actorTokens > issuerBinding.actorTokensMax) {
+      throw new TypeError('Native conditional token candidate does not match the current actor own-data token row');
+    }
+    if (actorTokens.valid && actorTokens.present && actorTokens.value !== issuerBinding.actorTokens) {
+      throw new TypeError('projected actor token balance disagrees with the Native conditional candidate issuer');
+    }
+    if (actorTokensMax.valid && actorTokensMax.present
+        && actorTokensMax.value !== issuerBinding.actorTokensMax) {
+      throw new TypeError('projected actor token cap disagrees with the Native conditional candidate issuer');
+    }
+    actorTokens = { valid: true, present: true, value: issuerBinding.actorTokens };
+    actorTokensMax = { valid: true, present: true, value: issuerBinding.actorTokensMax };
+    for (let index = 1; index < hypothesisOnlyTokenCandidates.length; index += 1) {
+      const binding = NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(
+        hypothesisOnlyTokenCandidates[index]
+      );
+      if (!binding || binding.actorId !== actorId
+          || binding.actorTokens !== issuerBinding.actorTokens
+          || binding.actorTokensMax !== issuerBinding.actorTokensMax) {
+        throw new TypeError('Native conditional token candidates do not share one exact actor ledger snapshot');
+      }
+    }
+  }
+
   const tokenCandidateBindings = [];
   const tokenCandidateIdentities = new LIVE_MECHANICS_SET();
+  const tokenCandidateSources = [];
+  for (let index = 0; index < currentLegalActions.length; index += 1) {
+    liveMechanicsArrayAppend(tokenCandidateSources, {
+      action: currentLegalActions[index],
+      hypothesisOnly: false
+    });
+  }
+  for (let index = 0; index < hypothesisOnlyTokenCandidates.length; index += 1) {
+    liveMechanicsArrayAppend(tokenCandidateSources, {
+      action: hypothesisOnlyTokenCandidates[index],
+      hypothesisOnly: true
+    });
+  }
 
   if (actorTokens.valid && actorTokens.present
       && actorTokensMax.valid && actorTokensMax.present
       && Number.isSafeInteger(actorTokens.value) && actorTokens.value >= 0
       && Number.isSafeInteger(actorTokensMax.value) && actorTokensMax.value > 0
       && actorTokens.value <= actorTokensMax.value) {
-    if (currentLegalActions.length > 0
+    if (tokenCandidateSources.length > 0
         && typeof decisionModule?.candidateExecutionIdentity !== 'function') {
       throw new TypeError('token settlement hypotheses require the maintained candidate execution identity');
     }
-    for (let actionIndex = 0; actionIndex < currentLegalActions.length; actionIndex += 1) {
-      const action = currentLegalActions[actionIndex];
+    for (let actionIndex = 0; actionIndex < tokenCandidateSources.length; actionIndex += 1) {
+      const source = tokenCandidateSources[actionIndex];
+      const action = source.action;
+      const candidateIssuerBinding = source.hypothesisOnly
+        ? NativeActionCatalog.getNativeHypothesisOnlyTokenCandidateBinding(action) : null;
       const candidateActor = readOwnDataValue(action, 'actorId');
       if (!candidateActor.valid) {
         throw new TypeError('current Native candidate must expose an own-data actor identity');
@@ -2567,8 +2632,41 @@ const tokenTransitionHypothesisGroups = [];
           || !costPhase.valid || costPhase.value !== 'before_action'
           || !gainPhase.valid || gainPhase.value !== 'after_action'
           || !gainOnlyIfActorAlive.valid || gainOnlyIfActorAlive.value !== true
-          || cost.value !== skillCost.value || actorTokens.value < cost.value) {
-        throw new TypeError('current Native token candidate does not bind an affordable canonical cost and fixed R244 ledger');
+          || cost.value !== skillCost.value) {
+        throw new TypeError('current Native token candidate does not bind a canonical cost and fixed R244 ledger');
+      }
+
+      if (source.hypothesisOnly) {
+        if (!candidateIssuerBinding
+            || typeof candidateIssuerBinding.decisionKey !== 'string'
+            || !candidateIssuerBinding.decisionKey.trim()
+            || !NativeActionCatalog.isNativeHypothesisOnlyTokenCandidate(
+              action, actorId, actorTokens.value, actorTokensMax.value, cost.value,
+              candidateIssuerBinding.decisionKey)
+            || actorTokens.value >= cost.value) {
+          throw new TypeError('hypothesis-only token candidate lost its exact Native affordability-blocked issuer binding');
+        }
+        const legalityEvidence = readOwnDataValue(action, 'legalityEvidence');
+        const tokenCostEvidence = legalityEvidence.valid
+          ? readOwnDataValue(legalityEvidence.value, 'tokenCost') : { valid: false };
+        const readiness = tokenCostEvidence.valid
+          ? readOwnDataValue(tokenCostEvidence.value, 'readiness') : { valid: false };
+        const readinessStatus = readiness.valid
+          ? readOwnDataValue(readiness.value, 'status') : { valid: false };
+        const readinessTokens = readiness.valid
+          ? readOwnDataValue(readiness.value, 'currentTokens') : { valid: false };
+        const readinessCost = readiness.valid
+          ? readOwnDataValue(readiness.value, 'requiredTokens') : { valid: false };
+        const readinessAfterCost = readiness.valid
+          ? readOwnDataValue(readiness.value, 'remainingAfterCost') : { valid: false };
+        if (!readinessStatus.valid || readinessStatus.value !== 'blocked'
+            || !readinessTokens.valid || readinessTokens.value !== actorTokens.value
+            || !readinessCost.valid || readinessCost.value !== cost.value
+            || !readinessAfterCost.valid || readinessAfterCost.value !== null) {
+          throw new TypeError('hypothesis-only token candidate must retain exact blocked Native readiness evidence');
+        }
+      } else if (actorTokens.value < cost.value) {
+        throw new TypeError('ordinary Native token candidate is no longer affordable at the current actor cursor');
       }
       if (cost.value === 0 && gain.value === 0) continue;
 
@@ -2587,7 +2685,9 @@ const tokenTransitionHypothesisGroups = [];
         candidateExecutionIdentity: executionIdentity,
         canonicalCost: cost.value,
         declaredGain: gain.value,
-        skillName: skillName.value
+        skillName: skillName.value,
+        hypothesisOnly: source.hypothesisOnly,
+        ...(source.hypothesisOnly ? { nativeDecisionKey: candidateIssuerBinding.decisionKey } : {})
       });
     }
   }
@@ -2618,7 +2718,7 @@ const tokenTransitionHypothesisGroups = [];
       },
       {
         id: 'eligible-free-proc-no-debit',
-        assumption: 'Simulator alternative: waive this exact candidate canonical debit as an unweighted free-proc case; current Native admission remains unchanged.',
+        assumption: 'Simulator alternative: waive this exact candidate canonical debit as an unweighted free-proc case.',
         policy: {
           costMode: 'free_proc',
           costPhase: 'before_action',
@@ -2663,6 +2763,7 @@ const tokenTransitionHypothesisGroups = [];
       const candidate = tokenCandidateBindings[candidateIndex];
       for (let alternativeIndex = 0; alternativeIndex < settlementAlternatives.length; alternativeIndex += 1) {
         const alternative = settlementAlternatives[alternativeIndex];
+        if (candidate.hypothesisOnly && alternative.id !== 'eligible-free-proc-no-debit') continue;
         if (alternative.requiresDeclaredGain && candidate.declaredGain <= 0) continue;
         tokenOptions.push({
           id: 'candidate-' + candidateIndex + '-' + alternative.id,
@@ -2677,7 +2778,14 @@ const tokenTransitionHypothesisGroups = [];
               actorId: candidate.actorId,
               candidateExecutionIdentity: candidate.candidateExecutionIdentity,
               canonicalCost: candidate.canonicalCost,
-              ...alternative.policy
+              costMode: alternative.policy.costMode,
+              costPhase: alternative.policy.costPhase,
+              gainMode: alternative.policy.gainMode,
+              gainOnlyIfActorAlive: alternative.policy.gainOnlyIfActorAlive,
+              ...(candidate.hypothesisOnly ? {
+                hypothesisOnlyCandidate: true,
+                nativeDecisionKey: candidate.nativeDecisionKey
+              } : {})
             }
           }
         });
@@ -2686,14 +2794,13 @@ const tokenTransitionHypothesisGroups = [];
 
     liveMechanicsArrayAppend(tokenTransitionHypothesisGroups, {
       id: 'native-token-settlement-actor-' + actorId,
-      rationale: 'The current Native action snapshot contains exact token-bearing candidates for this controlled actor. Each unweighted alternative is bound to one candidate execution identity and canonical cost; all other candidates retain current R244 settlement.',
+      rationale: 'Candidate-bound token transitions remain separate and unweighted. A source-bound Native candidate that passed all non-token gates but failed only token affordability receives a single simulator-only free-proc alternative; it never enters ordinary legal actions or live submission.',
       evidenceRefs: tokenEvidenceRefs,
       options: tokenOptions
     });
   }
 
-
-    const hypothesisGroupArrays = [
+const hypothesisGroupArrays = [
     aegisHypothesisGroups, aegisRosterLedgerHypothesisGroups, aegisOverkillPolicyGroups, statusHypothesisGroups,
     eligibleFrostfireHypothesisGroups, judgmentSealHypothesisGroups, tauntHypothesisGroups,
     tokenTransitionHypothesisGroups
@@ -2733,7 +2840,8 @@ const tokenTransitionHypothesisGroups = [];
     sourceCursor: eventEvidence.cursor,
     hypothesisGroups,
     unmodeledMechanics,
-    maxScenarioCount: 256
+    maxScenarioCount: 256,
+    nativeHypothesisOnlyTokenCandidates: hypothesisOnlyTokenCandidates
   });
 }
  
