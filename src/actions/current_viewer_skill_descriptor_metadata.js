@@ -181,6 +181,35 @@
     return inheritedAliasCount === 1 ? 'inherited' : 'absent';
   }
 
+  // A descriptor source-state label is only meaningful when it agrees with
+  // the value retained in the same detached rawDescriptor snapshot. Proxies
+  // are outside the production Response.json() contract, but this reconciliation
+  // also makes detectable multi-read disagreement fail closed in tests and
+  // direct adapter integrations.
+  function reconcileTokenDescriptorSourceState(sourceState, rawDescriptorSnapshot, field) {
+    if (sourceState !== 'boolean_false' && sourceState !== 'empty_string'
+        && sourceState !== 'whitespace_string') return sourceState;
+    let descriptor;
+    try {
+      descriptor = R420_GET_OWN_PROPERTY_DESCRIPTOR(rawDescriptorSnapshot, field);
+    } catch (_reflectionError) {
+      return 'reflection_error';
+    }
+    if (!descriptor || !own(descriptor, 'value') || descriptor.enumerable !== true) {
+      return 'reflection_error';
+    }
+    const value = descriptor.value;
+    if (sourceState === 'boolean_false') {
+      return value === false ? sourceState : 'reflection_error';
+    }
+    if (sourceState === 'empty_string') {
+      return value === '' ? sourceState : 'reflection_error';
+    }
+    return typeof value === 'string' && value.length > 0
+        && R420_REFLECT_APPLY(R420_STRING_TRIM, value, []).length === 0
+      ? sourceState : 'reflection_error';
+  }
+
   // Numeric metadata accepts the existing JavaScript primitive conversion
   // domain, but must never invoke caller-controlled object/function coercion.
   // Descriptor access is checked by firstOwn(); this is the value-type guard
@@ -480,6 +509,19 @@
     const richAdvanced = advancedSkillId.present || advancedClassId.present || advancedEffectKey.present
       || advancedEffectJson.present || damageMultiplier.present;
     const presentFields = Object.keys(raw).sort();
+    // Capture the enumerable JSON-safe raw descriptor once, then reconcile
+    // the separately typed source labels against that frozen source of truth.
+    // A changing Proxy cannot claim boolean_false/empty/whitespace for another
+    // value that was captured into rawDescriptor.
+    const rawDescriptorSnapshot = jsonValue(raw, `me.skills[${index}]`);
+    const tokenDescriptorSourceStates = Object.freeze({
+      freeTokenChance: reconcileTokenDescriptorSourceState(
+        readinessFieldSourceState(raw, ['free_token_chance'], index),
+        rawDescriptorSnapshot, 'free_token_chance'),
+      freeTokenChanceMode: reconcileTokenDescriptorSourceState(
+        readinessFieldSourceState(raw, ['free_token_chance_mode'], index),
+        rawDescriptorSnapshot, 'free_token_chance_mode')
+    });
     const metadata = {
       schema: METADATA_SCHEMA,
       descriptorSchema: richAdvanced ? 'rich_advanced' : richBase ? 'rich_base' : 'legacy',
@@ -508,15 +550,12 @@
       allowedModes: normalizedModes,
       sourceFieldsPresent: presentFields,
       // R422: lossless JSON observation, not a rule or legality input.
-      rawDescriptor: jsonValue(raw, `me.skills[${index}]`)
+      rawDescriptor: rawDescriptorSnapshot
     };
     // Private source classifications survive normalization without changing
     // the JSON descriptor contract or leaking raw descriptor state.
     R420_DEFINE_PROPERTY(metadata, 'tokenDescriptorSourceStates', {
-      value: Object.freeze({
-        freeTokenChance: readinessFieldSourceState(raw, ['free_token_chance'], index),
-        freeTokenChanceMode: readinessFieldSourceState(raw, ['free_token_chance_mode'], index)
-      }),
+      value: tokenDescriptorSourceStates,
       enumerable: false,
       configurable: false,
       writable: false
@@ -1115,9 +1154,21 @@
       return observed('uninspectable');
     }
     if (rawWire.status !== 'data') return observed('uninspectable');
-    if (sourceState === 'boolean_false') return observed('false');
-    if (sourceState === 'empty_string') return observed('empty_string');
-    if (sourceState === 'whitespace_string') return observed('whitespace_string');
+    // Recheck the exact detached raw value at consumption time too. The
+    // normalizer reconciles these labels already, but this second boundary
+    // prevents an altered or mismatched capsule from being learned as source
+    // knowledge even if it arrives through a later adapter path.
+    if (sourceState === 'boolean_false') {
+      return rawWire.value === false ? observed('false') : observed('uninspectable');
+    }
+    if (sourceState === 'empty_string') {
+      return rawWire.value === '' ? observed('empty_string') : observed('uninspectable');
+    }
+    if (sourceState === 'whitespace_string') {
+      return typeof rawWire.value === 'string' && rawWire.value.length > 0
+          && R420_REFLECT_APPLY(R420_STRING_TRIM, rawWire.value, []).length === 0
+        ? observed('whitespace_string') : observed('uninspectable');
+    }
     if (rawWire.value === null) {
       return observed(sourceState === 'null' ? 'null' : 'malformed');
     }
