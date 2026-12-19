@@ -88,9 +88,9 @@ const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
 // Exact response/actor capability attached only to the Native row minted from its normalized current-viewer response.
 const R244_NATIVE_CURRENT_VIEWER_PROFILE_BINDINGS = new WeakMap();
 
-function freezeNormalizedSnapshot(value) {
+function freezeNormalizedSnapshot(value, preserveTokenDescriptorSourceStates = false) {
   if (Array.isArray(value)) {
-    return Object.freeze(value.map(freezeNormalizedSnapshot));
+    return Object.freeze(value.map(item => freezeNormalizedSnapshot(item)));
   }
   if (value !== null && typeof value === 'object') {
     const snapshot = {};
@@ -98,11 +98,24 @@ function freezeNormalizedSnapshot(value) {
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       const key = keys[keyIndex];
       CLIENT_STATE_DEFINE_PROPERTY(snapshot, key, {
-        value: freezeNormalizedSnapshot(value[key]),
+        value: freezeNormalizedSnapshot(value[key], key === 'descriptorMetadata'),
         enumerable: true,
         configurable: false,
         writable: false
       });
+    }
+    if (preserveTokenDescriptorSourceStates) {
+      // This sidecar is intentionally non-enumerable on descriptor metadata.
+      // Preserve it explicitly across the current-viewer inventory receipt;
+      // generic Object.keys-based snapshotting would otherwise discard the
+      // source-state proof before the response-bound capability is minted.
+      const copied = __require(
+        "src/actions/current_viewer_skill_descriptor_metadata.js"
+      ).copyCurrentViewerTokenDescriptorSourceStates(value, snapshot);
+      if (!copied) {
+        fail('GAME_CLIENT_R244_NORMALIZED_STATE_INVALID',
+          'the normalized current-viewer skill token descriptor source-state sidecar could not be preserved');
+      }
     }
     return Object.freeze(snapshot);
   }
