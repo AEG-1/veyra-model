@@ -368,6 +368,24 @@ expectInheritedStatRejected(true);
   assert.equal(Object.hasOwn(empty, 'maxHP'), false,
     'a no-op empty-ledger expiry must not synthesize a maxHP field');
 
+  const accessorVacant = fighter('aegis-empty-ledger-slot-vacant-accessor', 'enemy');
+  let slotVacantGetterCalls = 0;
+  Object.defineProperty(accessorVacant, 'slotVacant', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      slotVacantGetterCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => api.effects.advanceApplierAction([accessorVacant], 'unrelated-applier'),
+    error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+    'an accessor-backed optional slotVacant field must not be treated as absent'
+  );
+  assert.equal(slotVacantGetterCalls, 0,
+    'the empty-ledger no-op preflight must never invoke slotVacant accessors');
+
   const replaced = fighter('aegis-replaced-empty-ledger', 'enemy');
   Object.defineProperty(replaced, 'aegisProtections', {
     value: [], writable: true, enumerable: true, configurable: true
