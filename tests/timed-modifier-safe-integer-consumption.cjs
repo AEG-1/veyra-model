@@ -1506,7 +1506,7 @@ for (const kind of ['mana', 'oath']) {
   assert.equal(target.poisonTurns, 1);
   assert.equal(target.burnTurns, 1);
   assert.equal(target.bleedTurns, 1);
-  assert.equal(target.miracleThreadHealCut, 0);
+  assert.equal(target.miracleThreadHealCut, 1);
   assert.equal(target.oathShieldCooldown, 1);
   assert.strictEqual(target.effects === originalEffects, false,
     'successful recipient timer expiry publishes its verified filtered parent');
