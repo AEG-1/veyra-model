@@ -1227,21 +1227,20 @@ function actorObservationReadR244ProfileMetadata(unit, sourceStatesRead, sourceS
       sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
       stateCategory: 'known', provenance: 'r244_same_response_declared', value: scaleValue.value
     });
+  } else if (scaleState.value === 'number_zero') {
+    if (scaleValue.status !== 'data' || scaleValue.value !== 0
+        || unitScaleValue.status !== 'data' || unitScaleValue.value !== 0) return null;
+    maxHpScaleProof = Object.freeze({
+      sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
+      stateCategory: 'malformed', provenance: 'r244_same_response_declared'
+    });
   } else {
     if (scaleValue.status !== 'missing') return null;
-    if (scaleState.value === 'number_zero') {
-      if (unitScaleValue.status !== 'data' || unitScaleValue.value !== 0) return null;
-      maxHpScaleProof = Object.freeze({
-        sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
-        stateCategory: 'malformed', provenance: 'r244_same_response_declared'
-      });
-    } else {
-      const stateCategory = actorObservationCombatProfileStateCategory(scaleState.value);
-      maxHpScaleProof = Object.freeze({
-        sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
-        stateCategory, provenance: 'r244_same_response_declared'
-      });
-    }
+    maxHpScaleProof = Object.freeze({
+      sourceField: 'hp_max', sourcePath: expectedScalePath, state: scaleState.value,
+      stateCategory: actorObservationCombatProfileStateCategory(scaleState.value),
+      provenance: 'r244_same_response_declared'
+    });
   }
   ACTOR_OBSERVATION_OBJECT_DEFINE_PROPERTY(fieldProofs, 'maxHpScale', {
     configurable: false, enumerable: true, writable: false, value: maxHpScaleProof
