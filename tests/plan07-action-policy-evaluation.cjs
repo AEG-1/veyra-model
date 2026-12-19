@@ -3599,7 +3599,9 @@ try {
 
   const r455Features = PolicyRuntime.buildActionValueFeatures(r244HighObservation, r244AttackCandidate);
   const r244Features = PolicyRuntime.buildOwnerPrivateActionValueFeatures(r244HighObservation, r244AttackCandidate);
-  assert.equal(Object.keys(r455Features).length, PolicyRuntime.model.featureNames.length,
+  assert.equal(PolicyRuntime.model.featureNames.length, 66,
+    'R455 remains the frozen 66-feature action model');
+  assert.equal(Object.keys(r455Features).length, 66,
     'the frozen R455 feature vector retains its exact 66-key schema');
   assert.equal(Object.keys(r244Features).length, PolicyRuntime.OWNER_PRIVATE_ACTION_COMPLETE_FEATURE_NAMES.length);
   assert.deepEqual(Object.keys(r244Features).sort(),
@@ -3647,7 +3649,7 @@ try {
   assert.equal(r244EngineFeatures.actorPrivateR244_attackCoreEngineAttackInteraction, 3);
 
   // A valid channel without a valid own-data maxHP does not get divided by a
-  // fabricated 1. Six distinct scale failures all suppress normalized values.
+  // fabricated 1. Missing, null, accessor, malformed, zero, negative and non-finite scales all suppress normalized values.
   let invalidScaleGetterCalls = 0;
   const invalidScaleCases = [
     ['missing', observation => {
@@ -3673,9 +3675,17 @@ try {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
       actor.public.maxHP = Infinity;
     }, 'Malformed'],
-    ['nonpositive', observation => {
+    ['malformed_object', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.public.maxHP = { value: 100 };
+    }, 'Malformed'],
+    ['zero', observation => {
       const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
       actor.public.maxHP = 0;
+    }, 'Malformed'],
+    ['negative', observation => {
+      const actor = observation.units.find(row => row.ref === observation.perspective.actorRef);
+      actor.public.maxHP = -100;
     }, 'Malformed']
   ];
   for (const [label, mutate] of invalidScaleCases) {
