@@ -2444,6 +2444,8 @@ const aegisObservedLogIds = [];
     const recipientId = recipientKey ? liveMechanicsMapGet(nativeByBattleKey, recipientKey) : null;
     const sourceActor = sourceActorId ? liveMechanicsMapGet(unitsById, sourceActorId) : null;
     const recipient = recipientId ? liveMechanicsMapGet(unitsById, recipientId) : null;
+    const sourceActorSide = sourceActor ? readOwnDataValue(sourceActor, 'side') : { valid: false };
+    const recipientRowSide = recipient ? readOwnDataValue(recipient, 'side') : { valid: false };
     if (!sourceLog || sourceLog.kind !== 'attack'
         || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
         || !sourceField.valid || sourceField.value !== 'pvp_battle_state.php'
@@ -2456,11 +2458,12 @@ const aegisObservedLogIds = [];
         || logIdField.value > eventEvidence.cursor.lastLogId
         || !formulaFields.valid || !LIVE_MECHANICS_ARRAY_IS_ARRAY(formulaFields.value)
         || !sourceActor || !recipient
+        || !sourceActorSide.valid || !recipientRowSide.valid
         || !actorSide.valid || !liveMechanicsArrayIncludes(['ally', 'enemy'], actorSide.value)
         || !recipientSide.valid || !liveMechanicsArrayIncludes(['ally', 'enemy'], recipientSide.value)
-        || actorSide.value !== sourceActor.side
-        || recipientSide.value !== recipient.side
-        || sourceActor.side === recipient.side) return null;
+        || actorSide.value !== sourceActorSide.value
+        || recipientSide.value !== recipientRowSide.value
+        || sourceActorSide.value === recipientRowSide.value) return null;
     if (lastElementalDominionAttackLogId !== null && logIdField.value <= lastElementalDominionAttackLogId) return null;
     lastElementalDominionAttackLogId = logIdField.value;
     elementalDominionAttackCandidateCount += 1;
