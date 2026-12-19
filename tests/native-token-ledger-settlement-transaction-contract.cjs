@@ -466,6 +466,69 @@ function noMutationResolver({ state }) {
     }
   }), true, 'the exact decision key and full same-response cost descriptor validate for the R244 candidate');
 
+  // The sourceFieldsPresent array is caller-controlled descriptor data. Its
+  // length reflection can replace the page's global String constructor before
+  // the validator converts numeric index keys. The contract must use its
+  // module-captured constructor and never invoke that replacement.
+  {
+    const poisonedAction = structuredClone(supplied);
+    const metadata = poisonedAction.currentViewerSkillDescriptor.descriptor.descriptorMetadata;
+    const originalStringDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'String');
+    const nativeDefineProperty = Object.defineProperty;
+    const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+    let globalStringReplaced = false;
+    let replacementStringCalls = 0;
+    const sourceFields = metadata.sourceFieldsPresent;
+    metadata.sourceFieldsPresent = new Proxy(sourceFields, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'length' && !globalStringReplaced) {
+          globalStringReplaced = true;
+          nativeDefineProperty(globalThis, 'String', {
+            configurable: originalStringDescriptor.configurable,
+            enumerable: originalStringDescriptor.enumerable,
+            writable: originalStringDescriptor.writable,
+            value() {
+              replacementStringCalls += 1;
+              throw new Error('ambient String replacement must not run during token descriptor validation');
+            }
+          });
+        }
+        return nativeGetOwnPropertyDescriptor(target, key);
+      }
+    });
+    const prepared = NativeTokenTransitionContract.prepareNativeTokenTransition({
+      transition: poisonedAction.tokenTransition,
+      skillName: 'Heal',
+      canonicalCost: 5,
+      suppliedSkillCost: 5,
+      suppliedSkillCostDeclared: true,
+      actorTokens: 9,
+      actorTokensMaxPresent: true,
+      actorTokensMaxValue: 40
+    });
+    let validationResult = null;
+    let validationFailure = null;
+    try {
+      validationResult = NativeTokenTransitionContract.validateNativeTokenReadinessEvidence({
+        action: poisonedAction,
+        transition: prepared
+      });
+    } catch (error) {
+      validationFailure = error;
+    } finally {
+      nativeDefineProperty(globalThis, 'String', originalStringDescriptor);
+    }
+    assert.equal(globalStringReplaced, true,
+      'the source-field array length reflection must replace global String before indexed traversal');
+    assert.equal(validationFailure, null,
+      'descriptor validation must use its captured String constructor after the Proxy callback');
+    assert.equal(validationResult, true);
+    assert.equal(replacementStringCalls, 0,
+      'no token read-set key conversion may invoke the replacement String constructor');
+    assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'String'), originalStringDescriptor,
+      'restore the exact original global String descriptor after the regression');
+  }
+
   // A candidate can be admitted by the current-viewer provider and then have
   // its detached descriptor graph changed before Engine execution. Recheck
   // the exact source cost at both maintained consumers, before resolver work

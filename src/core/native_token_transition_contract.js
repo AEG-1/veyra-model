@@ -25,6 +25,7 @@ const ARRAY_JOIN = Array.prototype.join;
 const TYPE_ERROR = TypeError;
 const ERROR = Error;
 const RANGE_ERROR = RangeError;
+const STRING_CONSTRUCTOR = String;
 const STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 const STRING_SLICE = String.prototype.slice;
 const STRING_ENDS_WITH = String.prototype.endsWith;
@@ -472,7 +473,9 @@ function ownStringArray(record, field, label) {
     const indexLabel = label + '[' + index + ']';
     let descriptor;
     try {
-      descriptor = GET_OWN_PROPERTY_DESCRIPTOR(value, String(index));
+      descriptor = GET_OWN_PROPERTY_DESCRIPTOR(
+        value, REFLECT_APPLY(STRING_CONSTRUCTOR, undefined, [index])
+      );
     } catch (_reflectionError) {
       tokenReadinessFailure(indexLabel, 'descriptor_reflection_failed');
     }
@@ -485,7 +488,7 @@ function ownStringArray(record, field, label) {
         tokenReadinessFailure(indexLabel, 'duplicate_source_field');
       }
     }
-    DEFINE_PROPERTY(result, String(index), {
+    DEFINE_PROPERTY(result, REFLECT_APPLY(STRING_CONSTRUCTOR, undefined, [index]), {
       value: descriptor.value, enumerable: true, configurable: true, writable: true
     });
   }
