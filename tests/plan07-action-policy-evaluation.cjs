@@ -3587,22 +3587,40 @@ try {
       ply: 1
     });
     const observation = selectorInput.observation;
+    const expectedBindingDiagnostics = mutateProfile ? {
+      // The adapter capability and all private roster transfers remain present,
+      // but the deliberately changed profile identity must fail closed at the
+      // actor-row projection instead of inheriting same-response provenance.
+      adapterCapabilityPresent: true,
+      safeUnitCapabilityPresent: true,
+      selectorActorIdentityMatches: true,
+      projectedUnitCapabilityPresent: true,
+      actorRowProfilePresent: true,
+      actorProfileProvenance: 'invalid_r244_profile_uninspectable',
+      actorSourceSideMatchesBinding: true,
+      actorRowCapabilityPresent: false
+    } : {
+      adapterCapabilityPresent: true,
+      safeUnitCapabilityPresent: true,
+      selectorActorIdentityMatches: true,
+      projectedUnitCapabilityPresent: true,
+      actorRowProfilePresent: true,
+      actorProfileProvenance: 'r244_same_response_declared',
+      actorSourceSideMatchesBinding: true,
+      actorRowCapabilityPresent: true
+    };
     assert.deepEqual(
       StrategicObservation.getActorObservableR244ProfileBindingTransferDiagnostics(observation),
-      {
-        adapterCapabilityPresent: true,
-        safeUnitCapabilityPresent: true,
-        selectorActorIdentityMatches: true,
-        projectedUnitCapabilityPresent: true,
-        actorRowProfilePresent: true,
-        actorProfileProvenance: 'r244_same_response_declared',
-        actorSourceSideMatchesBinding: true,
-        actorRowCapabilityPresent: true
-      },
-      'the exact adapter capability must survive each private roster/actor projection stage without exposing its token'
+      expectedBindingDiagnostics,
+      'same-response capability must survive each private handoff; mutated profile identities must fail only at final projection'
     );
-    assert.ok(StrategicObservation.getActorObservableR244ProfileBinding(observation),
-      'the actor-observable selector must preserve the adapter-minted capability across both safe snapshots');
+    if (mutateProfile) {
+      assert.equal(StrategicObservation.getActorObservableR244ProfileBinding(observation), null,
+        'identity-mutated R244 profile must not retain an actor-row source capability');
+    } else {
+      assert.ok(StrategicObservation.getActorObservableR244ProfileBinding(observation),
+        'the actor-observable selector must preserve the adapter-minted capability across both safe snapshots');
+    }
     // Retain the original current-response skill row for R420 test binding;
     // readiness is not fabricated from the candidate or from another actor.
     R420_SOURCE_SKILLS_BY_OBSERVATION.set(observation, payload.me.skills[0]);
