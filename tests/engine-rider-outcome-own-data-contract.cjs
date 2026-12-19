@@ -2084,17 +2084,20 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
   const makePair = prefix => {
     const attacker = fighter(prefix + '-attacker', 'ally');
     const defender = fighter(prefix + '-defender', 'enemy');
+    const bystander = fighter(prefix + '-bystander', 'enemy');
     attacker.class = 'Inquisitor';
     attacker.resource = 0;
     attacker.resourceMax = 100;
     defender.debuffCount = 2;
-    defender.targetMarks = [{
-      applierId: attacker.id,
-      source: 'Condemn',
-      turns: 2,
-      multiplier: 1.15
-    }];
-    return { attacker, defender };
+    for (const unit of [defender, bystander]) {
+      unit.targetMarks = [{
+        applierId: attacker.id,
+        source: 'Condemn',
+        turns: 2,
+        multiplier: 1.15
+      }];
+    }
+    return { attacker, defender, bystander };
   };
   const plain = makePair('target-marks-snapshot-plain');
   const expected = api.engine.resolveAttack({
@@ -2104,22 +2107,23 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
     eventKey: 'target-marks-snapshot-control',
     rng: new api.triggers.RandomStream(55497),
     procConfig: [],
-    combatants: [plain.attacker, plain.defender],
+    combatants: [plain.attacker, plain.defender, plain.bystander],
     resourceTransition: null,
     riderOutcomes: {}
   });
 
   const source = makePair('target-marks-snapshot-proxy');
-  const originalRows = source.defender.targetMarks;
   let liveFilterReads = 0;
   let liveSomeReads = 0;
-  source.defender.targetMarks = new Proxy(originalRows, {
+  const proxyMarks = unit => new Proxy(unit.targetMarks, {
     get(target, field, receiver) {
       if (field === 'filter') liveFilterReads += 1;
       if (field === 'some') liveSomeReads += 1;
       return Reflect.get(target, field, receiver);
     }
   });
+  source.defender.targetMarks = proxyMarks(source.defender);
+  source.bystander.targetMarks = proxyMarks(source.bystander);
   const actual = api.engine.resolveAttack({
     attacker: source.attacker,
     defender: source.defender,
@@ -2127,7 +2131,7 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
     eventKey: 'target-marks-snapshot-proxy',
     rng: new api.triggers.RandomStream(55497),
     procConfig: [],
-    combatants: [source.attacker, source.defender],
+    combatants: [source.attacker, source.defender, source.bystander],
     resourceTransition: null,
     riderOutcomes: {}
   });
@@ -2139,7 +2143,9 @@ assertAegisRowSnapshotIntrinsicMutation('defender');
   assert.equal(actual.damage.target.dealt, expected.damage.target.dealt,
     'Proxy-backed target marks must preserve the ordinary Formula target damage');
   assert.deepEqual(source.defender.targetMarks, plain.defender.targetMarks,
-    'target-mark cleanup must preserve the same semantic result as the plain control');
+    'defender target-mark cleanup must match the plain control');
+  assert.deepEqual(source.bystander.targetMarks, plain.bystander.targetMarks,
+    'bystander target-mark cleanup must also use the detached roster snapshot');
 }
 
 console.log('Engine rider-outcome and resource-identity contracts passed: caller outcome graphs are own-data only, and Focus scaling is bound to an explicit Focus resource.');
