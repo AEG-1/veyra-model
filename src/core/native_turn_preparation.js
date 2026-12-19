@@ -1006,41 +1006,57 @@ function validateMeteorResolutionInput(actor, roster) {
   const targetAliveReadSet = [];
   for (const field of ownerFields) {
     if (typeof actor[field] !== 'number' || !Number.isFinite(actor[field]) || actor[field] < 0) {
-      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${actor.id}.${field} must be explicit, finite and nonnegative for Meteor Sigil`, {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID', actor.id + '.' + field
+        + ' must be explicit, finite and nonnegative for Meteor Sigil', {
         actorId: String(actor.id), field, value: actor[field]
       });
     }
   }
   meteorQueueAtPreflight.forEach((meteor, index) => {
-    const target = roster.find(unit => String(unit.id) === meteor.targetId);
+    let rowSnapshot;
+    try {
+      rowSnapshot = effects.snapshotMeteorQueueRowOwnData(meteor);
+    } catch (error) {
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+        'Meteor queued targetId and multiplier must be own data values before owner-start work', {
+          actorId: String(actor.id),
+          field: 'meteorQueue[' + index + '].' + (error.field || 'row'),
+          reason: error.reason || 'invalid_row'
+        });
+    }
+    const sourceTargetId = rowSnapshot.targetId;
+    const targetId = sourceTargetId;
+    const multiplier = rowSnapshot.multiplier;
+    const target = roster.find(unit => String(unit.id) === targetId);
     if (!target || target === actor) {
       fail('NATIVE_TURN_METEOR_TARGET_INVALID',
-        `${actor.id}.meteorQueue[${index}] must reference one other combatant in the current roster`, {
-          actorId: String(actor.id), field: `meteorQueue[${index}].targetId`, targetId: meteor.targetId
+        actor.id + '.meteorQueue[' + index + '] must reference one other combatant in the current roster', {
+          actorId: String(actor.id), field: 'meteorQueue[' + index + '].targetId', targetId
         });
     }
     // Use the same descriptor-only trust boundary as the eventual Effects
     // resolver. This runs before the support-shield owner-start transaction;
     // an accessor or reflection failure must not pass preflight and fail only
     // after shield clocks have already committed.
-    const aliveSnapshot = effects.snapshotMeteorTargetAliveOwnData(
-      target, String(meteor.targetId)
-    );
+    const aliveSnapshot = effects.snapshotMeteorTargetAliveOwnData(target, targetId);
     targetAliveReadSet.push({
       meteor,
       target,
-      targetId: String(meteor.targetId),
-      sourceTargetId: meteor.targetId,
-      multiplier: meteor.multiplier,
-      snapshot: aliveSnapshot
+      targetId,
+      sourceTargetId,
+      multiplier,
+      rowSnapshot,
+      snapshot: aliveSnapshot,
+      index
     });
     if (!aliveSnapshot.alive) return;
 
     preflightTargetShieldLedger(
-      actor, target, 'Meteor Sigil', String(actor.id), String(meteor.targetId), index);
+      actor, target, 'Meteor Sigil', String(actor.id), targetId, index);
     for (const field of ['defenseCore', 'defenseEquipment', 'petDefenseContribution', 'shield']) {
       if (typeof target[field] !== 'number' || !Number.isFinite(target[field]) || target[field] < 0) {
-        fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id}.${field} must be explicit, finite and nonnegative for Meteor Sigil`, {
+        fail('NATIVE_TURN_METEOR_INPUT_INVALID', target.id + '.' + field
+          + ' must be explicit, finite and nonnegative for Meteor Sigil', {
           actorId: String(actor.id), targetId: String(target.id), field, value: target[field]
         });
       }
@@ -1048,23 +1064,26 @@ function validateMeteorResolutionInput(actor, roster) {
     if (typeof target.hp !== 'number' || !Number.isFinite(target.hp) || target.hp <= 0
         || typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP)
         || target.maxHP <= 0 || target.hp > target.maxHP) {
-      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id} requires consistent positive HP/maxHP for Meteor Sigil`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP'
-      });
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+        target.id + ' requires consistent positive HP/maxHP for Meteor Sigil', {
+          actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP'
+        });
     }
     if (!Number.isInteger(target.reviveShieldTurns) || target.reviveShieldTurns < 0
         || typeof target.reviveShieldAmount !== 'number' || !Number.isFinite(target.reviveShieldAmount)
         || target.reviveShieldAmount < 0) {
-      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id} requires explicit revive-shield ledgers for Meteor Sigil`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'reviveShieldTurns/reviveShieldAmount'
-      });
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+        target.id + ' requires explicit revive-shield ledgers for Meteor Sigil', {
+          actorId: String(actor.id), targetId: String(target.id), field: 'reviveShieldTurns/reviveShieldAmount'
+        });
     }
     validateTargetShieldDamageState(actor, target, 'Meteor Sigil');
     const targetClass = target.advanced_class_name || target.advancedClassName || target.class || target.role;
     if (targetClass === 'Saint' && typeof target.miracleThreadUsed !== 'boolean') {
-      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${target.id}.miracleThreadUsed must be explicit for a Saint Meteor target`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed'
-      });
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+        target.id + '.miracleThreadUsed must be explicit for a Saint Meteor target', {
+          actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed'
+        });
     }
     const attackerScore = actor.attackCore + 0.5 * actor.attackEquipment;
     const defenderScore = target.defenseCore + 0.5 * target.defenseEquipment;
@@ -1072,18 +1091,18 @@ function validateMeteorResolutionInput(actor, roster) {
     const base = attackerWins
       ? actor.attackCore + actor.attackEquipment + actor.petAttackContribution
       : 0.5 * (actor.attackCore + actor.attackEquipment) + actor.petAttackContribution;
-    const damageInput = base * meteor.multiplier;
+    const damageInput = base * multiplier;
     if (![attackerScore, defenderScore, base, damageInput].every(Number.isFinite) || damageInput < 0) {
-      fail('NATIVE_TURN_METEOR_INPUT_INVALID', `${actor.id} Meteor damage arithmetic must remain finite and nonnegative`, {
-        actorId: String(actor.id), targetId: String(target.id), field: `meteorQueue[${index}].damageInput`
-      });
+      fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+        actor.id + ' Meteor damage arithmetic must remain finite and nonnegative', {
+          actorId: String(actor.id), targetId: String(target.id), field: 'meteorQueue[' + index + '].damageInput'
+        });
     }
   });
 
-  // Descriptor reads above may invoke Proxy callbacks. Reconfirm the complete
-  // target liveness set after all target/queue validation and before the
-  // support-shield owner-start transaction is allowed to commit. Alternating
-  // direction catches a later target callback mutating an earlier target.
+  // Descriptor reads may invoke Proxy callbacks. Reconfirm the complete row
+  // and target read sets after all validation and before any owner-start work.
+  // Alternating direction catches a later row callback mutating an earlier row.
   for (let pass = 0; pass < 3; pass += 1) {
     for (let offset = 0; offset < targetAliveReadSet.length; offset += 1) {
       const index = pass % 2 === 0
@@ -1092,6 +1111,16 @@ function validateMeteorResolutionInput(actor, roster) {
       effects.confirmMeteorTargetAliveOwnData(
         entry.target, entry.targetId, entry.snapshot
       );
+      try {
+        effects.confirmMeteorQueueRowOwnData(entry.meteor, entry.rowSnapshot);
+      } catch (error) {
+        fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+          'Meteor queue row changed during Native preflight', {
+            actorId: String(actor.id),
+            field: 'meteorQueue[' + entry.index + '].' + (error.field || 'row'),
+            reason: error.reason || 'read_set_changed'
+          });
+      }
     }
   }
   // Bind the exact staged queue object and length to this decision. The
@@ -2341,27 +2370,20 @@ function createNativeTurnLifecycle({
               ? offset : meteorTargetAliveReadSet.length - 1 - offset;
             const entry = meteorTargetAliveReadSet[index];
             let rowDescriptor;
-            let targetIdDescriptor;
-            let multiplierDescriptor;
             try {
               rowDescriptor = Object.getOwnPropertyDescriptor(expectedQueue, index);
-              targetIdDescriptor = Object.getOwnPropertyDescriptor(entry.meteor, 'targetId');
-              multiplierDescriptor = Object.getOwnPropertyDescriptor(entry.meteor, 'multiplier');
-            } catch (_reflectionError) {
-              fail('NATIVE_TURN_METEOR_INPUT_INVALID', 'Meteor queue row became uninspectable before support commit', {
-                actorId: String(actor.id), targetId: entry.targetId,
-                field: 'meteorQueue row', reason: 'queue_reflection_failure'
-              });
+              effects.confirmMeteorQueueRowOwnData(entry.meteor, entry.rowSnapshot);
+            } catch (rowError) {
+              fail('NATIVE_TURN_METEOR_INPUT_INVALID',
+                'Meteor queue row changed before support-shield owner-start commit', {
+                  actorId: String(actor.id), targetId: entry.targetId,
+                  field: 'meteorQueue[' + entry.index + '].' + (rowError.field || 'row'),
+                  reason: rowError.reason || 'queue_changed_before_support_commit'
+                });
             }
             const rowIsOwnData = rowDescriptor
               && Object.prototype.hasOwnProperty.call(rowDescriptor, 'value');
-            const targetIdIsOwnData = targetIdDescriptor
-              && Object.prototype.hasOwnProperty.call(targetIdDescriptor, 'value');
-            const multiplierIsOwnData = multiplierDescriptor
-              && Object.prototype.hasOwnProperty.call(multiplierDescriptor, 'value');
-            if (!rowIsOwnData || rowDescriptor.value !== entry.meteor
-                || !targetIdIsOwnData || !Object.is(targetIdDescriptor.value, entry.sourceTargetId)
-                || !multiplierIsOwnData || !Object.is(multiplierDescriptor.value, entry.multiplier)) {
+            if (!rowIsOwnData || rowDescriptor.value !== entry.meteor) {
               fail('NATIVE_TURN_METEOR_INPUT_INVALID', 'Meteor queue row changed before support-shield owner-start commit', {
                 actorId: String(actor.id), targetId: entry.targetId,
                 field: 'meteorQueue row', reason: 'queue_changed_before_support_commit'
@@ -2429,6 +2451,7 @@ function createNativeTurnLifecycle({
     ];
     const unresolvedMeteorEvents = meteorEvents.filter(event =>
       event.status === 'unresolved_target_liveness'
+        || event.status === 'unresolved_queue_row'
     );
     if (unresolvedMeteorEvents.length > 0) {
       // The delayed event was consumed but its target state could not be
