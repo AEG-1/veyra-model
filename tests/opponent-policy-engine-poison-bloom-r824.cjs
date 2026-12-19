@@ -444,12 +444,21 @@ for (const comparison of capturedComparisons) {
       const lethalTick = poisonTicks[2];
       assert.equal(lethalOwnerStart.skip, true);
       assert.equal(lethalOwnerStart.skipReason, 'killed_by_owner_turn_dot');
-      assert.equal(lethalOwnerStart.ownerTurnFinalized, false);
+      assert.equal(lethalOwnerStart.ownerTurnFinalized, true);
+      assert.equal(lethalOwnerStart.ownerTurnEnd.dotDurationClock, 'recipient_owner_turn_end');
+      assert.equal(lethalOwnerStart.ownerTurnEnd.dotDurationBefore.poisonTurns, 1);
+      assert.equal(lethalOwnerStart.ownerTurnEnd.dotDurationAfter.poisonTurns, 0);
+      assert.equal(lethalOwnerStart.ownerTurnEnd.dotOwnerStartTicksApplied, false);
+      assert.deepEqual(lethalOwnerStart.statusPhaseOrder.slice(-2),
+        ['target_owned_dots', 'owner_turn_end']);
       assert.equal(lethalTick.killed, true);
       assert.equal(lethalTick.hpAfter, 0);
       const lethalState = lethalOwnerStart.stateAfterSnapshot.find(unit => String(unit.id) === enemyId);
       assert.equal(lethalState.alive, false);
       assert.equal(lethalState.hp, 0);
+      assert.equal(lethalState.poisonTurns, 0);
+      assert.equal(lethalState.poisoned, false);
+      assert.equal(lethalState.dotOwnerStartTicksApplied, false);
       for (let turnIndex = 0; turnIndex < 2; turnIndex += 1) {
         const poisonStartIndex = events.indexOf(poisonOwnerStarts[turnIndex]);
         const actionIndex = events.indexOf(actorActions[turnIndex]);
