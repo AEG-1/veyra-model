@@ -2176,6 +2176,83 @@ function noMutationResolver({ state }) {
     'a rejected built-in Revive resolver must preserve caller-owned tokens, HP and shields');
 }
 
+// The built-in Sanctified Breach resolver also runs after caller action
+// reflection. A class-kit rejection must retain both typed code and the
+// allowed-class diagnostic as own data, without applying any party modifier.
+{
+  const NativeError = Error;
+  const nativeDefine = Object.defineProperty;
+  const nativeGetOwn = Object.getOwnPropertyDescriptor;
+  const fields = ['code', 'allowedClasses'];
+  const originalDescriptors = {};
+  const setterCalls = { code: 0, allowedClasses: 0 };
+  for (const field of fields) {
+    originalDescriptors[field] = nativeGetOwn(NativeError.prototype, field);
+  }
+  let poisoned = false;
+  let failure = null;
+  const roster = makeRoster();
+  roster[0].class = 'UnlistedClass';
+  const before = structuredClone(roster);
+  const skill = skillRules.getSkill('Sanctified Breach');
+  const supportAction = {
+    ...action(),
+    skill,
+    tokenTransition: {
+      cost: skill.cost,
+      gain: 0,
+      max: 40,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+  const hostileAction = new Proxy(supportAction, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnBonus' && !poisoned) {
+        poisoned = true;
+        for (const field of fields) {
+          nativeDefine(NativeError.prototype, field, {
+            configurable: true,
+            set() { setterCalls[field] += 1; }
+          });
+        }
+      }
+      return nativeGetOwn(target, key);
+    }
+  });
+  try {
+    NativeTransition.createNativeActionTransition()(roster, hostileAction, {
+      rng: new RandomStream(789),
+      eventKey: 'native-sanctified-breach-resolver-error-own-data'
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const field of fields) {
+      if (originalDescriptors[field]) nativeDefine(NativeError.prototype, field, originalDescriptors[field]);
+      else delete NativeError.prototype[field];
+    }
+  }
+  assert.equal(poisoned, true);
+  assert.ok(failure instanceof NativeError);
+  assert.equal(failure.code, 'STRATEGY_SKILL_NOT_IN_CLASS_KIT');
+  assert.ok(Array.isArray(failure.allowedClasses));
+  assert.ok(failure.allowedClasses.length > 0,
+    'the typed class-kit rejection preserves the canonical allowed-class diagnostic');
+  assert.deepEqual(setterCalls, { code: 0, allowedClasses: 0 },
+    'Sanctified Breach errors must not invoke inherited metadata setters');
+  for (const field of fields) {
+    const descriptor = nativeGetOwn(failure, field);
+    assert.ok(descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value'),
+      'Sanctified Breach ' + field + ' must be own data');
+    assert.equal(descriptor.value, failure[field]);
+    assert.deepEqual(nativeGetOwn(NativeError.prototype, field), originalDescriptors[field]);
+  }
+  assert.deepEqual(roster, before,
+    'a rejected Sanitified Breach resolver must preserve caller tokens, resources, HP and effects');
+}
+
 // A caller action Proxy can poison Error.prototype before the later
 // attacker validation checks a state-derived crit multiplier. The maintained
 // combatant validator must preserve its exact typed error and unit identity.
