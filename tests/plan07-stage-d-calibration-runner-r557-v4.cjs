@@ -62,9 +62,9 @@ const capabilityGuardSource = calibrationRunnerSource.slice(
 assert.ok(capabilityGuardSource.includes(
   "verifyArtifactDigest(plan, 'planSha256', 'frozen calibration plan', Stack)"
 ), 'an issued plan must reproduce its canonical digest whenever its private capability is consumed');
-assert.ok(calibrationRunnerSource.includes(
-  "requireCalibrationPlanCapability(frozenPlan, 'calibration execution', Stack)"
-), 'root execution must revalidate the exact issued plan before reading calibration seed inventory');
+assert.match(calibrationRunnerSource,
+  /requireCalibrationPlanCapability\\(\\s*frozenPlan,\\s*'calibration execution',\\s*Stack\\s*\\)/,
+  'root execution must revalidate the exact issued plan before reading calibration seed inventory');
 
 
 const forgedCalibrationPlan = {
