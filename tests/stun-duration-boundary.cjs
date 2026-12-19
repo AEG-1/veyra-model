@@ -271,6 +271,44 @@ assert.equal(valid.defender.stunTurns, 4);
   assert.equal(attacker.stunTurns, 3);
 }
 
+// A single exchange can contain more than one observed Stun proc for the
+// same recipient. Each successful Stun write advances only this Engine
+// transaction's expected descriptor; later procs must max-refresh from that
+// write rather than treating it as caller-owned descriptor drift.
+for (const recipient of ['attacker', 'defender']) {
+  for (const durations of [[2, 4], [4, 2]]) {
+    const eventKey = 'stun-multiple-procs-' + recipient + '-' + durations.join('-');
+    const attacker = fighter(eventKey + '-attacker', 'ally');
+    const defender = fighter(eventKey + '-defender', 'enemy');
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey,
+      rng: new api.triggers.RandomStream(55007),
+      procConfig: durations.map((duration, index) => ({
+        name: eventKey + '-proc-' + index,
+        chance: 1,
+        effect: 'stun',
+        duration,
+        recipient
+      })),
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+    const stunProcs = result.procs.filter(row => row.effect === 'stun');
+    assert.deepEqual(stunProcs.map(row => [row.triggered, row.applied]), durations.map(duration => [
+      true, { status: 'applied', turns: Math.max(...durations.slice(0, durations.indexOf(duration) + 1)) }
+    ]).map(([, pair]) => pair).length === 2 ? [
+      [true, { status: 'applied', turns: durations[0] }],
+      [true, { status: 'applied', turns: Math.max(...durations) }]
+    ] : [], 'each same-recipient Stun proc commits in order from the preceding verified descriptor');
+    assert.equal((recipient === 'attacker' ? attacker : defender).stunTurns, Math.max(...durations),
+      'same-recipient Stun procs preserve the max-refresh rule');
+  }
+}
+
 // The Engine keeps the early attacker-recipient descriptor as the commit
 // baseline. A later, supported skill-snapshot callback publishes a different
 // valid value after that snapshot. The recipient must reject it before the
