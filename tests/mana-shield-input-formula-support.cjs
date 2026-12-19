@@ -546,6 +546,69 @@ for (const row of nativeManaShieldCases) {
     'unresolved Mana Shield residual expiry must reject before any owner-turn field mutates');
 }
 
+// Residual Mana Shield expiry remains unresolved by default, but the
+// maintained Engine can now carry either bounded lifecycle hypothesis through
+// the same atomic owner-turn shield transaction.
+function freshManaResidualExpiryOwner(id) {
+  const actor = nativeManaShieldFighter(id, 'ally');
+  const grant = api.effects.activateManaShield(actor, 120, 0.25, 1);
+  assert.equal(grant.status, 'activated');
+  assert.equal(actor.shield, 31);
+  actor.manaShieldLayer.turnsRemaining = 1;
+  actor.manaShieldTurns = 1;
+  return actor;
+}
+
+{
+  const discarded = freshManaResidualExpiryOwner('mana-residual-discard-world');
+  const discardedReceipt = api.effects.advanceOwnerTurn(discarded, 'discard_residual');
+  assert.equal(discarded.shield, 0,
+    'discard-residual world removes the shield amount owned by the expiring Mana layer');
+  assert.equal(discarded.manaShieldTurns, 0);
+  assert.equal(discarded.manaShieldLayer, null);
+  assert.equal(discardedReceipt.manaShieldResidualExpiryPolicy, 'discard_residual');
+  assert.equal(discardedReceipt.manaShieldResidualExpired, 31);
+  assert.equal(discardedReceipt.manaShieldResidualRetainedAsGeneric, 0);
+
+  const retained = freshManaResidualExpiryOwner('mana-residual-retain-world');
+  const retainedReceipt = api.effects.advanceOwnerTurn(retained, 'retain_as_generic_shield');
+  assert.equal(retained.shield, 31,
+    'retain-residual world preserves the aggregate as generic shield after dropping Mana ownership');
+  assert.equal(retained.manaShieldTurns, 0);
+  assert.equal(retained.manaShieldLayer, null);
+  assert.equal(retainedReceipt.manaShieldResidualExpiryPolicy, 'retain_as_generic_shield');
+  assert.equal(retainedReceipt.manaShieldResidualExpired, 0);
+  assert.equal(retainedReceipt.manaShieldResidualRetainedAsGeneric, 31);
+  assert.equal(api.effects.inspectShieldLedger(retained).genericRemaining, 31,
+    'the retained amount is consumed later as generic shield, not as a hidden Mana layer');
+
+  const invalid = freshManaResidualExpiryOwner('mana-residual-invalid-policy');
+  const invalidBefore = structuredClone(invalid);
+  assert.throws(() => api.effects.advanceOwnerTurn(invalid, 'refresh_forever'),
+    /Mana Shield residual-expiry policy must be/);
+  assert.deepEqual(invalid, invalidBefore,
+    'an unsupported lifecycle assumption rejects before any owner-turn mutation');
+}
+
+// The same policy reaches the Native turn lifecycle, not only the direct
+// Effects helper. A simulated world can therefore carry this one unresolved
+// mechanic without changing the default behavior of other Engine worlds.
+{
+  const actor = freshManaResidualExpiryOwner('mana-residual-native-retain-world');
+  const lifecycle = createNativeTurnLifecycle({
+    manaShieldResidualExpiryPolicy: 'retain_as_generic_shield'
+  });
+  const prepared = lifecycle.prepareActorTurn([actor], actor.id);
+  assert.equal(prepared.skip, false);
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+  const finalized = lifecycle.finalizeActorTurn([actor], actor.id);
+  assert.equal(finalized.ownerTurnEnd.manaShieldResidualExpiryPolicy, 'retain_as_generic_shield');
+  assert.equal(finalized.ownerTurnEnd.manaShieldResidualRetainedAsGeneric, 31);
+  assert.equal(actor.shield, 31);
+  assert.equal(actor.manaShieldLayer, null);
+  assert.equal(api.effects.inspectShieldLedger(actor).genericRemaining, 31);
+}
+
 // The real Strategic Move consumer must abstain before ranking a legal action
 // whose otherwise-resolved proc carries an unresolved Mana Shield outcome. Test
 // each disposition, not only a missing core input: amount, source overlap and
