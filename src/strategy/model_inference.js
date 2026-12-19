@@ -13,6 +13,10 @@ const MODEL_INFERENCE_NUMBER_IS_FINITE = Number.isFinite;
 const MODEL_INFERENCE_NUMBER_IS_INTEGER = Number.isInteger;
 const MODEL_INFERENCE_NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const MODEL_INFERENCE_ARRAY_SOME = Array.prototype.some;
+const MODEL_INFERENCE_ARRAY_CONSTRUCTOR = Array;
+const MODEL_INFERENCE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const MODEL_INFERENCE_OBJECT_DEFINE_PROPERTY = Object.defineProperty;
+const MODEL_INFERENCE_REFLECT_OWN_KEYS = Reflect.ownKeys;
 
 function modelInferenceIsArray(value) {
   return MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_ARRAY_IS_ARRAY, Array, [value]);
@@ -97,11 +101,33 @@ function fail(message, code='SELFPLAY_DATA_INVALID') {
 }
 
 function finiteVector(v, names, label) {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) fail(`${label} must be a feature object`);
-  const keys=Object.keys(v).sort();
-  if (stable(keys)!==stable([...names].sort())) fail(`${label} feature schema mismatch`);
-  for (const k of names) if (!Number.isFinite(v[k])) fail(`${label}.${k} must be finite`);
-  return names.map(k=>v[k]);
+  if (!v || typeof v !== 'object' || modelInferenceIsArray(v)) {
+    fail(`${label} must be a feature object`);
+  }
+  const ownKeys = MODEL_INFERENCE_REFLECT_APPLY(
+    MODEL_INFERENCE_REFLECT_OWN_KEYS, Reflect, [v]
+  );
+  if (ownKeys.length !== names.length) fail(`${label} feature schema mismatch`);
+  const values = new MODEL_INFERENCE_ARRAY_CONSTRUCTOR(names.length);
+  for (let index = 0; index < names.length; index += 1) {
+    const key = names[index];
+    const descriptor = MODEL_INFERENCE_REFLECT_APPLY(
+      MODEL_INFERENCE_OBJECT_GET_OWN_PROPERTY_DESCRIPTOR, Object, [v, key]
+    );
+    if (!descriptor || descriptor.enumerable !== true
+        || !MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_HAS_OWN, descriptor, ['value'])) {
+      fail(`${label}.${key} must be an own enumerable data value`);
+    }
+    if (!MODEL_INFERENCE_NUMBER_IS_FINITE(descriptor.value)) {
+      fail(`${label}.${key} must be finite`);
+    }
+    MODEL_INFERENCE_REFLECT_APPLY(MODEL_INFERENCE_OBJECT_DEFINE_PROPERTY, Object, [
+      values, MODEL_INFERENCE_REFLECT_APPLY(String, null, [index]), {
+        value: descriptor.value, enumerable: true, writable: true, configurable: true
+      }
+    ]);
+  }
+  return values;
 }
 
 function validateActionValueModel(model) {
@@ -233,16 +259,27 @@ function validateActionValueModel(model) {
 }
 function predictActionUtility(model,features) {
   validateActionValueModel(model);
-  const x=[1,...finiteVector(features,model.featureNames,'features')];
-  return x.reduce((sum,value,index)=>sum+value*model.coefficients[index],0);
+  const values = finiteVector(features, model.featureNames, 'features');
+  let utility = model.coefficients[0];
+  for (let index = 0; index < values.length; index += 1) {
+    utility += values[index] * model.coefficients[index + 1];
+  }
+  return utility;
 }
 
 function predictActionValue(model,features) {
   validateActionValueModel(model);
-  const values=finiteVector(features,model.featureNames,'features');
-  if(Array.isArray(model.rankingCoefficients)){
-    if(model.rankingCoefficients.length!==values.length||model.rankingCoefficients.some(value=>!Number.isFinite(value))) fail('ranking coefficient schema mismatch');
-    return values.reduce((sum,value,index)=>sum+value*model.rankingCoefficients[index],0);
+  const values = finiteVector(features, model.featureNames, 'features');
+  if (modelInferenceIsArray(model.rankingCoefficients)) {
+    if (model.rankingCoefficients.length !== values.length) fail('ranking coefficient schema mismatch');
+    let ranking = 0;
+    for (let index = 0; index < values.length; index += 1) {
+      if (!MODEL_INFERENCE_NUMBER_IS_FINITE(model.rankingCoefficients[index])) {
+        fail('ranking coefficient schema mismatch');
+      }
+      ranking += values[index] * model.rankingCoefficients[index];
+    }
+    return ranking;
   }
   return predictActionUtility(model,features);
 }
