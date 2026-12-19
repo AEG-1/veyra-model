@@ -2091,7 +2091,7 @@ const aegisObservedLogIds = [];
       recipientId,
       logId,
       skillName: 'Rampage Howl'
-    };
+    });
     recordUnmodeledMechanic(
       'Taunt',
       recipientId,
